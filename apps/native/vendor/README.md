@@ -399,13 +399,21 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     picture or as text alone, so a file manager's files came as their paths' text. Their list (`text/uri-list`) is read
     first, on X11 and on Wayland, with the paths as text beside it for a field that takes no files, as on a Mac; one of
     links is read as text still. A long list dragged in on X11 was cut at 4 KB, and is read whole.
-77. **A flex item is held to its least and largest sizes without its margins** (`taffy`). What an item gives a container
+77. **What fades as one is drawn into the window's own texture** (`gpui_renderer_wgpu`), where the platform lets it be
+    copied from. Patch 73 drew a frame that has a faded group into a texture as large as the window, and that to the
+    window: 10 MB of the ten tasks' screen on Linux for good, as the allocator keeps what a view's fade took. A frame
+    with a blur is still drawn so, since a blur samples what is under it; and a pipeline is made as it is first taken.
+78. **A flex item is held to its least and largest sizes without its margins** (`taffy`). What an item gives a container
     sized by its content was held to its `min-height` or `max-width` with its margins in it, so one with margins of less
     than none made its column taller than it stood, and one with a `max-width` lost its margins from its row.
-78. **A grid item wider than its area is as tall as at its own width** (`taffy`). An item that nothing stretches, and whose
+79. **A grid item wider than its area is as tall as at its own width** (`taffy`). An item that nothing stretches, and whose
     content is wider at its narrowest than its track, stood at its own width and as tall as at the track's.
-79. **A click in a Mac's scrollbar goes there where the person has set it so** (`gpui`, `gpui_platform_macos`). "Click in
+80. **A click in a Mac's scrollbar goes there where the person has set it so** (`gpui`, `gpui_platform_macos`). "Click in
     the scroll bar to" is read as the bar is pressed (`Platform::scrollbars_jump`); Option does the other, as in Chromium.
+81. **A box scrolls to the end of what it holds** (`gpui`, `taffy`). How far a box scrolled was the span of what it held, so
+    a wash standing over its top and left made it scroll, and the margin before its first child was lost from its end. It
+    is where the furthest of them ends now, with its margin and the box's padding (`TaffyTree::scroll_range`); less than
+    half a pixel makes no scrollbar.
 
 ### What the patches don't do yet
 

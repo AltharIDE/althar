@@ -1715,6 +1715,7 @@ impl Build {
             }
             // A browser's own sheet sets code in its monospace, where the module names no family.
             if css.fonts.is_none()
+                && !css.extra.fonts_inherited
                 && matches!(&*self.tree.node(node).tag, "pre" | "code" | "kbd" | "samp")
             {
                 Rc::make_mut(&mut css).fonts = Some(Rc::new([value::MONOSPACE.into()]));
@@ -4029,7 +4030,7 @@ impl Dress<'_> {
             style.border_color = Some(border);
         }
         if let Some(shadows) = &look.shadows {
-            style.box_shadow = Some(shadows.0.clone());
+            style.box_shadow = Some(value::back_to_front(&shadows.0));
         }
         if look.opacity != 1. || css.opacity.is_some() {
             style.opacity = Some(look.opacity);

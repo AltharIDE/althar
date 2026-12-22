@@ -26,7 +26,7 @@ use crate::commands::{CommandPanel, CommandState, ComposerCommand, PickSource};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
-    control::focus_handle,
+    control::{focus_as_drawn, focus_handle},
     css::{El, Module, el},
     dom::floats::telling_floats,
     forced::{self, Forced, Kind},
@@ -637,9 +637,8 @@ impl RenderOnce for Composer {
                 }
                 input.set_selected_range(caret..caret, cx);
             });
-            // Once it is drawn, so what the focus moves is drawn after.
             let focus = state.read(cx).focus_handle(cx);
-            window.defer(cx, move |window, cx| focus.focus(window, cx));
+            focus_as_drawn(&focus, window, cx);
         }
 
         let attached = self.comments.len() + p.images.len() + p.files.len();

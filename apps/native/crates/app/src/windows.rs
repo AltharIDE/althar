@@ -282,8 +282,7 @@ impl Shell {
         let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
         let async_cx = cx.to_async();
         let editors = move |id: &str| {
-            let saved = elsewhere.controller().list().ok()?;
-            let one = saved.into_iter().find(|one| one.id == id)?;
+            let one = elsewhere.saved_of(id)?;
             Some(Rc::new(editors_elsewhere::AppEditorsElsewhere {
                 reach: one.reach,
                 workspaces: workspaces.clone(),
@@ -340,6 +339,7 @@ impl Shell {
                     pictures: (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
                     previews: self.previews.clone(),
                     cx: cx.to_async(),
+                    elsewhere: self.elsewhere.clone(),
                 })
             }
         };
@@ -439,6 +439,8 @@ impl Shell {
         if id == HERE {
             pages::show_beside(view.clone(), cx);
             pages::open_from(&view, self.services.preferences().clone(), cx);
+            // The runtime may have been ready before there were pages to ask of.
+            pages::look_for_settled(self.services.clone());
         }
         // Quit's question, if it waited for this window, is asked in it now.
         let waiting = self.waiting_ask.borrow_mut().take();

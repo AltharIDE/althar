@@ -15,8 +15,8 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, ScrollbarGutter, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    RenderOnce, ScrollHandle, ScrollbarGutter, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
         ThreadNavigator,
         navigation::{self, ThreadStop},
     },
-    virtual_blocks::{Blocks, VirtualBlocks},
+    virtual_blocks::{Blocks, Place, VirtualBlocks},
 };
 
 static STYLES: Module = Module::new("thread/TaskFace/TaskFace.module.css");
@@ -43,6 +43,7 @@ pub struct TaskFace {
     panel_width: Option<f32>,
     unseen: Option<u32>,
     under: bool,
+    clear_of: f32,
     navigator: Option<ThreadNavigator>,
     blocks: Option<(Blocks, VirtualBlocks)>,
     selecting: Option<Selecting>,
@@ -70,6 +71,7 @@ impl TaskFace {
             panel_width: None,
             unseen: None,
             under: false,
+            clear_of: 0.,
             navigator: None,
             blocks: None,
             selecting: None,
@@ -119,6 +121,13 @@ impl TaskFace {
         self
     }
 
+    /// How far down what floats over its top edge reaches past where the thread starts, as the coordinator's pill does
+    /// (`--thread-under`): the thread starts clear of it.
+    pub fn clear_of(mut self, room: f32) -> TaskFace {
+        self.clear_of = room;
+        self
+    }
+
     /// A bar floats over the thread's top: the thread runs under it.
     pub fn under(mut self, under: bool) -> TaskFace {
         self.under = under;
@@ -133,7 +142,7 @@ impl TaskFace {
 }
 
 /// What the navigator reads of where the thread is: the stop being read, and whether there is any other place to go.
-fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> (Option<SharedString>, bool) {
+fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> Place {
     let active = navigation::active(stops, |key| blocks.message_top(key, cx));
     (active, blocks.overflows())
 }
@@ -141,7 +150,8 @@ fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> (Option<SharedSt
 /// The navigator of a thread drawn in part: a stop for each message of the person's, which takes them to it.
 fn navigator_of(id: impl Into<ElementId>, blocks: &Blocks, cx: &App) -> ThreadNavigator {
     let stops = navigation::index(blocks.stops(cx));
-    let (active, overflow) = place_of(blocks, &stops, cx);
+    // As last laid out: until it is again, its list has no place for what it hasn't drawn, nor for its end.
+    let (active, overflow) = (blocks.place()).unwrap_or_else(|| place_of(blocks, &stops, cx));
     let blocks = blocks.clone();
     ThreadNavigator::new(id, stops)
         .active(active)
@@ -152,15 +162,13 @@ fn navigator_of(id: impl Into<ElementId>, blocks: &Blocks, cx: &App) -> ThreadNa
         })
 }
 
-/// Draws the navigator again where the thread, laid out after it, turns out to be elsewhere than it was read to be, as it
-/// is when it first shows.
-fn reads_again(blocks: &Blocks, cx: &App) -> impl IntoElement {
+/// Reads where the thread is once it is laid out, and draws the navigator again where that is elsewhere than before.
+fn placed(blocks: &Blocks) -> impl IntoElement {
     let blocks = blocks.clone();
-    let stops = navigation::index(blocks.stops(cx));
-    let was = place_of(&blocks, &stops, cx);
     canvas(
         move |_, window, cx| {
-            if place_of(&blocks, &stops, cx) != was {
+            let stops = navigation::index(blocks.stops(cx));
+            if blocks.set_place(place_of(&blocks, &stops, cx)) {
                 window.on_next_frame(|window, _| window.refresh());
             }
         },
@@ -210,13 +218,18 @@ impl IntoEl for TaskFace {
                     .style("padding", "0")
                     .style("overflow", "hidden")
                     .style("scrollbar-gutter", "auto")
-                    .element(drawn.top(TOP).gutter(ScrollbarGutter::StableBothEdges))
+                    .element(
+                        drawn
+                            .top(TOP + self.clear_of)
+                            .gutter(ScrollbarGutter::StableBothEdges),
+                    )
             }
             None => el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
                 .on(div()
                     .id((id.clone(), "scroller"))
                     .overflow_y_scroll()
                     .track_scroll(&scroll))
+                .style("--thread-under", format!("{}px", self.clear_of))
                 .element(ThreadMeasure::new().held(self.children))
                 // Room for what floats on the composer's edge; a child of the scroller, so growing it is followed
                 // like the thread growing.
@@ -225,7 +238,7 @@ impl IntoEl for TaskFace {
         let navigator = match (self.navigator, &blocks) {
             (Some(navigator), _) => Some(navigator),
             (None, Some(blocks)) => {
-                area = area.element(reads_again(blocks, cx));
+                area = area.element(placed(blocks));
                 Some(navigator_of((id.clone(), "navigator"), blocks, cx))
             }
             (None, None) => None,
@@ -292,6 +305,7 @@ mod window_tests {
     use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, VisualTestContext, div, px};
 
     use super::TaskFace;
+    use crate::virtual_blocks::{Block, Blocks, VirtualBlocks};
     use crate::{
         flow_test::{after, app, frame, open},
         part::Held,
@@ -344,5 +358,37 @@ mod window_tests {
         let composer = top("Tell the lead", cx).expect("the composer");
         let last = top("last message", cx).expect("the last line follows the bottom");
         assert!(last < composer, "{last} {composer}");
+    }
+
+    /// The coordinator's thread starts clear of the pill over its top edge (`--thread-under`), and scrolls under it.
+    #[test]
+    fn it_starts_clear_of_what_floats_over_its_top() {
+        let starts = |room: f32| {
+            let mut app = app();
+            let blocks = Blocks::new();
+            blocks.set(vec![Block {
+                key: "one".into(),
+                stop: None,
+                items: vec!["one".into()],
+            }]);
+            let cx = open(&mut app, move |_, _| {
+                let list = VirtualBlocks::new(&blocks, |_, _, _| {
+                    vec![Held::any(div().child("first message"))]
+                });
+                div()
+                    .w(px(700.))
+                    .h(px(400.))
+                    .child(
+                        TaskFace::new("face")
+                            .under(true)
+                            .clear_of(room)
+                            .blocks(&blocks, list),
+                    )
+                    .into_any_element()
+            });
+            after(std::time::Duration::from_millis(600), cx);
+            top("first message", cx).expect("the first message")
+        };
+        assert_eq!(starts(24.) - starts(0.), 24.);
     }
 }

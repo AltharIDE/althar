@@ -26,18 +26,37 @@ use althar_contract::transport::device::Sign;
 use althar_contract::transport::https::{self, HttpsTarget};
 use althar_contract::transport::pairing::PairingCode;
 use althar_contract::transport::ssh::{
-    self, SshTarget, process_environment, ssh_arguments, ssh_environment, ssh_program,
+    self, SshTarget, process_environment, ssh_arguments, ssh_environment, ssh_failure, ssh_program,
+    ssh_unavailable,
 };
 use althar_contract::transport::wsl::{
-    self, WslTarget, wsl_arguments, wsl_environment, wsl_program, wsl_text,
+    self, WslTarget, wsl_arguments, wsl_environment, wsl_failure, wsl_program, wsl_text,
 };
 use althar_contract::{ApiError, Client};
 use futures_lite::future::BoxedLocal;
 
-use super::run::{Cancel, RunOptions, run_program};
+use althar_words::words;
 
-/// How long a host's check may take.
-const CHECK_TIME: Duration = Duration::from_secs(60);
+use super::run::{Cancel, Ran, RunOptions, run_program};
+
+/// How long a server's check may take, and a distro's, which may start cold, its service with it.
+const CHECK_TIME: Duration = Duration::from_secs(30);
+const DISTRO_CHECK_TIME: Duration = Duration::from_secs(60);
+/// The most a host's status may say.
+const STATUS_MOST: usize = 16_384;
+
+/// Says a failure to reach a distro in words of the app's own, naming it, by the transport's reason (`problemOf`).
+fn in_distro(distro: &str, mut error: Box<ApiError>) -> Box<ApiError> {
+    let said = &words().main.processes.connection.wsl;
+    error.message = match error.reason.as_str() {
+        "WslDistroMissing" => said.missing(distro),
+        "WslNotInstalled" => said.not_installed.to_owned(),
+        "WslWontStart" => said.wont_start(distro),
+        "HostUnavailable" => said.silent(distro),
+        _ => return error,
+    };
+    error
+}
 
 /// The transports the app reaches workspaces elsewhere by.
 pub struct ShellTransports {
@@ -65,7 +84,8 @@ impl ShellTransports {
 
     fn ssh(&self) -> PathBuf {
         let tool = self.tools.as_ref().map(|tools| tools.join("ssh"));
-        ssh_program(tool.as_deref(), &self.environment)
+        // Of the app's whole environment: ssh's own doesn't say it runs in the Flatpak.
+        ssh_program(tool.as_deref(), &process_environment())
     }
 
     /// A connection over SSH, its driver and OpenSSH on a thread of their own: the client once the workspace said what
@@ -125,7 +145,9 @@ impl ShellTransports {
                 driver,
                 identity,
                 child,
-            } = wsl::open(&program, &environment, &target, &workspace_id).await?;
+            } = wsl::open(&program, &environment, &target, &workspace_id)
+                .await
+                .map_err(|error| in_distro(&target.distro, error))?;
             let ended = drive(driver, Some(child))?;
             let client = Client::new(connection, Some(&identity)).await?;
             Ok(Link {
@@ -160,17 +182,43 @@ fn drive(
     }))
 }
 
-/// What a check printed: its last line of JSON.
+/// What a host that is ready said of itself: the last line its check printed, of no more than a status is.
 fn status_of(stdout: &str) -> Option<HostStatus> {
-    stdout
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .and_then(|line| serde_json::from_str(line.trim()).ok())
+    if stdout.len() > STATUS_MOST {
+        return None;
+    }
+    let line = stdout.lines().rev().find(|line| !line.trim().is_empty())?;
+    let said: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if said["state"] != "ready" {
+        return None;
+    }
+    serde_json::from_value(said).ok()
+}
+
+/// What a check came to: the host's status, or why there is none, `failure` telling the program's own failures apart.
+fn checked(
+    ran: &Ran,
+    failure: impl Fn(&[u8]) -> Option<Box<ApiError>>,
+    unreached: impl Fn() -> Box<ApiError>,
+) -> Result<HostStatus, Box<ApiError>> {
+    let silent = |said: &str| ApiError::new("HostUnavailable", said.to_owned());
+    if ran.timed_out {
+        return Err(silent("The SSH host did not answer its status check."));
+    }
+    if ran.code != Some(0) {
+        return Err(failure(ran.stderr.as_bytes()).unwrap_or_else(unreached));
+    }
+    // wsl.exe of a release before WSL_UTF8 says it in UTF-16.
+    status_of(&wsl_text(ran.stdout.as_bytes()))
+        .ok_or_else(|| silent("The remote host did not return valid status information."))
 }
 
 impl Transports for ShellTransports {
     fn inspect(&self, target: &SetupTarget) -> BoxedLocal<Result<HostStatus, Box<ApiError>>> {
+        let distro = match target {
+            SetupTarget::Wsl(target) => Some(target.distro.clone()),
+            SetupTarget::Ssh(_) => None,
+        };
         let (program, environment, arguments) = match target.clone() {
             SetupTarget::Ssh(target) => (
                 self.ssh(),
@@ -197,16 +245,20 @@ impl Transports for ShellTransports {
             .name("althar-workspace-check".into())
             .spawn(move || {
                 let checked = arguments.and_then(|arguments| {
-                    let mut options = RunOptions::new(cancel, CHECK_TIME);
+                    let time = match distro {
+                        Some(_) => DISTRO_CHECK_TIME,
+                        None => CHECK_TIME,
+                    };
+                    let mut options = RunOptions::new(cancel, time);
                     options.environment = Some(environment);
                     let ran = run_program(&program, &arguments, options);
-                    // wsl.exe of a release before WSL_UTF8 says it in UTF-16.
-                    match (ran.code, status_of(&wsl_text(ran.stdout.as_bytes()))) {
-                        (Some(0), Some(status)) => Ok(status),
-                        _ => Err(ApiError::new(
-                            "HostUnavailable",
-                            "The SSH host did not answer. Check its service and SSH connection.",
-                        )),
+                    match &distro {
+                        None => checked(&ran, ssh_failure, ssh_unavailable),
+                        Some(distro) => {
+                            let silent = || ApiError::new("HostUnavailable", "");
+                            checked(&ran, wsl_failure, silent)
+                                .map_err(|error| in_distro(distro, error))
+                        }
                     }
                 });
                 let _ = answer.try_send(checked);
@@ -356,10 +408,75 @@ mod tests {
     #[test]
     fn reads_a_checks_last_line_of_json() {
         let status = status_of(
-            "Welcome\n{\"homeId\":\"home_1\",\"hostDeviceId\":\"dev_2\",\"apiVersion\":2,\"version\":\"1.0\"}\n\n",
+            "Welcome\n{\"state\":\"ready\",\"homeId\":\"home_1\",\"hostDeviceId\":\"dev_2\",\"apiVersion\":2,\"version\":\"1.0\"}\n\n",
         )
         .unwrap();
         assert_eq!(status.workspace_id, "home_1");
         assert!(status_of("no json here").is_none());
+        assert!(
+            status_of(
+                "{\"state\":\"starting\",\"homeId\":\"home_1\",\"hostDeviceId\":\"dev_2\",\"apiVersion\":2,\"version\":\"1.0\"}",
+            )
+            .is_none(),
+            "one that isn't ready yet"
+        );
+    }
+
+    #[test]
+    fn a_check_says_why_it_failed() {
+        use althar_contract::transport::ssh::{ssh_failure, ssh_unavailable};
+        use althar_contract::transport::wsl::wsl_failure;
+
+        use super::{Ran, checked, in_distro};
+
+        let ran = |stderr: &str| Ran {
+            code: Some(255),
+            stdout: String::new(),
+            stderr: stderr.to_owned(),
+            timed_out: false,
+        };
+        let over_ssh = |stderr: &str| {
+            checked(&ran(stderr), ssh_failure, ssh_unavailable)
+                .unwrap_err()
+                .reason
+                .clone()
+        };
+        assert_eq!(
+            over_ssh(
+                "No ED25519 host key is known for host and you have requested strict checking.\nHost key verification failed.\r\n"
+            ),
+            "SshHostKeyRejected"
+        );
+        assert_eq!(
+            over_ssh("me@host: Permission denied (publickey).\r\n"),
+            "SshAuthenticationFailed"
+        );
+        assert_eq!(
+            over_ssh("ssh: Could not resolve hostname host\r\n"),
+            "SshUnavailable"
+        );
+        let in_wsl = |stderr: &str| {
+            let silent = || althar_contract::ApiError::new("HostUnavailable", "");
+            in_distro(
+                "Ubuntu",
+                checked(&ran(stderr), wsl_failure, silent).unwrap_err(),
+            )
+            .message
+            .clone()
+        };
+        let said = &super::words().main.processes.connection.wsl;
+        assert_eq!(
+            in_wsl("Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND"),
+            said.missing("Ubuntu")
+        );
+        assert_eq!(
+            in_wsl("Error code: Wsl/WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED"),
+            said.not_installed
+        );
+        assert_eq!(
+            in_wsl("Error code: Wsl/Service/E_UNEXPECTED"),
+            said.wont_start("Ubuntu")
+        );
+        assert_eq!(in_wsl("althar-host: not found"), said.silent("Ubuntu"));
     }
 }

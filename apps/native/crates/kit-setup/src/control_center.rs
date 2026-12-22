@@ -973,7 +973,7 @@ impl RenderOnce for ControlPicture {
             .child(
                 el(&STYLES, "pictureImage")
                     .tag("span")
-                    .element(self.picture),
+                    .child(El::new().tag("img").styling(div().child(self.picture))),
             )
             .child(el(&STYLES, "pictureTitle").tag("span").text(self.title))
             .child(el(&STYLES, "pictureName").tag("span").text(self.name))
@@ -1018,7 +1018,12 @@ impl RenderOnce for DockPreview {
                 .child(app("dockApp ghost"))
                 .child(
                     app("dockApp")
-                        .child(el(&STYLES, "dockIcon").tag("span").element(self.picture))
+                        .child(
+                            // The picture stands as the web's `<img>`, which `.dockIcon > img` sizes.
+                            el(&STYLES, "dockIcon")
+                                .tag("span")
+                                .child(El::new().tag("img").styling(div().child(self.picture))),
+                        )
                         .child(el(&STYLES, "dockDot").tag("i")),
                 )
                 .child(app("dockApp ghost"))

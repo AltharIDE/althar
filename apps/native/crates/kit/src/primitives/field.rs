@@ -91,6 +91,8 @@ pub struct Field {
     id: ElementId,
     props: FieldProps,
     area: bool,
+    /// Whether an area is pulled by its corner: not where its consumer says `resize: none`.
+    pulled: bool,
     /// Whether it finds in a list it opened, as a `combobox` does.
     combobox: bool,
     /// What is typed is hidden, as a password's is.
@@ -109,8 +111,6 @@ pub struct Field {
     attrs: Vec<(SharedString, SharedString)>,
     given_on: Option<SharedString>,
     selects: bool,
-    /// Whether the person pulls an area taller by its corner (`resize: vertical`).
-    pulls: bool,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -128,9 +128,9 @@ impl Field {
         Field::made(id.into(), true)
     }
 
-    /// Keeps an area as tall as it is given (`resize: none`), with no corner to pull.
+    /// An area as tall as its consumer makes it, with no corner to pull (`resize: none`).
     pub fn fixed(mut self) -> Field {
-        self.pulls = false;
+        self.pulled = false;
         self
     }
 
@@ -139,6 +139,7 @@ impl Field {
             id,
             props: FieldProps::default(),
             area,
+            pulled: area,
             combobox: false,
             masked: false,
             read_only: false,
@@ -152,7 +153,6 @@ impl Field {
             given_on: None,
             selects: false,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
-            pulls: area,
             style: StyleRefinement::default(),
         }
     }
@@ -727,7 +727,7 @@ impl RenderOnce for Field {
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
         // How tall the person pulled an area holds over its rows, and over what its consumer gives it.
-        let grip = self.pulls.then(|| {
+        let grip = self.pulled.then(|| {
             let id = (self.id.clone(), "pulled");
             let pulled = window.use_keyed_state(id, cx, |_, _| Pulled::default());
             let tall = rows as f32 * SIZE * AREA_LINE + AREA_PAD_Y * 2.;
@@ -1094,6 +1094,7 @@ mod tests {
     }
 
     /// An area is pulled taller by its corner, wherever the pointer goes meanwhile, and never shorter than a line.
+    #[cfg(feature = "test-support")]
     #[test]
     fn an_area_is_pulled_by_its_corner() {
         let mut app = app();

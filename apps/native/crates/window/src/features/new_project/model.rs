@@ -17,7 +17,7 @@ use althar_contract::{
 use futures_lite::future::BoxedLocal;
 
 use super::draft::{Draft, DraftFolder, DraftHome, DraftIssues, DraftPlan, Drafting, Named, Way};
-use super::setup::{Choices, Setup, SetupReads, choices, setup, words_of};
+use super::setup::{Choices, May, Setup, SetupReads, choices, setup, words_of};
 use crate::features::connections::walk::{Connect, Opens};
 use crate::features::workspaces::folder_offer::FolderOffer;
 use crate::host::{ClonePlace, FoundRepository, Hosted};
@@ -318,6 +318,19 @@ impl NewProjectModel {
             .watch(read, true, move || scope.changed())
     }
 
+    /// What this window may do for a project on its workspace, as the workspace says.
+    fn may(&self) -> May {
+        let calls = self.workspace.calls();
+        let elsewhere = self.workspace.id != HERE;
+        May {
+            publishes: calls.can_call("ListRepositoryOwners")
+                && calls.can_call("PublishRepository"),
+            tracks: calls.can_call("ListContainers") && calls.can_call("SetProjectTracker"),
+            connects: !elsewhere || calls.can_call("ConnectToken"),
+            elsewhere,
+        }
+    }
+
     /// The repositories on the hosts connected, as read so far, found by what is typed.
     fn hosts(&self, draft: &Draft, list: Option<&ConnectionList>) -> HostRepositories {
         self.lists.shown(list, &draft.query, &words_of(&draft.name))
@@ -347,7 +360,7 @@ impl NewProjectModel {
             }
         }
         let hosts = self.hosts(&draft, list.as_deref());
-        let chosen = choices(&draft, list.as_deref(), hosts.code_hosts());
+        let chosen = choices(&draft, list.as_deref(), hosts.code_hosts(), self.may());
         let mut watching = self.watching.borrow_mut();
         let owners = chosen.owners_of();
         if watching.owners.as_ref().map(|(id, _)| id.as_str()) != owners {
@@ -403,7 +416,7 @@ impl NewProjectModel {
         let list = list.as_deref();
         let projects = self.projects();
         let hosts = self.hosts(&draft, list);
-        let chosen = choices(&draft, list, hosts.code_hosts());
+        let chosen = choices(&draft, list, hosts.code_hosts(), self.may());
         // Every project's repository on this computer, by its root, with the project's name.
         let roots: Vec<(String, String)> = {
             let watching = self.watching.borrow();
@@ -489,7 +502,13 @@ impl NewProjectModel {
             },
             usual: self.usual.cloned(),
             setup: self.setup(&draft, &hosts, &chosen),
-            hosts,
+            hosts: {
+                // One it can't connect from here isn't offered.
+                let connects = self.may().connects;
+                let mut hosts = hosts;
+                hosts.hosts.retain(|host| host.connected || connects);
+                hosts
+            },
             draft,
         }
     }

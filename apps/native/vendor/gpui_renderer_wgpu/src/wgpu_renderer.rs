@@ -471,7 +471,9 @@ impl WgpuRenderer {
         }
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            // Copied from, where the platform lets it be, for what fades as one.
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (surface_caps.usages & wgpu::TextureUsages::COPY_SRC),
             format: surface_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -1431,12 +1433,21 @@ impl WgpuRendererCore {
 
         let mut backdrops = self.backdrops_for(scene);
         let window_view = frame_view;
-        let own_view = backdrops.as_mut().map(|backdrops| {
+        // Copies are made of what the window's own texture holds, where it can be copied from; a blur samples one, so a
+        // frame that has one is drawn into a texture of its own.
+        let direct = window_view
+            .texture()
+            .usage()
+            .contains(wgpu::TextureUsages::COPY_SRC)
+            && (scene.backdrops.iter())
+                .all(|backdrop| !matches!(backdrop.kind, gpui::BackdropKind::Blur));
+        let own_view = backdrops.as_mut().and_then(|backdrops| {
             backdrops.begin(
                 &self.resources().device,
                 size,
                 scene.backdrops.len(),
                 scene.kept,
+                direct,
             )
         });
         let frame_view = own_view.as_ref().unwrap_or(window_view);
@@ -1486,7 +1497,7 @@ impl WgpuRendererCore {
                 queries.pass_began(&mut pass);
             }
             if let Some((backdrops, blurred)) = backdrops.as_ref().zip(blurred.take()) {
-                backdrops.draw(&blurred, &mut pass);
+                backdrops.draw(&self.resources().device, &blurred, &mut pass);
             }
             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
 
@@ -1613,7 +1624,8 @@ impl WgpuRendererCore {
                     backdrops.blur(device, queue, &mut encoder, index, backdrop, size)
                 }
                 gpui::BackdropKind::Keep(group) => {
-                    backdrops.keep(device, &mut encoder, backdrop, group, size);
+                    let window = window_view.texture();
+                    backdrops.keep(device, &mut encoder, window, backdrop, group, size);
                     None
                 }
                 gpui::BackdropKind::LayBack { group, .. } => {
