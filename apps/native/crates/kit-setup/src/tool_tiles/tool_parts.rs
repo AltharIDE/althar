@@ -218,7 +218,7 @@ impl RenderOnce for TileLine {
             tone => {
                 let line = ControlLine::new(tone.map(|_| ControlTone::Yours));
                 match self.words {
-                    Said::Words(words) => line.child(words),
+                    Said::Words(words) => line.words(words),
                     other => line.child(other.into(El::new())),
                 }
                 .into_any_element()

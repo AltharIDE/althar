@@ -47,7 +47,7 @@ use std::time::Duration;
 use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
-use althar_window::views::{Screen, ThreadScreen, WindowView};
+use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
@@ -72,13 +72,6 @@ static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's folder picker asks it once the welcome is ported"
-    )
-)]
 pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
 }
@@ -326,9 +319,26 @@ async fn run(
             }
             None => Err("the app has no edge".into()),
         },
+        // What the edge shows: the sheet, or the island round the notch.
+        ["tray", "tree"] => match edge.and_then(|edge| edge.shown_window()) {
+            Some(window) => tree(window, cx),
+            None => Err("the edge shows nothing".into()),
+        },
+        // The pointer onto the island, or off it, as the watch on it says where there is one to move.
+        ["tray", "point", on] => match edge {
+            Some(edge) => {
+                cx.update(|cx| edge.point(*on == "on", cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".into()),
+        },
         ["tray", "state"] => Ok(json!({
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
+            "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
+                "visible": stands.visible,
+                "pointed": stands.pointed,
+            })),
         })),
         ["quit"] => {
             // Asked once this line is answered: the app may be gone before another is read.
@@ -689,7 +699,7 @@ async fn through(
 }
 
 /// How far down the conversation is scrolled, in px.
-fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
+fn scrolled(thread: &Entity<TaskScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
 
@@ -887,8 +897,8 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "whole": thread.whole(),
             "ready": thread.ready(),
             "made": thread.views_made(),
-            "composer": thread.composer().text(),
-            "unsent": thread.composer().failed(),
+            "composer": thread.model().composing().drafts.text(thread.model().draft()),
+            "unsent": thread.conversation().error(),
         })
     });
     let workspace = &navigator.asked().workspace;
