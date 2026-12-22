@@ -244,6 +244,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    kit's `tests/looped.rs` and `tests/looped_same.rs` hold it to what drawing anew shows.
 44. **Where the pointer is now** (`gpui`). A window that lets the pointer through hears none, and the one call that asked
    the system afresh, `bounds_changed`, also asked for a frame. `Window::pointer_now` only asks.
+45. **What a Mac's window shows, read back in a release too** (`gpui`, `gpui_platform_apple`, `gpui_platform_macos`).
+   `Window::render_to_image` was a test build's alone; a report's picture of the window is one (crates/app/src/picture.rs).
 
 ### What the patches don't do yet
 
