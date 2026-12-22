@@ -950,7 +950,7 @@ fn makers(id: &ElementId, runtimes: Option<&[RuntimeEntry]>, label: &str) -> El 
 
 /// The ground over the light, by what `.field`'s mask lets go of: all of it down to a fifth of the way, 60% at 55%, and
 /// none at its foot.
-fn veil(cx: &App) -> AnyElement {
+pub(crate) fn veil(cx: &App) -> AnyElement {
     let ground = colour(cx.theme().tokens.n_2);
     let part = |share: f32, from: f32, to: f32| {
         div()

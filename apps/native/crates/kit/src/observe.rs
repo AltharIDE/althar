@@ -113,6 +113,28 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     let _ = focus;
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SAID_X: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where a press the gallery's play makes says it is across the window (`clientX`), until said `None`: Testing
+/// Library's `userEvent.click` presses the element but says 0, and a part that reads where it was pressed reads that.
+pub fn say_press_x(x: Option<f32>) {
+    #[cfg(feature = "test-support")]
+    SAID_X.set(x);
+    #[cfg(not(feature = "test-support"))]
+    let _ = x;
+}
+
+/// Where a press at `x` says it is: `x`, unless a play says otherwise ([`say_press_x`]).
+pub fn press_x(x: f32) -> f32 {
+    #[cfg(feature = "test-support")]
+    return SAID_X.get().unwrap_or(x);
+    #[cfg(not(feature = "test-support"))]
+    x
+}
+
 /// Forgets what was said for a part that wasn't observed after all.
 pub fn unsay() {
     #[cfg(feature = "test-support")]
@@ -367,6 +389,20 @@ pub fn beside_text(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
     }
 }
 
+/// A still copy of what has gone, fading: hidden from assistive technology, as the web's clone is, so nothing in it is a
+/// node of the tree. Itself, unless the gallery is reading.
+pub fn still_copy(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::StillCopy(element).into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        element
+    }
+}
+
 /// What `.part()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type NamedPart<E> = recording::Observed<E>;
@@ -401,6 +437,22 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         {
             let _ = name;
             self
+        }
+    }
+
+    /// A still copy of a part, going as the part itself has gone: another of its name, as the web's copy is.
+    fn going_part(self, name: &'static str) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(name, &mut hasher);
+            part.kept = Some(std::hash::Hasher::finish(&hasher));
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            self.part(name)
         }
     }
 
@@ -619,6 +671,8 @@ mod recording {
         static ABOVE: RefCell<Vec<Above>> = const { RefCell::new(Vec::new()) };
         /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
         static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+        /// Whether what is prepainted now is in a still copy ([`super::still_copy`]).
+        static COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// What was said of the part observed next ([`super::say`]).
         pub(crate) static SAID: std::cell::Cell<Option<super::Said>> =
             const { std::cell::Cell::new(None) };
@@ -644,6 +698,26 @@ mod recording {
     thread_local! {
         /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
         static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// The lines with a box set among their words, and those words run by run ([`runs_of`]).
+        static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Keeps the runs of words of a line with a box (a picker, a chip) set among them.
+    pub(crate) fn set_among(line: &PaintedText, runs: Vec<PaintedText>) {
+        if RECORDS.get() {
+            AMONG.with(|among| among.borrow_mut().push((line.clone(), runs)));
+        }
+    }
+
+    /// The runs of words of a line painted since [`begin_frame`] between the boxes set among them, each where it
+    /// stands: none for a line of words alone.
+    pub fn runs_of(line: &PaintedText) -> Vec<PaintedText> {
+        AMONG.with(|among| {
+            (among.borrow().iter())
+                .find(|(whole, _)| whole.bounds == line.bounds && whole.text == line.text)
+                .map(|(_, runs)| runs.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// Records what is drawn from now on, or none of it: an app that is read now and then
@@ -657,10 +731,50 @@ mod recording {
         LAYER.set((0, 0));
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
+        AMONG.with(|among| among.borrow_mut().clear());
         let gone = FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
-        if let Some(gone) = gone {
+        if let Some(mut gone) = gone {
+            // What its node says of an element's state is its attribute on the web.
+            let nodes: HashMap<u64, usize> = (gone.nodes.iter().enumerate())
+                .map(|(at, node)| (node.id, at))
+                .collect();
+            for one in &mut gone.dom {
+                let Some(at) = one.node.and_then(|id| nodes.get(&id)) else {
+                    continue;
+                };
+                let node = &gone.nodes[*at].node;
+                let toggled = match node.role() {
+                    accesskit::Role::Button => "aria-pressed",
+                    _ => "aria-checked",
+                };
+                let said = [
+                    ("aria-expanded", node.is_expanded()),
+                    ("aria-selected", node.is_selected()),
+                    (
+                        toggled,
+                        (node.toggled()).map(|toggled| toggled == accesskit::Toggled::True),
+                    ),
+                ];
+                for (name, value) in said {
+                    if let Some(value) = value
+                        && one.attrs.iter().all(|(own, _)| own.as_ref() != name)
+                    {
+                        one.attrs.push((name.into(), value.to_string().into()));
+                    }
+                }
+            }
             LAST.with(|last| last.borrow_mut().insert(key(window), gone.dom));
         }
+    }
+
+    /// How much the window has drawn since [`begin_frame`]: more once it is drawn again with none begun, as a test's
+    /// window is when something changes what it shows.
+    pub fn drawn(window: &Window) -> usize {
+        FRAMES.with(|frames| {
+            (frames.borrow().get(&key(window))).map_or(0, |frame| {
+                frame.nodes.len() + frame.parts.len() + frame.dom.len()
+            })
+        })
     }
 
     /// The elements of the kit's CSS engine the frame before this one drew ([`dom`]): what a selector is read
@@ -756,6 +870,59 @@ mod recording {
                     frame.beside.push(start..end);
                 }
             });
+        }
+    }
+
+    /// An element nothing in is a node of the tree ([`super::still_copy`]).
+    pub struct StillCopy(pub(super) gpui_kit::AnyElement);
+
+    impl Element for StillCopy {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.0.request_layout(window, cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let around = COPY.replace(true);
+            self.0.prepaint(window, cx);
+            COPY.set(around);
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            self.0.paint(window, cx);
         }
     }
 
@@ -892,7 +1059,8 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) -> Self::PrepaintState {
-            if !RECORDS.get() {
+            let node = self.part.is_none() && self.dom.is_none();
+            if !RECORDS.get() || (node && COPY.get()) {
                 let prepainted = self
                     .inner
                     .prepaint(id, inspector, bounds, layout, window, cx);
@@ -992,11 +1160,29 @@ mod recording {
                         return false;
                     };
                     match parts.get_mut(at) {
+                        // One the component moves between the two (a morph's glide) is as large where it moves it to,
+                        // and is drawn there: the move is the element's own.
                         Some(part)
                             if part.styled
                                 && Some(part.name) == self.part
-                                && part.laid == bounds =>
+                                && part.laid.size == bounds.size =>
                         {
+                            let by = bounds.origin - part.laid.origin;
+                            let own = part.moves.unwrap_or_default();
+                            let scale = match part.bounds.size.width > gpui_kit::px(0.) {
+                                true => drawn.size.width / part.bounds.size.width,
+                                false => 1.,
+                            };
+                            if by != gpui_kit::Point::default() || scale != 1. {
+                                let [x, y, wide, tall] = own.shift;
+                                part.moves = Some(super::Moves {
+                                    shift: [x + f32::from(by.x), y + f32::from(by.y), wide, tall],
+                                    scale: own.scale * scale,
+                                    ran: true,
+                                    ..own
+                                });
+                                (part.laid, part.bounds) = (bounds, drawn);
+                            }
                             part.looped = self.looping.or(part.looped);
                             part.styled = false;
                             true

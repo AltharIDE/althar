@@ -53,16 +53,18 @@
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
+    f32::consts::FRAC_PI_2,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
     AbsoluteLength, AnyElement, App, Bounds, BoxShadow, DefiniteLength, Div, Element, ElementId,
     Entity, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, Length, MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce,
-    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
+    IntoElement, LayoutId, Length, LoopMotion, LoopPose, MouseButton, ParentElement, Pixels,
+    Radians, Refineable as _, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, MotionStatus, Transition as Policy, transition_with_status},
     canvas, div, point, px,
 };
@@ -81,6 +83,10 @@ use super::{
 use crate::{
     ActiveTheme,
     control::{Pointer, Premultiplied, outline},
+    foundations::{
+        ByScene, MovedByScene,
+        loops::{seen, seen_over},
+    },
     motion::{self, Moved},
     observe::Observe as _,
     text::{
@@ -119,6 +125,7 @@ pub struct El {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     children: Vec<Child>,
 }
@@ -142,6 +149,7 @@ impl El {
             supplied: 0,
             observed: false,
             finish: None,
+            sampled: None,
             refine: None,
             children: Vec::new(),
         }
@@ -262,6 +270,14 @@ impl El {
     /// what wraps it, as `.aria(…).observe()` does.
     pub fn finish(mut self, finish: impl FnOnce(Stateful<Div>) -> AnyElement + 'static) -> El {
         self.finish = Some(Box::new(finish));
+        self
+    }
+
+    /// Names it for the motion capture, as the web names an element an animation of its own moves, where what holds it
+    /// eases its colour for it: a word of code among a line's, which keeps nothing from one frame to the next. `kept`
+    /// is which it is, among all of that name in what holds them.
+    pub fn sampled(mut self, name: &'static str, kept: u64) -> El {
+        self.sampled = Some((name, kept));
         self
     }
 
@@ -742,7 +758,7 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> T {
     let eased = transition_with_status(id, to, policy, window, cx);
-    *ran |= matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
+    *ran |= seen() && matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
     eased.value
 }
 
@@ -881,6 +897,8 @@ struct Look {
     slide: Option<[value::Place; 2]>,
     /// Whether an animation or a transition of its own runs, or has just ended.
     ran: bool,
+    /// What the scene moves it by for ever, on top of the rest.
+    moved: Option<(LoopMotion, ByScene)>,
 }
 
 impl Look {
@@ -949,6 +967,7 @@ impl Look {
             round: None,
             slide: css.extra.layers_at,
             ran: false,
+            moved: None,
         }
     }
 
@@ -1025,6 +1044,7 @@ impl Look {
                 })),
                 (_, to) => to,
             },
+            moved: self.moved.clone(),
         }
     }
 }
@@ -1107,7 +1127,10 @@ fn sample(
     property(&declared.shadows, |look, at| {
         look.shadows = at.shadows.clone()
     });
-    property(&declared.opacity, |look, at| look.opacity = at.opacity);
+    // An easing that overshoots takes it past 1, where a browser holds it.
+    property(&declared.opacity, |look, at| {
+        look.opacity = at.opacity.clamp(0., 1.)
+    });
     property(&declared.scale, |look, at| {
         (look.scale, look.across) = (at.scale, at.across)
     });
@@ -1118,6 +1141,87 @@ fn sample(
     property(&declared.slide, |look, at| look.slide = at.slide);
     property(&declared.clip, |look, at| look.clip = at.clip);
     look
+}
+
+/// An animation that touches only where its element is and how opaque, which the scene then moves it by for ever, painted
+/// once ([`crate::foundations::looped`]).
+struct SceneMotion {
+    base: Look,
+    /// Whether it fades it, and whether it moves it.
+    fades: bool,
+    moves: bool,
+    frames: Vec<(f32, Look)>,
+    declared: Declared,
+    animation: Animation,
+}
+
+impl SceneMotion {
+    fn of(base: &Look, frames: &[(f32, Css)], animation: &Animation, em: f32) -> Option<Self> {
+        let declared = Declared::of(frames);
+        let any = |declares: &[bool]| declares.contains(&true);
+        let drawn = [
+            &declared.background,
+            &declared.colour,
+            &declared.border,
+            &declared.shadows,
+        ];
+        let frames: Vec<(f32, Look)> = (frames.iter())
+            .map(|(offset, css)| (*offset, Look::of(css, em)))
+            .collect();
+        // One side squeezed alone (`scaleX()`) is drawn anew.
+        let squeezed = any(&declared.scale) && frames.iter().any(|(_, look)| look.across != 1.);
+        if drawn.into_iter().any(|declares| any(declares)) || squeezed {
+            return None;
+        }
+        Some(Self {
+            base: base.clone(),
+            fades: any(&declared.opacity),
+            moves: any(&declared.scale) || any(&declared.moved),
+            frames,
+            declared,
+            animation: animation.clone(),
+        })
+    }
+
+    /// The element's look at rest, with the scene to move it from `since`, a frame at most each `every`.
+    fn look(self, duration: Duration, since: Instant, every: Duration, by: ByScene) -> Look {
+        let mut look = self.base.clone();
+        look.ran = true;
+        if self.fades {
+            look.opacity = 1.;
+        }
+        if self.moves {
+            (look.scale, look.turns) = (1., 0.);
+            (look.dx, look.dy, look.sx, look.sy) = (0., 0., 0., 0.);
+        }
+        // There and back is one round.
+        let runs = if self.animation.alternate { 2 } else { 1 };
+        let motion = LoopMotion::new(duration * runs, since, move |at| {
+            let ran = at * runs as f32;
+            let run = (ran.floor() as u32).min(runs - 1);
+            let mut progress = ran - run as f32;
+            if self.animation.reverse != (self.animation.alternate && run == 1) {
+                progress = 1. - progress;
+            }
+            let easing = self.animation.easing;
+            let now = sample(&self.base, &self.frames, &self.declared, progress, |at| {
+                easing.sample(at)
+            });
+            let mut pose = LoopPose::default();
+            if self.fades {
+                pose.opacity = now.opacity;
+            }
+            if self.moves {
+                pose.shift = point(now.dx, now.dy);
+                pose.share = point(now.sx, now.sy);
+                pose.scale = point(now.scale, now.scale);
+                pose.turn = Radians(now.turns * FRAC_PI_2);
+            }
+            pose
+        });
+        look.moved = Some((motion.every(every), by));
+        look
+    }
 }
 
 /// An animation that is running on an element: which, and since when.
@@ -1251,6 +1355,7 @@ struct Part {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
     followed: Option<Entity<Followed>>,
@@ -1388,6 +1493,7 @@ impl Build {
             supplied: el.supplied,
             observed: el.observed,
             finish: el.finish,
+            sampled: el.sampled,
             refine: el.refine,
             kids: Vec::new(),
             followed: None,
@@ -1676,12 +1782,14 @@ impl Build {
                     .iter()
                     .rev()
                     .find(|spec| spec.property == "all" || names.contains(&&*spec.property))?;
-                let easing = spec.easing;
+                let easing = extra.transition_easing.unwrap_or(spec.easing);
                 Some((
                     ElementId::from((key.clone(), name)),
-                    Policy::new(extra.transition_duration.unwrap_or(spec.duration))
-                        .delay(extra.transition_delay.unwrap_or(spec.delay))
-                        .ease(move |progress| easing.sample(progress)),
+                    Policy::new(seen_over(
+                        extra.transition_duration.unwrap_or(spec.duration),
+                    ))
+                    .delay(extra.transition_delay.unwrap_or(spec.delay))
+                    .ease(move |progress| easing.sample(progress)),
                 ))
             };
             if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
@@ -1768,9 +1876,11 @@ impl Build {
             }
         }
         for (index, animation) in animations.iter().enumerate() {
-            if let Some(animated) =
-                self.animated(node, &key, index, animation, css, &look, em, window, cx)
-            {
+            // Two on one element are mixed here: the scene moves it by one.
+            let alone = animations.len() == 1;
+            if let Some(animated) = self.animated(
+                node, &key, index, animation, alone, css, &look, em, window, cx,
+            ) {
                 look = animated;
                 ran = true;
             }
@@ -1787,6 +1897,7 @@ impl Build {
         key: &ElementId,
         index: usize,
         animation: &Animation,
+        alone: bool,
         css: &Css,
         look: &Look,
         em: f32,
@@ -1858,7 +1969,16 @@ impl Build {
         // One that runs for ever doesn't ask while the gallery samples motion, which draws every frame itself and
         // doesn't wait for it, as the web's doesn't wait for an infinite CSS animation.
         let unasked = crate::foundations::loops::sampled() || crate::foundations::loops::held();
-        if live && !paused && !(looping && unasked) {
+        if live && !paused && looping && alone && !unasked {
+            let kept = SharedString::from(format!("css-animation-{index}"));
+            if let Some(scene) = SceneMotion::of(look, &frames, animation, em)
+                && let Some(by) = ByScene::of((key.clone(), kept), window, cx)
+            {
+                let every = crate::foundations::loops::pace(window);
+                return Some(scene.look(duration, started + delay, every, by));
+            }
+            crate::foundations::loops::ask(window, cx);
+        } else if live && !paused && !looping {
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -2088,6 +2208,7 @@ impl Build {
                 crate::observe::unsay();
             }
         } else if crate::observe::READS
+            && self.parts[at].sampled.is_none()
             && let Some(look) = look.filter(|look| look.ran)
             && let Some(name) = part_name(&self.tree, self.parts[at].node)
         {
@@ -2101,6 +2222,20 @@ impl Build {
                 look.colour,
                 None,
                 look.moves(),
+            ));
+        }
+        if let (true, Some((name, kept))) = (crate::observe::READS, self.parts[at].sampled) {
+            span = span.host(crate::observe::styled_part(
+                div().size_full().into_any_element(),
+                name,
+                Some(kept),
+                None,
+                css.colour,
+                None,
+                crate::observe::Moves {
+                    ran: true,
+                    ..Default::default()
+                },
             ));
         }
         pieces.push(Piece::Open(Box::new(span)));
@@ -2887,6 +3022,17 @@ impl Build {
 
 /// `element` drawn turned, moved and scaled as `look` has it, about its origin, and laid out where it is.
 fn placed(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
+    let element = placed_still(element, css, look);
+    let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
+    match look.moved.clone() {
+        Some((motion, by)) => MovedByScene::new(element, motion, by)
+            .origin(point(x, y))
+            .into_any_element(),
+        None => element,
+    }
+}
+
+fn placed_still(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
     let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
     let element = match look.turns.rem_euclid(4.) == 0. {
         true => element,
@@ -3574,6 +3720,7 @@ mod tests {
             round: None,
             slide: None,
             ran: false,
+            moved: None,
         };
         let frame = |opacity: f32, dy: f32| Look {
             opacity,
@@ -4726,12 +4873,11 @@ mod tests {
         assert_eq!(f32::from(moved.origin.x - base.origin.x), 18.);
     }
 
-    /// A size or a margin of `calc()` of a share and px isn't laid out as its share alone: GPUI's lengths are one or
-    /// the other, so it isn't read and what was declared before it stands. A row as wide as its box and the gutters
-    /// its margins reach into is so with its width left `auto`.
+    /// A size of `calc()` of a share and px is laid out by both, and takes the place of the one declared before it: a
+    /// row as wide as its box and the gutters its margins reach into, and a `min-height` of 46% of 200px and 38px.
     #[cfg(feature = "test-support")]
     #[test]
-    fn calc_of_a_share_and_px_keeps_the_earlier_size() {
+    fn calc_of_a_share_and_px_is_laid_out_by_both() {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
             div()
@@ -4760,7 +4906,7 @@ mod tests {
         let tall = bounds_of(cx, Role::Note);
         assert_eq!(f32::from(row.origin.x - edge.origin.x), -8.);
         assert_eq!(f32::from(row.size.width - edge.size.width), 16.);
-        assert_eq!(f32::from(tall.size.height), 30.);
+        assert_eq!(f32::from(tall.size.height), 130.);
     }
 
     /// `box-sizing: content-box`: a size is the content box's, the padding and the border added around it, so a row
@@ -4855,28 +5001,31 @@ mod tests {
                 )
                 .into_any_element()
         });
-        let quads = cx.update(|window, _| window.painted_quads());
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
         let line = |width: f32| {
             let mut found = quads
                 .iter()
-                .filter(|quad| quad.bounds.size.width.as_f32() == width)
+                .filter(|quad| quad.bounds.size.width.as_f32() == width * scale)
                 .filter(|quad| {
                     quad.border_widths.top.as_f32() > 0. || !quad.background.is_transparent()
                 })
                 .map(|quad| quad.border_style);
             found.next().expect("a box that wide")
         };
-        assert_eq!(line(31.), BorderStyle::Dashed);
-        assert_eq!(line(32.), BorderStyle::Dotted);
-        assert_eq!(line(33.), BorderStyle::Solid);
-        assert_eq!(line(44.), BorderStyle::Dashed);
+        assert_eq!(line(31.), gpui_kit::BorderStyle::Dashed);
+        assert_eq!(line(32.), gpui_kit::BorderStyle::Dotted);
+        assert_eq!(line(33.), gpui_kit::BorderStyle::Solid);
+        assert_eq!(line(44.), gpui_kit::BorderStyle::Dashed);
         assert!(
             quads.iter().any(|quad| {
-                quad.border_style == BorderStyle::Dotted
-                    && quad.bounds.size.height.as_f32() == 1.
-                    && quad.border_widths.top.as_f32() == 1.
+                quad.border_style == gpui_kit::BorderStyle::Dotted
+                    && quad.border_widths.top.as_f32() > 0.
+                    && quad.border_widths.bottom.as_f32() == 0.
             }),
-            "the underline"
+            "the underline is among {:?}",
+            (quads.iter())
+                .map(|quad| (quad.bounds, quad.border_style, quad.border_widths.top))
+                .collect::<Vec<_>>()
         );
     }
 
@@ -4937,6 +5086,42 @@ mod tests {
         assert_eq!(f32::from(item.origin.x - block.origin.x), 21.);
     }
 
+    /// A worktree's folder in TaskParts: a line cut short (`min-width: 0`) in two grids that say the same, in two that
+    /// say nothing. However long its words, Chromium holds every one of them to the panel's width.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_line_cut_short_holds_no_grid_open() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let grid = |id: &'static str| El::new().id(id).style("display", "grid");
+            let line = El::new()
+                .id("line")
+                .style("display", "flex")
+                .style("min-width", "0")
+                .child(
+                    El::new()
+                        .id("words")
+                        .style("overflow", "hidden")
+                        .style("white-space", "nowrap")
+                        .text("~/Library/Application Support/Althar/worktrees/kestrel/refunds"),
+                );
+            div()
+                .w(px(200.))
+                .child(
+                    grid("list").child(
+                        grid("body").child(
+                            seen("inner", Role::Heading, "auto")
+                                .style("display", "grid")
+                                .style("min-width", "0")
+                                .child(grid("where").style("min-width", "0").child(line)),
+                        ),
+                    ),
+                )
+                .into_any_element()
+        });
+        assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 200.);
+    }
+
     /// TaskLaunch's `.words` (`display: inline-block`), all its title holds: its words wrap in the title's width, and
     /// the title is as tall as their lines.
     #[cfg(feature = "test-support")]
@@ -4944,25 +5129,29 @@ mod tests {
     fn an_inline_block_alone_is_as_tall_as_its_words_wrap() {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
-            let words = |id: &'static str, role: Role, width: &'static str| {
-                seen(id, role, "auto")
-                    .style("width", width)
-                    .style("font-size", "14px")
-                    .style("line-height", "20px")
-                    .child(
-                        El::new()
-                            .tag("span")
-                            .style("display", "inline-block")
-                            .text("Backfill idempotency keys on refunds"),
-                    )
-            };
+            let words =
+                |id: &'static str, role: Role, width: &'static str, display: &'static str| {
+                    seen(id, role, "auto")
+                        .style("width", width)
+                        .style("font-size", "14px")
+                        .style("line-height", "20px")
+                        .child(
+                            El::new()
+                                .tag("span")
+                                .style("display", display)
+                                .text("Backfill idempotency keys on refunds"),
+                        )
+                };
             div()
                 .w(px(600.))
-                .child(words("narrow", Role::Heading, "150px"))
-                .child(words("wide", Role::Note, "600px"))
+                .child(words("narrow", Role::Heading, "150px", "inline-block"))
+                .child(words("plain", Role::Image, "150px", "inline"))
+                .child(words("wide", Role::Note, "600px", "inline-block"))
                 .into_any_element()
         });
-        assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.height), 40.);
+        let plain = bounds_of(cx, Role::Image).size.height;
+        assert!(f32::from(plain) >= 40.);
+        assert_eq!(bounds_of(cx, Role::Heading).size.height, plain);
         assert_eq!(f32::from(bounds_of(cx, Role::Note).size.height), 20.);
     }
 
@@ -5782,10 +5971,9 @@ mod tests {
                 // LiveDot's `ping`: from scale(0.6) to scale(1.7) at 70%, here over a second, linear.
                 el(&DOT, "dot")
                     .id("dot")
-                    .on(div().id("dot").role(Role::Image))
-                    .observed()
                     .style("width", "100px")
                     .style("height", "100px")
+                    .style("background", "#f00")
                     .style("animation", "ping 1s linear infinite")
                     .style(
                         "animation-play-state",
@@ -5794,8 +5982,18 @@ mod tests {
                     .into_any_element()
             }
         });
-        let width =
-            |cx: &mut gpui_kit::VisualTestContext| f32::from(bounds_of(cx, Role::Image).size.width);
+        // As it shows, whether the scene moves it or it is drawn where it is.
+        let width = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.advance_scene(cx);
+                let quads = window.painted_quads();
+                let red = quads.iter().find(|quad| {
+                    let ink = quad.background.as_solid();
+                    ink.is_some_and(|ink| ink.s > 0.9 && ink.h < 0.01)
+                });
+                red.expect("the dot").bounds.size.width.as_f32() / window.scale_factor()
+            })
+        };
         let at = |run: f32| 100. * (0.6 + 1.1 * run / 0.7);
         after(Duration::from_millis(210), cx);
         let held = width(cx);

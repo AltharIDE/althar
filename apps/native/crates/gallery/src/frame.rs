@@ -79,6 +79,8 @@ pub struct StoryView {
     opened: Option<Instant>,
     /// Whether its forced states apply by now.
     forced: bool,
+    /// Since when nothing but the view asks for frames: what ran has ended.
+    still: Option<Instant>,
 }
 
 impl StoryView {
@@ -93,6 +95,7 @@ impl StoryView {
             root,
             opened: None,
             forced: false,
+            still: None,
         }
     }
 }
@@ -106,7 +109,15 @@ impl Render for StoryView {
         let now = cx.background_executor().now();
         let opened = *self.opened.get_or_insert(now);
         let open = now.duration_since(opened);
-        self.forced |= open >= PSEUDO_AFTER && (!ANIMATING.get() || open >= PSEUDO_AT_LAST);
+        // What is forced shows a frame after the one the last animation ended at, however often that one is drawn.
+        let ended = match ANIMATING.get() {
+            true => {
+                self.still = None;
+                false
+            }
+            false => now > *self.still.get_or_insert(now),
+        };
+        self.forced |= open >= PSEUDO_AFTER && (ended || open >= PSEUDO_AT_LAST);
         let held = !self.forced;
         self.drawing.pseudo.held.set(held);
         if held && !self.drawing.pseudo.rules.is_empty() {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:46:55 +0000
-Subject: [PATCH 47/47] What is laid out on its own keeps its place to a
+Subject: [PATCH 49/49] What is laid out on its own keeps its place to a
  fraction of a pixel
 
 An element laid out as a root and placed (`prepaint_at`: a box in a line of
@@ -14,10 +14,10 @@ that scrolls is whole pixels, as before.
  1 file changed, 8 insertions(+), 5 deletions(-)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 60d0b4a..11790cd 100644
+index 35291ae..debc2aa 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -5524,8 +5524,9 @@ impl Window {
+@@ -5587,8 +5587,9 @@ impl Window {
          self.scale_factor() * self.paint_scale.scale
      }
  
@@ -29,7 +29,7 @@ index 60d0b4a..11790cd 100644
      pub fn with_element_offset<R>(
          &mut self,
          offset: Point<Pixels>,
-@@ -5537,7 +5538,7 @@ impl Window {
+@@ -5600,7 +5601,7 @@ impl Window {
              return f(self);
          };
  
@@ -38,7 +38,7 @@ index 60d0b4a..11790cd 100644
          self.with_absolute_element_offset(abs_offset, f)
      }
  
-@@ -6871,8 +6872,10 @@ impl Window {
+@@ -6934,8 +6935,10 @@ impl Window {
              .unwrap()
              .layout_bounds(layout_id, scale_factor)
              .map(Into::into);

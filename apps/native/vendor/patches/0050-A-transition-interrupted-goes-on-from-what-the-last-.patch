@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 10:50:37 +0000
+Subject: [PATCH 50/50] A transition interrupted goes on from what the last
+ frame showed
+
+A browser makes its style changes between frames, so one that interrupts a
+transition starts from the value the frame before drew, not from where it
+would be by the next.
+---
+ gpui-base/src/motion.rs | 56 ++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 55 insertions(+), 1 deletion(-)
+
+diff --git a/gpui-base/src/motion.rs b/gpui-base/src/motion.rs
+index 647a3a2..8ce8658 100644
+--- a/gpui-base/src/motion.rs
++++ b/gpui-base/src/motion.rs
+@@ -257,6 +257,10 @@ where
+     }
+ }
+ 
++/// The most there is between one frame and the next on a display of 50 Hz or
++/// more.
++const FRAME: Duration = Duration::from_millis(20);
++
+ #[derive(Clone)]
+ struct ValueTransition<T> {
+     from: T,
+@@ -270,6 +274,10 @@ struct ValueTransition<T> {
+     started_at: Instant,
+     reversing_factor: f32,
+     duration: Duration,
++    /// When it was last sampled, and when before that at another time: what
++    /// it last showed is where a transition that interrupts it starts.
++    sampled_at: Instant,
++    sampled_before: Option<Instant>,
+ }
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -337,6 +345,8 @@ impl<T: Interpolate + PartialEq + 'static> TransitionState<T> {
+             started_at: now,
+             reversing_factor: 1.0,
+             duration: policy.duration,
++            sampled_at: now,
++            sampled_before: None,
+         });
+         let snapshot = state.clone();
+         let sampled = sample_transition(
+@@ -398,6 +408,8 @@ where
+         started_at: now,
+         reversing_factor: 1.0,
+         duration: policy.duration,
++        sampled_at: now,
++        sampled_before: None,
+     });
+ 
+     let snapshot = state.read(cx).clone();
+@@ -445,7 +457,19 @@ where
+         };
+     }
+ 
+-    let elapsed = now.saturating_duration_since(snapshot.started_at);
++    // As a browser reads it, whose style changes are made between frames, one
++    // interrupted starts the next from what the last frame showed: the one
++    // just before, as what no frame drew for longer was at no such value.
++    let seen = match snapshot.target != target {
++        false => now,
++        true if snapshot.sampled_at < now => snapshot.sampled_at,
++        true => snapshot.sampled_before.unwrap_or(now),
++    };
++    let seen = match now.saturating_duration_since(seen) <= FRAME {
++        true => seen,
++        false => now,
++    };
++    let elapsed = seen.saturating_duration_since(snapshot.started_at);
+     let (progress, status) = snapshot.policy.progress(elapsed, snapshot.duration);
+     let sampled = snapshot
+         .from
+@@ -483,6 +507,8 @@ where
+             state.started_at = now;
+             state.reversing_factor = reversing_factor;
+             state.duration = duration;
++            state.sampled_at = now;
++            state.sampled_before = None;
+         });
+         let (initial_progress, initial_status) = active_policy.progress(Duration::ZERO, duration);
+         (
+@@ -490,6 +516,20 @@ where
+             initial_status,
+         )
+     } else {
++        let last = snapshot
++            .sampled_at
++            .saturating_duration_since(snapshot.started_at);
++        if snapshot.sampled_at != now
++            && !matches!(
++                snapshot.policy.progress(last, snapshot.duration).1,
++                MotionStatus::Finished
++            )
++        {
++            update(&mut |state| {
++                state.sampled_before = Some(state.sampled_at);
++                state.sampled_at = now;
++            });
++        }
+         (
+             sampled,
+             if snapshot.from == snapshot.target {
+@@ -1179,6 +1219,20 @@ mod tests {
+         assert_eq!(fixture.render(cx, 0.0).value, 0.25);
+     }
+ 
++    /// A frame drawn at 48ms, and the change made before the next, at 64ms: it goes on from what the first showed,
++    /// however often it is drawn at the second.
++    #[gpui::test]
++    fn an_interruption_starts_from_what_the_last_frame_showed(cx: &mut TestAppContext) {
++        let fixture =
++            StatusFixture::open(cx, Transition::new(Duration::from_millis(100)).ease(|t| t));
++        fixture.render(cx, 100.0);
++        cx.executor().advance_clock(Duration::from_millis(48));
++        assert_eq!(fixture.render(cx, 100.0).value, 48.0);
++        cx.executor().advance_clock(Duration::from_millis(16));
++        assert_eq!(fixture.render(cx, 100.0).value, 64.0);
++        assert_eq!(fixture.render(cx, 200.0).value, 48.0);
++    }
++
+     #[gpui::test]
+     fn repeated_reversals_keep_the_logical_start(cx: &mut TestAppContext) {
+         let fixture =

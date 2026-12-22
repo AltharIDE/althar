@@ -57,10 +57,10 @@ pub type MakesSettings =
 pub struct Rooms {
     pub settings: MakesSettings,
     pub automations: Entity<AutomationsScreen>,
+    /// The app's own preferences.
+    pub preferences: Rc<PreferenceStore>,
     /// The window's tabs, which keep the view each project was last on.
     pub tabs: Tabs,
-    /// What the person set for this computer.
-    pub preferences: Rc<PreferenceStore>,
 }
 
 pub struct ProjectScreen {
@@ -135,7 +135,8 @@ impl ProjectScreen {
                 model.conversation().clone(),
                 &scope,
             );
-            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, cx))
+            let preferences = rooms.preferences.clone();
+            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, &preferences, cx))
         };
         let foot = {
             cx.new(|cx| {
@@ -298,6 +299,12 @@ impl ProjectScreen {
                 .push(cx.subscribe(&talk, |this, _, asked: &ChangesTeam, cx| {
                     this.change_team(&asked.task_id, cx)
                 }));
+            let helped = talk.read(cx).composer().downgrade();
+            self.foot.update(cx, |foot, _| {
+                foot.set_on_help(Rc::new(move |fix, printed, cx| {
+                    let _ = helped.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+                }));
+            });
             let ways = {
                 let plans = talk.read(cx).model().plans().room().clone();
                 let (starts, holds, names) = (plans.clone(), plans, talk.clone());
@@ -512,7 +519,10 @@ impl ProjectScreen {
         }
         if let Some(automation) = &search.automation {
             self.automations
-                .update(cx, |all, cx| all.open(automation, cx));
+                .update(cx, |all, cx| match automation.as_str() {
+                    "new" => all.open_new(None, cx),
+                    one => all.open(one, cx),
+                });
         }
     }
 

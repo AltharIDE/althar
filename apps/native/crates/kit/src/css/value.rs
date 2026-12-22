@@ -572,9 +572,11 @@ impl Css {
                 extra.transitions = None;
                 extra.transition_duration = None;
                 extra.transition_delay = None;
+                extra.transition_easing = None;
             }
             "transition-duration" => extra.transition_duration = None,
             "transition-delay" => extra.transition_delay = None,
+            "transition-timing-function" => extra.transition_easing = None,
             "animation" => {
                 extra.animations = None;
                 extra.animation_duration = None;
@@ -664,7 +666,11 @@ impl Css {
                 | "inline-size"
                 | "block-size"
                 | "flex-basis"
-        ) || name.starts_with("margin");
+        ) || name.starts_with("margin")
+            || name.starts_with("background")
+            || name.starts_with("mask")
+            || name.starts_with("-webkit-mask")
+            || name == "clip-path";
         if !whole
             && terms.iter().any(|term| {
                 matches!(term, Term::Function(calc, _) if calc == "calc")
@@ -2757,6 +2763,35 @@ mod tests {
         );
         css.declare("transition", "opacity 200ms linear", &reading);
         assert_eq!(css.extra.transition_delay, None);
+    }
+
+    /// `transition-duration`'s list is each transition's in turn, round again where they are more, and
+    /// `transition-timing-function` is over every one's until a `transition` says them again.
+    #[test]
+    fn a_list_of_durations_is_each_transitions_and_an_easing_every_ones() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mut css = Css::default();
+        css.declare(
+            "transition",
+            "opacity 200ms linear, width 200ms linear, color 200ms linear",
+            &reading,
+        );
+        css.declare("transition-duration", "10ms, 20ms", &reading);
+        css.declare("transition-timing-function", "ease-out", &reading);
+        let transitions = css.extra.transitions.clone().expect("transitions");
+        let lasts: Vec<u128> = (transitions.iter())
+            .map(|transition| transition.duration.as_millis())
+            .collect();
+        assert_eq!(lasts, [10, 20, 10]);
+        assert!(css.extra.transition_easing.is_some());
+        assert_eq!(css.unread, [] as [&str; 0]);
+        css.declare("transition", "opacity 200ms linear", &reading);
+        assert_eq!(css.extra.transition_easing, None);
     }
 
     /// `mask-image: linear-gradient()` is read along the box, from its top or its left, and `content: attr()` as the

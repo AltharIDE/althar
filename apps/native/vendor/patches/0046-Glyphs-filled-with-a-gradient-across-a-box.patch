@@ -1,33 +1,32 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:11:38 +0000
-Subject: [PATCH 44/45] Glyphs filled with a gradient across a box
+Subject: [PATCH 46/49] Glyphs filled with a gradient across a box
 
 CSS's `background-clip: text` fills an element's words with its background.
 `Window::with_paint_ink` colours the glyphs and underlines painted in it by
 stops across a box, cutting each into strips along whole pixels as a mask's
 fade does.
 ---
- gpui/src/scene.rs  | 130 ++++++++++++++++++++++++++++++++++++++++++++-
+ gpui/src/scene.rs  | 129 ++++++++++++++++++++++++++++++++++++++++++++-
  gpui/src/window.rs |  37 ++++++++++++-
- 2 files changed, 163 insertions(+), 4 deletions(-)
+ 2 files changed, 163 insertions(+), 3 deletions(-)
 
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index c4f4c7e..033c9bb 100644
+index 5e79548..e3154f0 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
-@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
+@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
  
  use crate::{
      AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
 -    NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
--    bounds_tree::BoundsTree,
 +    NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
-+    TimedTransformation, bounds_tree::BoundsTree,
++    TimedTransformation,
+     bounds_tree::BoundsTree,
+     looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
  };
- use smallvec::SmallVec;
- use std::{
-@@ -70,6 +70,63 @@ pub struct Scene {
+@@ -78,6 +79,63 @@ pub struct Scene {
      pub(crate) turn: Option<TransformationMatrix>,
      /// What each primitive inserted now fades through ([`crate::Window::with_paint_fade`]), the outermost first.
      pub(crate) fades: Vec<Fade>,
@@ -91,15 +90,15 @@ index c4f4c7e..033c9bb 100644
  }
  
  /// How opaque what is painted is along one axis of the window, in device pixels: a linear mask.
-@@ -151,6 +208,7 @@ impl Scene {
-         self.animations.clear();
+@@ -171,6 +229,7 @@ impl Scene {
+         self.loop_stack.clear();
          self.turn = None;
          self.fades.clear();
 +        self.ink = None;
      }
  
      /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
-@@ -294,6 +352,24 @@ impl Scene {
+@@ -402,6 +461,24 @@ impl Scene {
              Some(turn) => primitive.turned(turn),
              None => primitive,
          };
@@ -121,10 +120,10 @@ index c4f4c7e..033c9bb 100644
 +    }
 +
 +    fn insert_faded(&mut self, primitive: Primitive) -> bool {
-         if self.fades.is_empty() {
-             return self.insert_drawn(primitive);
+         if let Some(within) = self.loop_stack.last() {
+             return self.insert_in_loop(primitive, *within);
          }
-@@ -380,9 +456,11 @@ impl Scene {
+@@ -578,9 +655,11 @@ impl Scene {
          // What is replayed was kept as it was drawn: already turned and faded, where it was.
          let turn = self.turn.take();
          let fades = std::mem::take(&mut self.fades);
@@ -136,7 +135,7 @@ index c4f4c7e..033c9bb 100644
      }
  
      fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
-@@ -727,6 +805,20 @@ impl Primitive {
+@@ -993,6 +1072,20 @@ impl Primitive {
          }
      }
  
@@ -155,9 +154,9 @@ index c4f4c7e..033c9bb 100644
 +    }
 +
      /// The primitive cut to `bounds`, `opacity` as opaque. A surface and a native view are cut alone.
-     fn faded(mut self, bounds: Bounds<ScaledPixels>, opacity: f32) -> Primitive {
-         let mask = ContentMask { bounds };
-@@ -1716,6 +1808,40 @@ mod tests {
+     fn faded(self, bounds: Bounds<ScaledPixels>, opacity: f32) -> Primitive {
+         self.dimmed(opacity).cut(bounds)
+@@ -1983,6 +2076,40 @@ mod tests {
          assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
      }
  
@@ -199,7 +198,7 @@ index c4f4c7e..033c9bb 100644
      fn what_is_painted_fades_in_strips() {
          let mut scene = Scene::default();
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index ee8772a..60d0b4a 100644
+index 8720e41..35291ae 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -7,7 +7,7 @@ use crate::profiler;
@@ -212,7 +211,7 @@ index ee8772a..60d0b4a 100644
      AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
      BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
 @@ -19,7 +19,7 @@ use crate::{
-     MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+     MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
      PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
      Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
 -    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
@@ -220,7 +219,7 @@ index ee8772a..60d0b4a 100644
      SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
      SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
      SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
-@@ -5396,6 +5396,39 @@ impl Window {
+@@ -5459,6 +5459,39 @@ impl Window {
          result
      }
  

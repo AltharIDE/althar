@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 08:55:49 +0000
-Subject: [PATCH 43/45] Borders and underlines dashed and dotted as Chromium
+Subject: [PATCH 45/49] Borders and underlines dashed and dotted as Chromium
  strokes them
 
 GPUI's dashes were two and one times the border's width at every width,
@@ -142,10 +142,10 @@ index 4335166..9e8c5ad 100644
                      }),
                      strikethrough: Some(StrikethroughStyle {
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 2dba170..c4f4c7e 100644
+index abbbe19..5e79548 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
-@@ -1152,6 +1152,8 @@ pub enum BorderStyle {
+@@ -1419,6 +1419,8 @@ pub enum BorderStyle {
      Solid = 0,
      /// A dashed border.
      Dashed = 1,
@@ -254,10 +254,10 @@ index 12fa213..044ab8d 100644
              };
              let plain = DecorationRun {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 2548ddf..ee8772a 100644
+index ba72c66..8720e41 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -4191,8 +4191,13 @@ impl Window {
+@@ -4246,8 +4246,13 @@ impl Window {
      ) {
          self.invalidator.debug_assert_paint();
          let underline = self.underline(origin, width, style);
@@ -272,7 +272,7 @@ index 2548ddf..ee8772a 100644
              return;
          }
  
-@@ -4210,21 +4215,25 @@ impl Window {
+@@ -4265,21 +4270,25 @@ impl Window {
              })
              .collect::<SmallVec<[_; 4]>>();
          if exclusions.is_empty() {
@@ -307,7 +307,7 @@ index 2548ddf..ee8772a 100644
          };
          let mut start = bounds.left();
          for exclusion in exclusions {
-@@ -4238,6 +4247,28 @@ impl Window {
+@@ -4293,6 +4302,28 @@ impl Window {
          }
      }
  
@@ -336,7 +336,7 @@ index 2548ddf..ee8772a 100644
      fn underline(&self, origin: Point<Pixels>, width: Pixels, style: &UnderlineStyle) -> Underline {
          Underline {
              order: 0,
-@@ -11690,6 +11721,7 @@ mod tests {
+@@ -11753,6 +11784,7 @@ mod tests {
                  thickness: px(1.),
                  color: None,
                  wavy: true,
@@ -344,7 +344,7 @@ index 2548ddf..ee8772a 100644
                  offset: None,
              };
              let origin = point(px(2.888_183_8), px(15.357_917));
-@@ -11733,6 +11765,7 @@ mod tests {
+@@ -11796,6 +11828,7 @@ mod tests {
                  thickness: px(2.),
                  color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                  wavy: true,
@@ -352,7 +352,7 @@ index 2548ddf..ee8772a 100644
                  offset: None,
              };
              let origin = point(px(-1.25), px(9.25));
-@@ -11792,6 +11825,7 @@ mod tests {
+@@ -11855,6 +11888,7 @@ mod tests {
                  thickness: px(1.),
                  color: None,
                  wavy: true,

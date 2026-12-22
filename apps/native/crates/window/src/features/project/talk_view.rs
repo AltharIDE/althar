@@ -44,36 +44,40 @@ use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::talk::TalkModel;
+use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
-use crate::features::browser::host::opens;
+use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::task::composer_view::AsideParts;
 use crate::features::task::screen::{TaskScreen, open_artifacts};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
-use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::EditorKept;
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
+use crate::shared::composer::chips_view::comment_chips;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, aside_command_of, commands_of, compact_command_of, interrupt_command_of,
     press_of,
 };
+use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
+use crate::shared::models::agents::can_pick;
 use crate::shared::models::choice::Choice;
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
-    Answering, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
+    Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
@@ -140,6 +144,7 @@ pub struct TalkScreen {
     made_of: Option<MadeOf>,
     heard: u64,
     parts: PartReads,
+    automations: Rc<AutomationCards>,
     code: CodeBeside,
     answers: BTreeMap<String, Answering>,
     /// The drafts whose plan the person asked for.
@@ -204,6 +209,7 @@ impl TalkScreen {
                 ));
                 TalkComposer {
                     _hears: composing.hear(model.draft(), &own),
+                    helping: HelpMeFix::new(model.draft(), &composing.drafts, &own),
                     voice: voice_of(&saved, model.draft(), &own, cx),
                     goes: going,
                     model,
@@ -254,8 +260,10 @@ impl TalkScreen {
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
+            automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             code: CodeBeside::new(
-                workspace,
+                workspace.clone(),
+                editors_elsewhere(&workspace.id, cx),
                 thread_id,
                 Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
                 &scope,
@@ -646,8 +654,12 @@ impl TalkScreen {
 
     /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
     /// start again, where the link is to one of the project's that has stopped.
-    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
-        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, cx))
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
+        let model = self.model.clone();
+        let again = Box::new(move |run: PageRun, _: &mut App| {
+            model.run_project(run.opened.runnable_id.as_deref());
+        });
+        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, again, cx));
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -724,15 +736,19 @@ impl TalkScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::HelpRun(run) => {
+                let printed = printed_by(model.workspace(), &run.launch_id);
+                let composer = self.composer.downgrade();
+                cx.spawn(async move |_, cx| {
+                    let printed = printed.await;
+                    let _ =
+                        composer.update(cx, |composer, _| composer.help(&fix_of(&run), printed));
+                })
+                .detach();
+            }
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
-            ThreadAct::OpenUrl(url) => {
-                if let Some(again) = self.opens_address(&url, None, cx) {
-                    model.run_project(again.opened.runnable_id.as_deref());
-                }
-            }
-            ThreadAct::OpenRun(url, run) => {
-                self.opens_address(&url, Some(run), cx);
-            }
+            ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
+            ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             // A review's findings and comments on lines are a task's.
             ThreadAct::OpenFindings { .. } | ThreadAct::OpenComment { .. } => {}
             ThreadAct::OpenArtifact { project_id, .. } => {
@@ -748,6 +764,48 @@ impl TalkScreen {
             | ThreadAct::OpenFile(_) => {}
         }
         cx.notify();
+    }
+
+    /// How the automations' cards of the thread are drawn.
+    fn automation(
+        &self,
+        head: &CoordinatorSnapshot,
+        cx: &mut Context<TalkScreen>,
+    ) -> DrawAutomation {
+        let me = cx.entity().downgrade();
+        let with = CardsWith {
+            project: head.project.name.clone(),
+            known: self
+                .model
+                .models()
+                .map(|known| known.to_vec())
+                .unwrap_or_default(),
+            agents: (self.model.agents().unwrap_or_default().into_iter())
+                .filter(can_pick)
+                .collect(),
+            saved: self.saved.clone(),
+            on_open: Rc::new(move |automation, _, cx| {
+                let _ = me.update(cx, |this, cx| this.open_automation(automation, cx));
+            }),
+        };
+        let cards = self.automations.clone();
+        Rc::new(move |id, card| automation(id, &cards.card(id, card), &with))
+    }
+
+    /// Opens an automation's own page, in the project's Automations.
+    fn open_automation(&mut self, automation: &str, cx: &mut Context<TalkScreen>) {
+        let place = Place {
+            workspace: self.model.workspace().id.clone(),
+            at: At::Project {
+                project_id: self.project_id.clone(),
+                search: ProjectSearch {
+                    room: Some("automations".into()),
+                    section: None,
+                    automation: Some(automation.to_owned()),
+                },
+            },
+        };
+        self.goes.go(place, cx);
     }
 
     /// What the cards of the coordinator's tasks are drawn from.
@@ -862,6 +920,7 @@ impl TalkScreen {
             draws: Rc::new(Draws {
                 newest_artifacts: newest_in_blocks(&blocks),
                 thread_id: self.model.thread_id().to_owned(),
+                task_id: None,
                 project: head.project.name.clone(),
                 worktree: None,
                 session: head.session.clone(),
@@ -872,6 +931,7 @@ impl TalkScreen {
                     Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
                 }),
                 small: None,
+                automation: Some(self.automation(head, cx)),
                 cards: self.model.cards().clone(),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,
@@ -1127,6 +1187,8 @@ pub struct TalkComposer {
     model: Rc<TalkModel>,
     saved: Saved,
     voice: Option<Voice>,
+    /// The help asked for with a run that failed, until it is taken.
+    helping: HelpMeFix,
     goes: Goes,
     /// What the question about clearing the chat is open on.
     asking: Option<ClearKind>,
@@ -1139,6 +1201,14 @@ pub struct TalkComposer {
 }
 
 impl TalkComposer {
+    /// Puts a prompt about a failed run in it, unsent, with the end of what it printed.
+    pub fn help(&self, run: &Fix, output: Option<String>) {
+        let busy = (self.model.head())
+            .and_then(|head| Some(head.session.as_ref()?.turn_running))
+            .unwrap_or_default();
+        self.helping.help(run, output.ok_or(()).map(Some), busy);
+    }
+
     /// Who it tells: the conversation open, or, under the board with the conversation hidden, the coordinator always.
     fn talking_to(&self) -> AsideOpen {
         match self.docked {
@@ -1438,6 +1508,7 @@ impl Render for TalkComposer {
             },
             busy,
             queued: queued.iter().map(kit::queued).collect(),
+            suggestion: self.helping.suggestion().map(Into::into),
             images,
             files,
             file_note: note,
@@ -1496,6 +1567,16 @@ impl Render for TalkComposer {
             .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
             .history(kit::history(&drafts.history(&draft)))
+            .comments(comment_chips(
+                &model.composing().comments,
+                &draft,
+                &reopens(
+                    model
+                        .head()
+                        .map(|head| head.project.id.clone())
+                        .unwrap_or_default(),
+                ),
+            ))
             .commands(match new {
                 true => Vec::new(),
                 false => (self.commands(&head, &me, cx).iter())

@@ -69,13 +69,43 @@ pub struct EdgeScreen {
     _observing: Subscription,
 }
 
-fn kit_project(project: &ProjectRef) -> Option<KitProject> {
+pub(crate) fn kit_project(project: &ProjectRef) -> Option<KitProject> {
     Some(KitProject {
         seed: project.seed.clone().into(),
         ink: serde_json::from_value(serde_json::Value::String(project.ink.as_str().to_owned()))
             .ok()?,
         name: project.name.clone().into(),
     })
+}
+
+/// What waits on the person and what is in progress, as an edge model has it now.
+pub(crate) fn glance_of(model: &EdgeModel) -> HomeGlance {
+    let name = model.agent_name();
+    let none = HashMap::new();
+    let home = model.home();
+    home_glance_of(
+        home.as_ref(),
+        &Glancing {
+            answered: model.answered(),
+            merging: &HashSet::new(),
+            merged_here: &HashSet::new(),
+            // Where the person's chats on no project go, once the native window keeps them.
+            places: &none,
+        },
+        &Saying {
+            refs: &none,
+            agent_name: &name,
+            model_name: &|agent_id, _| name(Some(agent_id)),
+            glance: &|command| {
+                let glance = command_glance(command);
+                Glance {
+                    lines: glance.lines.len(),
+                    has_summary: glance.summary.is_some(),
+                }
+            },
+            now: Timestamp::now(),
+        },
+    )
 }
 
 impl EdgeScreen {
@@ -139,32 +169,7 @@ impl EdgeScreen {
     }
 
     fn glance(&self) -> HomeGlance {
-        let name = self.model.agent_name();
-        let none = HashMap::new();
-        let home = self.model.home();
-        home_glance_of(
-            home.as_ref(),
-            &Glancing {
-                answered: self.model.answered(),
-                merging: &HashSet::new(),
-                merged_here: &HashSet::new(),
-                // Where the person's chats on no project go, once the native window keeps them.
-                places: &none,
-            },
-            &Saying {
-                refs: &none,
-                agent_name: &name,
-                model_name: &|agent_id, _| name(Some(agent_id)),
-                glance: &|command| {
-                    let glance = command_glance(command);
-                    Glance {
-                        lines: glance.lines.len(),
-                        has_summary: glance.summary.is_some(),
-                    }
-                },
-                now: Timestamp::now(),
-            },
-        )
+        glance_of(&self.model)
     }
 
     fn answer(&mut self, call: HomeAsked, allow: bool, cx: &mut Context<EdgeScreen>) {

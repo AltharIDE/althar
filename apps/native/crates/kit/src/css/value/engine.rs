@@ -122,6 +122,8 @@ pub struct Extra {
     pub transition_duration: Option<Duration>,
     /// `transition-delay` set on its own, over every transition's.
     pub transition_delay: Option<Duration>,
+    /// `transition-timing-function` set on its own, over every transition's.
+    pub transition_easing: Option<Easing>,
     pub animation_duration: Option<Duration>,
     pub animation_delay: Option<Duration>,
     pub animation_count: Option<f32>,
@@ -223,7 +225,7 @@ const STEP_START: Easing = Easing::Linear(&[
     LinearPoint::new(1., 1.),
 ]);
 
-fn time(term: &Term) -> Option<Duration> {
+fn time(term: &Term, reading: &Reading) -> Option<Duration> {
     // To the microsecond: a time a float can't hold (120 ms) is itself, not a nanosecond short of it.
     let millis = |number: f32| Duration::from_micros((number.max(0.) * 1000.).round() as u64);
     match term {
@@ -231,6 +233,10 @@ fn time(term: &Term) -> Option<Duration> {
         Term::Dimension(number, unit) if unit == "s" => Some(millis(number * 1000.)),
         Term::Number(zero) if *zero == 0. => Some(Duration::ZERO),
         Term::Token(Token::Duration(duration)) => Some(*duration),
+        // `calc(var(--i) * 90ms + 80ms)`.
+        Term::Function(name, inner) if name == "calc" => {
+            super::calc::calc_ms(inner, reading).map(millis)
+        }
         _ => None,
     }
 }
@@ -287,7 +293,7 @@ fn transitions(terms: &[Term], reading: &Reading) -> Option<Vec<Transition>> {
             };
             let mut times = 0;
             for term in item {
-                if let Some(time) = time(term) {
+                if let Some(time) = time(term, reading) {
                     match times {
                         0 => found.duration = time,
                         1 => found.delay = time,
@@ -327,7 +333,7 @@ fn animations(terms: &[Term], reading: &Reading) -> Option<Vec<Animation>> {
             };
             let mut times = 0;
             for term in item {
-                if let Some(time) = time(term) {
+                if let Some(time) = time(term, reading) {
                     match times {
                         0 => found.duration = time,
                         1 => found.delay = time,
@@ -349,7 +355,7 @@ fn animations(terms: &[Term], reading: &Reading) -> Option<Vec<Animation>> {
                         "backwards" => found.backwards = true,
                         "both" => (found.forwards, found.backwards) = (true, true),
                         "paused" => found.paused = true,
-                        // CSS lowercases nothing of a name, but the kit's keyframes are named in one case.
+                        // Read in one case, so the keyframes are found by name in any.
                         name => found.name = name.to_owned().into(),
                     }
                 } else {
@@ -605,7 +611,7 @@ impl Css {
             Some(Term::Ident(ident)) => Some(ident.as_str()),
             _ => None,
         };
-        let one_time = one.and_then(time);
+        let one_time = one.and_then(|term| time(term, reading));
         fn set<T>(slot: &mut Option<T>, value: Option<T>) -> bool {
             let read = value.is_some();
             if read {
@@ -620,11 +626,39 @@ impl Css {
                 if read {
                     extra.transition_duration = None;
                     extra.transition_delay = None;
+                    extra.transition_easing = None;
                 }
                 read
             }
+            // A list is each transition's in turn, round again where there are more of them.
+            "transition-duration" | "transition-delay" if terms.contains(&Term::Comma) => {
+                let times: Option<Vec<Duration>> = (terms.split(|term| *term == Term::Comma))
+                    .map(|one| match one {
+                        [one] => time(one, reading),
+                        _ => None,
+                    })
+                    .collect();
+                let (Some(times), Some(transitions)) = (times, &mut extra.transitions) else {
+                    return Some(false);
+                };
+                for (transition, time) in transitions.iter_mut().zip(times.iter().cycle()) {
+                    match name {
+                        "transition-delay" => transition.delay = *time,
+                        _ => transition.duration = *time,
+                    }
+                }
+                match name {
+                    "transition-delay" => extra.transition_delay = None,
+                    _ => extra.transition_duration = None,
+                }
+                true
+            }
             "transition-duration" => set(&mut extra.transition_duration, one_time),
             "transition-delay" => set(&mut extra.transition_delay, one_time),
+            "transition-timing-function" => set(
+                &mut extra.transition_easing,
+                one.and_then(|term| easing(term, reading)),
+            ),
             "animation" => {
                 let read = set(&mut extra.animations, animations(terms, reading));
                 if read {

@@ -707,7 +707,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, _| {
             assert_eq!(
-                window.rendered_frame.scene.animation_frame_interval(),
+                window.rendered_frame.scene.animation_frame_interval(gpui_scheduler::Instant::now()),
                 Some(Duration::from_millis(50))
             );
         });

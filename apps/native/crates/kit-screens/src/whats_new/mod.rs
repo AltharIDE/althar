@@ -25,9 +25,10 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, canvas, div, fill, point, px, size,
+    AnyElement, App, BorderStyle, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, RenderOnce, Rgba, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, fill, point, px,
+    quad, size,
 };
 use serde::Deserialize;
 
@@ -44,6 +45,15 @@ use notes::{dated, named, stretches};
 
 static STYLES: Module = Module::new("screens/WhatsNew/WhatsNew.module.css");
 static CODE: Module = Module::new("primitives/Code/Code.module.css");
+
+static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
+
+/// A picture of one of the kit's buttons: its look, with nothing to press and nothing said of it.
+pub(crate) fn pictured_button(class: &'static str, label: &'static str) -> El {
+    el(&BUTTON, class)
+        .tag("button")
+        .child(El::new().tag("span").text(label))
+}
 
 type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -305,6 +315,49 @@ fn dawn(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The closing panel's rounded corners and its line, over the light: GPUI cuts what a box holds to its rectangle, so the
+/// page's ground is laid over what the light reaches past each corner, and the panel's inset line drawn over both.
+fn corners(cx: &App) -> AnyElement {
+    const RADIUS: f32 = 20.;
+    let tokens = &cx.theme().tokens;
+    let (ground, line) = (colour(tokens.n_2), colour(tokens.line));
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (r, reach) = (px(RADIUS), px(RADIUS * 0.552_284_8));
+            let ends = [
+                (bounds.origin, 1., 1.),
+                (bounds.top_right(), -1., 1.),
+                (bounds.bottom_left(), 1., -1.),
+                (bounds.bottom_right(), -1., -1.),
+            ];
+            for (corner, across, down) in ends {
+                let at = |x, y| corner + point(x * across, y * down);
+                let mut path = PathBuilder::fill();
+                path.move_to(corner);
+                path.line_to(at(r, px(0.)));
+                path.cubic_bezier_to(at(px(0.), r), at(r - reach, px(0.)), at(px(0.), r - reach));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, ground);
+                }
+            }
+            window.paint_quad(quad(
+                bounds,
+                r,
+                gpui_kit::transparent_black(),
+                px(1.),
+                line,
+                BorderStyle::Solid,
+            ));
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+    .into_any_element()
+}
+
 /// What's new.
 #[derive(IntoElement)]
 pub struct WhatsNew {
@@ -562,7 +615,8 @@ fn follows(
                         .height(0.8)
                         .motion(LightMotion::Drift),
                 )
-                .element(dawn(cx)),
+                .element(dawn(cx))
+                .element(corners(cx)),
         )
         .child(
             el(&STYLES, "followIn")

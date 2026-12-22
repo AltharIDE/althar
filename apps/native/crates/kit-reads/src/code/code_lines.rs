@@ -344,7 +344,6 @@ impl RenderOnce for CodeLines {
                 .child(inked(
                     el(&STYLES, "text").tag("span"),
                     &stretches_of(row, runs),
-                    false,
                 ))
                 .text("\n");
             line
