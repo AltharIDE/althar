@@ -40,7 +40,7 @@ use crate::features::elsewhere::unsent::UnsentBringIns;
 use crate::features::new_project::draft::Way;
 use crate::features::new_project::model::NewProjectModel;
 use crate::features::new_project::side_view::Side;
-use crate::host::Hosted;
+use crate::host::{Hosted, WelcomeMilestone};
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::account::cloud_sign_in::CloudSignIn;
@@ -82,6 +82,8 @@ pub struct StartScreen {
     /// Whether the tour was seen is read as the welcome opens: once over, it stays on the track, and Back goes to it.
     seen: bool,
     step: WelcomeStep,
+    /// The step the usage data was last told of.
+    said: Option<WelcomeStep>,
     made: Option<ProjectSummary>,
     /// The door before the welcome: the person's Althar account's, until it is passed on this computer.
     door: Option<Rc<CloudSignIn>>,
@@ -197,6 +199,7 @@ impl StartScreen {
             } else {
                 WelcomeStep::Projects
             },
+            said: None,
             made: None,
             door,
             ended: false,
@@ -325,8 +328,20 @@ impl StartScreen {
             _ => self.draft.create_alone(),
         };
         let (elsewhere, scope) = (self.elsewhere.clone(), self.scope.clone());
+        let host = self.host.clone();
         cx.spawn(async move |this, cx| {
-            let Some(made) = making.await else { return };
+            let made = making.await;
+            let created = made.is_some();
+            let source = match way {
+                Way::Folder => "folder",
+                Way::Clone => "clone",
+                Way::New => "new",
+            };
+            host.welcome_usage(WelcomeMilestone::Project {
+                way: source,
+                created,
+            });
+            let Some(made) = made else { return };
             // Never long: a look that takes more than a moment leaves the step out rather than hold the welcome up.
             let looked = elsewhere.load(&made.id);
             futures_lite::future::or(
@@ -351,6 +366,7 @@ impl StartScreen {
         let place = Place::project(made.id.clone()).in_workspace(HERE);
         self.ended = true;
         self.goes.go(place, cx);
+        self.host.welcome_usage(WelcomeMilestone::Completed);
         cx.notify();
     }
 
@@ -540,6 +556,11 @@ impl Render for StartScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<StartScreen>) -> impl IntoElement {
         if let Some(door) = self.door(cx) {
             return div().id("start").size_full().flex().flex_col().child(door);
+        }
+        if self.said != Some(self.step) {
+            self.said = Some(self.step);
+            self.host
+                .welcome_usage(WelcomeMilestone::Step(self.step.as_str()));
         }
         let me = cx.entity().downgrade();
         self.accounts.look();

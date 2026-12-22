@@ -34,8 +34,9 @@ use crate::shared::models::Choice;
 use crate::shared::models::agents::{
     external_wait_words, holders_words, queued_words, reconnects_words, waits_words,
 };
+use crate::shared::models::browser::Browsing;
 use crate::shared::models::model_names::{ModelNames, StepEfforts};
-use crate::shared::models::view::model_choice;
+use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::standing::{facts_of, standing_of};
 use crate::shared::tasks::waiting::{
     ReadyKind, ReadyTask, Reviewing, ready_kind_of, ready_kind_word,
@@ -219,6 +220,8 @@ pub struct Cards {
     pub agents: Rc<Vec<AgentStatus>>,
     pub models: Option<Rc<Vec<AgentModels>>>,
     pub saved: Saved,
+    /// Every model there is, behind each step's picker.
+    pub browsing: Browsing,
     pub plans: Plans,
     pub drafting: Drafting,
     pub placed: Rc<Placed>,
@@ -431,16 +434,21 @@ fn plan_card(
                 model: step.model.clone(),
                 effort: step.effort.clone().flatten(),
             };
+            let pick_id = id_of("plan-pick", &format!("{}-{}", plan.id, pick.step.id));
             let (plans, plan, key) = (cards.plans.clone(), plan.clone(), step.key);
+            let known = cards.models.as_deref().map_or(&[][..], Vec::as_slice);
+            let on_change: OnChoice =
+                Rc::new(move |choice, _, _| plans.choose(&plan, key, &choice));
             let choice = model_choice(
-                id_of("plan-pick", &format!("{}-{}", plan.id, pick.step.id)),
+                pick_id,
                 &pick.owner,
-                cards.models.as_deref().map_or(&[], Vec::as_slice),
+                known,
                 &cards.agents,
                 &value,
                 &cards.saved,
-                Rc::new(move |choice, _, _| plans.choose(&plan, key, &choice)),
+                on_change.clone(),
             );
+            let choice = (cards.browsing).offer(choice, known, &cards.agents, &value, on_change);
             let opened = pick.on_open_change;
             let choice = choice.on_open_change(move |open, window, cx| opened(open, window, cx));
             match pick.skip {

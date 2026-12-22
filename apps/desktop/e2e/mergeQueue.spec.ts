@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch, type Win } from './driver/driver'
-import { openFirstProject, showPanes, shown, say, connectGitHub, toConversation } from './driver/flows'
+import { openFirstProject, showPanes, say, connectGitHub, toConversation } from './driver/flows'
 
 /*
  * Merged on a branch that merges through its merge queue, a task's pull

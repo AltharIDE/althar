@@ -43,6 +43,7 @@ use althar_kit::{
         {ClickHandler, Menu},
     },
     slot::Slotted,
+    theme::{ActiveTheme as _, colour},
 };
 use althar_words::words;
 use gpui_kit::{
@@ -789,10 +790,12 @@ impl RenderOnce for NextLine {
             }
             let lists = lists.clone();
             let key = row_id.clone();
+            let paper = colour(cx.theme().tokens.paper);
             rows.push(item.finish(move |host| {
                 // Moved as a whole, which its own box, the row's, is not a part of.
                 lists
                     .item(key, div().child(host.observe()))
+                    .backdrop(paper)
                     .into_any_element()
             }));
         }

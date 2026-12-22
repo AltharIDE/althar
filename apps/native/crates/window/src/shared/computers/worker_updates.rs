@@ -467,7 +467,7 @@ impl WorkerUpdates {
                 if self.latest(&worker_id, at) {
                     workspace
                         .reads()
-                        .set::<WorkspaceWorkers>(&keys::workers().key, move |_| Some(workers));
+                        .answered::<WorkspaceWorkers>(&keys::workers().key, workers);
                     self.change(|said| {
                         said.intents.remove(&worker_id);
                     });

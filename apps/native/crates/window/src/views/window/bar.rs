@@ -386,7 +386,7 @@ impl WindowView {
             pages: self.page_tabs(cx),
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
-            maximized: window.is_maximized(),
+            maximized: super::super::chrome::buttons::maximized(window),
         };
         let says = |going: Going| {
             let goes = self.goes.clone();
@@ -462,7 +462,7 @@ impl WindowView {
             })
     }
 
-    /// The bar over the first screen, which is all page (`BareBar`): it drags the window, and has its buttons and the
+    /// The bar over the first screen, which is all page (`BareBar`), and over a workspace elsewhere as it opens: it drags the window, and has its buttons and the
     /// workspaces' menu.
     pub(super) fn bar_over_start(&self, window: &Window, cx: &App) -> Div {
         let (props, does) = self.chrome.bar_of(window);

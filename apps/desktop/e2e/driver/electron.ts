@@ -1,12 +1,53 @@
-import { readFileSync } from 'node:fs'
-import { basename, extname } from 'node:path'
+import { type ChildProcess, execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { basename, extname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-import { expect, type Locator, type Page } from '@playwright/test'
+import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
-import { chooseFolder, launch, sizeWindow, still } from '../support'
-import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
+import { budget } from '@althar/testing/budget'
+import {
+  appEnv,
+  chooseFolder,
+  closeWindow,
+  displaySwitches,
+  holdRuntime,
+  launch,
+  mainWindow,
+  quitAnyway,
+  shownWindows,
+  sizeWindow,
+  still,
+  windowIdOf,
+} from '../support'
+import type {
+  App,
+  AppMenu,
+  AriaAttribute,
+  Attention,
+  Expectations,
+  Expected,
+  LaunchOptions,
+  Loc,
+  Notified,
+  RoleOptions,
+  Scope,
+  TextOptions,
+  Tray,
+  Win,
+} from './app'
 
 /* The driver on Electron's app: Playwright, as the specs drive it without one (e2e/support.ts), each call passed on. */
+
+const electronPath = createRequire(import.meta.url)('electron') as string
+const app = join(import.meta.dirname, '..', '..')
+
+/** What a process exits with. */
+export const endOf = (child: ChildProcess) =>
+  new Promise<number | null>((done, fail) => {
+    child.once('error', fail)
+    child.once('exit', done)
+  })
 
 type Checks = Pick<ReturnType<typeof expect<Locator>>, keyof Expectations>
 
@@ -14,7 +55,7 @@ const checks = (on: Checks): Expectations => ({
   toBeVisible: (options) => on.toBeVisible(options),
   toBeHidden: (options) => on.toBeHidden(options),
   toHaveCount: (count, options) => on.toHaveCount(count, options),
-  toHaveText: (text, options) => on.toHaveText(text, options),
+  toHaveText: (text, options) => on.toHaveText(typeof text === 'string' || text instanceof RegExp ? text : [...text], options),
   toContainText: (text, options) => on.toContainText(text, options),
   toHaveAttribute: (name, value, options) => on.toHaveAttribute(name, value, options),
   toBeChecked: (options) => on.toBeChecked(options),
@@ -36,6 +77,7 @@ const scope = (on: Page | Locator): Scope => ({
   getByText: (text, options?: TextOptions) => loc(on.getByText(text, options)),
   getByLabel: (text, options?: TextOptions) => loc(on.getByLabel(text, options)),
   getByPlaceholder: (text, options?: TextOptions) => loc(on.getByPlaceholder(text, options)),
+  marked: (name, value) => loc(on.locator(value === undefined ? `[${name}]` : `[${name}=${JSON.stringify(value)}]`)),
 })
 
 /** Kept with each of the driver's locators, for one that takes another (`or`, a filter's `has`). */
@@ -47,21 +89,23 @@ const locatorOf = (other: Loc): Locator => {
   return theirs
 }
 
-/** Files held over a part, then dropped there, as Chromium hears them from the desktop. */
-const dropFiles = async (target: Locator, paths: ReadonlyArray<string>) => {
-  const files = paths.map((path) => ({
-    name: basename(path),
-    type: extname(path) === '.png' ? 'image/png' : '',
-    base64: readFileSync(path).toString('base64'),
-  }))
-  const dataTransfer = await target.page().evaluateHandle((given) => {
+/** Files on disk as a page holds them, by their paths: given to it through an input of its own. */
+const held = async (page: Page, paths: ReadonlyArray<string>) => {
+  const input = await page.evaluateHandle(() => {
+    const element = document.createElement('input')
+    element.type = 'file'
+    element.multiple = true
+    element.hidden = true
+    document.body.append(element)
+    return element
+  })
+  await input.setInputFiles([...paths])
+  return page.evaluateHandle((element) => {
     const transfer = new DataTransfer()
-    for (const { name, type, base64 } of given)
-      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type }))
+    for (const file of element.files ?? []) transfer.items.add(file)
+    element.remove()
     return transfer
-  }, files)
-  await target.dispatchEvent('dragenter', { dataTransfer })
-  await target.dispatchEvent('drop', { dataTransfer })
+  }, input)
 }
 
 const loc = (locator: Locator): Loc => {
@@ -79,15 +123,34 @@ const loc = (locator: Locator): Loc => {
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
     pressSequentially: (text) => locator.pressSequentially(text),
-    dropFiles: (paths) => dropFiles(locator, paths),
+    dropFiles: async (paths) => (await made.dragFiles(paths))(),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
+    pickFiles: async (paths) => {
+      const chooser = locator.page().waitForEvent('filechooser')
+      await locator.click()
+      await (await chooser).setFiles([...paths])
+    },
+    dragFiles: async (paths) => {
+      const dataTransfer = await held(locator.page(), paths)
+      await locator.dispatchEvent('dragenter', { dataTransfer })
+      return () => locator.dispatchEvent('drop', { dataTransfer })
+    },
     boundingBox: () => locator.boundingBox(),
+    held: async () => {
+      const part = await locator.elementHandle()
+      if (part === null) throw new Error('No part to hold')
+      return () => part.evaluate((element) => element.isConnected && (element as Element).checkVisibility())
+    },
     all: async () => (await locator.all()).map(loc),
     count: () => locator.count(),
     isChecked: () => locator.isChecked(),
     isVisible: () => locator.isVisible(),
     textContent: () => locator.textContent(),
+    picture: () =>
+      locator.evaluate((image) =>
+        image instanceof HTMLImageElement && image.naturalWidth > 0 ? { address: image.src, width: image.naturalWidth } : null,
+      ),
     getAttribute: (name: AriaAttribute) => locator.getAttribute(name),
     screenshot: ({ path, animations }) => locator.screenshot({ path, scale: 'css', ...(animations ? { animations } : {}) }).then(() => {}),
     expected: expectations(locator),
@@ -96,45 +159,219 @@ const loc = (locator: Locator): Loc => {
   return made
 }
 
+declare global {
+  // What the driver catches in the main process, kept there.
+  var driven:
+    | {
+        shown?: Array<Notified>
+        click?: () => void
+        count?: number
+        awake?: Set<number>
+        onBattery?: boolean
+        outside?: Array<string>
+        buttons?: Array<'minimize' | 'maximize' | 'unmaximize'>
+        focused?: () => Electron.BrowserWindow | null
+      }
+    | undefined
+  // A click on Althar's mark in the tray, which a spec can't press (main/edge/edgeWindows.ts).
+  var altharClickMark: (() => void) | undefined
+}
+
+/** The conversation on show, as its section says it, and the scroller it is in. */
+const scroller = (page: Page) =>
+  page.locator('section[aria-label="Conversation"]:visible').locator('xpath=ancestor::div[contains(@class, "scroll")][1]')
+
+/** The driver on one of the app's pages: a window's, or the tray's sheet. */
+const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
+  ...scope(page),
+  keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
+  blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
+  mouse: {
+    move: (x, y, options) => page.mouse.move(x, y, options),
+    down: () => page.mouse.down(),
+    up: () => page.mouse.up(),
+    click: (x, y) => page.mouse.click(x, y),
+    wheel: (x, y) => page.mouse.wheel(x, y),
+  },
+  setSize: async (width, height, { below = false } = {}) => {
+    if (below)
+      await (
+        await electronApp.browserWindow(page)
+      ).evaluate((one, [wide, high]) => one.setMinimumSize(wide, high), [width, height] as const)
+    await sizeWindow(electronApp, page, width, height)
+  },
+  emulate: (media) => page.emulateMedia(media),
+  appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
+  still: () => still(page).then(() => {}),
+  screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
+  kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
+  keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
+  reload: () => page.reload().then(() => {}),
+  name: async () => String(await windowIdOf(electronApp, page)),
+  close: () => closeWindow(electronApp, page),
+  closed: async () => {
+    if (!page.isClosed()) await page.waitForEvent('close', { timeout: budget.large })
+  },
+  buttonsLook: () =>
+    page.locator('header [data-side]').evaluate((side) => /(kde|gnome|windows|plain)/.exec(side.className)?.[1] ?? side.className),
+  closeActivated: async (phase) => {
+    const id = await windowIdOf(electronApp, page)
+    const closed = page.waitForEvent('close')
+    await electronApp.evaluate(
+      ({ app, BrowserWindow }, { id, phase }) => {
+        const window = BrowserWindow.fromId(id)
+        if (window === null) throw new Error('The window must be open before closing it.')
+        // A Dock activation can arrive during native close, or after renderer destruction but before ownership cleanup.
+        if (phase === 'closing') {
+          window.once('close', () => app.emit('activate'))
+          window.close()
+        } else {
+          window.prependOnceListener('closed', () => app.emit('activate'))
+          window.destroy()
+        }
+      },
+      { id, phase },
+    )
+    await closed
+  },
+  scrolled: () => scroller(page).evaluate((element) => element.scrollTop),
+  scrollTo: (px) => scroller(page).evaluate((element, px) => void (element.scrollTop = px), px),
+  holdRuntime: () => holdRuntime(page),
+  connection: () =>
+    page.evaluate(async () => {
+      const { connection, identity } = await window.althar.workspaces!.state()
+      return { state: connection, ...(identity === undefined ? {} : { role: identity.role }) }
+    }),
+  picksFolder: () =>
+    page.evaluate(() =>
+      window.althar.pickFolder().then(
+        (picked) => picked !== null,
+        () => false,
+      ),
+    ),
+  savedWorkspaces: () => page.evaluate(async () => (await window.althar.workspaces!.list()).map(({ id, name }) => ({ id, name }))),
+  openWorkspaces: (...ids) =>
+    page.evaluate((ids) => {
+      for (const id of ids) void window.althar.workspaces!.open(id)
+    }, ids),
+  watch: async (label) => {
+    await page.evaluate((label) => {
+      const seen = ((window as unknown as { seen?: Record<string, boolean> }).seen ??= {})
+      const shows = () => document.querySelector(`[aria-label="${label}"]`) !== null
+      seen[label] = shows()
+      new MutationObserver(() => {
+        if (shows()) seen[label] = true
+      }).observe(document.body, { childList: true, subtree: true })
+    }, label)
+    return () => page.evaluate((label) => (window as unknown as { seen: Record<string, boolean> }).seen[label] === true, label)
+  },
+  address: () => page.evaluate(() => location.hash),
+  go: (address) => page.evaluate((address) => void (location.hash = address), address),
+  memory: async () => {
+    const devtools = await page.context().newCDPSession(page)
+    await devtools.send('HeapProfiler.collectGarbage')
+    const { usedSize } = await devtools.send('Runtime.getHeapUsage')
+    const { nodes } = await devtools.send('Memory.getDOMCounters')
+    return { heapMB: Math.round(usedSize / 1e5) / 10, nodes }
+  },
+  openApart: (id) => page.evaluate((id) => window.althar.workspaces!.openApart!(id), id).then(() => {}),
+})
+
+const attentionOf = (electronApp: ElectronApplication): Attention => ({
+  catch: () =>
+    electronApp.evaluate(({ app, Notification, powerMonitor, powerSaveBlocker }) => {
+      const driven = (globalThis.driven ??= {})
+      const shown: Array<Notified> = (driven.shown = [])
+      const awake = (driven.awake = new Set<number>())
+      // Wherever the tests run: not every desktop shows notifications or a count on its launcher.
+      Notification.isSupported = () => true
+      app.setBadgeCount = (count?: number) => {
+        if (count !== undefined) driven.count = count
+        return true
+      }
+      Notification.prototype.show = function (this: Electron.Notification) {
+        shown.push({ title: this.title, body: this.body, silent: this.silent })
+        driven.click = () => this.emit('click')
+      }
+      driven.onBattery = false
+      powerMonitor.isOnBatteryPower = () => driven.onBattery === true
+      let next = 1000
+      powerSaveBlocker.start = (type) => {
+        if (type !== 'prevent-app-suspension') throw new Error(`Held the wrong way: ${type}`)
+        awake.add(next)
+        return next++
+      }
+      powerSaveBlocker.stop = (id) => {
+        awake.delete(id)
+        return true
+      }
+    }),
+  away: (is) =>
+    electronApp.evaluate(({ app, BrowserWindow }, away) => {
+      const driven = (globalThis.driven ??= {})
+      driven.focused ??= BrowserWindow.getFocusedWindow.bind(BrowserWindow)
+      BrowserWindow.getFocusedWindow = away ? () => null : driven.focused
+      app.emit(away ? 'browser-window-blur' : 'browser-window-focus')
+    }, is),
+  notifications: () => electronApp.evaluate(() => globalThis.driven?.shown ?? []),
+  click: () => electronApp.evaluate(() => globalThis.driven?.click?.()),
+  count: () => electronApp.evaluate(() => globalThis.driven?.count ?? null),
+  holds: () => electronApp.evaluate(() => globalThis.driven?.awake?.size ?? 0),
+  power: (source) =>
+    electronApp.evaluate(({ powerMonitor }, onBattery) => {
+      ;(globalThis.driven ??= {}).onBattery = onBattery
+      powerMonitor.emit(onBattery ? 'on-battery' : 'on-ac')
+    }, source === 'battery'),
+})
+
+const menuOf = (electronApp: ElectronApplication): AppMenu => ({
+  labels: () => electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? []),
+  bar: () => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isMenuBarVisible())),
+})
+
+const trayOf = (electronApp: ElectronApplication): Tray => {
+  const sheet = () => electronApp.windows().find((page) => page.url().includes('place=menu'))
+  return {
+    click: async () => {
+      await electronApp.evaluate(() => globalThis.altharClickMark?.())
+      await expect.poll(() => sheet() !== undefined).toBe(true)
+      // Shown once drawn, as a click shows it.
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows().some((window) => window.webContents.getURL().includes('place=menu') && window.isVisible()),
+          ),
+        )
+        .toBe(true)
+      return windowOn(electronApp, sheet()!)
+    },
+    notch: async () => (await (await mainWindow(electronApp)).evaluate(() => window.althar.edge()))?.notch === true,
+    island: async () => {
+      const island = electronApp.windows().find((page) => page.url().includes('place=island'))
+      return island === undefined ? undefined : windowOn(electronApp, island)
+    },
+  }
+}
+
+/** What each app drives, for the little a spec reads past the driver (internals.ts). */
+export const ELECTRON = new WeakMap<App, { electronApp: ElectronApplication; page: Page; locate: (locator: Locator) => Loc }>()
+
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
   const { link, ...rest } = options
-  const { electronApp, page } = await launch(home, env, { ...rest, ...(link === undefined ? {} : { switches: [link] }) })
-  const window: Win = {
-    ...scope(page),
-    keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
-    blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
-    mouse: {
-      move: (x, y, options) => page.mouse.move(x, y, options),
-      down: () => page.mouse.down(),
-      up: () => page.mouse.up(),
-      click: (x, y) => page.mouse.click(x, y),
-      wheel: (x, y) => page.mouse.wheel(x, y),
-    },
-    setSize: async (width, height, { below = false } = {}) => {
-      if (below)
-        await (
-          await electronApp.browserWindow(page)
-        ).evaluate((one, [wide, high]) => one.setMinimumSize(wide, high), [width, height] as const)
-      await sizeWindow(electronApp, page, width, height)
-    },
-    emulate: (media) => page.emulateMedia(media),
-    appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
-    still: () => still(page).then(() => {}),
-    screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
-    kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
-    keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
-    reload: () => page.reload().then(() => {}),
-  }
+  const launched = await launch(home, env, { ...rest, ...(link === undefined ? {} : { switches: [link] }) })
+  const { electronApp, child } = launched
+  /** The page that draws its window: another once the window was closed and opened again. */
+  let { page } = launched
   const runtimePid = () =>
     electronApp.evaluate(
-      ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid ?? null,
+      ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid,
     )
   const crashRuntime = async () => {
     const killed = await runtimePid()
-    if (killed === null) throw new Error('No runtime runs')
+    if (killed === undefined) throw new Error('No runtime runs')
     await page.evaluate(() => Object.assign(window, { beforeCrash: true }))
-    await electronApp.evaluate((_electron, pid) => process.kill(pid, 'SIGKILL'), killed)
+    process.kill(killed, 'SIGKILL')
     await expect.poll(runtimePid).not.toBe(killed)
     await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
   }
@@ -151,9 +388,80 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     }
     return electronApp.evaluate(() => (globalThis as unknown as { shown: Array<string> }).shown)
   }
-  return {
+  /** The tray's sheet's page, if it is made. */
+  const sheet = () => electronApp.windows().find((one) => one.url().includes('place=menu'))
+  /** Whether main's notifications are kept rather than shown, as not every desktop shows them: once a spec asks. */
+  let noting = false
+  const saidInTray = async () => {
+    if (!noting) {
+      noting = true
+      await electronApp.evaluate(({ Notification }) => {
+        const said: Array<{ title: string; body: string }> = []
+        Object.assign(globalThis, { said })
+        Notification.isSupported = () => true
+        Notification.prototype.show = function (this: Electron.Notification) {
+          // It makes no sound: only what is said quietly is this.
+          if (this.silent) said.push({ title: this.title, body: this.body })
+        }
+      })
+    }
+    return electronApp.evaluate(() => (globalThis as unknown as { said: Array<{ title: string; body: string }> }).said)
+  }
+  const running = () => child.exitCode === null && child.signalCode === null
+  // Heard from the start, so it is said however soon the app goes.
+  const exited = new Promise<void>((done) => (running() ? child.once('exit', () => done()) : done()))
+  const tray = trayOf(electronApp)
+  /** Althar's windows, by their names. */
+  const windows = async () => {
+    const pages = electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))
+    return (await Promise.all(pages.map((one) => windowIdOf(electronApp, one)))).map(String).toSorted()
+  }
+  const showing = async () => (await shownWindows(electronApp)).map(String).toSorted()
+  const made: App = {
     kind: 'electron',
-    window,
+    window: windowOn(electronApp, page),
+    opening: async (act) => {
+      const [opened] = await Promise.all([electronApp.waitForEvent('window', { timeout: budget.medium }), act()])
+      return windowOn(electronApp, opened)
+    },
+    // Quitting may end the app before the call that asked is answered.
+    quit: () =>
+      electronApp
+        .evaluate(({ app }) => app.quit())
+        .catch(() => undefined)
+        .then(() => {}),
+    quitAnyway: () => quitAnyway(electronApp, child),
+    running,
+    ended: () => exited,
+    closeWindow: ({ reopening } = {}) =>
+      reopening === undefined ? closeWindow(electronApp, page) : windowOn(electronApp, page).closeActivated(reopening),
+    windowOpen: async () => (await windows()).length > 0,
+    openFromTray: async () => {
+      await (await tray.click()).getByRole('button', { name: 'Open Althar' }).click()
+    },
+    sheetMade: () => Promise.resolve(sheet() !== undefined),
+    saidInTray,
+    usingComputer: () => page.evaluate(async () => (await window.althar.computer!.states()).length),
+    reopen: () => electronApp.evaluate(({ app }) => app.emit('activate')).then(() => {}),
+    windowAgain: async () => {
+      page = await mainWindow(electronApp)
+      return windowOn(electronApp, page)
+    },
+    putAway: () =>
+      electronApp.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.hide()
+      }),
+    inFront: async () => (await showing()).length > 0,
+    launchAgain: () =>
+      new Promise((done, fail) => {
+        // As the first was launched (support.ts, `launch`).
+        const root = process.getuid?.() === 0 ? ['--no-sandbox'] : []
+        const second = execFile(electronPath, [app, ...root, ...displaySwitches], { env: { ...appEnv(home, env), ALTHAR_QUIET: '1' } })
+        second.on('error', fail)
+        second.on('exit', done)
+      }),
+    windows,
+    showing,
     features: () =>
       page.evaluate(() => {
         const { features } = (window as unknown as { althar: { features: { now: () => { accounts: boolean }; set?: unknown } } }).althar
@@ -161,7 +469,32 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
       }),
     shownFiles,
     leaveError: (message) => page.evaluate((said) => queueMicrotask(() => void Promise.reject(new Error(said))), message),
-    pressMenu: (id) => electronApp.evaluate(({ Menu }, item) => Menu.getApplicationMenu()?.getMenuItemById(item)?.click(), id),
+    pressMenu: (id) =>
+      electronApp
+        .evaluate(({ Menu }, id) => {
+          const menu = Menu.getApplicationMenu()
+          const item =
+            id === 'quit'
+              ? menu?.items.flatMap((one) => one.submenu?.items ?? []).find((one) => one.role === 'quit')
+              : menu?.getMenuItemById(id)
+          if (!item) throw new Error(`The app menu has no ${id}.`)
+          item.click()
+        }, id)
+        .then(() => {}),
+    pasteFile: async (field, path) => {
+      await electronApp.evaluate(
+        async ({ clipboard, ClipboardItem }, [uri, name]) =>
+          clipboard.write([new ClipboardItem({ 'text/uri-list': uri, 'text/plain': name })]),
+        [pathToFileURL(path).href, basename(path)] as const,
+      )
+      await locatorOf(field).evaluate((element, name) => {
+        const transfer = new DataTransfer()
+        // As a file manager's copy may hand the page: a picture of the file, with nothing behind it.
+        transfer.items.add(new File(['icon'], `${name}.png`, { type: 'image/png' }))
+        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+      }, basename(path))
+    },
+    clipboardText: () => electronApp.evaluate(({ clipboard }) => clipboard.readText()),
     chooseFolder: (path) => chooseFolder(electronApp, path),
     saveInto: (into) =>
       electronApp.evaluate(({ dialog }, folder) => {
@@ -176,7 +509,47 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     savesOffered: () => electronApp.evaluate(() => (globalThis as { offered?: Array<string> }).offered ?? []),
     // As a second launch of Althar on it, whose arguments Windows and Linux hand to the one running.
     openLink: (link) => electronApp.evaluate(({ app }, argv) => void app.emit('second-instance', {}, argv, ''), ['althar', link]),
+    catchOutside: () =>
+      electronApp.evaluate(({ shell }) => {
+        const outside: Array<string> = ((globalThis.driven ??= {}).outside = [])
+        shell.openExternal = async (url) => void outside.push(url)
+      }),
+    outside: () => electronApp.evaluate(() => globalThis.driven?.outside?.splice(0) ?? []),
+    catchButtons: () =>
+      electronApp.evaluate(({ BrowserWindow }) => {
+        const asked: Array<'minimize' | 'maximize' | 'unmaximize'> = ((globalThis.driven ??= {}).buttons = [])
+        let maximized = false
+        BrowserWindow.prototype.minimize = () => void asked.push('minimize')
+        // The window told as the system would have it told, so what it draws follows.
+        BrowserWindow.prototype.maximize = function () {
+          maximized = true
+          asked.push('maximize')
+          this.webContents.send('althar:maximized', true)
+        }
+        BrowserWindow.prototype.unmaximize = function () {
+          maximized = false
+          asked.push('unmaximize')
+          this.webContents.send('althar:maximized', false)
+        }
+        BrowserWindow.prototype.isMaximized = () => maximized
+      }),
+    buttons: () => electronApp.evaluate(() => globalThis.driven?.buttons ?? []),
+    attention: attentionOf(electronApp),
+    menu: menuOf(electronApp),
+    tray,
+    runtimePid,
     crashRuntime,
-    close: () => electronApp.close(),
+    dropConnection: () =>
+      electronApp.evaluate(({ app }) => {
+        const connection = app.getAppMetrics().find((metric) => metric.name === 'Althar workspace connection')
+        if (connection === undefined) throw new Error('No dedicated workspace connection process')
+        process.kill(connection.pid, 'SIGTERM')
+      }),
+    power: (phase) => electronApp.evaluate(({ powerMonitor }, phase) => void powerMonitor.emit(phase), phase),
+    close: async () => {
+      if (running()) await electronApp.close()
+    },
   }
+  ELECTRON.set(made, { electronApp, page, locate: loc })
+  return made
 }
