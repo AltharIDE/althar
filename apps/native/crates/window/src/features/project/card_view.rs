@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use althar_contract::{
-    AgentModels, AgentStatus, BoardTaskPlan, ChangeSummaryState, PlanStepKey, TaskCard, TaskEnd,
-    TaskPhase, WorksIn,
+    AgentModels, AgentStatus, BoardTaskPlan, ChangeSummaryState, Draft, DraftStep, PlanStepKey,
+    TaskCard, TaskEnd, TaskPhase, WorksIn,
 };
 use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::{
@@ -25,15 +25,16 @@ use jiff::Timestamp;
 
 use super::card::{
     AsideState, COUNTDOWN, IssueRef, LaunchStep, aside_state_of, from_of, launch_steps, open_seats,
-    pull_request_of, status_of, status_text,
+    pull_request_of, status_of, status_text, step_label,
 };
+use super::drafting_card::{Drafting, Placed, phase_of};
 use super::plan_card::{Plans, counting};
 use super::runs_on::{LaunchPlace, PlaceKind};
 use crate::shared::models::Choice;
 use crate::shared::models::agents::{
     external_wait_words, holders_words, queued_words, reconnects_words, waits_words,
 };
-use crate::shared::models::model_names::ModelNames;
+use crate::shared::models::model_names::{ModelNames, StepEfforts};
 use crate::shared::models::view::model_choice;
 use crate::shared::tasks::standing::{facts_of, standing_of};
 use crate::shared::tasks::waiting::{
@@ -215,6 +216,8 @@ pub struct Cards {
     pub models: Option<Rc<Vec<AgentModels>>>,
     pub saved: Saved,
     pub plans: Plans,
+    pub drafting: Drafting,
+    pub placed: Rc<Placed>,
     /// The drafts whose plan was asked for and is still on its way: it isn't offered again until it isn't.
     pub asked: Rc<dyn Fn(&str) -> bool>,
     pub now: Timestamp,
@@ -585,8 +588,110 @@ fn not_begun(task: &TaskCard, cards: &Cards) -> Held {
     Held::any(launch)
 }
 
+fn kit_phase(phase: super::drafting_card::LaunchPhase) -> LaunchPhase {
+    use super::drafting_card::LaunchPhase as At;
+    match phase {
+        At::Writing => LaunchPhase::Writing,
+        At::Sizing => LaunchPhase::Sizing,
+        At::Lead => LaunchPhase::Lead,
+        At::Review => LaunchPhase::Review,
+        At::End => LaunchPhase::End,
+    }
+}
+
+/// A task's card while the coordinator drafts it: the plan card's own, filling in as the draft is written. Hold is its one
+/// action, until its plan didn't come, when it can be asked for or the task discarded.
+pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
+    let discarded = draft.discarded.is_some()
+        || draft
+            .task_id
+            .as_deref()
+            .is_some_and(|task| cards.plans.discarding(task));
+    let ended = if discarded {
+        Some(LaunchEnded::Discarded)
+    } else {
+        draft.unplanned.is_some().then_some(LaunchEnded::Unplanned)
+    };
+    let step = |key: PlanStepKey, who: Option<&DraftStep>| LaunchStep {
+        id: key,
+        label: step_label(key, false),
+        agents: who
+            .map(|who| {
+                kit::model(
+                    &cards
+                        .names
+                        .model(Some(&who.agent_id), who.model.as_deref(), None),
+                )
+            })
+            .into_iter()
+            .collect(),
+        optional: false,
+        skipped: false,
+        note: None,
+        efforts: who.map_or_else(StepEfforts::default, |who| {
+            cards.names.step_efforts(
+                &who.agent_id,
+                who.model.as_deref(),
+                who.effort.as_deref(),
+                false,
+            )
+        }),
+    };
+    // A plan made without a review has no row for one; until that is known, its seat waits.
+    let mut steps = vec![step(PlanStepKey::Implement, draft.lead.as_ref())];
+    if !draft.no_review {
+        steps.push(step(PlanStepKey::Review, draft.review.as_ref()));
+    }
+    let props = TaskLaunchProps {
+        task: draft.slug.clone().unwrap_or_default().into(),
+        title: draft.title.clone().unwrap_or_default().into(),
+        preset: draft.preset.clone().map(Into::into),
+        preset_label: draft
+            .preset
+            .as_deref()
+            .map(|preset| preset_name_of(preset).into()),
+        project: cards.project.clone().into(),
+        steps: steps.into_iter().map(kit_step).collect(),
+        held: Some(cards.drafting.held(draft)),
+        drafting: Some(LaunchDrafting {
+            phase: kit_phase(phase_of(draft)),
+            ended,
+        }),
+        ..TaskLaunchProps::default()
+    };
+    // By its draft, which its task's card is until its plan is in.
+    let mut launch = TaskLaunch::new(id_of("drafting", &draft.key), props, |_, _, _| {
+        div().into_any_element()
+    })
+    .on_held_change({
+        let (drafting, draft) = (cards.drafting.clone(), draft.clone());
+        move |held, _, _| {
+            if held {
+                drafting.hold(&draft);
+            }
+        }
+    });
+    if let (Some(task), Some(slug), Some(title), false) = (
+        draft.task_id.clone(),
+        draft.slug.clone(),
+        draft.title.clone(),
+        discarded,
+    ) {
+        let (plans, id) = (cards.plans.clone(), task.clone());
+        launch = launch.on_discard(move |_, _| plans.discard(&id));
+        if !(cards.asked)(&task) {
+            launch = launch.on_plan(cards.does(CardAct::PlanDraft { task, title, slug }));
+        }
+    }
+    Held::any(launch)
+}
+
 /// The card, as its phase has it.
 pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
+    // Still being drafted: the live draft fills its card's place, until its plan is in.
+    if let Some(draft) = cards.placed.in_place(card) {
+        return drafting(&draft, cards);
+    }
     let (names, now) = (&cards.names, cards.now);
     let agent_name = |id: &str| cards.agent_name(id);
     let agent_name: &dyn Fn(&str) -> String = &agent_name;

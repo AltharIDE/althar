@@ -17,6 +17,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::drafting_card::Drafting;
 use super::plan_card::Plans;
 use super::room::{ProjectRoom, RunRef};
 use crate::data::models::{Models, Watching};
@@ -34,6 +35,7 @@ use crate::shared::models::Choice;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::thread::blocks::{Block, ThreadSource, blocks_of};
+use crate::shared::thread::cards::Cards;
 use crate::shared::thread::lines::fold_lines::fold_lines;
 use crate::shared::thread::turn_time::turns_by_id;
 use crate::shared::words::ago;
@@ -56,7 +58,9 @@ pub struct TalkModel {
     /// While it shows, it hears the models, read again as it comes up.
     watching: RefCell<Option<Watching>>,
     live: LiveThread,
+    cards: Cards,
     plans: Plans,
+    drafting: Drafting,
     shown: Cell<bool>,
     /// What a clear takes from the thread, gone from the press until its view is read rewritten: the view's version as
     /// it was pressed on, and what goes, by id.
@@ -127,7 +131,9 @@ impl TalkModel {
         };
         let room = ProjectRoom::new(workspace.clone(), project_id, conversation.clone(), scope);
         TalkModel {
+            cards: Cards::new(workspace.clone(), &conversation, scope),
             plans: Plans::new(workspace.clone(), project_id, room, scope),
+            drafting: Drafting::new(workspace.clone(), thread_id, conversation.clone(), scope),
             status: workspace.reads().watch(&keys::status(), false, told()),
             models: Models::of(&workspace),
             watching: RefCell::default(),
@@ -161,6 +167,7 @@ impl TalkModel {
         }
         if !shown {
             self.live.forget();
+            self.drafting.forget();
         }
     }
 
@@ -173,6 +180,11 @@ impl TalkModel {
             .is_some_and(|session| session.turn_running);
         self.live
             .read(thread, running, head.map(|head| head.view.version));
+    }
+
+    /// The cards its agent leaves for the person to press.
+    pub fn cards(&self) -> &Cards {
+        &self.cards
     }
 
     pub fn thread_id(&self) -> &str {
@@ -527,6 +539,11 @@ impl TalkModel {
             .plans
             .room()
             .run_project(None, runnable_id, &RunRef::default()));
+    }
+
+    /// The tasks the coordinator is drafting in it now.
+    pub fn drafting(&self) -> &Drafting {
+        &self.drafting
     }
 
     /// The plans its cards propose, with what the person pressed on them.

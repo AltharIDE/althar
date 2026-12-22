@@ -7,13 +7,20 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_client::reads::keys;
-use althar_contract::{CoordinatorSnapshot, ErrorCode, ErrorCodeNotFound};
+use althar_contract::{
+    BoardTaskPlan, CoordinatorSnapshot, ErrorCode, ErrorCodeNotFound, PlanStepKey, TaskCard,
+    TaskEnd, WorksIn,
+};
 use althar_store::sync::GATHER;
 use althar_store::testing::ChangeOptions;
 use althar_store::wire::CollectionKey;
 use althar_window::data::boards::board_snapshot_of;
+use althar_window::features::project::plan_card::{PlanNow, Plans};
 use althar_window::features::project::room::{ProjectRoom, RunRef};
+use althar_window::features::project::runs_on::{ANY, HOME};
 use althar_window::shared::conversation::{Conversation, ConversationOf};
+use althar_window::shared::models::Choice;
+use althar_window::shared::models::model_names::ModelNames;
 use futures_lite::future::BoxedLocal;
 use serde_json::{Value, json};
 use support::{Opened, opened};
@@ -416,4 +423,159 @@ fn holds_the_plan_before_the_host_is_asked_for_a_branch_and_leaves_it_held_where
     assert_eq!(said.get(), Some(true));
     assert_eq!(view.sent("ChangePlan")[0]["toward"], "release/0.9.0");
     assert_eq!(view.sent("ChangePlan")[0]["end"], "draft");
+}
+
+/// A plan as its card carries it, its steps the lead's and a review.
+fn plan() -> BoardTaskPlan {
+    serde_json::from_value(json!({
+        "id": "pln1", "reason": null, "end": "draft", "startsAt": "2030-01-01T00:00:00.000Z",
+        "worksIn": "worktree", "defaultBranch": "main", "branches": ["main", "release/0.9.0"],
+        "steps": [
+            { "key": "implement", "agentId": "claude-code", "model": null, "skipped": false },
+            { "key": "review", "agentId": "codex", "model": null, "skipped": false },
+        ],
+    }))
+    .unwrap()
+}
+
+fn planned(phase: &str) -> TaskCard {
+    let mut card = json!({
+        "answer": null, "branch": null, "change": null, "conflictUnsent": null, "handedBack": null,
+        "issue": null, "kind": "change", "lead": "claude-code", "leadEffort": null, "leadModel": null,
+        "phase": phase, "queued": null, "slug": "add-a-retry", "startedAt": null, "step": null,
+        "summary": null, "taskId": "t1", "threadId": "th1", "title": "Add a retry", "waits": null,
+        "waitsFor": [
+            { "taskId": "t2", "threadId": "th2", "title": "Pairing", "stands": "working" },
+            { "taskId": "t3", "threadId": "th3", "title": "Seal", "stands": "abandoned" },
+        ],
+    });
+    card["plan"] = serde_json::to_value(plan()).unwrap();
+    serde_json::from_value(card).unwrap_or_else(|failed| panic!("a card: {failed}"))
+}
+
+fn plans(view: &View) -> Plans {
+    Plans::new(
+        view.opened.workspace.clone(),
+        &view.project,
+        view.room.clone(),
+        &view.opened.scope,
+    )
+}
+
+fn now(plans: &Plans, card: &TaskCard) -> PlanNow {
+    plans.now(card, &plan(), &ModelNames::new(None, None), &|id| {
+        id.to_owned()
+    })
+}
+
+#[test]
+fn a_plan_held_shows_held_from_the_press_and_counts_down_again_where_it_was_refused() {
+    let view = view();
+    let plans = plans(&view);
+    view.opened.calls.refuse("HoldPlan", not_found());
+    let card = planned("planned");
+    assert!(!now(&plans, &card).held);
+    plans.hold(&plan());
+    assert!(now(&plans, &card).held);
+    idle(&view.opened);
+    assert!(!now(&plans, &card).held);
+    assert!(view.conversation.error().is_some_and(|why| !why.is_empty()));
+    assert!(now(&plans, &planned("held")).held);
+}
+
+#[test]
+fn a_plan_changed_shows_each_change_at_once_and_sends_the_whole_of_it() {
+    let view = view();
+    let plans = plans(&view);
+    view.opened.calls.accept("ChangePlan");
+    let card = planned("planned");
+    plans.skip(&plan(), |key| (key == PlanStepKey::Review).then_some(true));
+    plans.choose(
+        &plan(),
+        PlanStepKey::Implement,
+        &Choice {
+            agent_id: "codex".into(),
+            model: Some("gpt".into()),
+            effort: Some("high".into()),
+        },
+    );
+    plans.end(&plan(), TaskEnd::Here);
+    plans.work_in(&plan(), WorksIn::Checkout, false);
+    plans.toward(&plan(), "release/0.9.0");
+    let shown = now(&plans, &card).chosen;
+    assert!(shown.steps[1].skipped);
+    assert_eq!(shown.steps[0].agent_id, "codex");
+    assert_eq!(shown.end, Some(TaskEnd::Here));
+    assert_eq!(shown.works_in, Some(WorksIn::Checkout));
+    assert_eq!(shown.toward.as_deref(), Some("release/0.9.0"));
+    idle(&view.opened);
+    let made = view.sent("ChangePlan");
+    let last = made.last().unwrap();
+    assert_eq!(last["steps"][0]["agentId"], "codex");
+    assert_eq!(last["steps"][1]["skipped"], true);
+    assert_eq!(last["end"], "here");
+    assert_eq!(last["toward"], "release/0.9.0");
+    // Only what the press changed is said: where it works goes with its own press, and its branch with its own.
+    assert_eq!(made[3]["worksIn"], "checkout");
+    assert!(made[3].get("toward").is_none());
+    // Over, the runtime's copy is what shows.
+    assert_eq!(now(&plans, &card).chosen.steps[0].agent_id, "claude-code");
+}
+
+#[test]
+fn the_default_branch_is_none_of_the_plans_own() {
+    let view = view();
+    let plans = plans(&view);
+    view.opened.calls.accept("ChangePlan");
+    plans.toward(&plan(), "main");
+    idle(&view.opened);
+    assert_eq!(view.sent("ChangePlan")[0]["toward"], Value::Null);
+}
+
+#[test]
+fn a_start_turned_down_can_be_pressed_again() {
+    let view = view();
+    let plans = plans(&view);
+    let card = planned("held");
+    view.opened.calls.refuse("StartPlan", not_found());
+    plans.start(&plan());
+    assert_eq!(now(&plans, &card).attempt, 0);
+    idle(&view.opened);
+    assert_eq!(now(&plans, &card).attempt, 1);
+    // Never placed, it says nothing of where it runs.
+    assert!(view.sent("StartPlan")[0].get("workerId").is_none());
+}
+
+#[test]
+fn a_place_chosen_shows_at_once_and_goes_back_where_it_was_turned_down() {
+    let view = view();
+    let plans = plans(&view);
+    let card = planned("held");
+    view.opened.calls.refuse("PlacePlan", not_found());
+    assert_eq!(now(&plans, &card).selected, HOME);
+    plans.place(&card, &plan(), ANY, false);
+    assert_eq!(now(&plans, &card).selected, ANY);
+    assert!(now(&plans, &card).lead_elsewhere);
+    idle(&view.opened);
+    assert_eq!(now(&plans, &card).selected, HOME);
+}
+
+#[test]
+fn a_task_let_go_of_is_gone_from_the_press_and_back_where_it_did_not_go() {
+    let view = view();
+    let plans = plans(&view);
+    let card = planned("held");
+    let names = |plans: &Plans| {
+        plans
+            .waits_for(&card)
+            .iter()
+            .map(|one| one.title.clone())
+            .collect::<Vec<_>>()
+    };
+    view.opened.calls.refuse("StopWaiting", not_found());
+    assert_eq!(names(&plans), ["Pairing", "Seal"]);
+    plans.stop_waiting("t1", "t2");
+    assert_eq!(names(&plans), ["Seal"]);
+    idle(&view.opened);
+    assert_eq!(names(&plans), ["Pairing", "Seal"]);
 }

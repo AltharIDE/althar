@@ -27,8 +27,9 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::card_view::{CardAct, Cards, card};
+use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
+use super::drafting_card::Placed;
 use super::talk::TalkModel;
 use crate::model::Task as Work;
 use crate::models::Earlier;
@@ -46,7 +47,7 @@ use crate::shared::models::view::model_choice;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
-    Answering, DrawCard, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
+    Answering, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
 };
 use crate::shared::words::{MINUTE, SECOND};
 use crate::state::Saved;
@@ -69,8 +70,14 @@ struct MadeOf {
 /// The coordinator's blocks, and what each is drawn with.
 struct Made {
     blocks: Vec<Block>,
+    cards: Rc<Cards>,
     draws: Rc<Draws>,
 }
+
+/// The person said something to the coordinator.
+pub struct Said;
+
+impl gpui_kit::EventEmitter<Said> for TalkScreen {}
 
 /// The coordinator's conversation: its thread over its composer.
 pub struct TalkScreen {
@@ -155,6 +162,7 @@ impl TalkScreen {
                         let _ = me.update(cx, |this: &mut TalkScreen, cx| {
                             this.blocks.to_bottom();
                             this.refresh(cx);
+                            cx.emit(Said);
                             cx.notify();
                         });
                     }),
@@ -211,6 +219,11 @@ impl TalkScreen {
 
     pub fn model(&self) -> &Rc<TalkModel> {
         &self.model
+    }
+
+    /// Its composer, which shows under the board where the conversation is hidden.
+    pub fn composer(&self) -> &Entity<TalkComposer> {
+        &self.composer
     }
 
     fn key(&self) -> CollectionKey {
@@ -369,10 +382,12 @@ impl TalkScreen {
         cx.notify();
     }
 
-    /// How a task's card is drawn where the coordinator planned it.
-    fn draw_card(&self, cx: &mut Context<TalkScreen>) -> DrawCard {
+    /// What the cards of the coordinator's tasks are drawn from.
+    fn cards(&self, placed: &Rc<Placed>, cx: &mut Context<TalkScreen>) -> Rc<Cards> {
         let me = cx.entity().downgrade();
-        let cards = Rc::new(Cards {
+        Rc::new(Cards {
+            drafting: self.model.drafting().clone(),
+            placed: placed.clone(),
             project: self
                 .model
                 .head()
@@ -398,8 +413,7 @@ impl TalkScreen {
             on: Rc::new(move |act, _, cx| {
                 let _ = me.update(cx, |this, cx| this.on_card(act, cx));
             }),
-        });
-        Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
+        })
     }
 
     fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
@@ -434,10 +448,11 @@ impl TalkScreen {
     fn made(
         &mut self,
         head: &Rc<CoordinatorSnapshot>,
-        items: &Rc<Vec<ThreadItem>>,
+        placed: &Rc<Placed>,
         now: Timestamp,
         cx: &mut Context<TalkScreen>,
     ) -> Rc<Made> {
+        let items = &placed.items;
         let pace = if self.model.moves(head) {
             SECOND
         } else {
@@ -461,6 +476,7 @@ impl TalkScreen {
             .as_ref()
             .is_some_and(|session| session.turn_running);
         let blocks = self.model.blocks(head, items, now);
+        let cards = self.cards(placed, cx);
         let made = Rc::new(Made {
             draws: Rc::new(Draws {
                 thread_id: self.model.thread_id().to_owned(),
@@ -469,7 +485,11 @@ impl TalkScreen {
                 session: head.session.clone(),
                 names: Rc::new(self.model.names()),
                 signed: Some(words().app.conversation.signed.coordinator.into()),
-                card: Some(self.draw_card(cx)),
+                card: Some({
+                    let cards = cards.clone();
+                    Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
+                }),
+                cards: self.model.cards().clone(),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,
                 undoable: HashSet::new(),
@@ -485,6 +505,7 @@ impl TalkScreen {
                     let _ = me.update(cx, |this, cx| this.act(act, cx));
                 }),
             }),
+            cards,
             blocks,
         });
         let mut keys = vec![KitBlock {
@@ -527,8 +548,9 @@ impl Render for TalkScreen {
             .into_any_element();
         };
         self.moving.set(self.shown && self.model.moves(&head));
-        let items = self.model.items();
-        let made = self.made(&head, &items, Timestamp::now(), cx);
+        // With a stand-in for each draft that is a task, its card not read yet, where it will be.
+        let placed = self.model.drafting().placed(&self.model.items());
+        let made = self.made(&head, &placed, Timestamp::now(), cx);
         let count = made.blocks.len();
         let earlier = (
             self.earlier.reading(),
@@ -557,7 +579,15 @@ impl Render for TalkScreen {
                 Some(block) => drawn
                     .draws
                     .block(block, Some(at - 1) == last, false, window, cx),
-                None => vec![Held::El(clear())],
+                None => {
+                    let mut closing: Vec<Held> = placed
+                        .shown
+                        .iter()
+                        .map(|draft| drafting(draft, &drawn.cards))
+                        .collect();
+                    closing.push(Held::El(clear()));
+                    closing
+                }
             }
         })
         .ending(move |at| {
