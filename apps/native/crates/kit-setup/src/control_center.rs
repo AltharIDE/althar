@@ -52,7 +52,7 @@ impl Opening {
         *self.last.borrow_mut() = Some(title.clone());
     }
 
-    fn take(&self, title: &SharedString) -> bool {
+    pub(crate) fn take(&self, title: &SharedString) -> bool {
         let mut last = self.last.borrow_mut();
         if last.as_ref() != Some(title) {
             return false;
@@ -75,7 +75,7 @@ pub(crate) fn opening(id: &ElementId, window: &mut Window, cx: &mut App) -> Rc<O
 /// Focus to `focus` where it went with what was open (the web's `focusLost`): at once where nothing has it, and
 /// otherwise once this frame is drawn, where what has it wasn't drawn in it. What was pressed to get here still has
 /// the focus while the frame that leaves it out is made.
-fn focus_where_lost(focus: &gpui_kit::FocusHandle, window: &mut Window, cx: &mut App) {
+pub(crate) fn focus_where_lost(focus: &gpui_kit::FocusHandle, window: &mut Window, cx: &mut App) {
     if window.focused(cx).is_none() {
         focus.focus(window, cx);
         return;
