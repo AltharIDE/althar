@@ -3,9 +3,11 @@
 
 use std::rc::Rc;
 
+use althar_kit::foundations::device::device;
 use althar_kit_chrome::updates::{
     Act, Still, UpdateEnd, UpdateKind, UpdateRow, UpdateTone, Updates, UpdatesProps,
 };
+use althar_kit_screens::update_workspace::{WorkspaceUpdateOffer, WorkspaceUpdateRun};
 use althar_kit_setup::computers::worker_update::{
     self as kit, FleetState, FleetUpdate, WORKER_UPDATE_COMMAND, fleet_update,
 };
@@ -72,6 +74,150 @@ pub fn app_row(glance: &UpdateGlance, restart: Act) -> Option<UpdateRow> {
             true,
         )
     })
+}
+
+/// What a press on the workspace's row does.
+pub struct HomeOn {
+    pub update: Rc<dyn Fn()>,
+    pub cancel: Rc<dyn Fn()>,
+    /// Asks about its running tasks first, or no longer.
+    pub ask: Rc<dyn Fn(bool)>,
+}
+
+/// The window's workspace's update, as Settings runs it: none while the newest is looked for, or none is newer.
+pub fn home_row(
+    name: &str,
+    newest: Option<&str>,
+    offer: &WorkspaceUpdateOffer,
+    asking: bool,
+    on: &HomeOn,
+) -> Option<UpdateRow> {
+    let all = words().kit.screens.workspace_welcome(device().this);
+    let (t, rows) = (&all.update, &words().app.settings.updates);
+    let idle = matches!(offer.run, None | Some(WorkspaceUpdateRun::Idle { .. }));
+    if offer.release.is_some() || (newest.is_none() && idle) {
+        return None;
+    }
+    let title = rows.workspace(name, newest.unwrap_or_default());
+    let act = |does: &Rc<dyn Fn()>| {
+        let does = does.clone();
+        Act::new(move |_, _| does())
+    };
+    let row = |tone, title: String, line: String, end, hides| UpdateRow {
+        kind: UpdateKind::Workspace,
+        tone,
+        title: title.into(),
+        line: Some(line.into()),
+        end: Some(end),
+        hides,
+        who: name.to_owned().into(),
+    };
+    let press = |label: &str, on_press| UpdateEnd::Press {
+        label: label.to_owned().into(),
+        on_press,
+    };
+    Some(match &offer.run {
+        None => row(
+            UpdateTone::Offer,
+            title,
+            rows.by_hand(name),
+            UpdateEnd::Copy {
+                command: offer.command.clone(),
+            },
+            true,
+        ),
+        Some(WorkspaceUpdateRun::Idle { busy, .. }) if asking && *busy > 0 => {
+            let (ask, update, asked) = (on.ask.clone(), on.update.clone(), on.ask.clone());
+            row(
+                UpdateTone::Asking,
+                t.stop(f64::from(*busy)),
+                t.stop_line(name),
+                UpdateEnd::Ask {
+                    label: t.anyway.clone().into(),
+                    on_press: Act::new(move |_, _| {
+                        ask(false);
+                        update();
+                    }),
+                    on_cancel: Act::new(move |_, _| asked(false)),
+                },
+                false,
+            )
+        }
+        Some(WorkspaceUpdateRun::Idle { busy, moves }) => {
+            let ask = on.ask.clone();
+            // Its data is asked about before anything stops: one question at a time.
+            let on_press = if *busy > 0 && !moves {
+                Act::new(move |_, _| ask(true))
+            } else {
+                act(&on.update)
+            };
+            let line = match busy {
+                0 => t.line(name),
+                busy => t.busy(f64::from(*busy), name),
+            };
+            row(
+                UpdateTone::Offer,
+                title,
+                line,
+                press(rows.update, on_press),
+                true,
+            )
+        }
+        Some(WorkspaceUpdateRun::Confirm { from, to, busy }) => row(
+            UpdateTone::Asking,
+            t.moves.title(name, to),
+            t.moves.line(name, from, f64::from(*busy)),
+            UpdateEnd::Ask {
+                label: t.moves.press.clone().into(),
+                on_press: act(&on.update),
+                on_cancel: act(&on.cancel),
+            },
+            false,
+        ),
+        Some(WorkspaceUpdateRun::Running(step)) => {
+            let steps = [
+                t.steps.getting.clone(),
+                t.steps.restarting(name),
+                t.steps.reconnecting.clone(),
+            ];
+            let at = *step as usize;
+            row(
+                UpdateTone::Running,
+                t.running(name),
+                steps[at].clone(),
+                UpdateEnd::Steps {
+                    steps: steps.into_iter().map(SharedString::from).collect(),
+                    at,
+                },
+                false,
+            )
+        }
+        Some(WorkspaceUpdateRun::Failed { problem, .. }) => row(
+            UpdateTone::Failed,
+            t.failed(name),
+            problem.to_string(),
+            press(&t.try_again, act(&on.update)),
+            true,
+        ),
+    })
+}
+
+/// The row of the window's workspace, where that's another computer.
+fn home_of(model: &Rc<UpdatesModel>) -> Option<UpdateRow> {
+    let home = model.home()?;
+    let (asks, updates, cancels) = (model.clone(), home.updating.clone(), home.updating.clone());
+    let on = HomeOn {
+        update: Rc::new(move || updates.update()),
+        cancel: Rc::new(move || cancels.cancel()),
+        ask: Rc::new(move |asking| asks.ask_home(asking)),
+    };
+    home_row(
+        &home.name,
+        home.newest.as_deref(),
+        &home.offer,
+        home.asking,
+        &on,
+    )
 }
 
 /// Hears which workers a press is for.
@@ -243,6 +389,7 @@ pub fn bar_updates(model: &Rc<UpdatesModel>, goes: &Goes) -> Option<Updates> {
     let rows: Vec<UpdateRow> = [
         app.as_ref()
             .and_then(|glance| app_row(glance, Act::new(move |_, _| restarts.restart()))),
+        home_of(model),
         workers_row(fleet_update(&list), counted, &on),
     ]
     .into_iter()
@@ -377,6 +524,77 @@ mod tests {
         assert_eq!(failed.title.as_ref(), "Couldn’t restart into Althar 0.10.1");
         assert_eq!(failed.line.as_deref(), Some("No room"));
         assert_eq!(label(&failed), Some("Try again"));
+    }
+
+    #[test]
+    fn say_the_workspace_s_update_as_settings_runs_it_asking_first_where_its_restart_stops_tasks() {
+        use althar_kit_screens::update_workspace::{WorkspaceRelease, WorkspaceUpdateStep};
+        let on = HomeOn {
+            update: Rc::new(|| ()),
+            cancel: Rc::new(|| ()),
+            ask: Rc::new(|_| ()),
+        };
+        let offered = |run| WorkspaceUpdateOffer {
+            command: "update-it".into(),
+            run,
+            ..WorkspaceUpdateOffer::default()
+        };
+        let row = |run, asking| home_row("runner-1", Some("0.3.0"), &offered(run), asking, &on);
+        let idle = |busy, moves| Some(WorkspaceUpdateRun::Idle { busy, moves });
+        // Nothing newer, or still being looked for: no row.
+        let unreleased = WorkspaceUpdateOffer {
+            release: Some(WorkspaceRelease::Unreleased),
+            ..offered(None)
+        };
+        assert_eq!(home_row("a", Some("0.3.0"), &unreleased, false, &on), None);
+        let known = offered(idle(0, false));
+        assert_eq!(home_row("a", None, &known, false, &on), None);
+
+        let offer = row(idle(0, false), false).unwrap();
+        assert_eq!(
+            (offer.kind, offer.tone),
+            (UpdateKind::Workspace, UpdateTone::Offer)
+        );
+        assert_eq!(offer.title.as_ref(), "runner-1 can update to 0.3.0");
+        assert_eq!(
+            offer.line.as_deref(),
+            Some("runner-1 restarts once, in a minute or two.")
+        );
+        assert_eq!(label(&offer), Some("Update"));
+        let busy = row(idle(2, false), false).unwrap();
+        assert_eq!(
+            busy.line.as_deref(),
+            Some("2 tasks are running on runner-1. They stop while it restarts.")
+        );
+        let asking = row(idle(2, false), true).unwrap();
+        assert_eq!(
+            (asking.tone, asking.hides, asking.title.as_ref()),
+            (UpdateTone::Asking, false, "Stop 2 running tasks?")
+        );
+        assert!(
+            matches!(&asking.end, Some(UpdateEnd::Ask { label, .. }) if label.as_ref() == "Update anyway")
+        );
+        let restarting = WorkspaceUpdateRun::Running(WorkspaceUpdateStep::Restarting);
+        let running = row(Some(restarting), false).unwrap();
+        assert_eq!((running.tone, running.hides), (UpdateTone::Running, false));
+        assert_eq!(running.line.as_deref(), Some("Restarting runner-1"));
+        assert!(matches!(running.end, Some(UpdateEnd::Steps { at: 1, .. })));
+        let failed = WorkspaceUpdateRun::Failed {
+            problem: "It dropped".into(),
+            offline: true,
+        };
+        let failed = row(Some(failed), false).unwrap();
+        assert_eq!(
+            (failed.tone, failed.line.as_deref()),
+            (UpdateTone::Failed, Some("It dropped"))
+        );
+        // Where the window can't run it: its command, to copy.
+        assert_eq!(
+            row(None, false).unwrap().end,
+            Some(UpdateEnd::Copy {
+                command: "update-it".into()
+            })
+        );
     }
 
     #[test]

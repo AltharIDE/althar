@@ -1,15 +1,18 @@
 //! What the bar's Updates are made of (`features/updates/BarUpdates.tsx`, `shared/window/useUpdate.ts`): Althar's own
-//! update as the shell says it, and the workspace's workers, read once a minute, and every few seconds while an update
+//! update as the shell says it, the window's workspace's, where that's another computer, and the workspace's workers, read once a minute, and every few seconds while an update
 //! of theirs is asked for or under way.
 
 use std::rc::Rc;
 
 use althar_client::Workspace;
+use althar_client::elsewhere::model::newer;
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_contract::{Lane, WorkspaceWorkers};
+use althar_kit_screens::update_workspace::WorkspaceUpdateOffer;
 
 use super::hidden::{Kind, hidden_at, hide};
+use crate::features::workspaces::updating::WorkspaceUpdating;
 use crate::host::{Hosted, UpdateGlance};
 use crate::model::{Scope, State, Task};
 use crate::shared::computers::worker_release::WorkerRelease;
@@ -24,6 +27,16 @@ const WATCHING: u64 = 3_000;
 /// How long the bar says where updates put aside still are.
 const STILL: u64 = 4_000;
 
+/// The update of the window's workspace, as the bar's row says it.
+pub struct Home {
+    pub name: String,
+    /// The newest release published, where it's newer than the one it runs.
+    pub newest: Option<String>,
+    pub offer: WorkspaceUpdateOffer,
+    pub asking: bool,
+    pub updating: Rc<WorkspaceUpdating>,
+}
+
 pub struct UpdatesModel {
     host: Hosted,
     saved: Saved,
@@ -31,6 +44,10 @@ pub struct UpdatesModel {
     workers: Rc<Watch<WorkspaceWorkers>>,
     pub updates: WorkerUpdates,
     release: WorkerRelease,
+    /// The update of the window's workspace, where that's another computer, and the release it runs.
+    home: State<Option<(Rc<WorkspaceUpdating>, String)>>,
+    /// Its restart stops its tasks: the row asks first.
+    asking: State<bool>,
     /// The update last put aside with none left, said for a moment.
     still: State<Option<Kind>>,
     /// A check asked for here is under way.
@@ -60,6 +77,8 @@ impl UpdatesModel {
             _host: hearing,
             updates,
             release: WorkerRelease::new(host.workers(), scope),
+            home: State::new(None, scope),
+            asking: State::new(false, scope),
             still: State::new(None, scope),
             checking: State::new(false, scope),
             polling: State::new(None, scope),
@@ -111,6 +130,42 @@ impl UpdatesModel {
         self.scope.detach(self.host.restart_into_update());
     }
 
+    /// The window's workspace is another computer's, on `release`: whether a newer one is out is asked, and, where it
+    /// is, what updating would change.
+    pub fn look_home(&self, updating: &Rc<WorkspaceUpdating>, release: &str) {
+        let known = self.home.read(|home| {
+            (home.as_ref()).is_some_and(|(was, at)| Rc::ptr_eq(was, updating) && at == release)
+        });
+        if !known {
+            self.home.set(Some((updating.clone(), release.to_owned())));
+            self.asking.set(false);
+        }
+        updating.look_released();
+        if updating
+            .newest()
+            .is_some_and(|newest| newer(&newest, release))
+        {
+            updating.look();
+        }
+    }
+
+    /// The window's workspace's update, where that's another computer.
+    pub fn home(&self) -> Option<Home> {
+        let (updating, release) = self.home.cloned()?;
+        Some(Home {
+            name: updating.name()?,
+            newest: updating.newest().filter(|newest| newer(newest, &release)),
+            offer: updating.offer(&release),
+            asking: *self.asking.get(),
+            updating,
+        })
+    }
+
+    /// Its press: a busy workspace is asked about first, in the row.
+    pub fn ask_home(&self, asking: bool) {
+        self.asking.set(asking);
+    }
+
     /// The release the workspace's workers are brought to.
     pub fn newest(&self) -> Option<String> {
         self.release.of(self.workers.data().as_deref())
@@ -128,7 +183,7 @@ impl UpdatesModel {
     fn version(&self, kind: Kind) -> String {
         match kind {
             Kind::App => self.app().and_then(|glance| glance.ready),
-            Kind::Workspace => None,
+            Kind::Workspace => self.home().and_then(|home| home.updating.newest()),
             Kind::Workers => self.newest(),
         }
         .unwrap_or_default()
