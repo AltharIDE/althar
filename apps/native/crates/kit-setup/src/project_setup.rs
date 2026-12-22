@@ -690,7 +690,7 @@ impl RenderOnce for SetupRepositories {
                                                     }
                                                     false => host.into_any_element(),
                                                 })
-                                                .glyph(
+                                                .element(
                                                     Icon::new(if on {
                                                         IconName::Check
                                                     } else if one.here.is_none() {
