@@ -31,7 +31,7 @@ use crate::shared::calls::{is_settleable, takes_done, takes_keep};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::composer_commands::{
     ComposerCommand, GoalCommand, commands_of, compact_command_of, goal_command, goal_command_of,
-    interrupt_command_of, press_of, rename_command_of, run_command_of,
+    interrupt_command_of, model_command_of, press_of, rename_command_of, run_command_of,
 };
 use crate::shared::composer::kit;
 use crate::shared::conversation::Hears;
@@ -56,7 +56,7 @@ const GOAL_LENGTH: f64 = 4000.0;
 
 /// What opens on the composer's edge, by name; a merging pill opens by its own (`Pill::opens_by`).
 const GOAL: &str = "goal";
-const RUNS: &str = "runs";
+pub const RUNS: &str = "runs";
 
 /// The composer's pane.
 /// What is over the composer of a task's as its head stands, or nothing.
@@ -333,6 +333,7 @@ impl ComposerPane {
         let runs = model.clone();
         commands_of(vec![
             Some(goal_command_of(task.goal.as_ref(), goal)),
+            self.model_command(head),
             compact_command_of(
                 head.session.as_ref(),
                 does(|model| model.conversation().compact()),
@@ -400,6 +401,22 @@ impl ComposerPane {
                 renames.rename(title)
             }))),
         ])
+    }
+
+    /// `/model`: who leads it, as its picker chooses it.
+    fn model_command(&self, head: &ThreadSnapshot) -> Option<ComposerCommand> {
+        let (known, agents) = (self.model.models(), self.model.agents()?);
+        let picks = self.model.clone();
+        model_command_of(
+            known.as_ref().map_or(&[][..], |known| known.as_slice()),
+            words().app.task.view.lead_noun,
+            &agents,
+            &self.model.choice(head, &self.model.items())?,
+            Rc::new(move |choice| {
+                let session = picks.conversation().session();
+                picks.lead().choose(session.as_ref(), choice);
+            }),
+        )
     }
 
     /// The lines over the composer: what went wrong, what waits on the person, and who takes over.
@@ -513,7 +530,7 @@ impl ComposerPane {
             lines.push(div().child(text.needs_agent).into_any_element());
         }
         if let Some(back) = self.pinned.back() {
-            lines.push(MergingBack::new(back.iter().map(merging_row).collect()).into_any_element());
+            lines.push(merging_back(&back));
         }
         (!lines.is_empty()).then(|| div().flex().flex_col().children(lines).into_any_element())
     }
@@ -625,33 +642,6 @@ impl ComposerPane {
         behind
     }
 
-    /// A pill for each branch's merges on its way in, or just in.
-    fn merging(&self, me: &WeakEntity<ComposerPane>) -> Vec<MergingPill> {
-        self.pinned
-            .pills()
-            .into_iter()
-            .map(|pill| {
-                let (me, which) = (me.clone(), pill.opens_by());
-                MergingPill::new(
-                    SharedString::from(which.clone()),
-                    MergingPillProps {
-                        rows: pill.rows.iter().map(merging_row).collect(),
-                        branch: pill.branch.map(Into::into),
-                        open: Some(pill.open),
-                        leaving: pill.leaving,
-                        ..MergingPillProps::default()
-                    },
-                )
-                .on_open_change(move |open, _, cx| {
-                    let _ = me.update(cx, |this, cx| {
-                        this.pinned.opens(&which, open);
-                        cx.notify();
-                    });
-                })
-            })
-            .collect()
-    }
-
     /// Its goal, over the composer.
     fn goal(&self, head: &ThreadSnapshot, me: &WeakEntity<ComposerPane>) -> Option<Goal> {
         let goal = head.task.goal.as_ref()?;
@@ -718,6 +708,35 @@ impl ComposerPane {
 }
 
 /// One on its way, as the kit draws it.
+/// A pill for each branch's merges on its way in, or just in, over a composer.
+pub fn merging_pills(
+    pinned: &PinnedMerges,
+    opens: impl Fn(&str, bool, &mut App) + 'static,
+) -> Vec<MergingPill> {
+    let opens = Rc::new(opens);
+    (pinned.pills().into_iter())
+        .map(|pill| {
+            let (opens, which) = (opens.clone(), pill.opens_by());
+            MergingPill::new(
+                SharedString::from(which.clone()),
+                MergingPillProps {
+                    rows: pill.rows.iter().map(merging_row).collect(),
+                    branch: pill.branch.map(Into::into),
+                    open: Some(pill.open),
+                    leaving: pill.leaving,
+                    ..MergingPillProps::default()
+                },
+            )
+            .on_open_change(move |open, _, cx| opens(&which, open, cx))
+        })
+        .collect()
+}
+
+/// Why merges came back, on a composer's notice line.
+pub fn merging_back(back: &[MergingRow]) -> AnyElement {
+    MergingBack::new(back.iter().map(merging_row).collect()).into_any_element()
+}
+
 fn merging_row(row: &MergingRow) -> KitMergingRow {
     let shared = |text: &Option<String>| text.clone().map(SharedString::from);
     KitMergingRow {
@@ -841,7 +860,10 @@ impl Render for ComposerPane {
         let way = Ways::of(&head);
         let props = ComposerProps {
             value: drafts.text(&draft).into(),
-            placeholder: if busy {
+            steer: model.steers(),
+            placeholder: if busy && model.steers() {
+                text.placeholder_busy_steer.into()
+            } else if busy {
                 text.placeholder_busy.into()
             } else if self.within {
                 text.reply.into()
@@ -941,7 +963,14 @@ impl Render for ComposerPane {
             composer = composer.above(goal);
         }
         composer = composer.above(self.behind(&head, &items, &me));
-        for pill in self.merging(&me) {
+        let opens = me.clone();
+        let pills = merging_pills(&self.pinned, move |which, open, cx| {
+            let _ = opens.update(cx, |this, cx| {
+                this.pinned.opens(which, open);
+                cx.notify();
+            });
+        });
+        for pill in pills {
             composer = composer.above(pill);
         }
         if let Some(session) = session
