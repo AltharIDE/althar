@@ -5,6 +5,7 @@
 
 pub mod change_set;
 pub mod change_track;
+pub mod change_view;
 pub mod checks_wait;
 pub mod line_comments;
 pub mod merge_needs;
@@ -20,6 +21,7 @@ pub fn register(registry: &mut Registry) {
     change_set::register(registry);
     checks_wait::register(registry);
     change_track::register(registry);
+    change_view::register(registry);
     line_comments::register(registry);
     merge_needs::register(registry);
     no_outputs::register(registry);

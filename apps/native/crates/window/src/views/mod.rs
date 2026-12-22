@@ -3,6 +3,7 @@
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
 //! colours and the words' words, until the kit's components take their place.
 
+pub mod around;
 pub mod brands;
 pub mod chrome;
 pub mod frame;
@@ -66,6 +67,10 @@ pub enum Going {
     },
     /// The plans' peek, from the finder.
     Usage,
+    /// Pair a phone with the window's workspace.
+    PairPhone,
+    /// Report a problem, about what asks for it.
+    Report(crate::features::report::words::About),
     /// Dictation, from the finder, as its shortcut starts it.
     Dictate,
     /// Chooses where dictation said from anywhere goes.

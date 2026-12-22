@@ -321,7 +321,7 @@ impl RenderOnce for ProjectSwitcher {
         );
         if !waiting.is_empty() {
             panel.push(
-                el(&STYLES, "section")
+                El::new()
                     .tag("section")
                     .on(div()
                         .id((id.clone(), "waiting"))
@@ -342,7 +342,7 @@ impl RenderOnce for ProjectSwitcher {
             el(&STYLES, "find")
                 .tag("label")
                 .child(
-                    el(&STYLES, "findIcon")
+                    El::new()
                         .tag("svg")
                         .styling(Icon::new(IconName::Search).size(12.)),
                 )
@@ -395,7 +395,7 @@ impl RenderOnce for ProjectSwitcher {
                     .on(root)
                     .observed()
                     .child(
-                        el(&STYLES, "addIcon")
+                        El::new()
                             .tag("svg")
                             .styling(Icon::new(IconName::Plus).size(12.)),
                     )
@@ -619,7 +619,7 @@ impl ProjectSwitcher {
         if is_current {
             row = row.attr("aria-current", "true");
         }
-        el(&STYLES, "item")
+        El::new()
             .tag("li")
             .on(div()
                 .id((

@@ -14,3 +14,4 @@ pub mod language;
 pub mod pending;
 pub mod preferences;
 pub mod scheme;
+pub mod update;

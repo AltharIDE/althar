@@ -548,9 +548,10 @@ for and stopped in its conversation. Packages for the three systems are made,
 installed, updated and removed in CI, as is WSL with a real distribution.
 Nobody has yet seen a real notch, heard a screen reader, spoken into a real
 microphone on macOS or Windows, or let a task use a real screen. With ten
-tasks open the window side holds 27% of Electron's memory on macOS; on Linux
+tasks open the window side holds 27% of Electron's memory on macOS and on
+Windows; on Linux
 it is over the budget, where about two thirds is the software graphics driver
-a machine without a graphics card needs; Windows isn't measured yet. Not yet:
+a machine without a graphics card needs. Not yet:
 the artifact's room (saving and downloading a whole version), and a comment on
 part of a canvas's document.
 

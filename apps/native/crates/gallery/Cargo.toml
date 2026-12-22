@@ -15,6 +15,7 @@ althar-tokens = { path = "../tokens" }
 althar-kit-reads = { path = "../kit-reads", optional = true }
 althar-kit-files = { path = "../kit-files", optional = true }
 althar-kit-thread = { path = "../kit-thread", optional = true }
+althar-words = { path = "../words" }
 althar-kit-composer = { path = "../kit-composer", optional = true }
 althar-kit-coordinator = { path = "../kit-coordinator", optional = true }
 althar-kit-board = { path = "../kit-board", optional = true }
