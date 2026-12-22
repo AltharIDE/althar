@@ -271,10 +271,9 @@ impl Side<'_> {
                 .iter()
                 .map(|one| SetupLimited {
                     host: one.host.clone().into(),
-                    by: if one.by == "token" {
-                        LimitedBy::Token
-                    } else {
-                        LimitedBy::App
+                    by: match one.by.as_str() {
+                        "app" => LimitedBy::App,
+                        _ => LimitedBy::Token,
                     },
                     url: one.url.clone().map(Into::into),
                     owner: one.owner.clone().map(Into::into),

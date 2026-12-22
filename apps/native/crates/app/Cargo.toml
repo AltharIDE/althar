@@ -25,6 +25,10 @@ althar-words = { path = "../words" }
 async-channel = "=2.5.0"
 # The window's connection is a socket the shell hands over: read on the contract's executor-free futures.
 async-io = "=2.7.0"
+# The bytes of a socket to a run on a worker, as the contract carries them (tunnels.rs).
+base64 = "=0.22.1"
+# A comment's picture, named by its digest as the artifact store will name it.
+sha2 = "=0.11.3"
 futures-lite.workspace = true
 gpui-kit.workspace = true
 serde_json.workspace = true

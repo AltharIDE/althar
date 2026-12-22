@@ -1,17 +1,21 @@
 //! What a composer's models name, as the kit's composer takes it: a `/` command, a skill to pick, what waits in the
 //! queue, the images and files waiting to go.
 
+use std::any::Any;
 use std::rc::Rc;
 
 use althar_kit::foundations::IconName;
 use althar_kit_composer::commands as kit;
+use althar_kit_composer::composer::history::{ComposerStep, ComposerWords};
 use althar_kit_composer::composer::{
-    ComposerFile as KitFile, ComposerImage as KitImage, QueuedMessage,
+    AddedFile, ComposerFile as KitFile, ComposerImage as KitImage, QueuedMessage, SharedHistory,
 };
 use gpui_kit::{App, SharedString, Window};
 
-use super::attachments::AttachmentProps;
+use super::attachments::{Added, AttachmentProps};
 use super::composer_commands::ComposerCommand;
+use super::history::{History, Keeps, Step, Words};
+use crate::host::AddedFrom;
 use crate::shared::conversation::composer::Queued;
 use crate::shared::conversation::picks::PickSource;
 use crate::shared::items::model::attached_text;
@@ -111,4 +115,88 @@ pub fn attachments(props: &AttachmentProps) -> (Vec<KitImage>, Vec<KitFile>, Opt
             .collect(),
         props.file_note.clone().map(Into::into),
     )
+}
+
+/// What was added to a composer, as its draft takes it.
+pub fn added(files: Vec<AddedFile>) -> Vec<Added> {
+    files
+        .into_iter()
+        .filter_map(|file| {
+            let picture = file.is_picture() && !file.folder;
+            let from = match (file.path, file.image) {
+                (Some(path), _) => AddedFrom::Path(path),
+                (None, Some(image)) => AddedFrom::Bytes(image.bytes.as_slice().into()),
+                (None, None) => return None,
+            };
+            Some(Added {
+                name: file.name.to_string(),
+                from,
+                picture,
+            })
+        })
+        .collect()
+}
+
+/// Words as the kit's history has them, their places counted in bytes: a draft's are counted in characters.
+fn in_bytes(words: Words) -> ComposerWords {
+    let bytes = |at: usize| {
+        words
+            .text
+            .char_indices()
+            .nth(at)
+            .map_or(words.text.len(), |(at, _)| at)
+    };
+    ComposerWords {
+        start: bytes(words.start),
+        end: bytes(words.end),
+        text: words.text,
+    }
+}
+
+/// A drawn composer's history, which its draft's stands behind.
+struct Kept(SharedHistory);
+
+impl Keeps for Kept {
+    fn push(&self, step: Step) {
+        let Step { undo, redo } = step;
+        self.0.borrow_mut().push(ComposerStep {
+            undo: Rc::new(move |_| undo()),
+            redo: Rc::new(move |_| redo()),
+        });
+    }
+
+    fn wrote(&self, before: Words, after: Words) {
+        self.0
+            .borrow_mut()
+            .wrote(in_bytes(before), in_bytes(after), None);
+    }
+
+    fn known(&self) -> Option<Words> {
+        self.0.borrow().known().map(|words| {
+            let chars = |at: usize| {
+                words
+                    .text
+                    .get(..at)
+                    .map_or(0, |before| before.chars().count())
+            };
+            Words {
+                text: words.text.clone(),
+                start: chars(words.start),
+                end: chars(words.end),
+            }
+        })
+    }
+
+    fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    fn any(self: Rc<Self>) -> Rc<dyn Any> {
+        self
+    }
+}
+
+/// The history the kit's composer keeps its words' steps in, for the draft whose own `history` is.
+pub fn history(history: &History) -> SharedHistory {
+    history.kept_by(|| Kept(SharedHistory::default())).0.clone()
 }

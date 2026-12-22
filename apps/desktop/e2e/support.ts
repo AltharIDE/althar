@@ -111,7 +111,7 @@ export const appPath = (home: string): string => {
  * Where the app's home is: `home`, so nothing of the person's (their agents' folders and sign-ins, their git config,
  * `~/Documents`) is what a test finds. On Windows Node reads it from USERPROFILE, and npm's global commands from APPDATA.
  */
-const homeIn = (home: string): Record<string, string> =>
+export const homeIn = (home: string): Record<string, string> =>
   process.platform === 'win32' ? { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming') } : { HOME: home }
 
 /**

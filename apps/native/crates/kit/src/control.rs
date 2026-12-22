@@ -28,6 +28,19 @@ pub fn unfelt() -> bool {
     UNFELT.load(Ordering::Relaxed)
 }
 
+static SCRIPTED: AtomicBool = AtomicBool::new(false);
+
+/// Focus from now on as a page a script plays shows it, or as a person's again: no pointer a browser felt moved it, so
+/// `:focus-visible` holds of whatever has it. The gallery captures so, as the web's stories are played.
+pub fn scripted_focus(on: bool) {
+    SCRIPTED.store(on, Ordering::Relaxed);
+}
+
+/// Whether focus shows where it is (`:focus-visible`): the keyboard moved it, or a script did ([`scripted_focus`]).
+pub fn focus_shows(window: &Window) -> bool {
+    SCRIPTED.load(Ordering::Relaxed) || window.last_input_was_keyboard()
+}
+
 use althar_tokens as tokens;
 use gpui_kit::{
     App, BoxShadow, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, KeyUpEvent,
@@ -74,7 +87,7 @@ impl Pointer {
         Pointer {
             hovered: state.hovered || forced.hover,
             held: state.held || forced.pressed,
-            focus_visible: (focus.is_focused(window) && window.last_input_was_keyboard())
+            focus_visible: (focus.is_focused(window) && focus_shows(window))
                 || forced.focus_visible,
         }
     }

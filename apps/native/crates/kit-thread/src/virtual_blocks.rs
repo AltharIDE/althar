@@ -26,6 +26,7 @@ use althar_kit::{
         Rhythm,
         virtual_thread::{VirtualStop, VirtualThread},
     },
+    observe::Observe as _,
 };
 use gpui_kit::{
     AnyElement, App, FollowMode, Global, InteractiveElement as _, IntoElement, ListAlignment,
@@ -328,6 +329,7 @@ impl RenderOnce for VirtualBlocks {
                 .aria_label(label)
                 .size_full()
                 .child(drawn)
+                .observe()
                 .into_any_element(),
         }
     }

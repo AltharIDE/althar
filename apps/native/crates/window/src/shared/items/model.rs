@@ -62,6 +62,14 @@ pub fn sequence_of(item: &ThreadItem) -> f64 {
     })
 }
 
+/// When an item came, as the thread has it.
+pub fn created_at_of(item: &ThreadItem) -> &str {
+    common!(item, each => each.created_at.as_str(), match item {
+        ThreadItem::Unknown(value) => value.get("createdAt").and_then(|at| at.as_str()).unwrap_or_default(),
+        _ => "",
+    })
+}
+
 /// The runtime's turn an item came in, where it says.
 pub fn turn_of(item: &ThreadItem) -> Option<&str> {
     common!(item, each => each.turn.as_deref(), match item {
