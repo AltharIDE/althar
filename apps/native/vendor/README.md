@@ -244,13 +244,41 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    kit's `tests/looped.rs` and `tests/looped_same.rs` hold it to what drawing anew shows.
 44. **Where the pointer is now** (`gpui`). A window that lets the pointer through hears none, and the one call that asked
    the system afresh, `bounds_changed`, also asked for a frame. `Window::pointer_now` only asks.
-45. **What a Mac's window shows, read back in a release too** (`gpui`, `gpui_platform_apple`, `gpui_platform_macos`).
-   `Window::render_to_image` was a test build's alone; a report's picture of the window is one (crates/app/src/picture.rs).
-
 45. **A list draws its overdraw where the page is read whole** (`gpui`). A list only measured the rows beyond its view, so
    a screen reader and a driver found nothing a person had scrolled past, which a browser still has on the page.
    `Window::is_read_whole` says whether assistive technology, or a test that keeps the painted text, reads the
    window; then those rows are drawn, clipped. Nothing more is drawn for anyone else.
+46. **What a Mac's window shows, read back in a release too** (`gpui`, `gpui_platform_apple`, `gpui_platform_macos`).
+   `Window::render_to_image` was a test build's alone; a report's picture of the window is one (crates/app/src/picture.rs).
+47. **Borders and underlines dashed and dotted as Chromium strokes them** (`gpui`, `gpui_renderer_wgpu`,
+   `gpui_platform_apple`, and the struct literals of `gpui-base` and `gpui-component`). GPUI's dashes were two and one
+   times the border's width whatever that was; Chromium's are three and two times it under 3px. They are laid round
+   the outer edge from the end of its top left corner, or along each side of a square box, their gap stretched to the
+   count that keeps it nearest (`StyledStrokeData::SetupPaintDashPathEffect`). `BorderStyle` gains `Dotted`, square
+   dots as Chromium draws them up to 3px, and `UnderlineStyle` a `line`: a broken underline is painted as the top
+   border of a box as tall as it, so one shader breaks up both. A dotted line over 3px, whose dots are round, isn't
+   drawn so, and Metal's half is checked by CI's build alone.
+48. **Glyphs filled with a gradient across a box** (`gpui`). CSS's `background-clip: text`: `Window::with_paint_ink`
+   takes a box and stops across it, each with its colour, and the scene cuts each glyph and underline painted in it
+   into strips along whole pixels, each in the colour there. Colours that run down or at an angle have no way in.
+49. **An italic a family lacks is slanted on Linux** (`gpui_renderer_wgpu`). A font asked for in italics whose face is
+   upright is another `FontId` of the same face, its glyphs slanted by a quarter as they're rasterised and its
+   advances its own, as Chromium draws one (`font-synthesis`). CoreText and DirectWrite are as they were.
+50. **Sizes of what a box holds, and of a fraction and pixels** (`gpui`, `gpui-base`, `gpui-component`, `taffy`).
+   `Length` gains `MaxContent`, `MinContent` and `FitContent`, the sizing keywords Taffy already lays a box out by, and
+   `Calc`, so many pixels and a fraction of the parent's size: a size, a margin or an inset of `calc(100% - 24px)`.
+   Taffy holds a `calc()` as a handle, whose bits are the two, and its tree, which gave back 0, now reads them.
+51. **What is laid out on its own keeps its place to a fraction of a pixel** (`gpui`). An element laid out as a root and
+   placed (`prepaint_at`: a box in a line of text, a list's row, a cached view) was moved to the nearest whole pixel,
+   up to half a pixel off what Chromium draws. It keeps its place, and is snapped as it's painted, like everything
+   else; what scrolls is offset by whole pixels, as before.
+52. **A transition interrupted goes on from what the last frame showed** (`gpui-base`). It started the next from where it
+   would be at the frame that shows the change, a frame further on than a browser, whose style changes are made between
+   two frames. One no frame drew for longer than one lasts is still read where it is now.
+53. **A grid's least width counts an item with a least size of its own by that** (`taffy`). Asked for its least width, a
+   grid sized its `auto` columns by the longest word of what they hold, whatever least size that says. Chromium takes
+   `min-width: 0` at its word there, as Taffy already did a scroll container's zero, so a line cut short in nested
+   grids holds none of them open.
 
 ### What the patches don't do yet
 
