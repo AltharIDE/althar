@@ -33,14 +33,14 @@ use althar_web::canvases::tokens::canvas_tokens;
 use althar_web::canvases::views::CanvasTarget;
 use althar_web::cookies::{CookieKeep, owner_of_str};
 use althar_web::diagrams::{Diagrams, Face};
-use althar_web::install::{CDN, Installer, State, this_pin, url_of};
+use althar_web::install::{CDN, Installer, State, Why, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::tunnels::Way;
 use althar_web::viewer::Viewed;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
+use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
     HearsCanvas, PageHost, set_page_host,
@@ -400,11 +400,8 @@ fn ensure_cef(core: &Core) -> Result<(), String> {
 
 /// Fetches CEF (blocking), saying how it stands as it comes.
 fn fetch_cef(core: &Core, told: &mut dyn FnMut(State)) -> Result<(), String> {
-    let installer =
-        installer(&core.data).ok_or("Althar has no browser engine for this computer")?;
-    let dir = installer
-        .install(told)
-        .map_err(|why| format!("Althar couldn't fetch its browser engine: {why:?}"))?;
+    let installer = installer(&core.data).ok_or_else(|| Why::Unsupported.words())?;
+    let dir = installer.install(told).map_err(|why| why.words())?;
     core.web.set_cef(dir);
     Ok(())
 }
@@ -736,6 +733,13 @@ fn open_on(
 ) -> Option<Entity<PagePane>> {
     let core = CORE.get()?;
     let pane = pane_beside(shown, owner, cx)?;
+    pane.update(cx, |pane, cx| pane.set_unopened(None, cx));
+    let again: Act = {
+        let (shown, url, owner) = (shown.clone(), url.clone(), owner.to_owned());
+        Rc::new(move |_, cx| {
+            open_on(&shown, url.clone(), &owner, cx);
+        })
+    };
     let (shown, owner) = (pane.downgrade(), owner.to_owned());
     cx.spawn(async move |cx: &mut AsyncApp| {
         // The engine's download, said as it comes: off the window's thread, its progress heard on it.
@@ -761,10 +765,13 @@ fn open_on(
                 let _ = fetching.update(cx, |pane, cx| pane.set_fetching(Some(fraction), cx));
             }
         });
-        let _ = opening.await;
+        let opened = opening.await;
         progress.await;
         let _ = shown.update(cx, |pane, cx| {
             pane.set_fetching(None, cx);
+            if let Err(why) = opened {
+                pane.set_unopened(Some((why.into(), again)), cx);
+            }
             pane.watch(cx);
         });
     })

@@ -115,7 +115,7 @@ impl CanvasPage {
                 }
                 self.page = Some((view, page));
             }
-            Err(why) => self.failed = Some(format!("{why:?}").into()),
+            Err(why) => self.failed = Some(why.words().into()),
         }
     }
 
