@@ -203,11 +203,26 @@ impl<'a, C: Cdp> Agent<'a, C> {
 
     /// Asks the in-page driver: its world made and its script run where the document has none yet.
     pub fn ask(&self, method: &str, args: &[Value]) -> Result<Value, String> {
-        self.ask_for(method, args, ms(PACE.script))
+        self.asks("__altharDriver", method, args, ms(PACE.script))
     }
 
-    /// The same, waiting so long for its answer: the person's own, as they point.
-    pub fn ask_for(&self, method: &str, args: &[Value], within: Duration) -> Result<Value, String> {
+    /// Asks the overlay, the driver's other half, which the person points and comments through; so long for its answer.
+    pub fn ask_overlay(
+        &self,
+        method: &str,
+        args: &[Value],
+        within: Duration,
+    ) -> Result<Value, String> {
+        self.asks("__altharOverlay", method, args, within)
+    }
+
+    fn asks(
+        &self,
+        of: &str,
+        method: &str,
+        args: &[Value],
+        within: Duration,
+    ) -> Result<Value, String> {
         let context = self.rooted_world()?;
         let installed = self.evaluate_in(
             context,
@@ -220,7 +235,7 @@ impl<'a, C: Cdp> Agent<'a, C> {
         let args: Vec<String> = args.iter().map(Value::to_string).collect();
         self.evaluate_for(
             context,
-            &format!("globalThis.__altharDriver.{method}({})", args.join(", ")),
+            &format!("globalThis.{of}.{method}({})", args.join(", ")),
             false,
             within,
         )
