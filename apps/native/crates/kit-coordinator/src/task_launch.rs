@@ -23,7 +23,7 @@ use althar_kit::{
         vocabulary_text::{blocker_stands_text, task_end_text},
     },
     motion::now,
-    observe::{Observe as _, press_x},
+    observe::{Observe as _, ObservePart as _, press_x},
     primitives::{
         Align, BranchSelect, BranchSelectProps, BranchVariant, Button, ButtonVariant, ClickHandler,
         CountdownRing, LinkButton, LiveDot, Menu, MenuItem, MenuRadioGroup, MenuRadioItem,
@@ -542,11 +542,16 @@ struct Cover {
 
 impl RenderOnce for Cover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let expanded = self.pressable.expanded;
         let (root, pointer) = self.pressable.build(window, cx);
         let popup = self.popup;
         El::new()
             .tag("button")
             .attr("type", "button")
+            // `.row:has([aria-expanded='true'])`: the row stays lit while its menu is open.
+            .when_some(expanded, |button, open| {
+                button.attr("aria-expanded", open.to_string())
+            })
             .when_some(self.title, |button, title| button.attr("title", title))
             .pointer(pointer)
             .on(root)
@@ -673,6 +678,8 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
                                 back(&pressed, Duration::ZERO, window, cx)
                             }),
                     )
+                    // The cover's own box, for the motion capture: the web moves it to the pointer by its style.
+                    .element(div().absolute().inset_0().sized_part("cover"))
                     .element(pick),
             )
         });
@@ -1330,7 +1337,14 @@ impl RenderOnce for TaskLaunch {
                                 el(&STYLES, "effort")
                                     .tag("span")
                                     .when(!chosen, |effort| effort.class(&STYLES, "byDefault"))
-                                    .text(format!(" {effort}")),
+                                    .text(format!(" {effort}"))
+                                    // Said with the effort, painted nowhere.
+                                    .when(!chosen, |said| {
+                                        said.inline(VisuallyHidden::new(format!(
+                                            " {}",
+                                            text.by_default
+                                        )))
+                                    }),
                             )
                         }),
                 }

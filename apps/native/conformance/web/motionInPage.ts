@@ -276,7 +276,12 @@ export const virtualClock = (plan: MotionPlan) => {
   })
   loads.observe(document, { childList: true, subtree: true })
   /** What the page is still waiting on, in real time; nothing when it can go on. */
-  const pictures = () => [...document.images].some((image) => !image.complete && image.loading !== 'lazy')
+  /* a lazy one in the window is on its way too */
+  const seen = (image: HTMLImageElement) => {
+    const box = image.getBoundingClientRect()
+    return box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth && box.width > 0
+  }
+  const pictures = () => [...document.images].some((image) => !image.complete && (image.loading !== 'lazy' || seen(image)))
   const waitingOn = () => {
     const why: string[] = []
     if (fetching > 0) why.push('a fetch')

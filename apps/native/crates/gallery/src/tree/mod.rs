@@ -28,4 +28,4 @@ pub use handler::{CallLog, Handler};
 pub use props::{Node, Props, SlotNode};
 pub use registry::{Registry, registry};
 pub use scope::{Content, Drawing, Frame, Scope};
-pub use selector::{CellForcer, Counts, Pseudo};
+pub use selector::{CELL, CellForcer, Counts, Pseudo};

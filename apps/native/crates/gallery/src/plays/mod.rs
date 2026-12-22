@@ -14,7 +14,7 @@ mod host;
 mod keys;
 mod page;
 mod script;
-mod selectors;
+pub(crate) mod selectors;
 mod targets;
 mod values;
 mod work;

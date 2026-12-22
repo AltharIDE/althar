@@ -74,6 +74,8 @@ pub struct StepTrack {
     status: TaskStatus,
     labels: bool,
     fresh: bool,
+    /// What the track is, in place of the kit's own.
+    label: Option<SharedString>,
     /// The classes a part made of it gives its root, as `className` does (TaskHeader's `.track`).
     classes: Vec<(&'static Module, &'static str)>,
     /// What the consumer sets on the root, as a `className` does.
@@ -88,6 +90,7 @@ impl StepTrack {
             status: TaskStatus::Running,
             labels: false,
             fresh: false,
+            label: None,
             classes: Vec::new(),
             style: StyleRefinement::default(),
         }
@@ -103,6 +106,12 @@ impl StepTrack {
 
     pub fn status(mut self, status: TaskStatus) -> StepTrack {
         self.status = status;
+        self
+    }
+
+    /// What the track is (`text.label`), in place of the kit's Steps.
+    pub fn label(mut self, label: impl Into<SharedString>) -> StepTrack {
+        self.label = Some(label.into());
         self
     }
 
@@ -297,7 +306,7 @@ impl RenderOnce for StepTrack {
             .on(div()
                 .id(self.id.clone())
                 .role(Role::List)
-                .aria_label(SharedString::from(words.label)))
+                .aria_label(self.label.unwrap_or(words.label.into())))
             .finish(|track| track.observe().into_any_element())
             .refine(&self.style)
             .children(steps.collect::<Vec<_>>())
