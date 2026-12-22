@@ -755,6 +755,215 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
     web.stop();
 }
 
+/// A board, or a frame of a canvas, may be a page of the web, one this computer serves among them, as a design's own
+/// preview is; and nothing else but the canvas's own version.
+#[test]
+fn a_frame_of_a_canvas_goes_to_the_web_and_nowhere_else() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-frame", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let elsewhere = serve("<body>Elsewhere<script>parent.postMessage('loaded', '*')</script>");
+    let html = format!(
+        "<title>Loading</title><body><script>\
+         addEventListener('message',e=>document.title=e.data);\
+         const at=src=>{{const f=document.createElement('iframe');f.src=src;document.body.append(f)}};\
+         at('althar-canvas://c2/v1/');at('{elsewhere}')</script>"
+    );
+    let (tell, events) = mpsc::channel();
+    let answering = web.clone();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = asked.clone();
+    let opening = Opening {
+        url: "althar-canvas://c1/v1/".into(),
+        width: 600,
+        height: 400,
+        scale: 1.0,
+        purpose: Purpose::Canvas,
+        profile: None,
+        listening: vec![],
+        allowed: vec!["althar-canvas://c1/v1/".into()],
+    };
+    let page = web
+        .open(opening, move |event| {
+            if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
+                hearing.lock().unwrap().push(url.clone());
+                answering.send(ToHelper::Respond {
+                    request: *request,
+                    status: 200,
+                    headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
+                    body: base64::engine::general_purpose::STANDARD.encode(&html),
+                });
+            }
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    wait_for(
+        &events,
+        "the frame of the web",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "loaded"),
+    );
+    assert_eq!(*asked.lock().unwrap(), ["althar-canvas://c1/v1/"]);
+    web.close(page);
+}
+
+/// Nothing of a canvas reaches one of Althar's own listeners by a WebSocket or WebRTC, which the handler of its requests
+/// never hears of: not its page, a frame of it, a frame of the web in it, nor a worker of any; and by the same ways each
+/// reaches another server on this computer.
+#[test]
+fn no_socket_of_a_canvas_reaches_althar_s_listeners_and_every_other_goes_through() {
+    use std::io::{Read, Write};
+
+    /// A WebSocket's server on every address of this computer's, which says who came.
+    fn sockets(came: Arc<Mutex<Vec<String>>>) -> u16 {
+        let listener = std::net::TcpListener::bind("[::]:0")
+            .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (Ok(mut stream), came) = (stream, came.clone()) else {
+                    continue;
+                };
+                std::thread::spawn(move || {
+                    came.lock().unwrap().push("came".to_owned());
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                        head.push(byte[0]);
+                    }
+                    let head = String::from_utf8_lossy(&head).into_owned();
+                    let line = head.lines().next().unwrap_or("nothing said").to_owned();
+                    came.lock().unwrap().push(line);
+                    let key = head.lines().find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        (name.eq_ignore_ascii_case("sec-websocket-key"))
+                            .then(|| value.trim().to_owned())
+                    });
+                    if let Some(key) = key {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                            accept_of(&key)
+                        );
+                        let _ = stream.read(&mut byte);
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-sockets", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (althar, other) = (Arc::default(), Arc::default());
+    let (kept, free) = (sockets(Arc::clone(&althar)), sockets(Arc::clone(&other)));
+    let mut hosts = vec!["localhost", "127.0.0.1", "0.0.0.0", "a.localhost"];
+    if std::net::TcpListener::bind("[::1]:0").is_ok() {
+        hosts.push("[::1]");
+    } else {
+        eprintln!("this system has no IPv6: [::1] isn't tried");
+    }
+    // What each place tries: a socket to each, and what came of it, told to the page that holds them all.
+    let tries = format!(
+        "const tell=(from,m)=>typeof document==='undefined'?postMessage(m):top.postMessage(m,'*');\
+         const tried=from=>{{for(const port of [{kept},{free}])for(const host of {hosts:?}){{\
+         const at=from+' '+host+' '+(port==={kept}?'althar':'other');let said=false;\
+         const say=how=>{{if(!said){{said=true;tell(from,at+' '+how)}}}};\
+         try{{const s=new WebSocket('ws://'+host+':'+port+'/'+encodeURIComponent(from));\
+         s.onopen=()=>say('open');s.onerror=()=>say('refused')}}catch(e){{say('threw')}}}}}};"
+    );
+    // A page's own tries, and its worker's.
+    let place = |name: &str| {
+        format!(
+            "<script>{tries}tried('{name}');\
+             const w=new Worker(URL.createObjectURL(new Blob([{worker}])));w.onmessage=e=>top.postMessage(e.data,'*')</script>",
+            worker = serde_json::to_string(&format!("{tries}tried('{name}-worker')")).unwrap(),
+        )
+    };
+    let elsewhere = serve(Box::leak(place("web").into_boxed_str()));
+    let html = format!(
+        "<title>Trying</title><body><script>const all=[];\
+         addEventListener('message',e=>{{all.push(e.data);if(all.length==={count})document.title=JSON.stringify(all.sort())}})</script>\
+         <iframe src='frame'></iframe><iframe src='{elsewhere}'></iframe>{own}\
+         <script>for(const [i,port] of [{kept},{free}].entries()){{const c=new RTCPeerConnection({{iceTransportPolicy:'relay',\
+         iceServers:[{{urls:'turn:127.0.0.1:'+port+'?transport=tcp',username:'u',credential:'p'}}]}});\
+         c.createDataChannel('x');c.createOffer().then(o=>c.setLocalDescription(o))}}</script>",
+        count = 3 * 2 * 2 * hosts.len(),
+        own = place("page"),
+    );
+    let frame = place("frame");
+    let (tell, events) = mpsc::channel();
+    let answering = web.clone();
+    let opening = Opening {
+        url: "althar-canvas://c1/v1/".into(),
+        width: 600,
+        height: 400,
+        scale: 1.0,
+        purpose: Purpose::Canvas,
+        profile: Some("canvases-1".into()),
+        listening: vec![],
+        allowed: vec!["althar-canvas://c1/v1/".into()],
+    };
+    // Said by the window as the runtime says it, whatever a page was opened with.
+    web.keep_from_canvases([kept]);
+    let page = web
+        .open(opening, move |event| {
+            if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
+                let body = if url.ends_with("/frame") {
+                    &frame
+                } else {
+                    &html
+                };
+                answering.send(ToHelper::Respond {
+                    request: *request,
+                    status: 200,
+                    headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
+                    body: base64::engine::general_purpose::STANDARD.encode(body),
+                });
+            }
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    let mut said = String::new();
+    wait_for(&events, "every place's tries", |event| match event {
+        PageEvent::Said(FromHelper::Title { title, .. }) if title.starts_with('[') => {
+            said.clone_from(title);
+            true
+        }
+        _ => false,
+    });
+    let said: Vec<String> = serde_json::from_str(&said).unwrap();
+    for one in &said {
+        let wanted = if one.contains(" althar ") {
+            "refused"
+        } else {
+            "open"
+        };
+        assert!(one.ends_with(wanted), "{one}: {said:#?}");
+    }
+    // WebRTC has no page to say it by: the other server hears it, and by then Althar's would have.
+    let by = std::time::Instant::now() + Duration::from_secs(20);
+    let heard = |who: &Arc<Mutex<Vec<String>>>| who.lock().unwrap().clone();
+    // Those that came and never asked for a WebSocket.
+    let relays = || {
+        let came = heard(&other);
+        let sockets = came.iter().filter(|line| line.starts_with("GET /")).count();
+        came.iter().filter(|line| *line == "came").count() - sockets
+    };
+    while relays() == 0 && std::time::Instant::now() < by {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(relays() > 0, "WebRTC reaches the other server");
+    assert_eq!(heard(&althar), Vec::<String>::new());
+    web.close(page);
+}
+
 #[test]
 fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
     let Some(cef) = cef() else {
@@ -1473,7 +1682,10 @@ fn a_preview_reaches_its_own_run_and_nothing_else_however_its_page_tries() {
          await fetch('http://{there}/fetch',{{mode:'no-cors'}}).catch(()=>0);\
          new Image().src='http://{there}/image';\
          navigator.sendBeacon('http://{there}/beacon','x');\
-         try{{new WebSocket('ws://{there}/socket')}}catch{{}}\
+         const sockets=\"for(const host of ['127.0.0.1','localhost','0.0.0.0','[::1]','a.localhost'])try{{new WebSocket('ws://'+host+':{elsewhere}/socket')}}catch{{}}\";\
+         (0,eval)(sockets);new Worker(URL.createObjectURL(new Blob([sockets])));\
+         const rtc=new RTCPeerConnection({{iceTransportPolicy:'relay',iceServers:[{{urls:'turn:{there}?transport=tcp',username:'u',credential:'p'}}]}});\
+         rtc.createDataChannel('x');rtc.createOffer().then(o=>rtc.setLocalDescription(o));\
          const frame=document.createElement('iframe');frame.src='http://{there}/frame';document.body.append(frame);\
          window.open('http://{there}/window');\
          const link=document.createElement('a');link.href='http://{there}/download';link.download='x';document.body.append(link);link.click();\
