@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:47:26 +0000
+Subject: [PATCH 46/53] What a Mac's window shows, read back in a release too
+
+A window's last frame read back as an image was a test build's alone. A report's picture of the window is one, so on a Mac, whose renderer reads any frame back with no permission asked, it is there in every build.
+---
+ gpui/src/platform.rs                      |  4 +--
+ gpui/src/window.rs                        |  2 +-
+ gpui_platform_apple/src/metal_renderer.rs | 30 +++++++++++++++++++----
+ gpui_platform_macos/src/window.rs         |  2 --
+ 4 files changed, 28 insertions(+), 10 deletions(-)
+
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 6382b3b..34b24dd 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -53,7 +53,7 @@ use futures::channel::oneshot;
+ use gpui_scheduler::Instant;
+ pub use gpui_scheduler::RunnableMeta;
+ use gpui_util::collections::FxHashMap;
+-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
++#[cfg(any(test, feature = "test-support", feature = "bench-support", target_os = "macos"))]
+ use image::RgbaImage;
+ use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
+ use image::{DynamicImage, Frame, Rgba};
+@@ -1561,7 +1561,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     /// Renders the given scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support"))]
++    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
+     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
+         anyhow::bail!("render_to_image not implemented for this platform")
+     }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 1adf581..b904de9 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3803,7 +3803,7 @@ impl Window {
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support"))]
++    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
+     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
+         self.platform_window
+             .render_to_image(&self.rendered_frame.scene)
+diff --git a/gpui_platform_apple/src/metal_renderer.rs b/gpui_platform_apple/src/metal_renderer.rs
+index 72f4643..253c5bc 100644
+--- a/gpui_platform_apple/src/metal_renderer.rs
++++ b/gpui_platform_apple/src/metal_renderer.rs
+@@ -5,7 +5,12 @@ use gpui::{
+     AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
+     ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
+ };
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++#[cfg(any(
++    test,
++    feature = "bench-support",
++    feature = "test-support",
++    target_os = "macos"
++))]
+ use image::RgbaImage;
+ use objc2::{Message, rc::Retained, runtime::ProtocolObject};
+ use objc2_core_foundation::{CFRetained, CGSize};
+@@ -29,7 +34,12 @@ use objc2_metal::{
+     MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+     MTLTextureUsage, MTLViewport,
+ };
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++#[cfg(any(
++    test,
++    feature = "bench-support",
++    feature = "test-support",
++    target_os = "macos"
++))]
+ use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
+ use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+ use parking_lot::Mutex;
+@@ -568,7 +578,7 @@ impl MetalRenderer {
+     ///
+     /// Note: This requires a layer-backed renderer. For headless rendering,
+     /// use `render_scene_to_image()` instead.
+-    #[cfg(any(test, feature = "test-support"))]
++    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
+     pub fn render_to_image(&mut self, scene: &Scene) -> Result<RgbaImage> {
+         let layer = self
+             .layer
+@@ -605,7 +615,12 @@ impl MetalRenderer {
+ 
+     /// Renders a scene into a new offscreen texture of `size` and reads it
+     /// back, without presenting anything.
+-    #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++    #[cfg(any(
++        test,
++        feature = "bench-support",
++        feature = "test-support",
++        target_os = "macos"
++    ))]
+     fn render_offscreen(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<RgbaImage> {
+         if size.width.0 <= 0 || size.height.0 <= 0 {
+             anyhow::bail!("Invalid size for render_offscreen: {:?}", size);
+@@ -1325,7 +1340,12 @@ fn new_command_encoder_for_texture(
+     Ok(command_encoder)
+ }
+ 
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++#[cfg(any(
++    test,
++    feature = "bench-support",
++    feature = "test-support",
++    target_os = "macos"
++))]
+ fn read_texture_to_image(texture: &ProtocolObject<dyn MTLTexture>) -> Result<RgbaImage> {
+     let width = texture.width() as u32;
+     let height = texture.height() as u32;
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index e059073..9c31ac6 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -17,7 +17,6 @@ use gpui::{
+     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
+     WindowVisibility, point, px, size,
+ };
+-#[cfg(any(test, feature = "test-support"))]
+ use image::RgbaImage;
+ 
+ use core_foundation::base::{CFRelease, CFTypeRef};
+@@ -2645,7 +2644,6 @@ impl PlatformWindow for MacWindow {
+         NSBeep()
+     }
+ 
+-    #[cfg(any(test, feature = "test-support"))]
+     fn render_to_image(&self, scene: &gpui::Scene) -> Result<RgbaImage> {
+         let mut this = self.0.lock();
+         this.renderer.render_to_image(scene)

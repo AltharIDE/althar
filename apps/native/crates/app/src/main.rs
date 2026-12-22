@@ -39,6 +39,7 @@ mod menus;
 mod page_comments;
 mod page_runs;
 mod pages;
+mod picture;
 mod pictures;
 mod places;
 mod quitting;

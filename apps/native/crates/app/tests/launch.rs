@@ -195,6 +195,17 @@ fn starts_its_runtime_draws_its_window_from_what_the_runtime_answers_and_quits_c
     }
     println!("window {width}x{height}: {parts} part(s), {lines} line(s) of text drawn");
 
+    // Its picture, as a report goes with it: the window's own pixels. A runner's X server has nothing compositing it, and
+    // there it is left out.
+    let taken = app.ask("picture", SOON);
+    println!("picture: {taken}");
+    if cfg!(not(target_os = "linux")) {
+        let of = |name: &str| taken["picture"][name].as_f64().unwrap_or_default();
+        if of("width") < width || of("height") < height || of("colours") < 16.0 {
+            app.fail(&format!("the window's picture isn't of it: {taken}"));
+        }
+    }
+
     // What is said is written down by the app's speech process, on the Node it ships: the tests' own microphone and words.
     let dictated = app.ask("dictate 500", SOON);
     if dictated["words"] != "Also check the webhook retry path."
