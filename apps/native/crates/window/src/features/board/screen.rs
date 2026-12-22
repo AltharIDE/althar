@@ -35,6 +35,7 @@ use crate::features::team::ChangesTeam;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
@@ -60,6 +61,8 @@ impl EventEmitter<ChangesTeam> for BoardScreen {}
 
 pub struct BoardScreen {
     team: Option<TeamWays>,
+    /// Whether the window's bar shows this computer's load, which the line over what is held back opens.
+    preferences: PreferencesModel,
     /// Plans starting or being held from their rows.
     starting: State<HashSet<String>>,
     /// The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon.
@@ -96,6 +99,7 @@ impl BoardScreen {
         goes: Goes,
         saved: Saved,
         room: ProjectRoom,
+        preferences: &Rc<PreferenceStore>,
         cx: &mut Context<BoardScreen>,
     ) -> BoardScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -115,6 +119,7 @@ impl BoardScreen {
                 (workspace.reads())
                     .watch(&keys::canvases(&project_id), false, move || scope.changed())
             },
+            preferences: PreferencesModel::new(preferences, &scope),
             team: None,
             starting: State::new(HashSet::new(), &scope),
             asking: None,
@@ -333,8 +338,7 @@ impl BoardScreen {
                 self.run(self.model.close_pull_request(&task_id, &url))
             }
             BoardIntent::Talk => cx.emit(Talk),
-            // This computer's load comes with its meter, in the window's bar.
-            BoardIntent::Places => {}
+            BoardIntent::Places => self.goes.tell(Going::Load, cx),
         }
         cx.notify();
     }
@@ -485,7 +489,7 @@ impl Render for BoardScreen {
                             .map(|(task, why)| (task.as_str(), why.as_str())),
                     }),
                     can_talk: true,
-                    can_see_places: false,
+                    can_see_places: self.preferences.now().show_load,
                     agents_off: &self.models.agents_off(),
                     worker: &worker,
                     place: &workspace_name(self.workspace != althar_client::HERE, None).title,

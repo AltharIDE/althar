@@ -164,6 +164,8 @@ pub struct HomeScreen {
     _opening: Task<()>,
     _minutes: crate::model::Task,
     _observing: Subscription,
+    /// Its own reads landing.
+    _reading: Subscription,
 }
 
 impl HomeScreen {
@@ -236,6 +238,7 @@ impl HomeScreen {
             _telling: telling,
             _opening: opening,
             _minutes: minutes,
+            _reading: cx.observe_self(|this: &mut HomeScreen, _| this.model.read_moved()),
             _observing: cx.observe(&live, |this: &mut HomeScreen, _, cx| {
                 // Kept hidden, it reads nothing as the store moves.
                 if this.model.shown() {

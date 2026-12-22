@@ -41,6 +41,7 @@ use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, taken};
@@ -56,6 +57,8 @@ pub type MakesSettings =
 pub struct Rooms {
     pub settings: MakesSettings,
     pub automations: Entity<AutomationsScreen>,
+    /// The app's own preferences.
+    pub preferences: Rc<PreferenceStore>,
     /// The window's tabs, which keep the view each project was last on.
     pub tabs: Tabs,
 }
@@ -131,7 +134,8 @@ impl ProjectScreen {
                 model.conversation().clone(),
                 &scope,
             );
-            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, cx))
+            let preferences = rooms.preferences.clone();
+            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, &preferences, cx))
         };
         let foot = {
             cx.new(|cx| {

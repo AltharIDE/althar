@@ -37,6 +37,7 @@ fn host() -> FakeHost {
             report_id: "r1".into(),
             email: Some("ana@example.com".into()),
             by_mail: false,
+            screenshot: None,
         }),
         report_preview: Some(preview(Value::Null)),
         ..FakeHost::default()
@@ -119,7 +120,8 @@ fn sends_a_report_once_and_keeps_what_was_written_where_it_didnt_go() {
     let model = ReportModel::new(Rc::new(host.clone()), &on.scope);
     let home = Place::parse("#/").unwrap();
     model.ask(About::Asked, &home);
-    assert_eq!(model.open().unwrap().preview, None);
+    // Asked twice before the app answers, one opens.
+    model.ask(About::Asked, &home);
     on.runtime.run();
     assert!(model.open().unwrap().preview.is_some());
     // Asked again, it stays on the one open.
@@ -151,6 +153,38 @@ fn sends_a_report_once_and_keeps_what_was_written_where_it_didnt_go() {
     model.close();
     assert_eq!(model.open(), None);
     assert_eq!(*host.closed.borrow(), ["r1"]);
+}
+
+#[test]
+fn opens_none_where_the_app_cant_and_tries_again_when_asked_again() {
+    let on = opened();
+    let mut host = host();
+    let report = host.report.take();
+    let home = Place::parse("#/").unwrap();
+    let model = ReportModel::new(Rc::new(host.clone()), &on.scope);
+    model.ask(About::Asked, &home);
+    on.runtime.run();
+    assert_eq!(model.open(), None);
+    host.report = report;
+    let model = ReportModel::new(Rc::new(host), &on.scope);
+    model.ask(About::Asked, &home);
+    on.runtime.run();
+    assert!(model.open().is_some());
+}
+
+#[test]
+fn keeps_a_late_answer_off_a_report_that_closed_and_lists_nothing_it_cant_read() {
+    let on = opened();
+    let mut host = host();
+    host.report_preview = None;
+    let model = ReportModel::new(Rc::new(host), &on.scope);
+    model.ask(About::Asked, &Place::parse("#/").unwrap());
+    on.runtime.run();
+    assert_eq!(model.open().unwrap().preview, None);
+    model.send(ReportChoices::default());
+    model.close();
+    on.runtime.run();
+    assert_eq!(model.open(), None);
 }
 
 #[test]

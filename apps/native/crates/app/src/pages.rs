@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use althar_kit_reads::markdown::{Diagrams as KitDiagrams, DrawnDiagram};
+use althar_kit::ActiveTheme as _;
+use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
 use althar_shell::preferences::{LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
@@ -23,7 +24,7 @@ use althar_tokens::Rgba;
 use althar_web::addresses::shown_address;
 use althar_web::beside::Beside;
 use althar_web::canvases::boards::{GroundDownload, GroundPart, GroundPin, boards_at};
-use althar_web::canvases::drawn::{Download, Saves};
+use althar_web::canvases::drawn::{Download, DownloadFormat, Saves};
 use althar_web::canvases::ground::{self, Laid};
 use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
 use althar_web::canvases::shown::Canvases;
@@ -35,20 +36,25 @@ use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
+use althar_web::viewer::Viewed;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, Docked, PagePane};
+use althar_web_view::{CanvasPage, Docked, FilePage, PagePane};
 use althar_window::features::browser::host::{
-    CanvasAt, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, HearsCanvas, PageHost,
-    set_page_host,
+    CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
+    HearsCanvas, PageHost, set_page_host,
 };
 use althar_window::features::browser::opener::{Links, PageRun};
 use althar_window::features::browser::pages::{Pages as ShownPages, Where};
+use althar_window::features::canvases::actions::DownloadFormat as Format;
 use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::navigation::{At, Place};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
+use althar_window::shared::files::shown::name_of;
 use althar_window::shared::items::images::{PictureType, ReadImage};
-use althar_window::views::{TaskScreen, WindowView};
+#[cfg(feature = "test-hooks")]
+use althar_window::views::TaskScreen;
+use althar_window::views::WindowView;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
@@ -157,8 +163,8 @@ fn diagram_faces() -> Vec<Face> {
         .collect()
 }
 
-/// Has the web helper draw the diagrams a thread shows, off the window's thread.
-fn draw_diagrams(cx: &mut App) {
+/// A diagram's colours, as the page that draws it takes them.
+fn colours_of(colours: &DiagramColours) -> serde_json::Value {
     let css = |colour: Rgba| {
         let [r, g, b, a] = colour.bytes();
         if a == 255 {
@@ -167,19 +173,24 @@ fn draw_diagrams(cx: &mut App) {
             format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
         }
     };
+    serde_json::json!({
+        "dark": colours.dark,
+        "paper": css(colours.paper),
+        "fill": css(colours.fill),
+        "edge": css(colours.edge),
+        "ink": css(colours.ink),
+        "ink2": css(colours.ink2),
+        "line": css(colours.line),
+        "fill2": css(colours.fill2),
+        "fill3": css(colours.fill3),
+    })
+}
+
+/// Has the web helper draw the diagrams a thread shows, off the window's thread.
+fn draw_diagrams(cx: &mut App) {
     KitDiagrams::set(
         move |source, colours, cx| {
-            let colours = serde_json::json!({
-                "dark": colours.dark,
-                "paper": css(colours.paper),
-                "fill": css(colours.fill),
-                "edge": css(colours.edge),
-                "ink": css(colours.ink),
-                "ink2": css(colours.ink2),
-                "line": css(colours.line),
-                "fill2": css(colours.fill2),
-                "fill3": css(colours.fill3),
-            });
+            let colours = colours_of(&colours);
             let (tell, told) = async_channel::bounded(1);
             // A thread of its own: it waits on a page, and on CEF the first time.
             let _ = std::thread::Builder::new()
@@ -399,6 +410,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
 }
 
 /// The pane beside a task's conversation, where it is a page's.
+#[cfg(feature = "test-hooks")]
 pub fn pane_of(thread: &Entity<TaskScreen>, cx: &App) -> Option<Entity<PagePane>> {
     Conversation::Task(thread.clone()).pane(cx)
 }
@@ -530,6 +542,7 @@ fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut
 /// Opens an address beside the conversation on show at the person's word, on its owner's page (a task's or a
 /// project's id), as a link in the conversation or an address typed opens one: the pane shows at once, the browser
 /// engine is fetched first where it isn't there yet, and the page goes there. `None` where the owner gets no page.
+#[cfg(feature = "test-hooks")]
 pub fn open_beside(
     thread: &Entity<TaskScreen>,
     url: String,
@@ -718,6 +731,85 @@ impl PageHost for Opening {
         Some(CanvasPlace {
             view: page.clone().into(),
             hand: Rc::new(Hand(page)),
+        })
+    }
+
+    fn viewer(&self, at: FileAt, drawn: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<AnyView> {
+        let core = CORE.get()?;
+        let bundle = or_built("viewer");
+        if !core.web.has_cef() && this_pin().is_none() || !bundle.join("index.html").is_file() {
+            return None;
+        }
+        let store = core.data.join("artifacts");
+        let found = cx.background_executor().spawn(async move {
+            Some(match at {
+                FileAt::Path { name, path } => Viewed { name, at: path },
+                FileAt::Artifact { manifest, path } => {
+                    let manifest = manifest_at(&store, &manifest)?;
+                    let file = file_in(&manifest, &path)?;
+                    Viewed {
+                        name: name_of(&file.path).to_owned(),
+                        at: artifact_path(&store, &file.sha256),
+                    }
+                }
+            })
+        });
+        let ready = cx
+            .background_executor()
+            .spawn(async move { ensure_cef(core) });
+        let web = core.web.clone();
+        Some(
+            cx.new(|cx| FilePage::new(web, bundle, found, ready, drawn, cx))
+                .into(),
+        )
+    }
+
+    fn downloads(&self) -> bool {
+        (CORE.get()).is_some_and(|core| core.web.has_cef() || this_pin().is_some())
+    }
+
+    fn download(&self, asked: CanvasDownload, cx: &mut App) -> Task<Result<(), String>> {
+        let Some(core) = CORE.get() else {
+            return Task::ready(Ok(()));
+        };
+        let said = althar_words::words().main.app.canvases;
+        let target = CanvasTarget {
+            project_id: asked.at.project_id,
+            canvas_id: asked.at.canvas_id,
+            version: asked.at.version,
+            manifest: asked.at.manifest,
+            boards: false,
+        };
+        let format = match asked.format {
+            Format::Source => DownloadFormat::Source,
+            Format::Svg => DownloadFormat::Svg,
+            Format::Png => DownloadFormat::Png,
+            Format::Pdf => DownloadFormat::Pdf,
+            Format::Files => DownloadFormat::Files,
+        };
+        // A diagram downloads as its panel shows it: drawn whole, in the window's theme.
+        let diagram = (asked.diagram).filter(|_| format != DownloadFormat::Source);
+        let colours = colours_of(&DiagramColours::of(cx.theme().appearance));
+        let (canvases, name) = (core.canvases.clone(), asked.name);
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let checking = canvases.clone();
+            let checked = cx.background_executor().spawn(async move {
+                let svg = match diagram {
+                    Some(source) => {
+                        ensure_cef(core)?;
+                        let diagrams = core.diagrams.as_ref().ok_or(said.not_drawn)?;
+                        Some(
+                            diagrams
+                                .whole(&source, &colours)
+                                .map_err(|_| said.not_drawn)?,
+                        )
+                    }
+                    None => None,
+                };
+                checking.download(&target, &name, format, svg)
+            });
+            let download = checked.await?;
+            save_download(canvases, download, cx).await.map(|_| ())
         })
     }
 

@@ -1,30 +1,34 @@
 //! A canvas beside a conversation, drawn (`CanvasHost.tsx`): the kit's `CanvasPanel`, its versions stepped with `[` and
 //! `]`, its comments gathered in the conversation's draft, and what is on it by its kind: a document and a diagram in
-//! Althar's own Markdown, a drawing and a picture as pictures, a page and boards in the app's web content.
+//! Althar's own Markdown, a drawing and a picture as pictures, a page, boards and a file in its viewer in the app's web
+//! content.
 //!
-//! Not here yet: a comment on the words selected in a document (Markdown has no selection), a file in the viewer, saving
-//! to a repository, downloading a whole version, and the artifact's room.
+//! Not here yet: a comment on the words selected in a document (Markdown has no selection), and the artifact's room.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use althar_contract::{CanvasKind, CanvasSummary, CanvasVersionFacts};
 use althar_kit_browser::{CommentBox, CommentBoxProps, PageBox, Room};
 use althar_kit_reads::markdown::{Markdown, MarkdownSize};
 use althar_kit_thread::canvas_panel::{
     CanvasPagePlace, CanvasPanel, CanvasPanelChip, CanvasPanelComment, CanvasPanelProps,
-    CanvasPicture,
+    CanvasPicture, CanvasRoom,
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Image, ImageFormat, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role, SMOOTH_SVG_SCALE_FACTOR,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    WeakEntity, Window, canvas, div, img, prelude::FluentBuilder as _, px, size,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
+    SMOOTH_SVG_SCALE_FACTOR, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, WeakEntity, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    size,
 };
 
+use super::actions::{self, DownloadFormat, Downloading};
 use super::model::{CanvasModel, Drawn, OpenCanvas, number_of, on_board, pins_of};
+use super::save::SaveModel;
 use crate::features::browser::host::{
-    self, CanvasAt, CanvasNews, CanvasPlace, CanvasPointed, Chip,
+    self, CanvasAt, CanvasDownload, CanvasNews, CanvasPlace, CanvasPointed, Chip, FileAt,
 };
 use crate::shared::composer::comments::{CommentOn, Comments, Hearing};
 use crate::shared::composer::picked::sized;
@@ -57,6 +61,13 @@ struct Pictured {
     _reading: Task<()>,
 }
 
+/// A file in the viewer, for the version it was made for.
+struct Filed {
+    version: u32,
+    /// None where this computer can't draw it.
+    view: Option<AnyView>,
+}
+
 /// A comment being written on a part of a board.
 struct Writing {
     pointed: Box<CanvasPointed>,
@@ -76,6 +87,7 @@ pub struct CanvasScreen {
     draft: Option<CanvasDraft>,
     placed: Option<Placed>,
     pictured: Option<Pictured>,
+    filed: Option<Filed>,
     /// The room a picture has, as it was last laid out.
     room: Option<Size<Pixels>>,
     /// The version whose view said it is drawn.
@@ -87,9 +99,29 @@ pub struct CanvasScreen {
     focus: FocusHandle,
     on_close: Act,
     on_artifact: Option<Act>,
+    /// In the artifact's own room, what its head offers.
+    own: Option<InRoom>,
     _hearing: Option<Hearing>,
     _telling: Task<()>,
     _observing: Subscription,
+}
+
+/// What an artifact was opened from its card's ⋯ to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    Save,
+    Download,
+}
+
+/// What an artifact's own room has of it beside what is on it.
+struct InRoom {
+    then: Option<Then>,
+    /// To the project's place for artifacts, in its settings.
+    settings: Act,
+    /// Its saving, once it is read.
+    save: Option<Rc<SaveModel>>,
+    downloading: Downloading,
+    _download: Task<()>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,6 +168,7 @@ impl CanvasScreen {
             draft,
             placed: None,
             pictured: None,
+            filed: None,
             room: None,
             drawn: None,
             comment_asked: 0,
@@ -143,6 +176,7 @@ impl CanvasScreen {
             focus: cx.focus_handle(),
             on_close: Rc::new(on_close),
             on_artifact: None,
+            own: None,
             _hearing: hearing,
             _telling: telling,
             _observing: cx.observe(&live, |_, _, cx| cx.notify()),
@@ -155,6 +189,96 @@ impl CanvasScreen {
         self
     }
 
+    /// In the artifact's own room ([`CanvasScreen::room`]): its head saves it, and downloads it, `then` open from the
+    /// first where it was opened to; `settings` goes to the project's place for artifacts.
+    pub fn in_room(
+        mut self,
+        then: Option<Then>,
+        settings: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> CanvasScreen {
+        self.own = Some(InRoom {
+            then,
+            settings: Rc::new(settings),
+            save: None,
+            downloading: Downloading::default(),
+            _download: Task::ready(()),
+        });
+        self
+    }
+
+    /// Downloads the version shown, or puts away why the last download failed.
+    fn download(&mut self, format: Option<DownloadFormat>, cx: &mut Context<CanvasScreen>) {
+        let (summary, version) = (self.model.summary(), self.model.version());
+        let words = self.model.text();
+        let Some(room) = &mut self.own else { return };
+        room.downloading = Downloading::default();
+        cx.notify();
+        let (Some(format), Some(summary), Some(version), Some(host)) =
+            (format, summary, version, host::host(cx))
+        else {
+            return;
+        };
+        room.downloading.busy = true;
+        let download = CanvasDownload {
+            at: CanvasAt {
+                project_id: summary.project_id,
+                canvas_id: summary.id,
+                version: number_of(&version),
+                manifest: version.manifest,
+                boards: None,
+            },
+            name: summary.name,
+            format,
+            diagram: words.filter(|_| version.kind == CanvasKind::Mermaid),
+        };
+        let done = host.download(download, cx);
+        room._download = cx.spawn(async move |this, cx| {
+            let done = done.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(room) = &mut this.own {
+                    room.downloading = Downloading {
+                        busy: false,
+                        failed: done.err().map(|why| (why, format)),
+                    };
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    /// What its head offers of the version shown, before Comment.
+    fn offers(
+        &mut self,
+        summary: &CanvasSummary,
+        version: &CanvasVersionFacts,
+        cx: &mut Context<CanvasScreen>,
+    ) -> Vec<AnyElement> {
+        let latest = self.model.latest();
+        let downloads = host::host(cx).is_some_and(|host| host.downloads());
+        let me = cx.weak_entity();
+        let Some(room) = &mut self.own else {
+            return Vec::new();
+        };
+        let model = (room.save).get_or_insert_with(|| {
+            let open = room.then == Some(Then::Save);
+            Rc::new(self.model.saving(summary, open))
+        });
+        let settings = room.settings.clone();
+        let mut offers = vec![actions::save(model, summary, latest, move |window, cx| {
+            settings(window, cx)
+        })];
+        if downloads {
+            let on = Rc::new(
+                move |format: Option<DownloadFormat>, _: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |this, cx| this.download(format, cx));
+                },
+            );
+            let open = room.then == Some(Then::Download);
+            offers.push(actions::download(version.kind, &room.downloading, open, on));
+        }
+        offers
+    }
+
     pub fn model(&self) -> &CanvasModel {
         &self.model
     }
@@ -165,10 +289,10 @@ impl CanvasScreen {
             return false;
         };
         match self.model.drawn() {
-            Some(Drawn::Page | Drawn::Boards(_)) => self.drawn == Some(version),
+            Some(Drawn::Page | Drawn::Boards(_) | Drawn::File) => self.drawn == Some(version),
             Some(Drawn::Picture | Drawn::Svg(_)) => (self.pictured.as_ref())
                 .is_some_and(|it| it.version == version && matches!(it.image, Some(Ok(_)))),
-            Some(Drawn::Markdown(_) | Drawn::File) => true,
+            Some(Drawn::Markdown(_)) => true,
             None => false,
         }
     }
@@ -375,6 +499,37 @@ impl CanvasScreen {
         self.placed.as_ref()?.place.clone()
     }
 
+    /// The version shown's file in the viewer, made as it first shows and let go with it.
+    fn file(&mut self, cx: &mut Context<CanvasScreen>) -> Option<AnyView> {
+        let version = self.model.version()?;
+        let number = number_of(&version);
+        if self
+            .filed
+            .as_ref()
+            .is_none_or(|filed| filed.version != number)
+        {
+            let me = cx.weak_entity();
+            let drawn = Rc::new(move |cx: &mut App| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.filed.as_ref().is_some_and(|it| it.version == number) {
+                        this.drawn = Some(number);
+                        cx.notify();
+                    }
+                });
+            });
+            let at = FileAt::Artifact {
+                manifest: version.manifest.clone(),
+                path: version.entry.clone(),
+            };
+            let view = host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
+            self.filed = Some(Filed {
+                version: number,
+                view,
+            });
+        }
+        self.filed.as_ref()?.view.clone()
+    }
+
     /// A picture of the version shown: a drawing's own words, or a file of the artifact store.
     fn picture(
         &mut self,
@@ -499,8 +654,28 @@ impl CanvasScreen {
     }
 }
 
-impl Render for CanvasScreen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<CanvasScreen>) -> impl IntoElement {
+impl CanvasScreen {
+    /// In its artifact's own room: its versions and what its head offers, for the end of the room's one row, and what is
+    /// on it, edge to edge.
+    pub fn room(&mut self, window: &mut Window, cx: &mut Context<CanvasScreen>) -> CanvasRoom {
+        let CanvasRoom { actions, panel } = self.panel(window, cx).in_room(window, cx);
+        CanvasRoom {
+            actions,
+            panel: self.keyed(panel, cx).into_any_element(),
+        }
+    }
+
+    /// Its keys, round what draws it.
+    fn keyed(&self, panel: AnyElement, cx: &mut Context<CanvasScreen>) -> impl IntoElement + use<> {
+        div()
+            .id("canvas")
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .child(panel)
+    }
+
+    fn panel(&mut self, window: &mut Window, cx: &mut Context<CanvasScreen>) -> CanvasPanel {
         self.model.refresh();
         match self.pressed.take() {
             Some(Pressed::Close) => {
@@ -554,6 +729,12 @@ impl Render for CanvasScreen {
                 None
             }
         };
+        let file = if drawn == Some(Drawn::File) {
+            self.file(cx)
+        } else {
+            self.filed = None;
+            None
+        };
         if self.is_drawn() {
             self.model.see();
         }
@@ -561,10 +742,10 @@ impl Render for CanvasScreen {
         let words = words().kit.thread.canvas_panel;
         let failed = self.model.failed().or_else(|| {
             let web = matches!(drawn, Some(Drawn::Page | Drawn::Boards(_))) && placed.is_none();
-            // A file has no viewer beside a conversation yet.
-            (web || self.unreadable() || drawn == Some(Drawn::File))
-                .then(|| words.failed.to_owned())
+            let unshown = drawn == Some(Drawn::File) && file.is_none();
+            (web || self.unreadable() || unshown).then(|| words.failed.to_owned())
         });
+        let unshown = failed.is_some();
         let props = CanvasPanelProps {
             name: (summary.as_ref()).map_or_else(Default::default, |it| it.name.clone().into()),
             title: (version.as_ref()).map_or_else(Default::default, |it| it.title.clone().into()),
@@ -583,13 +764,13 @@ impl Render for CanvasScreen {
                     n: boards.then(|| numbers.get(&one.id).copied()).flatten(),
                 })
                 .collect(),
-            chip: Some(CanvasPanelChip {
+            chip: self.own.is_none().then(|| CanvasPanelChip {
                 drawn_by_view: boards && failed.is_none(),
                 apart: drawn == Some(Drawn::File),
             }),
             fill: matches!(
                 drawn,
-                Some(Drawn::Page | Drawn::Boards(_) | Drawn::Picture | Drawn::Svg(_))
+                Some(Drawn::Page | Drawn::Boards(_) | Drawn::File | Drawn::Picture | Drawn::Svg(_))
             ),
             loading: failed.is_none() && self.model.loading(),
             error: failed.map(Into::into),
@@ -632,6 +813,16 @@ impl Render for CanvasScreen {
             .unwrap_or(numbers.len() as u32 + 1);
         let comment_box = self.comment_box(n, cx).filter(|_| boards);
         let page_room = boards.then(|| self.measured_page(cx));
+        if self.own.is_some() {
+            if let Some(place) = placed.clone() {
+                panel = panel.on_reload(move |_, cx| place.hand.reload(cx));
+            }
+            if let (Some(summary), Some(version), false) = (&summary, &version, unshown) {
+                for offer in self.offers(summary, version, cx) {
+                    panel = panel.extra(offer);
+                }
+            }
+        }
         let canvas_id = self.model.open().canvas_id.clone();
         let on = match (drawn, placed) {
             (Some(Drawn::Markdown(source)), _) => Some(
@@ -652,13 +843,18 @@ impl Render for CanvasScreen {
                     )
                     .into_any_element(),
             ),
+            (Some(Drawn::File), _) => {
+                file.map(|file| div().size_full().child(file).into_any_element())
+            }
             _ => picture,
         };
-        div()
-            .id("canvas")
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
-            .child(panel.when_some(on, |panel, on| panel.child(on)))
+        panel.when_some(on, |panel, on| panel.child(on))
+    }
+}
+
+impl Render for CanvasScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<CanvasScreen>) -> impl IntoElement {
+        let panel = self.panel(window, cx).into_any_element();
+        self.keyed(panel, cx)
     }
 }

@@ -110,12 +110,13 @@ wrap_resource_handler! {
                 return 0;
             };
             let url = CefString::from(&request.url()).to_string();
+            let range = CefString::from(&request.header_by_name(Some(&CefString::from("Range")))).to_string();
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             // Held while the request is asked and the wait set up: an answer that comes at once waits for this, and
             // is then read here, at once, rather than continuing a wait CEF hasn't started.
             let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
             waiting().get_or_insert_with(HashMap::new).insert(id, self.answer.clone());
-            say(&FromHelper::Request { page, request: id, url });
+            say(&FromHelper::Request { page, request: id, url, range: Some(range).filter(|range| !range.is_empty()) });
             if answer.answered {
                 *handle_request = 1;
             } else {

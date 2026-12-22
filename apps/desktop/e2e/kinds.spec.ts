@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, planTask, say, toBoard, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, planTask, say, showPanes, toBoard } from './driver/flows'
 
 /*
  * A board of every kind of task, in a real window with the fake agent
@@ -23,9 +24,10 @@ test('shows each kind of task on the board, with nothing to press, and finds one
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await showPanes(page, { conversation: true, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
@@ -52,7 +54,7 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     const running = work.getByRole('region', { name: 'Running' }).getByRole('article')
     await expect(running).toHaveCount(1)
     await expect(running).toContainText('Rate-limit refunds per partner')
-    await page.screenshot({ path: 'test-results/kinds-board.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/kinds-board.png', animations: 'disabled' })
 
     // No card has a button of its own but the finished one's Done and Keep for later, and Keep for later on the change ready on
     // its branch, with no pull request open: each is its title, which opens its task.
@@ -63,8 +65,8 @@ test('shows each kind of task on the board, with nothing to press, and finds one
       await expect(card.getByRole('button')).toHaveCount(buttonsOf(await card.textContent()))
     const onItsBranch = work.getByRole('article').filter({ hasText: 'Retry webhook deliveries with backoff' })
     await expect(onItsBranch.getByRole('button', { name: 'Keep for later' })).toBeAttached()
-    await onItsBranch.screenshot({ path: 'test-results/kinds-branch-card.png', animations: 'disabled', scale: 'css' })
-    await finished.screenshot({ path: 'test-results/kinds-finished-card.png', animations: 'disabled', scale: 'css' })
+    await onItsBranch.screenshot({ path: 'test-results/kinds-branch-card.png', animations: 'disabled' })
+    await finished.screenshot({ path: 'test-results/kinds-finished-card.png', animations: 'disabled' })
 
     // Opened, the plain task that finished moves nothing: its header says Finished, with Done and Keep for later beside it.
     await work.getByRole('button', { name: 'Which partners still call the v1 endpoint' }).click()
@@ -72,12 +74,11 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     const header = page.getByRole('banner', { name: 'Which partners still call the v1 endpoint' })
     await expect(header.getByText('Finished', { exact: true })).toBeVisible()
     await expect(header.getByRole('button', { name: 'Done' })).toBeVisible()
-    await expect(page.getByRole('textbox', { name: /^Tell .* something/ })).toHaveAttribute('placeholder', 'Mark this as done')
-    await header.screenshot({ path: 'test-results/kinds-finished-header.png', animations: 'disabled', scale: 'css' })
+    await expect(page.getByPlaceholder('Mark this as done', { exact: true }).filter({ visible: true })).toBeVisible()
+    await header.screenshot({ path: 'test-results/kinds-finished-header.png', animations: 'disabled' })
     await page
-      .locator('form')
-      .filter({ has: page.getByRole('textbox', { name: /^Tell .* something/ }) })
-      .screenshot({ path: 'test-results/kinds-finished-composer.png', animations: 'disabled', scale: 'css' })
+      .getByRole('textbox', { name: /^Tell .* something/ })
+      .screenshot({ path: 'test-results/kinds-finished-composer.png', animations: 'disabled' })
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByRole('region', { name: /^Needs you/ }).getByText('Finished', { exact: true })).toBeVisible()
 
@@ -87,7 +88,7 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     await settled.getByRole('button', { name: 'Kept 1' }).click()
     await expect(settled.getByText('Which partners still call the v1 endpoint')).toBeVisible()
     await expect(work.getByRole('region', { name: /^Needs you/ }).getByText('Finished', { exact: true })).toHaveCount(0)
-    await settled.screenshot({ path: 'test-results/kinds-kept.png', animations: 'disabled', scale: 'css' })
+    await settled.screenshot({ path: 'test-results/kinds-kept.png', animations: 'disabled' })
 
     // Done from there, it settles; written to again, it goes back to work, and its round ends in Needs you, not in Settled.
     await settled.getByRole('button', { name: 'Done' }).click()
@@ -98,11 +99,12 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByRole('region', { name: /^Needs you/ }).getByText('Finished', { exact: true })).toBeVisible()
     await expect(settled.getByText('Which partners still call the v1 endpoint')).toHaveCount(0)
-    await expect(work.getByText('Ready to accept')).toBeVisible()
-    await page.screenshot({ path: 'test-results/kinds-board-again.png', animations: 'disabled', scale: 'css' })
+    // Of the change on its branch: the one at work may have finished by now too.
+    await expect(onItsBranch.getByText('Ready to accept')).toBeVisible()
+    await page.screenshot({ path: 'test-results/kinds-board-again.png', animations: 'disabled' })
 
     // ⌘K finds a task by what it was about, and opens it.
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.keyboard.press('ControlOrMeta+k')
     const finder = page.getByRole('dialog')
     await finder.getByRole('combobox').fill('webhook')
     // The task is the top hit, with where it stands; the words' own rows follow it.
@@ -112,6 +114,6 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     await page.keyboard.press('Enter')
     await expect(page.getByRole('heading', { name: 'Retry webhook deliveries with backoff', level: 1 })).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

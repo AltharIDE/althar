@@ -54,7 +54,7 @@ export interface Case {
   readonly focus?: readonly CaseFocus[]
   /** Infinite animations, paused at their start rather than finished (web side; optional). */
   readonly infinite?: number
-  /** How the story's play went, where it has one: on the web a play that fails is the case's error instead. */
+  /** How the story's play went, where it has one: on the web where its script played it, or it failed. */
   readonly play?: CasePlay
 }
 
