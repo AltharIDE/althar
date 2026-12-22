@@ -843,7 +843,9 @@ const install = (story: string) => {
       case 'hover':
       case 'unhover':
       case 'clear':
-        return user[String(step.do)]!(await one(target!))
+        // Where a control takes no press until its row is under the pointer, which user-event's never is, it is pressed
+        // all the same.
+        return user[String(step.do)]!(await one(target!), { pointerEventsCheck: 0 })
       case 'type':
         return user.type!(await one(target!), step.text, {
           ...(step.skipClick ? { skipClick: true } : {}),
@@ -1050,6 +1052,8 @@ export interface Ran {
   readonly calls: number
   /** Presses a person couldn't make where the play made them (off the screen), made through user-event as it did. */
   readonly synthetic: number
+  /** The step it stopped at, from 0, and why. */
+  readonly failed?: { readonly step: number; readonly why: string }
 }
 
 /**
@@ -1098,7 +1102,8 @@ const pressKeys = async (page: Page, text: string, held: string[]) => {
 
 /**
  * Runs a story's script in its page, which has drawn the story with Storybook's own play left out (withoutPlay). It
- * stops, throwing what failed, at the first step that does; the preview's afterEach is done after the last.
+ * stops at the first step that fails and says which and why (`failed`), or through user-event throws it; the preview's
+ * afterEach is done after the last.
  */
 export const runScript = async (page: Page, story: string, steps: readonly Step[], input: Input): Promise<Ran> => {
   await page.evaluate(install, story)
@@ -1125,7 +1130,8 @@ export const runScript = async (page: Page, story: string, steps: readonly Step[
   }
   /**
    * A press as a person makes it: on the element once it can take one, else, still moving or not yet enabled, where it
-   * is all the same. Where no pointer can reach it (outside the viewport, clipped, under something else that would take
+   * is all the same. One that takes a press only once the pointer is over what holds it (a row's own menu) is pressed
+   * once it is there. Where no pointer can reach it (outside the viewport, clipped, under something else that would take
    * the press), it is made as the play made it, by user-event, and counted (`synthetic`): a person couldn't press there.
    */
   const press = async (step: Step, how: (element: ElementHandle, force: boolean) => Promise<void>) => {
@@ -1138,7 +1144,13 @@ export const runScript = async (page: Page, story: string, steps: readonly Step[
     try {
       await how(element, false)
     } catch (error) {
-      if (/intercepts pointer events|outside of the viewport|not visible/.test(String(error))) return asPlayed()
+      if (/intercepts pointer events/.test(String(error))) {
+        const under = await element.evaluate((one) => getComputedStyle(one as Element).pointerEvents === 'none')
+        if (!under) return asPlayed()
+        await element.hover({ force: true, timeout: 2000 }).catch(() => undefined)
+        return how(element, false).catch(asPlayed)
+      }
+      if (/outside of the viewport|not visible/.test(String(error))) return asPlayed()
       await how(element, true).catch(asPlayed)
     }
   }
@@ -1313,7 +1325,15 @@ export const runScript = async (page: Page, story: string, steps: readonly Step[
     if ('fail' in step) throw new Error(`the play fails: ${String(step.fail)}`)
     throw new Error(`a step it can't run: ${JSON.stringify(step).slice(0, 200)}`)
   }
-  for (const step of steps) await run(step)
+  let failed: { step: number; why: string } | undefined
+  for (const [at, step] of steps.entries()) {
+    try {
+      await run(step)
+    } catch (error) {
+      failed = { step: at, why: error instanceof Error ? error.message : String(error) }
+      break
+    }
+  }
   for (const key of held.reverse()) await page.keyboard.up(key)
   // user-event's pointer never sets :hover, while what the page made of its moves (a card opened on hover) stays; a
   // person's pointer does both. So it is taken off the page with the page deaf to it: :hover goes, the rest stays.
@@ -1324,5 +1344,5 @@ export const runScript = async (page: Page, story: string, steps: readonly Step[
     await page.evaluate(() => window.__plays.deafToPointer(false))
   }
   await page.evaluate(() => window.__plays.afterPlay())
-  return tally
+  return { ...tally, ...(failed ? { failed } : {}) }
 }

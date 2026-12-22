@@ -359,7 +359,13 @@ fn row(
                 .on_select(pick(remove, &p.id)),
         );
     }
-    item.child(el(&STYLES, "more").tag("span").element(menu_el))
+    // Over the row's button, which mustn't hear the menu's press too.
+    item.child(
+        el(&STYLES, "more")
+            .tag("span")
+            .on(div().id((id, "over")).occlude())
+            .element(menu_el),
+    )
 }
 
 /// A row's button is named by what it reads: the project's name, what is under it, and what waits there.
@@ -547,6 +553,34 @@ mod tests {
             .filter(|node| node.node.role() == Role::Button)
             .map(|node| node.node.label().unwrap_or_default().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn opens_a_rows_menu_without_opening_the_row() {
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut app = app();
+        let log = opened.clone();
+        let cx = open(&mut app, move |_, _| {
+            let log = log.clone();
+            let projects = vec![project("kestrel", 2, &[None], None)];
+            ProjectList::new("projects", ProjectListProps { projects })
+                .on_open_project(move |id, _, _| log.borrow_mut().push(id.to_string()))
+                .on_project_settings(|_, _, _| {})
+                .into_any_element()
+        });
+        let menu = nodes(cx)
+            .iter()
+            .find(|node| {
+                node.node.role() == Role::Button
+                    && node
+                        .node
+                        .label()
+                        .is_some_and(|label| label.contains("Manage"))
+            })
+            .map(|node| node.bounds.center())
+            .expect("the row's menu");
+        click(menu, cx);
+        assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
     }
 
     #[test]
