@@ -327,6 +327,7 @@ fn hands_the_thread_over_with_what_is_said_to_the_agent_picked_to_take_over_and_
 fn queued(id: &str, text: &str) -> Queued {
     Queued {
         id: id.into(),
+        r#move: format!("message:{id}"),
         text: text.into(),
         said: Said::default(),
     }

@@ -11,6 +11,8 @@ pub mod drafting_card;
 #[cfg(feature = "views")]
 pub mod first_connections_card;
 pub mod first_connections_view;
+#[cfg(feature = "views")]
+pub mod flight;
 pub mod front;
 pub mod header_reads;
 pub mod hidden_cards;

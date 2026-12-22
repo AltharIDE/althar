@@ -59,7 +59,8 @@ impl WorkspaceWelcome {
         let title: SharedString = t.this_is(&p.name).into();
         let hello = said(p, 0, Piece::Title, t)
             .on(div()
-                .id(sub(&self.id, "title"))
+                // Its own, not the title's of another page, whose letters it would go on from.
+                .id(sub(&self.id, "this-is"))
                 .role(Role::Heading)
                 .aria_level(1)
                 .aria_label(title))
@@ -130,7 +131,7 @@ impl WorkspaceWelcome {
         let title = heading(
             &STYLES,
             "display",
-            sub(&self.id, "title"),
+            sub(&self.id, "ready-title"),
             HeadingLevel::H1,
             t.ready_title(name),
         )

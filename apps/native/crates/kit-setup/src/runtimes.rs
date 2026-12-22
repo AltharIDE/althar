@@ -253,10 +253,10 @@ fn row(id: &ElementId, r: RuntimeEntry, h: &Handlers) -> El {
     let mark = match r.brand {
         Some(brand) => el(&STYLES, "mark")
             .tag("span")
-            .element(BrandMark::new(brand).size(16.)),
+            .glyph(BrandMark::new(brand).size(16.)),
         None => el(&STYLES, "mark")
             .tag("span")
-            .element(Icon::new(IconName::Plug).size(15.)),
+            .glyph(Icon::new(IconName::Plug).size(15.)),
     };
     let mut body = el(&STYLES, "body")
         .tag("span")

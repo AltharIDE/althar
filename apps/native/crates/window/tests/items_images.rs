@@ -43,6 +43,14 @@ fn images_in_the_thread_draws_what_this_window_sent_from_its_own_bytes_the_newes
     // Saved from the store, whatever the window drew it from.
     assert_eq!(own.original, Some(format!("althar-picture://shot/{zero}")));
     assert_eq!((own.width, own.height), (Some(640.0), Some(400.0)));
+    // The app's own smaller copy of what it sent is the small one alone: opened, it is the picture itself.
+    let small = format!("althar-picture://shot/{zero}?w=1120");
+    previews.remember(&zero, &small);
+    let again = previews.sent_attachments(&pictures(json!([
+        { "digest": zero, "mediaType": "image/png", "bytes": 2048, "width": 2000, "height": 1000, "name": "wide.png", "unkept": null },
+    ])));
+    assert_eq!(again[0].thumb.as_ref(), Some(&small));
+    assert_eq!(again[0].src, Some(format!("althar-picture://shot/{zero}")));
     assert_eq!(kept.name, "Image 2");
     assert_eq!(
         kept.src,

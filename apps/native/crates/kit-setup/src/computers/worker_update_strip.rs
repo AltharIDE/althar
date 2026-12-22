@@ -112,7 +112,7 @@ impl RenderOnce for WorkerUpdateStrip {
                 FleetState::Running => {
                     tile.element(Spinner::new(sub(&id, "running")).size(SpinnerSize::Small))
                 }
-                _ => tile.element(Icon::new(tile_of(state)).size(16.)),
+                _ => tile.glyph(Icon::new(tile_of(state)).size(16.)),
             });
         let text = el(&STYLES, "updateText")
             .tag("span")
