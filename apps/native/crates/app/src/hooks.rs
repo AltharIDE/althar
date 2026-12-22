@@ -577,6 +577,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
         }
+        if node.node.is_read_only() {
+            said["readOnly"] = true.into();
+        }
         // A part whose focus is another's says where that is, there or not.
         if node.focused || node.said.as_ref().is_some_and(|said| said.focus.is_some()) {
             said["focused"] = node.focused.into();
