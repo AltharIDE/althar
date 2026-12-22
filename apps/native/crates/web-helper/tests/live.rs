@@ -3210,6 +3210,52 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
 }
 
 #[test]
+fn a_page_s_cookies_go_as_it_closes_where_the_person_keeps_them_only_until_then() {
+    use althar_web::beside::Beside;
+    use althar_web::cookies::CookieKeep;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("keep", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve("<html><head><title>Kept</title></head><body>kept</body></html>");
+    let beside = Beside::new(web.clone(), overlay);
+    let keep = Arc::new(Mutex::new(CookieKeep::Task));
+    let now = keep.clone();
+    beside.set_keep(Arc::new(move || *now.lock().unwrap()));
+    let owner = "task_0123456789abcdef0123456789abcdef";
+    let call = |call: serde_json::Value| beside.call(&json!(owner), &call).unwrap();
+    let kept = "document.cookie + ' ' + localStorage.getItem('note')";
+    call(json!({ "op": "open", "url": url }));
+    call(
+        json!({ "op": "evaluate", "script": "document.cookie = 'signed=in; max-age=9999'; localStorage.setItem('note', 'milk')" }),
+    );
+    // Kept until the task is done: there again once its page is closed and opened.
+    beside.close(owner);
+    call(json!({ "op": "open", "url": url }));
+    let read = call(json!({ "op": "evaluate", "script": kept }));
+    assert_eq!(read["text"], "signed=in milk");
+    // Kept only until it closes: gone.
+    *keep.lock().unwrap() = CookieKeep::Page;
+    let page = beside.page_of(owner).unwrap();
+    beside.close(owner);
+    let deadline = Instant::now() + WAIT;
+    while web.devtools(page).is_some() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    call(json!({ "op": "open", "url": url }));
+    let read = call(json!({ "op": "evaluate", "script": kept }));
+    assert_eq!(read["text"], " null");
+    web.stop();
+}
+
+#[test]
 fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     use althar_web::addresses::{Refusal, SignInService};
     use althar_web::beside::{Beside, Line, PageMove, PageState};

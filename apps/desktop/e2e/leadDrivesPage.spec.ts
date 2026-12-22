@@ -234,8 +234,7 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
     await page.blur()
     await page.keyboard.press('o')
     await expect(panel).toHaveCount(0)
-    const state = await inside.drive(owner, { op: 'state' })
-    expect(state.value?.text).toMatch(/not on screen|out of sight|waiting/i)
+    await expect.poll(async () => (await inside.drive(owner, { op: 'state' })).value?.text).toMatch(/not on screen|out of sight|waiting/i)
     const typed = await inside.drive(owner, {
       op: 'type',
       target: { selector: '#note' },
