@@ -3,6 +3,9 @@
 //! `shared/code/bench.ts`). It starts at a third of the window, and never leaves the conversation narrower than a readable
 //! measure.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::model::{Scope, State};
 use crate::state::Saved;
 
@@ -68,6 +71,12 @@ fn start_of(bench: Bench, window: f64) -> f64 {
     }
 }
 
+/// The width the person left it at, where one is kept.
+fn kept_of(saved: &Saved, bench: Bench) -> Option<f64> {
+    let kept = saved.get(bench.key)?.trim().parse::<f64>().ok()?;
+    (kept.is_finite() && kept >= bench.min).then_some(kept)
+}
+
 /// The workbench's width: dragged, kept once a move ends, put back by a double click.
 #[derive(Clone)]
 pub struct BenchWidth {
@@ -75,25 +84,40 @@ pub struct BenchWidth {
     saved: Saved,
     width: State<f64>,
     window: State<f64>,
+    /// The window's width isn't known yet: it starts as wide as that says, once it is.
+    unmeasured: Rc<Cell<bool>>,
 }
 
 impl BenchWidth {
-    /// `window` is the window's width now.
+    /// `window` is the window's width as far as it is known: it starts by the first it is told ([`Self::resized`]).
     pub fn new(saved: Saved, bench: Bench, window: f64, scope: &Scope) -> BenchWidth {
-        let kept = saved
-            .get(bench.key)
-            .and_then(|kept| kept.trim().parse::<f64>().ok())
-            .filter(|kept| kept.is_finite() && *kept >= bench.min);
+        let kept = kept_of(&saved, bench);
         BenchWidth {
             bench,
             saved,
             width: State::new(kept.unwrap_or_else(|| start_of(bench, window)), scope),
             window: State::new(window, scope),
+            unmeasured: Rc::default(),
         }
+    }
+
+    /// Made before its window is known, as a screen is: it starts as the window it is first drawn in has it.
+    pub fn unmeasured(saved: Saved, bench: Bench, scope: &Scope) -> BenchWidth {
+        let kept = kept_of(&saved, bench).is_some();
+        let made = BenchWidth::new(saved, bench, 1280.0, scope);
+        made.unmeasured.set(!kept);
+        made
     }
 
     /// The window is this wide: told only where it wasn't, so a screen may say it each time it draws.
     pub fn resized(&self, window: f64) {
+        if self.unmeasured.replace(false) {
+            // Read as it is drawn, just after: nothing else is told.
+            self.width.update_if(|width| {
+                *width = start_of(self.bench, window);
+                false
+            });
+        }
         self.window
             .update_if(|was| std::mem::replace(was, window) != window);
     }
@@ -115,11 +139,13 @@ impl BenchWidth {
 
     /// While it is dragged.
     pub fn set(&self, next: f64) {
+        self.unmeasured.set(false);
         self.width.set(next);
     }
 
     /// Once a move ends: the width is kept.
     pub fn keep(&self, next: f64) {
+        self.unmeasured.set(false);
         self.width.set(next);
         self.saved.set(self.bench.key, next.to_string());
     }

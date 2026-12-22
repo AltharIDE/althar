@@ -68,6 +68,14 @@ pub enum OpenError {
     NoFrames(String),
 }
 
+impl OpenError {
+    /// Why, as the person reads it; what the system said of it goes to the log.
+    pub fn words(&self) -> &'static str {
+        eprintln!("althar-web: a page didn't open: {self:?}");
+        althar_words::words().app.projects.page_view.engine.start
+    }
+}
+
 type Listener = Arc<dyn Fn(PageEvent) + Send + Sync>;
 /// Who is told how CEF's download stands.
 type Told = Box<dyn Fn(State) + Send>;
