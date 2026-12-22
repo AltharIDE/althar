@@ -262,7 +262,7 @@ impl RenderOnce for PostScreenshots {
                             .tab_index(0)
                             .cursor_pointer()
                             .aria_label(SharedString::from(format!("{said} {}", text.new_tab)))
-                            .on_click(move |_, _, cx| cx.open_url(&href)))
+                            .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                         .observed()
                         .text(said)
                         .element(VisuallyHidden::new(format!(" {}", text.new_tab))),

@@ -462,7 +462,6 @@ name = "althar-kit-files"
 version = "0.0.0"
 dependencies = [
  "althar-kit",
- "althar-kit-reads",
  "althar-tokens",
  "althar-words",
  "gpui-kit",
@@ -520,12 +519,8 @@ dependencies = [
  "althar-kit",
  "althar-kit-board",
  "althar-kit-chrome",
- "althar-kit-composer",
  "althar-kit-coordinator",
- "althar-kit-dock",
- "althar-kit-files",
  "althar-kit-home",
- "althar-kit-outputs",
  "althar-kit-reads",
  "althar-kit-setup",
  "althar-kit-thread",
@@ -4000,8 +3995,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
 dependencies = [
  "anyhow",
  "etagere 0.2.15",

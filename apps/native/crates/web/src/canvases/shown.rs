@@ -31,6 +31,12 @@ pub struct Canvases {
     listening: Arc<Mutex<Vec<u16>>>,
 }
 
+/// The profile a project's canvases keep what their pages store in (`canvasPartitionOf`).
+pub fn profile_of(project_id: &str) -> String {
+    let id = project_id.strip_prefix("proj_").unwrap_or(project_id);
+    format!("canvases-{id}")
+}
+
 impl Canvases {
     /// `root` is the artifact store; `tokens` the stylesheet a canvas reads Althar's tokens from.
     pub fn new(web: Web, root: PathBuf, tokens: String) -> Self {
@@ -113,7 +119,8 @@ impl Canvases {
                 height,
                 scale,
                 purpose: Purpose::Canvas,
-                profile: None,
+                // What its page keeps is kept, apart from other projects' (`canvasPartitionOf`).
+                profile: Some(profile_of(&target.project_id)),
                 listening,
                 // Its navigations stay within its version (the helper steers them, `rules::steer_canvas`).
                 allowed: vec![canvas_address(&target.canvas_id, target.version, "")],

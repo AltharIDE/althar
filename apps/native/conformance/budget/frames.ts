@@ -12,9 +12,10 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
@@ -27,15 +28,17 @@ interface Allowed {
   readonly drawn: number
   readonly shown: number
   readonly cpu: number
+  /** The least it shows: what moves is seen moving. */
+  readonly moves?: number
 }
 
 /** Nothing moves: a frame now and then, as what is on show is told of a change. */
 const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
 /**
  * Work runs: its views aren't drawn for it. A frame costs a little of the processor where a graphics card draws it; Linux's
- * and Windows' runners have none, and there it draws every pixel itself, 20 frames a second.
+ * and Windows' runners have none, and there it draws every pixel itself, 15 frames a second.
  */
-const RUNNING: Allowed = { drawn: 1, shown: 32, cpu: process.platform === 'darwin' ? 250 : 1000 }
+const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
 /** No one can see it. */
 const HIDDEN: Allowed = { drawn: 1, shown: 0.2, cpu: 30 }
 
@@ -111,18 +114,28 @@ const on = async (facts: Facts, log: string, first: boolean, take: (on: NativeDr
 
 /** What the window does over the idle seconds, a second. */
 const count = async (app: NativeDriver, name: string, allowed: Allowed) => {
-  // What an entrance or a read left is over.
-  await Bun.sleep(3000)
+  // What an entrance or a read left is over, and the caret of a field the screen opens on has come to rest (main.rs,
+  // `CARET_RESTS`): until ten seconds after the person last wrote, it blinks, twice a second.
+  await Bun.sleep(11_000)
   const said = await app.ask(`idle ${seconds * 1000}`)
   const each = (field: string) => Number(said[field]) / seconds
   const row = { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed }
   rows.push(row)
   const over = (['drawn', 'shown', 'cpu'] as const).filter((what) => !(row[what] <= allowed[what]))
+  const stands = row.shown < (allowed.moves ?? 0)
   const reads = Object.entries((said.reads ?? {}) as Record<string, number>).map(([read, times]) => `${read} ${times}`)
   const figures = (['drawn', 'shown', 'cpu'] as const).map((what) => `${row[what].toFixed(1).padStart(7)} of ${allowed[what]}`)
   say(
     `${over.length === 0 ? 'ok  ' : 'FAIL'} ${name.slice(0, 44).padEnd(44)} ${figures.join('  ')}${over.length === 0 ? '' : `  over: ${over.join(', ')}`}`,
   )
+  if (stands) {
+    const { visibility, reducedMotion } = await app.ask('window')
+    say(`FAIL ${''.padEnd(44)} nothing moved: the window is ${visibility}, ${reducedMotion === true ? 'with less motion' : 'motion on'}`)
+  }
+  // What it shows, for what moves on it to be seen: two pictures, a moment apart.
+  if (over.length > 0)
+    for (const at of ['a', 'b'])
+      await app.shot(join(out, `frames-${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${at}.png`)).catch(() => undefined)
   // What a window past its budget was told meanwhile.
   if (over.length > 0) say(`       read in ${seconds} s: ${reads.length === 0 ? 'nothing' : reads.join(', ')}`)
 }
@@ -135,6 +148,24 @@ const picture = async (app: NativeDriver) => {
   say(
     `${pictured ? 'ok  ' : 'FAIL'} its picture, as a report has it: ${taken === null ? 'none' : `${taken.width}x${taken.height}, ${taken.colours} colours`}`,
   )
+}
+
+/** A picture of Althar's saved on this computer, as Download on it saves one: whole, under the name its dialog offers. */
+let saved = false
+const saves = async (app: NativeDriver, home: string) => {
+  // A PNG of one point, where the store keeps a file by its digest (the runtime's `artifactPath`).
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+  const digest = createHash('sha256').update(png).digest('hex')
+  const folder = join(home, 'profile', 'artifacts', digest.slice(0, 2))
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, digest), png)
+  const into = mkdtempSync(join(tmpdir(), 'althar-saved-'))
+  await app.ask(`save into ${into}`)
+  await app.ask(`save picture althar-picture://shot/${digest} One point.jpeg`)
+  const { offered } = (await app.ask('saves')) as { offered: ReadonlyArray<string> }
+  const written = join(into, 'One point.png')
+  saved = existsSync(written) && readFileSync(written).equals(png) && offered.length === 1 && basename(offered[0] ?? '') === 'One point.png'
+  say(`${saved ? 'ok  ' : 'FAIL'} a picture saved on this computer, offered as ${offered.join(', ') || 'nothing'}`)
 }
 
 /** Puts the window away, as a person minimises it: with no window manager on the run's own display, X takes it off itself. */
@@ -155,6 +186,10 @@ try {
   if (project === undefined || task === undefined) throw new Error('Nothing in the seeded profile')
   say(`     ${'a second of'.padEnd(44)} ${['drawn', 'shown', 'cpu ms'].map((name) => name.padStart(10)).join('  ')}`)
   await on(facts, 'frames.log', false, async (app) => {
+    // Whatever the computer it runs on asks for: what moves is counted moving.
+    await app.ask('motion full')
+    // In front, as a person at work has it: a window behind the others is one no one sees.
+    await app.ask('activate')
     for (const [name, open] of [
       ['Home', 'open home'],
       ['A project', `open project ${project.id}`],
@@ -165,6 +200,7 @@ try {
       await count(app, name, STILL)
     }
     await picture(app)
+    await saves(app, facts.home)
     await app.ask('running')
     await count(app, 'A task, work running', RUNNING)
     await app.ask('motion reduce')
@@ -177,6 +213,8 @@ try {
   const home = mkdtempSync(join(tmpdir(), 'althar-first-'))
   try {
     await on({ ...facts, home }, 'frames-first.log', true, async (app) => {
+      await app.ask('motion full')
+      await app.ask('activate')
       // Each of its steps, as far as its main button goes: its picture arrives, then stands, over Althar's light, which drifts.
       const step = async () => {
         const { texts } = (await app.ask('tree')) as { texts?: ReadonlyArray<{ readonly text: string }> }
@@ -197,11 +235,20 @@ try {
       }
     })
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+    try {
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+    } catch (error) {
+      // Windows lets go of what a program just ended had open in its own time: a folder of the run's, and its to clear.
+      say(`     (its folder is still held: ${error instanceof Error ? error.message : String(error)})`)
+    }
   }
 } finally {
   await stop()
   writeFileSync(join(out, 'frames.json'), `${JSON.stringify({ platform: process.platform, seconds, rows }, undefined, 2)}\n`)
 }
-const failed = !pictured || rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
+const failed =
+  !pictured ||
+  !saved ||
+  rows.some((row) => row.shown < (row.allowed.moves ?? 0)) ||
+  rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
 process.exit(failed ? 1 : 0)
