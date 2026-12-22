@@ -4,6 +4,7 @@
 //! draws a story").
 
 pub mod aside_card;
+pub mod issue_changes;
 pub mod setting_change;
 pub mod task_ask;
 pub mod task_card;
@@ -12,6 +13,7 @@ use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     aside_card::register(registry);
+    issue_changes::register(registry);
     task_card::register(registry);
     setting_change::register(registry);
     task_ask::register(registry);
