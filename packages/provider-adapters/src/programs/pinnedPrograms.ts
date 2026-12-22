@@ -3,6 +3,7 @@ import type { ProgramPins } from './pinnedLock'
 
 export const PINNED_PROGRAMS: ProgramPins = {
   'claude-code': {
+<<<<<<< origin/main
     version: '0.3.347',
     assets: {
       'darwin-arm64': {
@@ -77,6 +78,82 @@ export const PINNED_PROGRAMS: ProgramPins = {
         program: 'claude.exe',
         prune: [],
         bytes: 161215286,
+=======
+    version: '0.3.355',
+    assets: {
+      'darwin-arm64': {
+        name: '@anthropic-ai/claude-agent-sdk-darwin-arm64',
+        version: '0.3.355',
+        integrity: 'sha512-QSh2J//lY2glxWW7OZrlDVuOgD1uoZkofdz8qsmFEMGHgyuJzR/ulPp9qngD43EotkRbdiPqywRLHqZmBvtGjA==',
+        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.355.tgz',
+        program: 'claude',
+        prune: [],
+        bytes: 160521651,
+      },
+      'darwin-x64': {
+        name: '@anthropic-ai/claude-agent-sdk-darwin-x64',
+        version: '0.3.355',
+        integrity: 'sha512-rqrXcJsK7VEICMDGyyafbJzHvpYgY/NQn6y1ZwOBLZiVZdZUyPHOMPCS/nTQCNrnLRvhukvHzfN5Fs09exhRrQ==',
+        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.355.tgz',
+        program: 'claude',
+        prune: [],
+        bytes: 159626953,
+      },
+      'linux-arm64': {
+        name: '@anthropic-ai/claude-agent-sdk-linux-arm64',
+        version: '0.3.355',
+        integrity: 'sha512-jWqtzC2hGof1E0xSt5j8t0lpjmApx5vLRuRxDKcqvlb0cdoF8v25Zy6Cp4AAk8Y5USHQHj7VmbWOuso4vH6K/g==',
+        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.355.tgz',
+        program: 'claude',
+        prune: [],
+        bytes: 170239466,
+      },
+      'linux-arm64-musl': {
+        name: '@anthropic-ai/claude-agent-sdk-linux-arm64-musl',
+        version: '0.3.355',
+        integrity: 'sha512-eyYDmNf7OwC69d5aTMfvfPcO1dMSsvUflNZxHKmbK6oTLFCPc4j6UUxmt9hCVHbiu6Qnie76FVr+I3G5FuQs/A==',
+        tarball:
+          'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/-/claude-agent-sdk-linux-arm64-musl-0.3.355.tgz',
+        program: 'claude',
+        prune: [],
+        bytes: 165019503,
+      },
+      'linux-x64': {
+        name: '@anthropic-ai/claude-agent-sdk-linux-x64',
+        version: '0.3.355',
+        integrity: 'sha512-BAY9OFThLVV2U+m1PLFkYsOiifrV83pM5zBfANZ8GPKkTyyKGG0gOb1tJLhJvYdosL0AlkjwQ8zkmdLvk8YAEg==',
+        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.355.tgz',
+        program: 'claude',
+        prune: [],
+        bytes: 165695752,
+      },
+      'linux-x64-musl': {
+        name: '@anthropic-ai/claude-agent-sdk-linux-x64-musl',
+        version: '0.3.355',
+        integrity: 'sha512-Gt0U5RE+ZZ2We3Iu8h2vUmU/vblFTwXMvJ5RqZ2zNS41HIb5ShAWli/85V0CIPV3nIz0QUQ+afbJNIPL2dCGnA==',
+        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/-/claude-agent-sdk-linux-x64-musl-0.3.355.tgz',
+        program: 'claude',
+        prune: [],
+        bytes: 160535046,
+      },
+      'win32-arm64': {
+        name: '@anthropic-ai/claude-agent-sdk-win32-arm64',
+        version: '0.3.355',
+        integrity: 'sha512-EkXDRKLvsR9q+FtChqSSADFUsx9yjlWstl0Yq8e+7ZnzxemZ/GS+jjx1MG5rTHeyYAY4j/F61GTzoNYi4jNoiQ==',
+        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.355.tgz',
+        program: 'claude.exe',
+        prune: [],
+        bytes: 169688738,
+      },
+      'win32-x64': {
+        name: '@anthropic-ai/claude-agent-sdk-win32-x64',
+        version: '0.3.355',
+        integrity: 'sha512-RIW7S1ifY32aJZrgc3uDxj4PCCidfs7naI7x+EEMN/4FDnySTpqhi7UirKVYIc3ePND7o1oouZ1WwAAsynkR7w==',
+        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.355.tgz',
+        program: 'claude.exe',
+        prune: [],
+        bytes: 168588640,
+>>>>>>> cff6da1153e545f5f9ee22900abe60e65fe36ec8
       },
     },
   },
