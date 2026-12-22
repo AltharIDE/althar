@@ -226,6 +226,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 40. **An observed element says whether the focus it tracks is on it** (`gpui`, `gpui-base`, `test-support` only). One
    that calls `track_focus` before it is observed read as not known, so a driver's `toBeFocused` never held for it.
    `Interactivity::tracked_focus` gives the handle, and `ElementSnapshot::focused` reads it where it was given none.
+41. **A translucent underline is painted as its colour says** (`gpui_renderer_wgpu`). The shader multiplied an underline's
+   opacity by itself, so one at 18% was drawn at 3%: a link's line was hardly there on Linux and in the gallery. Metal
+   has it right.
 
 ### What the patches don't do yet
 

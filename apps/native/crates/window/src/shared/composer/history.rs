@@ -3,8 +3,11 @@
 //! own. The words' steps are the kit's field's, typed on in the one it draws; this keeps the attachments' steps and the
 //! words as the history last knew them (for a quote, `quote_into`).
 //!
-//! kit: composer/history once ported; this stands in for its attachment steps and its `quoteInto`/`putBack`.
+//! Where a composer is drawn, the kit's own history takes its place ([`History::kept_by`]), so Undo takes back the last of
+//! the words' and the attachments' steps, in the order they happened. Without one, as in a test, it keeps the
+//! attachments' alone.
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -29,8 +32,20 @@ pub struct Step {
 /// How many steps are kept, each way.
 const KEPT: usize = 100;
 
+/// The history a composer drawn keeps its words in: the kit's, which the attachments' steps go in too.
+pub trait Keeps: Any {
+    fn push(&self, step: Step);
+    /// Words put in from outside the field: a step of their own.
+    fn wrote(&self, before: Words, after: Words);
+    /// The words as it last knew them.
+    fn known(&self) -> Option<Words>;
+    fn clear(&self);
+    fn any(self: Rc<Self>) -> Rc<dyn Any>;
+}
+
 #[derive(Default)]
 struct Inner {
+    keeps: Option<Rc<dyn Keeps>>,
     undoing: Vec<Step>,
     redoing: Vec<Step>,
     words: Option<Words>,
@@ -47,8 +62,35 @@ impl History {
         History::default()
     }
 
+    /// The drawn composer's history that takes this one's place: the one it has, or `make`'s, given the steps this one
+    /// had.
+    pub fn kept_by<K: Keeps>(&self, make: impl FnOnce() -> K) -> Rc<K> {
+        if let Some(keeps) = self.keeps()
+            && let Ok(kept) = keeps.any().downcast::<K>()
+        {
+            return kept;
+        }
+        let kept = Rc::new(make());
+        let had = {
+            let mut inner = self.inner.borrow_mut();
+            inner.keeps = Some(kept.clone());
+            std::mem::take(&mut inner.undoing)
+        };
+        for step in had {
+            kept.push(step);
+        }
+        kept
+    }
+
+    fn keeps(&self) -> Option<Rc<dyn Keeps>> {
+        self.inner.borrow().keeps.clone()
+    }
+
     /// An attachment taken off: a step of its own, after which nothing is left to redo.
     pub fn push(&self, step: Step) {
+        if let Some(keeps) = self.keeps() {
+            return keeps.push(step);
+        }
         let mut inner = self.inner.borrow_mut();
         inner.undoing.push(step);
         if inner.undoing.len() > KEPT {
@@ -64,6 +106,9 @@ impl History {
 
     /// The words as this history last knew them; none before the composer first shows, or once sent.
     pub fn known(&self) -> Option<Words> {
+        if let Some(keeps) = self.keeps() {
+            return keeps.known();
+        }
         self.inner.borrow().words.clone()
     }
 
@@ -114,6 +159,9 @@ impl History {
 
     /// Forgets every step, and the words, as its message is sent.
     pub fn clear(&self) {
+        if let Some(keeps) = self.keeps() {
+            keeps.clear();
+        }
         let mut inner = self.inner.borrow_mut();
         inner.undoing.clear();
         inner.redoing.clear();
@@ -199,6 +247,9 @@ pub fn quote_into(history: &History, text: &str, quote: &str) -> Words {
         },
     };
     let after = with_quote(&before, quote);
-    history.wrote(after.clone());
+    match history.keeps() {
+        Some(keeps) => keeps.wrote(before, after.clone()),
+        None => history.wrote(after.clone()),
+    }
     after
 }

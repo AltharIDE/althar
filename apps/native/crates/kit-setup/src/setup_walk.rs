@@ -555,12 +555,18 @@ impl SetupCommand {
 
 impl RenderOnce for SetupCommand {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // White space collapses in it, as in any `<code>` that says nothing of it; what is copied keeps its own.
+        let shown = self
+            .command
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         el(&STYLES, "command")
             .tag("span")
             .child(
                 el(&STYLES, "commandText")
                     .tag("code")
-                    .styling(Code::new().child(self.command.clone())),
+                    .styling(Code::new().child(shown)),
             )
             .element(CopyButton::new(sub(&self.id, "copy"), self.command).ghost(true))
             .child(said_copied())

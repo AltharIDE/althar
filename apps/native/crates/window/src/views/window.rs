@@ -197,6 +197,7 @@ impl WindowView {
         host: Hosted,
         cx: &mut Context<WindowView>,
     ) -> WindowView {
+        super::keep_host(host.clone(), cx);
         let me = cx.entity().downgrade();
         let goes = Goes::new(move |going, cx| {
             let _ = me.update(cx, |this, cx| this.going(going, cx));
