@@ -477,6 +477,22 @@ pub fn plan_usage() -> Read<althar_contract::PlanUsage> {
     )
 }
 
+/// A project's canvases (`['canvases', projectId]`), each with its latest version.
+pub fn canvases(project_id: &str) -> Read<Vec<althar_contract::CanvasSummary>> {
+    Read::call::<calls::ListCanvases>(
+        ReadKey::new("canvases").of(project_id.to_owned()),
+        althar_contract::ListCanvasesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// This computer, and where its person's chats on no project are kept (`['machine']`).
+pub fn machine() -> Read<althar_contract::Machine> {
+    Read::call::<calls::GetMachine>(ReadKey::new("machine"), NoPayload)
+}
+
 /// How many agents work at once on this computer, and how many may for now (`['places']`).
 pub fn places() -> Read<althar_contract::Places> {
     Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)

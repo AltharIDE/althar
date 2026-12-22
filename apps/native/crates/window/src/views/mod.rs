@@ -12,6 +12,7 @@ pub mod style;
 pub mod window;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -92,8 +93,8 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
-    /// A new project, in a tab of its own: the one being made, or one started now.
-    NewProject,
+    /// A new project, in a tab of its own: the one being made, or one started now, with the folders dropped for it.
+    NewProject(Vec<PathBuf>),
     /// Its tab closes: nothing is made.
     CloseNew,
     /// It was made, by its id: its tab becomes the project's.

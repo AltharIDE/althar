@@ -16,7 +16,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -61,6 +62,7 @@ pub struct NextRow {
     menu: Option<AnyElement>,
     on_open: Option<Open>,
     on_start: Option<Open>,
+    start_words: Option<SharedString>,
     on_hold: Option<Open>,
     task_words: Option<TaskWords>,
     style: StyleRefinement,
@@ -75,6 +77,7 @@ impl NextRow {
             menu: None,
             on_open: None,
             on_start: None,
+            start_words: None,
             on_hold: None,
             task_words: None,
             style: StyleRefinement::default(),
@@ -110,6 +113,12 @@ impl NextRow {
         self
     }
 
+    /// The window's own words for starting it (`text.start`): Start anyway.
+    pub fn start_words(mut self, words: impl Into<SharedString>) -> NextRow {
+        self.start_words = Some(words.into());
+        self
+    }
+
     /// Holds it, out of the line, until it is started.
     pub fn on_hold(mut self, hold: impl Fn(&mut Window, &mut App) + 'static) -> NextRow {
         self.on_hold = Some(Rc::new(hold));
@@ -136,7 +145,7 @@ fn glyph(wait: Wait) -> IconName {
 fn press(
     id: ElementId,
     icon: IconName,
-    words: &'static str,
+    words: SharedString,
     on: Open,
     window: &mut Window,
     cx: &mut App,
@@ -148,7 +157,7 @@ fn press(
                 on(window, cx)
             }) as ClickHandler,
         ),
-        ..Pressable::new(id, words.into(), forced::take(Kind::new("button")))
+        ..Pressable::new(id, words.clone(), forced::take(Kind::new("button")))
     }
     .build(window, cx);
     el(&STYLES, "start")
@@ -230,7 +239,7 @@ impl RenderOnce for NextRow {
             line.child(press(
                 (id.clone(), "start").into(),
                 IconName::Play,
-                text.start,
+                (self.start_words.clone()).unwrap_or_else(|| text.start.into()),
                 on,
                 window,
                 cx,
@@ -240,7 +249,7 @@ impl RenderOnce for NextRow {
             line.child(press(
                 (id.clone(), "hold").into(),
                 IconName::Hold,
-                text.hold,
+                text.hold.into(),
                 on,
                 window,
                 cx,
@@ -252,7 +261,9 @@ impl RenderOnce for NextRow {
                 el(&STYLES, "menu")
                     .tag("span")
                     .id((id.clone(), "menu"))
-                    .on(div().id((id.clone(), "menu")))
+                    .on(div()
+                        .id((id.clone(), "menu"))
+                        .on_click(|_, _, cx| crate::own_press(cx)))
                     .finish(|menu| menu.part("menu").into_any_element())
                     .element(menu),
             )
