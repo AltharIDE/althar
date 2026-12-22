@@ -38,7 +38,16 @@ use crate::{
 const TIMES: [u64; 13] = [0, 16, 33, 50, 75, 100, 150, 200, 300, 400, 500, 700, 1000];
 const EVERY: u64 = 500;
 const CAP: u64 = 5000;
-const FRAME_NS: u64 = 1_000_000_000 / 60;
+/// When the frame `count` is drawn, at 1/60 s each: never short of it, so what lasts a whole number of frames (200 ms)
+/// has ended at its last.
+fn frame_time(count: u64) -> Duration {
+    Duration::from_nanos((count * 1_000_000_000).div_ceil(60))
+}
+
+/// How many frames have been drawn by `now`.
+fn frames_by(now: Duration) -> u64 {
+    (now.as_nanos() as u64 * 60) / 1_000_000_000
+}
 
 /// What a sample reads of one thing: where it was drawn and how opaque.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,14 +85,18 @@ enum Key {
 /// The first frame drawn from `now` on, or, `after` it, once what was drawn at `now` has been: the display's, every
 /// 1/60 s, and the one each sample draws.
 fn frame_from(now: Duration, after: bool) -> Duration {
-    // A frame a few nanoseconds from `now`, as 1/60 s falls short of its fraction, is at it.
+    // A frame a few nanoseconds from `now`, as a clock stepped by others' steps may be, is at it.
     let near = Duration::from_micros(10);
     let from = if after {
         now + near
     } else {
         now.saturating_sub(near)
     };
-    let frame = Duration::from_nanos((from.as_nanos() as u64).div_ceil(FRAME_NS) * FRAME_NS);
+    let mut count = frames_by(from);
+    if frame_time(count) < from {
+        count += 1;
+    }
+    let frame = frame_time(count);
     let sample = (0..)
         .map(|taken| Duration::from_millis(sample_time(taken)))
         .find(|sample| *sample >= from)
@@ -115,6 +128,8 @@ struct Recorder {
     behind: Duration,
     /// The play's presses, releases and keys, and when.
     interactions: Vec<Value>,
+    /// Whether the clock went on past the last sample, to end what still eased.
+    ran_on: bool,
     /// Whether the last frame drawn asked for another.
     asked: usize,
     /// Each node's nearest recorded ancestor, as last drawn.
@@ -410,8 +425,6 @@ struct Sampled<'a, 'b> {
     recorder: &'b mut Recorder,
     /// Whether nothing was done to the window since the clock last moved.
     ticked: bool,
-    /// Whether the play is over ([`Host::over`]).
-    over: bool,
 }
 
 impl Host for Sampled<'_, '_> {
@@ -436,8 +449,8 @@ impl Host for Sampled<'_, '_> {
         let due = matches!(op, Op::Frame) && self.ticked && frame_from(now, false) == now;
         self.ticked &= matches!(op, Op::Frame);
         let tree = &mut *self.tree;
-        // A step of the play is taken once its time's frame has been drawn; what follows the play, before it.
-        let after = (!due).then_some(!self.over);
+        // A step of the play is taken once its time's frame has been drawn.
+        let after = (!due).then_some(true);
         let done = self.recorder.showing(after, || tree.apply(op))?;
         self.note(op);
         Ok(done)
@@ -445,10 +458,6 @@ impl Host for Sampled<'_, '_> {
 
     fn published(&self) -> &Published {
         self.tree.published()
-    }
-
-    fn over(&mut self) {
-        self.over = true;
     }
 
     fn next_frame(&self) -> Duration {
@@ -491,12 +500,14 @@ pub fn capture(
     impl Drop for Sampling {
         fn drop(&mut self) {
             althar_kit::foundations::loops::sample(false);
+            althar_kit::foundations::loops::unseen(false);
             althar_kit::foundations::loops::hold(true);
             althar_kit::control::unfelt_pointer(false);
         }
     }
     althar_kit::foundations::loops::hold(false);
     althar_kit::foundations::loops::sample(true);
+    althar_kit::foundations::loops::unseen(true);
     althar_kit::control::unfelt_pointer(true);
     let _sampling = Sampling;
     let (window, story_root) = open_in_tree(cx, drawing.clone(), story, shown, viewport, scale)?;
@@ -509,6 +520,7 @@ pub fn capture(
         behind: Duration::ZERO,
         interactions: Vec::new(),
         asked: 0,
+        ran_on: false,
         parents: HashMap::new(),
         names: HashMap::new(),
         steps: HashMap::new(),
@@ -519,6 +531,7 @@ pub fn capture(
     // The trigger: the story's first frame, sampled once its play has done what it does before it waits.
     let mut tree = Tree::new(cx, window);
     tree.apply(&Op::Frame)?;
+    althar_kit::foundations::loops::unseen(false);
     let played = plays::has_play(story)?;
     {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
@@ -527,7 +540,6 @@ pub fn capture(
             tree: &mut tree,
             recorder: &mut recorder,
             ticked: false,
-            over: false,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
     }
@@ -535,7 +547,7 @@ pub fn capture(
         recorder.sample(&mut tree)?;
     }
     // Then a frame every 1/60 s, and the samples due, until nothing moves.
-    let mut frames = recorder.now.as_nanos() as u64 / FRAME_NS;
+    let mut frames = frames_by(recorder.now);
     let settled = loop {
         if recorder.samples.len() >= TIMES.len() && recorder.still() {
             break true;
@@ -543,7 +555,7 @@ pub fn capture(
         if recorder.next_sample() > CAP {
             break false;
         }
-        let frame = Duration::from_nanos((frames + 1) * FRAME_NS).saturating_sub(recorder.now);
+        let frame = frame_time(frames + 1).saturating_sub(recorder.now);
         let until = recorder.until_sample();
         if until < frame {
             // The sample draws its own frame, at its time; the frame due after it is still to come.
@@ -563,6 +575,28 @@ pub fn capture(
             frames += 1;
         }
     };
+    // The web finishes what still runs before it reads where each thing rests, letting the clock go on for the cap
+    // while a new transition keeps starting (a countdown's bar, a second at a time) and then ending that one: here the
+    // clock runs on to just short of the next second.
+    // A timer due at the last sample rings first; one due a frame after it too where the play pressed something,
+    // which on the web runs on past the last sample.
+    let due = match recorder.interactions.is_empty() {
+        true => Duration::ZERO,
+        false => Duration::from_millis(18),
+    };
+    recorder.tick(due, &mut tree)?;
+    recorder.now += due;
+    if tree.apply(&Op::Frame)?.asked > 0 {
+        let until = recorder.now - due + Duration::from_millis(CAP + 980);
+        let frame = frame_time(1);
+        recorder.ran_on = true;
+        while recorder.now < until {
+            recorder.tick(frame, &mut tree)?;
+            recorder.now += frame;
+            tree.apply(&Op::Frame)?;
+            recorder.watch(tree.published());
+        }
+    }
     althar_kit::foundations::loops::hold(true);
     tree.apply(&Op::Frame)?;
     recorder.rest = read(tree.published()).into_iter().collect();
@@ -876,6 +910,14 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // One still easing its size when the samples ended (a countdown's bar) rests at another than it was sampled at.
+    if let (Some((row, _)), Some(rest)) = (pairs.last(), recorder.rest.get(key))
+        && recorder.ran_on
+        && row.styled
+        && row.laid.size.width != rest.laid.size.width
+    {
+        return true;
+    }
     // What the kit's CSS engine draws, it says itself, as the web's capture reads an element's own style: its own opacity
     // and transform changed, or its size or its colours did where an animation or a transition of its own ran.
     if let Some(own) = moves_as_styled(&pairs) {
@@ -1275,6 +1317,7 @@ mod tests {
             rest: Default::default(),
             seen: vec![key.clone()],
             behind: Default::default(),
+            ran_on: false,
             interactions: Vec::new(),
             asked: 0,
             parents: HashMap::new(),
@@ -1323,6 +1366,7 @@ mod tests {
             rest: Default::default(),
             seen: vec![fold.clone(), under.clone(), slid.clone()],
             behind: Default::default(),
+            ran_on: false,
             interactions: Vec::new(),
             asked: 0,
             parents: Default::default(),

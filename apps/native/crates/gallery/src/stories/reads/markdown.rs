@@ -17,6 +17,12 @@ fn markdown(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     Markdown::from_props(props.id(), props.de::<MarkdownProps>()).into_any_element()
 }
 
+/// As a part of what holds it, whose margins meet its blocks' own.
+#[cfg(feature = "thread")]
+pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> althar_kit::css::El {
+    Markdown::from_props(props.id(), props.de::<MarkdownProps>()).into_el(window, cx)
+}
+
 /// One of the stories' diagrams in one theme: drawn, or mermaid's error.
 #[derive(Deserialize)]
 struct Entry {

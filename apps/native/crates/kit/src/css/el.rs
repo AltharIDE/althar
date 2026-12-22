@@ -53,16 +53,18 @@
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
+    f32::consts::FRAC_PI_2,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
     AbsoluteLength, AnyElement, App, Bounds, BoxShadow, DefiniteLength, Div, Element, ElementId,
     Entity, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, Length, MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce,
-    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
+    IntoElement, LayoutId, Length, LoopMotion, LoopPose, MouseButton, ParentElement, Pixels,
+    Radians, Refineable as _, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, MotionStatus, Transition as Policy, transition_with_status},
     canvas, div, point, px,
 };
@@ -80,6 +82,10 @@ use super::{
 use crate::{
     ActiveTheme,
     control::{Pointer, Premultiplied, outline},
+    foundations::{
+        ByScene, MovedByScene,
+        loops::{seen, seen_over},
+    },
     motion::{self, Moved},
     observe::Observe as _,
     text::{
@@ -118,6 +124,7 @@ pub struct El {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     children: Vec<Child>,
 }
@@ -141,6 +148,7 @@ impl El {
             supplied: 0,
             observed: false,
             finish: None,
+            sampled: None,
             refine: None,
             children: Vec::new(),
         }
@@ -261,6 +269,14 @@ impl El {
     /// what wraps it, as `.aria(…).observe()` does.
     pub fn finish(mut self, finish: impl FnOnce(Stateful<Div>) -> AnyElement + 'static) -> El {
         self.finish = Some(Box::new(finish));
+        self
+    }
+
+    /// Names it for the motion capture, as the web names an element an animation of its own moves, where what holds it
+    /// eases its colour for it: a word of code among a line's, which keeps nothing from one frame to the next. `kept`
+    /// is which it is, among all of that name in what holds them.
+    pub fn sampled(mut self, name: &'static str, kept: u64) -> El {
+        self.sampled = Some((name, kept));
         self
     }
 
@@ -741,7 +757,7 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> T {
     let eased = transition_with_status(id, to, policy, window, cx);
-    *ran |= matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
+    *ran |= seen() && matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
     eased.value
 }
 
@@ -773,6 +789,8 @@ struct Look {
     round: Option<(f32, f32)>,
     /// Whether an animation or a transition of its own runs, or has just ended.
     ran: bool,
+    /// What the scene moves it by for ever, on top of the rest.
+    moved: Option<(LoopMotion, ByScene)>,
 }
 
 impl Look {
@@ -832,6 +850,7 @@ impl Look {
             height: css.height.and_then(|height| height.px(em)),
             round: None,
             ran: false,
+            moved: None,
         }
     }
 
@@ -894,6 +913,7 @@ impl Look {
             width: to.width,
             height: to.height,
             round: self.round,
+            moved: self.moved.clone(),
         }
     }
 }
@@ -972,7 +992,10 @@ fn sample(
     property(&declared.shadows, |look, at| {
         look.shadows = at.shadows.clone()
     });
-    property(&declared.opacity, |look, at| look.opacity = at.opacity);
+    // An easing that overshoots takes it past 1, where a browser holds it.
+    property(&declared.opacity, |look, at| {
+        look.opacity = at.opacity.clamp(0., 1.)
+    });
     property(&declared.scale, |look, at| {
         (look.scale, look.across) = (at.scale, at.across)
     });
@@ -981,6 +1004,87 @@ fn sample(
         look.turns = at.turns;
     });
     look
+}
+
+/// An animation that touches only where its element is and how opaque, which the scene then moves it by for ever, painted
+/// once ([`crate::foundations::looped`]).
+struct SceneMotion {
+    base: Look,
+    /// Whether it fades it, and whether it moves it.
+    fades: bool,
+    moves: bool,
+    frames: Vec<(f32, Look)>,
+    declared: Declared,
+    animation: Animation,
+}
+
+impl SceneMotion {
+    fn of(base: &Look, frames: &[(f32, Css)], animation: &Animation, em: f32) -> Option<Self> {
+        let declared = Declared::of(frames);
+        let any = |declares: &[bool]| declares.contains(&true);
+        let drawn = [
+            &declared.background,
+            &declared.colour,
+            &declared.border,
+            &declared.shadows,
+        ];
+        let frames: Vec<(f32, Look)> = (frames.iter())
+            .map(|(offset, css)| (*offset, Look::of(css, em)))
+            .collect();
+        // One side squeezed alone (`scaleX()`) is drawn anew.
+        let squeezed = any(&declared.scale) && frames.iter().any(|(_, look)| look.across != 1.);
+        if drawn.into_iter().any(|declares| any(declares)) || squeezed {
+            return None;
+        }
+        Some(Self {
+            base: base.clone(),
+            fades: any(&declared.opacity),
+            moves: any(&declared.scale) || any(&declared.moved),
+            frames,
+            declared,
+            animation: animation.clone(),
+        })
+    }
+
+    /// The element's look at rest, with the scene to move it from `since`, a frame at most each `every`.
+    fn look(self, duration: Duration, since: Instant, every: Duration, by: ByScene) -> Look {
+        let mut look = self.base.clone();
+        look.ran = true;
+        if self.fades {
+            look.opacity = 1.;
+        }
+        if self.moves {
+            (look.scale, look.turns) = (1., 0.);
+            (look.dx, look.dy, look.sx, look.sy) = (0., 0., 0., 0.);
+        }
+        // There and back is one round.
+        let runs = if self.animation.alternate { 2 } else { 1 };
+        let motion = LoopMotion::new(duration * runs, since, move |at| {
+            let ran = at * runs as f32;
+            let run = (ran.floor() as u32).min(runs - 1);
+            let mut progress = ran - run as f32;
+            if self.animation.reverse != (self.animation.alternate && run == 1) {
+                progress = 1. - progress;
+            }
+            let easing = self.animation.easing;
+            let now = sample(&self.base, &self.frames, &self.declared, progress, |at| {
+                easing.sample(at)
+            });
+            let mut pose = LoopPose::default();
+            if self.fades {
+                pose.opacity = now.opacity;
+            }
+            if self.moves {
+                pose.shift = point(now.dx, now.dy);
+                pose.share = point(now.sx, now.sy);
+                pose.scale = point(now.scale, now.scale);
+                pose.turn = Radians(now.turns * FRAC_PI_2);
+            }
+            pose
+        });
+        look.moved = Some((motion.every(every), by));
+        look
+    }
 }
 
 /// An animation that is running on an element: which, and since when.
@@ -1114,6 +1218,7 @@ struct Part {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
     followed: Option<Entity<Followed>>,
@@ -1236,6 +1341,7 @@ impl Build {
             supplied: el.supplied,
             observed: el.observed,
             finish: el.finish,
+            sampled: el.sampled,
             refine: el.refine,
             kids: Vec::new(),
             followed: None,
@@ -1500,9 +1606,11 @@ impl Build {
                 let easing = spec.easing;
                 Some((
                     ElementId::from((key.clone(), name)),
-                    Policy::new(extra.transition_duration.unwrap_or(spec.duration))
-                        .delay(extra.transition_delay.unwrap_or(spec.delay))
-                        .ease(move |progress| easing.sample(progress)),
+                    Policy::new(seen_over(
+                        extra.transition_duration.unwrap_or(spec.duration),
+                    ))
+                    .delay(extra.transition_delay.unwrap_or(spec.delay))
+                    .ease(move |progress| easing.sample(progress)),
                 ))
             };
             if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
@@ -1570,9 +1678,11 @@ impl Build {
             }
         }
         for (index, animation) in animations.iter().enumerate() {
-            if let Some(animated) =
-                self.animated(node, &key, index, animation, css, &look, em, window, cx)
-            {
+            // Two on one element are mixed here: the scene moves it by one.
+            let alone = animations.len() == 1;
+            if let Some(animated) = self.animated(
+                node, &key, index, animation, alone, css, &look, em, window, cx,
+            ) {
                 look = animated;
                 ran = true;
             }
@@ -1589,6 +1699,7 @@ impl Build {
         key: &ElementId,
         index: usize,
         animation: &Animation,
+        alone: bool,
         css: &Css,
         look: &Look,
         em: f32,
@@ -1660,7 +1771,16 @@ impl Build {
         // One that runs for ever doesn't ask while the gallery samples motion, which draws every frame itself and
         // doesn't wait for it, as the web's doesn't wait for an infinite CSS animation.
         let unasked = crate::foundations::loops::sampled() || crate::foundations::loops::held();
-        if live && !paused && !(looping && unasked) {
+        if live && !paused && looping && alone && !unasked {
+            let kept = SharedString::from(format!("css-animation-{index}"));
+            if let Some(scene) = SceneMotion::of(look, &frames, animation, em)
+                && let Some(by) = ByScene::of((key.clone(), kept), window, cx)
+            {
+                let every = crate::foundations::loops::pace(window);
+                return Some(scene.look(duration, started + delay, every, by));
+            }
+            crate::foundations::loops::ask(window, cx);
+        } else if live && !paused && !looping {
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -1843,6 +1963,20 @@ impl Build {
                 (None, true) => host.observe().into_any_element(),
                 (None, false) => host.into_any_element(),
             });
+        }
+        if let (true, Some((name, kept))) = (crate::observe::READS, self.parts[at].sampled) {
+            span = span.host(crate::observe::styled_part(
+                div().size_full().into_any_element(),
+                name,
+                Some(kept),
+                None,
+                css.colour,
+                None,
+                crate::observe::Moves {
+                    ran: true,
+                    ..Default::default()
+                },
+            ));
         }
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
@@ -2583,6 +2717,17 @@ impl Build {
 
 /// `element` drawn turned, moved and scaled as `look` has it, about its origin, and laid out where it is.
 fn placed(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
+    let element = placed_still(element, css, look);
+    let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
+    match look.moved.clone() {
+        Some((motion, by)) => MovedByScene::new(element, motion, by)
+            .origin(point(x, y))
+            .into_any_element(),
+        None => element,
+    }
+}
+
+fn placed_still(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
     let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
     let element = match look.turns.rem_euclid(4.) == 0. {
         true => element,
@@ -3138,6 +3283,7 @@ mod tests {
             height: None,
             round: None,
             ran: false,
+            moved: None,
         };
         let frame = |opacity: f32, dy: f32| Look {
             opacity,
@@ -5155,10 +5301,9 @@ mod tests {
                 // LiveDot's `ping`: from scale(0.6) to scale(1.7) at 70%, here over a second, linear.
                 el(&DOT, "dot")
                     .id("dot")
-                    .on(div().id("dot").role(Role::Image))
-                    .observed()
                     .style("width", "100px")
                     .style("height", "100px")
+                    .style("background", "#f00")
                     .style("animation", "ping 1s linear infinite")
                     .style(
                         "animation-play-state",
@@ -5167,8 +5312,18 @@ mod tests {
                     .into_any_element()
             }
         });
-        let width =
-            |cx: &mut gpui_kit::VisualTestContext| f32::from(bounds_of(cx, Role::Image).size.width);
+        // As it shows, whether the scene moves it or it is drawn where it is.
+        let width = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.advance_scene(cx);
+                let quads = window.painted_quads();
+                let red = quads.iter().find(|quad| {
+                    let ink = quad.background.as_solid();
+                    ink.is_some_and(|ink| ink.s > 0.9 && ink.h < 0.01)
+                });
+                red.expect("the dot").bounds.size.width.as_f32() / window.scale_factor()
+            })
+        };
         let at = |run: f32| 100. * (0.6 + 1.1 * run / 0.7);
         after(Duration::from_millis(210), cx);
         let held = width(cx);

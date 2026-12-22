@@ -187,6 +187,12 @@ impl Edge {
         }
     }
 
+    /// Whether a screen has a notch, and the system a tray or a menu bar.
+    pub fn room(&self) -> (bool, bool) {
+        let notch = (self.island.borrow().as_ref()).is_some_and(|island| island.notch().is_some());
+        (notch, self.shows_tray.get())
+    }
+
     /// Whether Althar's mark is in the tray: where it is, closing the last window leaves Althar there.
     pub fn in_tray(&self) -> bool {
         self.mark.borrow().is_some()

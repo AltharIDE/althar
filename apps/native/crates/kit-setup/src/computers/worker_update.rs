@@ -851,4 +851,79 @@ mod tests {
             }
         ));
     }
+
+    #[test]
+    fn keeps_self_updating_workers_out_of_the_requested_update_and_names_an_offline_one_that_can_cancel()
+     {
+        let named = |id: &str, update| worker(id, Some(update), None);
+        let hermes = worker("hermes", Some(offer("2", None)), Some(Some("the poll")));
+        let automatic = named("auto", by_itself("2"));
+        let another = named("another", by_itself("2"));
+        let offline = named("offline", when_online("2"));
+        let done_one = named("done", done("2"));
+
+        let fleet = said(&[hermes, automatic.clone(), another.clone()]);
+        assert_eq!(
+            fleet.line,
+            "It’s at work on the poll. It updates once that’s done, before its next task. 2 more can’t be asked to update."
+        );
+        assert_eq!(fleet.press.as_deref(), Some("Update"));
+        assert_eq!(fleet.ids, ["hermes"]);
+
+        let fleet = said(&[automatic.clone(), done_one.clone()]);
+        assert_eq!(fleet.state, FleetState::ByItself);
+        assert_eq!(fleet.one.map(|one| one.id), Some("auto".to_string()));
+        assert!(fleet.ids.is_empty() && fleet.by_hand);
+
+        let fleet = said(&[automatic, another]);
+        assert_eq!(fleet.title, "2 workers can update to 2");
+        assert_eq!(fleet.one, None);
+        assert!(fleet.ids.is_empty());
+
+        let fleet = said(&[offline.clone(), done_one]);
+        assert_eq!(fleet.title, "offline updates when it connects");
+        assert_eq!(fleet.line, "1 on 2");
+        assert_eq!(fleet.cancel.as_deref(), Some("offline"));
+
+        let fleet = said(&[offline, named("offline2", when_online("2"))]);
+        assert_eq!(fleet.state, FleetState::Waiting);
+        assert_eq!(fleet.title, "2 workers update when they connect");
+        assert!(fleet.ids.is_empty());
+        assert_eq!(fleet.cancel, None);
+    }
+
+    #[test]
+    fn offers_retry_only_for_failed_workers_and_keeps_the_counters_for_other_updates() {
+        let named = |id: &str, update| worker(id, Some(update), None);
+        let waiting = named("offline", when_online("2"));
+        let fleet = said(&[
+            named("hermes", failed("2", "No space left")),
+            named("second", failed("2", "No space left")),
+            waiting.clone(),
+            named("other", when_online("2")),
+        ]);
+        assert_eq!(fleet.state, FleetState::Failed);
+        assert_eq!(fleet.one, None);
+        assert_eq!(
+            fleet.line,
+            "Each takes tasks on its release as before. 2 when they connect"
+        );
+        assert_eq!(fleet.ids, ["hermes", "second"]);
+        assert_eq!(fleet.press.as_deref(), Some("Try again"));
+
+        let update = running(
+            "2",
+            WorkerUpdateStep::Starting,
+            Some("Verifying the bundle"),
+        );
+        let fleet = said(&[named("hermes", update.clone())]);
+        assert_eq!(fleet.line, "Verifying the bundle");
+        assert_eq!(fleet.step.map(|step| step.at), Some(0));
+
+        let fleet = said(&[named("hermes", update), waiting]);
+        assert_eq!(fleet.state, FleetState::Running);
+        assert_eq!(fleet.line, "1 when it connects");
+        assert_eq!((fleet.done, fleet.of), (Some(0), Some(2)));
+        assert!(fleet.ids.is_empty());
+    }
 }

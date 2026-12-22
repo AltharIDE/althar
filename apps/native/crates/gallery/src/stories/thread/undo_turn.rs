@@ -5,6 +5,7 @@
 mod conversation {
     use althar_kit::{
         aria::{Aria, AriaExt as _, Live},
+        css::El,
         observe::Observe as _,
     };
     use althar_kit_composer::composer::{Composer, ComposerProps};
@@ -145,18 +146,28 @@ mod conversation {
                 },
             );
             if undone {
+                // `<output>`, a span in the notice's line.
                 composer = composer.notice(
-                    div()
-                        .id((id.clone(), "restored"))
-                        .role(Role::Status)
-                        // A `<span>`: its box is its letters', shorter than its line.
-                        .h(px(15.))
-                        .child("Files and conversation restored.")
-                        .aria(Aria {
-                            live: Some(Live::Polite),
-                            ..Aria::default()
-                        })
-                        .observe(),
+                    El::new().child(
+                        El::new()
+                            .tag("span")
+                            .id((id.clone(), "restored"))
+                            .on(div().id((id.clone(), "restored")).role(Role::Status))
+                            .finish(|status| {
+                                status
+                                    .aria(Aria {
+                                        live: Some(Live::Polite),
+                                        ..Aria::default()
+                                    })
+                                    .observe()
+                                    .into_any_element()
+                            })
+                            .child(
+                                El::new()
+                                    .tag("span")
+                                    .text("Files and conversation restored."),
+                            ),
+                    ),
                 );
             }
             let mut page = div().child(thread).child(div().pt(px(48.)).child(composer));

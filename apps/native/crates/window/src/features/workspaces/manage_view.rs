@@ -2,28 +2,32 @@
 //! saved workspace's row with its ⋯ menu and its projects' shelf, and Undo under them after a Forget, laid out by the
 //! renderer's own `ManageWorkspaces.module.css` through the kit's engine.
 //!
-//! Stood in for until they're ported: a connection not over SSH's Edit connection (pairing anew), the security key's
-//! setup, and `ListMotion`'s rows growing in.
+//! Not as the web's: a workspace opens in this window's place alone, so Open in a new window isn't offered; New project is
+//! at the end of this computer's shelf only, as a workspace elsewhere has no page for it here yet; and `ListMotion`'s rows
+//! don't grow in.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use althar_client::elsewhere::model::WorkspaceProjects;
+use althar_client::elsewhere::model::{RemoteWorkspace, WorkspaceProjects};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
 use althar_kit::primitives::{
     Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, Field, IconButton, IconButtonSize,
-    LinkButton, LiveDot, Menu, MenuItem, MenuTone, Problem,
+    LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, MenuTone, Problem, ProblemSize, Spinner,
+    SpinnerSize,
 };
 use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    StatefulInteractiveElement as _, Window, div,
+    App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    StatefulInteractiveElement as _, Task, Window, div,
 };
 
+use super::connect_view::identity;
 use super::edit::{Edit, EditHost};
 use super::edit_view::connection;
+use super::experimental::Experimental;
 use super::manage::{Liveness, Manage, Row};
 
 static STYLES: Module = Module::new("renderer/features/workspaces/ManageWorkspaces.module.css");
@@ -39,9 +43,29 @@ pub struct ManageWorkspaces {
     connect: Option<Close>,
     /// What Edit connection checks and keeps by, where the app gives it.
     edit_host: Option<Rc<dyn EditHost>>,
+    experimental: Experimental,
     /// The connection being changed, in place of its row's shelf.
     editing: Rc<RefCell<Option<Rc<Edit>>>>,
+    /// The paired workspace whose connection was to be edited: it is paired anew instead.
+    pairing: Option<String>,
+    /// The workspace whose identity was copied a moment ago.
+    copied: Option<(String, Task<()>)>,
+    /// A security key's setup, by the workspace it is for.
+    key: Option<(String, KeySetup)>,
+    /// What opens this computer's window on New project, where the app gives it.
+    new_project: Option<Close>,
 }
+
+/// How setting a security key up is going, in the browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum KeySetup {
+    Opening,
+    Opened,
+    Failed(String),
+}
+
+/// How long a copy says it was, in milliseconds.
+const COPIED: std::time::Duration = std::time::Duration::from_millis(1_600);
 
 impl ManageWorkspaces {
     pub fn new(
@@ -53,13 +77,33 @@ impl ManageWorkspaces {
             close: Rc::new(close),
             connect: None,
             edit_host: None,
+            experimental: Experimental::default(),
             editing: Rc::default(),
+            pairing: None,
+            copied: None,
+            key: None,
+            new_project: None,
         }
     }
 
     /// What Edit connection checks and keeps by: given, each workspace reached over SSH offers it.
     pub fn on_edit(mut self, host: Rc<dyn EditHost>) -> ManageWorkspaces {
         self.edit_host = Some(host);
+        self
+    }
+
+    /// What opens this computer's window on New project.
+    pub fn on_new_project(
+        mut self,
+        opens: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> ManageWorkspaces {
+        self.new_project = Some(Rc::new(opens));
+        self
+    }
+
+    /// Whether it says that workspaces are experimental, as claimed.
+    pub fn saying(mut self, experimental: Experimental) -> ManageWorkspaces {
+        self.experimental = experimental;
         self
     }
 
@@ -84,6 +128,7 @@ fn shelf(
     live: bool,
     local: bool,
     open: Rc<dyn Fn(Option<String>)>,
+    new: Option<Close>,
 ) -> El {
     let text = words().app.connections.manage_workspaces;
     let Some(projects) = projects else {
@@ -151,7 +196,34 @@ fn shelf(
             ),
         );
     }
-    shelf
+    let text = words().app.connections.manage_workspaces;
+    shelf.when_some(new, |shelf, new| {
+        shelf.child(
+            El::new().tag("li").child(
+                el(&STYLES, "project")
+                    .class(&STYLES, "adding")
+                    .tag("button")
+                    .on(div()
+                        .id(format!("project-{key}-new"))
+                        .role(Role::Button)
+                        .aria_label(text.new_project)
+                        .on_click(move |_, window, cx| new(window, cx)))
+                    .observed()
+                    .child(
+                        el(&STYLES, "addMark").tag("span").child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(IconName::Plus).size(14.)),
+                        ),
+                    )
+                    .child(
+                        el(&STYLES, "projectName")
+                            .tag("span")
+                            .text(text.new_project),
+                    ),
+            ),
+        )
+    })
 }
 
 impl ManageWorkspaces {
@@ -204,6 +276,35 @@ impl ManageWorkspaces {
                 },
             ));
         }
+        if workspace.https().is_some() {
+            let (entity, id) = (cx.entity().downgrade(), id.clone());
+            menu = menu.child(
+                MenuItem::new(text.edit_connection)
+                    .icon(IconName::Plug)
+                    .on_select(move |_, _, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.editing.borrow_mut().take();
+                            this.pairing = Some(id.clone());
+                            cx.notify();
+                        });
+                    }),
+            );
+            if row.own && row.live == Liveness::Live {
+                let (entity, opening) = (
+                    cx.entity().downgrade(),
+                    matches!(&self.key, Some((on, KeySetup::Opening)) if *on == workspace.id),
+                );
+                let on = workspace.id.clone();
+                menu = menu.child(
+                    MenuItem::new(text.key.set_up)
+                        .icon(IconName::Lock)
+                        .disabled(opening)
+                        .on_select(move |_, _, cx| {
+                            let _ = entity.update(cx, |this, cx| this.set_up_key(on.clone(), cx));
+                        }),
+                );
+            }
+        }
         if let Some(host) = self.edit_host.clone().filter(|_| workspace.ssh().is_some()) {
             let editing = self.editing.clone();
             let workspace = workspace.clone();
@@ -213,7 +314,10 @@ impl ManageWorkspaces {
                     .icon(IconName::Plug)
                     .on_select(move |_, _, cx| {
                         *editing.borrow_mut() = Edit::new(host.clone(), workspace.clone());
-                        let _ = entity.update(cx, |_, cx| cx.notify());
+                        let _ = entity.update(cx, |this, cx| {
+                            this.pairing = None;
+                            cx.notify();
+                        });
                     }),
             );
         }
@@ -235,7 +339,17 @@ impl ManageWorkspaces {
                 .detach();
             }
         };
-        menu = menu.child(
+        {
+            let (entity, on) = (cx.entity().downgrade(), workspace.clone());
+            menu = menu.child(
+                MenuItem::new(text.copy_identity)
+                    .icon(IconName::Copy)
+                    .on_select(move |_, _, cx| {
+                        let _ = entity.update(cx, |this, cx| this.copy_identity(&on, cx));
+                    }),
+            );
+        }
+        menu = menu.child(MenuSeparator::new()).child(
             MenuItem::new(text.forget)
                 .icon(IconName::Remove)
                 .tone(MenuTone::Danger)
@@ -279,7 +393,18 @@ impl ManageWorkspaces {
                                     )
                                 }
                             })
-                            .child(el(&STYLES, "host").tag("span").text(row.place.clone())),
+                            .child(match &self.copied {
+                                Some((on, _)) if *on == id => el(&STYLES, "host")
+                                    .tag("span")
+                                    .on(div().id(format!("copied-{id}")).role(Role::Status))
+                                    .text(text.identity_copied),
+                                _ => el(&STYLES, "host")
+                                    .tag("span")
+                                    .when(workspace.wsl().is_some(), |host| {
+                                        host.attr("data-words", "true")
+                                    })
+                                    .text(row.place.clone()),
+                            }),
                     )
                     .child(
                         el(&STYLES, "status")
@@ -305,7 +430,10 @@ impl ManageWorkspaces {
                     )
                     .element(menu.into_any_element()),
             )
-            .child(
+            .when_some(self.key_line(&id, cx), El::child)
+            .child(if self.pairing.as_deref() == Some(id.as_str()) {
+                self.pair_anew(&workspace, cx)
+            } else {
                 match self
                     .editing
                     .borrow()
@@ -327,14 +455,124 @@ impl ManageWorkspaces {
                         };
                         connection(&edit, changed, done)
                     }
-                    None => shelf(&id, row.projects, row.live == Liveness::Live, false, {
-                        let close = close.clone();
-                        Rc::new(move |project| {
-                            let _ = &close;
-                            opening(project)
-                        })
-                    }),
-                },
+                    None => shelf(
+                        &id,
+                        row.projects,
+                        row.live == Liveness::Live,
+                        false,
+                        {
+                            let close = close.clone();
+                            Rc::new(move |project| {
+                                let _ = &close;
+                                opening(project)
+                            })
+                        },
+                        None,
+                    ),
+                }
+            })
+    }
+
+    fn copy_identity(&mut self, workspace: &RemoteWorkspace, cx: &mut Context<ManageWorkspaces>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(workspace.workspace_id.clone()));
+        let putting_back = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        });
+        self.copied = Some((workspace.id.clone(), putting_back));
+        cx.notify();
+    }
+
+    /// Sets a security key up for the workspace's permission answers: in the browser, from a page the workspace serves.
+    fn set_up_key(&mut self, id: String, cx: &mut Context<ManageWorkspaces>) {
+        let Some(enrolling) = self.model.enroll_key() else {
+            return;
+        };
+        self.key = Some((id.clone(), KeySetup::Opening));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let now = match enrolling.await {
+                Ok(()) => KeySetup::Opened,
+                Err(why) => KeySetup::Failed(why),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.key = Some((id, now));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The line under a workspace while the browser has its key, or why it hasn't.
+    fn key_line(&self, id: &str, cx: &mut Context<ManageWorkspaces>) -> Option<El> {
+        let text = words().app.connections.manage_workspaces.key;
+        let (_, setup) = self.key.as_ref().filter(|(on, _)| on == id)?;
+        let line = |mark: El, said: &'static str| {
+            el(&STYLES, "keyLine")
+                .tag("output")
+                .on(div().id("workspace-key").role(Role::Status))
+                .child(mark)
+                .child(El::new().tag("span").text(said))
+        };
+        Some(match setup {
+            KeySetup::Opening => line(
+                El::new().element(Spinner::new("workspace-key-spinner").size(SpinnerSize::Small)),
+                text.opening,
+            ),
+            KeySetup::Opened => line(
+                el(&STYLES, "keyMark")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::External).size(12.)),
+                text.opened,
+            ),
+            KeySetup::Failed(why) => {
+                let (entity, on) = (cx.entity().downgrade(), id.to_owned());
+                let again =
+                    LinkButton::new("workspace-key-again", text.again).on_click(move |_, _, cx| {
+                        let _ = entity.update(cx, |this, cx| this.set_up_key(on.clone(), cx));
+                    });
+                el(&STYLES, "keyProblem").element(
+                    Problem::new("workspace-key-problem", why.clone())
+                        .size(ProblemSize::Small)
+                        .action(again),
+                )
+            }
+        })
+    }
+
+    /// A paired workspace's connection isn't changed: it is paired anew, with its identity to know it by.
+    fn pair_anew(&self, workspace: &RemoteWorkspace, cx: &mut Context<ManageWorkspaces>) -> El {
+        let text = words().app.connections.manage_workspaces;
+        let entity = cx.entity().downgrade();
+        let connect = self.connect.clone();
+        el(&STYLES, "edit")
+            .child(El::new().tag("p").text(text.repair))
+            .child(identity(&workspace.workspace_id))
+            .child(
+                el(&STYLES, "done")
+                    .element(
+                        Button::new("pair-close", text.close)
+                            .size(ButtonSize::Small)
+                            .variant(ButtonVariant::Quiet)
+                            .on_click(move |_, _, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.pairing = None;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .element(
+                        Button::new("pair-new", text.pair_new)
+                            .size(ButtonSize::Small)
+                            .on_click(move |_, window, cx| {
+                                if let Some(connect) = &connect {
+                                    connect(window, cx);
+                                }
+                            }),
+                    ),
             )
     }
 }
@@ -376,10 +614,17 @@ impl Render for ManageWorkspaces {
                             )
                         }),
                 )
-                .child(shelf("local", model.local_projects(), true, true, {
-                    let model = model.clone();
-                    Rc::new(move |project| model.open("local", project.as_deref()))
-                })),
+                .child(shelf(
+                    "local",
+                    model.local_projects(),
+                    true,
+                    true,
+                    {
+                        let model = model.clone();
+                        Rc::new(move |project| model.open("local", project.as_deref()))
+                    },
+                    self.new_project.clone(),
+                )),
         );
         for row in rows {
             list = list.child(self.row(row, cx));
@@ -488,6 +733,9 @@ impl Render for ManageWorkspaces {
         .actions([Button::new("manage-done", text.done)
             .on_click(move |_, window, cx| done(window, cx))
             .into_any_element()])
+        .when_some(self.experimental.notice(&STYLES), |dialog, notice| {
+            dialog.child(notice.into_any_element())
+        })
         .child(list.into_any_element())
         .when_some(problem, |dialog, problem| {
             dialog.child(Problem::new("manage-problem", problem).into_any_element())

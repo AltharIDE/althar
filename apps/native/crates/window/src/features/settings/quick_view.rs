@@ -192,6 +192,7 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
             .kbd(mod_key(","))
             .size(IconButtonSize::Small),
     )
+    .label(t.quick)
     .open(*quick.open.get())
     .label(t.quick)
     .return_focus(move |_| !leaving.get())

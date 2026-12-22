@@ -19,7 +19,7 @@ use gpui_kit::{
 
 use super::WindowView;
 use crate::features::browser::host::host as page_host;
-use crate::features::workspaces::menu_view::{Placed, workspaces_menu};
+use crate::features::workspaces::menu_view::{Placed, Then, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
@@ -75,6 +75,11 @@ impl WindowView {
             })
             .flatten();
         Place::on(asked.workspace.clone(), At::Home { chat })
+    }
+
+    /// New project, on this computer's workspace, as the bar's own press opens it.
+    pub fn new_project(&mut self, cx: &mut Context<WindowView>) {
+        self.on_bar(Bar::NewProject(Vec::new()), cx);
     }
 
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
@@ -214,11 +219,21 @@ impl WindowView {
 
     /// Althar's settings, on `section` or the one their tab was last on.
     pub(super) fn open_settings(&mut self, section: Option<String>, cx: &mut Context<WindowView>) {
+        self.open_settings_on(section, None, cx);
+    }
+
+    /// [`WindowView::open_settings`], with a computer opened out in Computers.
+    pub(super) fn open_settings_on(
+        &mut self,
+        section: Option<String>,
+        worker: Option<String>,
+        cx: &mut Context<WindowView>,
+    ) {
         let section = section
             .or_else(|| self.tabs.kept()?.settings)
             .unwrap_or_else(|| tabs::FIRST_SECTION.to_owned());
         let workspace = self.navigator.asked().workspace.clone();
-        self.go(Place::on(workspace, At::Settings { section }), cx);
+        self.go(Place::on(workspace, At::Settings { section, worker }), cx);
     }
 
     /// Where Home is dismissed, the window never rests on it while a project has a tab: a launch starts there, and so
@@ -464,6 +479,22 @@ impl WindowView {
             let goes = goes.clone();
             menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
         }
+        let says = |going: Going| -> Then {
+            let goes = goes.clone();
+            Rc::new(move |_, cx| goes.tell(going.clone(), cx))
+        };
+        menu.add_worker = Some(says(Going::AddWorker));
+        let has_workers = (self.bar_end()).is_some_and(|end| end.read(cx).has_workers());
+        menu.manage_workers = has_workers.then(|| says(Going::OpenComputer(None)));
+        menu.problem = self.workspaces_problem.clone();
+        menu.on_problem = Some({
+            let goes = goes.clone();
+            // The press that failed shuts the menu after it: heard past that, the menu opens again.
+            Rc::new(move |why, cx: &mut App| {
+                let goes = goes.clone();
+                cx.defer(move |cx| goes.tell(Going::WorkspacesProblem(why), cx));
+            })
+        });
         Some(workspaces_menu(
             menu,
             self.workspaces_open,

@@ -6,14 +6,18 @@
 //! held asks for no frames, so the window can settle.
 
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, ElementId, Window};
+use gpui_kit::{App, ElementId, EntityId, Window};
 
 static HELD: AtomicBool = AtomicBool::new(false);
 static SAMPLED: AtomicBool = AtomicBool::new(false);
+static UNSEEN: AtomicBool = AtomicBool::new(false);
 
 /// Holds every loop at its start from now on, or lets them go again.
 pub fn hold(held: bool) {
@@ -31,9 +35,64 @@ pub fn sampled() -> bool {
     SAMPLED.load(Ordering::Relaxed)
 }
 
+/// Says that nothing drawn so far is seen, or that it is from now on: the gallery draws a story more than once before
+/// its first frame, as native learns where things are from the frame before, which a browser asks of its layout. What
+/// changes between those starts no transition, as a style that changes before it was ever drawn starts none.
+pub fn unseen(unseen: bool) {
+    UNSEEN.store(unseen, Ordering::Relaxed);
+}
+
+/// Whether something drawn is seen yet ([`unseen`]).
+pub fn seen() -> bool {
+    !UNSEEN.load(Ordering::Relaxed)
+}
+
+/// Over how long what changed now is eased: `duration`, or no time where nothing drawn was seen ([`unseen`]).
+pub fn seen_over(duration: Duration) -> Duration {
+    match seen() {
+        true => duration,
+        false => Duration::ZERO,
+    }
+}
+
 /// Whether loops are held at their start.
 pub fn held() -> bool {
     HELD.load(Ordering::Relaxed)
+}
+
+/// The least time between two frames of what the scene moves alone ([`super::looped`]): 30 a second, less what they come
+/// early by, which its slow drifts and small wheels need no more than; 20 where the processor draws them, a frame then
+/// costing it some 25 ms.
+pub fn pace(window: &Window) -> Duration {
+    Duration::from_millis(if software(window) { 45 } else { 28 })
+}
+
+/// Whether the processor draws what the window shows, with no graphics card to: each frame costs it by how much there is to
+/// fill.
+pub(super) fn software(window: &Window) -> bool {
+    static SOFTWARE: OnceLock<bool> = OnceLock::new();
+    *SOFTWARE.get_or_init(|| {
+        let specs = window.gpu_specs();
+        specs.is_some_and(|specs| specs.is_software_emulated)
+    })
+}
+
+/// Asks for the next frame of a loop that is drawn anew for each, its view and those round it with it: 30 a second, which
+/// is what a slow drift, a dash or a colour's round needs, and half what the display would have.
+pub fn ask(window: &Window, cx: &App) {
+    let view = window.current_view();
+    // Less what a frame comes early by.
+    let due = cx.background_executor().now() + Duration::from_millis(28);
+    wait(window, view, due);
+}
+
+fn wait(window: &Window, view: EntityId, due: Instant) {
+    window.on_next_frame(
+        move |window, cx| match cx.background_executor().now() < due {
+            true => wait(window, view, due),
+            false => cx.notify(view),
+        },
+    );
 }
 
 /// How long the loop `id` has run: since it was first drawn, on the app's clock (so a test's clock moves it); zero
@@ -43,11 +102,19 @@ pub fn running(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> D
         return Duration::ZERO;
     }
     let now: Instant = cx.background_executor().now();
-    let first = window.use_keyed_state((id.into(), "loop"), cx, |_, _| now);
+    let first = first(id, window, cx);
     if !SAMPLED.load(Ordering::Relaxed) {
-        window.request_animation_frame();
+        ask(window, cx);
     }
-    now.saturating_duration_since(*first.read(cx))
+    now.saturating_duration_since(first)
+}
+
+/// When the loop `id` was first drawn.
+pub(super) fn first(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Instant {
+    let now: Instant = cx.background_executor().now();
+    *window
+        .use_keyed_state((id.into(), "loop"), cx, |_, _| now)
+        .read(cx)
 }
 
 /// How far through its round the loop `id` is, from 0 to 1, a round taking `round`.
