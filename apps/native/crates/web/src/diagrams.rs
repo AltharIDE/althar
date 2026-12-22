@@ -7,6 +7,7 @@
 //! (`drawDiagram.ts`), in a page whose policy fetches nothing, whose process is in Chromium's sandbox, and what comes
 //! back is read as shapes and words, never run.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ pub struct Diagrams {
 
 struct Inner {
     web: Web,
-    script: String,
+    script: PathBuf,
     faces: Vec<Face>,
     open: Mutex<Option<Open>>,
     idle: Duration,
@@ -46,13 +47,13 @@ struct Open {
 }
 
 impl Diagrams {
-    /// `script` is `overlay/diagram.js`'s; `faces` are the family words are set in, by weight.
-    pub fn new(web: Web, script: String, faces: Vec<Face>) -> Self {
+    /// `script` is where `overlay/diagram.js` is, 5 MB read only as a page opens to draw with it; `faces` are the family words are set in, by weight.
+    pub fn new(web: Web, script: PathBuf, faces: Vec<Face>) -> Self {
         Self::closing_after(web, script, faces, IDLE)
     }
 
     /// As [`Diagrams::new`], with its page closed once `idle` has passed with nothing drawn.
-    pub fn closing_after(web: Web, script: String, faces: Vec<Face>, idle: Duration) -> Self {
+    pub fn closing_after(web: Web, script: PathBuf, faces: Vec<Face>, idle: Duration) -> Self {
         Self {
             inner: Arc::new(Inner {
                 web,
@@ -139,7 +140,7 @@ impl Diagrams {
                     }
                 },
             )
-            .map_err(|why| format!("Althar couldn't open a page to draw it in: {why:?}"))?;
+            .map_err(|why| why.words())?;
         let opened = self.prepare(page, &heard, by);
         match opened {
             Ok(devtools) => Ok(Open {
@@ -179,7 +180,11 @@ impl Diagrams {
             .web
             .devtools(page)
             .ok_or("the page closed as it opened")?;
-        evaluate(&devtools, &format!("{}\n;true", self.inner.script), by)?;
+        let mut script = std::fs::read_to_string(&self.inner.script)
+            .map_err(|why| format!("the script that draws can't be read: {why}"))?;
+        script.push_str("\n;true");
+        evaluate(&devtools, &script, by)?;
+        drop(script);
         let faces: Vec<Value> = (self.inner.faces.iter())
             .map(|(weight, file)| {
                 let file = base64::engine::general_purpose::STANDARD.encode(file);

@@ -298,7 +298,7 @@ impl RenderOnce for UpdateWorkspace {
                 "unreleased" => IconName::Clock,
                 _ => IconName::Download,
             };
-            tile.element(Icon::new(icon).size(if self.strip { 16. } else { 20. }))
+            tile.glyph(Icon::new(icon).size(if self.strip { 16. } else { 20. }))
         });
         let text = el(&STYLES, "updateText")
             .tag("span")

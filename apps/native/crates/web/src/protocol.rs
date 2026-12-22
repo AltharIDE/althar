@@ -303,9 +303,14 @@ pub enum FromHelper {
     },
     /// An address that opens in the person's own browser, not here: a sign-in of one of Althar's services, as
     /// Electron's `goOutside` sent it.
+    ///
+    /// `from` is what the browser opens instead, where the sign-in was come to by a redirect or by the page's own script:
+    /// where that set out from.
     Outside {
         page: PageId,
         url: String,
+        #[serde(default)]
+        from: Option<String>,
     },
     /// A download the page started, refused: never kept here (Electron's `will-download`). One from a web address
     /// is `offered` to the person's own browser, which keeps it where they keep downloads.
@@ -345,6 +350,9 @@ pub enum FromHelper {
         page: PageId,
         url: String,
         why: String,
+        /// Whether it was the page itself going there, not a request it made.
+        #[serde(default)]
+        going: bool,
     },
     /// A request of a page beside a conversation ended: said of each that failed, and of each to a run on a worker.
     Fetched {

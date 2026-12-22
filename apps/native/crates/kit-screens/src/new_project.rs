@@ -610,11 +610,11 @@ fn host_mark(host: Option<&CodeHost>, size: f32) -> El {
         }) => El::new()
             .tag("span")
             .style("display", "inline-flex")
-            .element(BrandMark::new(*brand).size(size)),
+            .glyph(BrandMark::new(*brand).size(size)),
         Some(_) => El::new()
             .tag("span")
             .style("display", "inline-flex")
-            .element(Icon::new(IconName::Folder).size(size)),
+            .glyph(Icon::new(IconName::Folder).size(size)),
     }
 }
 
@@ -678,7 +678,7 @@ fn findings(
                     )
                 }),
             NewProjectFinding::Shared { name, project, .. } => row
-                .element(Icon::new(IconName::Folder).size(13.))
+                .glyph(Icon::new(IconName::Folder).size(13.))
                 .child(place(
                     plain(),
                     t.shared(plain().text(name.clone()), project),

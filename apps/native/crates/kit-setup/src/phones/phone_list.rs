@@ -126,7 +126,7 @@ impl RenderOnce for PairPhoneTile {
                 .child(
                     el(&TILES, "addCircle")
                         .tag("span")
-                        .element(Icon::new(IconName::Plus).size(16.)),
+                        .glyph(Icon::new(IconName::Plus).size(16.)),
                 )
                 .child(
                     el(&TILES, "addWords").tag("span").child(

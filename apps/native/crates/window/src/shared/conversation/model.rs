@@ -378,6 +378,11 @@ impl<S: Head> Conversation<S> {
             .update_if(|talking| talking.error.take().is_some());
     }
 
+    /// No session is on its thread, as its head says.
+    pub fn session_absent(&self) -> bool {
+        self.head().is_some_and(|head| head.session().is_none())
+    }
+
     /// What the person said is on its way, or the agent it starts: until the thread's head is read again after it.
     pub fn pending(&self) -> bool {
         self.busy().contains(SEND)

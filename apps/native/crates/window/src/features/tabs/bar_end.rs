@@ -211,8 +211,9 @@ impl BarEnd {
         (self.workers.data()).is_some_and(|workers| !workers.workers.is_empty())
     }
 
-    /// Its parts, in the bar's order.
-    pub fn parts(&self) -> Vec<AnyElement> {
+    /// Its parts, in the bar's order; `projects`, whether the workspace has any: how its computer stands is read and said
+    /// only once it has.
+    pub fn parts(&self, projects: bool) -> Vec<AnyElement> {
         let now = Timestamp::now();
         // Read only while the panel shows them.
         self.quick.places.set_shown(*self.quick.open.get());
@@ -225,7 +226,7 @@ impl BarEnd {
             .map(IntoElement::into_any_element)
             .collect();
         // Turned off, nothing is read for it.
-        let on = self.shown.get() && self.preferences.now().show_load;
+        let on = projects && self.shown.get() && self.preferences.now().show_load;
         self.load.set_shown(on);
         let meter = load_meter(
             &self.load,
@@ -234,7 +235,12 @@ impl BarEnd {
             &self.quick.goes,
             now,
         );
-        parts.extend(meter.map(IntoElement::into_any_element));
+        // What was read stays kept for when there is one again.
+        parts.extend(
+            meter
+                .filter(|_| projects)
+                .map(IntoElement::into_any_element),
+        );
         parts.extend(plan_bar(&self.plan, now, &self.signs_in).map(IntoElement::into_any_element));
         // Heard with the update's changes, which the window's updates listen for.
         let offline = !self.quick.host.online();

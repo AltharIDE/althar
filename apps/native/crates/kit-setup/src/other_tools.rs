@@ -349,7 +349,7 @@ fn mark(brand: Option<Brand>, icon: Option<IconName>, size: f32) -> El {
         .style("width", format!("{size}px"))
         .style("height", format!("{size}px"));
     match brand {
-        Some(brand) => mark.element(BrandMark::new(brand).size(size)),
+        Some(brand) => mark.glyph(BrandMark::new(brand).size(size)),
         None => mark.child(
             El::new()
                 .tag("svg")
@@ -574,7 +574,7 @@ fn inside(
                         el(&STYLES, "tickMark")
                             .tag("span")
                             .attr("data-state", "checked")
-                            .element(Icon::new(IconName::Check).size(10.)),
+                            .glyph(Icon::new(IconName::Check).size(10.)),
                     )
                 });
             let mut main = el(&STYLES, "main").tag("span").child(

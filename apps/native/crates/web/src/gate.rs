@@ -386,11 +386,41 @@ mod tests {
         assert_eq!(ask(gate, 3, b"a.localhost", other).1, "other");
     }
 
+    /// The name and port a SOCKS proxy is asked for.
+    fn asked_of(stream: &mut TcpStream) -> String {
+        let [5, 1, 0, 3, long] = read::<5>(stream).unwrap() else {
+            panic!("not asked by a name");
+        };
+        let mut name = vec![0; usize::from(long)];
+        stream.read_exact(&mut name).unwrap();
+        let port = u16::from_be_bytes(read::<2>(stream).unwrap());
+        format!("{}:{port}", String::from_utf8(name).unwrap())
+    }
+
     #[test]
     fn it_goes_on_through_a_socks_proxy_or_directly_as_the_system_says() {
-        let far = server("far");
-        // Another gate stands in for the person's SOCKS proxy.
-        let socks = open(Kept::default(), direct()).unwrap();
+        // The person's SOCKS proxy, which alone knows where `far.invalid` is, and nowhere else.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socks = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                assert_eq!(read::<3>(&mut stream).unwrap(), [5, 1, 0]);
+                stream.write_all(&[5, 0]).unwrap();
+                let there = asked_of(&mut stream);
+                let answer = if there == "far.invalid:443" {
+                    JOINED
+                } else {
+                    UNREACHABLE
+                };
+                stream
+                    .write_all(&[5, answer, 0, 1, 0, 0, 0, 0, 0, 0])
+                    .unwrap();
+                if answer == JOINED {
+                    stream.write_all(b"far").unwrap();
+                }
+            }
+        });
         let ways: Upstream = Arc::new(move |to: &str| {
             if to.contains("inside") {
                 return vec!["direct://".to_owned()];
@@ -398,10 +428,9 @@ mod tests {
             vec![format!("socks5://127.0.0.1:{socks}")]
         });
         let gate = open(Kept::default(), ways).unwrap();
-        // An address of this computer's own that no name says is, so it goes by the proxy.
-        assert_eq!(ask(gate, 3, b"0", far).1, "far");
-        assert_ne!(ask(gate, 3, b"inside.invalid", far).0, JOINED);
-        assert_ne!(ask(gate, 3, b"nowhere.invalid", far).0, JOINED);
+        assert_eq!(ask(gate, 3, b"far.invalid", 443), (JOINED, "far".into()));
+        assert_ne!(ask(gate, 3, b"inside.invalid", 443).0, JOINED);
+        assert_ne!(ask(gate, 3, b"nowhere.invalid", 443).0, JOINED);
     }
 
     #[test]

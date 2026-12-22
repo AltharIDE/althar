@@ -126,6 +126,25 @@ pub enum Why {
     Disk(String),
 }
 
+impl Why {
+    /// Why, as the person reads it; what the system said of it goes to the log.
+    pub fn words(&self) -> &'static str {
+        let said = &althar_words::words().app.projects.page_view.engine;
+        match self {
+            Self::Unsupported => said.unsupported,
+            Self::Network(why) => {
+                eprintln!("althar-web: the engine didn't download: {why}");
+                said.network
+            }
+            Self::Checksum => said.checksum,
+            Self::Disk(why) => {
+                eprintln!("althar-web: the engine couldn't be saved: {why}");
+                said.disk
+            }
+        }
+    }
+}
+
 impl State {
     /// How far along, from 0 to 1, for a progress bar: unpacking and checking count as done fetching.
     pub fn fraction(&self) -> Option<f32> {

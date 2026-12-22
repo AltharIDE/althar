@@ -1247,7 +1247,7 @@ impl Places {
                 .on_click(move |_, window, cx| press(index, window, cx)))
             .finish(|row| row.observe().into_any_element())
             .child(el(&STYLES, "check").tag("span").when(current, |check| {
-                check.element(Icon::new(IconName::Check).size(12.))
+                check.glyph(Icon::new(IconName::Check).size(12.))
             }))
             .child(glyph(if made {
                 IconName::Plus

@@ -869,7 +869,7 @@ fn through(id: &ElementId, through: &IrreversibleThrough) -> El {
             let mark = match brand {
                 Some(brand) => El::new()
                     .tag("svg")
-                    .element(BrandMark::new(*brand).size(11.)),
+                    .styling(BrandMark::new(*brand).size(11.)),
                 None => El::new()
                     .tag("svg")
                     .styling(Icon::new(IconName::Plug).size(11.)),

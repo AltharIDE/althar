@@ -6,7 +6,7 @@
 //! asks first, under the row, where something of the person's goes with it.
 //!
 //! Sent here (`lit`), the row has a well behind it that fades back after a moment, and while it does it is marked
-//! `data-lit`, by which the end-to-end driver finds it (the web's by its `glow` class).
+//! `data-glow`, by which the end-to-end driver finds it (the web's by its `glow` class).
 //!
 //! What the native side does differently from the web: the row brings itself into view on the settings page, since
 //! GPUI's focus scrolls nothing.
@@ -20,23 +20,18 @@ use althar_kit::{
     css::{El, Module, State, el},
     dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
-    foundations::{
-        Icon, IconName,
-        picture::{Picture, css},
-    },
+    foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
         Button, ButtonSize, ButtonVariant, Caret, LinkButton, Opener, Opening, Popover, Pressable,
         Problem, ProblemSize, Select, SelectOption,
     },
-    theme::colour,
 };
 use althar_words::{types::TaskFoldersText, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Style, Styled as _, Window, canvas, div,
-    prelude::FluentBuilder as _, relative,
+    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -483,8 +478,7 @@ impl RenderOnce for TaskFolders {
                         .child(
                             el(&STYLES, "goesPart")
                                 .tag("i")
-                                .style("width", width(going.unwrap_or(0.0)))
-                                .element(Hatch::element(2., 5., 0.)),
+                                .style("width", width(going.unwrap_or(0.0))),
                         )
                 });
 
@@ -497,12 +491,7 @@ impl RenderOnce for TaskFolders {
                         keys.push(
                             el(&STYLES, "key")
                                 .tag("span")
-                                .child(
-                                    el(&STYLES, "hatch")
-                                        .tag("i")
-                                        .attr("aria-hidden", "true")
-                                        .element(Hatch::element(1.5, 3.5, 2.)),
-                                )
+                                .child(el(&STYLES, "hatch").tag("i").attr("aria-hidden", "true"))
                                 .text(format!("{} ", t.can_go))
                                 .child(put_total(El::new().tag("b"), &goes_sizes, p.measuring, &t)),
                         );
@@ -624,7 +613,7 @@ impl RenderOnce for TaskFolders {
         .when_some(under, |row, under| row.under(under))
         .when(p.lit, |row| row.class(&STYLES, "lit"))
         .when(glowing, |row| {
-            row.class(&STYLES, "glow").attr("data-lit", "true")
+            row.class(&STYLES, "glow").attr("data-glow", "true")
         })
     }
 }
@@ -856,97 +845,6 @@ fn folder_list(
     list
 }
 
-/// What the engine can't draw, a `repeating-linear-gradient(-45deg, live 0 a, live 28% a b)` (a hatch, and the bar's part
-/// of what could go): an SVG pattern of the same stripes, drawn at the box's own size, its phase from the box's
-/// bottom right corner where a gradient pointing up and left starts.
-struct Hatch {
-    /// Where the solid stripe ends and the pale one ends, along the gradient.
-    solid: f32,
-    period: f32,
-    /// The box's corners' radius.
-    radius: f32,
-}
-
-impl Hatch {
-    fn element(solid: f32, period: f32, radius: f32) -> Hatch {
-        Hatch {
-            solid,
-            period,
-            radius,
-        }
-    }
-}
-
-impl Element for Hatch {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = relative(1.).into();
-        (window.request_layout(style, None, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut Window,
-        _: &mut App,
-    ) {
-    }
-
-    fn paint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        use althar_kit::ActiveTheme as _;
-        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        if w <= 0. || h <= 0. {
-            return;
-        }
-        let live = css(colour(cx.theme().tokens.live));
-        // Along the gradient, 225° from the pattern's x axis, from the bottom right corner.
-        let doc = format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
-             <defs><pattern id=\"p\" width=\"{period}\" height=\"{period}\" patternUnits=\"userSpaceOnUse\" \
-             patternTransform=\"translate({w} {h}) rotate(225)\">\
-             <rect width=\"{solid}\" height=\"{period}\" fill=\"{live}\"/>\
-             <rect x=\"{solid}\" width=\"{pale}\" height=\"{period}\" fill=\"{live}\" fill-opacity=\"0.28\"/>\
-             </pattern></defs>\
-             <rect width=\"{w}\" height=\"{h}\" rx=\"{radius}\" fill=\"url(#p)\"/></svg>",
-            period = self.period,
-            solid = self.solid,
-            pale = self.period - self.solid,
-            radius = self.radius,
-        );
-        Picture::new(doc).paint(id, inspector, bounds, &mut (), &mut (), window, cx);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use gpui_kit::{Role, ScrollHandle, div, px};
@@ -1035,7 +933,7 @@ mod tests {
         let lit = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, _| althar_kit::observe::dom(window))
                 .iter()
-                .any(|one| one.attrs.iter().any(|(name, _)| name == "data-lit"))
+                .any(|one| one.attrs.iter().any(|(name, _)| name == "data-glow"))
         };
         assert!(lit(cx));
         after(Duration::from_millis(1000), cx);

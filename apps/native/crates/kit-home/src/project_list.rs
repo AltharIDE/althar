@@ -16,7 +16,7 @@ use althar_kit::{
     primitives::{
         Align, Caret, ClickHandler, Disclosure, DisclosureTrigger, Fold, IconButton,
         IconButtonSize, Menu, MenuItem, MenuSeparator, MenuTone, OpenWith, Opening, Pressable,
-        VisuallyHidden,
+        Tipped, VisuallyHidden,
     },
     slot::Slotted,
 };
@@ -332,7 +332,9 @@ fn row(
     let mut menu_el = Menu::new(
         (id.clone(), "menu"),
         IconButton::new((id.clone(), "more"), IconName::More, label.clone())
-            .size(IconButtonSize::Small),
+            .size(IconButtonSize::Small)
+            // The kit's every icon button says its name in a tooltip too, which describes it while it shows.
+            .tipped((id.clone(), "more-tip"), window, cx),
         label,
     )
     .align(Align::End)

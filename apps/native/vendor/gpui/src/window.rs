@@ -1588,6 +1588,8 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
+    painted_opacity: f32,
     pub(crate) paint_scale: PaintScale,
     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
     sprite_rotation: TransformationMatrix,
@@ -2986,6 +2988,7 @@ impl Window {
             content_mask_stack: Vec::new(),
             rounded_mask: None,
             element_opacity: 1.0,
+            painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
             sprite_rotation: TransformationMatrix::unit(),
             reported_first_baseline: None,
@@ -4367,7 +4370,7 @@ impl Window {
             color: style
                 .color
                 .unwrap_or_default()
-                .opacity(self.element_opacity()),
+                .opacity(self.painted_opacity),
             thickness: self.snap_stroke(style.thickness),
             wavy: style.wavy.into(),
             rounding: Rounding::default(),
@@ -4580,6 +4583,14 @@ impl Window {
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
+        // The person can have the system show its scrollbars otherwise at any time.
+        if let Some((scrollbars, look)) = cx.scrollbars {
+            let now = crate::ScrollbarLook::of(&scrollbars, cx);
+            if now != look {
+                cx.scrollbars = Some((scrollbars, now));
+                self.refresh();
+            }
+        }
 
         // Restore the previously-used input handler.
         // Place it back into a None slot (left by a previous .take()) so that
@@ -5540,8 +5551,8 @@ impl Window {
 
     /// Fades what `f` paints along `bounds` (in the current element space), down it or across it, as CSS's
     /// `mask-image: linear-gradient()` does: `stops` are shares of that side, in order, each with how opaque what is
-    /// painted there is. Each thing painted fades on its own, so where two overlap in a part half faded, the lower
-    /// shows through the upper. A sprite [`Self::paint_svg`]'s animations move isn't faded as it moves.
+    /// painted there is. All of it fades as one, but in a layer or a loop: there each thing painted fades on its own, so
+    /// where two overlap in a part half faded, the lower shows through the upper. A sprite [`Self::paint_svg`]'s animations move isn't faded as it moves.
     pub fn with_paint_fade<R>(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -5562,13 +5573,22 @@ impl Window {
             .into_iter()
             .map(|(share, opacity)| (start + length * share, opacity))
             .collect();
-        let depth = self.next_frame.scene.loop_depth();
-        self.next_frame
-            .scene
-            .fades
-            .push(Fade { down, stops, depth });
+        let scene = &mut self.next_frame.scene;
+        let depth = scene.loop_depth();
+        let fade = Fade { down, stops, depth };
+        let grouped = scene.takes_groups();
+        match grouped {
+            true => scene.start_group(1., Some(fade)),
+            false => scene.fades.push(fade),
+        }
         let result = f(self);
-        self.next_frame.scene.fades.pop();
+        let scene = &mut self.next_frame.scene;
+        match grouped {
+            true => scene.end_group(),
+            false => {
+                scene.fades.pop();
+            }
+        }
         result
     }
 
@@ -5752,10 +5772,24 @@ impl Window {
             return f(self);
         };
 
-        let previous_opacity = self.element_opacity;
-        self.element_opacity = previous_opacity * opacity;
-        let result = f(self);
-        self.element_opacity = previous_opacity;
+        let previous = (self.element_opacity, self.painted_opacity);
+        self.element_opacity *= opacity;
+        // It fades as one where the scene can have it so; else, and where none of it shows, each thing in it does.
+        let grouped = (opacity > 0. && opacity != 1.)
+            && self.invalidator.is_painting()
+            && self.next_frame.scene.takes_groups();
+        let result = if grouped {
+            self.next_frame
+                .scene
+                .start_group(opacity.clamp(0., 1.), None);
+            let result = f(self);
+            self.next_frame.scene.end_group();
+            result
+        } else {
+            self.painted_opacity *= opacity;
+            f(self)
+        };
+        (self.element_opacity, self.painted_opacity) = previous;
         result
     }
 
@@ -6148,7 +6182,7 @@ impl Window {
 
         let scale_factor = self.painted_scale_factor();
         let content_mask = self.snapped_content_mask();
-        let opacity = self.element_opacity();
+        let opacity = self.painted_opacity;
         let under = match opaque && opacity >= 1. {
             true => ScaledPixels(1.),
             false => ScaledPixels(0.),
@@ -6201,12 +6235,13 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
         let scale = self.painted_scale_factor();
-        let opacity = self.element_opacity();
+        let opacity = self.painted_opacity;
         if opacity <= 0. || backdrop.blur <= Pixels::ZERO {
             return;
         }
         let primitive = Backdrop {
             order: 0,
+            kind: crate::BackdropKind::Blur,
             blur_radius: backdrop.blur.scale(scale),
             bounds: self.painted_bounds(bounds),
             content_mask: self.snapped_content_mask(),
@@ -6231,7 +6266,7 @@ impl Window {
 
         let scale_factor = self.painted_scale_factor();
         let content_mask = self.snapped_content_mask();
-        let opacity = self.element_opacity();
+        let opacity = self.painted_opacity;
         let element_bounds = self.painted_bounds(bounds);
         let element_corner_radii = corner_radii.scale(scale_factor);
         for shadow in shadows {
@@ -6322,7 +6357,7 @@ impl Window {
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
 
-        let opacity = self.element_opacity();
+        let opacity = self.painted_opacity;
         let snapped_bounds = self.painted_bounds(quad.bounds);
         let snapped_border_widths = quad
             .border_widths
@@ -6439,7 +6474,7 @@ impl Window {
 
         let scale_factor = self.scale_factor();
         let content_mask = self.content_mask();
-        let opacity = self.element_opacity();
+        let opacity = self.painted_opacity;
         let color: Background = color.into();
         self.next_frame.scene.insert_primitive(PaintedPath::new(
             path,
@@ -6491,7 +6526,7 @@ impl Window {
             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
             size: size(self.snap_stroke(width), self.snap_stroke(height)),
         };
-        let opacity = self.element_opacity();
+        let opacity = self.painted_opacity;
 
         self.next_frame.scene.insert_primitive(Underline {
             order: 0,
@@ -6523,7 +6558,7 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
-        let element_opacity = self.element_opacity();
+        let element_opacity = self.painted_opacity;
         let scale_factor = self.scale_factor();
         // A scaled glyph is rasterized at the size the scale makes it, at the point it moves
         // to: its layout stays the unscaled line's, as Chromium keeps a transformed line's.
@@ -6655,7 +6690,7 @@ impl Window {
                 size: tile.bounds.size.map(Into::into),
             };
             let content_mask = self.snapped_content_mask();
-            let opacity = self.element_opacity();
+            let opacity = self.painted_opacity;
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
@@ -6701,7 +6736,7 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
-        let element_opacity = self.element_opacity();
+        let element_opacity = self.painted_opacity;
         let bounds = self.painted_bounds(bounds);
 
         let params = RenderSvgParams {
@@ -6881,7 +6916,7 @@ impl Window {
         let corner_radii = corner_radii
             .clamp_radii_for_quad_size(visible_bounds.size)
             .scale(self.painted_scale_factor());
-        let opacity = self.element_opacity();
+        let opacity = self.painted_opacity;
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
@@ -6984,11 +7019,12 @@ impl Window {
     #[must_use]
     pub fn request_layout(
         &mut self,
-        style: Style,
+        mut style: Style,
         children: impl IntoIterator<Item = LayoutId>,
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
+        crate::elements::reserve_scrollbars(&mut style, cx);
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -7003,6 +7039,14 @@ impl Window {
             scale_factor,
             &cx.layout_id_buffer,
         )
+    }
+
+    /// The room a box's scrollbars took beside its content, once it is laid out.
+    pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
+        let scale_factor = self.scale_factor();
+        (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
+            engine.scrollbar_room(id, scale_factor)
+        })
     }
 
     /// Add a node to the layout tree for the current frame. Instead of taking a `Style` and children,
@@ -12147,47 +12191,51 @@ mod tests {
             let origin = point(px(-1.25), px(9.25));
             let width = px(24.);
             window.with_content_mask(Some(mask), |window| {
-                window.with_element_opacity(Some(0.5), |window| {
+                let faded = |window: &mut Window, paint: &dyn Fn(&mut Window)| {
                     window.with_element_opacity(Some(0.5), |window| {
-                        let original = paint_test_underlines(window, |window| {
-                            window.paint_underline(origin, width, &style);
-                        })[0];
-                        assert_eq!(original.color, hsla(0.25, 0.5, 0.75, 0.125));
-                        let underlines = paint_test_underlines(window, |window| {
-                            window.paint_underline_with_exclusions(
-                                origin,
-                                width,
-                                &style,
-                                &[ScaledPixels(6. * scale)..ScaledPixels(8. * scale)],
-                            );
-                        });
-                        assert_eq!(underlines.len(), 2);
-                        let expected = [(4. * scale, 6. * scale), (8. * scale, 16. * scale)].map(
-                            |(left, right)| {
-                                Bounds::from_corners(
-                                    point(
-                                        ScaledPixels(left),
-                                        ScaledPixels((10. * scale + 0.5).floor()),
-                                    ),
-                                    point(
-                                        ScaledPixels(right),
-                                        ScaledPixels((12. * scale + 0.5).floor()),
-                                    ),
-                                )
-                            },
-                        );
-                        assert_eq!(
-                            underlines
-                                .iter()
-                                .map(|underline| underline.content_mask.bounds)
-                                .collect::<Vec<_>>(),
-                            expected
-                        );
-                        for underline in underlines {
-                            assert_same_underline_geometry(underline, &original);
-                        }
+                        window.with_element_opacity(Some(0.5), |window| paint(window));
+                    });
+                };
+                let original = paint_test_underlines(window, |window| {
+                    faded(window, &|window| {
+                        window.paint_underline(origin, width, &style)
+                    });
+                })[0];
+                assert_eq!(original.color, hsla(0.25, 0.5, 0.75, 0.125));
+                let underlines = paint_test_underlines(window, |window| {
+                    faded(window, &|window| {
+                        window.paint_underline_with_exclusions(
+                            origin,
+                            width,
+                            &style,
+                            &[ScaledPixels(6. * scale)..ScaledPixels(8. * scale)],
+                        )
                     });
                 });
+                assert_eq!(underlines.len(), 2);
+                let expected =
+                    [(4. * scale, 6. * scale), (8. * scale, 16. * scale)].map(|(left, right)| {
+                        Bounds::from_corners(
+                            point(
+                                ScaledPixels(left),
+                                ScaledPixels((10. * scale + 0.5).floor()),
+                            ),
+                            point(
+                                ScaledPixels(right),
+                                ScaledPixels((12. * scale + 0.5).floor()),
+                            ),
+                        )
+                    });
+                assert_eq!(
+                    underlines
+                        .iter()
+                        .map(|underline| underline.content_mask.bounds)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                for underline in underlines {
+                    assert_same_underline_geometry(underline, &original);
+                }
             });
             assert_eq!(window.content_mask(), original_mask);
             assert_eq!(window.element_opacity(), original_opacity);

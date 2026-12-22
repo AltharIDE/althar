@@ -18,6 +18,26 @@ pub struct WindowChrome {
     pub controls: Option<WindowControls>,
 }
 
+/// Whether the window is in full screen, or a spec has told it that it is: one's window is kept clear of the person's
+/// screen, so it never fills it (`fullScreen.spec.ts`).
+fn in_full_screen(window: &Window) -> bool {
+    #[cfg(feature = "test-hooks")]
+    if TOLD_FULL_SCREEN.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    window.is_fullscreen()
+}
+
+#[cfg(feature = "test-hooks")]
+static TOLD_FULL_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the windows they are in full screen, or out of it, as the system does.
+#[cfg(feature = "test-hooks")]
+pub fn tell_full_screen(on: bool, cx: &mut gpui_kit::App) {
+    TOLD_FULL_SCREEN.store(on, std::sync::atomic::Ordering::Relaxed);
+    cx.refresh_windows();
+}
+
 /// Until the app says: as under the system's own frame, where the bar draws none.
 impl Default for WindowChrome {
     fn default() -> WindowChrome {
@@ -31,7 +51,7 @@ impl Default for WindowChrome {
 impl WindowChrome {
     /// The lights in the window as it is now: in full screen a Mac draws none, and the tabs move into their room.
     pub fn lights_in(&self, window: &Window) -> Lights {
-        if self.lights == Lights::Space && window.is_fullscreen() {
+        if self.lights == Lights::Space && in_full_screen(window) {
             Lights::None
         } else {
             self.lights

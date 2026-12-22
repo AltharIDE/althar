@@ -72,7 +72,7 @@ impl RenderOnce for AppVersion {
         let href = safe_href(notes.as_deref());
         let tail = if let Some(on_notes) = self.on_notes {
             Some(
-                el(&STYLES, "notes").tag("button").styling(
+                el(&STYLES, "notes").styling(
                     LinkButton::new((id.clone(), "notes"), text.notes)
                         .on_click(move |_: &ClickEvent, window, cx| on_notes(window, cx)),
                 ),
@@ -103,7 +103,7 @@ impl RenderOnce for AppVersion {
                     .on(root)
                     .finish(|link| link.role(Role::Link).observe().into_any_element())
                     .text(text.notes)
-                    .element(Icon::new(IconName::External).size(11.))
+                    .glyph(Icon::new(IconName::External).size(11.))
             })
         };
         el(&STYLES, "version")

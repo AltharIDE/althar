@@ -4,9 +4,8 @@
 //! with its small picture where it has one; what feels better; where to follow what's next, on the light again; and
 //! every release, a fold away.
 //!
-//! What the engine doesn't draw is drawn here beside the tree: the large tiles' halftone, a `radial-gradient` tiled every
-//! 9px under a radial mask (each dot as opaque as the mask is there), and the mask of the closing panel's light, which is
-//! the panel's own ground laid over the light by as much as the mask lets go of.
+//! What the engine doesn't draw is drawn here beside the tree: the mask of the closing panel's light, which is the
+//! panel's own ground laid over the light by as much as the mask lets go of.
 
 use std::rc::Rc;
 
@@ -25,10 +24,9 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement as _,
+    AnyElement, App, BorderStyle, ClickEvent, ElementId, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, PathBuilder, RenderOnce, Rgba, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, fill, point, px,
-    quad, size,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, point, px, quad,
 };
 use serde::Deserialize;
 
@@ -242,55 +240,6 @@ fn size_of(i: usize, n: usize) -> &'static str {
     }
 }
 
-/// How opaque a radial mask leaves what is `(dx, dy)` of its radii from its middle: whole to `whole` of the way out,
-/// none past `gone`.
-fn masked(dx: f32, dy: f32, whole: f32, gone: f32) -> f32 {
-    ((gone - dx.hypot(dy)) / (gone - whole)).clamp(0., 1.)
-}
-
-/// A large tile's halftone: `radial-gradient(circle, var(--live) at 34% 1.1px, transparent 1.6px)` every 9px over the
-/// corner's 62% by 78%, under `radial-gradient(ellipse at 100% 0, #000 0%, transparent 70%)`, whose ellipse reaches the
-/// farthest corner (√2 of the box).
-fn halftone(cx: &App) -> AnyElement {
-    let live = colour(cx.theme().tokens.live);
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let whole = bounds.size;
-            let (width, height) = (
-                f32::from(whole.width) * 0.62,
-                f32::from(whole.height) * 0.78,
-            );
-            let left = f32::from(bounds.right()) - width;
-            let top = f32::from(bounds.top());
-            let reach = std::f32::consts::SQRT_2;
-            let mut y = 4.5;
-            while y < height {
-                let mut x = 4.5;
-                while x < width {
-                    let share = masked((width - x) / width / reach, y / height / reach, 0., 0.7);
-                    if share > 0. {
-                        let at = point(px(left + x - 1.35), px(top + y - 1.35));
-                        window.paint_quad(
-                            fill(
-                                Bounds::new(at, size(px(2.7), px(2.7))),
-                                live.opacity(0.34 * share),
-                            )
-                            .corner_radii(px(1.35)),
-                        );
-                    }
-                    x += 9.;
-                }
-                y += 9.;
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-    .size_full()
-    .into_any_element()
-}
-
 /// The panel's ground over its light, by what the light's mask lets go of:
 /// `radial-gradient(ellipse 58% 92% at 50% 100%, #000 34%, transparent 100%)`, a dawn at the panel's foot.
 fn dawn(cx: &App) -> AnyElement {
@@ -452,7 +401,7 @@ impl Styled for WhatsNew {
     }
 }
 
-fn tile(id: ElementId, one: WhatsNewFeature, size: &'static str, cx: &App) -> El {
+fn tile(id: ElementId, one: WhatsNewFeature, size: &'static str) -> El {
     let big = size == "big";
     let line = if big { &one.whole } else { &one.line };
     listed(
@@ -460,7 +409,6 @@ fn tile(id: ElementId, one: WhatsNewFeature, size: &'static str, cx: &App) -> El
         id.clone(),
         "li",
     )
-    .when(big, |tile| tile.element(halftone(cx)))
     .when_some(one.icon, |tile, name| {
         let icon = Icon::new(name).size(if big { 20. } else { 17. });
         tile.child(el(&STYLES, "tileIcon").tag("span").element(icon))
@@ -512,7 +460,7 @@ fn hero(
                     .attr("aria-hidden", "true")
                     .text(from.clone()),
             )
-            .element(Icon::new(IconName::Arrow).size(12.))
+            .glyph(Icon::new(IconName::Arrow).size(12.))
             .child(version.attr("aria-hidden", "true")),
     };
     let title = match lead.title.split_once(", ") {
@@ -666,7 +614,7 @@ impl RenderOnce for WhatsNew {
             let list = match count > 0 {
                 true => {
                     let tiles: Vec<El> = (self.features.into_iter().enumerate())
-                        .map(|(i, one)| tile(item("tiles", i), one, size_of(i, count), cx))
+                        .map(|(i, one)| tile(item("tiles", i), one, size_of(i, count)))
                         .collect();
                     listed(el(&STYLES, "tiles"), sub(&id, "tiles"), "ul").children(tiles)
                 }
@@ -719,12 +667,5 @@ mod tests {
         assert_eq!(sizes(4), ["big", "big", "big", "big"]);
         assert_eq!(sizes(5), ["big", "big", "small", "small", "small"]);
         assert_eq!(sizes(6), ["big", "big", "small", "small", "small", "wide"]);
-    }
-
-    #[test]
-    fn a_mask_is_whole_at_its_middle_and_gone_past_its_edge() {
-        assert_eq!(masked(0., 0., 0.34, 1.), 1.);
-        assert_eq!(masked(1., 0., 0.34, 1.), 0.);
-        assert_eq!(masked(0., 0.35, 0., 0.7), 0.5);
     }
 }

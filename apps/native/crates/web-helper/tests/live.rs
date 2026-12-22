@@ -808,6 +808,49 @@ fn a_frame_of_a_canvas_goes_to_the_web_and_nowhere_else() {
     web.close(page);
 }
 
+/// A proxy script is run as Chromium runs one, with the functions it is given and names looked up for it; one that throws,
+/// never ends or says nothing is no answer, and one that tries to reach anything reaches nothing.
+#[test]
+fn a_proxy_script_says_how_an_address_is_reached() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("pac", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (other, elsewhere) = listener();
+    other.set_nonblocking(true).unwrap();
+    let script = format!(
+        "function FindProxyForURL(url, host) {{\
+           try {{ fetch('http://127.0.0.1:{elsewhere}/'); new WebSocket('ws://127.0.0.1:{elsewhere}/') }} catch (e) {{}}\
+           if (isPlainHostName(host) || dnsDomainIs(host, '.corp.example')) return 'DIRECT';\
+           if (shExpMatch(url, 'https://*.cdn.example/*')) return 'PROXY cdn:8080; DIRECT';\
+           let at = null; try {{ at = dnsResolve('localhost') }} catch (e) {{}}\
+           if (at && isInNet(at, '127.0.0.0', '255.0.0.0') && !isResolvable('no.invalid'))\
+             return 'SOCKS5 socks:1080';\
+           return 'PROXY never:1' }}"
+    );
+    let run = |script: &str, address: &str| althar_web::pac::run(&web, script, address);
+    let said = |address: &str| run(&script, address).unwrap();
+    assert_eq!(said("https://intranet/"), ["direct://"]);
+    assert_eq!(said("https://git.corp.example/"), ["direct://"]);
+    assert_eq!(
+        said("https://a.cdn.example/"),
+        ["http://cdn:8080", "direct://"]
+    );
+    assert_eq!(said("https://else.example/"), ["socks5://socks:1080"]);
+    assert_eq!(
+        run("function FindProxyForURL() { throw 1 }", "https://a/"),
+        None
+    );
+    assert_eq!(run("not a script", "https://a/"), None);
+    assert_eq!(
+        run("function FindProxyForURL() { for (;;); }", "https://a/"),
+        None
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(other.accept().is_err(), "a script reached a server");
+}
+
 /// Nothing of a canvas reaches one of Althar's own listeners by a WebSocket or WebRTC, which the handler of its requests
 /// never hears of: not its page, a frame of it, a frame of the web in it, nor a worker of any; and by the same ways each
 /// reaches another server on this computer.
@@ -1188,6 +1231,25 @@ fn serve(body: &'static str) -> String {
         }
     });
     format!("http://127.0.0.1:{port}/")
+}
+
+/// A server that sends whoever asks on to `to`.
+fn redirecting(to: &'static str) -> String {
+    use std::io::{Read as _, Write as _};
+    let (listener, port) = listener();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                continue;
+            };
+            let _ = connection.read(&mut [0u8; 4096]);
+            let _ = write!(
+                connection,
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}/start")
 }
 
 fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
@@ -1793,12 +1855,12 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
         return;
     };
-    let overlay =
+    let script =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/diagram.js");
-    let Ok(script) = std::fs::read_to_string(&overlay) else {
-        eprintln!("skipped: no {}", overlay.display());
+    if !script.is_file() {
+        eprintln!("skipped: no {}", script.display());
         return;
-    };
+    }
     let faces = vec![(
         400,
         &include_bytes!("../../kit/assets/fonts/inter-variable-400.ttf")[..],
@@ -3208,6 +3270,21 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         )
         .unwrap();
     assert_eq!(asked["result"]["value"], "denied, denied 1");
+    // A sign-in come to by a redirect starts again in the browser from what was asked for.
+    let redirects = redirecting("https://claude.ai/login?visit=1");
+    run(&format!("location.href = {}", json!(redirects)));
+    wait_for(
+        &events,
+        "the sign-in a redirect came to",
+        |event| matches!(event, PageEvent::Said(FromHelper::Outside { url, from: Some(from), .. }) if url.ends_with("?visit=1") && *from == redirects),
+    );
+    // The bar follows a page that moves itself without loading.
+    run("history.pushState(null, '', '/within')");
+    wait_for(
+        &events,
+        "the address the page gave itself",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { url, loading: false, can_back: true, .. }) if url.ends_with("/within")),
+    );
     // A pop-up opens in the same view.
     run(&format!("window.open({})", json!(format!("{url}next"))));
     wait_for(
@@ -3701,6 +3778,22 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     call(&last, json!({ "op": "open", "url": other }));
     last.clear(owner).unwrap();
     call(&last, json!({ "op": "open", "url": one }));
+    assert_eq!(call(&last, note.clone())["text"], "null");
+    // Every page's at once: those open, and what owners with none open kept, but not what canvases did.
+    call(
+        &last,
+        json!({ "op": "evaluate", "script": "localStorage.setItem('note', 'eggs')" }),
+    );
+    let folder = |name: &str| cache.path().join(name);
+    let (closed, canvas) = (
+        folder("project-0123456789abcdef0123456789abcdef"),
+        folder("canvas-0123456789abcdef0123456789abcdef"),
+    );
+    std::fs::create_dir_all(&closed).unwrap();
+    std::fs::create_dir_all(&canvas).unwrap();
+    assert_eq!(last.clear_all(), Ok(()));
+    assert!(!closed.exists() && canvas.is_dir());
+    call(&last, json!({ "op": "open", "url": one }));
     assert_eq!(call(&last, note)["text"], "null");
     web.stop_now();
 }
@@ -3813,6 +3906,17 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
         std::thread::sleep(Duration::from_millis(100));
     }
 
+    // It is as dark as Althar is, whatever the system is: open already, and opened after.
+    let dark = "matchMedia('(prefers-color-scheme: dark)').matches";
+    for (now, said) in [(true, "true"), (false, "false"), (true, "true")] {
+        web.set_dark(now);
+        let deadline = Instant::now() + WAIT;
+        while evaluate(dark) != said {
+            assert!(Instant::now() < deadline, "the page never went dark {now}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     // While an agent's call acts on the page, the window says who is at work on it.
     let (acting, owned) = (beside.clone(), owner.to_owned());
     let slow = std::thread::spawn(move || {
@@ -3850,6 +3954,35 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
         beside.outside(owner, false).as_deref(),
         Some(second.as_str())
     );
+
+    // One the page goes to itself opens there too, with no view of the page to open it.
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let keep = sent.clone();
+    beside.set_outside(Arc::new(move |address: &str| {
+        keep.lock().unwrap().push(address.to_owned())
+    }));
+    beside.dismiss(owner);
+    evaluate("setTimeout(() => { location.href = 'https://claude.ai/login?own' }, 0)");
+    let state = until("the page's own sign-in", &|state| state.line.is_some());
+    assert_eq!(state.line, Some(Line::SignIn(SignInService::Claude)));
+    assert_eq!(*sent.lock().unwrap(), ["https://claude.ai/login?own"]);
+
+    // Its renderer dies: said, until it is loaded again.
+    let page = beside.page_of(owner).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    std::thread::spawn(move || devtools.call("Page.crash", json!({}), Duration::from_secs(1)));
+    until("the page gone", &|state| {
+        state.line == Some(Line::Gone) && !state.loading
+    });
+    beside.person_move(owner, PageMove::Reload);
+    until("the page back", &|state| {
+        state.line.is_none() && !state.loading && state.address == second
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.title") != "Shop" {
+        assert!(Instant::now() < deadline, "the page never came back");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     // An address nothing answers at: said, with its host, until the person takes the line away or loads again.
     let (_, dead) = listener();

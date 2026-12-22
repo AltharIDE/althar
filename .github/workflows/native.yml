@@ -25,6 +25,7 @@ on:
       - 'bun.lock'
       - 'rust-toolchain.toml'
       - '.github/workflows/native.yml'
+      - '.github/workflows/native-specs.yml'
 
 permissions:
   contents: read
@@ -139,9 +140,9 @@ jobs:
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
-      # On Windows in a job of their own (`windows-window`): each file of the window's tests is a program, and linking them
-      # there takes longer than all that is above.
-      - if: ${{ !cancelled() && runner.os != 'Windows' }}
+      # On macOS and Windows in a job of their own (`window`): each file of the window's tests is a program, and building
+      # them there takes longer than all that is above.
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
 
   # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux alone,
@@ -175,10 +176,14 @@ jobs:
           -p althar-kit-home -p althar-kit-outputs -p althar-kit-reads -p althar-kit-screens -p althar-kit-setup
           -p althar-kit-thread
 
-  windows-window:
-    name: Native window's tests on Windows
+  window:
+    name: Native window's tests (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
@@ -278,6 +283,27 @@ jobs:
         run: >-
           cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
           --test-threads=1
+
+  # The end-to-end specs both apps share, on the native app as a person starts it: what stands for trying it by hand on
+  # each system. A slice of them, grown as each passes on all three.
+  specs:
+    name: Shared specs
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            specs: smoke window quit language newProject panes
+          # And what only a Mac has: the room for its traffic lights in full screen.
+          - os: macos-15
+            specs: smoke window quit language newProject panes fullScreen
+          - os: windows-2025
+            specs: smoke window quit language newProject panes
+    uses: ./.github/workflows/native-specs.yml
+    with:
+      os: ${{ matrix.os }}
+      specs: ${{ matrix.specs }}
 
   # WSL as it is, not a stand-in for it: a distribution on the runner, listed, run in, copied into and kept running as a
   # workspace there is (crates/shell/tests/wsl_live.rs). WSL 1, which a runner with no nested virtualisation has.

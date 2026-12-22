@@ -149,7 +149,7 @@ impl ArtifactsScreen {
         ArtifactsScreen {
             model: ArtifactsModel::new(workspace, project_id, &scope),
             comments: Composing::of(&saved, &scope).comments,
-            width: BenchWidth::new(saved.clone(), ARTIFACT_CHAT, 1280., &scope),
+            width: BenchWidth::unmeasured(saved.clone(), ARTIFACT_CHAT, &scope),
             live,
             goes,
             saved,

@@ -79,7 +79,9 @@ use althar_shell::preferences::language::{put_language_in_use, saved_language, s
 use althar_shell::preferences::read_app_preferences;
 use althar_shell::preferences::{AccentSource, Appearance};
 use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
-use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
+use althar_shell::runtime::{
+    AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
+};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
@@ -96,7 +98,7 @@ use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, WindowView};
 use althar_words::{dates, words};
 use futures_lite::future::{BoxedLocal, FutureExt as _};
-use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity};
+use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity, PromptButton, PromptLevel};
 
 use edge::{Edge, EdgeDoes};
 use elsewhere::Elsewhere;
@@ -145,7 +147,7 @@ fn main() {
             None
         }
     };
-    let locale = language(&places);
+    language(&places);
     // How the desktop dresses a window, read while the rest starts.
     let chrome = Rc::new(chrome::Chrome::start(&places.profile));
     let preferences = read_app_preferences(&places.profile);
@@ -212,8 +214,8 @@ fn main() {
             logs: places.logs,
             compile_cache: places.compile_cache,
             app_version: althar_shell::VERSION.to_owned(),
-            // The runtime's words are in the window's language.
-            locale: locale.to_owned(),
+            // The runtime's words are in the window's language, as it is by then.
+            locale: althar_words::locale().tag().to_owned(),
             // The person's Althar account, behind its feature flag.
             accounts: accounts.now().accounts,
             env: Vec::new(),
@@ -299,6 +301,7 @@ fn main() {
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
+        althar_kit::show_scrollbars(None, cx);
         prompts::set_up(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
@@ -410,6 +413,10 @@ fn main() {
             host,
         });
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
+        let language = shell.clone();
+        cx.set_global(window_host::ChangesLanguage(Rc::new(move |setting, cx| {
+            language.change_language(setting, cx)
+        })));
         let edge = Edge::start(Rc::new(Act(shell.clone())), reach, cx);
         let _ = told_edge.set(Rc::downgrade(&edge));
         *shell.edge.borrow_mut() = Some(edge);
@@ -498,7 +505,7 @@ fn main() {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(event) = heard.recv().await {
-                    cx.update(|cx| shell.here.hear(event, cx));
+                    cx.update(|cx| shell.runtime_said(event, cx));
                 }
             })
             .detach();
@@ -1099,12 +1106,9 @@ impl Shell {
             Told::Forward => self.forward(cx),
             // Settings reads both as it draws.
             Told::SystemSaid => cx.refresh_windows(),
+            // The Dock's badge, a Mac's; Linux's launcher count is attention's own.
+            Told::Badge(count) => dock::badge(count),
             Told::Waiting(count) => {
-                // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
-                dock::badge(althar_shell::attention::notify::dock_count(
-                    count,
-                    &self.services.preferences().now(),
-                ));
                 if let Some(edge) = self.edge.borrow().clone() {
                     edge.waiting(count, cx);
                 }
@@ -1162,6 +1166,59 @@ impl Shell {
                     log.info("Computer use stopped with Cmd/Ctrl+Shift+Esc", &[]);
                 }
             }
+        })
+        .detach();
+    }
+
+    /// What the runtime's host says: this computer's workspace hears it, and what the app does of it besides.
+    fn runtime_said(self: &Rc<Shell>, event: RuntimeEvent, cx: &mut App) {
+        let gave_up = match &event {
+            RuntimeEvent::Exited {
+                next: AfterExit::GiveUp,
+                code,
+                ..
+            } => Some(*code),
+            _ => None,
+        };
+        if matches!(event, RuntimeEvent::Said(FromRuntime::RuntimeReady)) {
+            pages::look_for_settled(self.services.clone());
+        }
+        self.here.hear(event, cx);
+        if let Some(code) = gave_up {
+            self.stopped_for_good(code, cx);
+        }
+    }
+
+    /// The runtime kept stopping: Althar says so, in the window in front, or one opened to say it in, and quits
+    /// (Electron's error box, then `app.quit`).
+    fn stopped_for_good(self: &Rc<Shell>, code: Option<i32>, cx: &mut App) {
+        if self.quitting.get() {
+            return;
+        }
+        if self.front(cx).is_none() {
+            self.forward(cx);
+        }
+        let said = words().main.app.runtime;
+        let ok = [PromptButton::ok(words().main.app.updates.ok)];
+        let prompt = self.front(cx).and_then(|window| {
+            let asked = window.handle.update(cx, |_, window, cx| {
+                let detail = said.stopped(f64::from(code.unwrap_or(-1)));
+                window.prompt(
+                    PromptLevel::Critical,
+                    said.stopped_title,
+                    Some(&detail),
+                    &ok,
+                    cx,
+                )
+            });
+            asked.ok()
+        });
+        let shell = self.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            if let Some(prompt) = prompt {
+                let _ = prompt.await;
+            }
+            cx.update(|cx| shell.quit(cx));
         })
         .detach();
     }
@@ -1239,10 +1296,6 @@ impl Shell {
     }
 }
 
-/// The language Althar's words are in, put in use before anything says a word: the person's setting in desktop.json,
-/// else the first of the system's languages there are words for (`althar_shell::preferences::language`). A build with
-/// the tests' hooks takes `ALTHAR_LOCALE` before the setting, as Electron's does; the native words have no
-/// pseudo-locale, so one asked for is the system's.
 /// Quit's question and where its answer goes.
 type WaitingAsk = (
     althar_shell::quit::QuitQuestion,
@@ -1274,23 +1327,31 @@ fn accent_source(services: &Services) -> &'static str {
     }
 }
 
-fn language(places: &Places) -> &'static str {
-    let setting = saved_language(&places.profile);
-    #[cfg(feature = "test-hooks")]
-    let setting = std::env::var("ALTHAR_LOCALE")
-        .ok()
-        .filter(|asked| !asked.is_empty())
-        .unwrap_or(setting);
-    // A Mac and Windows list the person's languages themselves; elsewhere the environment does.
-    let system = if cfg!(any(target_os = "macos", target_os = "windows")) {
+/// The language Althar's words are in, put in use before anything says a word: the person's setting in desktop.json,
+/// else the first of the system's languages there are words for (`althar_shell::preferences::language`).
+fn language(places: &Places) {
+    // While the words are English, dates keep to the system's own way of writing them.
+    dates::write_in(dates::shipped_for(
+        &prefers().iter().map(String::as_str).collect::<Vec<_>>(),
+    ));
+    put_in_use(&saved_language(&places.profile));
+}
+
+/// The system's languages, most preferred first. A Mac and Windows list the person's themselves; elsewhere the
+/// environment does.
+fn prefers() -> Vec<String> {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
         sys_locale::get_locales().collect()
     } else {
         system_languages(&|name| std::env::var(name).ok())
-    };
+    }
+}
+
+/// Puts the words of a setting in use, and says which locale that is.
+pub(crate) fn put_in_use(setting: &str) -> &'static str {
+    let system = prefers();
     let system: Vec<&str> = system.iter().map(String::as_str).collect();
-    // While the words are English, dates keep to the system's own way of writing them.
-    dates::write_in(dates::shipped_for(&system));
-    put_language_in_use(&setting, &system)
+    put_language_in_use(setting, &system)
 }
 
 /// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window

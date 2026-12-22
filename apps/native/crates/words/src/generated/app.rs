@@ -661,7 +661,7 @@ impl AppTaskStuck {
 
     /// What Althar did before it asked.
     pub fn tried(&self, agent: &str) -> AppTaskStuckTriedAnswer {
-        (self.tried)(agent)
+        crate::pseudo::table((self.tried)(agent))
     }
 
     /// For the pull request, which Althar opens itself: what went wrong.
@@ -1828,7 +1828,7 @@ pub struct AppConversationModels {
 impl AppConversationModels {
     /// Whether an agent is signed in, by its sign-in state; `here` is this computer (this Mac).
     pub fn how(&self, here: &str) -> AppConversationModelsHowAnswer {
-        (self.how)(here)
+        crate::pseudo::table((self.how)(here))
     }
 
     /// How a model is reached, on hover.
@@ -5258,7 +5258,7 @@ impl AppSettingsSetting {
 
     /// How many agents work at once, each line naming the machine it's about: this Mac, or the workspace the window is on.
     pub fn at_once(&self, r#where: &str) -> AppSettingsSettingAtOnceAnswer {
-        (self.at_once)(r#where)
+        crate::pseudo::table((self.at_once)(r#where))
     }
 
     /// The load in the window's bar: this computer's, or the workspace's the window is on.
@@ -5565,7 +5565,7 @@ pub struct AppSettingsEditor {
 impl AppSettingsEditor {
     /// On another computer's workspace, whose files open here over SSH; `device` is this computer: this Mac.
     pub fn on_home(&self, home: &str, device: &str) -> AppSettingsEditorOnHomeAnswer {
-        (self.on_home)(home, device)
+        crate::pseudo::table((self.on_home)(home, device))
     }
 }
 
@@ -6338,7 +6338,7 @@ impl AppConnectionsRepositories {
     }
 
     pub fn map(&self, place: &str) -> AppConnectionsRepositoriesMapAnswer {
-        (self.map)(place)
+        crate::pseudo::table((self.map)(place))
     }
 }
 
@@ -8865,6 +8865,9 @@ pub struct AppProjectsPageView {
     pub(crate) preview_loading: fn(f64) -> String,
     pub preview_failed: &'static str,
     pub gone: &'static str,
+    /// Why the built-in browser's engine, downloaded the first time a page opens, isn't there, or couldn't start or show the page.
+    pub engine: AppProjectsPageViewEngine,
+    pub try_again: &'static str,
     pub reload: &'static str,
     pub(crate) run_stopped: fn(Option<&str>) -> String,
     pub run_again: &'static str,
@@ -8943,6 +8946,18 @@ pub struct AppProjectsPageViewRefused {
     pub address: &'static str,
 }
 
+/// Why the built-in browser's engine, downloaded the first time a page opens, isn't there, or couldn't start or show the page.
+///
+/// `app.projects.pageView.engine`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngine {
+    pub unsupported: &'static str,
+    pub network: &'static str,
+    pub checksum: &'static str,
+    pub disk: &'static str,
+    pub start: &'static str,
+}
+
 /// `app.projects.pageTab`
 #[derive(Clone, Copy)]
 pub struct AppProjectsPageTab {
@@ -8984,7 +8999,7 @@ impl AppProjectsReport {
     }
 
     pub fn saved(&self, file: &str) -> AppProjectsReportSavedAnswer {
-        (self.saved)(file)
+        crate::pseudo::table((self.saved)(file))
     }
 }
 
@@ -9796,7 +9811,7 @@ pub struct AppProjectsLoad {
 impl AppProjectsLoad {
     /// The meter's words for the workspace it reads, by its name.
     pub fn meter(&self, machine: &str) -> AppProjectsLoadMeterAnswer {
-        (self.meter)(machine)
+        crate::pseudo::table((self.meter)(machine))
     }
 
     /// Memory held, in the unit that fits it.
@@ -10072,12 +10087,12 @@ pub struct AppProjectsNewProjectView {
 impl AppProjectsNewProjectView {
     /// The kit's words, with the workspace's name and this computer's keys.
     pub fn page(&self, home: &str, create_kbd: &str) -> AppProjectsNewProjectViewPageAnswer {
-        (self.page)(home, create_kbd)
+        crate::pseudo::table((self.page)(home, create_kbd))
     }
 
     /// The repositories another computer's workspace found, to pick from.
     pub fn on_home(&self, home: &str) -> AppProjectsNewProjectViewOnHomeAnswer {
-        (self.on_home)(home)
+        crate::pseudo::table((self.on_home)(home))
     }
 
     pub fn look_failed(&self, home: &str) -> String {

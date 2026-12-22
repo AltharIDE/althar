@@ -5,9 +5,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_shell::caught;
-use althar_shell::windows::menu::{MenuFor, app_menu};
-use althar_window::views::chrome::buttons;
-use gpui_kit::AsyncApp;
+use althar_shell::windows::menu::{Item, MenuFor, app_menu};
+use althar_window::views::chrome::{buttons, tell_full_screen};
+use gpui_kit::{AsyncApp, OwnedMenuItem};
 use serde_json::{Value, json};
 
 use super::hold;
@@ -68,12 +68,37 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
                 workspaces: true,
             });
             let labels: Vec<_> = menus.iter().map(|menu| menu.label.clone()).collect();
-            Ok(
-                json!({ "menus": labels, "bar": cx.update(|cx| cx.get_menus().is_some_and(|menus| !menus.is_empty())) }),
-            )
+            // Each menu's label and its items', as the system has them where it draws the menu.
+            let drawn = cx.update(|cx| cx.get_menus()).unwrap_or_default();
+            let mut items = Vec::new();
+            for menu in &drawn {
+                items.push(menu.name.to_string());
+                items.extend(menu.items.iter().filter_map(|item| match item {
+                    OwnedMenuItem::Action { name, .. } => Some(name.clone()),
+                    _ => None,
+                }));
+            }
+            if drawn.is_empty() {
+                for menu in &menus {
+                    items.push(menu.label.clone());
+                    items.extend(menu.items.iter().filter_map(|item| match item {
+                        Item::Command { label, .. } => Some(label.clone()),
+                        _ => None,
+                    }));
+                }
+            }
+            Ok(json!({ "menus": labels, "items": items, "bar": !drawn.is_empty() }))
+        }
+        ["full", "screen", on @ ("in" | "out")] => {
+            cx.update(|cx| tell_full_screen(*on == "in", cx));
+            done()
         }
         ["menu", "workspaces"] => {
             cx.update(|cx| cx.dispatch_action(&crate::menus::Workspaces));
+            done()
+        }
+        ["menu", "fill"] => {
+            cx.update(|cx| cx.dispatch_action(&crate::menus::ToggleFullScreen));
             done()
         }
         ["tray", "said"] => Ok(json!({ "said": super::said_so_far() })),
