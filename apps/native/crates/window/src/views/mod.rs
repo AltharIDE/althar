@@ -1,7 +1,7 @@
 //! The window's views: the window, which keeps the screens and moves between them (`window`), and each screen, which
 //! reads its model from the store as it moves and draws it. Home and a project's board are their features' own, on
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
-//! colours and the words' words, until the kit's components take their place (`thread`, `settings`).
+//! colours and the words' words, until the kit's components take their place.
 
 pub mod brands;
 pub mod chrome;
