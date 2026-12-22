@@ -18,7 +18,8 @@ mod pane;
 pub use althar_kit_browser::Docked;
 pub use canvas::CanvasPage;
 pub use pane::{
-    Act, AskLead, Over, PagePane, bar_address, device_box, keep_words, line_words, viewport_options,
+    Act, AskLead, Over, PageComment, PageComments, PagePane, bar_address, device_box, keep_words,
+    line_words, viewport_options,
 };
 
 use std::sync::Arc;

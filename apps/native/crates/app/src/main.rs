@@ -32,6 +32,7 @@ mod island;
 mod keys;
 mod link_drafts;
 mod menus;
+mod page_comments;
 mod page_runs;
 mod pages;
 mod pictures;

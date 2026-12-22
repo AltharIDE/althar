@@ -31,7 +31,7 @@ use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::talk::TalkModel;
-use crate::features::browser::host::opens;
+use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
@@ -39,6 +39,7 @@ use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::attachments::{Receiver, takes_images};
+use crate::shared::composer::chips_view::comment_chips;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
 };
@@ -940,6 +941,16 @@ impl Render for TalkComposer {
             .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
             .history(kit::history(&drafts.history(&draft)))
+            .comments(comment_chips(
+                &model.composing().comments,
+                &draft,
+                &reopens(
+                    model
+                        .head()
+                        .map(|head| head.project.id.clone())
+                        .unwrap_or_default(),
+                ),
+            ))
             .commands(
                 self.commands(&head, &me, cx)
                     .iter()

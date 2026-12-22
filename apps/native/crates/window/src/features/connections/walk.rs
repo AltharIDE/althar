@@ -716,6 +716,24 @@ impl Connect {
         {
             return;
         }
+        // The app is held while its window hears it is in front, and the clipboard is the app's to read: read once it lets go.
+        let me = self.me.clone();
+        self.scope.detach(async move {
+            if let Some(me) = me.upgrade() {
+                me.read_clipboard(prefixes);
+            }
+        });
+    }
+
+    /// Takes a token copied while the step waits for one.
+    fn read_clipboard(&self, prefixes: Vec<String>) {
+        let step = self.shown().way.map(|(_, step)| step);
+        if !matches!(
+            step,
+            Some(StepKind::Make | StepKind::Allow | StepKind::Paste)
+        ) {
+            return;
+        }
         let Some(seen) = self.host.clipboard_token() else {
             return;
         };
