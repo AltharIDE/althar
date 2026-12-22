@@ -593,9 +593,91 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     await expect.poll(() => ![null, killed].includes(runtimePid())).toBe(true)
   }
 
+  const running = () => child.exitCode === null && child.signalCode === null
+  const windows = () =>
+    hooks.ask('windows') as Promise<{
+      readonly open?: boolean
+      readonly id?: string | null
+      readonly active?: boolean
+      readonly forwards?: number
+    }>
+  const quit = async () => void (await hooks.ask('quit'))
+  /** How many times Althar had asked for its window to come forward when it was put away. */
+  let askedBefore = 0
+
   return {
     kind: 'native',
     window,
+    quit,
+    quitAnyway: async () => {
+      if (running()) await quit()
+      // The app may have gone with the first, where nothing kept it.
+      const ended = expect.poll(running).toBe(false)
+      await Promise.race([ended, quit().catch(() => undefined)])
+      await ended
+    },
+    running,
+    ended: () => ended,
+    closeWindow: async ({ reopening } = {}) => {
+      const { id } = await windows()
+      await hooks.ask(reopening === undefined ? 'close' : `close reopening ${reopening}`)
+      // Gone, or another in its place; or the app with it.
+      await expect
+        .poll(async () => {
+          if (!running()) return true
+          const now = await windows()
+          return now.open !== true || now.id !== id
+        })
+        .toBe(true)
+    },
+    windowOpen: async () => (await windows()).open === true,
+    openFromTray: async () => {
+      await hooks.ask('tray click')
+      let at: Box | undefined
+      await expect
+        .poll(async () => {
+          const shown = (await hooks.ask('tray tree').catch(() => undefined)) as unknown as Tree | undefined
+          const found = shown && resolve(shown, [{ by: 'role', role: 'button', options: { name: 'Open Althar' } }])
+          at = found?.length === 1 && found[0] !== undefined && visibleOf(found[0]) ? boundsOf(found[0]) : undefined
+          return at !== undefined
+        })
+        .toBe(true)
+      if (at !== undefined) await hooks.ask(`tray press ${at.x + at.width / 2} ${at.y + at.height / 2}`)
+    },
+    sheetMade: async () =>
+      hooks.ask('tray tree').then(
+        () => true,
+        () => false,
+      ),
+    saidInTray: async () => {
+      const { said } = (await hooks.ask('tray said')) as { readonly said?: ReadonlyArray<readonly [string, string]> }
+      return (said ?? []).map(([title, body]) => ({ title, body }))
+    },
+    usingComputer: async () => Number((await hooks.ask('computer states')).states),
+    reopen: async () => void (await hooks.ask('reopen')),
+    windowAgain: async () => {
+      await expect.poll(async () => (await windows()).open).toBe(true)
+      await hooks.ask('ready')
+      return window
+    },
+    // GPUI can't hide a window. On Linux a window manager puts one away and brings it forward, and the specs' display has
+    // none: there, it is before the person again once Althar has asked for that.
+    putAway: async () => {
+      askedBefore = Number((await windows()).forwards)
+      if (process.platform === 'linux') return
+      await hooks.ask('minimise')
+      await expect.poll(async () => (await windows()).active).toBe(false)
+    },
+    inFront: async () => {
+      const { active, forwards } = await windows()
+      return process.platform === 'linux' ? Number(forwards) > askedBefore : active === true
+    },
+    launchAgain: () =>
+      new Promise((done, fail) => {
+        const second = spawn(program(), [], { env: appEnv(home, env), stdio: 'ignore' })
+        second.on('error', fail)
+        second.on('exit', done)
+      }),
     saveInto: async (into) => void (await hooks.ask(`save into ${into}`)),
     savesOffered: async () => ((await hooks.ask('saves')) as { readonly offered: ReadonlyArray<string> }).offered,
     // A second launch, on it: it hands the link to the one running, and ends.
@@ -612,7 +694,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return { accounts: accounts === true, changes: changes === true }
     },
     shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
-    pressMenu: async (id) => void (await hooks.ask(`menu ${id}`)),
+    pressMenu: async (id) => void (await hooks.ask(id === 'quit' ? 'quit' : `menu ${id}`)),
     crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {
