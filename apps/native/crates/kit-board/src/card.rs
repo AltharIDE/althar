@@ -93,7 +93,8 @@ pub fn card(id: &ElementId, shape: Shape, current: bool, on_open: Option<Open>) 
     })
 }
 
-/// A card's or row's title: with `on_open`, the button that opens the card; without, its words. At most two lines show.
+/// A card's or row's title: with `on_open`, the button that opens the card; without, its words. At most two lines show,
+/// and the whole of it is its `title`.
 pub fn card_title(
     card: &ElementId,
     title: SharedString,
@@ -102,7 +103,10 @@ pub fn card_title(
     cx: &mut App,
 ) -> El {
     let Some(open) = on_open else {
-        return el(&BOARD, "cardTitle").tag("span").text(title);
+        return el(&BOARD, "cardTitle")
+            .tag("span")
+            .attr("title", title.clone())
+            .text(title);
     };
     let (root, pointer) = Pressable {
         // A press of the pointer goes on up to the article, which opens the card; the keyboard's is the title's own.
@@ -124,6 +128,7 @@ pub fn card_title(
     el(&BOARD, "cardTitle open")
         .tag("button")
         .attr("type", "button")
+        .attr("title", title.clone())
         .pointer(pointer)
         .on(root)
         .observed()
