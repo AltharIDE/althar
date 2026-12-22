@@ -89,9 +89,8 @@ struct Saying {
 /// Copies, then says so for a moment: `CopyButton::new("copy", "pnpm test refunds")`. If the clipboard refuses, it says
 /// that instead. A ghost shows only its glyph until it has copied, and names itself in a tooltip.
 ///
-/// The web announces what it said through a polite live region beside it, a `<span aria-live>` with no role of its
-/// own; GPUI announces only through a node with a role, so the change is read from the button's own name, which
-/// changes with it (Copy, Copied, Couldn't copy).
+/// What it said is announced through a polite live region, as the web's `<span aria-live>` beside it is: the kit's
+/// stands in the button, so it takes no place of its own in what holds the button.
 #[derive(IntoElement)]
 pub struct CopyButton {
     id: ElementId,
@@ -202,6 +201,10 @@ impl RenderOnce for CopyButton {
             Copied::Done => (copied, IconName::Check),
             Copied::Failed => (failed, IconName::Problem),
         };
+        let announced = match now {
+            Copied::Idle => SharedString::default(),
+            _ => said.clone(),
+        };
         let show = !self.props.ghost || now != Copied::Idle;
         let button = match show {
             true => ActionButton::new(id.clone(), said),
@@ -213,6 +216,7 @@ impl RenderOnce for CopyButton {
         let focus = focus_handle(&(tip.clone(), "button").into(), window, cx);
         let button = button
             .track_focus(&focus)
+            .says(announced)
             .icon(icon)
             .disabled(self.props.disabled)
             .tone(match self.props.tone {
@@ -252,5 +256,51 @@ impl RenderOnce for CopyButton {
                 .into_any_element(),
             false => button,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::accesskit;
+
+    use super::*;
+    use crate::primitives::harness::{app, click, frame, inside, nodes, open};
+
+    /// What the live region says, where there is one: what a screen reader reads out as it changes.
+    fn said(cx: &mut gpui_kit::VisualTestContext) -> Vec<Option<String>> {
+        nodes(cx)
+            .iter()
+            .filter(|node| node.node.live() == Some(accesskit::Live::Polite))
+            .map(|node| node.node.value().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn it_says_that_it_copied_in_a_live_region_that_was_empty() {
+        for ghost in [false, true] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                CopyButton::new("copy", "pnpm test refunds")
+                    .ghost(ghost)
+                    .into_any_element()
+            });
+            assert_eq!(said(cx), vec![None], "ghost: {ghost}");
+            click(inside(4., 4.), cx);
+            frame(cx);
+            assert_eq!(said(cx), vec![Some("Copied".to_owned())], "ghost: {ghost}");
+        }
+    }
+
+    #[test]
+    fn it_says_that_the_clipboard_refused() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            CopyButton::new("copy", "pnpm test refunds")
+                .write(|_, _| Err(()))
+                .into_any_element()
+        });
+        click(inside(4., 4.), cx);
+        frame(cx);
+        assert_eq!(said(cx), vec![Some("Couldn’t copy".to_owned())]);
     }
 }
