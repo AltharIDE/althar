@@ -847,3 +847,379 @@ fn sign_in_step(
     }
     step
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::{Role, Styled as _, TestAppContext, VisualTestContext, div, px, size};
+    use serde_json::json;
+
+    use super::{
+        super::overview::{ComputerWorkers, ComputerWorkspace, Computers, UNINSTALL},
+        *,
+    };
+    use crate::harness::{app, click, frame, named, of_role, open, painted, press};
+
+    /// The web tests' `ADDED`: a worker free, set up by its workspace, one agent signed in and one not.
+    fn added() -> serde_json::Value {
+        json!({
+            "id": "wrk_box",
+            "name": "build-box",
+            "kind": "Linux · x64 · 8 cores",
+            "state": "free",
+            "tasks": [],
+            "atOnce": { "count": 3, "own": false, "machine": { "count": 3, "memory": 16, "cores": 8 } },
+            "memoryFree": "12.4 GB",
+            "diskFree": "74 GB",
+            "managed": true,
+            "reachable": true,
+            "projects": [],
+            "projectIds": [],
+            "agents": [
+                { "id": "claude-code", "name": "Claude Code", "mark": "claude-code", "signedIn": true },
+                { "id": "codex", "name": "Codex", "mark": "codex", "signedIn": false }
+            ]
+        })
+    }
+
+    /// `added`, with what the change gives.
+    fn with(change: serde_json::Value) -> serde_json::Value {
+        let mut worker = added();
+        for (key, value) in change.as_object().expect("a change") {
+            worker[key] = value.clone();
+        }
+        worker
+    }
+
+    fn unreached() -> serde_json::Value {
+        json!({
+            "title": "build-box can’t reach This Mac",
+            "line": "It’s on another network, 10.0.4.x, without Tailscale.",
+            "ways": [{
+                "title": "Install Tailscale on build-box",
+                "body": "Signed in to the same tailnet as This Mac.",
+                "command": "curl -fsSL https://tailscale.com/install.sh | sh"
+            }],
+            "tried": []
+        })
+    }
+
+    /// A worker and the projects picked for it.
+    type Picks = (String, Vec<String>);
+
+    /// What the web tests' `sheet` hears.
+    #[derive(Clone, Default)]
+    struct Heard {
+        removed: Rc<RefCell<Vec<String>>>,
+        reached: Rc<RefCell<Vec<String>>>,
+        projects: Rc<RefCell<Vec<Picks>>>,
+        signs: Rc<RefCell<Vec<(String, String)>>>,
+        pasted: Rc<RefCell<Vec<String>>>,
+        cancelled: Rc<RefCell<usize>>,
+        opened: Rc<RefCell<Vec<String>>>,
+    }
+
+    /// What the sheet is given besides the worker.
+    #[derive(Clone, Default)]
+    struct Given {
+        /// The list alone, rather than the worker opened out.
+        closed: bool,
+        projects: bool,
+        sign_in: bool,
+        signing: Option<Rc<RefCell<serde_json::Value>>>,
+    }
+
+    fn sheet<'a>(
+        app: &'a mut TestAppContext,
+        worker: serde_json::Value,
+        given: Given,
+        heard: &Heard,
+    ) -> &'a mut VisualTestContext {
+        app.update(gpui_kit::base::init);
+        let heard = heard.clone();
+        let cx = open(app, move |_, _| {
+            let h = heard.clone();
+            let mut calls = ComputerCalls {
+                on_open: Some(Rc::new(|_, _, _| {})),
+                on_add: Some(Rc::new(|_, _| {})),
+                on_remove: Some(Rc::new(move |id, _, _| {
+                    h.removed.borrow_mut().push(id.to_string())
+                })),
+                ..ComputerCalls::default()
+            };
+            let h = heard.clone();
+            calls.on_reach = Some(Rc::new(move |id, _, _| {
+                h.reached.borrow_mut().push(id.to_string())
+            }));
+            if given.projects {
+                let h = heard.clone();
+                calls.on_projects = Some(Rc::new(move |id, projects, _, _| {
+                    h.projects
+                        .borrow_mut()
+                        .push((id.to_string(), projects.to_vec()))
+                }));
+            }
+            if given.sign_in {
+                let h = heard.clone();
+                calls.on_sign_in = Some(Rc::new(move |id, agent, _, _| {
+                    h.signs
+                        .borrow_mut()
+                        .push((id.to_string(), agent.to_string()))
+                }));
+                let h = heard.clone();
+                calls.on_paste = Some(Rc::new(move |code, _, _| {
+                    h.pasted.borrow_mut().push(code.to_string())
+                }));
+                let h = heard.clone();
+                calls.on_cancel_sign_in = Some(Rc::new(move |_, _| *h.cancelled.borrow_mut() += 1));
+                let h = heard.clone();
+                calls.on_open_link = Some(Rc::new(move |link, _, _| {
+                    h.opened.borrow_mut().push(link.to_string())
+                }));
+            }
+            let signing = given.signing.as_ref().map(|step| {
+                serde_json::from_value::<WorkerSignInView>(json!({
+                    "workerId": "wrk_box", "agent": "codex", "step": step.borrow().clone()
+                }))
+                .expect("a sign-in")
+            });
+            let computers = Computers::new(
+                "computers",
+                ComputerWorkspace {
+                    name: "This Mac".into(),
+                    ..ComputerWorkspace::default()
+                },
+                Some(ComputerWorkers {
+                    enabled: true,
+                    list: vec![serde_json::from_value(worker.clone()).expect("a worker")],
+                }),
+            )
+            .opened((!given.closed).then(|| "wrk_box".to_string()))
+            .all_projects(
+                serde_json::from_value(json!([
+                    { "id": "proj_m", "name": "kestrel" },
+                    { "id": "proj_s", "name": "site" }
+                ]))
+                .expect("projects"),
+            )
+            .signing_in(signing)
+            .calls(calls);
+            div().w(px(760.)).child(computers).into_any_element()
+        });
+        cx.simulate_resize(size(px(900.), px(2400.)));
+        frame(cx);
+        frame(cx);
+        cx
+    }
+
+    /// What is painted, its spaces aside, as a long line wraps anywhere.
+    fn solid(words: &str) -> String {
+        words.split_whitespace().collect()
+    }
+
+    fn reads(cx: &mut VisualTestContext, words: &str) {
+        let said = painted(cx);
+        assert!(
+            solid(&said).contains(&solid(words)),
+            "no {words:?} in {said:?}"
+        );
+    }
+
+    fn unread(cx: &mut VisualTestContext, words: &str) {
+        let said = painted(cx);
+        assert!(
+            !solid(&said).contains(&solid(words)),
+            "{words:?} in {said:?}"
+        );
+    }
+
+    #[test]
+    fn says_one_that_never_connected_apart_from_one_gone_offline_with_check_again() {
+        let never = with(json!({
+            "state": "offline", "memoryFree": null, "diskFree": null,
+            "away": { "never": true, "line": "Can’t reach This Mac", "reach": unreached() }
+        }));
+        let mut app_ = app();
+        let closed = Given {
+            closed: true,
+            ..Given::default()
+        };
+        let cx = sheet(&mut app_, never.clone(), closed, &Heard::default());
+        reads(cx, "Never connected");
+        reads(cx, "Can’t reach This Mac");
+        let heard = Heard::default();
+        let mut app_ = app();
+        let cx = sheet(&mut app_, never, Given::default(), &heard);
+        assert!(named(cx, Role::Region, "build-box can’t reach This Mac").is_some());
+        press("Check again", cx);
+        assert_eq!(*heard.reached.borrow(), ["wrk_box"]);
+    }
+
+    #[test]
+    fn says_offline_and_since_when_and_no_strip_once_it_is_back() {
+        let gone = with(json!({ "state": "offline", "away": { "line": "Since 09:41" } }));
+        let mut app_ = app();
+        let closed = Given {
+            closed: true,
+            ..Given::default()
+        };
+        let cx = sheet(&mut app_, gone, closed, &Heard::default());
+        reads(cx, "Offline");
+        reads(cx, "Since 09:41");
+        let back = with(json!({ "away": { "never": true, "reach": unreached() } }));
+        let mut app_ = app();
+        let cx = sheet(&mut app_, back, Given::default(), &Heard::default());
+        assert!(named(cx, Role::Region, "build-box can’t reach This Mac").is_none());
+    }
+
+    #[test]
+    fn picks_its_projects_and_signs_an_agent_in_that_isnt() {
+        let heard = Heard::default();
+        let mut app_ = app();
+        let given = Given {
+            projects: true,
+            sign_in: true,
+            ..Given::default()
+        };
+        let cx = sheet(&mut app_, added(), given, &heard);
+        reads(
+            cx,
+            "Pick the projects it works on. It takes no tasks until one is picked.",
+        );
+        let site = named(cx, Role::CheckBox, "site").expect("site");
+        click(site.bounds.center(), cx);
+        assert_eq!(
+            *heard.projects.borrow(),
+            [("wrk_box".to_string(), vec!["proj_s".to_string()])]
+        );
+        reads(cx, "Signed in");
+        press("Sign in on this worker", cx);
+        assert_eq!(
+            *heard.signs.borrow(),
+            [("wrk_box".to_string(), "codex".to_string())]
+        );
+    }
+
+    #[test]
+    fn names_its_projects_where_this_connection_cant_pick_them() {
+        let worker = with(json!({ "projects": ["kestrel"], "projectIds": ["proj_m"] }));
+        let mut app_ = app();
+        let cx = sheet(&mut app_, worker, Given::default(), &Heard::default());
+        assert!(of_role(cx, Role::CheckBox).is_empty());
+        reads(cx, "kestrel");
+    }
+
+    #[test]
+    fn says_each_step_of_a_sign_in() {
+        let step = Rc::new(RefCell::new(json!({ "kind": "starting" })));
+        let heard = Heard::default();
+        let mut app_ = app();
+        let given = Given {
+            sign_in: true,
+            signing: Some(step.clone()),
+            ..Given::default()
+        };
+        let cx = sheet(&mut app_, added(), given, &heard);
+        reads(cx, "Starting its sign-in…");
+        let at = |next: serde_json::Value, cx: &mut VisualTestContext| {
+            *step.borrow_mut() = next;
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            frame(cx);
+        };
+        let device = "https://auth.openai.com/codex/device";
+        at(
+            json!({ "kind": "code", "code": "K7QF-2MXD", "page": device }),
+            cx,
+        );
+        reads(cx, "Enter this code at auth.openai.com/codex/device");
+        press("Open the page", cx);
+        assert_eq!(*heard.opened.borrow(), [device]);
+        at(
+            json!({
+                "kind": "browser", "link": "https://claude.ai/oauth", "paste": true,
+                "refused": "That code didn’t work."
+            }),
+            cx,
+        );
+        press("Open the page", cx);
+        assert_eq!(
+            heard.opened.borrow().last().map(String::as_str),
+            Some("https://claude.ai/oauth")
+        );
+        reads(cx, "That code didn’t work.");
+        let field = named(cx, Role::TextInput, "Code from the page").expect("the code's field");
+        click(field.bounds.center(), cx);
+        cx.simulate_input(" abc123 ");
+        frame(cx);
+        press("Continue", cx);
+        assert_eq!(*heard.pasted.borrow(), ["abc123"]);
+        press("Cancel", cx);
+        assert_eq!(*heard.cancelled.borrow(), 1);
+        at(
+            json!({ "kind": "failed", "message": "The worker couldn’t be reached over SSH." }),
+            cx,
+        );
+        reads(cx, "The worker couldn’t be reached over SSH.");
+        assert!(named(cx, Role::Button, "Cancel").is_none());
+    }
+
+    #[test]
+    fn says_to_sign_in_on_the_worker_itself_where_this_window_cant_reach_it() {
+        let mut app_ = app();
+        let given = Given {
+            sign_in: true,
+            ..Given::default()
+        };
+        let worker = with(json!({ "reachable": false }));
+        let cx = sheet(&mut app_, worker, given, &Heard::default());
+        assert!(named(cx, Role::Button, "Sign in on this worker").is_none());
+        reads(
+            cx,
+            "Sign in on the worker itself: this window can’t reach it over SSH.",
+        );
+    }
+
+    /// The dialog that asks before it is taken out, opened.
+    fn ask(cx: &mut VisualTestContext) {
+        press("Remove build-box", cx);
+        assert!(named(cx, Role::Dialog, "Remove build-box?").is_some());
+    }
+
+    #[test]
+    fn says_at_remove_that_it_takes_itself_off_its_computer_and_offline_the_line_that_does_it_now()
+    {
+        let heard = Heard::default();
+        let mut app_ = app();
+        let cx = sheet(&mut app_, added(), Given::default(), &heard);
+        ask(cx);
+        reads(
+            cx,
+            "takes itself off its computer: its service, its checkouts and its releases",
+        );
+        unread(cx, UNINSTALL);
+        press("Remove", cx);
+        assert_eq!(*heard.removed.borrow(), ["wrk_box"]);
+
+        let mut app_ = app();
+        let worker = with(json!({ "state": "offline" }));
+        let cx = sheet(&mut app_, worker, Given::default(), &Heard::default());
+        ask(cx);
+        reads(
+            cx,
+            "It’s offline, so it does that once it next reaches This Mac. To do it now, run this on it:",
+        );
+        reads(cx, UNINSTALL);
+    }
+
+    #[test]
+    fn says_only_that_a_worker_set_up_by_hand_gets_no_more_tasks() {
+        let mut app_ = app();
+        let worker = with(json!({ "managed": false, "state": "offline" }));
+        let cx = sheet(&mut app_, worker, Given::default(), &Heard::default());
+        ask(cx);
+        reads(cx, "its key isn’t accepted again");
+        unread(cx, UNINSTALL);
+    }
+}
