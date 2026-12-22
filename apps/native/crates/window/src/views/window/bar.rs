@@ -74,6 +74,11 @@ impl WindowView {
         Place::on(asked.workspace.clone(), At::Home { chat })
     }
 
+    /// New project, on this computer's workspace, as the bar's own press opens it.
+    pub fn new_project(&mut self, cx: &mut Context<WindowView>) {
+        self.on_bar(Bar::NewProject(Vec::new()), cx);
+    }
+
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
         match bar {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {

@@ -195,7 +195,7 @@ fn adds_a_skill_at_the_commit_approved_here_and_only_with_the_files_approved_her
         Ok(json!({
             "id": subpath, "name": subpath, "description": null, "license": null, "files": [], "findings": [],
             "changes": [], "installable": true, "installed": null, "instructions": "", "treeHash": hash,
-            "source": { "repo": asked["repo"], "ref": asked["ref"], "sha": asked["ref"], "subpath": subpath },
+            "source": { "kind": "github", "repo": asked["repo"], "ref": asked["ref"], "sha": asked["ref"], "subpath": subpath },
         }))
     });
     opened.calls.answer("ApproveSkill", |_| {

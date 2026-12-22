@@ -38,6 +38,7 @@ use althar_contract::HeardAttention;
 use althar_contract::transport::https::decode_pairing_code;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::services::Services;
+use althar_shell::system::open::open_external;
 use althar_shell::workspaces::transports::ShellTransports;
 use althar_store::sync::{Options, Pages, Runtime};
 use althar_words::words;
@@ -251,6 +252,15 @@ impl Elsewhere {
             // Through Althar's relay too only while the person's account is on (the Accounts flag), as Electron's main.
             relayed: Rc::new(move || flags.now().accounts),
             runtime,
+            // The system's opener is told on a thread of its own: it may wait on the browser.
+            open_page: Rc::new(|url| {
+                let url = url.to_owned();
+                std::thread::spawn(move || {
+                    if let Err(why) = open_external(&url) {
+                        eprintln!("a confirmation's page didn't open: {why}");
+                    }
+                });
+            }),
             store: Rc::new(|| Options {
                 kept: None,
                 pages: Pages {
@@ -358,6 +368,12 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
         if let Err(why) = self.go(id, project_id) {
             eprintln!("a workspace didn't open: {why}");
         }
+    }
+
+    fn enroll_approval_key(&self) -> Option<BoxedLocal<Result<(), String>>> {
+        let here = self.elsewhere.controller().state(self.owner).current;
+        let id = &here.workspace()?.id;
+        Some(self.elsewhere.connections.enroll_approval_key(id))
     }
 
     fn rename(&self, id: &str, name: &str) -> Result<(), String> {

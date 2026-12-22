@@ -4,8 +4,6 @@
 //! module's switch gives it to every role or none; pressed, it opens in place of the page.
 //!
 //! On a workspace elsewhere, what this computer has that it hasn't heads the section ([`super::from_this_computer`]).
-//!
-//! Not ported: focus coming back to the module that was opened (`useBackFocus`).
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -30,7 +28,9 @@ use althar_kit_setup::{
     SettingNote, SettingRow, SettingSwitch, SkillReviewModel, SkillsFound,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, SharedString, Window,
+};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -79,6 +79,8 @@ enum Asking {
 #[derive(Default)]
 struct Inner {
     open: Option<Open>,
+    /// The module last come back from, by its key, with its name's focus, which opened it.
+    back: Option<(String, FocusHandle)>,
     /// The form to add a server, filled in from one often added.
     adding: Option<Option<ServerStarter>>,
     add_error: Option<String>,
@@ -357,6 +359,21 @@ impl ToolsSection {
         });
     }
 
+    /// Back from one opened: focus goes to the module it came from, to its name, which opened it.
+    fn back(self: &Rc<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
+        let me = self.clone();
+        move |window, cx| {
+            let from = me.inner.get().open.clone();
+            me.open(None);
+            if let Some(Open::One(id)) = from {
+                let focus = cx.focus_handle();
+                me.inner
+                    .update(|inner| inner.back = Some((id, focus.clone())));
+                window.focus(&focus, cx);
+            }
+        }
+    }
+
     fn act(
         self: &Rc<Self>,
         act: impl Fn(&Rc<ToolsSection>) + 'static,
@@ -536,6 +553,11 @@ impl ToolsSection {
                     }),
             )
             .on_open(self.act(move |me| me.open(Some(Open::One(opened.clone())))));
+        if let Some((id, focus)) = &self.inner.get().back
+            && *id == item.id.as_ref()
+        {
+            drawn = drawn.focus(focus);
+        }
         if let Some(aside) = aside {
             drawn = drawn.aside(aside);
         }
@@ -843,7 +865,7 @@ impl ToolsSection {
                 .and_then(|detail| detail.tools)
                 .and_then(|tools| u32::try_from(tools).ok()),
         )
-        .on_back(self.act(|me| me.open(None)))
+        .on_back(self.back())
         .on_roles(move |roles, _, _| {
             let roles: Vec<&str> = roles.iter().map(|role| role.name()).collect();
             me.model
@@ -1197,7 +1219,7 @@ impl ToolsSection {
             SettingItems::new("changes").label(t.changed).items(rows),
         )
         .aside(standing.to_string())
-        .on_back(self.act(|me| me.open(None)))
+        .on_back(self.back())
         .takes_focus()
         .into_any_element()
     }
