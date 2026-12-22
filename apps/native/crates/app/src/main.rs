@@ -126,7 +126,7 @@ fn main() {
             None
         }
     };
-    let locale = language(&places);
+    language(&places);
     // How the desktop dresses a window, read while the rest starts.
     let chrome = chrome::Chrome::start(&places.profile);
     let preferences = read_app_preferences(&places.profile);
@@ -193,8 +193,8 @@ fn main() {
             logs: places.logs,
             compile_cache: places.compile_cache,
             app_version: althar_shell::VERSION.to_owned(),
-            // The runtime's words are in the window's language.
-            locale: locale.to_owned(),
+            // The runtime's words are in the window's language, as it is by then.
+            locale: althar_words::locale().tag().to_owned(),
             // The person's Althar account, behind its feature flag.
             accounts: accounts.now().accounts,
             env: Vec::new(),
@@ -388,6 +388,10 @@ fn main() {
             host,
         });
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
+        let language = shell.clone();
+        cx.set_global(window_host::ChangesLanguage(Rc::new(move |setting, cx| {
+            language.change_language(setting, cx)
+        })));
         let edge = Edge::start(Rc::new(Act(shell.clone())), reach, cx);
         let _ = told_edge.set(Rc::downgrade(&edge));
         *shell.edge.borrow_mut() = Some(edge);
@@ -1235,10 +1239,6 @@ impl Shell {
     }
 }
 
-/// The language Althar's words are in, put in use before anything says a word: the person's setting in desktop.json,
-/// else the first of the system's languages there are words for (`althar_shell::preferences::language`). A build with
-/// the tests' hooks takes `ALTHAR_LOCALE` before the setting, as Electron's does; the native words have no
-/// pseudo-locale, so one asked for is the system's.
 /// Quit's question and where its answer goes.
 type WaitingAsk = (
     althar_shell::quit::QuitQuestion,
@@ -1262,23 +1262,31 @@ fn ask_quit_in(
 /// This computer's workspace, as attention names it.
 const ATTENTION_HERE: &str = "local";
 
-fn language(places: &Places) -> &'static str {
-    let setting = saved_language(&places.profile);
-    #[cfg(feature = "test-hooks")]
-    let setting = std::env::var("ALTHAR_LOCALE")
-        .ok()
-        .filter(|asked| !asked.is_empty())
-        .unwrap_or(setting);
-    // A Mac and Windows list the person's languages themselves; elsewhere the environment does.
-    let system = if cfg!(any(target_os = "macos", target_os = "windows")) {
+/// The language Althar's words are in, put in use before anything says a word: the person's setting in desktop.json,
+/// else the first of the system's languages there are words for (`althar_shell::preferences::language`).
+fn language(places: &Places) {
+    // While the words are English, dates keep to the system's own way of writing them.
+    dates::write_in(dates::shipped_for(
+        &prefers().iter().map(String::as_str).collect::<Vec<_>>(),
+    ));
+    put_in_use(&saved_language(&places.profile));
+}
+
+/// The system's languages, most preferred first. A Mac and Windows list the person's themselves; elsewhere the
+/// environment does.
+fn prefers() -> Vec<String> {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
         sys_locale::get_locales().collect()
     } else {
         system_languages(&|name| std::env::var(name).ok())
-    };
+    }
+}
+
+/// Puts the words of a setting in use, and says which locale that is.
+pub(crate) fn put_in_use(setting: &str) -> &'static str {
+    let system = prefers();
     let system: Vec<&str> = system.iter().map(String::as_str).collect();
-    // While the words are English, dates keep to the system's own way of writing them.
-    dates::write_in(dates::shipped_for(&system));
-    put_language_in_use(&setting, &system)
+    put_language_in_use(setting, &system)
 }
 
 /// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window

@@ -70,7 +70,8 @@
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
-//! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
+//! - `menu`, `menu workspaces`: the app's menus, by their labels, their items', and whether a bar shows them; or picks Workspaces;
+//! - `full screen in|out`: tells the windows they are in full screen, as the system does, without filling it;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
 //! - `memory`: what the app holds, in MB;
@@ -108,7 +109,7 @@ mod hold;
 mod watch;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -268,6 +269,28 @@ fn name_of(view: &Entity<WindowView>) -> String {
     view.entity_id().as_u64().to_string()
 }
 
+thread_local! {
+    /// Each window made again in its place, by its name before, and its name since.
+    static MADE_AGAIN: RefCell<HashMap<String, String>> = RefCell::default();
+}
+
+/// A window was made again in its place, as a page loads again: a line that names the one before acts on it.
+pub(crate) fn made_again(before: &Entity<WindowView>, since: &Entity<WindowView>) {
+    let (before, since) = (name_of(before), name_of(since));
+    MADE_AGAIN.with_borrow_mut(|made| made.insert(before, since));
+}
+
+/// The name a window goes by now.
+fn now_named(name: &str) -> String {
+    MADE_AGAIN.with_borrow(|made| {
+        let mut name = name;
+        while let Some(since) = made.get(name) {
+            name = since;
+        }
+        name.to_owned()
+    })
+}
+
 /// A line's window (`@<name> …`), and its command.
 fn named(line: &str) -> (Named<'_>, &str) {
     let line = line.trim();
@@ -311,9 +334,10 @@ async fn heard_line(
     let windows = shell.os_windows();
     let on = match &name {
         Named::One(name) => cx.update(|cx| {
+            let name = now_named(name);
             windows.iter().find_map(|window| {
                 let (workspace, view) =
-                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == *name)?;
+                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == name)?;
                 Some((window.handle, view, workspace))
             })
         }),
