@@ -386,6 +386,8 @@ pub fn stuck_card(
     if ways.offers(Way::Abandon) {
         card = card.on_abandon(act(json!({ "kind": "abandon" })));
     }
+    let (reports, step) = (on.clone(), step_word(stuck.step).to_owned());
+    card = card.on_report(move |window, cx| reports(CallAct::Report(step.clone()), window, cx));
     if let Some((label, fix)) = fix_of(call, stuck, &ways, by) {
         let on = on.clone();
         card = card.fix(label, move |window, cx| on(fix.clone(), window, cx));

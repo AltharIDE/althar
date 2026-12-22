@@ -78,6 +78,8 @@ pub enum CallAct {
     Install(String),
     /// The computers in Settings: the worker a step ran on is put right there.
     Computer(String),
+    /// Reports a problem with a step, by its name on the card.
+    Report(String),
     /// Every model a step can be handed to, over the window: `take` hands it to the one picked.
     Browse {
         without: Option<String>,
