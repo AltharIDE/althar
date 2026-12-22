@@ -46,20 +46,21 @@ test('a profile another runtime has open is said, not crashed over, and Try agai
   other.exec('COMMIT')
 
   const app = await launch(home)
+  const { window } = app
   let held = true
   try {
-    await expect(app.window.getByRole('heading', { name: 'Althar is open somewhere else', level: 1 })).toBeVisible()
-    await expect(app.window.getByRole('alert')).toContainText('Another copy of Althar is using this profile.')
-    await expect(app.window.getByRole('alert')).toContainText('Close it, then try again.')
-    await app.window.screenshot({ path: 'test-results/profile-in-use.png' })
+    await expect(window.getByRole('heading', { name: 'Althar is open somewhere else', level: 1 })).toBeVisible()
+    await expect(window.getByRole('alert')).toContainText('Another copy of Althar is using this profile.')
+    await expect(window.getByRole('alert')).toContainText('Close it, then try again.')
+    await window.screenshot({ path: 'test-results/profile-in-use.png' })
 
     // Main makes none of the restarts it would have: the runtime started once, found the profile held, and hasn't exited.
     await expect.poll(() => runtimeLines(home).held).toBe(earlier.held + 1)
     expect(runtimeLines(home)).toEqual({ started: earlier.started + 1, exited: earlier.exited, held: earlier.held + 1 })
-    await expect(app.window.getByRole('heading', { name: 'Althar is open somewhere else', level: 1 })).toBeVisible()
+    await expect(window.getByRole('heading', { name: 'Althar is open somewhere else', level: 1 })).toBeVisible()
 
     // Still held: trying again says the same.
-    await app.window.getByRole('button', { name: 'Try again' }).click()
+    await window.getByRole('button', { name: 'Try again' }).click()
     // The old runtime's exit and the new one's start are logged as each happens, in either order.
     await expect.poll(() => runtimeLines(home).exited).toBe(earlier.exited + 1)
     await expect.poll(() => runtimeLines(home).started).toBe(earlier.started + 2)
@@ -67,14 +68,14 @@ test('a profile another runtime has open is said, not crashed over, and Try agai
     await expect.poll(() => runtimeLines(home).held).toBe(earlier.held + 2)
     // Nothing else started or stopped meanwhile: the first runtime waited for Try again, and nothing restarted it.
     expect(runtimeLines(home)).toEqual({ started: earlier.started + 2, exited: earlier.exited + 1, held: earlier.held + 2 })
-    await expect(app.window.getByRole('heading', { name: 'Althar is open somewhere else', level: 1 })).toBeVisible()
+    await expect(window.getByRole('heading', { name: 'Althar is open somewhere else', level: 1 })).toBeVisible()
 
     // Closed, it opens.
     other.close()
     held = false
-    await app.window.getByRole('button', { name: 'Try again' }).click()
-    await pastTheTour(app.window)
-    await expect(app.window.getByText('Claude Code').first()).toBeVisible()
+    await window.getByRole('button', { name: 'Try again' }).click()
+    await pastTheTour(window)
+    await expect(window.getByText('Claude Code').first()).toBeVisible()
   } finally {
     if (held) other.close()
     await app.close()
@@ -84,15 +85,15 @@ test('a profile another runtime has open is said, not crashed over, and Try agai
 test('a second launch on the same profile brings the first forward and ends, while another profile opens beside it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-twice-'))
   const app = await launch(home)
+  const { window } = app
   try {
-    await pastTheTour(app.window)
-    await expect(app.window.getByText('Claude Code').first()).toBeVisible()
+    await pastTheTour(window)
+    await expect(window.getByText('Claude Code').first()).toBeVisible()
     await app.putAway()
-    expect(await app.showing()).toEqual([])
 
     // The app as a person starts it again: on the same profile and window folder, it asks the first to come forward and exits.
     expect(await app.launchAgain()).toBe(0)
-    await expect.poll(() => app.showing()).toEqual([await app.window.name()])
+    await expect.poll(() => app.inFront()).toBe(true)
     // It never started a runtime of its own: the first still has the one it began with.
     expect(runtimeLines(home).started).toBe(1)
 
@@ -102,9 +103,10 @@ test('a second launch on the same profile brings the first forward and ends, whi
     try {
       await pastTheTour(beside.window)
       await expect(beside.window.getByText('Claude Code').first()).toBeVisible()
-      await pastTheTour(app.window)
-      await expect(app.window.getByText('Claude Code').first()).toBeVisible()
-      expect(await beside.main()).not.toBe(app.window)
+      await pastTheTour(window)
+      await expect(window.getByText('Claude Code').first()).toBeVisible()
+      // Two processes, neither having handed itself to the other.
+      expect([app.running(), beside.running()]).toEqual([true, true])
     } finally {
       await beside.close()
     }

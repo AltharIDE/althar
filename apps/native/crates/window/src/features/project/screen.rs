@@ -14,11 +14,12 @@ use althar_kit_chrome::room_switch::ArtifactsNews;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement,
-    Render, Styled, Subscription, Task, Window, div,
+    AnyElement, AnyView, App, AppContext, Context, Entity, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement, Render, Styled, Subscription, Task, Window, div, px,
 };
 use jiff::Timestamp;
 
+use super::header_reads::{HeaderReads, made_of};
 use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
@@ -44,14 +45,18 @@ use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::thread::host_view::Over;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, taken};
+use crate::views::{Goes, host, taken};
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
+
+/// The least of the board what opens over it leaves, about a lane; less, and it takes all of it.
+const LANE: f64 = 240.;
 
 /// Makes the project's settings, beside its board, which says what trackers its tasks are on.
 pub type MakesSettings =
@@ -95,6 +100,8 @@ pub struct ProjectScreen {
     foot: Entity<FootView>,
     /// A new terminal opens in its first repository, by its name.
     repositories: Watch<Vec<ProjectRepository>>,
+    /// What its header says beside its board.
+    header: HeaderReads,
     /// While it shows, the window knows a screen of this project can take words.
     showing: Option<Showing>,
     goes: Goes,
@@ -214,6 +221,7 @@ impl ProjectScreen {
             .kept()
             .and_then(|kept| room_of(kept.rooms.get(model.project_id())?))
             .unwrap_or(Room::Both);
+        let header_of = model.project_id().to_owned();
         ProjectScreen {
             ticks: Ticks::new(&scope),
             scope: scope.clone(),
@@ -234,6 +242,7 @@ impl ProjectScreen {
             coordinators,
             foot,
             repositories,
+            header: HeaderReads::new(&workspace, &header_of, &scope),
             showing: None,
             goes,
             room,
@@ -340,6 +349,7 @@ impl ProjectScreen {
             let shows = self.shown && (panes.talk || panes.board);
             talk.update(cx, |talk, cx| {
                 talk.set_docked(panes.board && !panes.talk, cx);
+                talk.set_over_board(panes.board && panes.talk, cx);
                 talk.set_shown(shows, cx);
             });
         }
@@ -509,6 +519,7 @@ impl ProjectScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.repositories.set_shown(shown);
+        self.header.set_shown(shown);
         self.follow(cx);
         self.ready = self.board.read(cx).ready();
         cx.notify();
@@ -550,6 +561,9 @@ impl ProjectScreen {
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
             settings.read(cx).came_forward();
+        }
+        if let Some(talk) = &self.talk {
+            talk.read(cx).came_forward();
         }
     }
 
@@ -606,6 +620,11 @@ impl ProjectScreen {
             return false;
         }
         // The home's panes: away from it, the pane picked goes back to it, showing.
+        if keystroke.key == "escape"
+            && (self.talk.as_ref()).is_some_and(|talk| talk.read(cx).close_opened())
+        {
+            return true;
+        }
         let pane = match keystroke.key.as_str() {
             "c" => Pane::Talk,
             "b" => Pane::Board,
@@ -655,6 +674,7 @@ impl ProjectScreen {
     }
 
     fn asked(&mut self, intent: ProjectIntent, cx: &mut Context<ProjectScreen>) {
+        let was = self.room;
         match intent {
             ProjectIntent::Room(room) => {
                 if let Some(home) = home_of(room) {
@@ -684,6 +704,12 @@ impl ProjectScreen {
         self.tabs.view(self.model.project_id(), self.room.as_str());
         self.follow(cx);
         cx.notify();
+        if was == Room::Settings
+            && self.room != Room::Settings
+            && let Some(settings) = &self.settings
+        {
+            settings.update(cx, |settings, cx| settings.put_away(cx));
+        }
     }
 }
 
@@ -771,8 +797,44 @@ impl Render for ProjectScreen {
         });
         self.width
             .resized(f64::from(f32::from(window.viewport_size().width)));
+        let all = self.repositories.data();
+        let listing = all.as_deref().map(Vec::as_slice);
+        let trackers = self.header.trackers(lanes.as_ref());
+        let opens = host(cx);
+        let parts = made_of(
+            listing,
+            listed
+                .as_ref()
+                .map_or(&[], |one| one.repositories.as_slice()),
+            (self.model.conversation().head())
+                .as_ref()
+                .and_then(|head| head.host.as_ref()),
+            &trackers,
+            Rc::new(move |url| opens.open_page(url)),
+        );
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
+        // What is open beside the conversation goes over the board, against the conversation (`BoardWorkbench`).
+        let above = Over {
+            room: f64::from(f32::from(window.viewport_size().width) - width),
+            keep: LANE,
+            edge: match self.swapped {
+                true => Edge::Start,
+                false => Edge::End,
+            },
+        };
+        let talk = self.talk.clone().filter(|_| panes.talk && panes.board);
+        let swapped = self.swapped;
+        let opened = talk
+            .and_then(|talk| talk.update(cx, |talk, cx| talk.workbench(Some(above), window, cx)))
+            .map(|(width, drawn)| {
+                let held = div().absolute().top_0().bottom_0().w(px(width)).occlude();
+                match swapped {
+                    true => held.right_0(),
+                    false => held.left_0(),
+                }
+                .child(drawn)
+            });
         project(
             ProjectShown {
                 name: &name,
@@ -794,11 +856,13 @@ impl Render for ProjectScreen {
                 over,
                 docked,
                 board: div()
+                    .relative()
                     .size_full()
                     .flex()
                     .flex_col()
                     .children(failed)
                     .child(div().flex_1().min_h_0().child(self.board.clone()))
+                    .children(opened)
                     .into_any_element(),
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
@@ -806,6 +870,8 @@ impl Render for ProjectScreen {
                     Room::Artifacts => Some(self.artifacts.clone().into_any_element()),
                     _ => None,
                 },
+                parts,
+                settings_need_you: self.header.settings_need_you(listing, &trackers),
                 artifacts: (self.room != Room::Artifacts)
                     .then(|| news_of(self.artifacts.read(cx).model()))
                     .flatten(),

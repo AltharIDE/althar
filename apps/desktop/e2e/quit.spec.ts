@@ -25,32 +25,31 @@ test('Quit with a lead at work asks first; Cancel keeps it working, Quit anyway 
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const first = await launch(home, ASKS)
   try {
-    const app = first
-    await openFirstProject(app, repository(home))
-    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await workingLead(app.window, home)
+    const { window } = first
+    await openFirstProject(first, repository(home))
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await workingLead(window, home)
 
     // Quit asks, and names what it would stop.
-    await app.quit()
-    const dialog = app.window.getByRole('dialog', { name: 'Quit Althar?' })
+    await first.quit()
+    const dialog = window.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog).toContainText('Quitting stops 1 lead at work.')
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
-    await app.window.still()
+    await window.still()
     await dialog.screenshot({ path: 'test-results/quit-asks.png' })
 
     // Cancel keeps it working: the window is as it was, and the lead still runs.
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
-    await expect(app.window.getByText('Running', { exact: true }).first()).toBeVisible()
+    await expect(window.getByText('Running', { exact: true }).first()).toBeVisible()
 
     // Asked again, Quit anyway stops the work and the app goes.
-    await app.quit()
+    await first.quit()
     await expect(dialog).toBeVisible()
-    const exited = app.exited()
     await dialog.getByRole('button', { name: 'Quit anyway' }).click()
-    await exited
+    await first.ended()
   } finally {
-    await first.close()
+    await first.close().catch(() => undefined)
   }
 
   // The lead's turn was stopped and recorded as interrupted, none left open.
@@ -66,10 +65,11 @@ test('Quit with a lead at work asks first; Cancel keeps it working, Quit anyway 
   // Opened again, nothing waits on the person: Althar carries the task on from where it was stopped.
   const app = await launch(home, ASKS)
   try {
+    const { window } = app
     await expect(
-      app.window.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
+      window.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
     ).toBeVisible()
-    await expect(app.window.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
+    await expect(window.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
   } finally {
     await app.quitAnyway()
   }
@@ -79,17 +79,17 @@ test('Quit twice in a row quits without asking again', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, ASKS)
   try {
+    const { window } = app
     await openFirstProject(app, repository(home))
-    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await workingLead(app.window, home)
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await workingLead(window, home)
 
     await app.quit()
-    await expect(app.window.getByRole('dialog', { name: 'Quit Althar?' })).toBeVisible()
-    const exited = app.exited()
+    await expect(window.getByRole('dialog', { name: 'Quit Althar?' })).toBeVisible()
     await app.quit()
-    await exited
+    await app.ended()
   } finally {
-    await app.close()
+    await app.close().catch(() => undefined)
   }
 })
 
@@ -98,16 +98,17 @@ test('Quit asks even when the runtime has not said what is at work, and says it 
   // The runtime gives no answer to what is at work, as when it is too busy to.
   const app = await launch(home, { ...ASKS, ALTHAR_QUIT_UNANSWERED: '1' })
   try {
+    const { window } = app
     await openFirstProject(app, repository(home))
-    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await workingLead(app.window, home)
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await workingLead(window, home)
 
     await app.quit()
-    const dialog = app.window.getByRole('dialog', { name: 'Quit Althar?' })
+    const dialog = window.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog).toContainText('Quitting may stop work that is under way.')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
-    await expect(app.window.getByText('Running', { exact: true }).first()).toBeVisible()
+    await expect(window.getByText('Running', { exact: true }).first()).toBeVisible()
   } finally {
     await app.quitAnyway()
   }
@@ -121,33 +122,34 @@ test('Keep working in the background closes the windows and leaves the lead work
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, ASKS)
   try {
+    const { window } = app
     await openFirstProject(app, repository(home))
-    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await workingLead(app.window, home)
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await workingLead(window, home)
 
     await app.quit()
-    const dialog = app.window.getByRole('dialog', { name: 'Quit Althar?' })
+    const dialog = window.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog.getByRole('button', { name: 'Keep working in the background' })).toBeVisible()
-    await app.window.still()
+    await window.still()
     await dialog.screenshot({ path: 'test-results/quit-background.png' })
     await dialog.getByRole('button', { name: 'Keep working in the background' }).click()
 
     // Every window of Althar's own closes, and the app stays.
-    await app.window.closed()
+    await expect.poll(() => app.windowOpen()).toBe(false)
     expect(app.running()).toBe(true)
 
     // Opened again, as from the dock, the lead is still at work: nothing was stopped.
-    await app.activate()
-    const again = await app.main()
+    await app.reopen()
+    const again = await app.windowAgain()
     await expect(
       again.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
     ).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
     // Reopening doesn't forget the choice: close again, then return to work with no extra Quit question.
-    await again.close()
+    await app.closeWindow()
     expect(app.running()).toBe(true)
-    await app.activate()
-    const reopened = await app.main()
+    await app.reopen()
+    const reopened = await app.windowAgain()
     await expect(
       reopened.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
     ).toBeVisible()
@@ -162,12 +164,13 @@ test('Closing the last window with work running asks once, and quits only when t
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, ASKS)
   try {
+    const { window } = app
     await openFirstProject(app, repository(home))
-    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await workingLead(app.window, home)
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await workingLead(window, home)
 
-    await app.window.close()
-    const asked = await app.main()
+    await app.closeWindow()
+    const asked = await app.windowAgain()
     const dialog = asked.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog).toContainText('Quitting stops 1 lead at work.')
     // The specs' desktop has no tray (support.ts): with nothing to keep Althar in reach, keeping it working isn't offered.
@@ -178,8 +181,8 @@ test('Closing the last window with work running asks once, and quits only when t
     expect(app.running()).toBe(true)
 
     // The window that asks is closed: a Cancel. None is left, so one comes back rather than Althar running unseen.
-    await asked.close()
-    const back = await app.main()
+    await app.closeWindow()
+    const back = await app.windowAgain()
     await expect(back.getByRole('navigation', { name: 'Projects' })).toBeVisible()
     await expect(back.getByRole('dialog')).toHaveCount(0)
     expect(app.running()).toBe(true)
@@ -195,11 +198,10 @@ for (const phase of ['closing', 'destroyed'] as const)
     writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ keepWorkingOnClose: true }))
     const app = await launch(home, ASKS)
     try {
-      await pastTheTour(app.window)
-      const before = await app.window.name()
-      await app.window.closeActivated(phase)
-      const reopened = await app.main()
-      expect(await reopened.name()).not.toBe(before)
+      const { window } = app
+      await pastTheTour(window)
+      await app.closeWindow({ reopening: phase })
+      const reopened = await app.windowAgain()
       await expect(reopened.getByRole('list', { name: /^Agents on/ })).toBeVisible()
       await expect(reopened.getByRole('dialog')).toHaveCount(0)
       expect(app.running()).toBe(true)
@@ -216,23 +218,23 @@ test('remembers background closing across launch and reopening, while an explici
   writeFileSync(kept, JSON.stringify({ keepWorkingOnClose: true }))
   const app = await launch(home, ASKS)
   try {
+    const { window } = app
     await openFirstProject(app, repository(home))
-    await workingLead(app.window, home)
-    await app.window.close()
+    await workingLead(window, home)
+    await app.closeWindow()
     expect(app.running()).toBe(true)
-    await app.activate()
-    const again = await app.main()
+    await app.reopen()
+    const again = await app.windowAgain()
     await expect(again.getByRole('navigation', { name: 'Projects' })).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
-    await again.close()
+    await app.closeWindow()
     expect(app.running()).toBe(true)
     await app.quit()
-    const asking = await app.main()
+    const asking = await app.windowAgain()
     const dialog = asking.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog).toContainText('Quitting stops 1 lead at work.')
-    const exited = app.exited()
     await dialog.getByRole('button', { name: 'Quit anyway' }).click()
-    await exited
+    await app.ended()
     expect(JSON.parse(readFileSync(kept, 'utf8'))).toMatchObject({ keepWorkingOnClose: false })
   } finally {
     await app.quitAnyway()

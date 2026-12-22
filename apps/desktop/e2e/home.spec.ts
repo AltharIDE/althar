@@ -98,7 +98,7 @@ test('says from the home how hard the computer works, and opens Althar’s setti
       await expect.poll(() => readFileSync(join(home, 'profile', 'desktop.json'), 'utf8')).toContain('"edge": "menu"')
       // While Althar is in front, its mark leaves the menu bar: the person goes to another app to see it there, and comes back.
       await app.attention.away(true)
-      await expect.poll(async () => (await app.tray.island()) === undefined && (await app.tray.open())).toBe(true)
+      await expect.poll(async () => (await app.tray.island()) === undefined && (await app.sheetMade())).toBe(true)
       await app.attention.away(false)
     } else {
       // Nothing to choose: where it is, in words.
