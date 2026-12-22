@@ -57,6 +57,8 @@ pub struct ProjectShown<'a> {
     pub divider: Option<AnyElement>,
     /// Drawn by the screen; this places it.
     pub conversation: AnyElement,
+    /// The conversation's composer, under the board while the conversation is hidden.
+    pub docked: Option<AnyElement>,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
     pub board: AnyElement,
 }
@@ -250,7 +252,12 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     }
     // The board names its own region.
     if shown.panes.board {
-        rooms = rooms.child(el(&STYLES, "board").element(shown.board));
+        let mut board = el(&STYLES, "board").element(shown.board);
+        // The conversation hidden, its composer stays under the board.
+        if let Some(composer) = shown.docked {
+            board = board.child(el(&STYLES, "dock").element(composer));
+        }
+        rooms = rooms.child(board);
     }
     let mut window = el(&STYLES, "window")
         .on(div().id(id_of("window")).size_full())

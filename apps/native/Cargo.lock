@@ -666,6 +666,7 @@ dependencies = [
  "althar-kit-composer",
  "althar-kit-coordinator",
  "althar-kit-home",
+ "althar-kit-outputs",
  "althar-kit-reads",
  "althar-kit-screens",
  "althar-kit-setup",
