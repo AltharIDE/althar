@@ -347,3 +347,11 @@ fn says_whether_the_newest_release_can_add_a_worker() {
         "host-v0.1.0 publishes no althar-worker.sh, althar-host-release.pub, althar-host-linux-x64.json: it came before workers."
     );
 }
+
+#[test]
+fn reads_a_manifest_given_whole_as_a_data_address() {
+    let read = |url: &str| althar_shell::workspaces::release::fetch(url, &Cancel::new());
+    let answer = read("data:application/json;base64,eyJhIjoxfQ==").unwrap();
+    assert_eq!((answer.status, answer.body), (200, b"{\"a\":1}".to_vec()));
+    assert!(read("data:application/json;base64,not base64").is_err());
+}

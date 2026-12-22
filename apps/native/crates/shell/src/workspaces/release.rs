@@ -326,7 +326,16 @@ pub type Fetch<'a> = &'a dyn Fn(&str, &Cancel) -> Result<Response, String>;
 const LOOK: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The network as it is, for a [`ReleaseSource`].
+///
+/// A release of your own may be its manifest whole, as a data address, which Electron's `fetch` reads too.
 pub fn fetch(url: &str, _: &Cancel) -> Result<Response, String> {
+    if let Some(said) = url.strip_prefix("data:application/json;base64,") {
+        let body = base64::engine::general_purpose::STANDARD.decode(said);
+        return Ok(Response {
+            status: 200,
+            body: body.map_err(|error| error.to_string())?,
+        });
+    }
     let answer = net::agent_for(url, Some(LOOK))
         .get(url)
         .header("accept", "application/json")

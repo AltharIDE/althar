@@ -1,7 +1,6 @@
 import { type ChildProcess, execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, extname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'

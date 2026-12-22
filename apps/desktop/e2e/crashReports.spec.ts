@@ -5,6 +5,9 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
+import { appKind, expect as expectDriven, launch as launchDriven, type Win } from './driver/driver'
+import { openMadeProject as openDriven, pastTheTour as pastTourDriven, toFirstProject as toFirstDriven } from './driver/flows'
+import { crashNative } from './driver/internals'
 import { posthog, type Sent } from './fakePosthog'
 import { launch, openMadeProject, pastTheTour, still, toFirstProject } from './support'
 
@@ -16,6 +19,10 @@ import { launch, openMadeProject, pastTheTour, still, toFirstProject } from './s
  * minidump. Once the switch is off, nothing leaves. PostHog here is a
  * server on this computer (fakePosthog.ts). On Electron's own driver, as the errors are thrown in the page and in main,
  * and the page's process is crashed; crashes.spec.ts has a handled error, on either app.
+ *
+ * The native app is one process with no page: its counterpart crashes it (SIGSEGV), and reads the crash said on the next
+ * launch, once, and nothing said of one had while the switch is off. Errors thrown and uncaught, and what is masked in
+ * their messages, it doesn't check: nothing outside the app can raise one in it.
  */
 
 /** The crash reports among what PostHog was sent, as which process and what type. */
@@ -25,6 +32,7 @@ const crashes = (events: ReadonlyArray<Sent>) =>
     .map((event) => `${event.properties.process} ${event.properties.$exception_list?.[0]?.type}`)
 
 test('sends crash reports, masked, while their switch is on, a native crash on the next launch, and nothing once it is off', async () => {
+  test.skip(appKind() === 'native', 'Errors are thrown in Electron’s page and main; the native app’s test is below')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -139,6 +147,88 @@ test('sends crash reports, masked, while their switch is on, a native crash on t
     expect(values()).toEqual(['After the switch went on again'])
   } finally {
     await electronApp.close()
+    await fake.close()
+  }
+})
+
+/** Crash reports' switch under About Althar, where ⌘⇧, goes once the bar is there. */
+const aboutSwitch = async (page: Win) => {
+  await page.getByRole('button', { name: /^Althar settings/ }).waitFor()
+  await page.keyboard.press('ControlOrMeta+Shift+Comma')
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
+  return page.getByRole('main').getByRole('switch', { name: 'Crash reports' })
+}
+
+test('says the native app’s crash on the next launch, once, and nothing of one had while the switch is off', async () => {
+  test.skip(appKind() !== 'native', 'The native app’s; Electron’s test is above')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  repository(projects)
+  const fake = await posthog()
+  const open = () => launchDriven(home, { ALTHAR_FAKE_POSTHOG: fake.url })
+  let app = await open()
+  try {
+    // Asked once, on the welcome's agents, as one quiet line with its switch: on until it is turned off.
+    await pastTourDriven(app.window)
+    await expectDriven(app.window.getByRole('switch', { name: 'Crash reports' })).toHaveAttribute('aria-checked', 'true')
+    await expectDriven(app.window.getByRole('dialog')).toHaveCount(0)
+    await expectDriven(app.window.getByRole('list', { name: /^Agents on/ })).toBeVisible()
+    await crashNative(home)
+  } finally {
+    await app.close()
+  }
+
+  // Opened again: the crash, once.
+  app = await open()
+  try {
+    await expect.poll(() => crashes(fake.events)).toContain('main Native crash')
+    expect(crashes(fake.events).filter((crash) => crash === 'main Native crash')).toHaveLength(1)
+    const sent = JSON.stringify(fake.events)
+    expect(sent).not.toContain(home)
+    expect(sent).not.toMatch(/context_line|pre_context|post_context/)
+    expect(fake.events.every((event) => event.properties.$process_person_profile === false)).toBe(true)
+
+    // Off in Settings, then a crash: nothing of it is sent, on the next launch either.
+    await toFirstDriven(app.window)
+    await app.window
+      .getByRole('list', { name: 'Repositories for the project' })
+      .getByRole('checkbox', { name: /kestrel/ })
+      .click()
+    await app.window.getByRole('button', { name: /Make the project/ }).click()
+    await openDriven(app.window)
+    const crashReports = await aboutSwitch(app.window)
+    await expectDriven(crashReports).toHaveAttribute('aria-checked', 'true')
+    await crashReports.click()
+    await expectDriven(crashReports).toHaveAttribute('aria-checked', 'false')
+    const kept = () => (JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8')) as { crashReports?: boolean }).crashReports
+    await expect.poll(kept).toBe(false)
+    await crashNative(home)
+  } finally {
+    await app.close()
+  }
+
+  // Opened with it off, then turned on: a crash had while it was off is never sent, and the next one is, once.
+  const before = fake.events.length
+  app = await open()
+  try {
+    const crashReports = await aboutSwitch(app.window)
+    await expectDriven(crashReports).toHaveAttribute('aria-checked', 'false')
+    await crashReports.click()
+    await expectDriven(crashReports).toHaveAttribute('aria-checked', 'true')
+    await expect
+      .poll(() => (JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8')) as { crashReports?: boolean }).crashReports)
+      .toBe(true)
+    await crashNative(home)
+  } finally {
+    await app.close()
+  }
+  app = await open()
+  try {
+    await expect.poll(() => crashes(fake.events.slice(before))).toContain('main Native crash')
+    expect(crashes(fake.events.slice(before))).toEqual(['main Native crash'])
+  } finally {
+    await app.close()
     await fake.close()
   }
 })

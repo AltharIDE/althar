@@ -59,6 +59,11 @@ impl FilePicture {
         }
     }
 
+    /// What was read at its path; none yet, and where it can't be.
+    pub fn read(&self) -> Option<Rc<CodeText>> {
+        self.read.data()
+    }
+
     /// The picture, or its words while it is read and where it can't be.
     pub fn shown(&self) -> Pictured {
         let data: Option<Rc<CodeText>> = self.read.data();
