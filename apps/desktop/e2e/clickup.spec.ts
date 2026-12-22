@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Locator, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, projectSettings } from './support'
+import { expect, launch, type Loc } from './driver/driver'
+import { openFirstProject, projectSettings } from './driver/flows'
 
 /*
  * ClickUp, as a person connects it: in Settings, under Code hosts and
@@ -15,14 +16,14 @@ import { launch, openFirstProject, projectSettings } from './support'
  * ClickUp is a comment on the task. Shots: test-results/clickup-*.png.
  */
 
-const shoot = (part: Locator, name: string) =>
-  part.screenshot({ path: `test-results/clickup-${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = (part: Loc, name: string) => part.screenshot({ path: `test-results/clickup-${name}.png`, animations: 'disabled' })
 
 test('connects ClickUp by a pasted personal token, and the project can stop linking pull requests on issues', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_CONNECTORS: 'demo' })
+  const app = await launch(home, { ALTHAR_FAKE_CONNECTORS: 'demo' })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page
       .getByRole('navigation', { name: 'Settings' })
@@ -55,9 +56,9 @@ test('connects ClickUp by a pasted personal token, and the project can stop link
     await expect(link).toHaveAttribute('aria-checked', 'true')
     await link.click()
     await expect(link).toHaveAttribute('aria-checked', 'false')
-    // The rule's row, under its kin: what moves and links issues along with a task.
-    await shoot(page.locator('section').filter({ has: link }).last(), 'link-issues-off')
+    await link.scrollIntoViewIfNeeded()
+    await shoot(page.getByRole('main'), 'link-issues-off')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

@@ -28,6 +28,8 @@ export interface Element {
   readonly placeholder: string | null
   readonly bounds: Box
   readonly visible: boolean
+  /** Under a modal dialog: a browser hides it from what finds parts by their role. */
+  readonly under?: boolean
   /** The first line painted since it began: those before it are of what it is over, as a dialog is over a page. */
   readonly from?: number
   /** One past the last line painted in it: each from `from` up to it is its own, scrolled out of it or not. */
@@ -126,15 +128,13 @@ const runsOf = (line: Line): ReadonlyArray<Line> =>
 /** What a line says on the page: whole, where it is drawn cut. */
 const saidIn = (line: Line) => line.whole ?? line.text
 
-/**
- * Whether a line is painted inside a part: as the part was, wherever it is scrolled to, or in its box, over it and not
- * under it, as a page's is under a dialog.
- */
-const paintedIn = (element: Element, line: Line) => {
-  const at = line.at ?? Infinity
-  const from = element.from ?? 0
-  return at >= from && (at < (element.to ?? 0) || holds(element.bounds, centre(line.bounds)))
-}
+/** Whether a line is painted inside a part: over it, not under it, as a page's is under a dialog. */
+const paintedIn = (element: Element, line: Line) =>
+  (line.at ?? Infinity) >= (element.from ?? 0) && holds(element.bounds, centre(line.bounds))
+
+/** Whether a line was painted as a part was: its own, wherever it is scrolled to. */
+const paintedAs = ({ from, to }: Element, { at }: Line) =>
+  at !== undefined && from !== undefined && to !== undefined && at >= from && at < to
 
 /** How far out of its part a line kept for a screen reader starts: its margin, as `VisuallyHidden` has it. */
 const UNSEEN = 2
@@ -146,6 +146,13 @@ const startsIn = (box: Box, line: Box) =>
 /** The lines of text painted inside a part. */
 const linesIn = (tree: Tree, element: Element) =>
   tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
+
+/** The lines painted in a part that are scrolled or cut out of its sight, which the web's text content has too. */
+const outOfSight = (tree: Tree, element: Element) =>
+  tree.texts
+    .filter((line) => paintedAs(element, line) && !holds(element.bounds, centre(line.bounds)))
+    .filter((line) => line.visible || !startsIn(element.bounds, line.bounds))
+    .flatMap(runsOf)
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
@@ -178,11 +185,21 @@ export const textOf = (tree: Tree, found: Found): string =>
   'line' in found ? saidIn(found.line) : inReadingOrder(linesIn(tree, found.element)).map(saidIn).join(' ')
 
 /**
+ * All the lines in a part: as they are read, or, where some are scrolled out of sight, as they were painted, since what is
+ * scrolled away lies on the rows of what is over it.
+ */
+const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
+  const [seen, unseen] = [linesIn(tree, element), outOfSight(tree, element)]
+  return unseen.length === 0 ? inReadingOrder(seen) : [...seen, ...unseen].toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
+}
+
+/**
  * What a part holds, as Playwright reads the web's text content: what is drawn in it, and a menu item's description where the
  * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
  */
 export const contentOf = (tree: Tree, found: Found): string => {
-  const drawn = textOf(tree, found)
+  const lines = 'line' in found ? [found.line] : allIn(tree, found.element)
+  const drawn = lines.map(saidIn).join(' ')
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
@@ -240,7 +257,7 @@ export const attributeOf = (found: Found, name: AriaAttribute): string | null =>
 const inside = (outer: Found | undefined, inner: Found): boolean => {
   if (outer === undefined) return true
   if ('line' in outer) return false
-  if ('line' in inner) return paintedIn(outer.element, inner.line)
+  if ('line' in inner) return paintedIn(outer.element, inner.line) || paintedAs(outer.element, inner.line)
   const { path } = outer.element
   return inner.element.path.length > path.length && path.every((id, index) => inner.element.path[index] === id)
 }
@@ -257,6 +274,7 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   return tree.elements.filter(
     (element) =>
       element.role !== null &&
+      element.under !== true &&
       roles.includes(element.role) &&
       (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
       // One that says no level is still a heading: a screen not on the kit's engine says none.
