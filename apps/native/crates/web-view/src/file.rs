@@ -99,7 +99,7 @@ impl FilePage {
                 let view = cx.new(|cx| PageView::watching(shown, page, events, cx));
                 self.page = Some((view, page));
             }
-            Err(why) => self.failed = Some(format!("{why:?}").into()),
+            Err(why) => self.failed = Some(why.words().into()),
         }
     }
 

@@ -99,6 +99,7 @@ use crate::features::connections::panel_view::connect_panel;
 use crate::features::connections::walk::{Connect, Opens as Walks};
 use crate::features::finder::reveal_search::{Hears, on_wanted, take_for};
 use crate::features::foot::view::{FootAt, FootView, OnHelp};
+use crate::features::project::talk_view::PILL;
 use crate::features::project::worker_placement::{worker_name, worker_name_of};
 use crate::features::report::words::About;
 use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
@@ -314,6 +315,8 @@ pub struct TaskScreen {
     ticks: Ticks,
     /// Shown inside another screen: its conversation alone, with its composer, and no header, faces or keys of its own.
     within: bool,
+    /// How far the pill over its top reaches into it, as an aside in a project: none elsewhere.
+    pill: f32,
     /// The artifact's room it is in, where it is an artifact's own chat.
     room: Option<ArtifactRoom>,
     /// Who its lead signs as, where not as itself.
@@ -579,6 +582,7 @@ impl TaskScreen {
             _telling: telling,
             ticks,
             within: false,
+            pill: 0.,
             room: None,
             signed: None,
         };
@@ -926,6 +930,7 @@ impl TaskScreen {
     /// One of a project's coordinator's, with its moves over its composer, its lead signing as the coordinator does.
     pub fn set_parts(&mut self, parts: AsideParts, cx: &mut Context<TaskScreen>) {
         self.signed = Some(words().app.conversation.signed.coordinator.into());
+        self.pill = PILL;
         (self.composer).update(cx, |composer, _| composer.aside = Some(parts));
     }
 
@@ -1729,6 +1734,7 @@ impl TaskScreen {
             .label(words().app.task.view.thread);
         let face = TaskFace::new("task-face")
             .under(self.within)
+            .clear_of(self.pill)
             .blocks(&self.blocks, list)
             .selecting({
                 let model = self.model.clone();
