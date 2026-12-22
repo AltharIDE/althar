@@ -250,8 +250,8 @@ export interface Attention {
   away(is: boolean): Promise<void>
   /** Each notification shown since it was caught. */
   notifications(): Promise<ReadonlyArray<Notified>>
-  /** Clicks the last one. */
-  click(): Promise<void>
+  /** Clicks the last one, or the last of a title. */
+  click(title?: string): Promise<void>
   /** The count on the Dock or the launcher; none until it is set. */
   count(): Promise<number | null>
   /** How many holds keep this computer awake. */
