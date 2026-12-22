@@ -31,7 +31,7 @@ use althar_kit_chrome::task_menu::{
 };
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
 use althar_kit_outputs::{NoOutputs, NoOutputsProps};
-use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
@@ -43,9 +43,9 @@ use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, ListOffset, ListScrollEvent, ListState, ParentElement, Render,
-    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, Keystroke, ListOffset, ListScrollEvent, ListState, ParentElement,
+    Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use jiff::Timestamp;
 
@@ -61,6 +61,8 @@ use super::standing::{
     waits_as_read,
 };
 use super::stuck_view::StuckBy;
+use crate::features::canvases::model::OpenCanvas;
+use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::model::Task as Work;
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::Place;
@@ -141,6 +143,8 @@ pub struct TaskScreen {
     earlier: Earlier,
     at_top: bool,
     beside: Option<AnyView>,
+    /// The canvas shown there, by its id, where it is one.
+    canvas: Option<String>,
     focus: FocusHandle,
     _observing: [Subscription; 2],
     _telling: Task<()>,
@@ -258,6 +262,7 @@ impl TaskScreen {
             earlier: Earlier::default(),
             at_top: false,
             beside: None,
+            canvas: None,
             focus: cx.focus_handle(),
             thread_id,
             _observing: observing,
@@ -303,7 +308,32 @@ impl TaskScreen {
     /// Shows `view` beside the conversation, or nothing.
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TaskScreen>) {
         self.beside = view;
+        self.canvas = None;
         cx.notify();
+    }
+
+    /// Opens a canvas beside the conversation, in place of what is there: comments on it wait in the conversation's draft.
+    pub fn open_canvas(
+        &mut self,
+        open: OpenCanvas,
+        cx: &mut Context<TaskScreen>,
+    ) -> Entity<CanvasScreen> {
+        self.code.close();
+        let id = open.canvas_id.clone();
+        let draft = CanvasDraft {
+            comments: self.model.composing().comments.clone(),
+            key: self.model.draft().to_owned(),
+        };
+        let (live, me) = (self.live.clone(), cx.weak_entity());
+        let screen = cx.new(|cx| {
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
+            };
+            CanvasScreen::new(live, open, Some(draft), close, cx)
+        });
+        self.set_beside(Some(screen.clone().into()), cx);
+        self.canvas = Some(id);
+        screen
     }
 
     pub fn beside(&self) -> Option<&AnyView> {
@@ -807,6 +837,11 @@ impl TaskScreen {
         let mut face = TaskFace::new("task-face")
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
+        // Code opened since takes a canvas's place, as a canvas opened takes its.
+        if self.canvas.is_some() && self.code.is_open() {
+            self.canvas = None;
+            self.beside = None;
+        }
         if let Some(beside) = &self.beside {
             face = face.panel(div().size_full().child(beside.clone()).into_any_element());
         } else {
@@ -820,8 +855,20 @@ impl TaskScreen {
             }
         }
         // What the lead names opens beside the thread, from any part of it.
+        let mut shell = self.code.shell();
+        shell.opened_canvas = self.canvas.clone().map(Into::into);
+        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+            let open = OpenCanvas {
+                canvas_id: canvas.canvas_id.to_string(),
+                version: canvas.version,
+                follow: false,
+            };
+            let _ = me_too.update(cx, |this, cx| {
+                this.open_canvas(open, cx);
+            });
+        }));
         el(&STYLES, "face")
-            .element(ThreadShellProvider::new(self.code.shell(), face))
+            .element(ThreadShellProvider::new(shell, face))
             .into_any_element()
     }
 

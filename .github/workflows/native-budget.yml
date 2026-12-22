@@ -41,8 +41,8 @@ jobs:
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
-      # As root where the system tells what another process holds only to it.
-      ROOT: ${{ matrix.os != 'windows-2025' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || '' }}
+      # As root on Linux, which tells only it what page another process holds.
+      ROOT: ${{ matrix.os == 'ubuntu-24.04' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -72,6 +72,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      # Its folder for what is temporary is said by a short name on Windows (`RUNNER~1`), which git's own paths don't match.
+      - if: runner.os == 'Windows'
+        run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Electron
         run: eval "$ROOT bun run budget ${{ matrix.scenario }} --settle 40 --samples 3 --shots"
       - name: The native app
@@ -92,5 +95,6 @@ jobs:
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.log
+            ${{ runner.temp }}/althar-budget/**/profile/logs/*.log
           if-no-files-found: ignore
           retention-days: 14

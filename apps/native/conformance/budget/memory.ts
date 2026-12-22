@@ -244,7 +244,11 @@ export const footprintIn = (said: string): number | undefined => {
 
 /** A process's `phys_footprint`, what Activity Monitor's Memory column shows and macOS counts against it. */
 const macFootprint = (pid: number): Held | undefined => {
-  const said = spawnSync('footprint', ['-f', 'bytes', '-p', String(pid)], { encoding: 'utf8' })
+  const asks = ['footprint', '-f', 'bytes', '-p', String(pid)]
+  let said = spawnSync(asks[0]!, asks.slice(1), { encoding: 'utf8' })
+  // A hardened app's is said to root alone, whom it is asked as where that takes no password (a runner): the app itself never runs so,
+  // since one of root's windows isn't brought to the front, and Chromium draws nothing in a window that isn't seen.
+  if (footprintIn(said.stdout) === undefined) said = spawnSync('sudo', ['-n', ...asks], { encoding: 'utf8' })
   const mb = footprintIn(said.stdout)
   if (mb !== undefined) return { mb, detail: {} }
   // Gone while it was asked; anything else is a measure not taken, never a zero.
