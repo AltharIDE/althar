@@ -377,12 +377,30 @@ fn dots(cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// A coming thing's picture, `near` times as large, filling the frame it's given.
-pub(super) fn drawn(picture: RoadmapPicture, id: &ElementId, near: f32, cx: &App) -> El {
-    let nearer = |scene: El| match near == 1. {
+/// A scene on the frame's dotted table, `near` times as large.
+pub(crate) fn framed(scene: El, id: &ElementId, near: f32, cx: &App) -> El {
+    part("frame")
+        .id(id.clone())
+        .attr("aria-hidden", "true")
+        .element(dots(cx))
+        .child(nearer(scene, near))
+}
+
+fn nearer(scene: El, near: f32) -> El {
+    match near == 1. {
         true => scene,
-        false => scene.style("transform", format!("scale({near})")),
-    };
+        // About the frame's middle, whatever room it would take as it is.
+        false => scene
+            .style("position", "absolute")
+            .style("left", "50%")
+            .style("top", "50%")
+            .style("transform", format!("translate(-50%, -50%) scale({near})")),
+    }
+}
+
+/// A coming thing's picture, `near` times as large, filling the frame it's given.
+pub(crate) fn drawn(picture: RoadmapPicture, id: &ElementId, near: f32, cx: &App) -> El {
+    let nearer = |scene: El| nearer(scene, near);
     let (name, scene) = match picture {
         RoadmapPicture::Installer => ("installer", nearer(installer())),
         RoadmapPicture::Trigger => ("trigger", nearer(trigger(id, cx))),
