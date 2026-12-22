@@ -4,11 +4,13 @@
 //! while no work runs, or it installs as they quit.
 //!
 //! This holds where the update stands and what the window is told; the updater itself, which reads the feed,
-//! downloads and installs, is behind [`UpdaterPort`] (updater.rs).
+//! downloads and installs, is behind [`UpdaterPort`] (updater.rs, install.rs).
 
 pub mod feed;
+pub mod install;
 pub mod updater;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -59,7 +61,8 @@ pub trait UpdaterPort: Send + Sync {
     /// Asks the feed for a newer version; one found comes down, its course told to `updates` as electron-updater's
     /// events tell it. An error is why the check failed.
     fn check(&self, updates: &Updating) -> Result<(), String>;
-    /// Installs the update in place and opens the new version; the app then quits.
+    /// Has the update in place open as the new version once it is installed, which happens as the app quits: the caller
+    /// quits it. An error is why it can't be installed.
     fn install(&self) -> Result<(), String>;
     /// Waits out the runtime's gathering of changes, so work that began just before the person pressed Restart has
     /// said so.
@@ -215,7 +218,7 @@ impl Updating {
 
     /// Restarts into the update the person asked for: only one in place, and never while work runs, or while the
     /// runtime hasn't said whether any does. Asked again after a pause, so a turn that began a moment before the press
-    /// is seen. Whether it began. Blocking: on a thread of its own.
+    /// is seen. Whether the app should quit now, which installs the update and opens it. Blocking: on a thread of its own.
     pub fn restart(&self) -> bool {
         let mut began = false;
         self.change(|state| {
@@ -284,12 +287,14 @@ impl Updating {
     }
 }
 
-/// Updates as the app holds them: none at all but in a packaged app that updates itself, which on Linux is an AppImage
-/// (`APPIMAGE` set), as under Electron. Cloned, the same.
+/// Updates as the app holds them: none at all but in a packaged app that updates itself ([`install::Installs::here`]).
+/// Cloned, the same.
 #[derive(Clone, Default)]
 pub struct Updates {
     updating: Option<Updating>,
-    appimage: Option<Arc<updater::AppImageUpdater>>,
+    updater: Option<Arc<updater::Updater>>,
+    /// The system ends the session, and with it whatever an update would be installed by.
+    session_ends: Arc<AtomicBool>,
 }
 
 impl Updates {
@@ -302,12 +307,12 @@ impl Updates {
         opened: impl FnOnce() + Send + 'static,
     ) -> Updates {
         let env = |name: &str| std::env::var(name).ok();
-        let running = env("APPIMAGE").filter(|path| !path.is_empty());
-        let (Some(running), Some(cache), true) = (
-            running,
-            updater::cache_dir(&env),
-            packaged && cfg!(target_os = "linux"),
-        ) else {
+        let Some((installs, cache)) =
+            install::Installs::here(packaged, env("APPIMAGE")).and_then(|installs| {
+                let cache = updater::cache_dir(installs.platform(), &env)?;
+                Some((installs, cache))
+            })
+        else {
             return Updates::default();
         };
         let source = match feed::test_feed(env("ALTHAR_UPDATE_FEED").as_deref()) {
@@ -317,19 +322,19 @@ impl Updates {
                 repo: updater::REPO.to_owned(),
             },
         };
-        let arch = crate::diagnostics::logs::node_arch();
-        let appimage = Arc::new(updater::AppImageUpdater::new(
+        let updater = Arc::new(updater::Updater::new(
             source,
             version,
-            arch,
+            crate::diagnostics::logs::node_arch(),
             cache,
-            running.into(),
+            installs,
         ));
-        let updating = Updating::new(appimage.clone(), changed);
+        let updating = Updating::new(updater.clone(), changed);
         updating.every(opened, FIRST_CHECK, EVERY);
         Updates {
             updating: Some(updating),
-            appimage: Some(appimage),
+            updater: Some(updater),
+            session_ends: Arc::default(),
         }
     }
 
@@ -338,7 +343,8 @@ impl Updates {
         self.updating.as_ref().map(Updating::glance)
     }
 
-    /// Restarts into the update at the person's word, only while no work runs: whether it began. Blocking.
+    /// Restarts into the update at the person's word, only while no work runs: whether the app should quit now, which
+    /// installs it and opens the new version. Blocking.
     pub fn restart(&self) -> bool {
         self.updating.as_ref().is_some_and(Updating::restart)
     }
@@ -362,11 +368,19 @@ impl Updates {
         self.updating.as_ref().and_then(Updating::ready)
     }
 
-    /// Althar quits: an update in place is installed, as electron-updater's `autoInstallOnAppQuit` does.
-    pub fn quitting(&self) {
-        if let Some(appimage) = &self.appimage {
-            appimage.install_on_quit();
+    /// Althar quits, its runtime stopped: an update in place is installed, as electron-updater's `autoInstallOnAppQuit`
+    /// does, and opened where the person asked to restart into it. Why not, where it couldn't be.
+    pub fn quitting(&self) -> Result<(), String> {
+        match &self.updater {
+            Some(updater) if !self.session_ends.load(Ordering::SeqCst) => updater.install_on_quit(),
+            _ => Ok(()),
         }
+    }
+
+    /// Windows is signing the person out or shutting down: Althar quits with no update installed, as the installer
+    /// would be ended half way through. The next quit installs it, as Electron's did.
+    pub fn session_ends(&self) {
+        self.session_ends.store(true, Ordering::SeqCst);
     }
 }
 

@@ -4,7 +4,7 @@
 //! it says nothing); without a window (in stories and prototypes) they stand in, inert. What the bar holds is the
 //! consumer's: the project, the rooms, the work's status, the panels. Its empty stretches drag the window.
 //!
-//! Drawn from `TitleBar.module.css`. `-webkit-app-region` (what drags) is the window's own concern natively.
+//! Drawn from `TitleBar.module.css`, its `-webkit-app-region` done by [`crate::window_drag`].
 
 use std::rc::Rc;
 
@@ -102,7 +102,7 @@ impl Styled for TitleBar {
 }
 
 impl RenderOnce for TitleBar {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let controls = self.props.controls.clone().unwrap_or_else(dot_controls);
         let drawn = self.props.lights == Lights::Drawn;
         // Althar's dots with no window to work keep their old placeholder: the dots alone, coloured as the bar is
@@ -110,7 +110,7 @@ impl RenderOnce for TitleBar {
         let placeholder =
             drawn && self.window.is_none() && controls.look == WindowButtonsLook::Dots;
         let id = self.id.clone();
-        let window = self.window.clone();
+        let window_does = self.window.clone();
         let buttons = move |side: Side| -> Option<WindowButtons> {
             let names = match side {
                 Side::Start => &controls.start,
@@ -131,7 +131,7 @@ impl RenderOnce for TitleBar {
             .buttons(names.clone())
             .side(side)
             .bar_pad(12., 14.);
-            if let Some(window) = &window {
+            if let Some(window) = &window_does {
                 let (close, minimize, toggle) = (
                     window.on_close.clone(),
                     window.on_minimize.clone(),
@@ -150,7 +150,12 @@ impl RenderOnce for TitleBar {
         let end_buttons = buttons(Side::End);
         let mut bar = el(&STYLES, "bar")
             .tag("header")
-            .on(div().id(self.id.clone()).role(Role::Banner))
+            .on(crate::window_drag::drags(
+                div().id(self.id.clone()).role(Role::Banner),
+                &self.id,
+                window,
+                cx,
+            ))
             .observed()
             .attr("data-drag", "")
             .refine(&self.style);

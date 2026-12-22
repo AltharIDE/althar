@@ -633,6 +633,19 @@ fn file(
                             };
                             (by(0, size.width), by(1, size.height))
                         }
+                        // A loop that says where its round starts says its own move from there: what a change of its
+                        // size moves it by too.
+                        true if looped.from != (0., 0.)
+                            && let Some((across, down)) = looped.shift =>
+                        {
+                            let (now, then) = (row.laid.size, rest.laid.size);
+                            (
+                                across * f32::from(now.width)
+                                    + looped.from.0 * f32::from(now.width - then.width),
+                                down * f32::from(now.height)
+                                    + looped.from.1 * f32::from(now.height - then.height),
+                            )
+                        }
                         true => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
                                 let at = centre(row.bounds);
@@ -684,10 +697,11 @@ fn file(
                         entry["rotate"] = json!(round(degrees, 100.));
                     }
                     // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
-                    // round its turned corners, and one scaled, scaled.
+                    // round its turned corners, and one a transition scales, scaled: one that loops says the box
+                    // it is drawn in.
                     if !looped.pseudo {
                         let drawn = turned(row.bounds, looped.rotate.unwrap_or(0.));
-                        let drawn = match looped.scale {
+                        let drawn = match looped.scale.filter(|_| looped.settles) {
                             Some(scale) => Bounds::centered_at(
                                 drawn.center(),
                                 gpui_kit::size(drawn.size.width * scale, drawn.size.height * scale),
