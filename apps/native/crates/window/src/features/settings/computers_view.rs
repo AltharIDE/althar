@@ -10,8 +10,7 @@
 //! Under them, the phones paired with the workspace, each with Remove and, where this window may let it, whether it
 //! approves, and Pair a phone…; in a window that may not pair one, where that's done instead.
 //!
-//! Not ported: reaching this computer from anywhere (`ComputersRelay`), which comes with the person's Althar account; and
-//! Althar Cloud's line, which no workspace has yet.
+//! Not ported: Althar Cloud's line, which no workspace has yet.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,6 +33,7 @@ use althar_kit_setup::computers::worker_sheet::{SignInStep, WorkerSignInView};
 use althar_kit_setup::phones::{
     PairPhoneTile, PhoneApproval, PhoneApprovalActions, PhoneList, PhoneListProps,
 };
+use althar_kit_setup::relay::RelayFar;
 use althar_kit_setup::{
     AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, FewerForNow, SettingGroup, SettingList,
 };
@@ -70,6 +70,7 @@ use crate::shared::computers::worker_reach::{Between, away_facts_of, away_line_o
 use crate::shared::computers::worker_release::WorkerRelease;
 use crate::shared::computers::worker_sign_in::{Step as SignStep, WorkerSignIns};
 use crate::shared::computers::worker_updates::{WorkerUpdates, updated_of};
+use crate::shared::relay::view::RelayPlace;
 use crate::shared::words::device;
 use crate::views::{Goes, Going};
 
@@ -103,6 +104,9 @@ pub struct ComputersSection {
     /// Finished tasks' folders on another workspace's disk: under it, opened out, after its agents at once.
     folders: Option<Rc<TaskFoldersModel>>,
     phones: Rc<PairedPhones>,
+    /// Reaching this computer from anywhere: at the head, and at Add a worker's foot, each signing in in place.
+    relay: Option<RelayPlace>,
+    relay_for_worker: Option<RelayPlace>,
     approvals: Rc<Approvals>,
     /// Pair a phone, over the section until it is closed.
     pairing: Rc<RefCell<Option<Entity<PhonesDialog>>>>,
@@ -167,6 +171,8 @@ impl ComputersSection {
             adder,
             folders: (here.standalone).then(|| TaskFoldersModel::new(workspace.clone(), scope)),
             phones: PairedPhones::new(workspace.clone(), scope),
+            relay: RelayPlace::new(&workspace, host.clone(), scope),
+            relay_for_worker: RelayPlace::new(&workspace, host.clone(), scope),
             approvals: Approvals::new(workspace.clone(), scope),
             pairing: Rc::default(),
             opened: State::new(None, scope),
@@ -463,7 +469,12 @@ impl ComputersSection {
         .workspace_settings(self.settings(around, &here))
         .slots(Some(SLOTS))
         .calls(self.calls(&here, read.as_ref(), around.goes));
-        let mut parts = vec![computers.into_any_element(), self.phones_group(&here, cx)];
+        let phone = self.phones.first_name();
+        let mut parts: Vec<_> = (self.relay.iter())
+            .flat_map(|relay| relay.band(phone.clone()))
+            .collect();
+        parts.push(computers.into_any_element());
+        parts.push(self.phones_group(&here, cx));
         parts.extend(
             self.pairing
                 .borrow()
@@ -489,13 +500,14 @@ impl ComputersSection {
         let devices = self.phones.devices();
         let (workspace, name) = (self.workspace.clone(), here.name.clone());
         let me = cx.entity().downgrade();
-        let pairing = self.pairing.clone();
+        let (pairing, host) = (self.pairing.clone(), self.host.clone());
         let pair = move |cx: &mut App| {
             let (slot, back) = (pairing.clone(), me.clone());
             let dialog = cx.new(|cx| {
                 PhonesDialog::new(
                     workspace.clone(),
                     name.clone(),
+                    host.clone(),
                     move |_, cx| {
                         *slot.borrow_mut() = None;
                         let _ = back.update(cx, |_, cx| cx.notify());
@@ -622,7 +634,7 @@ impl ComputersSection {
         let (ways, types, adds, trusts, again, stops) =
             (adder(), adder(), adder(), adder(), adder(), adder());
         let (checks, reaches, allows, looks) = (adder(), adder(), adder(), adder());
-        Some(
+        let dialog =
             AddWorkerDialog::new("add-worker", here.name.clone(), move |_, _| closes.close())
                 .way(self.adder.way())
                 .on_way(move |way, _, _| ways.set_way(way))
@@ -641,9 +653,13 @@ impl ComputersSection {
                 .code(self.adder.code())
                 .unavailable(self.adder.unavailable())
                 .on_check(move |_, _| looks.check())
-                .checking(self.adder.checking())
-                .into_any_element(),
-        )
+                .checking(self.adder.checking());
+        let offer =
+            (self.relay_for_worker.as_ref()).and_then(|relay| relay.offer(RelayFar::Worker));
+        Some(match offer {
+            Some(offer) => dialog.relay(offer).into_any_element(),
+            None => dialog.into_any_element(),
+        })
     }
 }
 

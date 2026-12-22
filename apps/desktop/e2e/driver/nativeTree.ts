@@ -43,6 +43,8 @@ export interface Element {
 
 export interface Line {
   readonly text: string
+  /** All it says, where it is drawn cut short with an ellipsis; null where it is drawn whole. */
+  readonly whole?: string | null
   readonly bounds: Box
   readonly visible: boolean
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
@@ -148,7 +150,8 @@ export const textOf = (tree: Tree, found: Found): string =>
  * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
  */
 export const contentOf = (tree: Tree, found: Found): string => {
-  const drawn = textOf(tree, found)
+  const lines = 'line' in found ? [found.line] : inReadingOrder(linesIn(tree, found.element))
+  const drawn = lines.map((line) => line.whole ?? line.text).join(' ')
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
@@ -244,6 +247,17 @@ const goesOn = (line: Line, next: Line) => {
   )
 }
 
+/** A line as it is read: with what is set among its words, a picker or a link, which is painted apart from it. */
+export const saidOf = (tree: Pick<Tree, 'texts'>, line: Line): string => {
+  if (line.runs === undefined || line.runs.length === 0) return line.text
+  const among = tree.texts.filter((one) => one !== line && holds(line.bounds, centre(one.bounds)))
+  return [...runsOf(line), ...among]
+    .toSorted((one, other) => one.bounds.x - other.bounds.x)
+    .map((one) => one.text)
+    .join(' ')
+    .replace(/ (?=[,.;:!?)])/g, '')
+}
+
 /** The lines painted, one paragraph's together: a line of text wrapped is painted line by line. */
 const paragraphsOf = (texts: ReadonlyArray<Line>): ReadonlyArray<ReadonlyArray<Line>> => {
   const paragraphs: Array<Array<Line>> = []
@@ -276,7 +290,8 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
 const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
-    const says = (line: Line) => matches(line.text, step.text, step.options.exact)
+    const says = (line: Line) =>
+      matches(line.text, step.text, step.options.exact) || matches(saidOf(tree, line), step.text, step.options.exact)
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {

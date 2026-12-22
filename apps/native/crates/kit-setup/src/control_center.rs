@@ -22,7 +22,7 @@ use althar_kit::{
         Popover, Pressable, Provide, VisuallyHidden, provided,
     },
 };
-use althar_words::words;
+use althar_words::{types::ControlLineText, words};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Element, ElementId, GlobalElementId, InspectorElementId,
     InteractiveElement as _, IntoElement, LayoutId, ParentElement, Pixels, RenderOnce, Role,
@@ -141,7 +141,7 @@ impl ControlCenter {
         }
     }
 
-    /// Its name, where it isn't Settings.
+    /// Its panel's name for a screen reader, in place of "Settings".
     pub fn label(mut self, label: impl Into<SharedString>) -> ControlCenter {
         self.popover = self.popover.label(label);
         self
@@ -687,6 +687,7 @@ pub struct ControlLine {
     /// Its words, set in its own line: they wrap or are cut as the line's style says.
     words: Option<SharedString>,
     children: Vec<AnyElement>,
+    text: ControlLineText,
 }
 
 impl ControlLine {
@@ -695,7 +696,14 @@ impl ControlLine {
             tone,
             words: None,
             children: Vec::new(),
+            text: words().kit.setup.control_line,
         }
+    }
+
+    /// Its own words, where a consumer says them its own way.
+    pub fn text(mut self, text: ControlLineText) -> ControlLine {
+        self.text = text;
+        self
     }
 
     pub fn words(mut self, words: impl Into<SharedString>) -> ControlLine {
@@ -724,10 +732,7 @@ impl RenderOnce for ControlLine {
             line = line.inline(child);
         }
         if yours {
-            line = line.element(VisuallyHidden::new(format!(
-                ", {}",
-                words().kit.setup.control_line.yours
-            )));
+            line = line.element(VisuallyHidden::new(format!(", {}", self.text.yours)));
         }
         line
     }
@@ -768,11 +773,21 @@ impl AgentGlance {
 #[derive(IntoElement)]
 pub struct ControlAgents {
     agents: Vec<AgentGlance>,
+    text: ControlLineText,
 }
 
 impl ControlAgents {
     pub fn new(agents: Vec<AgentGlance>) -> ControlAgents {
-        ControlAgents { agents }
+        ControlAgents {
+            agents,
+            text: words().kit.setup.control_line,
+        }
+    }
+
+    /// Its lines' words, where a consumer says them its own way.
+    pub fn text(mut self, text: ControlLineText) -> ControlAgents {
+        self.text = text;
+        self
     }
 }
 
@@ -783,9 +798,10 @@ fn chip(brand: Option<Brand>, size: f32) -> El {
 
 impl RenderOnce for ControlAgents {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let text = self.text;
         el(&STYLES, "agents")
             .tag("span")
-            .children(self.agents.into_iter().map(|agent| {
+            .children(self.agents.into_iter().map(move |agent| {
                 el(&STYLES, "agent")
                     .tag("span")
                     .child(chip(agent.brand, 30.))
@@ -793,7 +809,7 @@ impl RenderOnce for ControlAgents {
                         el(&STYLES, "agentWords")
                             .tag("span")
                             .child(el(&STYLES, "agentName").tag("span").text(agent.name))
-                            .element(ControlLine::new(agent.tone).words(agent.line)),
+                            .element(ControlLine::new(agent.tone).words(agent.line).text(text)),
                     )
             }))
     }
@@ -1302,5 +1318,35 @@ impl RenderOnce for ControlLink {
                     .tag("svg")
                     .styling(Icon::new(IconName::Chevron).size(10.)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{div, px};
+
+    use super::*;
+    use crate::harness::{app, open, painted};
+
+    #[test]
+    fn says_an_agent_needs_you_in_the_words_it_is_given() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let codex = AgentGlance {
+                id: "codex".into(),
+                name: "Codex".into(),
+                brand: None,
+                line: "Signed out".into(),
+                tone: Some(ControlTone::Yours),
+            };
+            div()
+                .w(px(400.))
+                .child(ControlAgents::new(vec![codex]).text(ControlLineText {
+                    yours: "waits on you",
+                }))
+                .into_any_element()
+        });
+        let said = painted(cx);
+        assert!(said.contains("waits on you"), "{said}");
     }
 }

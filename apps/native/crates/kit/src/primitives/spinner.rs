@@ -12,6 +12,7 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt, Live},
+    css::El,
     foundations::{
         Flipped, loops,
         picture::{Picture, css},
@@ -223,20 +224,29 @@ impl RenderOnce for Spinner {
         let font = f32::from(style.font_size.to_pixels(window.rem_size()));
         let line = f32::from(style.line_height_in_pixels(window.rem_size()));
         let baseline = (line - CONTENT * font) / 2. + ASCENT * font;
-        div()
-            .id(self.id)
-            .flex()
-            .flex_none()
-            .h(px(line))
-            .pt(px((baseline - self.props.size.side()).max(0.)))
-            .role(Role::Status)
-            .child(spin)
-            .child(VisuallyHidden::new(label))
-            .aria(Aria {
-                live: Some(Live::Polite),
-                ..Aria::default()
+        El::new()
+            .tag("span")
+            .attr("role", "status")
+            .on(div().id(self.id).role(Role::Status))
+            .style("display", "flex")
+            .style("flex", "none")
+            .style("box-sizing", "border-box")
+            .style("height", format!("{line}px"))
+            .style(
+                "padding-top",
+                format!("{}px", (baseline - self.props.size.side()).max(0.)),
+            )
+            .finish(|status| {
+                status
+                    .aria(Aria {
+                        live: Some(Live::Polite),
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
             })
-            .observe()
+            .element(spin)
+            .element(VisuallyHidden::new(label))
             .into_any_element()
     }
 }

@@ -64,7 +64,7 @@ pub(crate) fn tabular() -> FontFeatures {
 fn words(size: f32, ink: Hsla, text: impl Into<SharedString>) -> gpui_kit::Div {
     div()
         .text_size(px(size))
-        .line_height(px(size * LINE))
+        .line_height(relative(LINE))
         .text_color(ink)
         .child(text.into())
 }
@@ -235,7 +235,7 @@ fn work_line(cx: &App) -> gpui_kit::Div {
         .flex()
         .items_center()
         .text_size(px(11.))
-        .line_height(px(11. * LINE))
+        .line_height(relative(LINE))
         .font_features(tabular())
         .text_color(colour(theme.t_3))
 }
@@ -357,7 +357,7 @@ impl RenderOnce for LoadReadings {
             .flex()
             .justify_between()
             .text_size(px(10.5))
-            .line_height(px(10.5 * LINE))
+            .line_height(relative(LINE))
             .text_color(colour(theme.t_3))
             .child(t.ago)
             .child(t.now);
@@ -751,7 +751,7 @@ impl RenderOnce for LoadPeek {
                 Heading::new((id.clone(), "heading"), level, self.machine.clone())
                     .my(px(0.))
                     .text_size(px(13.))
-                    .line_height(px(13. * LINE))
+                    .line_height(relative(LINE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colour(theme.t_1)),
             );

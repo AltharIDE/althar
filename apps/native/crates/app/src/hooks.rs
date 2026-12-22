@@ -590,6 +590,7 @@ fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     json!({
         "runs": runs,
         "text": line.text.as_ref(),
+        "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })
@@ -825,7 +826,7 @@ async fn page_link(
             thread.task().unwrap_or(thread.thread_id()).to_owned()
         };
         let links = host::links(Some(&owner), cx);
-        host::open_link(Some(&owner), url, None, cx);
+        host::open_link(Some(&owner), url, None, Box::new(|_, _| {}), cx);
         opener::link_opens_beside(links, url)
     });
     if !beside {
