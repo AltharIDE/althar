@@ -27,6 +27,9 @@ import { HISTORY_TASK, type Scenario, SPIKE_TASK, TEN_TASKS } from './scenarios'
 /** Raised when how a profile is seeded changes, so a kept one is seeded again. */
 export const SEED_VERSION = 1
 
+/** Windows' own, which knows a drive in a path; Git's, first on a runner's PATH, takes `D:` for another computer. */
+const TAR = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
+
 /** What a seeded profile holds, for a driver to find its way, and the result to say what it ran on. */
 export interface Facts {
   readonly version: number
@@ -231,7 +234,7 @@ const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<
 const restore = (archive: string, home: string) => {
   rmSync(home, { recursive: true, force: true })
   mkdirSync(home, { recursive: true })
-  execFileSync('tar', ['-xf', archive, '-C', home])
+  execFileSync(TAR, ['-xf', archive, '-C', home])
   // The launch makes its links to the tools again: an archive's links out of its folder come back as files here.
   rmSync(join(home, '.e2e-path'), { recursive: true, force: true })
 }
@@ -271,7 +274,7 @@ export const seeded = async (scenario: Scenario, out: string, reseed: boolean): 
   }
   mkdirSync(seeds, { recursive: true })
   // Not the links to git, Node and Bun the launch makes in its home (`appPath`): it makes them again each time.
-  execFileSync('tar', ['-cf', archive, '--exclude=./.e2e-path', '-C', home, '.'])
+  execFileSync(TAR, ['-cf', archive, '--exclude=./.e2e-path', '-C', home, '.'])
   writeFileSync(factsAt, `${JSON.stringify(facts, null, 2)}\n`)
   say(`Seeded ${scenario.name} in ${Math.round(facts.seedMs / 1000)} s.`)
   return facts

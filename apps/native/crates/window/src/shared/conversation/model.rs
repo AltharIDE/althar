@@ -430,7 +430,7 @@ impl<S: Head> Conversation<S> {
     }
 
     /// Runs `press` to its end on the scope, nothing holding it: a press goes whether or not its screen stays.
-    pub(crate) fn go(&self, press: BoxedLocal<bool>) {
+    pub fn go(&self, press: BoxedLocal<bool>) {
         self.inner.talking.scope().detach(async move {
             press.await;
         });

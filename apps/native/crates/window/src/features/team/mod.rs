@@ -3,8 +3,9 @@
 //! next turn and its reviewer until its review round starts, from the next round during one, and once a review of it ran
 //! to its end or it merged, for what ships next. A review that was skipped, or never planned, can be added at any time.
 //!
-//! kit: coordinator/TeamDialog, drawn by `view`. Not here yet: a row's menu up next (`TeamMenu`), which is the board's.
+//! kit: coordinator/TeamDialog, drawn by `view`, with a row's menu up next.
 
+pub mod offer;
 #[cfg(feature = "views")]
 pub mod view;
 
@@ -23,6 +24,12 @@ use crate::features::project::card::step_label;
 use crate::model::{Scope, State, Task};
 use crate::shared::conversation::model::command;
 use crate::shared::models::Choice;
+use crate::shared::models::model_names::ModelNames;
+
+/// A task's team was asked for, from its card or its row: the project's front opens it.
+pub struct ChangesTeam {
+    pub task_id: String,
+}
 
 /// What changing its team does where a task stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +105,8 @@ struct Editing {
     waiting: Option<Going>,
     error: Option<String>,
     closed: bool,
+    /// The steps the person changed, once saved.
+    saved: Vec<PlanStep>,
 }
 
 impl Editing {
@@ -176,14 +185,20 @@ struct Inner {
 
 impl ChangeTeam {
     /// The team of `task`; none where it has no plan to change.
-    pub fn open(workspace: &Rc<Workspace>, task: &BoardTask, scope: &Scope) -> Option<ChangeTeam> {
+    /// The same with `lead_only`: only its lead changes, its review read when it does by another choice, and not shown.
+    pub fn open(
+        workspace: &Rc<Workspace>,
+        task: &BoardTask,
+        lead_only: bool,
+        scope: &Scope,
+    ) -> Option<ChangeTeam> {
         let plan = task.plan.clone()?;
         let holds = holds_for(task);
         let team = ChangeTeam {
             inner: Rc::new(Inner {
                 workspace: workspace.clone(),
                 first: task.clone(),
-                lead_only: false,
+                lead_only,
                 editing: State::new(
                     Editing {
                         implement: None,
@@ -194,6 +209,7 @@ impl ChangeTeam {
                         waiting: None,
                         error: None,
                         closed: false,
+                        saved: Vec::new(),
                     },
                     scope,
                 ),
@@ -251,6 +267,11 @@ impl ChangeTeam {
     /// Saved, or closed by the person: it is drawn no more.
     pub fn closed(&self) -> bool {
         self.inner.editing.read(|editing| editing.closed)
+    }
+
+    /// The steps the person changed, once saved: where the task is shown, its team reads them at once.
+    pub fn saved(&self) -> Vec<PlanStep> {
+        self.inner.editing.read(|editing| editing.saved.clone())
     }
 
     pub fn close(&self) {
@@ -475,6 +496,7 @@ impl ChangeTeam {
 
     fn go(&self, going: Going) {
         let hold = self.inner.editing.read(|editing| editing.hold);
+        let changed = going.changed.clone();
         let api = self.inner.workspace.calls().clone();
         let team = self.clone();
         // It goes whether or not the screen stays.
@@ -503,7 +525,10 @@ impl ChangeTeam {
             }
             .await;
             team.inner.editing.update(|editing| match went {
-                Ok(()) => editing.closed = true,
+                Ok(()) => {
+                    editing.closed = true;
+                    editing.saved = changed;
+                }
                 Err(failed) => {
                     editing.error = Some(failed.words());
                     editing.busy = None;
@@ -511,4 +536,103 @@ impl ChangeTeam {
             });
         });
     }
+}
+
+/// A task's team, opened from wherever its card or row is ([`ChangeTeam`] by the task's id): at once, reading while the
+/// board reads, and why where the board no longer has the task to change. It becomes the team once it has the task, and
+/// stays once it has.
+pub struct TeamOf {
+    task_id: String,
+    team: RefCell<Option<ChangeTeam>>,
+}
+
+/// What a task's team shows as.
+pub enum TeamStands {
+    Team(ChangeTeam),
+    /// Not the team yet: the task's title, where it is known, and what is said in its place.
+    Not {
+        title: String,
+        said: &'static str,
+    },
+    /// The board couldn't be read, and why.
+    Unread(String),
+}
+
+impl TeamOf {
+    pub fn new(task_id: &str) -> TeamOf {
+        TeamOf {
+            task_id: task_id.to_owned(),
+            team: RefCell::default(),
+        }
+    }
+
+    pub fn task_id(&self) -> &str {
+        &self.task_id
+    }
+
+    /// Saved, or closed by the person.
+    pub fn closed(&self) -> bool {
+        self.team.borrow().as_ref().is_some_and(ChangeTeam::closed)
+    }
+
+    /// As its board reads the task now: `tasks` is none until it is read, and `error` why it can't be.
+    pub fn stands(
+        &self,
+        workspace: &Rc<Workspace>,
+        tasks: Option<&[BoardTask]>,
+        error: Option<String>,
+        scope: &Scope,
+    ) -> TeamStands {
+        let found = tasks.and_then(|all| all.iter().find(|one| one.task_id == self.task_id));
+        let mut team = self.team.borrow_mut();
+        if team.is_none() {
+            *team = found
+                .filter(|task| team_change_of(task).is_some())
+                .and_then(|task| ChangeTeam::open(workspace, task, false, scope));
+        }
+        if let Some(team) = team.as_ref() {
+            return TeamStands::Team(team.clone());
+        }
+        let t = &words().app.task.team;
+        match (tasks, error) {
+            (None, Some(error)) => TeamStands::Unread(error),
+            (None, None) => TeamStands::Not {
+                title: String::new(),
+                said: t.reading,
+            },
+            (Some(_), _) => TeamStands::Not {
+                title: found.map(|task| task.title.clone()).unwrap_or_default(),
+                said: match found.map(|task| task.phase) {
+                    Some(TaskPhase::Settled) => t.settled,
+                    _ => t.begun,
+                },
+            },
+        }
+    }
+}
+
+/// A plan's team in a line, at the head of a row's menu: Opus 5.5 · High, GPT-6.1 Sol reviews.
+pub fn team_line(plan: &BoardTaskPlan, names: &ModelNames) -> Option<String> {
+    let t = &words().app.task.team;
+    let step = |key| plan.steps.iter().find(|step| step.key == key);
+    let named = |step: &PlanStep| {
+        names
+            .model(Some(&step.agent_id), step.model.as_deref(), None)
+            .name
+    };
+    let lead = step(PlanStepKey::Implement)?;
+    let effort = lead.effort.as_ref().and_then(Option::as_deref);
+    let effort = names.effort(Some(&lead.agent_id), lead.model.as_deref(), effort);
+    let lead = match effort {
+        Some(effort) => format!("{} · {effort}", named(lead)),
+        None => named(lead),
+    };
+    let review = step(PlanStepKey::Review).map(|review| {
+        if review.skipped {
+            t.no_review.to_owned()
+        } else {
+            t.reviews(&named(review))
+        }
+    });
+    Some(t.team(&lead, review.as_deref()))
 }
