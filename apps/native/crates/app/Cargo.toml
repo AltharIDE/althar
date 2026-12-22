@@ -117,3 +117,4 @@ test-hooks = ["dep:althar-kit-thread", "gpui-kit/driver", "althar-kit/test-suppo
 # The app's own tests: the window's drafts on the store's test runtime.
 [dev-dependencies]
 althar-store = { path = "../store", features = ["testing"] }
+tempfile = "=3.27.0"

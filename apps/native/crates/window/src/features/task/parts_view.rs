@@ -13,6 +13,7 @@ use althar_contract::{
     ThreadSnapshotTask, ThreadSnapshotTaskLine, WorksIn,
 };
 use althar_kit::css::{Module, el};
+use althar_kit::dom::safe_href;
 use althar_kit::foundations::IconName;
 use althar_kit::foundations::keys::mod_key;
 use althar_kit::primitives::{
@@ -79,7 +80,9 @@ fn press(model: &Rc<TaskModel>, does: impl Fn(&TaskModel) + 'static) -> Option<A
 fn opens(url: &str) -> Option<Act> {
     let url = url.to_owned();
     Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-        cx.open_url(&url)
+        if let Some(url) = safe_href(Some(&url)) {
+            cx.open_url(&url);
+        }
     }))
 }
 

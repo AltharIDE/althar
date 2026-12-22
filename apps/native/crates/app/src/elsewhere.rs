@@ -10,9 +10,8 @@
 //! one connection however many follow it, and closed with the last; and the app holds what reaches it (the device's key
 //! sealed with the keyring on a thread of its own, the SSH and TLS it dials), so a window follows a workspace elsewhere
 //! with no local runtime. The person's Althar account itself is still the runtime's; whether it is on (the Accounts
-//! flag, read as the app starts) says whether a paired workspace is dialed through Althar's relay too. A flag turned
-//! off while the app runs takes effect at its next launch: the flags' change isn't heard here yet, so `relays_off`
-//! isn't called.
+//! flag) says whether a paired workspace is dialed through Althar's relay too: turned off while the app runs, those
+//! reached through it are dialed again without (`relays_off`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -301,6 +300,19 @@ impl Elsewhere {
         Ok(owner)
     }
 
+    /// The OS window closed with every window it held: each workspace elsewhere is let go, its connection with it.
+    pub fn windows_closed(&self) {
+        let gone: Vec<(String, Owner)> = {
+            let mut owners = self.owners.borrow_mut();
+            let gone = owners.extract_if(|id, _| id != HERE).collect();
+            gone
+        };
+        for (id, owner) in gone {
+            self.attention.forget(&id);
+            self.connections.closed(owner);
+        }
+    }
+
     /// The person asks to connect a workspace elsewhere again.
     pub fn reconnect(&self, id: &str) {
         self.connections.reconnect(id);
@@ -343,12 +355,16 @@ pub struct AppWorkspaces {
 impl AppWorkspaces {
     /// Goes to a workspace, on a project where one is named; why it can't, where it can't be gone to.
     pub fn go(&self, id: &str, project_id: Option<&str>) -> Result<(), String> {
+        self.goes(id, project_id, false)
+    }
+
+    fn goes(&self, id: &str, project_id: Option<&str>, fresh: bool) -> Result<(), String> {
         let project = project_id.map(|project| serde_json::json!(project));
         self.elsewhere.controller().open(
             self.owner,
             &serde_json::json!(id),
             project.as_ref(),
-            None,
+            Some(&serde_json::json!(fresh)),
             None,
             None,
         )
@@ -367,6 +383,12 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
     fn open(&self, id: &str, project_id: Option<&str>) {
         if let Err(why) = self.go(id, project_id) {
             eprintln!("a workspace didn't open: {why}");
+        }
+    }
+
+    fn open_new(&self, id: &str) {
+        if let Err(why) = self.goes(id, None, true) {
+            eprintln!("a workspace didn't open on New project: {why}");
         }
     }
 

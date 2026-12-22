@@ -158,6 +158,8 @@ struct FakeTransports {
     runtime: RefCell<Option<TestRuntime>>,
     /// The permissions' answers prepared, and done once the person confirms them in the browser.
     actions: RefCell<Vec<serde_json::Value>>,
+    /// The relay names the workspace says it has as a window connects.
+    relays: RefCell<Option<Vec<String>>>,
     confirmed: RefCell<Cancel>,
 }
 
@@ -200,6 +202,7 @@ impl Transports for FakeTransports {
         let pipe = Pipe::new();
         self.pipes.borrow_mut().push(pipe.clone());
         let runtime = self.runtime.borrow().clone().unwrap();
+        let relays = self.relays.borrow().clone();
         Box::pin(async move {
             let identity = match answer {
                 Answer::Refuse(error) => return Err(error),
@@ -218,7 +221,17 @@ impl Transports for FakeTransports {
                 ending.cancel();
             });
             Ok(Link {
-                client: Client::unchecked(connection),
+                client: Client::unchecked(connection).with_info(
+                    serde_json::from_value(json!({
+                        "apiVersion": 1,
+                        "appVersion": "0.12.0",
+                        "hostDeviceId": identity.device_id.clone(),
+                        "identity": identity.clone(),
+                        "positions": { "logs": [], "workspaceId": identity.workspace_id.clone() },
+                        "relays": relays,
+                    }))
+                    .unwrap(),
+                ),
                 identity,
                 ended: Box::pin(async move { ended.cancelled().await }),
             })
@@ -587,6 +600,22 @@ fn dials_a_paired_workspace_through_the_relay_only_while_the_account_is_on_and_a
     // Dialed at its own address now, it isn't dialed again as the account goes off again.
     at.connections.relays_off();
     assert_eq!(at.transports.opened(), 2);
+}
+
+#[test]
+fn keeps_a_paired_workspaces_relay_names_as_it_says_them_connecting() {
+    let at = fixture();
+    let saved = SavedWorkspaces::new(at._profile.path());
+    let one = saved.save(&paired(None)).unwrap();
+    let relays = vec!["h-1.eu.relay.althar.ai".to_owned()];
+    *at.transports.relays.borrow_mut() = Some(relays.clone());
+    at.connections
+        .follow(2, WindowWorkspace::of(one.clone()))
+        .unwrap();
+    at.runtime.run();
+    assert_eq!(at.standing(&one), Some(Standing::Connected));
+    let kept = saved.list().unwrap();
+    assert_eq!(kept[0].https().unwrap().relays, Some(relays));
 }
 
 #[test]

@@ -29,8 +29,8 @@ pub enum QuitTold {
 pub struct AppQuit {
     services: Arc<Services>,
     runtime: Arc<Runtime>,
-    /// Whether Althar's mark is in the tray, as the edge put it.
-    pub in_tray: Arc<AtomicBool>,
+    /// Whether the edge keeps Althar in reach with its windows closed, as it stands.
+    pub in_reach: Arc<AtomicBool>,
     /// How many of Althar's windows are open.
     pub windows: AtomicUsize,
     /// Althar is quitting: its windows closing is not the person closing them.
@@ -42,13 +42,13 @@ impl AppQuit {
     pub fn new(
         services: Arc<Services>,
         runtime: Arc<Runtime>,
-        in_tray: Arc<AtomicBool>,
+        in_reach: Arc<AtomicBool>,
         told: async_channel::Sender<QuitTold>,
     ) -> AppQuit {
         AppQuit {
             services,
             runtime,
-            in_tray,
+            in_reach,
             windows: AtomicUsize::new(0),
             quitting: AtomicBool::new(false),
             told,
@@ -64,11 +64,11 @@ impl QuitHooks for AppQuit {
     fn runtime_running(&self) -> bool {
         self.runtime.pid().is_some()
     }
-    /// The island is a Mac's alone, where closing the last window never quits: elsewhere the tray keeps Althar in reach.
+    /// Round the notch or in the tray, it is in reach either way.
     fn edge(&self) -> Option<Edge> {
         Some(Edge {
             notch_island: false,
-            tray: self.in_tray.load(Ordering::SeqCst),
+            tray: self.in_reach.load(Ordering::SeqCst),
         })
     }
     fn update(&self) -> Option<String> {

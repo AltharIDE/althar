@@ -53,6 +53,8 @@ pub trait EdgeDoes: 'static {
     /// Brings it forward on a task's thread.
     fn open_thread(&self, thread_id: &str, cx: &mut App);
     fn quit(&self, cx: &mut App);
+    /// The desktop said its colour scheme, now or as it switched.
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App);
     /// This computer's workspace, once the window's store has opened it: what the edge lists.
     fn workspace(&self) -> Option<Rc<Workspace>>;
     /// Where the person chose the edge to be.
@@ -68,8 +70,9 @@ pub struct Edge {
     opening: Cell<bool>,
     heard: async_channel::Sender<Heard>,
     does: Rc<dyn EdgeDoes>,
-    /// Whether the mark is in the tray, for what reads it off the window's thread (quitting).
-    in_tray: Arc<AtomicBool>,
+    /// Whether the edge keeps Althar in reach with its windows closed, for what reads it off the window's thread
+    /// (quitting).
+    in_reach: Arc<AtomicBool>,
     /// The desktop's colour scheme, as its Settings portal says it (Linux): none until it says.
     scheme: Cell<Option<Scheme>>,
     /// How tall the sheet last drew: what it opens as next.
@@ -95,10 +98,17 @@ fn shows_tray() -> bool {
     find_tray(althar_shell::attention::notify::platform(), gdbus)
 }
 
+/// Whether the edge keeps Althar in reach with its windows closed. A Mac's does round the notch, and in its menu bar
+/// even while Althar is in front and its mark steps aside: Quit asks from the window in front. Elsewhere, where the mark
+/// is in the tray.
+fn in_reach(mac: bool, island: bool, shows_tray: bool, marked: bool) -> bool {
+    if mac { island || shows_tray } else { marked }
+}
+
 impl Edge {
     /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), and
     /// the mark put there once it says.
-    pub fn start(does: Rc<dyn EdgeDoes>, in_tray: Arc<AtomicBool>, cx: &mut App) -> Rc<Edge> {
+    pub fn start(does: Rc<dyn EdgeDoes>, in_reach: Arc<AtomicBool>, cx: &mut App) -> Rc<Edge> {
         let (heard, hearing) = async_channel::unbounded();
         let edge = Rc::new(Edge {
             mark: RefCell::new(None),
@@ -107,7 +117,7 @@ impl Edge {
             opening: Cell::new(false),
             heard,
             does,
-            in_tray,
+            in_reach,
             scheme: Cell::new(None),
             height: Cell::new(SHEET.1),
             island: RefCell::new(None),
@@ -175,9 +185,15 @@ impl Edge {
         if place == EdgePlace::Menu && self.shows_tray.get() && !steps_aside {
             self.show_mark(cx);
         } else if self.mark.borrow_mut().take().is_some() {
-            self.in_tray.store(false, Ordering::SeqCst);
             self.close_sheet(cx);
         }
+        let reach = in_reach(
+            cfg!(target_os = "macos"),
+            place == EdgePlace::Island,
+            self.shows_tray.get(),
+            self.in_tray(),
+        );
+        self.in_reach.store(reach, Ordering::SeqCst);
     }
 
     /// One of Althar's windows came to the front, or none of them is there now.
@@ -259,6 +275,7 @@ impl Edge {
     /// The desktop's scheme said: the mark is drawn for the panel's shade.
     fn scheme_now(self: &Rc<Edge>, scheme: Option<Scheme>, cx: &mut App) {
         self.scheme.set(scheme);
+        self.does.scheme_said(scheme, cx);
         let shown = self.shown(cx);
         if let Some(mark) = self.mark.borrow_mut().as_mut() {
             mark.show(shown);
@@ -297,7 +314,6 @@ impl Edge {
             return;
         }
         *self.mark.borrow_mut() = tray::put(self.shown(cx), self.heard.clone());
-        self.in_tray.store(self.in_tray(), Ordering::SeqCst);
     }
 
     fn hear(self: &Rc<Edge>, heard: Heard, cx: &mut App) {
@@ -529,5 +545,21 @@ impl Render for Sheet {
                 },
             )))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_reach;
+
+    #[test]
+    fn keeps_a_mac_in_reach_while_its_mark_steps_aside_and_elsewhere_only_with_the_mark_in_the_tray()
+     {
+        // Asked from the window in front, a Mac's menu bar has no mark of Althar's yet.
+        assert!(in_reach(true, false, true, false));
+        assert!(in_reach(true, true, false, false));
+        assert!(!in_reach(true, false, false, false));
+        assert!(in_reach(false, false, true, true));
+        assert!(!in_reach(false, false, true, false));
     }
 }
