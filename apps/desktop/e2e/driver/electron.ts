@@ -48,6 +48,7 @@ const loc = (locator: Locator): Loc => {
   const made: Loc = {
     ...scope(locator),
     first: () => loc(locator.first()),
+    inked: () => loc(locator.locator('span[style*="--syn-"]')),
     last: () => loc(locator.last()),
     nth: (index) => loc(locator.nth(index)),
     filter: ({ has, ...options }) => loc(locator.filter({ ...options, ...(has ? { has: locatorOf(has) } : {}) })),
