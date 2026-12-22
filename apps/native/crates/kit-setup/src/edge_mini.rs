@@ -15,11 +15,12 @@ use althar_kit::{
         picture::{Picture, css},
         vocabulary::EdgeSpot,
     },
+    motion::Moved,
     theme::colour,
 };
 use gpui_kit::{
     AnyElement, App, Hsla, IntoElement, ParentElement as _, RenderOnce, Rgba, Styled as _, Window,
-    div,
+    div, point, px,
 };
 use serde::Deserialize;
 
@@ -259,14 +260,24 @@ impl RenderOnce for EdgeMini {
                     .child(end.child(span("glyph light")))
             }
         };
-        let mut mini = el(&STYLES, frame)
+        let mini = el(&STYLES, frame)
             .tag("span")
             .element(light(spot == EdgeSpot::WindowsTray, cx))
             .child(drawing);
-        if let Some(scale) = scale {
-            mini = mini.style("zoom", scale.to_string());
-        }
-        mini
+        let Some(scale) = scale else {
+            return mini.into_any_element();
+        };
+        // `zoom`, which the engine reads and doesn't draw: the slice is drawn that much bigger from its corner, in a
+        // box of the size it comes to, so what is around it makes that room.
+        div()
+            .flex_none()
+            .w(px(58. * scale))
+            .h(px(36. * scale))
+            .child(
+                Moved::new(mini.into_any_element(), point(px(0.), px(0.)), scale)
+                    .origin(point(0., 0.)),
+            )
+            .into_any_element()
     }
 }
 

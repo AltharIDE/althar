@@ -6,5 +6,7 @@ pub mod choice;
 pub mod model_names;
 pub mod named;
 pub mod usage;
+#[cfg(feature = "views")]
+pub mod view;
 
 pub use choice::{Choice, key_of, running_on, upcoming_on};

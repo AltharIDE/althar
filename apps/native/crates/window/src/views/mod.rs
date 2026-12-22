@@ -3,6 +3,8 @@
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
 //! colours and the words' words, until the kit's components take their place (`thread`, `settings`).
 
+pub mod brands;
+pub mod chrome;
 pub mod frame;
 pub mod live;
 pub mod settings;
@@ -23,6 +25,8 @@ use crate::navigation::Place;
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
 pub use crate::features::project::screen::ProjectScreen;
+pub use crate::features::task::screen::TaskScreen;
+pub use chrome::WindowChrome;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;

@@ -11,8 +11,8 @@ use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
-    point, prelude::FluentBuilder as _, px,
+    ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Window, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::primitives::handlers::Then;
@@ -23,7 +23,7 @@ use crate::{
     fonts::Family,
     foundations::{Icon, IconName},
     motion::{Moved, Timing, mix, now, reduced_motion},
-    observe::ObservePart as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{LinkButton, overlay::after_frame, retheme::Retheme},
     text::Typed,
     theme::colour,
@@ -363,7 +363,10 @@ impl RenderOnce for AskAnswered {
         let focus_visible = focus.is_focused(window) && window.last_input_was_keyboard();
         let mut line = div()
             .id(id.clone())
-            .when(self.focus_on_mount, |line| line.track_focus(&focus))
+            // Focused, it is a node a screen reader can land on: unnamed, so it adds nothing where nothing is.
+            .when(self.focus_on_mount, |line| {
+                line.track_focus(&focus).role(Role::Group)
+            })
             .relative()
             .flex()
             .gap(px(8.))
@@ -379,7 +382,6 @@ impl RenderOnce for AskAnswered {
                 (true, false) => line.items_baseline(),
                 (false, false) => line.items_center(),
             })
-            .when(progress < 1., |line| line.opacity(progress))
             .map(|line| {
                 let check = Icon::new(if self.denied {
                     IconName::Close
@@ -421,7 +423,14 @@ impl RenderOnce for AskAnswered {
         line.style().refine(&self.style);
         // `.answered`, as the web's motion capture names what settles
         Moved::new(
-            line.part("answered").into_any_element(),
+            // The line records itself, so it can be focused; its box fades and is what the motion names.
+            div()
+                .flex()
+                .flex_col()
+                .when(progress < 1., |line| line.opacity(progress))
+                .child(line.observe())
+                .part("answered")
+                .into_any_element(),
             point(px(0.), px(mix(-4., 0., progress))),
             1.,
         )

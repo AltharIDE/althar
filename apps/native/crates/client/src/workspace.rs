@@ -13,10 +13,12 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
 use crate::api::Calls;
+use crate::connected::Connected;
 use crate::errors::Failed;
+use crate::live::LiveLane;
 use crate::press::Press;
 use crate::reads::{Feed, Reads};
-use althar_store::sync::Runtime;
+use althar_store::sync::{Runtime, Tasks};
 
 /// What hears the store move: from inside its update, on the thread the store runs on.
 pub type Listener = Box<dyn FnMut(&Arc<Snapshot>) + Send>;
@@ -110,7 +112,16 @@ pub struct Workspace {
     calls: Calls,
     reads: Reads,
     feed: Feed,
+    live: LiveLane,
+    /// What it watches for as long as it is kept.
+    tasks: Tasks,
     runtime: Runtime,
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        self.tasks.close();
+    }
 }
 
 impl Workspace {
@@ -129,6 +140,8 @@ impl Workspace {
             feed: Feed::new(&reads, &runtime),
             reads,
             calls,
+            live: LiveLane::new(),
+            tasks: Tasks::new(runtime.spawn.clone()),
             runtime,
         }
     }
@@ -146,6 +159,22 @@ impl Workspace {
     /// What keeps those reads current as the workspace changes (`reads::feed`).
     pub fn feed(&self) -> &Feed {
         &self.feed
+    }
+
+    /// What happens now, apart from its logs, for who listens (`live`).
+    pub fn live(&self) -> &LiveLane {
+        &self.live
+    }
+
+    /// Watches what happens now through its connection, for as long as it is kept.
+    pub fn follow_live(&self, connected: Connected) {
+        crate::live::follow(
+            connected,
+            self.feed.clone(),
+            self.live.clone(),
+            &self.runtime,
+            &self.tasks,
+        );
     }
 
     /// Its calls: a read a screen makes itself, or a press's command (`Presses`).

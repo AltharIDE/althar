@@ -1,0 +1,748 @@
+//! The composer a task's lead is talked to through (`TaskView.tsx`'s own): its draft, its queue, who it goes to, and the
+//! lines over it. An entity of its own, so a word typed draws the composer again and never the thread over it.
+
+use std::rc::Rc;
+
+use althar_contract::{TaskKind, TaskPhase, ThreadItem, ThreadSnapshot};
+use althar_kit::css::{Module, el};
+use althar_kit::foundations::brands::Brand;
+use althar_kit::primitives::{LinkButton, Problem};
+use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
+use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
+use althar_kit_composer::goal::{Goal, GoalProps, GoalStatus, GoalView, SetBy};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
+    Styled, Task, WeakEntity, Window, div,
+};
+
+use super::goal::GoalChange;
+use super::model::{Composing, TaskModel, doing};
+use super::standing::reviewing_of;
+use crate::shared::calls::{is_settleable, takes_done, takes_keep};
+use crate::shared::composer::attachments::{Receiver, takes_images};
+use crate::shared::composer::composer_commands::{
+    ComposerCommand, GoalCommand, commands_of, compact_command_of, goal_command, goal_command_of,
+    interrupt_command_of, press_of, rename_command_of, run_command_of,
+};
+use crate::shared::composer::kit;
+use crate::shared::conversation::composer::Sending;
+use crate::shared::items::model::with_queued;
+use crate::shared::models::view::model_choice;
+use crate::shared::thread::kit as thread_kit;
+use crate::state::Saved;
+use crate::styles;
+use crate::views::live::scope;
+
+static STYLES: Module = styles::module("features/task/Task.module.css");
+
+/// How long a goal may be, as the runtime keeps it (the contract's `GOAL_LENGTH`).
+const GOAL_LENGTH: f64 = 4000.0;
+
+/// The composer's pane.
+pub struct ComposerPane {
+    model: Rc<TaskModel>,
+    saved: Saved,
+    /// Why a goal command wasn't done.
+    goal_note: Option<String>,
+    goal_open: bool,
+    /// The person's message is sent: the thread follows it to its end.
+    sent: Rc<dyn Fn(&mut App)>,
+    _telling: Task<()>,
+}
+
+impl ComposerPane {
+    /// The composer of `thread_id`'s task, with the view model its screen draws the rest from: made together, so what is
+    /// written is the composer's to show.
+    pub fn new(
+        make: impl FnOnce(&Composing) -> Rc<TaskModel> + 'static,
+        workspace: &Rc<althar_client::Workspace>,
+        saved: Saved,
+        sent: impl Fn(&mut App) + 'static,
+        cx: &mut App,
+    ) -> Entity<ComposerPane> {
+        let workspace = workspace.clone();
+        cx.new(|cx| {
+            let (scope, telling) = scope(&workspace, cx);
+            let composing = Composing::new(&saved, &scope);
+            ComposerPane {
+                model: make(&composing),
+                saved,
+                goal_note: None,
+                goal_open: false,
+                sent: Rc::new(sent),
+                _telling: telling,
+            }
+        })
+    }
+
+    pub fn model(&self) -> &Rc<TaskModel> {
+        &self.model
+    }
+
+    /// Puts the person in its field.
+    pub fn focus(&self, cx: &mut Context<ComposerPane>) {
+        let composing = self.model.composing();
+        composing.drafts.focus_draft(self.model.draft(), None);
+        cx.notify();
+    }
+
+    fn receiver(&self, head: &ThreadSnapshot, items: &[ThreadItem]) -> Receiver {
+        let receiving = self.model.receiving(head, items);
+        let models = self.model.models();
+        Receiver {
+            name: self.agent_name(head, receiving.as_deref()),
+            takes: takes_images(
+                models.as_ref().map(|models| models.as_slice()),
+                receiving.as_deref(),
+            ),
+        }
+    }
+
+    fn agent_name(&self, head: &ThreadSnapshot, id: Option<&str>) -> String {
+        let Some(id) = id else { return String::new() };
+        self.model
+            .agents()
+            .and_then(|agents| {
+                agents
+                    .iter()
+                    .find(|agent| agent.id == id)
+                    .map(|agent| agent.name.clone())
+            })
+            .or_else(|| {
+                head.session
+                    .as_ref()
+                    .filter(|session| session.agent_id == id)
+                    .map(|session| session.agent_name.clone())
+            })
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    /// A goal command, typed whole or done from the composer's /goal: set, changed, paused, resumed or cleared at once,
+    /// never sent to the lead. With attachments it isn't done, and the words stay. False where the words aren't one.
+    fn run_goal(&mut self, body: &str, cx: &mut Context<ComposerPane>) -> bool {
+        let Some(goal) = goal_command(body) else {
+            return false;
+        };
+        let Some(head) = self.model.head() else {
+            return false;
+        };
+        let items = self.model.items();
+        let composing = self.model.composing().clone();
+        let draft = self.model.draft().to_owned();
+        let keep = |composing: &Composing| {
+            composing.drafts.set_text(&draft, |current| {
+                if current.is_empty() { body } else { current }.to_owned()
+            });
+        };
+        let attached = self.model.images().props(&self.receiver(&head, &items));
+        if !attached.images.is_empty()
+            || !attached.files.is_empty()
+            || !composing.comments.comments_of(&draft).is_empty()
+        {
+            self.goal_note = Some(words().app.task.view.attachments_with_goal.to_owned());
+            keep(&composing);
+            cx.notify();
+            return true;
+        }
+        self.goal_note = None;
+        let change = match goal {
+            GoalCommand::Show => {
+                if head.task.goal.is_some() {
+                    self.goal_open = true;
+                    composing.drafts.sent(&draft);
+                } else {
+                    composing.drafts.set_text(&draft, |_| "/goal ".to_owned());
+                }
+                cx.notify();
+                return true;
+            }
+            GoalCommand::Pause => GoalChange::Pause,
+            GoalCommand::Resume => GoalChange::Resume,
+            GoalCommand::Clear => GoalChange::Clear,
+            GoalCommand::Set(objective) => GoalChange::Set(objective),
+            GoalCommand::Edit(objective) => GoalChange::Edit(objective),
+        };
+        composing.drafts.sent(&draft);
+        let starts = matches!(change, GoalChange::Set(_) | GoalChange::Resume);
+        let session = head.session.as_ref();
+        let waiting = self.model.lead().waiting(session);
+        let lead = if !starts {
+            None
+        } else if let Some(waiting) = &waiting {
+            self.model.lead().keep();
+            Some(waiting.clone())
+        } else if session.is_some_and(|session| session.held) {
+            None
+        } else {
+            self.model.chosen(&head, &items)
+        };
+        let (body, giving) = (body.to_owned(), self.model.lead().clone());
+        let waiting = waiting.filter(|_| starts);
+        self.model.set_goal(change, lead.as_ref(), move || {
+            composing
+                .drafts
+                .set_text(&draft, |current| with_queued(current, &body));
+            if let Some(waiting) = waiting {
+                giving.give_back(waiting);
+            }
+        });
+        cx.notify();
+        true
+    }
+
+    /// What the composer sends: a goal command is done at once; anything else goes with its images and comments, unless
+    /// they can't go yet, when the composer says why and keeps it all.
+    fn submit(&mut self, body: &str, now: bool, cx: &mut Context<ComposerPane>) {
+        if self.run_goal(body, cx) {
+            return;
+        }
+        self.goal_note = None;
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        let items = self.model.items();
+        let receiver = self.receiver(&head, &items);
+        // With no lead working, what the person says starts the one picked, as its first turn.
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let start = (!held).then(|| self.model.chosen(&head, &items)).flatten();
+        let model = self.model.clone();
+        self.model.composer().submit(
+            body,
+            now,
+            Sending {
+                receiver,
+                deliver: Box::new(move |words, now, outgoing| {
+                    model.send(&words, now && held, start, outgoing)
+                }),
+                taken: None,
+                lines_kept: None,
+            },
+        );
+        (self.sent)(cx);
+        cx.notify();
+    }
+
+    /// What a slash in the composer offers: what this task can do now, each as its own press does it.
+    fn commands(
+        &self,
+        head: &ThreadSnapshot,
+        me: &WeakEntity<ComposerPane>,
+        cx: &mut App,
+    ) -> Vec<ComposerCommand> {
+        let task = &head.task;
+        let text = &words().app.conversation.composer_commands;
+        let model = &self.model;
+        let does = |act: fn(&TaskModel)| -> Rc<dyn Fn()> {
+            let model = model.clone();
+            Rc::new(move || act(&model))
+        };
+        let busy = head
+            .session
+            .as_ref()
+            .is_some_and(|session| session.turn_running);
+        let way = Ways::of(head);
+        let shelves = task.phase != Some(TaskPhase::Settled)
+            && (task.scratch == Some(true)
+                || (task.kind == Some(TaskKind::Plain) && task.changes.is_empty()));
+        // A goal typed whole goes the way the composer's words do: heard on this pane once the command has run.
+        let goal = {
+            let (me, async_cx) = (me.clone(), cx.to_async());
+            Rc::new(move |body: &str| {
+                let (me, body) = (me.clone(), body.to_owned());
+                async_cx
+                    .spawn(async move |cx| {
+                        let _ = me.update(cx, |this, cx| this.run_goal(&body, cx));
+                    })
+                    .detach();
+            })
+        };
+        let renames = model.clone();
+        let runs = model.clone();
+        commands_of(vec![
+            Some(goal_command_of(task.goal.as_ref(), goal)),
+            compact_command_of(
+                head.session.as_ref(),
+                does(|model| model.conversation().compact()),
+            ),
+            interrupt_command_of(
+                busy,
+                words().app.task.view.lead_noun,
+                does(TaskModel::interrupt),
+            ),
+            way.ship.map(|commits| {
+                press_of(
+                    "ship",
+                    &text.ship.does(way.reviewed),
+                    "up",
+                    does(TaskModel::ship),
+                    Some(&text.ship.commits(commits)),
+                )
+            }),
+            way.done.then(|| {
+                press_of(
+                    "done",
+                    text.done.does,
+                    "check",
+                    does(TaskModel::mark_done),
+                    None,
+                )
+            }),
+            way.keep
+                .then(|| press_of("keep", text.keep.does, "pin", does(TaskModel::keep), None)),
+            (task.to_change == Some(true)).then(|| {
+                press_of(
+                    "change",
+                    text.change.does,
+                    "pr",
+                    does(TaskModel::make_change),
+                    None,
+                )
+            }),
+            shelves.then(|| {
+                if task.scratch == Some(true) {
+                    press_of(
+                        "board",
+                        text.board.does,
+                        "board",
+                        does(|model| model.shelve(false)),
+                        None,
+                    )
+                } else {
+                    press_of(
+                        "scratch",
+                        text.scratch.does,
+                        "boards",
+                        does(|model| model.shelve(true)),
+                        None,
+                    )
+                }
+            }),
+            (task.worktree.is_some() && task.review.is_none()).then(|| {
+                run_command_of(
+                    &task.runnables,
+                    Rc::new(move |id: Option<&str>| runs.run_project(id)),
+                )
+            }),
+            Some(rename_command_of(Rc::new(move |title: &str| {
+                renames.rename(title)
+            }))),
+        ])
+    }
+
+    /// The lines over the composer: what went wrong, what waits on the person, and who takes over.
+    fn notice(&self, head: &ThreadSnapshot, items: &[ThreadItem]) -> Option<AnyElement> {
+        let text = &words().app.task.view;
+        let task = &head.task;
+        let mut lines: Vec<AnyElement> = Vec::new();
+        if let Some(note) = &self.goal_note {
+            lines.push(
+                div()
+                    .child(SharedString::from(note.clone()))
+                    .into_any_element(),
+            );
+        }
+        let model = &self.model;
+        let link = |id: &'static str, label: String, act: Rc<dyn Fn()>| {
+            LinkButton::new(id, label).on_click(move |_, _, _| act())
+        };
+        let does = |act: fn(&TaskModel)| -> Rc<dyn Fn()> {
+            let model = model.clone();
+            Rc::new(move || act(&model))
+        };
+        if let Some(error) = model.conversation().error() {
+            lines.push(
+                el(&STYLES, "failure")
+                    .element(Problem::new("task-error", error).action(link(
+                        "dismiss",
+                        text.dismiss.to_owned(),
+                        does(|model| model.conversation().dismiss_error()),
+                    )))
+                    .into_any_element(),
+            );
+        }
+        let row = |words: String, way: LinkButton| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .child(SharedString::from(words))
+                .child(way)
+                .into_any_element()
+        };
+        // A conflict that is the person's, or one Althar couldn't look for: why, and what asks again.
+        let conflict = if let Some(back) = &task.handed_back {
+            Some((back.clone(), text.resolve_now))
+        } else if let Some(unsent) = &task.conflict_unsent {
+            Some((text.conflict_unsent(unsent), text.resolve_now))
+        } else {
+            task.conflict_unchecked
+                .as_ref()
+                .filter(|_| task.not_in_workspace.is_none())
+                .map(|why| (text.conflict_unchecked(why), text.look_again))
+        };
+        if let Some((words, act)) = conflict {
+            lines.push(row(
+                words,
+                link(
+                    "resolve",
+                    act.to_owned(),
+                    does(TaskModel::resolve_conflicts_now),
+                ),
+            ));
+        }
+        // Its lead's work on its worker hasn't come back: why, until it has; Try again where trying can help.
+        if let Some(why) = &task.not_in_workspace {
+            if task.not_in_workspace_away_since.is_some() {
+                lines.push(
+                    div()
+                        .child(SharedString::from(why.clone()))
+                        .into_any_element(),
+                );
+            } else {
+                let busy = model
+                    .conversation()
+                    .busy()
+                    .contains(doing::PUSH_FROM_WORKER);
+                lines.push(row(
+                    why.clone(),
+                    link(
+                        "push-from-worker",
+                        text.try_again.to_owned(),
+                        does(TaskModel::push_from_worker),
+                    )
+                    .disabled(busy),
+                ));
+            }
+        }
+        let session = head.session.as_ref();
+        if let Some(waiting) = model.lead().waiting(session) {
+            let names = model.names();
+            let to = names
+                .model(Some(&waiting.agent_id), waiting.model.as_deref(), None)
+                .name;
+            let from = lead_name(model, head);
+            lines.push(row(
+                text.handing_over(&to, &from),
+                link(
+                    "keep-lead",
+                    text.keep(&from),
+                    does(|model| model.lead().keep()),
+                ),
+            ));
+        } else if session.is_none_or(|session| !session.held)
+            && model.agents().is_some_and(|agents| agents.is_empty())
+        {
+            lines.push(div().child(text.needs_agent).into_any_element());
+        }
+        let _ = items;
+        (!lines.is_empty()).then(|| div().flex().flex_col().children(lines).into_any_element())
+    }
+
+    /// Its goal, over the composer.
+    fn goal(&self, head: &ThreadSnapshot, me: &WeakEntity<ComposerPane>) -> Option<Goal> {
+        let goal = head.task.goal.as_ref()?;
+        let expand = me.clone();
+        let press = |change: GoalChange| {
+            let model = self.model.clone();
+            move |_: &mut Window, _: &mut App| {
+                // A goal resumed with no lead working starts the one picked.
+                let start = (change == GoalChange::Resume)
+                    .then(|| {
+                        let head = model.head()?;
+                        let held = head.session.as_ref().is_some_and(|session| session.held);
+                        (!held)
+                            .then(|| model.chosen(&head, &model.items()))
+                            .flatten()
+                    })
+                    .flatten();
+                model.set_goal(change.clone(), start.as_ref(), || {});
+            }
+        };
+        let edits = self.model.clone();
+        Some(
+            Goal::new(
+                "task-goal",
+                GoalProps {
+                    goal: GoalView {
+                        objective: goal.objective.clone().into(),
+                        status: match goal.status {
+                            althar_contract::ThreadGoalStatus::Active => GoalStatus::Active,
+                            althar_contract::ThreadGoalStatus::Paused => GoalStatus::Paused,
+                            althar_contract::ThreadGoalStatus::Blocked => GoalStatus::Blocked,
+                            althar_contract::ThreadGoalStatus::Complete => GoalStatus::Complete,
+                            althar_contract::ThreadGoalStatus::Limited => GoalStatus::Limited,
+                        },
+                        rounds: goal.rounds as f64,
+                        round_limit: goal.round_limit as f64,
+                        progress: goal.progress.clone().map(Into::into),
+                        detail: goal.detail.clone().map(Into::into),
+                        waiting: goal.waiting,
+                        set_by: goal.set_by.as_ref().map(|by| match by.as_str() {
+                            "person" => SetBy::Person,
+                            "anotherConnection" => SetBy::AnotherConnection,
+                            _ => SetBy::Unknown,
+                        }),
+                    },
+                    objective_limit: GOAL_LENGTH,
+                    expanded: self.goal_open,
+                },
+            )
+            .on_expand(move |open, _, cx| {
+                let _ = expand.update(cx, |this, cx| {
+                    this.goal_open = open;
+                    cx.notify();
+                });
+            })
+            .on_pause(press(GoalChange::Pause))
+            .on_resume(press(GoalChange::Resume))
+            .on_clear(press(GoalChange::Clear))
+            .on_edit(move |objective, _, _| {
+                edits.set_goal(GoalChange::Edit(objective.to_owned()), None, || {})
+            }),
+        )
+    }
+}
+
+/// Who leads it, by the name its header says: the one on it now, else the last, else the one its plan names.
+pub fn lead_name(model: &TaskModel, head: &ThreadSnapshot) -> String {
+    let names = model.names();
+    let session = head.session.as_ref();
+    match session.filter(|session| session.held) {
+        Some(session) => {
+            names
+                .model(
+                    Some(&session.agent_id),
+                    model.lead_model(session).as_deref(),
+                    session.account.as_deref(),
+                )
+                .name
+        }
+        None => match (model.lead().taking(session), &head.task.lead) {
+            (Some(taking), _) => {
+                names
+                    .model(Some(&taking.agent_id), taking.model.as_deref(), None)
+                    .name
+            }
+            (None, Some(lead)) => {
+                names
+                    .model(
+                        Some(&lead.agent_id),
+                        lead.model.as_deref(),
+                        lead.account.as_deref(),
+                    )
+                    .name
+            }
+            (None, None) => words().app.task.view.no_lead.to_owned(),
+        },
+    }
+}
+
+/// How a finished task may be settled, or what waits on its branch shipped: what its header's chip and its composer offer.
+pub struct Ways {
+    /// Commits held for Ship.
+    pub ship: Option<f64>,
+    pub reviewed: bool,
+    pub done: bool,
+    pub keep: bool,
+    /// What its review after a merge found, in its words: Fix it, or Leave it.
+    pub found: Option<String>,
+}
+
+impl Ways {
+    pub fn of(head: &ThreadSnapshot) -> Ways {
+        let task = &head.task;
+        let busy = head
+            .session
+            .as_ref()
+            .is_some_and(|session| session.turn_running);
+        let kind = task.kind.as_ref().map_or("change", |kind| kind.as_str());
+        let phase = task.phase.as_ref().map_or("", |phase| phase.as_str());
+        let reviewing = reviewing_of(task);
+        let open = task.changes.iter().any(|one| one.state.as_str() == "open");
+        Ways {
+            ship: task
+                .held
+                .as_ref()
+                .filter(|_| !busy && matches!(task.phase, Some(TaskPhase::Ready | TaskPhase::Kept)))
+                .map(|held| held.commits.get()),
+            reviewed: task
+                .steps
+                .iter()
+                .any(|step| step.key.as_str() == "review" && !step.skipped),
+            done: !busy
+                && is_settleable(kind, phase, task.nothing_built)
+                && takes_done(kind, reviewing, task.nothing_built),
+            keep: !busy && takes_keep(phase, Some(&task.state), open),
+            found: task
+                .after_merge
+                .as_ref()
+                .filter(|after| !busy && after.state.as_str() == "found")
+                .map(|after| after.words.clone()),
+        }
+    }
+}
+
+/// Tokens as the context's ring says them, in thousands.
+fn thousands(tokens: f64) -> f64 {
+    (tokens / 1000.0).round()
+}
+
+impl Render for ComposerPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<ComposerPane>) -> impl IntoElement {
+        let text = &words().app.task.view;
+        let me = cx.entity().downgrade();
+        let Some(head) = self.model.head() else {
+            return div().into_any_element();
+        };
+        let items = self.model.items();
+        let model = self.model.clone();
+        let session = head.session.as_ref();
+        let busy = session.is_some_and(|session| session.turn_running);
+        let receiver = self.receiver(&head, &items);
+        model
+            .composer()
+            .set_agent(model.receiving(&head, &items).as_deref());
+        let drafts = model.composing().drafts.clone();
+        let draft = model.draft().to_owned();
+        let queued = model.queued(&head, &items);
+        let (images, files, note) = kit::attachments(&model.images().props(&receiver));
+        // What a task that finished and isn't a change is likely told next, for Tab to take.
+        let way = Ways::of(&head);
+        let props = ComposerProps {
+            value: drafts.text(&draft).into(),
+            placeholder: if busy {
+                text.placeholder_busy.into()
+            } else {
+                text.placeholder(&receiver.name).into()
+            },
+            busy,
+            queued: queued.iter().map(kit::queued).collect(),
+            suggestion: way.done.then(|| text.suggest.into()),
+            images,
+            files,
+            file_note: note,
+            ..ComposerProps::default()
+        };
+        let heard = |then: fn(&mut ComposerPane, SharedString, &mut Context<ComposerPane>)| {
+            let me = me.clone();
+            Rc::new(move |words: SharedString, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| then(this, words, cx));
+            })
+        };
+        let queue = Rc::new(queued);
+        let (edits, sends, takes) = (model.clone(), model.clone(), model.clone());
+        let (editing, sending) = (queue.clone(), queue);
+        let stops = model.clone();
+        let (drops_image, drops_file) = (model.clone(), model.clone());
+        let handlers = ComposerHandlers {
+            on_change: Some(heard(|this, words, cx| {
+                let draft = this.model.draft().to_owned();
+                this.model
+                    .composing()
+                    .drafts
+                    .set_text(&draft, |_| words.to_string());
+                cx.notify();
+            })),
+            on_submit: Some(heard(|this, words, cx| this.submit(&words, false, cx))),
+            on_send_now: Some(heard(|this, words, cx| this.submit(&words, true, cx))),
+            on_stop_agent: busy.then(|| {
+                Rc::new(move |_: &mut Window, _: &mut App| stops.interrupt())
+                    as Rc<dyn Fn(&mut Window, &mut App)>
+            }),
+            on_edit_queued: Some(Rc::new(
+                move |id: SharedString, _: &mut Window, _: &mut App| {
+                    edits.composer().edit(&id, &editing)
+                },
+            )),
+            on_send_queued_now: Some(Rc::new(
+                move |id: SharedString, _: &mut Window, _: &mut App| {
+                    sends
+                        .composer()
+                        .send_queued_now(&id, &sending, sends.last_sequence())
+                },
+            )),
+            on_unqueue: Some(Rc::new(
+                move |id: SharedString, _: &mut Window, _: &mut App| {
+                    takes.conversation().take_back(&id, || {});
+                },
+            )),
+            on_remove_image: Some(Rc::new(
+                move |id: SharedString, _: &mut Window, _: &mut App| {
+                    drops_image.images().remove_image(&id)
+                },
+            )),
+            on_remove_file: Some(Rc::new(
+                move |id: SharedString, _: &mut Window, _: &mut App| {
+                    drops_file.images().remove_file(&id)
+                },
+            )),
+            ..ComposerHandlers::default()
+        };
+        let mut composer = Composer::new("task-composer", props)
+            .handlers(handlers)
+            .commands(
+                self.commands(&head, &me, cx)
+                    .iter()
+                    .map(kit::command)
+                    .collect(),
+            )
+            .picks(model.composer().picks().iter().map(kit::picks).collect());
+        if let Some(notice) = self.notice(&head, &items) {
+            composer = composer.notice(notice);
+        }
+        if let Some(goal) = self.goal(&head, &me) {
+            composer = composer.above(goal);
+        }
+        if let Some(session) = session
+            && let Some(context) = session
+                .context
+                .as_ref()
+                .filter(|context| context.size.get() > 0.0)
+        {
+            let compacts = model.clone();
+            let ring = ContextRing::new(
+                "task-context",
+                thousands(context.used.get()),
+                thousands(context.size.get()),
+            )
+            .props(ContextRingProps {
+                used: thousands(context.used.get()),
+                total: thousands(context.size.get()),
+                model: Some(thread_kit::model(&model.names().model(
+                    Some(&session.agent_id),
+                    session.model.as_deref(),
+                    session.account.as_deref(),
+                ))),
+                ..ContextRingProps::default()
+            })
+            .on_compact(move |_, _| compacts.conversation().compact());
+            composer = composer.meter(ring);
+        }
+        if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
+            && let Some(choice) = model.choice(&head, &items)
+        {
+            let known = model.models();
+            let picks = model.clone();
+            composer = composer.picker(model_choice(
+                "task-model",
+                text.lead,
+                known.as_ref().map_or(&[][..], |known| known.as_slice()),
+                &agents,
+                &choice,
+                &self.saved,
+                Rc::new(move |choice, _, _| {
+                    let session = picks.conversation().session();
+                    picks.lead().choose(session.as_ref(), choice);
+                }),
+            ));
+        }
+        el(&STYLES, "composer").element(composer).into_any_element()
+    }
+}
+
+/// The mark of an agent the kit knows, by its id.
+pub fn agent_mark(agent_id: &str) -> Option<Brand> {
+    crate::shared::models::agents::brand_of(agent_id)
+        .and_then(|brand| thread_kit::brand(&format!("{brand:?}")))
+}

@@ -2,10 +2,14 @@
 
 pub mod blocks;
 pub mod evidence;
+#[cfg(feature = "views")]
+pub mod kit;
 pub mod lines;
 pub mod model;
 pub mod parts;
 pub mod rounds;
 pub mod tool_words;
 pub mod turn_time;
+#[cfg(feature = "views")]
+pub mod view;
 pub mod r#virtual;

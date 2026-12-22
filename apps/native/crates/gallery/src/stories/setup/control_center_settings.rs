@@ -174,9 +174,14 @@ fn edge_mini(spot: &str, scale: Option<f32>) -> Json {
     if let Some(scale) = scale {
         props["scale"] = json!(scale);
     }
+    // Zoomed, it is as wide as the zoom makes it, not the module's own 58.
+    let placing = match scale {
+        Some(_) => "flex: none",
+        None => "flex: none; width: 58px",
+    };
     json!({
         "$element": "EdgeMini", "module": "src/setup/EdgeMini/EdgeMini.tsx", "display": "block",
-        "placing": "flex: none; width: 58px", "props": props,
+        "placing": placing, "props": props,
     })
 }
 
@@ -271,10 +276,8 @@ fn place(column: (u32, u32), row: (u32, u32)) -> Option<ControlPlace> {
 fn agents_name(agents: &[AgentGlance]) -> String {
     let mut name = String::from("Agents 7 accounts");
     for agent in agents {
-        name.push_str(&format!(" {} {}", agent.name, agent.line));
-        if agent.tone == Some(ControlTone::Yours) {
-            name.push_str(" , needs you");
-        }
+        name.push(' ');
+        name.push_str(&agent.said());
     }
     name
 }
@@ -282,12 +285,14 @@ fn agents_name(agents: &[AgentGlance]) -> String {
 fn hosts_name(marks: &[MarkGlance]) -> String {
     let mut name = String::from("Code hosts and trackers");
     for mark in marks {
-        name.push_str(&format!(" {}", mark.name));
-        if mark.yours {
-            name.push_str(", needs you");
-        }
+        name.push(' ');
+        name.push_str(&mark.said());
     }
-    name.push_str(" Linear signed out , needs you");
+    name.push(' ');
+    name.push_str(&ControlLine::said(
+        Some(ControlTone::Yours),
+        "Linear signed out",
+    ));
     name
 }
 
@@ -654,7 +659,7 @@ fn settings(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                         // The module's own children, as they are on the web: its line wraps in what the module
                         // leaves it.
                         .child(ControlMarks::new(marks))
-                        .child(ControlLine::new(Some(ControlTone::Yours)).child("Linear signed out")),
+                        .child(ControlLine::new(Some(ControlTone::Yours)).words("Linear signed out")),
                 )
                 .child(
                     ControlPicture::new(
