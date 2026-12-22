@@ -24,6 +24,7 @@ althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
 serde.workspace = true
+base64 = "=0.22.1"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
