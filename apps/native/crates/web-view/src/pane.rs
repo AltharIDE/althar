@@ -1032,12 +1032,13 @@ mod tests {
         for key in ["escape", "up", "down", "enter", "l", "r", "[", "left"] {
             assert_eq!(on(key, false), None, "{key}");
         }
-        let primary = if cfg!(target_os = "macos") {
-            "cmd"
-        } else {
-            "ctrl"
+        let with = |typed: &'static str| {
+            let mut stroke = Keystroke::parse(typed).unwrap();
+            let mac = cfg!(target_os = "macos");
+            stroke.modifiers.platform = mac;
+            stroke.modifiers.control = !mac;
+            page_key(&stroke, false)
         };
-        let with = |key: &str| on(&format!("{primary}-{key}"), false);
         let to = |to| Some(PageKey::Move(to));
         assert_eq!(with("l"), Some(PageKey::Address));
         assert_eq!(with("shift-l"), None);
