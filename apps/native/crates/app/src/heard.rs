@@ -21,13 +21,16 @@ pub enum Told {
     Waiting(u64),
 }
 
+/// What names a workspace elsewhere, by the id it is saved under.
+type NameOf = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// The window's side of attention.
 pub struct WindowHooks {
     /// The workspace the window in front is on; none while no window of Althar's is in front.
     focused: Mutex<Option<String>>,
     told: async_channel::Sender<Told>,
     /// A workspace elsewhere's name, by the id it is saved under.
-    name_of: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    name_of: NameOf,
 }
 
 impl WindowHooks {

@@ -140,6 +140,7 @@ pub const FIRST: Owner = 1;
 impl Elsewhere {
     /// Made with the profile they're saved in and what the app's stores run on: what each opening asks of the app comes
     /// on `openings`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         profile: &Path,
         window: &Path,
@@ -458,7 +459,8 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
     }
 
     fn sets_up(&self) -> bool {
-        true
+        // A Flatpak can't reach the person's SSH keys: a workspace is set up by hand there.
+        std::env::var_os("FLATPAK_ID").is_none()
     }
 
     fn setup(&self) -> Option<WorkspaceSetup> {
@@ -470,6 +472,14 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
     }
 
     fn set_up(&self, target: SetupTarget) -> Result<(), String> {
+        let said = &words().main.app;
+        if !self.sets_up() {
+            return Err(said.workspace_connections.set_up_by_hand.to_owned());
+        }
+        // A distro is WSL's, on Windows alone.
+        if target.is_wsl() && !cfg!(windows) {
+            return Err(said.workspace_store.distro.to_owned());
+        }
         self.elsewhere.setups.start(target)
     }
 
