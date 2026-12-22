@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:47:50 +0000
-Subject: [PATCH 73/73] What a faded box holds fades as one
+Subject: [PATCH 73/75] What a faded box holds fades as one
 
 Each thing in a box with an opacity, or a mask, was drawn that faded, so
 where two overlapped the lower showed through the upper: a knob through its

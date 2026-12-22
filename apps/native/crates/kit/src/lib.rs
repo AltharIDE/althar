@@ -36,7 +36,7 @@ pub mod slot;
 pub mod text;
 pub mod theme;
 
-pub use theme::{ActiveTheme, Appearance, Theme};
+pub use theme::{ActiveTheme, Appearance, Theme, show_scrollbars};
 
 /// Loads the kit's fonts and puts its theme in place, on paper: light is the default appearance (DESIGN.md).
 pub fn init(cx: &mut gpui_kit::App) {
