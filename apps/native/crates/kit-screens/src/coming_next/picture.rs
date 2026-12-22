@@ -306,14 +306,17 @@ fn knowledge() -> El {
 }
 
 /// Teams, in the cloud: a project shared, its people and a hosted agent at work on it.
-fn team(id: &ElementId) -> El {
+fn team(id: &ElementId, near: f32) -> El {
     let t = &words().kit.screens.roadmap_picture.team;
     let face = |i| nth(span("face"), i, 0., 0.35);
     let people = ["AK", "MR", "JS"].into_iter().enumerate();
     let task = |i, owner: El, says| {
-        nth(El::new().tag("li"), i, 1.2, 0.3)
-            .child(owner)
-            .child(span("teamTask").text(says))
+        let mut one = nth(El::new().tag("li"), i, 1.2, 0.3);
+        // Under a `zoom` a hairline stays a pixel wide.
+        if near < 1. && i < 2 {
+            one = one.style("border-bottom-width", format!("{}px", 1. / near));
+        }
+        one.child(owner).child(span("teamTask").text(says))
     };
     let hosted = |of: El, size| {
         of.class(&STYLES, "hosted")
@@ -407,7 +410,7 @@ pub(crate) fn drawn(picture: RoadmapPicture, id: &ElementId, near: f32, cx: &App
         RoadmapPicture::Phone => ("phone", phone(id, near)),
         RoadmapPicture::Simulator => ("simulator", nearer(simulator())),
         RoadmapPicture::Knowledge => ("knowledge", nearer(knowledge())),
-        RoadmapPicture::Team => ("team", nearer(team(id))),
+        RoadmapPicture::Team => ("team", nearer(team(id, near))),
     };
     part("frame")
         .id(id.clone())

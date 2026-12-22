@@ -458,6 +458,20 @@ impl Reads {
         self.let_go_later(key);
     }
 
+    /// Keeps an answer the workspace gave to a read made apart, as if the read had landed now: one under way, which may
+    /// have begun before it, is let go of, and what it answers is dropped (`cancelQueries`, then `fetchQuery`).
+    pub fn answered<T: 'static>(&self, key: &ReadKey, answer: T) {
+        let turn = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let entry = entries
+                .entry(key.clone())
+                .or_insert_with(|| Entry::new(None, None, Some(KEPT_FOR)));
+            entry.turn += 1;
+            entry.turn
+        };
+        self.landed(key, turn, Ok(Rc::new(answer)));
+    }
+
     /// Marks a read out of date, and reads it again at once where `again` says (`invalidateQueries`, never cancelling
     /// a read under way: one asked for while one is reading is that one). In `lane`.
     pub fn invalidate(&self, key: &ReadKey, again: Again, lane: Lane) {

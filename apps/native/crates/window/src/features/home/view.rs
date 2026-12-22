@@ -734,7 +734,7 @@ impl HomeScreen {
         let (go, goes) = (given.go, self.goes.clone());
         Some(
             OtherWorkspaces::new("home-elsewhere", others).on_open(move |id, window, cx| {
-                if let Err(why) = go(id, window, cx) {
+                if let Err(why) = go(id, false, window, cx) {
                     goes.tell(Going::WorkspacesProblem(why), cx);
                 }
             }),

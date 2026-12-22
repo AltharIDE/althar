@@ -94,7 +94,6 @@ pub struct BoardShown<'a> {
     pub order: RunningOrder,
     pub arrived: &'a Arrived,
     pub more_settled: bool,
-    pub older_error: Option<&'a str>,
     pub line_failed: Option<&'a str>,
     /// The thread open beside the board.
     pub current: Option<&'a str>,
@@ -1705,9 +1704,6 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         )
         .into_any_element(),
     );
-    if let Some(failed) = shown.older_error {
-        children.push(problem("older", failed));
-    }
     if shown.more_settled {
         let tell = draw.tell(BoardIntent::ShowOlder);
         children.push(

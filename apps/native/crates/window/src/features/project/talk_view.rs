@@ -18,9 +18,10 @@ use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
-use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
+use althar_kit_thread::not_brought_in::{Missed, NotBroughtIn, Tried};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
@@ -51,7 +52,11 @@ use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
+use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
+use crate::features::elsewhere::unsent::UnsentBringIns;
+use crate::features::elsewhere::unsent_bring_in::UnsentBringIn;
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, open_artifacts};
@@ -61,6 +66,7 @@ use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::EditorKept;
+use crate::shared::code::page_bench::PageBench;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::chips_view::comment_chips;
@@ -83,7 +89,7 @@ use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
-use crate::shared::thread::host_view::{Over, ThreadHost};
+use crate::shared::thread::host_view::{Over, ThreadHost, on_workbench};
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
@@ -123,10 +129,15 @@ impl gpui_kit::EventEmitter<Said> for TalkScreen {}
 
 impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
 
+/// A canvas open beside the conversation: which, and its screen.
+type OpenedCanvas = (String, Entity<CanvasScreen>);
+
 /// The coordinator's conversation: its thread over its composer.
 pub struct TalkScreen {
     /// What is open beside the conversation: a page of the project's.
     beside: Option<AnyView>,
+    /// One of the project's canvases, open beside the conversation as its files are, by its id.
+    canvas: RefCell<Option<OpenedCanvas>>,
     project_id: String,
     live: Entity<Live>,
     goes: Goes,
@@ -137,6 +148,8 @@ pub struct TalkScreen {
     asides: AsidesModel,
     /// What a new project's tasks will need later, while its conversation hasn't begun.
     first_card: Rc<FirstCard>,
+    /// What was picked to bring in from other tools and never reached the runtime.
+    unsent: Rc<UnsentBringIn>,
     board: Entity<BoardScreen>,
     /// The board's chats on Scratch and every task on it, as the person's moves leave them; none before it is read.
     boarded: Option<Boarded>,
@@ -161,6 +174,7 @@ pub struct TalkScreen {
     opened: ThreadHost,
     /// The width of what is open beside the conversation.
     bench: Rc<BenchWidth>,
+    page_bench: PageBench,
     /// The board shows beside the conversation, and what is open goes over it (`BoardWorkbench`): the project draws it there.
     over_board: bool,
     answers: BTreeMap<String, Answering>,
@@ -292,6 +306,7 @@ impl TalkScreen {
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let mut screen = TalkScreen {
             beside: None,
+            canvas: RefCell::default(),
             project_id: project_id.to_owned(),
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
@@ -299,6 +314,7 @@ impl TalkScreen {
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             opened,
             bench: Rc::new(BenchWidth::new(kept.clone(), BENCH, 1280., &scope)),
+            page_bench: PageBench::new(kept.clone(), &scope),
             over_board: false,
             live,
             goes,
@@ -312,6 +328,12 @@ impl TalkScreen {
                 project_id,
                 &scope,
             ),
+            unsent: Rc::new(UnsentBringIn::new(
+                workspace.clone(),
+                UnsentBringIns::new(kept.clone()),
+                project_id,
+                &scope,
+            )),
             board,
             boarded: None,
             aside: None,
@@ -653,6 +675,15 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// The thread's list, as a spec reads and sets where it is scrolled: an aside's, where one is in its place.
+    #[cfg(feature = "test-hooks")]
+    pub fn list(&self, cx: &App) -> gpui_kit::ListState {
+        match &self.aside {
+            Some((_, aside)) => aside.read(cx).list().clone(),
+            None => self.blocks.list().clone(),
+        }
+    }
+
     /// The person scrolled: at the top, the next earlier page is read, where there is one.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
         let arrived = at_top && !self.at_top;
@@ -697,7 +728,34 @@ impl TalkScreen {
 
     /// Closes what is open beside the conversation: whether anything was.
     pub fn close_opened(&self) -> bool {
-        self.opened.close()
+        self.opened.close() || self.close_canvas()
+    }
+
+    fn close_canvas(&self) -> bool {
+        let was = self.canvas.borrow_mut().take().is_some();
+        if was {
+            self.scope.changed();
+        }
+        was
+    }
+
+    /// Opens a canvas beside the conversation, in place of what is there: comments on it wait in the coordinator's draft.
+    fn open_canvas(&mut self, open: OpenCanvas, cx: &mut Context<TalkScreen>) {
+        self.opened.close_all();
+        let id = open.canvas_id.clone();
+        let draft = CanvasDraft {
+            comments: self.model.composing().comments.clone(),
+            key: self.model.draft().to_owned(),
+        };
+        let (live, me) = (self.live.clone(), cx.weak_entity());
+        let screen = cx.new(|cx| {
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, _| this.close_canvas());
+            };
+            CanvasScreen::new(live, open, Some(draft), close, cx)
+        });
+        *self.canvas.borrow_mut() = Some((id, screen));
+        cx.notify();
     }
 
     /// A document, a file or code open beside the conversation, over the board where it shows there.
@@ -711,9 +769,32 @@ impl TalkScreen {
         if !matches!(self.asides.open(), AsideOpen::Coordinator) {
             return None;
         }
+        // A file opened since takes a canvas's place, as a canvas opened takes its.
+        if self.opened.is_open() {
+            self.canvas.borrow_mut().take();
+        }
+        let canvas = self
+            .canvas
+            .borrow()
+            .as_ref()
+            .map(|(_, canvas)| canvas.clone());
+        if let Some(canvas) = canvas {
+            let (width, drawn) = on_workbench(
+                "talk-canvas",
+                self.page_bench.width(),
+                over,
+                window,
+                cx,
+                |_, _, _| Some(canvas.into_any_element()),
+            )?;
+            return Some((width, drawn.into_any_element()));
+        }
         let (width, drawn) = self.opened.workbench(
             "talk-workbench",
-            &self.bench,
+            match self.opened.is_file() {
+                true => self.page_bench.width(),
+                false => &self.bench,
+            },
             over,
             Timestamp::now(),
             &ran_last(&self.model.items()),
@@ -733,6 +814,7 @@ impl TalkScreen {
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TalkScreen>) {
         if view.is_some() {
             self.opened.close_all();
+            self.canvas.borrow_mut().take();
         }
         self.beside = view;
         cx.notify();
@@ -1127,6 +1209,7 @@ impl Render for TalkScreen {
             .iter()
             .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
+        let unsent = self.unsent.clone();
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
                 let me = me.clone();
@@ -1147,11 +1230,9 @@ impl Render for TalkScreen {
                     .draws
                     .block(block, Some(at - 1) == last, false, window, cx),
                 None => {
-                    let mut closing: Vec<Held> = placed
-                        .shown
-                        .iter()
-                        .map(|draft| drafting(draft, &drawn.cards))
-                        .collect();
+                    let mut closing: Vec<Held> = unsent_bring_in(&unsent).into_iter().collect();
+                    closing
+                        .extend((placed.shown.iter()).map(|draft| drafting(draft, &drawn.cards)));
                     closing.push(Held::El(clear()));
                     closing
                 }
@@ -1176,11 +1257,23 @@ impl Render for TalkScreen {
         if let Some((width, opened)) = opened {
             face = face.panel_width(width).panel(opened);
         } else if let Some(beside) = &self.beside {
-            face = face.panel(div().size_full().child(beside.clone()).into_any_element());
+            let (width, drawn) = (self.page_bench).drawn("talk-page", beside, window);
+            face = face.panel_width(width).panel(drawn);
         }
+        let mut shell = self.opened.shell(true);
+        shell.opened_canvas = (self.canvas.borrow().as_ref()).map(|(id, _)| id.clone().into());
+        let me = cx.entity().downgrade();
+        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+            let open = OpenCanvas {
+                canvas_id: canvas.canvas_id.to_string(),
+                version: canvas.version,
+                follow: false,
+            };
+            let _ = me.update(cx, |this, cx| this.open_canvas(open, cx));
+        }));
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(self.opened.shell(true), face))
+                .element(ThreadShellProvider::new(shell, face))
                 .children(
                     self.opened
                         .lightbox()
@@ -1290,6 +1383,27 @@ fn cleared_line((model, open): &(Rc<TalkModel>, bool)) -> Held {
         move |_, _| backs.show_earlier(false),
         move |_, _| undoes.undo_clear(),
     ))
+}
+
+/// A bringing in the runtime never got: what was picked, why it didn't go, and Try again.
+fn unsent_bring_in(unsent: &Rc<UnsentBringIn>) -> Option<Held> {
+    let kept = unsent.kept()?;
+    let missed = kept.names.into_iter().map(|name| Missed {
+        name,
+        ..Missed::default()
+    });
+    let again = unsent.clone();
+    let line = NotBroughtIn::new("unsent-bring-in", unsent.title())
+        .missed(missed.collect())
+        .on_try_again(move |_, _| again.try_again())
+        .tried(unsent.trying().then_some(Tried::Trying))
+        .error(unsent.error());
+    Some(Held::El(el(&STYLES, "unsent").element(line)))
+}
+
+/// What opens over the window from the composer: no row of its grid, which would part it from the row above.
+fn over(opened: impl IntoElement) -> impl IntoElement {
+    div().absolute().child(opened)
 }
 
 /// What opens a run's address.
@@ -1896,10 +2010,10 @@ impl Render for TalkComposer {
         let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut drawn = el(&STYLES, "composer").element(composer);
         if let Some(dialog) = self.clear_dialog(&head, &me) {
-            drawn = drawn.element(dialog);
+            drawn = drawn.element(over(dialog));
         }
         if let Some(browser) = self.browsing.over("coordinator-models") {
-            drawn = drawn.element(browser);
+            drawn = drawn.element(over(browser));
         }
         drawn.into_any_element()
     }
