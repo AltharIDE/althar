@@ -159,6 +159,7 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
         };
     };
     let pid = child.id();
+    let _running = Running::of(pid);
     if let Some(mut stdin) = child.stdin.take() {
         let input = input.unwrap_or_default();
         std::thread::spawn(move || {
@@ -283,6 +284,38 @@ pub fn stop(pid: u32) {
         taskkill.args(["/PID", &pid.to_string(), "/T", "/F"]);
         detach(&mut taskkill);
         let _ = taskkill.status();
+    }
+}
+
+/// The programs running now, each stopped as the app quits.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A program running, until this goes.
+pub(in crate::workspaces) struct Running(u32);
+
+impl Running {
+    pub(in crate::workspaces) fn of(pid: u32) -> Running {
+        running().push(pid);
+        Running(pid)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        running().retain(|one| *one != self.0);
+    }
+}
+
+/// The app quits: every program still running is stopped now, as nothing is left to wait for one called off to go.
+pub fn stop_all() {
+    for pid in running().drain(..) {
+        stop(pid);
     }
 }
 

@@ -287,7 +287,10 @@ impl Shell {
         };
         let host: Hosted = match id {
             HERE => self.host.clone(),
-            _ => Rc::new(ElsewhereHost(self.host.clone())),
+            _ => {
+                let over_ssh = (workspace.workspace()).is_some_and(|one| one.ssh().is_some());
+                Rc::new(ElsewhereHost(self.host.clone(), over_ssh))
+            }
         };
         if self.elsewhere.owner_of(id).is_none() {
             self.elsewhere.made(id, workspace)?;

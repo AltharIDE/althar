@@ -79,6 +79,8 @@ pub enum Dial {
 pub struct Link {
     pub client: Client,
     pub identity: ClientIdentity,
+    /// The workspace's relay names, as it says them now; none where it says nothing of them.
+    pub relays: Option<Vec<String>>,
     /// Done once the connection ends, from either end.
     pub ended: BoxedLocal<()>,
 }

@@ -14,8 +14,14 @@ use althar_window::shared::window::preferences::Preferences;
 use futures_lite::future::BoxedLocal;
 use serde_json::Value;
 
+use crate::workers::OutOfReach;
+
 /// This computer's host, as a window on another workspace has it.
-pub struct ElsewhereHost(pub Hosted);
+pub struct ElsewhereHost(
+    pub Hosted,
+    /// Whether the workspace is reached over SSH, whose workers this computer's SSH may reach too.
+    pub bool,
+);
 
 impl Host for ElsewhereHost {
     fn platform(&self) -> Platform {
@@ -190,6 +196,10 @@ impl Host for ElsewhereHost {
     }
 
     fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
-        self.0.workers()
+        let workers = self.0.workers()?;
+        Some(match self.1 {
+            true => workers,
+            false => Rc::new(OutOfReach(workers)),
+        })
     }
 }
