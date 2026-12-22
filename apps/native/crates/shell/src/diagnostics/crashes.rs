@@ -136,12 +136,78 @@ pub fn watch_panics(log: MainLog) {
 }
 
 /// Leaves a marker for each native crash of this process, for the next launch to say (unix: a fatal signal's handler
-/// writes it, then hands the signal on to what handled it before). Windows: not yet.
+/// writes it, then hands the signal on to what handled it before; Windows: the filter the system calls with an exception
+/// nothing handled, which then goes on to the filter before it and to Windows' own report). An abort on Windows ends the
+/// process with no filter called: a panic that aborts is said by `watch_panics` first.
 pub fn watch_native_crashes(crash_dumps: &Path) {
-    #[cfg(unix)]
     native::watch(&crash_dumps.join(NATIVE_FOLDER));
-    #[cfg(not(unix))]
-    let _ = (crash_dumps, NATIVE_FOLDER);
+}
+
+#[cfg(windows)]
+mod native {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, WriteFile,
+    };
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS, LPTOP_LEVEL_EXCEPTION_FILTER,
+        SetUnhandledExceptionFilter,
+    };
+
+    /// Where this launch's marker goes, made before any crash, so the filter only opens and writes.
+    static MARKER: OnceLock<Vec<u16>> = OnceLock::new();
+    static BEFORE: OnceLock<LPTOP_LEVEL_EXCEPTION_FILTER> = OnceLock::new();
+
+    unsafe extern "system" fn crashed(exception: *const EXCEPTION_POINTERS) -> i32 {
+        if let Some(path) = MARKER.get() {
+            // SAFETY: the path is NUL-terminated and lives as long as the process; the handle is this function's own.
+            unsafe {
+                let file = CreateFileW(
+                    path.as_ptr(),
+                    GENERIC_WRITE,
+                    0,
+                    std::ptr::null(),
+                    CREATE_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL,
+                    std::ptr::null_mut(),
+                );
+                if file != INVALID_HANDLE_VALUE {
+                    let said = b"main\n";
+                    let mut written = 0;
+                    WriteFile(
+                        file,
+                        said.as_ptr(),
+                        said.len() as u32,
+                        &mut written,
+                        std::ptr::null_mut(),
+                    );
+                    CloseHandle(file);
+                }
+            }
+        }
+        match BEFORE.get().copied().flatten() {
+            // SAFETY: the filter the system had, given what the system gave this one.
+            Some(before) => unsafe { before(exception) },
+            None => EXCEPTION_CONTINUE_SEARCH,
+        }
+    }
+
+    pub fn watch(folder: &Path) {
+        if std::fs::create_dir_all(folder).is_err() {
+            return;
+        }
+        let path = folder.join(format!("{}.crash", uuid::Uuid::new_v4()));
+        let path = path.as_os_str().encode_wide().chain([0]).collect();
+        if MARKER.set(path).is_err() {
+            return;
+        }
+        // SAFETY: `crashed` is a filter as the system calls one, and lives as long as the process.
+        let _ = BEFORE.set(unsafe { SetUnhandledExceptionFilter(Some(crashed)) });
+    }
 }
 
 #[cfg(unix)]
@@ -271,8 +337,6 @@ mod tests {
         assert!(thrown.message.contains("crashes.rs:"));
     }
 
-    // Only where a native crash is watched: not on Windows yet (`watch_native_crashes`).
-    #[cfg(unix)]
     #[test]
     fn leaves_a_marker_the_next_launch_says_once_when_a_process_crashes() {
         let folder = tempfile::tempdir().unwrap();
@@ -300,13 +364,19 @@ mod tests {
     }
 
     /// Crashes, where the test above runs it.
-    #[cfg(unix)]
     #[test]
     fn crashes_when_told() {
         let Some(folder) = std::env::var_os("ALTHAR_TEST_CRASH_INTO") else {
             return;
         };
         watch_native_crashes(Path::new(&folder));
+        #[cfg(unix)]
         std::process::abort();
+        // An abort calls no filter on Windows: a write to an address the process hasn't is a crash as one happens.
+        #[cfg(windows)]
+        // SAFETY: none: it crashes, as it is told to.
+        unsafe {
+            std::ptr::without_provenance_mut::<u8>(8).write_volatile(1);
+        }
     }
 }

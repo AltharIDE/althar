@@ -117,6 +117,11 @@ pub fn status() -> Read<althar_contract::Status> {
     Read::call::<calls::Status>(ReadKey::new("status"), Default::default())
 }
 
+/// The code hosts and trackers, what is connected to each, and where each project's code is (`['connections']`).
+pub fn connections() -> Read<althar_contract::ConnectionList> {
+    Read::call::<calls::ListConnections>(ReadKey::new("connections"), ())
+}
+
 /// A project's repositories, as this Mac has them: read again whenever the project changes (`['repositories', projectId]`).
 pub fn repositories(project_id: &str) -> Read<Vec<althar_contract::ProjectRepository>> {
     Read::call::<calls::GetRepositories>(
@@ -242,3 +247,38 @@ pub fn pins(project_id: &str) -> Read<Vec<String>> {
         },
     )
 }
+
+/// What a command printed, kept (`['output', threadId, itemId]`).
+pub fn output(thread_id: &str, item_id: &str) -> Read<althar_contract::OutputText> {
+    Read::call::<calls::ReadOutput>(
+        ReadKey::new("output")
+            .of(thread_id.to_owned())
+            .of(item_id.to_owned()),
+        althar_contract::ReadOutputPayload {
+            thread_id: thread_id.to_owned(),
+            item_id: item_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .kept_for(Some(FIVE_MINUTES))
+}
+
+/// A document an agent wrote, as it was after the thread's last call that touched it
+/// (`['document', threadId, path, version]`).
+pub fn document(thread_id: &str, path: &str, version: &str) -> Read<althar_contract::DocumentText> {
+    Read::call::<calls::ReadDocument>(
+        ReadKey::new("document")
+            .of(thread_id.to_owned())
+            .of(path.to_owned())
+            .of(version.to_owned()),
+        althar_contract::ReadDocumentPayload {
+            thread_id: thread_id.to_owned(),
+            path: path.to_owned(),
+            ..Default::default()
+        },
+    )
+    .kept_for(Some(FIVE_MINUTES))
+}
+
+/// How long what a thread's parts read is kept once nothing shows it.
+const FIVE_MINUTES: u64 = 5 * 60_000;
