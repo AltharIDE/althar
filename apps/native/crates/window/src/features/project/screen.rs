@@ -10,6 +10,7 @@ use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_contract::ProjectRepository;
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
+use althar_kit_chrome::room_switch::ArtifactsNews;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
@@ -29,6 +30,9 @@ use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::{BoardScreen, ClearsAside, OpensArtifact, Talk, TeamWays};
+use crate::features::canvases::artifacts::{ArtifactsModel, is_new};
+use crate::features::canvases::artifacts_view::ArtifactsScreen;
+use crate::features::canvases::opening::ask_to_open;
 use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
@@ -86,6 +90,8 @@ pub struct ProjectScreen {
     makes_settings: MakesSettings,
     /// Its automations: read while the project shows, as its header says one needs the person.
     automations: Entity<AutomationsScreen>,
+    /// What its agents made to keep: read while the project shows, as its header says one is new.
+    artifacts: Entity<ArtifactsScreen>,
     /// Which project's coordinator the window asks for: words said to this one from elsewhere (Home's place to ask) are
     /// taken here, and said in its conversation.
     coordinators: Coordinators,
@@ -114,7 +120,7 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 6],
+    _observing: [Subscription; 7],
     _asked: Option<Subscription>,
 }
 
@@ -163,6 +169,11 @@ impl ProjectScreen {
                 .watch(&keys::repositories(model.project_id()), false, move || {
                     told.changed()
                 });
+        let artifacts = {
+            let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
+            let (id, preferences) = (model.project_id().to_owned(), rooms.preferences.clone());
+            cx.new(|cx| ArtifactsScreen::new(&id, live, goes, saved, preferences, cx))
+        };
         let observing = [
             cx.observe(&live, |this: &mut ProjectScreen, _, cx| {
                 if this.shown {
@@ -191,10 +202,12 @@ impl ProjectScreen {
                 },
             ),
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
-            // Its room opens; which one of its artifacts shows is the room's to take, once there is one.
+            cx.observe(&artifacts, |_, _, cx| cx.notify()),
+            // Its room opens on it, as itself.
             cx.subscribe(
                 &board,
-                |this: &mut ProjectScreen, _, _: &OpensArtifact, cx| {
+                |this: &mut ProjectScreen, _, asked: &OpensArtifact, cx| {
+                    ask_to_open(&this.workspace, this.model.project_id(), &asked.0);
                     this.asked(ProjectIntent::Room(Room::Artifacts), cx)
                 },
             ),
@@ -221,6 +234,7 @@ impl ProjectScreen {
             settings: None,
             makes_settings: rooms.settings,
             automations: rooms.automations,
+            artifacts,
             coordinators,
             foot,
             repositories,
@@ -362,6 +376,12 @@ impl ProjectScreen {
             automations.follow(&name, talk.as_ref());
             automations.set_read(read);
             automations.set_shown(shows, cx);
+        });
+        let talk = (self.talk.as_ref()).map(|talk| talk.read(cx).model().clone());
+        let here = self.shown && self.room == Room::Artifacts;
+        self.artifacts.update(cx, |artifacts, cx| {
+            artifacts.follow(talk, cx);
+            artifacts.set_shown(read, here, cx);
         });
         self.claim(cx);
     }
@@ -557,6 +577,16 @@ impl ProjectScreen {
             return true;
         }
         let modifiers = keystroke.modifiers;
+        // From the artifact open, back to all of them.
+        if keystroke.key == "escape"
+            && !modifiers.modified()
+            && self.room == Room::Artifacts
+            && !taken(window, cx)
+        {
+            return self
+                .artifacts
+                .update(cx, |artifacts, cx| artifacts.back(cx));
+        }
         // ⌘J, from anywhere in the window, over the conversation: the search over every one of them.
         if (modifiers.platform || modifiers.control)
             && !modifiers.shift
@@ -664,6 +694,16 @@ impl ProjectScreen {
         self.tabs.view(self.model.project_id(), self.room.as_str());
         self.follow(cx);
         cx.notify();
+    }
+}
+
+/// Violet on their room where one finished something you haven't opened, cobalt while one is drawn.
+fn news_of(artifacts: &ArtifactsModel) -> Option<ArtifactsNews> {
+    if artifacts.canvases().iter().any(is_new) {
+        Some(ArtifactsNews::New)
+    } else {
+        let drawn = artifacts.drawing();
+        (drawn.iter().any(|one| one.working == Some(true))).then_some(ArtifactsNews::Drawing)
     }
 }
 
@@ -796,8 +836,13 @@ impl Render for ProjectScreen {
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
                     Room::Automations => Some(self.automations.clone().into_any_element()),
+                    Room::Artifacts => Some(self.artifacts.clone().into_any_element()),
                     _ => None,
                 },
+                artifacts: (self.room != Room::Artifacts)
+                    .then(|| news_of(self.artifacts.read(cx).model()))
+                    .flatten(),
+                bare: self.room == Room::Artifacts && self.artifacts.read(cx).is_open(),
                 automations_need_you: self.automations.read(cx).needs_you(),
                 foot_shown: self.foot.read(cx).shown(cx),
                 foot: self.foot.clone().into_any_element(),

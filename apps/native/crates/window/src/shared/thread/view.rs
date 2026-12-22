@@ -514,7 +514,7 @@ fn from_kit(answer: &KitAnswer) -> QuestionAnswer {
 }
 
 /// The kinds of canvas the kit draws a line for (`artifactKind`).
-pub(super) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
+pub(crate) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
     match kind {
         "markdown" => CanvasKind::Markdown,
         "mermaid" => CanvasKind::Mermaid,
