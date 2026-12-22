@@ -174,9 +174,12 @@ fn control_toggle(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
 }
 
 fn control_line(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    ControlLine::new(props.get::<ControlTone>("tone"))
-        .children(props.children())
-        .into_any_element()
+    let line = ControlLine::new(props.get::<ControlTone>("tone"));
+    match props.raw("children") {
+        Some(Value::String(words)) => line.words(words.to_string()),
+        _ => line.children(props.children()),
+    }
+    .into_any_element()
 }
 
 fn control_agents(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
