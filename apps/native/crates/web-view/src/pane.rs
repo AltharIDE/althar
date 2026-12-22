@@ -19,7 +19,7 @@ use althar_kit_browser::{
     PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine, PagePanel, PagePanelProps,
     PageViewportOption,
 };
-use althar_web::addresses::{Refusal, shown_address};
+use althar_web::addresses::{Refusal, is_local_host, shown_address};
 use althar_web::beside::{Beside, Line, PageMove, PageState};
 use althar_web::cookies::{CookieKeep, OwnerKind};
 use althar_web::devices::{Rect, VIEWPORTS, Viewport, device_of, placed};
@@ -32,7 +32,33 @@ use gpui_kit::{
 use crate::PageView;
 
 /// What the pane asks of the window it is in.
-type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The line the window has over what the page says itself: how the run it shows stands.
+pub struct Over {
+    pub icon: IconName,
+    pub words: SharedString,
+    /// What can be done about it, in order.
+    pub actions: Vec<(SharedString, Act)>,
+    pub on_dismiss: Option<Act>,
+}
+
+/// The window's own line for a page as it stands now; none where the page's own holds.
+pub type Overs = Rc<dyn Fn(Option<&PageState>, &App) -> Option<Over>>;
+
+/// Whether something holds of a page as it stands.
+pub type Holds = Rc<dyn Fn(&PageState, &App) -> bool>;
+/// Asks about a host.
+pub type AsksOf = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// Asks the lead to serve a page of this computer's that doesn't answer again.
+#[derive(Clone)]
+pub struct AskLead {
+    /// Whether it may have served it: not where the page is one of the conversation's runs'.
+    pub offers: Holds,
+    /// Asks it, by the page's host.
+    pub asks: AsksOf,
+}
 
 /// A page beside a conversation, with its bar.
 pub struct PagePane {
@@ -52,6 +78,8 @@ pub struct PagePane {
     told: Option<(Viewport, f64)>,
     on_close: Option<Act>,
     on_change_keep: Option<Act>,
+    overs: Option<Overs>,
+    ask_lead: Option<AskLead>,
 }
 
 /// Where the page is in its frame at a device's size, and how much smaller it is drawn; `None` for the frame's own.
@@ -178,6 +206,8 @@ impl PagePane {
             told: None,
             on_close: None,
             on_change_keep: None,
+            overs: None,
+            ask_lead: None,
         };
         pane.watch(cx);
         pane
@@ -186,6 +216,18 @@ impl PagePane {
     /// What the window does as the person closes the page (the pane goes from beside the conversation).
     pub fn on_close(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(on));
+        self
+    }
+
+    /// The window's own line, over what the page says.
+    pub fn overs(mut self, overs: Overs) -> Self {
+        self.overs = Some(overs);
+        self
+    }
+
+    /// A page on this computer that doesn't answer offers asking the lead for it.
+    pub fn on_ask_lead(mut self, ask: AskLead) -> Self {
+        self.ask_lead = Some(ask);
         self
     }
 
@@ -267,6 +309,11 @@ impl PagePane {
         self.beside.person_move(&self.owner, to);
     }
 
+    /// Sends the page to an address, as the window does.
+    pub fn goes(&mut self, address: &str, cx: &mut Context<Self>) {
+        self.navigate(address, cx);
+    }
+
     /// An address the person typed: the page goes there, or its line says why not; a sign-in opens in their browser.
     fn navigate(&mut self, typed: &str, cx: &mut Context<Self>) {
         if let Some(outside) = Beside::sign_in(typed) {
@@ -319,6 +366,16 @@ impl PagePane {
         };
         let dismiss = act(|this, _| this.beside.dismiss(&this.owner));
         let reload = act(|this, _| this.go(PageMove::Reload));
+        if let Some(over) = self.overs.as_ref().and_then(|overs| overs(state, cx)) {
+            let mut line = PageLine::new("page-line", over.icon, over.words);
+            for (label, on) in over.actions {
+                line = line.action(label, move |window, cx| on(window, cx));
+            }
+            if let Some(on) = over.on_dismiss {
+                line = line.on_dismiss(move |window, cx| on(window, cx));
+            }
+            return Some(line);
+        }
         let state = state?;
         let Some(line) = &state.line else {
             // A run on a worker can serve hundreds of files before its app draws anything.
@@ -347,7 +404,23 @@ impl PagePane {
                 said.download_outside,
                 act(|this, cx| this.outside(true, cx)),
             ),
-            Line::Failed { .. } | Line::Preview | Line::Gone => shown.action(said.reload, reload),
+            // A page on this computer the lead may have served, and is asked to again.
+            Line::Failed { host } => {
+                let shown = shown.action(said.reload, reload);
+                let name = host
+                    .rsplit_once(':')
+                    .map_or(host.as_str(), |(name, _)| name);
+                let ask = (self.ask_lead.as_ref())
+                    .filter(|ask| is_local_host(name) && (ask.offers)(state, cx));
+                match ask {
+                    Some(ask) => {
+                        let (asks, host) = (ask.asks.clone(), host.clone());
+                        shown.action(said.ask_lead, move |window, cx| asks(&host, window, cx))
+                    }
+                    None => shown,
+                }
+            }
+            Line::Preview | Line::Gone => shown.action(said.reload, reload),
             _ => shown,
         };
         Some(if dismissed {

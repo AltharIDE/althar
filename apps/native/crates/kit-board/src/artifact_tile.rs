@@ -161,7 +161,7 @@ impl RenderOnce for ArtifactTile {
                 .on(div().id((id.clone(), "image")).role(Role::Image))
                 .observed()
                 .class(&STYLES, "image")
-                .element(Picture::new(svg)),
+                .element(Picture::new(svg).contained()),
             None if self.picture.is_some() => El::new()
                 .tag("img")
                 .on(div().id((id.clone(), "image")).role(Role::Image))

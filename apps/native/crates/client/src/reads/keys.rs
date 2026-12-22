@@ -463,3 +463,21 @@ pub fn document(thread_id: &str, path: &str, version: &str) -> Read<althar_contr
 
 /// How long what a thread's parts read is kept once nothing shows it.
 const FIVE_MINUTES: u64 = 5 * 60_000;
+
+/// How much of each plan is left (`['planUsage']`), as last read; the feed keeps it whole as it changes.
+pub fn plan_usage() -> Read<althar_contract::PlanUsage> {
+    Read::call::<calls::GetPlanUsage>(
+        ReadKey::new("planUsage"),
+        althar_contract::GetPlanUsagePayload::default(),
+    )
+}
+
+/// How many agents work at once on this computer, and how many may for now (`['places']`).
+pub fn places() -> Read<althar_contract::Places> {
+    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)
+}
+
+/// The workspace's workers (`['workers']`), each as it stands now.
+pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
+    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)
+}

@@ -47,12 +47,19 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         stuck = stuck.output(output);
     }
     if let Some(hand_on) = props.at("handOn") {
+        // Handed the model whole, as the story's list has it.
+        let whole = hand_on
+            .get::<Vec<serde_json::Value>>("models")
+            .unwrap_or_default();
         let (on_hand_on, on_browse) = (hand_on.handler("onHandOn"), hand_on.handler("onBrowse"));
         stuck = stuck.hand_on(StuckHandOn {
             models: hand_on.get::<Vec<ModelInfo>>("models").unwrap_or_default(),
             on_hand_on: Rc::new(move |model, _, _| {
                 if let Some(on) = &on_hand_on {
-                    on.call(model.id.to_string());
+                    let id = model.id.to_string();
+                    if let Some(model) = whole.iter().find(|one| one["id"] == id.as_str()) {
+                        on.call([model]);
+                    }
                 }
             }),
             on_browse: on_browse.map(|on| {

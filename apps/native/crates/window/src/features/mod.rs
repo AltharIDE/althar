@@ -25,4 +25,6 @@ pub mod start;
 pub mod tabs;
 pub mod task;
 pub mod team;
+pub mod updates;
+pub mod usage;
 pub mod workspaces;
