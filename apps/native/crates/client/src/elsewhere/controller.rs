@@ -453,6 +453,19 @@ impl Controller {
         self.options.store.relayed(id, relays)
     }
 
+    /// A workspace's projects, by its key: live where a window that told them is connected.
+    pub fn projects_of(&self, key: &str) -> Option<WorkspaceProjects> {
+        let live = |owner: Owner| {
+            self.windows.borrow().get(&owner).is_some_and(|window| {
+                matches!(
+                    window.state.connection,
+                    ConnectionState::Local | ConnectionState::Connected
+                )
+            })
+        };
+        self.options.glances.as_ref()?.projects_of(key, &live)
+    }
+
     /// What the chip's menu and Manage workspaces show: the saved workspaces, how each window's stands (the best of the
     /// windows on it), each one's projects, and when each was last opened.
     pub fn overview(&self) -> Result<WorkspacesOverview, String> {
@@ -471,21 +484,13 @@ impl Controller {
         let mut projects = BTreeMap::new();
         let mut opened = BTreeMap::new();
         if let Some(glances) = &self.options.glances {
-            let live = |owner: Owner| {
-                self.windows.borrow().get(&owner).is_some_and(|window| {
-                    matches!(
-                        window.state.connection,
-                        ConnectionState::Local | ConnectionState::Connected
-                    )
-                })
-            };
             let mut keys: Vec<String> = vec!["local".to_owned()];
             keys.extend(workspaces.iter().map(|one| one.workspace_id.clone()));
             keys.extend(glances.keys());
             let mut seen = HashSet::new();
             for key in keys {
                 if seen.insert(key.clone())
-                    && let Some(known) = glances.projects_of(&key, &live)
+                    && let Some(known) = self.projects_of(&key)
                 {
                     projects.insert(key, known);
                 }

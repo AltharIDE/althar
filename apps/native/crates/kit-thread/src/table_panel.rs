@@ -267,7 +267,12 @@ impl RenderOnce for TablePanel {
         let count = shown
             .and_then(|shown| shown.total)
             .filter(|_| error.is_none())
-            .map(|total| el(&STYLES, "count").tag("span").text(t.rows(total as f64)));
+            .map(|total| {
+                el(&STYLES, "count")
+                    .tag("span")
+                    .observed()
+                    .text(t.rows(total as f64))
+            });
 
         let body = match way {
             TableWay::Source => {
@@ -288,7 +293,7 @@ impl RenderOnce for TablePanel {
                         ))
                     }
                     Some(None) if error.is_none() => {
-                        body = body.child(el(&STYLES, "said").tag("p").text(t.unsourced))
+                        body = body.child(el(&STYLES, "said").tag("p").observed().text(t.unsourced))
                     }
                     Some(None) => {}
                 }
@@ -299,7 +304,9 @@ impl RenderOnce for TablePanel {
                     let body = SidePanelBody::new(child("body"));
                     match props.table {
                         None => body.child(reading(&child("reading"))),
-                        Some(_) => body.child(el(&STYLES, "said").tag("p").text(t.empty)),
+                        Some(_) => {
+                            body.child(el(&STYLES, "said").tag("p").observed().text(t.empty))
+                        }
                     }
                     .into_any_element()
                 }
@@ -317,6 +324,7 @@ impl RenderOnce for TablePanel {
                         body = body.child(
                             el(&STYLES, "held")
                                 .tag("p")
+                                .observed()
                                 .text(t.held(shown.rows.len() as f64, total as f64)),
                         );
                     }

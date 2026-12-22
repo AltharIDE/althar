@@ -9,7 +9,7 @@ mod support;
 use std::rc::Rc;
 
 use althar_contract::{CodeFound, CodePlace, ErrorCode, ErrorCodeNotFound};
-use althar_window::shared::code::bench::{BENCH, BenchWidth};
+use althar_window::shared::code::bench::{BENCH, BenchWidth, PAGE_BENCH};
 use althar_window::shared::code::code_host::{CodeHost, CodeMode, CodeOpen, CodeReading, where_of};
 use althar_window::shared::code::file_picture::{FilePicture, Pictured};
 use althar_window::state::Saved;
@@ -381,6 +381,22 @@ fn is_dragged_wider_by_its_edge_and_keeps_the_width() {
 }
 
 #[test]
+fn starts_as_wide_as_the_window_it_is_first_drawn_in_says_and_stays_as_that_is_sized() {
+    let opened = opened();
+    let saved = Saved::in_memory();
+    let bench = BenchWidth::unmeasured(saved.clone(), BENCH, &opened.scope);
+    bench.resized(1_440.0);
+    assert_eq!(bench.width(None), 480.0);
+    bench.resized(1_800.0);
+    assert_eq!(bench.width(None), 480.0);
+    // One the person dragged is as they left it.
+    bench.keep(444.0);
+    let again = BenchWidth::unmeasured(saved, BENCH, &opened.scope);
+    again.resized(1_440.0);
+    assert_eq!(again.width(None), 444.0);
+}
+
+#[test]
 fn reads_it_around_the_line_as_it_is_now_and_as_it_was_when_said_around_the_line_it_named() {
     let opened = opened();
     let choice = Rc::new(Choice::default());
@@ -435,4 +451,21 @@ fn says_the_branch_of_the_repository_its_path_is_in_and_when_it_was_said() {
     assert_eq!(there.branch, "trunk");
     assert_eq!(there.said.as_deref(), Some("2h ago"));
     assert_eq!(where_of(None, &found(retry()), now), None);
+}
+
+/// Nothing kept, a panel starts by the window it is first drawn in, and stays as the window is made wider.
+#[test]
+fn a_bench_starts_by_the_window_it_is_first_drawn_in() {
+    let opened = opened();
+    let bench = BenchWidth::unmeasured(Saved::in_memory(), PAGE_BENCH, &opened.scope);
+    bench.resized(1_440.0);
+    assert_eq!(bench.width(None), 720.0);
+    bench.resized(1_800.0);
+    assert_eq!(bench.width(None), 720.0);
+
+    let kept = Saved::in_memory();
+    kept.set("althar.bench.page", "500".to_owned());
+    let bench = BenchWidth::unmeasured(kept, PAGE_BENCH, &opened.scope);
+    bench.resized(1_440.0);
+    assert_eq!(bench.width(None), 500.0);
 }

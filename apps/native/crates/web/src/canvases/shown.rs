@@ -180,7 +180,7 @@ impl Canvases {
                     let _ = tell.send(event);
                 },
             )
-            .map_err(|why| format!("{why:?}"))?;
+            .map_err(|why| why.words())?;
         let cleared = (|| {
             let by = Instant::now() + FORGETS;
             loop {

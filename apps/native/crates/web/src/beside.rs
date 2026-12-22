@@ -1181,7 +1181,7 @@ impl Beside {
                     }
                 },
             )
-            .map_err(|why| format!("Althar couldn’t open the page: {why:?}"))?;
+            .map_err(|why| why.words())?;
         // The page's console, kept from its start for `logs`.
         if let Some(devtools) = self.web.devtools(page) {
             let logs = logs.clone();

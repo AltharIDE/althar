@@ -100,6 +100,19 @@ struct CodeOn {
     at: Option<String>,
 }
 
+/// What this window may do for a new project on its workspace: an older one on another computer lets it do less.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct May {
+    /// Put a repository on a code host.
+    pub publishes: bool,
+    /// Give a project a tracker.
+    pub tracks: bool,
+    /// Connect a code host the workspace isn't connected to.
+    pub connects: bool,
+    /// The workspace is another computer's: no tracker is offered to connect for it.
+    pub elsewhere: bool,
+}
+
 /// What is chosen, each part with a choice that fits where the person has made none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
@@ -114,6 +127,7 @@ pub struct Choices {
     pub issues: DraftIssues,
     code: Option<CodeOn>,
     trackers: Vec<ConnectionSummary>,
+    may: May,
 }
 
 impl Choices {
@@ -137,8 +151,11 @@ pub fn choices(
     draft: &Draft,
     list: Option<&ConnectionList>,
     code_hosts: &[ConnectionSummary],
+    may: May,
 ) -> Choices {
-    let trackers = trackers_of(list);
+    let trackers = trackers_of(list.filter(|_| may.tracks));
+    // The hosts it can be put on.
+    let homes = if may.publishes { code_hosts } else { &[] };
     let way = way_of(draft);
     // The folders the way chosen brings: those it cloned or made, or those chosen.
     let mine: Vec<_> = draft.brought(way).collect();
@@ -149,11 +166,11 @@ pub fn choices(
             Way::Folder => matches!(mine.as_slice(), [only] if only.remote.is_none()),
             Way::Clone => false,
         };
-    let first_host = || code_hosts.first().map(|one| one.id.clone());
+    let first_host = || homes.first().map(|one| one.id.clone());
     let home = match &draft.home {
         Some(DraftHome::Here) => None,
         Some(DraftHome::Host { connection_id, .. })
-            if code_hosts.iter().any(|one| one.id == *connection_id) =>
+            if homes.iter().any(|one| one.id == *connection_id) =>
         {
             Some(connection_id.clone())
         }
@@ -195,7 +212,7 @@ pub fn choices(
     } else {
         None
     };
-    let host_issues = code.as_ref().is_some_and(|code| {
+    let host_issues = code.as_ref().filter(|_| may.tracks).is_some_and(|code| {
         code.connection_id.is_some() && code.product.is_some_and(|one| issues_of(one).is_some())
     });
     let issues = match &draft.issues {
@@ -224,6 +241,7 @@ pub fn choices(
         issues,
         code,
         trackers,
+        may,
     }
 }
 
@@ -400,6 +418,7 @@ pub fn setup(draft: &Draft, choices: &Choices, reads: &SetupReads<'_>) -> Setup 
             chosen: choices.home.clone(),
             connected: code_hosts
                 .iter()
+                .filter(|_| choices.may.publishes)
                 .map(|one| Connected {
                     id: one.id.clone(),
                     name: name_of(one, code_hosts),
@@ -411,7 +430,7 @@ pub fn setup(draft: &Draft, choices: &Choices, reads: &SetupReads<'_>) -> Setup 
                 .hosts
                 .hosts
                 .iter()
-                .filter(|host| !host.connected)
+                .filter(|host| !host.connected && choices.may.publishes)
                 .filter_map(away_of)
                 .collect(),
             owners: reads.owners.map(<[_]>::to_vec),
@@ -442,7 +461,8 @@ pub fn setup(draft: &Draft, choices: &Choices, reads: &SetupReads<'_>) -> Setup 
         Some(doing) => Some(doing),
         None => will_do(draft, choices, &plan, &host_named, reads.here),
     };
-    let host_issues = choices.code.as_ref().and_then(|code| {
+    let tracked = choices.code.as_ref().filter(|_| choices.may.tracks);
+    let host_issues = tracked.and_then(|code| {
         let product = code.product?;
         code.connection_id.as_ref()?;
         Some(HostIssues {
@@ -469,7 +489,7 @@ pub fn setup(draft: &Draft, choices: &Choices, reads: &SetupReads<'_>) -> Setup 
                 .collect(),
             containers,
             container,
-            away: if choices.trackers.is_empty() {
+            away: if choices.trackers.is_empty() && !choices.may.elsewhere {
                 TRACKERS
                     .iter()
                     .map(|service| Away {

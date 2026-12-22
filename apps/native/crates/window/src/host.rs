@@ -15,7 +15,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use althar_client::Calls;
-use althar_client::elsewhere::model::{OwnSkill, ServerHere, WslFolder};
+use althar_client::elsewhere::model::{OwnSkill, ServerHere, WorkspaceProject, WslFolder};
 use althar_contract::SyncedAgent;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
@@ -292,6 +292,12 @@ pub trait Host {
     /// The grant of a folder dropped on the window (`host.grantDropped`); none for what isn't a folder.
     fn grant_dropped(&self, _path: PathBuf) -> BoxedLocal<Option<String>> {
         async { None }.boxed_local()
+    }
+
+    /// This computer's projects, as its own window told the app, for a window on another computer's workspace to clone there
+    /// those on a code host: none in this computer's own, and none while that is closed.
+    fn projects_here(&self) -> Vec<WorkspaceProject> {
+        Vec::new()
     }
 
     /// The folder a grant is of, where it is in a WSL distro (`host.wslFolder`): on Windows alone.
@@ -674,9 +680,15 @@ pub struct FakeHost {
     /// The folders of WSL distros, by their grants, and what sets a distro up.
     pub wsl_folders: Vec<(String, WslFolder)>,
     pub distros: Option<Rc<dyn ConnectHost>>,
+    /// This computer's projects, for a window on another workspace.
+    pub projects_here: Vec<WorkspaceProject>,
 }
 
 impl Host for FakeHost {
+    fn projects_here(&self) -> Vec<WorkspaceProject> {
+        self.projects_here.clone()
+    }
+
     fn wsl_folder(&self, grant: &str) -> Option<WslFolder> {
         let of = self.wsl_folders.iter().find(|(one, _)| one == grant);
         of.map(|(_, folder)| folder.clone())
