@@ -180,19 +180,32 @@ pub fn runtime_env(proxy: &Proxy, env: &dyn Fn(&str) -> Option<String>) -> Proxy
 
 /// What the system's settings say of the proxy, where the shell reads them; none where it reads only the environment.
 pub fn system(env: &dyn Fn(&str) -> Option<String>) -> Option<System> {
-    if cfg!(target_os = "linux") && keeps_gsettings(env) {
-        let listed = Command::new("gsettings")
-            .args(["list-recursively", "org.gnome.system.proxy"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())?;
-        return gsettings(&String::from_utf8_lossy(&listed.stdout));
-    }
     // macOS (`SCDynamicStoreCopyProxies`), Windows (`WinHttpGetIEProxyConfigForCurrentUser`) and KDE (`kioslaverc`)
-    // aren't read yet: the environment says.
-    None
+    // aren't read for the runtime yet: the environment says.
+    gsettings(&gsettings_listed(env)?)
+}
+
+/// What GSettings lists of the proxy, on a desktop that keeps it there; none elsewhere, or where it can't be asked.
+pub(crate) fn gsettings_listed(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if !cfg!(target_os = "linux") || !keeps_gsettings(env) {
+        return None;
+    }
+    let listed = Command::new("gsettings")
+        .args(["list-recursively", "org.gnome.system.proxy"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    Some(String::from_utf8_lossy(&listed.stdout).into_owned())
+}
+
+/// A setting's value as GSettings lists it, a GVariant's text.
+pub(crate) fn gsetting<'a>(listed: &'a str, schema: &str, key: &str) -> Option<&'a str> {
+    listed.lines().find_map(|line| {
+        let rest = line.strip_prefix(schema)?.strip_prefix(' ')?;
+        rest.strip_prefix(key)?.strip_prefix(' ')
+    })
 }
 
 /// Whether the desktop keeps its proxy in GSettings, as Chromium decided it (`base::nix::GetDesktopEnvironment`).
@@ -213,12 +226,7 @@ fn keeps_gsettings(env: &dyn Fn(&str) -> Option<String>) -> bool {
 /// `mode` none, manual or auto; for manual, each scheme's host and port, one for all where `use-same-proxy`, and
 /// `ignore-hosts`. None where it says nothing that can be read.
 fn gsettings(listed: &str) -> Option<System> {
-    let value = |schema: &str, key: &str| -> Option<&str> {
-        listed.lines().find_map(|line| {
-            let rest = line.strip_prefix(schema)?.strip_prefix(' ')?;
-            rest.strip_prefix(key)?.strip_prefix(' ')
-        })
-    };
+    let value = |schema: &str, key: &str| gsetting(listed, schema, key);
     let text = |schema: &str, key: &str| {
         value(schema, key).and_then(|said| strings(said).into_iter().next())
     };
@@ -259,7 +267,7 @@ fn gsettings(listed: &str) -> Option<System> {
 
 /// The strings a GVariant's text holds, in order: `'one'`, or `['one', "two's"]`, each quoted either way, with its
 /// escapes.
-fn strings(said: &str) -> Vec<String> {
+pub(crate) fn strings(said: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut chars = said.chars();
     while let Some(next) = chars.next() {

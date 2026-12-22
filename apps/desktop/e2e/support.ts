@@ -206,22 +206,49 @@ export const appEnv = (home: string, env: Record<string, string> = {}): Record<s
   }
 }
 
+/**
+ * The environment of an app that works with the person's own agents, signed in as they are on this computer: the shell's, its
+ * home and its PATH among it, on a profile of its own in `home`. For the specs of real agents, run by hand.
+ */
+export const ownEnv = (home: string, env: Record<string, string> = {}): Record<string, string> => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined &&
+        entry[0] !== 'ELECTRON_RUN_AS_NODE' &&
+        entry[0] !== 'ALTHAR_FAKE_AGENTS' &&
+        // As git hands them to what it runs: the app's git is its own.
+        !entry[0].startsWith('GIT_'),
+    ),
+  ),
+  ALTHAR_PROFILE: join(home, 'profile'),
+  ALTHAR_WORKTREES: join(home, 'worktrees'),
+  ALTHAR_CODE_HOME: home,
+  ALTHAR_QUIT_WITHOUT_ASKING: '1',
+  ...env,
+})
+
 /** Where the app's runtime on `home` says the moves it refused. */
 export const refusedLog = (home: string) => join(home, 'refused-moves.log')
 
 export const launch = async (
   home: string,
   env: Record<string, string> = {},
-  { scheme, switches = [] }: { readonly scheme?: 'system'; readonly switches?: ReadonlyArray<string> } = {},
+  {
+    scheme,
+    switches = [],
+    own = false,
+    build = app,
+  }: { readonly scheme?: 'system'; readonly switches?: ReadonlyArray<string>; readonly own?: boolean; readonly build?: string } = {},
 ) => {
   const refused = refusedLog(home)
   const electronApp = await electron.launch({
     timeout: budget.medium,
     // Chromium refuses to run as root with its sandbox, as in a container: there, without it.
     // And Chromium's switches a spec asks for, as for a camera where the machine has none.
-    args: [app, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches, ...switches],
+    args: [build, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches, ...switches],
     ...(scheme === 'system' ? { colorScheme: null } : {}),
-    env: appEnv(home, env),
+    env: own ? ownEnv(home, env) : appEnv(home, env),
   })
   electronApp.once('close', () => failRefused(refused))
   // And once a spec's own close has ended, should the app's end come after it.
