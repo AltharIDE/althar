@@ -50,6 +50,7 @@
 //! - `tree`: what the end-to-end specs' driver finds parts by (apps/desktop/e2e/driver/native.ts), from a frame drawn
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
+//! - `case`: the window as the conformance suite reads a story, its nodes and its lines of text (case.rs);
 //! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
 //! - `hand …`: the person's hand, one movement at a time: a key held, the pointer pulled past the window's edge (hand.rs);
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
@@ -121,6 +122,7 @@
 mod aloud;
 mod app;
 mod back;
+mod case;
 mod hand;
 mod hold;
 mod said;
@@ -431,6 +433,7 @@ fn on_window(
     match line {
         "tree" => said(tree(window, cx)),
         "aloud" => said(aloud::read(window, cx)),
+        "case" => said(case::read(window, cx)),
         _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
         _ if line.starts_with("insert ") => said(insert(&line["insert ".len()..], window, cx)),

@@ -67,6 +67,24 @@ pub struct Pointer {
     pub focus_visible: bool,
 }
 
+thread_local! {
+    /// The innermost control the press now going up through the page began on.
+    static BEGAN_ON: std::cell::RefCell<Option<ElementId>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The innermost control the press now being heard began on: what holds several (a card with buttons of its own) asks
+/// whose it is.
+pub fn press_began_on() -> Option<ElementId> {
+    BEGAN_ON.with_borrow(Clone::clone)
+}
+
+fn begins_on(id: &ElementId, cx: &mut App) {
+    BEGAN_ON.with_borrow_mut(|on| {
+        on.get_or_insert_with(|| id.clone());
+    });
+    cx.defer(|_| BEGAN_ON.with_borrow_mut(|on| *on = None));
+}
+
 /// Whether the pointer is over a control and holds it down, kept across frames.
 #[derive(Clone, Copy, Default)]
 struct Held {
@@ -144,8 +162,12 @@ impl Pointer {
                 also(hovered, window, cx);
             }
         })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            press(true, window, cx)
+        .on_mouse_down(MouseButton::Left, {
+            let id = id.clone();
+            move |_, window, cx| {
+                begins_on(&id, cx);
+                press(true, window, cx)
+            }
         })
         // As the event goes down to it: a click that stops the event where it is heard (a step in a card's strip,
         // whose press isn't the card's) is heard before this would be on its way back up, and `:active` would stay.

@@ -3,7 +3,13 @@
 //! an issue. A schedule of a kind a newer workspace has, which this window doesn't know, is said as a newer kind, and
 //! never sent back.
 
-use althar_contract::{AutomationDefinition, HeardAutomationDefinition, HeardSchedule, Schedule};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use althar_contract::{
+    AutomationDefinition, AutomationWork, HeardAutomationDefinition, HeardSchedule, Schedule,
+};
 use althar_words::words;
 use jiff::{ToSpan, ZonedDateTime, civil};
 use serde_json::{Value, json};
@@ -19,29 +25,123 @@ pub enum Subject {
     Issue,
 }
 
-/// Each event the When menu offers, by its name on the wire, under what it happens to. Labelled needs its label, asked
-/// for apart.
-const EVENTS: [(&str, Subject); 15] = [
-    ("pullRequestOpened", Subject::PullRequest),
-    ("reviewRequested", Subject::PullRequest),
-    ("pullRequestPushed", Subject::PullRequest),
-    ("checksFailed", Subject::PullRequest),
-    ("pullRequestConflicted", Subject::PullRequest),
-    ("pullRequestApproved", Subject::PullRequest),
-    ("changesRequested", Subject::PullRequest),
-    ("pullRequestCommented", Subject::PullRequest),
-    ("mentioned", Subject::PullRequest),
-    ("pullRequestMerged", Subject::PullRequest),
-    ("pullRequestClosed", Subject::PullRequest),
-    ("branchPushed", Subject::Branch),
-    ("branchChecksFailed", Subject::Branch),
-    ("issueOpened", Subject::Issue),
-    ("issueAssigned", Subject::Issue),
-];
+/// Each event, by its name on the wire, under what it happens to, and what it can be narrowed by (the contract's
+/// `EVENT_FIELDS`). Labelled needs its label, asked for beside it.
+const EVENTS: [(&str, Subject, &[&str]); 16] = {
+    use Subject::{Branch, Issue, PullRequest};
+    const PULL: &[&str] = &["title", "author", "source", "target"];
+    const SAID: &[&str] = &[
+        "comment",
+        "commenter",
+        "title",
+        "author",
+        "source",
+        "target",
+    ];
+    [
+        ("pullRequestOpened", PullRequest, PULL),
+        ("reviewRequested", PullRequest, PULL),
+        ("pullRequestPushed", PullRequest, PULL),
+        (
+            "checksFailed",
+            PullRequest,
+            &["title", "author", "source", "target", "check"],
+        ),
+        ("pullRequestConflicted", PullRequest, PULL),
+        ("pullRequestApproved", PullRequest, PULL),
+        ("changesRequested", PullRequest, PULL),
+        ("pullRequestCommented", PullRequest, SAID),
+        ("mentioned", PullRequest, SAID),
+        ("pullRequestMerged", PullRequest, PULL),
+        ("pullRequestClosed", PullRequest, PULL),
+        ("branchPushed", Branch, &[]),
+        ("branchChecksFailed", Branch, &["check"]),
+        ("issueOpened", Issue, &["title", "label"]),
+        ("issueAssigned", Issue, &["title", "label"]),
+        (LABELED, Issue, &["title"]),
+    ]
+};
 
 const LABELED: &str = "issueLabeled";
-/// The When menu's choice that asks for an issue's label before it is a schedule.
-pub const LABELLED: &str = "labelled";
+
+/// How a filter compares, and how the label an issue comes to have can be.
+pub const FILTER_MATCHES: [&str; 5] = ["contains", "excludes", "is", "isNot", "matches"];
+pub const LABEL_MATCHES: [&str; 3] = ["is", "contains", "matches"];
+
+/// How many filters an event takes.
+pub const FILTERS_MOST: usize = 10;
+
+/// What narrows an event: a field of what it happens to, how it is compared, and what with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filter {
+    pub field: &'static str,
+    pub compare: &'static str,
+    pub value: String,
+}
+
+/// A label, and how it is compared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Label {
+    pub compare: &'static str,
+    pub value: String,
+}
+
+/// Whether a pattern reads as one, as the runtime reads it: JavaScript's, in any case.
+pub fn reads_as_pattern(value: &str) -> bool {
+    regress::Regex::with_flags(value, "i").is_ok()
+}
+
+fn known(among: &[&'static str], value: &str) -> Option<&'static str> {
+    among.iter().copied().find(|one| *one == value)
+}
+
+fn fields_of(event: &str) -> &'static [&'static str] {
+    (EVENTS.iter().find(|(one, ..)| *one == event)).map_or(&[], |(_, _, fields)| fields)
+}
+
+impl Filter {
+    /// One as the card or the wire says it; none by a field or a match this window doesn't know, or that says nothing.
+    pub fn read(field: &str, compare: &str, value: &str) -> Option<Filter> {
+        let field = (EVENTS.iter()).find_map(|(_, _, fields)| known(fields, field))?;
+        let compare = known(&FILTER_MATCHES, compare)?;
+        let value = value.to_owned();
+        let says = !value.trim().is_empty() && (compare != "matches" || reads_as_pattern(&value));
+        says.then_some(Filter {
+            field,
+            compare,
+            value,
+        })
+    }
+
+    fn json(&self) -> Value {
+        json!({ "field": self.field, "match": self.compare, "value": self.value })
+    }
+
+    /// In words, inside a sentence: its title contains “fix”.
+    fn said(&self) -> String {
+        let t = &words().errors.work.schedule;
+        let (f, m) = (&t.fields, &t.matches);
+        let field = match self.field {
+            "author" => f.author,
+            "source" => f.source,
+            "target" => f.target,
+            "check" => f.check,
+            "comment" => f.comment,
+            "commenter" => f.commenter,
+            "label" => f.label,
+            _ => f.title,
+        };
+        let value = self.value.trim();
+        let compared = match self.compare {
+            "excludes" => m.excludes(value),
+            "is" => m.is(value),
+            "isNot" => m.is_not(value),
+            "matches" => m.matches(value),
+            _ => m.contains(value),
+        };
+        t.filter(field, &compared)
+    }
+}
 
 /// When it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,11 +150,14 @@ pub enum When {
     Week { days: Vec<u8>, at: String },
     /// Every hour, at the minute past.
     Hour { minute: u8 },
-    /// As something happens, by the event's name on the wire.
-    On(&'static str),
-    /// As an issue comes to have the label named.
-    Labelled(String),
-    /// Of a kind a newer workspace has.
+    /// As something happens, by the event's name on the wire, where every one of its filters holds.
+    On {
+        event: &'static str,
+        only: Vec<Filter>,
+    },
+    /// As an issue comes to have a label: the one named, or as it is compared.
+    Labelled { label: Label, only: Vec<Filter> },
+    /// Of a kind a newer workspace has, or narrowed in a way it does.
     Unknown,
 }
 
@@ -98,11 +201,39 @@ impl When {
             "hour" => When::Hour {
                 minute: json["minute"].as_f64().unwrap_or_default() as u8,
             },
-            LABELED => When::Labelled(json["label"].as_str().unwrap_or_default().to_owned()),
-            _ => EVENTS
-                .iter()
-                .find(|(event, _)| *event == every)
-                .map_or(When::Unknown, |(event, _)| When::On(event)),
+            _ => When::event(every, json).unwrap_or(When::Unknown),
+        }
+    }
+
+    /// An event this window knows, narrowed only in ways it knows: said without a filter, it would seem to run on more than
+    /// it does.
+    fn event(every: &str, json: &Value) -> Option<When> {
+        let (event, _, fields) = EVENTS.iter().find(|(event, ..)| *event == every)?;
+        let mut only = Vec::new();
+        for filter in json["only"].as_array().into_iter().flatten() {
+            let said = |key: &str| filter[key].as_str().unwrap_or_default();
+            let filter = Filter::read(said("field"), said("match"), said("value"))?;
+            known(fields, filter.field)?;
+            only.push(filter);
+        }
+        if *event != LABELED {
+            return Some(When::On { event, only });
+        }
+        let label = Label {
+            compare: match json["match"].as_str() {
+                None => LABEL_MATCHES[0],
+                Some(compare) => known(&LABEL_MATCHES, compare)?,
+            },
+            value: json["label"].as_str()?.to_owned(),
+        };
+        Some(When::Labelled { label, only })
+    }
+
+    /// An event with nothing to narrow it.
+    pub fn on(event: &'static str) -> When {
+        When::On {
+            event,
+            only: Vec::new(),
         }
     }
 
@@ -111,22 +242,57 @@ impl When {
         let json = match self {
             When::Week { days, at } => json!({ "every": "week", "days": days, "at": at }),
             When::Hour { minute } => json!({ "every": "hour", "minute": minute }),
-            When::On(event) => json!({ "every": event }),
-            When::Labelled(label) => json!({ "every": LABELED, "label": label }),
+            When::On { event, .. } => json!({ "every": event }),
+            When::Labelled { label, .. } => match label.compare {
+                "is" => json!({ "every": LABELED, "label": label.value }),
+                compare => json!({ "every": LABELED, "label": label.value, "match": compare }),
+            },
             When::Unknown => return None,
         };
+        let mut json = json;
+        if !self.only().is_empty() {
+            json["only"] = self.only().iter().map(Filter::json).collect();
+        }
         serde_json::from_value(json).ok()
     }
 
-    fn subject(&self) -> Option<Subject> {
+    /// The event it runs on, by its name on the wire.
+    fn event_name(&self) -> Option<&'static str> {
         match self {
-            When::On(event) => EVENTS
-                .iter()
-                .find(|(one, _)| one == event)
-                .map(|(_, subject)| *subject),
-            When::Labelled(_) => Some(Subject::Issue),
+            When::On { event, .. } => Some(event),
+            When::Labelled { .. } => Some(LABELED),
             _ => None,
         }
+    }
+
+    fn subject(&self) -> Option<Subject> {
+        let on = self.event_name()?;
+        (EVENTS.iter().find(|(event, ..)| *event == on)).map(|(_, subject, _)| *subject)
+    }
+
+    /// What narrows the event it runs on: nothing, for one at a time.
+    pub fn only(&self) -> &[Filter] {
+        match self {
+            When::On { only, .. } | When::Labelled { only, .. } => only,
+            _ => &[],
+        }
+    }
+
+    /// What the event it runs on can be narrowed by.
+    pub fn fields(&self) -> &'static [&'static str] {
+        self.event_name().map_or(&[], fields_of)
+    }
+
+    /// The event narrowed by those of the filters it can be narrowed by, in place of its own; any other as it is.
+    pub fn narrowed(mut self, filters: &[Filter]) -> When {
+        let fields = self.fields();
+        if let When::On { only, .. } | When::Labelled { only, .. } = &mut self {
+            *only = (filters.iter())
+                .filter(|filter| fields.contains(&filter.field))
+                .cloned()
+                .collect();
+        }
+        self
     }
 
     /// It runs as something happens, not at a time.
@@ -149,19 +315,19 @@ impl When {
     /// A review's choices hold, of which pull requests it reviews and whether again on new pushes: at a time, or as each
     /// opens.
     pub fn scoped(&self) -> bool {
-        !self.comes_in() || *self == When::On("pullRequestOpened")
+        !self.comes_in() || self.event_name() == Some("pullRequestOpened")
     }
 
-    /// The label an issue comes to have, on one that runs as one does.
-    pub fn label(&self) -> &str {
+    /// The label an issue comes to have, and how it is compared, on one that runs as one does.
+    pub fn label(&self) -> Option<&Label> {
         match self {
-            When::Labelled(label) => label,
-            _ => "",
+            When::Labelled { label, .. } => Some(label),
+            _ => None,
         }
     }
 
     /// One schedule is the other: the same days, in any order, at the same time, the same minute of every hour, or the
-    /// same event, with the same label. Two this window doesn't know it can't tell apart, so it takes them as the same.
+    /// same event, with the same label and filters. Two this window doesn't know it can't tell apart, so it takes them as the same.
     pub fn same(&self, other: &When) -> bool {
         match (self, other) {
             (When::Week { days: a, at: x }, When::Week { days: b, at: y }) => {
@@ -171,24 +337,21 @@ impl When {
         }
     }
 
-    /// The value of the menu's choice it is: a preset's or an event's, labelled, or its own.
+    /// The value of the choice it is: a preset's, an event's, or its own time.
     pub fn value(&self) -> &'static str {
-        if matches!(self, When::Labelled(_)) {
-            return LABELED;
-        }
-        choices()
-            .into_iter()
-            .find(|choice| choice.when.same(self))
-            .map_or("own", |choice| choice.value)
+        self.event_name().unwrap_or_else(|| {
+            (presets().into_iter())
+                .find(|choice| choice.when.same(self))
+                .map_or("own", |choice| choice.value)
+        })
     }
 
     /// In words: as the menu says a preset (Every night at 2:00), or else as the coordinator says it; one it doesn't
     /// know, as a newer kind.
     pub fn words(&self) -> String {
-        choices()
-            .into_iter()
+        (presets().into_iter())
             .find(|choice| choice.when.same(self))
-            .map_or_else(|| self.said(), |choice| choice.label)
+            .map_or_else(|| self.said(), |choice| choice.label.to_owned())
     }
 
     /// As the coordinator says it (`scheduleWords`).
@@ -201,8 +364,19 @@ impl When {
                 .automation_words
                 .unknown_schedule
                 .to_owned(),
-            When::Labelled(label) => t.issue_labeled(label.trim()),
-            When::On(event) => event_words(event).to_owned(),
+            When::On { .. } | When::Labelled { .. } => {
+                let event = match self {
+                    When::On { event, .. } => event_words(event).to_owned(),
+                    _ => (self.label())
+                        .map(|label| t.issue_labeled(label.value.trim(), label.compare))
+                        .unwrap_or_default(),
+                };
+                let only: Vec<String> = self.only().iter().map(Filter::said).collect();
+                match only.is_empty() {
+                    true => event,
+                    false => t.only(&event, &only.iter().map(String::as_str).collect::<Vec<_>>()),
+                }
+            }
             When::Hour { minute: 0 } => t.every_hour.to_owned(),
             When::Hour { minute } => t.every_hour_at(&format!("{minute:02}")),
             When::Week { days, at } => {
@@ -236,17 +410,39 @@ impl When {
         week(&days, at)
     }
 
-    /// On an issue as it comes to have the label named.
-    pub fn labelled(label: &str) -> When {
-        When::Labelled(label.trim().to_owned())
+    /// On an issue as it comes to have a label: the one named, or as it is compared.
+    pub fn labelled(compare: &str, label: &str) -> When {
+        When::Labelled {
+            label: Label {
+                compare: known(&LABEL_MATCHES, compare).unwrap_or(LABEL_MATCHES[0]),
+                value: label.trim().to_owned(),
+            },
+            only: Vec::new(),
+        }
     }
 
-    /// The schedule a choice of the menu is: a preset's or an event's, or the one it is on.
+    /// The schedule a choice is: a preset's; an event's, narrowed as the one it is on where it can be; or the one it is on.
     pub fn chosen(value: &str, current: &When) -> When {
-        choices()
-            .into_iter()
+        if let Some((event, ..)) =
+            (EVENTS.iter()).find(|(event, ..)| *event == value && *event != LABELED)
+        {
+            return When::on(event).narrowed(current.only());
+        }
+        (presets().into_iter())
             .find(|choice| choice.value == value)
             .map_or_else(|| current.clone(), |choice| choice.when)
+    }
+
+    /// The schedule a start begins on: a new automation's time, or the first of its events.
+    pub fn first_of(start: &str) -> When {
+        (EVENTS.iter())
+            .find(|(_, subject, _)| subject.name() == start)
+            .map_or_else(first_schedule, |(event, ..)| When::on(event))
+    }
+
+    /// What starts it, as When picks it first. One it doesn't know, a time.
+    pub fn start(&self) -> &'static str {
+        self.subject().map_or(TIME, Subject::name)
     }
 
     /// When it comes next after `now`, in this computer's zone, as the window works it out where the runtime hasn't said:
@@ -338,38 +534,38 @@ fn event_words(event: &str) -> &'static str {
     }
 }
 
-/// A choice of the When menu that is a schedule of its own.
-struct Choice {
-    value: &'static str,
-    label: String,
-    when: When,
-    subject: Option<Subject>,
+/// What starts one on a schedule, among the starts.
+pub const TIME: &str = "time";
+
+impl Subject {
+    /// Its name, as a start.
+    fn name(self) -> &'static str {
+        match self {
+            Subject::PullRequest => "pullRequest",
+            Subject::Branch => "branch",
+            Subject::Issue => "issue",
+        }
+    }
 }
 
-/// Every one the When menu offers: the times, then the events.
-fn choices() -> Vec<Choice> {
+/// A time When offers by name.
+struct Preset {
+    value: &'static str,
+    label: &'static str,
+    when: When,
+}
+
+fn presets() -> [Preset; 6] {
     let t = &words().app.projects.automation_words.presets;
-    let preset = |value, label: &str, when| Choice {
-        value,
-        label: label.to_owned(),
-        when,
-        subject: None,
-    };
-    let mut choices = vec![
+    let preset = |value, label, when| Preset { value, label, when };
+    [
         preset("weekdays", t.weekdays, first_schedule()),
         preset("daily", t.daily, week(&EVERY_DAY, "09:00")),
         preset("monday", t.monday, week(&[1], "09:00")),
         preset("friday", t.friday, week(&[5], "16:00")),
         preset("nightly", t.nightly, week(&EVERY_DAY, "02:00")),
         preset("hourly", t.hourly, When::Hour { minute: 0 }),
-    ];
-    choices.extend(EVENTS.iter().map(|(event, subject)| Choice {
-        value: event,
-        label: event_words(event).to_owned(),
-        when: When::On(event),
-        subject: Some(*subject),
-    }));
-    choices
+    ]
 }
 
 /// A choice as the card's menu offers it.
@@ -377,52 +573,114 @@ fn choices() -> Vec<Choice> {
 pub struct Offered {
     pub value: &'static str,
     pub label: String,
-    /// The group it is drawn in, under a small heading of this name.
-    pub group: Option<&'static str>,
-    /// Picking it asks for a label first.
+    /// It asks for a label beside it.
     pub asks: bool,
 }
 
-/// The When menu's choices: the presets, and the one it is on where it is none of them; then each event, under what it
-/// happens to, ending with labelled, which asks for its label, after the labelled one it is on.
-pub fn when_choices(when: &When) -> Vec<Offered> {
+/// What can start one, with its choices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub choices: Vec<Offered>,
+    pub timed: bool,
+}
+
+/// What each start was on when the person picked another, to go back to: kept with the card, as long as it is open.
+pub type Left = Rc<RefCell<HashMap<&'static str, (When, AutomationWork)>>>;
+
+/// What can start it, each with its choices: the times, with the one it is on where it is none of them; and each event,
+/// under what it happens to.
+pub fn when_starts(when: &When) -> Vec<Start> {
     let t = &words().app.projects.automation_words;
-    let group = |subject| match subject {
-        Subject::PullRequest => t.event_groups.pull_request,
-        Subject::Branch => t.event_groups.branch,
-        Subject::Issue => t.event_groups.issue,
+    let events = |subject: Subject, label| Start {
+        value: subject.name(),
+        label,
+        choices: (EVENTS.iter())
+            .filter(|(_, one, _)| *one == subject)
+            .map(|(event, ..)| Offered {
+                value: event,
+                label: happens(event).to_owned(),
+                asks: *event == LABELED,
+            })
+            .collect(),
+        timed: false,
     };
-    let issues = Some(t.event_groups.issue);
-    let (events, times): (Vec<Choice>, Vec<Choice>) = choices()
-        .into_iter()
-        .partition(|choice| choice.subject.is_some());
-    let offered = |choice: Choice| Offered {
-        value: choice.value,
-        label: choice.label,
-        group: choice.subject.map(group),
-        asks: false,
-    };
-    let own = |value, group| Offered {
-        value,
-        label: when.words(),
-        group,
-        asks: false,
-    };
-    let mut all: Vec<Offered> = times.into_iter().map(offered).collect();
+    let mut times: Vec<Offered> = (presets().into_iter())
+        .map(|one| Offered {
+            value: one.value,
+            label: one.label.to_owned(),
+            asks: false,
+        })
+        .collect();
     if when.value() == "own" {
-        all.push(own("own", None));
+        times.push(Offered {
+            value: "own",
+            label: when.words(),
+            asks: false,
+        });
     }
-    all.extend(events.into_iter().map(offered));
-    if matches!(when, When::Labelled(_)) {
-        all.push(own(LABELED, issues));
+    vec![
+        Start {
+            value: TIME,
+            label: t.starts.time,
+            choices: times,
+            timed: true,
+        },
+        events(Subject::PullRequest, t.starts.pull_request),
+        events(Subject::Branch, t.starts.branch),
+        events(Subject::Issue, t.starts.issue),
+    ]
+}
+
+/// What happens to it, read after what it happens to: A pull request · opens.
+fn happens(event: &str) -> &'static str {
+    let t = &words().app.projects.automation_words.events;
+    match event {
+        "reviewRequested" => t.review_requested,
+        "pullRequestPushed" => t.pull_request_pushed,
+        "checksFailed" => t.checks_failed,
+        "pullRequestConflicted" => t.pull_request_conflicted,
+        "pullRequestApproved" => t.pull_request_approved,
+        "changesRequested" => t.changes_requested,
+        "pullRequestCommented" => t.pull_request_commented,
+        "mentioned" => t.mentioned,
+        "pullRequestMerged" => t.pull_request_merged,
+        "pullRequestClosed" => t.pull_request_closed,
+        "branchPushed" => t.branch_pushed,
+        "branchChecksFailed" => t.branch_checks_failed,
+        "issueOpened" => t.issue_opened,
+        "issueAssigned" => t.issue_assigned,
+        LABELED => t.issue_labeled,
+        _ => t.pull_request_opened,
     }
-    all.push(Offered {
-        value: LABELLED,
-        label: t.labelled.to_owned(),
-        group: issues,
-        asks: true,
-    });
-    all
+}
+
+/// What a filter's field is called, in its menu.
+pub fn field_name(field: &str) -> &'static str {
+    let t = &words().app.projects.automation_words.fields;
+    match field {
+        "author" => t.author,
+        "source" => t.source,
+        "target" => t.target,
+        "check" => t.check,
+        "comment" => t.comment,
+        "commenter" => t.commenter,
+        "label" => t.label,
+        _ => t.title,
+    }
+}
+
+/// How something is compared, in its menu.
+pub fn match_name(compare: &str) -> &'static str {
+    let t = &words().app.projects.automation_words.matches;
+    match compare {
+        "excludes" => t.excludes,
+        "is" => t.is,
+        "isNot" => t.is_not,
+        "matches" => t.matches,
+        _ => t.contains,
+    }
 }
 
 /// A definition as the window sends it back, whole: none on a schedule it doesn't know, which a change would put another

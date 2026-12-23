@@ -1,0 +1,500 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:40:21 +0000
+Subject: [PATCH] A character no font of the words' has is drawn in Chromium's
+
+On Linux a character missing from the words' own fonts was looked for in a list of families by its script, Noto's first. Chromium
+takes the generic family the stack ends in, then its standard font, then the first font fontconfig has for the page's language:
+Hebrew stood in another font than the web's wherever both were installed. It is found so now: by its name a family gives the face
+nearest the words' weight, the heavier of two as near; by its character, its regular face, thickened. The fonts are read on a
+thread of their own.
+---
+ cosmic-text/src/font/fallback/mod.rs          |  67 ++++-
+ cosmic-text/src/font/mod.rs                   |   2 +-
+ cosmic-text/src/font/system.rs                |   6 +
+ gpui_renderer_wgpu/Cargo.toml                 |   7 +
+ gpui_renderer_wgpu/src/cosmic_text_system.rs  |   3 +
+ gpui_renderer_wgpu/src/fontconfig_fallback.rs | 283 ++++++++++++++++++
+ gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs  |   2 +
+ 7 files changed, 367 insertions(+), 3 deletions(-)
+ create mode 100644 gpui_renderer_wgpu/src/fontconfig_fallback.rs
+
+diff --git a/cosmic-text/src/font/fallback/mod.rs b/cosmic-text/src/font/fallback/mod.rs
+index c452b99..0a820a9 100644
+--- a/cosmic-text/src/font/fallback/mod.rs
++++ b/cosmic-text/src/font/fallback/mod.rs
+@@ -74,6 +74,20 @@ pub trait Fallback: Send + Sync {
+ 
+     /// Fallbacks to use per script
+     fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str];
++
++    /// Fallbacks to use for the characters of a word, before those of its script, where it is set in a monospaced font
++    /// or another
++    fn word_fallback(&self, _word: &str, _monospaced: bool) -> Vec<WordFallback> {
++        Vec::new()
++    }
++}
++
++/// A family to use for the characters of a word ([`Fallback::word_fallback`]).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct WordFallback {
++    pub family: &'static str,
++    /// Its regular face whatever weight the word is in, else the one nearest that weight, the heavier of two as near
++    pub regular: bool,
+ }
+ 
+ #[derive(Debug, Default)]
+@@ -189,6 +203,9 @@ pub struct FontFallbackIter<'a> {
+     default_i: usize,
+     scripts: &'a [Script],
+     word: &'a str,
++    /// The families for the word's own characters, once its own font lacks one.
++    word_families: Option<Vec<WordFallback>>,
++    word_i: usize,
+     script_i: (usize, usize),
+     common_i: usize,
+     other_i: usize,
+@@ -216,6 +233,8 @@ impl<'a> FontFallbackIter<'a> {
+             default_i: 0,
+             scripts,
+             word,
++            word_families: None,
++            word_i: 0,
+             script_i: (0, 0),
+             common_i: 0,
+             other_i: 0,
+@@ -290,6 +309,16 @@ impl<'a> FontFallbackIter<'a> {
+     /// as fontconfig chooses it for a browser: a family with no face at exactly that weight is
+     /// still the one its script is read in.
+     fn nearest_in_family(&mut self, family_name: &str) -> Option<Arc<Font>> {
++        self.face_in_family(family_name, self.ideal_weight, false)
++    }
++
++    /// The face of a family at the weight nearest `weight`, the heavier or the lighter of two as near.
++    fn face_in_family(
++        &mut self,
++        family_name: &str,
++        weight: fontdb::Weight,
++        heavier: bool,
++    ) -> Option<Arc<Font>> {
+         let id = self
+             .font_match_keys
+             .iter()
+@@ -298,11 +327,15 @@ impl<'a> FontFallbackIter<'a> {
+                 let away = if m_key.variable_weight_match {
+                     0
+                 } else {
+-                    m_key.font_weight.abs_diff(self.ideal_weight.0)
++                    m_key.font_weight.abs_diff(weight.0)
+                 };
+                 (
+                     away,
+-                    m_key.font_weight,
++                    if heavier {
++                        u16::MAX - m_key.font_weight
++                    } else {
++                        m_key.font_weight
++                    },
+                     m_key.font_style_diff,
+                     m_key.font_stretch_diff,
+                 )
+@@ -448,6 +481,36 @@ impl<'a> FontFallbackIter<'a> {
+             }
+         }
+ 
++        let word_families = match self.word_families.take() {
++            Some(families) => families,
++            None => {
++                let monospaced = self
++                    .default_families
++                    .first()
++                    .map(|family| self.font_system.db().family_name(family))
++                    .and_then(|name| {
++                        let mut keys = self.font_match_keys.iter();
++                        keys.find(|m_key| self.face_contains_family(m_key.id, name))
++                    })
++                    .is_some_and(|m_key| self.font_system.is_monospace(m_key.id));
++                let fallback = &self.font_system.dyn_fallback;
++                fallback.word_fallback(self.word, monospaced)
++            }
++        };
++        let mut found = None;
++        while found.is_none() && self.word_i < word_families.len() {
++            let WordFallback { family, regular } = word_families[self.word_i];
++            found = match regular {
++                true => self.face_in_family(family, fontdb::Weight::NORMAL, false),
++                false => self.face_in_family(family, self.ideal_weight, true),
++            };
++            self.word_i += 1;
++        }
++        self.word_families = Some(word_families);
++        if found.is_some() {
++            return found;
++        }
++
+         while self.script_i.0 < self.scripts.len() {
+             let script = self.scripts[self.script_i.0];
+ 
+diff --git a/cosmic-text/src/font/mod.rs b/cosmic-text/src/font/mod.rs
+index f7b09e0..964fc9c 100644
+--- a/cosmic-text/src/font/mod.rs
++++ b/cosmic-text/src/font/mod.rs
+@@ -19,7 +19,7 @@ use fontdb::Style;
+ use self_cell::self_cell;
+ 
+ pub mod fallback;
+-pub use fallback::{Fallback, PlatformFallback};
++pub use fallback::{Fallback, PlatformFallback, WordFallback};
+ 
+ pub use self::system::*;
+ mod system;
+diff --git a/cosmic-text/src/font/system.rs b/cosmic-text/src/font/system.rs
+index f79fc39..80933e5 100644
+--- a/cosmic-text/src/font/system.rs
++++ b/cosmic-text/src/font/system.rs
+@@ -214,6 +214,12 @@ impl FontSystem {
+         Self::new_with_locale_and_db_and_fallback(locale, db, PlatformFallback)
+     }
+ 
++    /// Takes the fallbacks for what a font lacks from `fallback` from here on.
++    pub fn set_fallback(&mut self, fallback: impl Fallback + 'static) {
++        self.fallbacks = Fallbacks::new(&fallback, &[], &self.locale);
++        self.dyn_fallback = Box::new(fallback);
++    }
++
+     /// Create a new [`FontSystem`] with a pre-specified locale, font database and font fallback list.
+     pub fn new_with_locale_and_db_and_fallback(
+         locale: String,
+diff --git a/gpui_renderer_wgpu/Cargo.toml b/gpui_renderer_wgpu/Cargo.toml
+index 4f51dfb..eb6b8e2 100644
+--- a/gpui_renderer_wgpu/Cargo.toml
++++ b/gpui_renderer_wgpu/Cargo.toml
+@@ -161,6 +161,13 @@ default-features = false
+ version = "31.0.1"
+ features = ["wgsl-in"]
+ 
++[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.fontconfig_sys]
++version = "6"
++package = "yeslogic-fontconfig-sys"
++
++[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.unicode-script]
++version = "0.5"
++
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wgpu]
+ version = "31.0.1"
+ features = [
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index 51175a4..c9df81e 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -174,6 +174,9 @@ impl CosmicTextSystem {
+ 
+     pub fn new(system_font_fallback: &str) -> Self {
+         let mut font_system = FontSystem::new();
++        // In English, the language of the page Chromium draws the app's words in.
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        font_system.set_fallback(crate::fontconfig_fallback::FontconfigFallback::new("en"));
+         // GPUI lays lines out unwrapped and wraps them itself: shape them as a browser does,
+         // kerning across spaces.
+         font_system.shape_whole_spans = true;
+diff --git a/gpui_renderer_wgpu/src/fontconfig_fallback.rs b/gpui_renderer_wgpu/src/fontconfig_fallback.rs
+new file mode 100644
+index 0000000..cd58a43
+--- /dev/null
++++ b/gpui_renderer_wgpu/src/fontconfig_fallback.rs
+@@ -0,0 +1,283 @@
++//! The family a character falls back to where its own font lacks it, found as Chromium finds it on Linux: the generic
++//! family a stack ends in (`sans-serif`, `monospace`), then the browser's standard font, then the first fontconfig has
++//! for the page's language, whatever font the character stands among.
++
++use std::{
++    collections::HashMap,
++    ffi::{CStr, CString},
++    ptr,
++    sync::{Arc, Mutex, OnceLock},
++};
++
++use cosmic_text::{Fallback, PlatformFallback, WordFallback};
++use fontconfig_sys::{
++    self as fc, FcChar8, FcCharSet, FcFontSet, FcPattern,
++    constants::{FC_CHARSET, FC_FAMILY, FC_LANG, FC_SCALABLE},
++};
++use unicode_script::Script;
++
++/// What [`PlatformFallback`] gives, after the family fontconfig has for each character.
++#[derive(Clone)]
++pub(crate) struct FontconfigFallback(Arc<Asked>);
++
++struct Asked {
++    language: String,
++    order: OnceLock<Order>,
++    /// The family found for a character, `None` where no font has it.
++    found: Mutex<HashMap<(char, bool), Option<WordFallback>>>,
++}
++
++/// A family, and the characters it has.
++type Face = (&'static str, *const FcCharSet);
++
++/// Every font fontconfig has, the ones it prefers for the language first.
++struct Order {
++    /// Chromium's `sans-serif`, `monospace` and standard font, where the system has them or one cut to stand in.
++    sans: Option<Face>,
++    mono: Option<Face>,
++    standard: Option<Face>,
++    faces: Vec<Face>,
++}
++
++// SAFETY: the character sets are only read once they are made, and fontconfig's readers take no lock of ours.
++unsafe impl Send for Order {}
++// SAFETY: as above.
++unsafe impl Sync for Order {}
++
++impl FontconfigFallback {
++    /// Asked for a page in `language`. The fonts are read on a thread of its own, as reading them takes a while.
++    pub(crate) fn new(language: &str) -> Self {
++        let asked = Arc::new(Asked {
++            language: language.to_owned(),
++            order: OnceLock::new(),
++            found: Mutex::default(),
++        });
++        let read = asked.clone();
++        let reading = std::thread::Builder::new().name("fallback fonts".into());
++        if let Err(error) = reading.spawn(move || {
++            read.order();
++        }) {
++            log::debug!("the fallback fonts are read as they are first wanted: {error}");
++        }
++        Self(asked)
++    }
++}
++
++impl Asked {
++    fn order(&self) -> &Order {
++        self.order.get_or_init(|| sorted(&self.language))
++    }
++
++    fn family_of(&self, letter: char, monospaced: bool) -> Option<WordFallback> {
++        let mut found = (self.found.lock()).unwrap_or_else(|held| held.into_inner());
++        *found.entry((letter, monospaced)).or_insert_with(|| {
++            let order = self.order();
++            let generic = if monospaced { &order.mono } else { &order.sans };
++            // SAFETY: the character sets live as long as the order does.
++            let has = |face: &&Face| unsafe { fc::FcCharSetHasChar(face.1, letter.into()) != 0 };
++            // By its name a family is asked for at the words' weight, by a character it isn't: it is thickened.
++            let named = generic.iter().chain(&order.standard).find(has);
++            let regular = named.is_none();
++            let (family, _) = *named.or_else(|| order.faces.iter().find(has))?;
++            Some(WordFallback { family, regular })
++        })
++    }
++}
++
++/// A question to fontconfig, let go of once it is answered.
++struct Question(*mut FcPattern);
++
++impl Question {
++    fn new(add: impl FnOnce(*mut FcPattern)) -> Option<Self> {
++        // SAFETY: the pattern is checked before it is used, and only this holds it.
++        unsafe {
++            let pattern = fc::FcPatternCreate();
++            if pattern.is_null() {
++                return None;
++            }
++            add(pattern);
++            fc::FcConfigSubstitute(ptr::null_mut(), pattern, fc::FcMatchPattern);
++            fc::FcDefaultSubstitute(pattern);
++            Some(Self(pattern))
++        }
++    }
++}
++
++impl Drop for Question {
++    fn drop(&mut self) {
++        // SAFETY: made in `new`, and dropped once.
++        unsafe { fc::FcPatternDestroy(self.0) }
++    }
++}
++
++/// The family and the characters of a font fontconfig gave, `None` where it isn't scalable.
++///
++/// # Safety
++///
++/// `pattern` is a font's, and is never let go of: its characters are read for as long as the program runs.
++unsafe fn face(pattern: *mut FcPattern) -> Option<Face> {
++    let (mut family, mut set, mut scalable) = (ptr::null_mut(), ptr::null_mut(), 0);
++    // SAFETY: each is read only where fontconfig says it is there.
++    let name = unsafe {
++        let there = [
++            fc::FcPatternGetString(pattern, FC_FAMILY.as_ptr(), 0, &mut family),
++            fc::FcPatternGetCharSet(pattern, FC_CHARSET.as_ptr(), 0, &mut set),
++            fc::FcPatternGetBool(pattern, FC_SCALABLE.as_ptr(), 0, &mut scalable),
++        ];
++        if there != [fc::FcResultMatch; 3] || scalable == 0 {
++            return None;
++        }
++        CStr::from_ptr(family.cast()).to_string_lossy()
++    };
++    // Kept as long as the program, as cosmic-text keeps its own lists.
++    Some((Box::leak(name.into_owned().into_boxed_str()), set))
++}
++
++/// The font fontconfig has for `family`, or `None` where it has neither one of `stands_in`, those that may take its
++/// place: Chromium takes no other for a family by its name. With none named, any will do.
++fn named(family: &CStr, stands_in: &[&str]) -> Option<Face> {
++    // SAFETY: fontconfig's calls as it documents them. What it finds is kept, as `face` asks.
++    let found = unsafe {
++        let question = Question::new(|pattern| {
++            fc::FcPatternAddString(
++                pattern,
++                FC_FAMILY.as_ptr(),
++                family.as_ptr().cast::<FcChar8>(),
++            );
++            fc::FcPatternAddBool(pattern, FC_SCALABLE.as_ptr(), 1);
++        })?;
++        let mut result = 0;
++        let found = fc::FcFontMatch(ptr::null_mut(), question.0, &mut result);
++        if found.is_null() {
++            return None;
++        }
++        face(found)?
++    };
++    (stands_in.is_empty() || stands_in.contains(&found.0)).then_some(found)
++}
++
++/// The scalable fonts in fontconfig's order for `language`: Chromium's own question.
++fn sorted(language: &str) -> Order {
++    let language = CString::new(language).unwrap_or_default();
++    // SAFETY: fontconfig's calls as it documents them.
++    let question = Question::new(|pattern| unsafe {
++        fc::FcPatternAddString(
++            pattern,
++            FC_LANG.as_ptr(),
++            language.as_ptr().cast::<FcChar8>(),
++        );
++        fc::FcPatternAddBool(pattern, FC_SCALABLE.as_ptr(), 1);
++    });
++    let mut faces = Vec::new();
++    if let Some(question) = question {
++        let mut result = 0;
++        // SAFETY: the set is null, or holds `nfont` fonts, and is never let go of.
++        unsafe {
++            let fonts: *mut FcFontSet =
++                fc::FcFontSort(ptr::null_mut(), question.0, 0, ptr::null_mut(), &mut result);
++            if let Some(set) = fonts.as_ref()
++                && !set.fonts.is_null()
++            {
++                for at in 0..usize::try_from(set.nfont).unwrap_or(0) {
++                    faces.extend(face(*set.fonts.add(at)));
++                }
++            }
++        }
++    }
++    Order {
++        sans: named(c"Arial", &["Arial", "Arimo", "Liberation Sans"]),
++        mono: named(c"Monospace", &[]),
++        standard: named(
++            c"Times New Roman",
++            &["Times New Roman", "Tinos", "Liberation Serif"],
++        ),
++        faces,
++    }
++}
++
++impl Fallback for FontconfigFallback {
++    fn common_fallback(&self) -> &[&'static str] {
++        PlatformFallback.common_fallback()
++    }
++
++    fn forbidden_fallback(&self) -> &[&'static str] {
++        PlatformFallback.forbidden_fallback()
++    }
++
++    fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
++        PlatformFallback.script_fallback(script, locale)
++    }
++
++    fn word_fallback(&self, word: &str, monospaced: bool) -> Vec<WordFallback> {
++        let mut families = Vec::new();
++        let found = |letter| self.0.family_of(letter, monospaced);
++        for family in word.chars().filter_map(found) {
++            if !families.contains(&family) {
++                families.push(family);
++            }
++        }
++        families
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::process::Command;
++
++    use cosmic_text::Fallback as _;
++
++    use super::FontconfigFallback;
++
++    /// Each family `fc-match` lists for `asked`, with the characters it has.
++    fn listed(asked: &[&str]) -> Vec<(String, Vec<(u32, u32)>)> {
++        let mut command = Command::new("fc-match");
++        let Ok(said) = command
++            .args(["-f", "%{family[0]}|%{charset}\n"])
++            .args(asked)
++            .output()
++        else {
++            return Vec::new();
++        };
++        let at = |end: &str| u32::from_str_radix(end, 16).unwrap_or(u32::MAX);
++        let range = |range: &str| {
++            let (from, to) = range.split_once('-').unwrap_or((range, range));
++            (at(from), at(to))
++        };
++        String::from_utf8_lossy(&said.stdout)
++            .lines()
++            .filter_map(|line| line.split_once('|'))
++            .map(|(family, set)| (family.to_owned(), set.split(' ').map(range).collect()))
++            .collect()
++    }
++
++    /// The generic family, the standard font, then the first in fontconfig's own order for the language, whichever has
++    /// the character first.
++    #[test]
++    fn a_character_falls_back_to_the_family_chromium_has_for_it() {
++        let stands_in = |family: &str| {
++            let known = ["Arial", "Arimo", "Liberation Sans"].contains(&family);
++            known || ["Times New Roman", "Tinos", "Liberation Serif"].contains(&family)
++        };
++        let named = |family| {
++            let mut found = listed(&[family]);
++            found.retain(|(name, _)| family == "Monospace" || stands_in(name));
++            found
++        };
++        let sorted = listed(&["-s", ":lang=en:scalable=true"]);
++        let fallback = FontconfigFallback::new("en");
++        for (monospaced, generic) in [(false, "Arial"), (true, "Monospace")] {
++            let mut order = named(generic);
++            order.extend(named("Times New Roman"));
++            order.extend(sorted.iter().cloned());
++            for letter in ['ש', 'م', 'に', '漢', '한', 'ก', 'न', '↵', '€'] {
++                let has = |(_, set): &&(String, Vec<(u32, u32)>)| {
++                    (set.iter()).any(|(from, to)| (*from..=*to).contains(&letter.into()))
++                };
++                let wanted = order.iter().find(has).map(|(family, _)| family.as_str());
++                let found = fallback.word_fallback(&letter.to_string(), monospaced);
++                let found = found.first().map(|found| found.family);
++                assert_eq!(found, wanted, "{letter} {monospaced}");
++            }
++        }
++    }
++}
+diff --git a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+index 6af180c..475c629 100644
+--- a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
++++ b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+@@ -1,5 +1,7 @@
+ mod backdrop;
+ mod cosmic_text_system;
++#[cfg(any(target_os = "linux", target_os = "freebsd"))]
++mod fontconfig_fallback;
+ mod wgpu_atlas;
+ mod wgpu_context;
+ mod wgpu_renderer;

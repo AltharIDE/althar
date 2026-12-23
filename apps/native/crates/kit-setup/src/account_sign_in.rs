@@ -487,12 +487,24 @@ impl RenderOnce for AccountSignIn {
             )
             .child(el(&ACCOUNTS, "menu").tag("span").element(cancel));
 
-        // It comes in under the line as the step changes: where the web's turns from a `div` into a `form`, it is
-        // another element, which comes in anew.
-        let is_form = naming.is_some()
-            || matches!(&step, AccountSignInStep::Choose { enterprise, .. } if ways.enterprise
-                && now.enterprise.unwrap_or(enterprise.is_some()));
-        let under_id: ElementId = (id.clone(), if is_form { "form" } else { "under" }).into();
+        // What is under the line comes in when it is another element. The web's steps share one `div`, except those
+        // that are components of their own (a browser's, a key's, GitHub's choice), and a `div` that turns into a
+        // `form` is another again.
+        let made = match &step {
+            AccountSignInStep::Browser { .. } if now.pasting && self.on_paste.is_some() => {
+                "browser-form"
+            }
+            AccountSignInStep::Browser { .. } => "browser",
+            AccountSignInStep::Key { .. } => "key",
+            AccountSignInStep::Choose { enterprise, .. } if ways.enterprise => {
+                match now.enterprise.unwrap_or(enterprise.is_some()) {
+                    true => "github-form",
+                    false => "github",
+                }
+            }
+            _ => "under",
+        };
+        let under_id: ElementId = (id.clone(), made).into();
         let under = el(&STYLES, "under")
             .id(under_id.clone())
             .on(div().id(under_id));

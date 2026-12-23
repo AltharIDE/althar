@@ -527,7 +527,7 @@ pub fn starters() -> Vec<Starter> {
             id: "reviews",
             name: t.reviews.name,
             prompt: t.reviews.prompt,
-            when: When::On("pullRequestOpened"),
+            when: When::on("pullRequestOpened"),
             work: review_work(ReviewOptions {
                 requested: true,
                 pushes: false,
@@ -537,14 +537,14 @@ pub fn starters() -> Vec<Starter> {
             id: "checks",
             name: t.checks.name,
             prompt: t.checks.prompt,
-            when: When::On("branchChecksFailed"),
+            when: When::on("branchChecksFailed"),
             work: draft(),
         },
         Starter {
             id: "bugs",
             name: t.bugs.name,
             prompt: t.bugs.prompt,
-            when: When::labelled(t.bugs.label),
+            when: When::labelled("is", t.bugs.label),
             work: draft(),
         },
         Starter {

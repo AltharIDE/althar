@@ -1236,6 +1236,18 @@ impl Kept {
             Kept::new(default_open)
         })
     }
+
+    /// [`Self::of`], for one open only while it is pointed at or focused: hidden with what it is in, it is shut.
+    pub fn passing(
+        id: &ElementId,
+        default_open: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Kept> {
+        window.use_passing_state((id.clone(), "kept"), cx, move |_, _| {
+            Kept::new(default_open)
+        })
+    }
 }
 
 /// How an overlay's openness changed since it was last drawn.
@@ -1260,7 +1272,7 @@ pub fn follow(
     // What the layer does as it closes keeps `kept`, which keeps the layer: so what holds it open is apart, and goes as
     // the overlay is taken off the page, open or not.
     let id = ElementId::NamedInteger("layer".into(), kept.entity_id().as_u64());
-    let held = window.use_keyed_state(id, cx, |_, _| None::<Rc<()>>);
+    let held = window.use_passing_state(id, cx, |_, _| None::<Rc<()>>);
     // Drawn again, still open, after it was off the page: its layer went with it.
     let was = was && (!open || held.read(cx).is_some());
     match (was, open) {

@@ -120,3 +120,25 @@ fn one_changed_by_the_coordinator_is_undone_and_one_asked_for_is_answered() {
     opened.runtime.run();
     assert_eq!(asked(&opened, "TurnOnAutomation").len(), 1);
 }
+
+#[test]
+fn turned_on_as_it_is_changed_its_card_waits_for_the_change() {
+    let (opened, shown) = in_thread(json!({}));
+    opened.calls.hold("ChangeAutomation");
+    opened.calls.accept("ChangeAutomation");
+    opened.calls.accept("TurnOnAutomation");
+    let mut next = shown.card().definition;
+    next.name = "Evening review".to_owned();
+    shown.change(next);
+    assert!(!shown.busy());
+    shown.turn_on();
+    assert_eq!(shown.stage(), Stage::Line);
+    opened.runtime.run();
+    assert_eq!(asked(&opened, "TurnOnAutomation").len(), 0);
+    opened.calls.let_go("ChangeAutomation");
+    opened.runtime.run();
+    assert_eq!(
+        asked(&opened, "TurnOnAutomation"),
+        [json!({ "automationId": "auto1", "itemId": "it1", "revision": 5 })]
+    );
+}
