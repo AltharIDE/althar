@@ -2,7 +2,11 @@
 //! disclosure its trigger and fold. GPUI makes a part's children as it lays it out, so [`Provide`] puts its value where
 //! they find it ([`provided`]) while its child is laid out, prepainted and painted; a part reads it once, as it renders.
 
-use std::{any::Any, cell::RefCell, rc::Rc};
+use std::{
+    any::{Any, TypeId},
+    cell::RefCell,
+    rc::Rc,
+};
 
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -12,17 +16,49 @@ use gpui_kit::{
 thread_local! {
     /// What is given to the parts being made, the innermost last.
     static PROVIDED: RefCell<Vec<Rc<dyn Any>>> = const { RefCell::new(Vec::new()) };
+    /// What each kept part being drawn read of it so far, the innermost last (`css::kept`).
+    static READ: RefCell<Vec<Read>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The kinds of what is given that a part asked for, whether there was one or not.
+pub(crate) type Read = Rc<RefCell<Vec<TypeId>>>;
+
+/// The innermost of a kind in `all`, and where.
+pub(crate) fn innermost(all: &[Rc<dyn Any>], kind: TypeId) -> Option<(usize, &Rc<dyn Any>)> {
+    (all.iter().enumerate().rev()).find(|(_, value)| (***value).type_id() == kind)
 }
 
 /// The innermost `T` given to the part being made, if any.
 pub fn provided<T: 'static>() -> Option<Rc<T>> {
+    let kind = TypeId::of::<T>();
+    READ.with(|read| {
+        if let Some(read) = read.borrow().last() {
+            let mut read = read.borrow_mut();
+            if !read.contains(&kind) {
+                read.push(kind);
+            }
+        }
+    });
     PROVIDED.with(|provided| {
-        provided
-            .borrow()
-            .iter()
-            .rev()
-            .find_map(|value| value.clone().downcast::<T>().ok())
+        let provided = provided.borrow();
+        let (_, value) = innermost(&provided, kind)?;
+        value.clone().downcast::<T>().ok()
     })
+}
+
+/// All that is given to the part being made, the innermost last.
+pub(crate) fn all() -> Vec<Rc<dyn Any>> {
+    PROVIDED.with(|provided| provided.borrow().clone())
+}
+
+/// Runs `f` with `all` given to what it makes, and nothing else, and what it asks for of it said in `read`.
+pub(crate) fn providing_all<R>(all: Vec<Rc<dyn Any>>, read: Read, f: impl FnOnce() -> R) -> R {
+    let around = PROVIDED.with(|provided| provided.replace(all));
+    READ.with(|reads| reads.borrow_mut().push(read));
+    let made = f();
+    READ.with(|reads| reads.borrow_mut().pop());
+    PROVIDED.with(|provided| provided.replace(around));
+    made
 }
 
 /// Runs `f` with `value` given to what it makes, however it ends.

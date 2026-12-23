@@ -1617,8 +1617,10 @@ impl Body<'_> {
             let (path, submit, cancel) = (self.file.path.clone(), kept.clone(), kept.clone());
             let lines_words =
                 ct.lines(side_of(picked.side), picked.start as f64, picked.end as f64);
+            // Keyed by the line it stands under, as the web's box is drawn anew where the range takes it to another, and
+            // takes the focus again.
             let new = LineCommentBox::new(
-                parts.child("new"),
+                parts.child(&format!("new-{}", range.from.max(range.to))),
                 lines_words,
                 self.next,
                 move |note, window, cx| {

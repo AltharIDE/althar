@@ -107,7 +107,8 @@ use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{MINUTE, SECOND, ago};
 use crate::state::Saved;
 use crate::styles;
-use crate::views::live::{Holds, Live, scope};
+use crate::views::live::{Holds, Live, Streams, scope};
+use crate::views::parts;
 use crate::views::{Goes, Going, host};
 
 /// How many earlier pages are read for an item a search found, at most.
@@ -128,7 +129,7 @@ static ASIDES: Module = styles::module("renderer/features/project/Asides.module.
 struct MadeOf {
     head: *const CoordinatorSnapshot,
     items: *const Vec<ThreadItem>,
-    heard: u64,
+    heard: (u64, u64),
     pending: bool,
     tick: i64,
 }
@@ -197,6 +198,10 @@ pub struct TalkScreen {
     made: Option<Rc<Made>>,
     made_of: Option<MadeOf>,
     heard: u64,
+    /// What streams on it, which it draws alone.
+    streams: Entity<Streams>,
+    /// Its composer's dictation: read there, each letter written would draw the thread too.
+    voice: Option<Voice>,
     parts: PartReads,
     automations: Rc<AutomationCards>,
     opened: ThreadHost,
@@ -240,6 +245,7 @@ impl TalkScreen {
         let workspace = live.read(cx).workspace().clone();
         let kept = saved.clone();
         let (scope, telling) = scope(&workspace, cx);
+        let (scope, streams) = Streams::of(scope, cx);
         let ticks = Ticks::new(&scope);
         let asides = AsidesModel::new(
             workspace.clone(),
@@ -257,6 +263,8 @@ impl TalkScreen {
             let (scope, going, asides) = (scope.clone(), goes.clone(), asides.clone());
             cx.new(|cx| {
                 let (own, telling) = self::scope(&workspace, cx);
+                // What is written is drawn here alone.
+                let written = own.clone().apart();
                 let composing = Composing::of(&saved, &own);
                 let model = Rc::new(TalkModel::new(
                     at,
@@ -269,8 +277,8 @@ impl TalkScreen {
                 let repositories =
                     RepositoriesModel::new(workspace.clone(), host(cx), &project, &own);
                 TalkComposer {
-                    _hears: composing.hear(model.draft(), &own),
-                    helping: HelpMeFix::new(model.draft(), &composing.drafts, &own),
+                    _hears: composing.hear(model.draft(), &written),
+                    helping: HelpMeFix::new(model.draft(), &composing.drafts, &written),
                     voice: voice_of(&saved, model.draft(), &own, cx),
                     goes: going,
                     model,
@@ -301,7 +309,10 @@ impl TalkScreen {
                 }
             })
         };
-        let model = composer.read(cx).model.clone();
+        let (model, voice) = {
+            let composer = composer.read(cx);
+            (composer.model.clone(), composer.voice.clone())
+        };
         let browsing = Browsing::new(&workspace, &kept, &scope);
         let blocks = Blocks::new();
         let me = cx.entity().downgrade();
@@ -360,6 +371,7 @@ impl TalkScreen {
             goes,
             model,
             composer,
+            voice,
             asides,
             first_card: FirstCard::new(
                 workspace.clone(),
@@ -389,6 +401,7 @@ impl TalkScreen {
             made: None,
             made_of: None,
             heard: 0,
+            streams,
             answers: BTreeMap::new(),
             asked: Rc::default(),
             saved: kept,
@@ -411,6 +424,11 @@ impl TalkScreen {
 
     pub fn model(&self) -> &Rc<TalkModel> {
         &self.model
+    }
+
+    /// Whether a panel of its own lies over the board, which the project draws for it as it draws itself.
+    pub fn leaves_a_bench(&self) -> bool {
+        self.board_place.left()
     }
 
     /// Its composer, which shows under the board where the conversation is hidden.
@@ -679,7 +697,7 @@ impl TalkScreen {
             .under(true)
             .clear_of(PILL)
             .blocks(&self.first, list)
-            .composer(self.composer.clone())
+            .composer(parts::view(&self.composer))
     }
 
     fn key(&self) -> CollectionKey {
@@ -1146,7 +1164,7 @@ impl TalkScreen {
         let made_of = MadeOf {
             head: Rc::as_ptr(head),
             items: Rc::as_ptr(items),
-            heard: self.heard,
+            heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.model.conversation().pending(),
             tick: now.as_millisecond() / pace,
         };
@@ -1367,14 +1385,12 @@ impl Render for TalkScreen {
             .blocks(&self.blocks, list)
             .selecting({
                 let (model, asides) = (self.model.clone(), self.asides.clone());
-                quote_selected(
-                    &self.selection,
-                    self.composer.read(cx).voice.as_ref(),
-                    move |words| model.composer().quote(words),
-                )
+                quote_selected(&self.selection, self.voice.as_ref(), move |words| {
+                    model.composer().quote(words)
+                })
                 .on_ask(move |words, _, _| asides.begin(Some(words.to_owned())))
             })
-            .composer(self.composer.clone());
+            .composer(parts::view(&self.composer));
         // Code or a file opened since takes a canvas's place, as a canvas opened takes theirs.
         if self.canvas.is_some() && self.opened.is_open() {
             self.canvas = None;

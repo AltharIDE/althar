@@ -24,12 +24,27 @@ use std::task::{Context, Poll, Waker};
 use althar_store::sync::Runtime;
 use futures_lite::future::{BoxedLocal, FutureExt};
 
+thread_local! {
+    /// How many times a model on this thread, the window's, said it changed.
+    static MOVED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many times any model said it changed ([`Scope::changed`]), but for what its own view alone draws: a part of a view drawn at one count is as its models
+/// have it for as long as the count stands (`views::parts`).
+pub fn moved() -> u64 {
+    MOVED.get()
+}
+
 /// What a view model runs on: the app's executor and clock (a test's in a test), and how it tells its view it changed.
 /// Clones are the same; the models a view holds share its scope.
 #[derive(Clone)]
 pub struct Scope {
     runtime: Runtime,
     changed: Rc<dyn Fn()>,
+    /// Whether what changes on it concerns its own view alone ([`Scope::apart`]).
+    apart: bool,
+    /// How what streams on a thread is told, where its view hears it apart ([`Scope::streaming_to`]).
+    streamed: Option<Rc<dyn Fn()>>,
 }
 
 impl Scope {
@@ -39,6 +54,26 @@ impl Scope {
         Scope {
             runtime,
             changed: Rc::new(changed),
+            apart: false,
+            streamed: None,
+        }
+    }
+
+    /// The same, for what its own view alone draws, as what is written in a composer: other views aren't drawn again as it
+    /// changes ([`moved`]). A view that shows it too has to hear it for itself.
+    pub fn apart(self) -> Scope {
+        Scope {
+            apart: true,
+            ..self
+        }
+    }
+
+    /// The same, with what streams on a thread, an agent's words and a command's output, told to `streamed` instead: twenty
+    /// times a second, for the thread alone to draw ([`Scope::streamed`]).
+    pub fn streaming_to(self, streamed: impl Fn() + 'static) -> Scope {
+        Scope {
+            streamed: Some(Rc::new(streamed)),
+            ..self
         }
     }
 
@@ -71,7 +106,18 @@ impl Scope {
 
     /// Tells the view a model on it changed.
     pub fn changed(&self) {
+        if !self.apart {
+            MOVED.set(MOVED.get() + 1);
+        }
         (self.changed)();
+    }
+
+    /// Tells what streams on a thread moved: to what hears it apart, where its view does, and else as any change.
+    pub fn streamed(&self) {
+        match &self.streamed {
+            Some(streamed) => streamed(),
+            None => self.changed(),
+        }
     }
 
     /// Runs `work` on the window's thread, until it ends or what it gives is dropped. It isn't run before this

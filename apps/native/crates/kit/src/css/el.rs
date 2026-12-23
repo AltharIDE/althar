@@ -507,6 +507,58 @@ pub(crate) fn at_the_root<R>(make: impl FnOnce() -> R) -> R {
     make()
 }
 
+/// Where what is being drawn stands. Two are the same as far as what is drawn there can tell: what its selectors can read of
+/// the elements above it and beside them, and what its text inherits.
+#[derive(Clone)]
+pub(crate) struct Seat {
+    /// The element it stands in, naming what is made in it apart from what is made beside it.
+    above: Option<Rc<Above>>,
+    told: Option<(u64, Type, bool)>,
+}
+
+impl PartialEq for Seat {
+    fn eq(&self, other: &Seat) -> bool {
+        self.told == other.told
+    }
+}
+
+impl Seat {
+    /// Where what is being drawn stands now: asked once for each part there, as each takes a name of its own.
+    pub(crate) fn now() -> Seat {
+        let above = ABOVE
+            .with_borrow(|above| above.last().cloned())
+            .map(|above| {
+                Rc::new(Above {
+                    tree: above.tree.clone(),
+                    slot: above.slot,
+                    under: above.under,
+                    inherited: above.inherited,
+                    named: above.name(),
+                    made: Cell::new(0),
+                })
+            });
+        let told = above.as_ref().map(|above| {
+            let mut hasher = DefaultHasher::new();
+            above.named.hash(&mut hasher);
+            above.tree.stands(above.slot, &mut hasher);
+            (hasher.finish(), above.inherited, above.under)
+        });
+        Seat { above, told }
+    }
+
+    /// Runs `draw` there, whatever is above it now.
+    pub(crate) fn within<R>(&self, draw: impl FnOnce() -> R) -> R {
+        if let Some(above) = &self.above {
+            // Made again, it is named as it was.
+            above.made.set(0);
+        }
+        let around = ABOVE.replace(self.above.iter().cloned().collect());
+        let drawn = draw();
+        ABOVE.set(around);
+        drawn
+    }
+}
+
 /// Whether what is being drawn stands where an [`El`] lays its children out as its items (`display: flex`, `grid`):
 /// something inline-level drawn there is an item, in no line.
 pub fn is_item() -> bool {
@@ -644,7 +696,7 @@ pub enum Piece {
 }
 
 /// What a run inherits from its block, and what of the block's own cuts its lines.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Run {
     pub align: Option<TextAlign>,
     pub indent: f32,
@@ -1425,7 +1477,7 @@ struct Followed {
 }
 
 /// What an element's text inherits that its lengths, its words and its lines read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Type {
     font: f32,
     line: Line,
@@ -1437,7 +1489,7 @@ struct Type {
     offset: Option<f32>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Line {
     /// Times the font size, which inherits as the number.
     Times(f32),
@@ -1652,10 +1704,13 @@ impl Build {
             list: passed.and_then(|passed| passed.list),
             offset: passed.and_then(|passed| passed.offset),
         };
-        crate::text::inline::say_align(|| {
+        crate::text::inline::say_in_line(|| {
             let css = &build.styles[root];
             let font = css.font_px(inherited.font);
-            Some(css.vertical_align?.of(font, inherited.line.px(font)))
+            crate::text::inline::Said {
+                align: (css.vertical_align).map(|align| align.of(font, inherited.line.px(font))),
+                capped: capped(css),
+            }
         });
         // `display: none`: nothing, not even a gap in the row it is an item of.
         (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
@@ -2670,9 +2725,10 @@ impl Build {
                 // A box in the span's line: set among its words, in the line the words are in.
                 Kid::Part(kid) => {
                     let align = self.styles[kid].vertical_align;
+                    let capped = capped(&self.styles[kid]);
                     let stands = self.stands(kid, picks);
                     if let Some(element) = self.emit(kid, own, window, cx) {
-                        let mut atom = Atom::new(element);
+                        let mut atom = Atom::new(element).capped(capped);
                         if let Some(align) = align {
                             atom = atom.vertical_align(align.of(own.font, own.line.px(own.font)));
                         }
@@ -2914,6 +2970,9 @@ impl Build {
             match inline {
                 Some(css) if !flow => {
                     let mut atom = Atom::new(element);
+                    if css.display.is_some() {
+                        atom = atom.capped(capped(css));
+                    }
                     if let Some(align) = css.vertical_align {
                         atom = atom.vertical_align(align.of(font, own.line.px(font)));
                     }
@@ -4221,6 +4280,12 @@ fn fits_alone(css: &Css, align: Option<TextAlign>) -> bool {
         && css.fonts.is_none()
         && css.overflows().is_none()
         && matches!(align, None | Some(TextAlign::Left))
+}
+
+/// Whether a box is no wider than a share of its block, whatever it holds: `max-width: 100%`.
+fn capped(css: &Css) -> bool {
+    css.max_width
+        .is_some_and(|len| !matches!(len, Len::Px(_) | Len::Em(_)))
 }
 
 /// A style with its words' colour, and their underline's, as they are eased now.

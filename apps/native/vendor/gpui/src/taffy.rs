@@ -143,6 +143,8 @@ pub struct TaffyLayoutEngine {
     absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
     computed_layouts: FxHashSet<LayoutId>,
     layout_bounds_scratch_space: Vec<LayoutId>,
+    /// The nodes requested this frame, each with the path it was requested under, in request order.
+    pub(crate) claims: Vec<crate::kept::LayoutClaim>,
 }
 
 /// Layout nodes requested by elements under one element ID path, in request order.
@@ -197,6 +199,7 @@ impl TaffyLayoutEngine {
             absolute_outer_origins: FxHashMap::default(),
             computed_layouts: FxHashSet::default(),
             layout_bounds_scratch_space: Vec::new(),
+            claims: Vec::new(),
         }
     }
 
@@ -209,6 +212,7 @@ impl TaffyLayoutEngine {
         self.absolute_layout_bounds.clear();
         self.absolute_outer_origins.clear();
         self.computed_layouts.clear();
+        self.claims.clear();
     }
 
     /// Clears the layout cache when the window's scale factor changes. Taffy stores styles
@@ -237,6 +241,7 @@ impl TaffyLayoutEngine {
         self.absolute_layout_bounds.clear();
         self.absolute_outer_origins.clear();
         self.computed_layouts.clear();
+        self.claims.clear();
     }
 
     pub fn request_layout(
@@ -300,6 +305,133 @@ impl TaffyLayoutEngine {
         id.into()
     }
 
+    /// Keeps nodes requested in the last frame as they were laid out in it, as though each were requested again: false,
+    /// with nothing kept, where one isn't there any more.
+    pub(crate) fn keep(&mut self, claims: &[crate::kept::LayoutClaim]) -> bool {
+        let cache = &mut self.cache;
+        for (at, (scope, id)) in claims.iter().enumerate() {
+            let kept = (cache.scopes.get_mut(scope)).is_some_and(|scope| {
+                let there = scope.nodes.get(scope.requested) == Some(&id.0);
+                scope.requested += usize::from(there);
+                there
+            });
+            if !kept {
+                for (scope, _) in &claims[..at] {
+                    if let Some(scope) = cache.scopes.get_mut(scope) {
+                        scope.requested -= 1;
+                    }
+                }
+                return false;
+            }
+        }
+        for (_, id) in claims {
+            cache.nodes[node_key(id.0)].frame = cache.frame;
+        }
+        true
+    }
+
+    /// Lets go of nodes kept this frame ([`Self::keep`]), to be requested again in it.
+    pub(crate) fn let_go(&mut self, claims: &[crate::kept::LayoutClaim]) {
+        let cache = &mut self.cache;
+        for (scope, id) in claims {
+            if let Some(scope) = cache.scopes.get_mut(scope) {
+                scope.requested = scope.requested.saturating_sub(1);
+            }
+            if let Some(node) = cache.nodes.get_mut(node_key(id.0)) {
+                node.frame = cache.frame.wrapping_sub(1);
+            }
+        }
+    }
+
+    /// What `id` is in that is in nothing itself.
+    pub(crate) fn top_of(&self, id: LayoutId) -> LayoutId {
+        let mut top = id.0;
+        while let Some(parent) = self.taffy.parent(top) {
+            top = parent;
+        }
+        top.into()
+    }
+
+    /// Where `top` and each node in it is laid out, `but` for what is in that one.
+    pub(crate) fn shapes_around(&self, top: LayoutId, but: LayoutId) -> Vec<[f32; 4]> {
+        let mut shapes = Vec::new();
+        let mut stack = vec![top];
+        while let Some(id) = stack.pop() {
+            shapes.push(self.shape_of(id));
+            if id != but {
+                stack.extend(self.taffy.child_ids(id.0).map(LayoutId::from));
+            }
+        }
+        shapes
+    }
+
+    /// Where `id` was last laid out in what it is in, and the room it takes.
+    pub(crate) fn shape_of(&self, id: LayoutId) -> [f32; 4] {
+        self.taffy.layout(id.0).map_or([f32::NAN; 4], |layout| {
+            [
+                layout.location.x,
+                layout.location.y,
+                layout.size.width,
+                layout.size.height,
+            ]
+        })
+    }
+
+    /// What `id` was laid out with, for [`Self::lay_out_in_place`]: read before its nodes are asked for again.
+    pub(crate) fn laid_out_with(&self, id: LayoutId) -> Option<taffy::LayoutInput> {
+        self.taffy.last_input(id.0)
+    }
+
+    /// Lays out `now` where `was` was laid out this frame, with what `was` was, `input`: its nodes are most often the same,
+    /// asked for again. What is around it stays as it is laid out.
+    pub(crate) fn lay_out_in_place(
+        &mut self,
+        was: LayoutId,
+        now: LayoutId,
+        input: Option<taffy::LayoutInput>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if was != now {
+            self.put_in_place(was, now);
+            self.taffy.take_layout_of(now.0, was.0);
+        }
+        self.forget_bounds_under(now);
+        if let Some(input) = input
+            && self.taffy.dirty(now.0).expect(EXPECT_MESSAGE)
+        {
+            let scale_factor = window.scale_factor();
+            let contexts = &mut self.contexts;
+            self.taffy
+                .layout_again_with_measure(now.0, input, |input, id, _, style| {
+                    lay_out_leaf(contexts, input, id, style, scale_factor, window, cx)
+                });
+        }
+    }
+
+    /// Has `now` stand among `was`'s siblings in its place.
+    pub(crate) fn put_in_place(&mut self, was: LayoutId, now: LayoutId) {
+        if let Some(parent) = self.taffy.parent(was.0) {
+            let children: Vec<NodeId> = (self.taffy.child_ids(parent))
+                .map(|child| if child == was.0 { now.0 } else { child })
+                .collect();
+            self.taffy
+                .set_children(parent, &children)
+                .expect(EXPECT_MESSAGE);
+        }
+    }
+
+    /// Has the bounds of `id`, and of what is in it, worked out again.
+    fn forget_bounds_under(&mut self, id: LayoutId) {
+        let stack = &mut self.layout_bounds_scratch_space;
+        stack.push(id);
+        while let Some(id) = stack.pop() {
+            self.absolute_layout_bounds.remove(&id);
+            self.absolute_outer_origins.remove(&id);
+            stack.extend(self.taffy.child_ids(id.into()).map(LayoutId::from));
+        }
+    }
+
     fn acquire_node(
         &mut self,
         scope: PathHash,
@@ -314,6 +446,7 @@ impl TaffyLayoutEngine {
         let cache = &mut self.cache;
 
         let frame = cache.frame;
+        let path = scope;
         let scope = cache.scopes.entry(scope).or_default();
         let ordinal = scope.requested;
         scope.requested += 1;
@@ -363,6 +496,7 @@ impl TaffyLayoutEngine {
         };
 
         cache.nodes[node_key(id)].frame = frame;
+        self.claims.push((path, id.into()));
         id
     }
 
@@ -481,19 +615,7 @@ impl TaffyLayoutEngine {
         }
 
         if !self.computed_layouts.insert(id) {
-            let stack = &mut self.layout_bounds_scratch_space;
-            stack.push(id);
-            while let Some(id) = stack.pop() {
-                self.absolute_layout_bounds.remove(&id);
-                self.absolute_outer_origins.remove(&id);
-                stack.extend(
-                    self.taffy
-                        .children(id.into())
-                        .expect(EXPECT_MESSAGE)
-                        .into_iter()
-                        .map(LayoutId::from),
-                );
-            }
+            self.forget_bounds_under(id);
         }
 
         let scale_factor = window.scale_factor();
@@ -509,71 +631,13 @@ impl TaffyLayoutEngine {
             transform(available_space.width),
             transform(available_space.height),
         );
-
         let contexts = &mut self.contexts;
         self.taffy
             .compute_layout_with_measure(
                 id.into(),
                 available_space.into(),
                 |input, id, _, style| {
-                    let node_context = contexts.get_mut(node_key(id));
-                    // The first baseline its measure reports, if it sets text
-                    // (`Window::report_first_baseline`): from its border box's top, in device
-                    // pixels, as Taffy aligns baselines.
-                    let mut first_baseline = None;
-                    let first_baseline_mut = &mut first_baseline;
-                    let mut output = taffy::compute_leaf_layout(
-                        input,
-                        style,
-                        |calc, basis| calc.resolve(basis),
-                        |known_dimensions, available_space| {
-                            let Some(node_context) = node_context else {
-                                return taffy::geometry::Size::default();
-                            };
-
-                            let known_dimensions = Size {
-                                width: known_dimensions.width.map(|e| Pixels(e / scale_factor)),
-                                height: known_dimensions.height.map(|e| Pixels(e / scale_factor)),
-                            };
-
-                            let available_space: Size<AvailableSpace> = available_space.into();
-                            let untransform = |ev: AvailableSpace| match ev {
-                                AvailableSpace::Definite(pixels) => {
-                                    AvailableSpace::Definite(Pixels(pixels.0 / scale_factor))
-                                }
-                                AvailableSpace::MinContent => AvailableSpace::MinContent,
-                                AvailableSpace::MaxContent => AvailableSpace::MaxContent,
-                            };
-                            let available_space = size(
-                                untransform(available_space.width),
-                                untransform(available_space.height),
-                            );
-
-                            let final_layout = input.run_mode == taffy::RunMode::PerformLayout;
-                            window.reported_first_baseline = None;
-                            let measured_size = node_context.measure(
-                                known_dimensions,
-                                available_space,
-                                final_layout,
-                                window,
-                                cx,
-                            );
-                            *first_baseline_mut = window
-                                .reported_first_baseline
-                                .take()
-                                .map(|baseline| baseline.0 * scale_factor);
-                            measured_size_in_layout_units(measured_size, scale_factor).into()
-                        },
-                    );
-                    if let Some(baseline) = first_baseline {
-                        use taffy::ResolveOrZero;
-                        let width = input.parent_size.width;
-                        let padding: f32 = style.padding.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
-                        let border: f32 = style.border.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
-                        output.baselines =
-                            taffy::Baselines::from_first(Some(padding + border + baseline));
-                    }
-                    output
+                    lay_out_leaf(contexts, input, id, style, scale_factor, window, cx)
                 },
             )
             .expect(EXPECT_MESSAGE);
@@ -654,6 +718,76 @@ impl TaffyLayoutEngine {
         self.absolute_layout_bounds.insert(id, bounds);
         bounds
     }
+}
+
+/// Lays out a leaf by its measure, in device pixels.
+fn lay_out_leaf(
+    contexts: &mut SecondaryMap<DefaultKey, NodeContext>,
+    input: taffy::LayoutInput,
+    id: NodeId,
+    style: &taffy::Style,
+    scale_factor: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> taffy::LayoutOutput {
+    let node_context = contexts.get_mut(node_key(id));
+    // The first baseline its measure reports, if it sets text
+    // (`Window::report_first_baseline`): from its border box's top, in device
+    // pixels, as Taffy aligns baselines.
+    let mut first_baseline = None;
+    let first_baseline_mut = &mut first_baseline;
+    let mut output = taffy::compute_leaf_layout(
+        input,
+        style,
+        |calc, basis| calc.resolve(basis),
+        |known_dimensions, available_space| {
+            let Some(node_context) = node_context else {
+                return taffy::geometry::Size::default();
+            };
+
+            let known_dimensions = Size {
+                width: known_dimensions.width.map(|e| Pixels(e / scale_factor)),
+                height: known_dimensions.height.map(|e| Pixels(e / scale_factor)),
+            };
+
+            let available_space: Size<AvailableSpace> = available_space.into();
+            let untransform = |ev: AvailableSpace| match ev {
+                AvailableSpace::Definite(pixels) => {
+                    AvailableSpace::Definite(Pixels(pixels.0 / scale_factor))
+                }
+                AvailableSpace::MinContent => AvailableSpace::MinContent,
+                AvailableSpace::MaxContent => AvailableSpace::MaxContent,
+            };
+            let available_space = size(
+                untransform(available_space.width),
+                untransform(available_space.height),
+            );
+
+            let final_layout = input.run_mode == taffy::RunMode::PerformLayout;
+            window.reported_first_baseline = None;
+            let measured_size =
+                node_context.measure(known_dimensions, available_space, final_layout, window, cx);
+            *first_baseline_mut = window
+                .reported_first_baseline
+                .take()
+                .map(|baseline| baseline.0 * scale_factor);
+            measured_size_in_layout_units(measured_size, scale_factor).into()
+        },
+    );
+    if let Some(baseline) = first_baseline {
+        use taffy::ResolveOrZero;
+        let width = input.parent_size.width;
+        let padding: f32 = style
+            .padding
+            .top
+            .resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+        let border: f32 = style
+            .border
+            .top
+            .resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+        output.baselines = taffy::Baselines::from_first(Some(padding + border + baseline));
+    }
+    output
 }
 
 impl LayoutCache {

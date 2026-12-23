@@ -137,6 +137,8 @@ pub struct Shared {
     /// Its last load failed, until it sets out again: what Chrome shows in its place, which loads as a page does and is
     /// titled as one, is none, and is drawn as none.
     pub failed: AtomicBool,
+    /// It makes no sound.
+    pub muted: AtomicBool,
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
@@ -483,6 +485,10 @@ wrap_load_handler! {
             can_go_forward: ::std::os::raw::c_int,
         ) {
             let Some(browser) = browser else { return };
+            // Muted before it first loads, Chromium forgets it.
+            if self.shared.muted.load(Ordering::SeqCst) && let Some(host) = browser.host() {
+                host.set_audio_muted(1);
+            }
             // Where Althar sent it has ended, however it did.
             if is_loading == 0 {
                 self.shared.send_to(None);

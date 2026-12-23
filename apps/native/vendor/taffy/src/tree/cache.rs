@@ -206,6 +206,9 @@ pub(crate) struct CacheEntry<T> {
 pub struct Cache {
     /// The cache entry for the node's final layout
     final_layout_entry: Option<CacheEntry<LayoutOutput>>,
+    /// The input the node was last laid out with, whether the result is still cached: what lays it out again in its place
+    /// ([`crate::TaffyTree::layout_again_with_measure`]).
+    pub(crate) final_input: Option<LayoutInput>,
     /// The cache entries for the node's preliminary size measurements
     measure_entries: [Option<CacheEntry<Size<f32>>>; CACHE_SIZE],
     /// Tracks which measure entries have been used since the eviction cursor last passed them.
@@ -226,6 +229,7 @@ impl Clone for Cache {
     fn clone(&self) -> Self {
         Self {
             final_layout_entry: self.final_layout_entry.clone(),
+            final_input: self.final_input,
             measure_entries: self.measure_entries.clone(),
             recently_used_entries: AtomicU16::new(self.recently_used_entries.load(Ordering::Relaxed)),
             next_measure_entry: self.next_measure_entry,
@@ -259,6 +263,7 @@ impl Cache {
         const NONE_MEASURE_ENTRY: Option<CacheEntry<Size<f32>>> = None;
         Self {
             final_layout_entry: None,
+            final_input: None,
             measure_entries: [NONE_MEASURE_ENTRY; CACHE_SIZE],
             recently_used_entries: AtomicU16::new(0),
             next_measure_entry: 0,
@@ -316,7 +321,8 @@ impl Cache {
         match input.run_mode {
             RunMode::PerformLayout => {
                 self.is_empty = false;
-                self.final_layout_entry = Some(CacheEntry { key, content: layout_output })
+                self.final_layout_entry = Some(CacheEntry { key, content: layout_output });
+                self.final_input = Some(*input);
             }
             RunMode::ComputeSize => {
                 // Measure entries only store the size, and cache hits are reconstructed with
