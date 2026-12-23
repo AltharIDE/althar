@@ -228,6 +228,8 @@ impl Elsewhere {
             // Heard while connected, as Electron's main heard each workspace with a window connected to it.
             let attention = attention.clone();
             let standing = Rc::downgrade(&workspaces);
+            // The connections heard, by the workspace each is to.
+            let heard: RefCell<HashMap<String, String>> = RefCell::default();
             workspaces.subscribe(move |id| {
                 let Some(workspaces) = standing.upgrade() else {
                     return;
@@ -236,11 +238,30 @@ impl Elsewhere {
                     return;
                 }
                 match workspaces.standing(id) {
-                    Some(Standing::Connected) => attention.watch(id),
+                    Some(Standing::Connected) => {}
                     Some(Standing::Disconnected { .. } | Standing::Failed { .. }) => {
+                        heard.borrow_mut().remove(id);
                         attention.forget(id);
                     }
-                    _ => {}
+                    _ => return,
+                }
+                // One workspace saved twice, by SSH and paired say, is heard once, through whichever connected first; that
+                // one gone, through the other.
+                for one in workspaces.ids() {
+                    if one == HERE
+                        || !matches!(workspaces.standing(&one), Some(Standing::Connected))
+                        || heard.borrow().contains_key(&one)
+                    {
+                        continue;
+                    }
+                    let whose = (workspaces.connected(&one))
+                        .and_then(|link| link.client())
+                        .and_then(|client| Some(client.info()?.identity.workspace_id.clone()))
+                        .unwrap_or_else(|| one.clone());
+                    if !heard.borrow().values().any(|heard| *heard == whose) {
+                        heard.borrow_mut().insert(one.clone(), whose);
+                        attention.watch(&one);
+                    }
                 }
             });
         }
