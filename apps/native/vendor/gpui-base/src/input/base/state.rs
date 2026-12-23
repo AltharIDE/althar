@@ -91,6 +91,7 @@ actions!(
         ActivateToken,
         Backspace,
         Delete,
+        DeleteSelection,
         DeleteToBeginningOfLine,
         DeleteToEndOfLine,
         DeleteToPreviousWordStart,
@@ -120,6 +121,7 @@ actions!(
         Copy,
         Cut,
         Paste,
+        PasteAsText,
         Undo,
         Redo,
         MoveToStartOfLine,
@@ -2524,6 +2526,25 @@ impl<M: InputModeKind> InputBaseState<M> {
         );
     }
 
+    /// Delete what is selected, and nothing where nothing is: a menu's Delete.
+    pub(super) fn delete_selection(
+        &mut self,
+        _: &DeleteSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selections.iter().all(|sel| sel.is_empty()) {
+            return;
+        }
+        self.delete_selections(
+            false,
+            EditIntent::Atomic,
+            |_, offset| offset..offset,
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn delete_to_beginning_of_line(
         &mut self,
         _: &DeleteToBeginningOfLine,
@@ -3761,6 +3782,16 @@ impl<M: InputModeKind> InputBaseState<M> {
             Err(error) => tracing::warn!("failed to read the clipboard for paste: {error}"),
         })
         .detach();
+    }
+
+    /// Paste the clipboard's text, whatever else it holds: a paste handler, which may take the whole of it, isn't asked.
+    pub(super) fn paste_as_text(
+        &mut self,
+        _: &PasteAsText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.paste(&Paste, window, cx);
     }
 
     /// Where a paste would go right now: the document as edited so far and
@@ -6289,6 +6320,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             .when(self.is_editable(), |this| {
                 this.on_action(window.listener_for(&entity, InputBaseState::backspace))
                     .on_action(window.listener_for(&entity, InputBaseState::delete))
+                    .on_action(window.listener_for(&entity, InputBaseState::delete_selection))
                     .on_action(
                         window.listener_for(&entity, InputBaseState::delete_to_beginning_of_line),
                     )
@@ -6298,6 +6330,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                     .on_action(window.listener_for(&entity, InputBaseState::enter))
                     .on_action(window.listener_for(&entity, InputBaseState::escape))
                     .on_action(window.listener_for(&entity, InputBaseState::paste))
+                    .on_action(window.listener_for(&entity, InputBaseState::paste_as_text))
                     .on_action(window.listener_for(&entity, InputBaseState::cut))
                     .on_action(window.listener_for(&entity, InputBaseState::correct_spelling))
                     .on_action(window.listener_for(&entity, InputBaseState::learn_spelling))
@@ -13693,6 +13726,25 @@ mod tests {
                 state.replace_text_in_range(None, "X", window, cx);
                 let layers = state.extras.decoration_layers();
                 assert_eq!(layers.into_iter().flatten().next().unwrap().range, 5..8);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_a_menus_delete_takes_the_selection_alone(cx: &mut TestAppContext) {
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        setup_cursors(&mut cx, &view.input, "one| two");
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.delete_selection(&DeleteSelection, window, cx);
+                assert_eq!(state.value(), "one two");
+                state.set_selected_range(3..7, cx);
+                state.delete_selection(&DeleteSelection, window, cx);
+                assert_eq!(state.value(), "one");
+                cx.write_to_clipboard(ClipboardItem::new_string(" three".into()));
+                state.paste_as_text(&PasteAsText, window, cx);
+                assert_eq!(state.value(), "one three");
             });
         });
     }

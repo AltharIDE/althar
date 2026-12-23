@@ -667,6 +667,19 @@ impl InlineLayout {
         (self.0.borrow().as_ref()).map_or_else(String::new, |core| core.text.clone())
     }
 
+    /// How many lines it is drawn in.
+    pub(super) fn line_count(&self) -> usize {
+        let core = self.0.borrow();
+        (core.as_ref().and_then(Core::drawn)).map_or(0, |laid| laid.lines.len())
+    }
+
+    /// Keeps the first `lines` it is drawn in, the last of them cut short to end in "…".
+    pub(super) fn cut(&self, lines: usize, window: &Window) {
+        if let Some(core) = self.0.borrow_mut().as_mut() {
+            core.cut(lines, window);
+        }
+    }
+
     /// Where each thing the context was given is in its text, in order: words, a span's edges, a box, a break.
     pub(crate) fn items(&self) -> Vec<Range<usize>> {
         (self.0.borrow().as_ref()).map_or_else(Vec::new, |core| core.items.clone())
@@ -2475,6 +2488,19 @@ impl Core {
         (self.laid.iter()).find(|laid| laid.wrap == Some(self.width))
     }
 
+    fn cut(&mut self, lines: usize, window: &Window) {
+        let width = self.width;
+        let Some(at) = (self.laid.iter()).position(|laid| laid.wrap == Some(width)) else {
+            return;
+        };
+        self.laid[at].lines.truncate(lines);
+        if let Some(mut last) = self.laid[at].lines.pop() {
+            let room = width - last.indent;
+            self.truncate(&mut last, room, window);
+            self.laid[at].lines.push(last);
+        }
+    }
+
     /// Where a line's content starts across the context: its indent, and what `text-align` leaves before it.
     fn start_of(&self, line: &LineBox) -> Pixels {
         let free = (self.width - line.indent - line.width).max(px(0.));
@@ -2610,7 +2636,12 @@ impl Element for Inline {
             core.origin = bounds.origin;
             core.width = bounds.size.width;
             core.at_width(Some(bounds.size.width), window);
-            let Some(laid) = core.drawn() else {
+        }
+        super::clamp::placed(&self.layout, window);
+        {
+            let core = self.layout.0.borrow();
+            let Some((core, laid)) = core.as_ref().and_then(|core| Some((core, core.drawn()?)))
+            else {
                 return clicks;
             };
             for line in &laid.lines {
@@ -3648,6 +3679,38 @@ mod tests {
             seen[1].top() >= px(50.) && seen[1].top() < px(62.),
             "{seen:?}"
         );
+    }
+
+    /// The line a clamp over blocks ends at says there is more: words of its own block, or of one after it.
+    #[test]
+    fn a_clamp_counts_the_lines_of_its_blocks() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let mut drawn = |lines: usize, blocks: &[&'static str]| {
+            cx.update(|window, _| window.keep_painted_text(true));
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let theme = *cx.theme();
+                    let blocks = (blocks.iter()).map(|words| Inline::new().text(*words));
+                    let blocks = div().children(blocks);
+                    let blocks = crate::text::clamp::clamped(lines, blocks);
+                    div().root_type(&theme).w(px(200.)).child(blocks)
+                },
+            );
+            let painted = cx.update(|window, _| window.take_painted_text());
+            (painted.iter().map(|line| line.text.to_string())).collect::<Vec<_>>()
+        };
+        let long =
+            "Words enough to take three lines of a block two hundred pixels wide, and a few more";
+        let within = drawn(2, &["One", long]);
+        assert_eq!(within.len(), 2, "{within:?}");
+        assert_eq!(within[0], "One");
+        assert!(within[1].ends_with('…'), "{within:?}");
+        assert_eq!(drawn(2, &["One", "Two", "Three"])[..2], ["One", "Two…"]);
+        assert_eq!(drawn(2, &["One", "Two"]), ["One", "Two"]);
     }
 
     /// A paragraph a clamp cuts short keeps its first lines as they first fit: Chromium neither balances nor

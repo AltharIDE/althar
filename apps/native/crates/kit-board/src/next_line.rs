@@ -40,7 +40,7 @@ use althar_kit::{
     observe::Observe as _,
     primitives::{
         Align, MenuItem, MenuSeparator, Opener, Opening, Placement, Pressable, after_frame,
-        {ClickHandler, Menu},
+        provided, {ClickHandler, Menu},
     },
     slot::Slotted,
     theme::{ActiveTheme as _, colour},
@@ -204,6 +204,8 @@ struct State {
     settling: Option<Task<()>>,
     /// Waiting for a dragged row to settle into its place.
     landing: Option<Task<()>>,
+    /// Whether a row was dragged as the line was last drawn.
+    dragged: bool,
 }
 
 fn same(a: &[SharedString], b: &[SharedString]) -> bool {
@@ -533,6 +535,7 @@ impl RenderOnce for NextLine {
             escape: None,
             settling: None,
             landing: None,
+            dragged: false,
         });
         #[cfg(test)]
         if let Some(sink) = &self.sink {
@@ -618,14 +621,24 @@ impl RenderOnce for NextLine {
         if dragging.is_none() && state.read(cx).escape.is_some() {
             state.update(cx, |kept, _| kept.escape = None);
         }
-        let outer = self.lists.take();
-        let lists = match &outer {
-            // The board's, which moves a row to another lane too.
-            Some(lists) => {
+        // On a board that moves its cards, its rows are among them (a task goes from the line to Running): the lists it
+        // is given, whose line within keeps its own order as one is dragged, or those the board provides, where the
+        // drag's rows are held, and the update that ends it moves nothing.
+        let given = self.lists.take();
+        let board = match &given {
+            Some(_) => None,
+            None => provided::<Lists>(),
+        };
+        let held = board.is_some() && (dragging.is_some() || state.read(cx).dragged);
+        state.update(cx, |kept, _| kept.dragged = dragging.is_some());
+        let outer = given.is_some() || board.is_some();
+        let lists = match (&given, &board) {
+            (Some(lists), _) => {
                 lists.line("line", &shown, dragging.is_some(), cx);
                 lists.clone()
             }
-            None => list_motion(
+            (None, Some(board)) => (**board).clone(),
+            (None, None) => list_motion(
                 (id.clone(), "motion"),
                 vec![(SharedString::from("line"), shown.clone())],
                 MotionOptions {
@@ -806,11 +819,17 @@ impl RenderOnce for NextLine {
             }
             let lists = lists.clone();
             let key = row_id.clone();
-            let paper = colour(cx.theme().tokens.paper);
+            // Behind a row as it slides past the others, the first paint the web finds behind it: the board's sheet, or
+            // paper for a line on its own.
+            let paper = colour(match outer {
+                true => cx.theme().tokens.n_2,
+                false => cx.theme().tokens.paper,
+            });
             rows.push(item.finish(move |host| {
                 // Moved as a whole, which its own box, the row's, is not a part of.
                 lists
                     .item(key, div().child(host.observe()))
+                    .held(held)
                     .backdrop(paper)
                     .into_any_element()
             }));
@@ -844,8 +863,8 @@ impl RenderOnce for NextLine {
             )
             .children(rows);
         match outer {
-            Some(_) => list.into_any_element(),
-            None => lists.root(list).into_any_element(),
+            true => list.into_any_element(),
+            false => lists.root(list).into_any_element(),
         }
     }
 }

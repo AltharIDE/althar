@@ -248,6 +248,7 @@ fn moving(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 },
             )
             .task_words(|_| String::new())
+            .moves(task.id)
             .into_any_element()
         })
         .collect();
@@ -293,11 +294,20 @@ fn moving(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 .p(px(12.))
                 .children(ways),
         )
-        .child(div().flex_1().min_h(px(0.)).child(Board::new(
-            id.clone(),
-            "Kestrel’s work",
-            lanes,
-            columns,
-        )))
+        .child(
+            div().flex_1().min_h(px(0.)).child(
+                Board::new(id.clone(), "Kestrel’s work", lanes, columns).version(
+                    [
+                        BoardLane::Next,
+                        BoardLane::Running,
+                        BoardLane::Yours,
+                        BoardLane::Settled,
+                    ]
+                    .into_iter()
+                    .map(|lane| (lane, of(lane).into_iter().map(|task| task.id).collect()))
+                    .collect(),
+                ),
+            ),
+        )
         .into_any_element()
 }
