@@ -81,14 +81,19 @@ test('the keys scroll the conversation, Settings and a dialog, and what is typed
     expect(await top(heading)).toBeCloseTo(page, 0)
     await moves(window, 'PageDown', heading, 'up')
     await moves(window, 'PageUp', heading, 'down')
+    // Pressed on nothing, the button that opened the section has let the focus go, and Space isn't its press.
+    await moves(window, 'Space', heading, 'up')
+    await moves(window, 'Shift+Space', heading, 'down')
+    await expect(window.getByRole('navigation', { name: 'Project settings' })).toBeVisible()
 
-    // A dialog taller than the window, whose field has the focus as it opens, until its words are pressed.
-    await window.setSize(1100, 420)
+    // A dialog longer than the window, once what it sends is open, whose field has the focus until its words are pressed.
     await window.getByRole('button', { name: /^Althar settings/ }).click()
     await window.getByRole('dialog', { name: 'Quick settings' }).getByRole('button', { name: 'Report a problem' }).click()
     const report = window.getByRole('dialog', { name: 'Report a problem' })
     await expect(report.getByRole('textbox').first()).toBeFocused()
     const title = report.getByRole('heading', { name: 'Report a problem' })
+    await report.getByRole('button', { name: /^See what.s sent/ }).click()
+    await expect(report.getByText('System', { exact: true })).toBeVisible()
     await title.click()
     await moves(window, 'End', title, 'up')
     await moves(window, 'Home', title, 'down')
