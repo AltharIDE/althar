@@ -143,7 +143,25 @@ impl Blocks {
             .take_while(|(old, new)| old.key == new.key)
             .count();
         if head + tail < was || head + tail < now {
-            self.0.list.splice(head..was - tail, now - head - tail);
+            // Earlier ones come in under what always opens the thread, which holds nothing said: where that is what is at the
+            // view's top, the first block under it is what the person reads, and it stays where it was.
+            let list = &self.0.list;
+            let reading = (head + tail == was && tail > 0 && !list.is_following_tail())
+                .then(|| list.logical_scroll_top().item_ix)
+                .filter(|&top| {
+                    top < head && kept[top..head].iter().all(|block| block.items.is_empty())
+                })
+                .and_then(|_| {
+                    let block = list.bounds_for_item(head)?;
+                    Some(block.top() - list.viewport_bounds().top())
+                });
+            list.splice(head..was - tail, now - head - tail);
+            if let Some(top) = reading {
+                list.scroll_to(ListOffset {
+                    item_ix: now - tail,
+                    offset_in_item: -top,
+                });
+            }
         }
         *kept = blocks;
     }
@@ -939,7 +957,11 @@ mod tests {
         fn set(&self, list: Vec<(String, f32)>) {
             let blocks = list.iter().map(|(key, _)| Block {
                 key: key.clone().into(),
-                items: vec![format!("item-{key}").into()],
+                // What always opens a thread holds nothing said.
+                items: (key != "opening")
+                    .then(|| format!("item-{key}").into())
+                    .into_iter()
+                    .collect(),
                 ..Block::default()
             });
             self.thread.set(blocks.collect());
@@ -1081,6 +1103,26 @@ mod tests {
         column.set(all);
         frame(cx);
         assert_eq!(column.top("b150", cx), 40.);
+    }
+
+    /// At its very start, under what always opens it, the first message read stays where it was as earlier ones come in.
+    #[test]
+    fn it_keeps_its_first_message_where_it_was_as_earlier_ones_come_in_at_its_start() {
+        let mut app = app();
+        let column = Column::new(0, 0);
+        let opening = |from: usize| {
+            let mut all = vec![("opening".to_owned(), 60.)];
+            all.extend((from..200).map(|at| (format!("b{at}"), 100.)));
+            all
+        };
+        column.set(opening(100));
+        let cx = column.show(&mut app);
+        column.thread.scroll_by(-1_000_000.);
+        frame(cx);
+        assert_eq!(column.top("b100", cx), 60.);
+        column.set(opening(50));
+        frame(cx);
+        assert_eq!(column.top("b100", cx), 60.);
     }
 
     /// A message far from the view, never laid out, is gone to as one near it is; those over the view are known to be.
