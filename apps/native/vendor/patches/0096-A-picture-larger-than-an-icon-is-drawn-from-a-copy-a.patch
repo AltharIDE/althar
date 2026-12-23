@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:17:48 +0000
+Subject: [PATCH] A picture larger than an icon is drawn from a copy as small
+ as it is
+
+One of up to a megapixel was drawn whole, however small: a window's picture in a thumbnail passed most of its pixels
+over, and its words came out as specks. Those of more than 256 by 256 are kept as larger ones are, which holds less too.
+---
+ gpui/src/fitted_image.rs | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/fitted_image.rs b/gpui/src/fitted_image.rs
+index ca40419..a0e8bb4 100644
+--- a/gpui/src/fitted_image.rs
++++ b/gpui/src/fitted_image.rs
+@@ -1,4 +1,4 @@
+-//! A large picture that stands still, as a browser keeps one: its bytes as they came, and one copy of it no larger than it
++//! A picture that stands still, larger than an icon, as a browser keeps one: its bytes as they came, and one copy of it no larger than it
+ //! is drawn.
+ //!
+ //! A screenshot of 3000 by 3000 is 36 MB decoded, and as much again in the atlas, however small it is shown. It is decoded
+@@ -14,8 +14,9 @@ use image::{
+ use parking_lot::Mutex;
+ use std::{collections::HashMap, io::Cursor, sync::Arc};
+ 
+-/// Pictures of more pixels than this are kept so: 4 MB decoded. A smaller one is decoded as it is read, and kept.
+-const LARGE: u64 = 1024 * 1024;
++/// Pictures of more pixels than this are kept so: 256 KB decoded. A smaller one is decoded as it is read, and kept: it is
++/// hardly drawn so much smaller that some of its pixels are passed over, as a window's picture in a thumbnail is.
++const LARGE: u64 = 256 * 256;
+ 
+ pub(crate) struct FittedImage {
+     bytes: Arc<[u8]>,
+@@ -304,12 +305,12 @@ mod tests {
+     #[test]
+     fn a_small_one_is_kept_whole_and_a_broken_one_is_an_error() {
+         assert!(
+-            FittedImage::new(&png(1024, 1024), ImageFormat::Png)
++            FittedImage::new(&png(256, 256), ImageFormat::Png)
+                 .unwrap()
+                 .is_none()
+         );
+         assert!(
+-            FittedImage::new(&png(1025, 1024), ImageFormat::Png)
++            FittedImage::new(&png(257, 256), ImageFormat::Png)
+                 .unwrap()
+                 .is_some()
+         );

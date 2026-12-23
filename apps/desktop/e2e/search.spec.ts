@@ -30,6 +30,8 @@ test('brings the person to the block that holds a sentence the lead said, and hi
     // No real row or chip is hidden for the length of a spring.
     await field.press('ArrowRight')
     await expect(dialog.getByRole('option', { name: 'Copy', exact: true })).toBeVisible()
+    // The words that found it are gone from the field: what is typed now finds among its actions.
+    await expect(field).toHaveValue('')
     await chipShown(app, 'Add a retry to checkout')
     await field.press('Escape')
     await expect(task).toBeVisible()
