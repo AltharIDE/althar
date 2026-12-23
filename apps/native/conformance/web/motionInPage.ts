@@ -874,7 +874,8 @@ export const virtualClock = (plan: MotionPlan) => {
           if (row) {
             drawn.add(row.drawn)
             laid.add(row.laid)
-            colours.add(row.colours)
+            // As painted: a colour written another way (`color(srgb …)` before a transition, `oklab(…)` after it) hasn't moved.
+            colours.add(row.colours.split('|').map(hexOf).join('|'))
           }
         }
         return drawn.size > 1 || (laid.size > 1 && animated.has(id)) || (colours.size > 1 && coloured.has(id))

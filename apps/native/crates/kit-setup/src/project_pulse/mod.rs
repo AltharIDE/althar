@@ -433,8 +433,10 @@ impl RenderOnce for ProjectPulse {
             }
         });
 
-        let mut mark =
-            el(&STYLES, "mark").styling(ProjectMark::new(props.seed.clone(), shown).size(72.));
+        let mut mark = el(&STYLES, "mark")
+            // The web names it by its class as the spring a landed roll gives it plays.
+            .sampled("mark", 0)
+            .styling(ProjectMark::new(props.seed.clone(), shown).size(72.));
         if landed > 0 {
             mark = mark.attr("data-landed", if landed % 2 == 1 { "odd" } else { "even" });
         }
