@@ -259,6 +259,14 @@ function run([path]) {
   if (!board.writeObjects($([$.NSURL.fileURLWithPath(path)]))) throw new Error('The clipboard took no file')
 }`
 
+/** What a Mac's clipboard holds, read by another program than the app: which of the two lost a file copied. */
+const SAYS_CLIPBOARD = `
+ObjC.import('AppKit')
+const board = $.NSPasteboard.generalPasteboard
+const items = ObjC.unwrap(board.pasteboardItems) || []
+const held = items.map((item) => ObjC.deepUnwrap(item.types) + ': ' + ObjC.unwrap(item.stringForType('public.file-url')))
+'change ' + board.changeCount + ', ' + items.length + ' items; ' + held.join('; ')`
+
 /** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
 export const NAMED = new WeakMap<Win, { name: string }>()
 
@@ -1118,6 +1126,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           message: 'the app sees the file copied',
         })
         .toEqual([basename(path)])
+        .catch((error: Error) => {
+          if (process.platform === 'darwin')
+            error.message += `\nAnother program reads the clipboard as: ${execFileSync('osascript', ['-l', 'JavaScript', '-e', SAYS_CLIPBOARD], { encoding: 'utf8' })}`
+          throw error
+        })
       await field.press('ControlOrMeta+v')
     },
     clipboardText: async () => ((await hooks.ask('clipboard')) as { readonly text: string | null }).text ?? '',
