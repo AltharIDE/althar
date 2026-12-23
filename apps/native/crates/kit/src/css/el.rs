@@ -394,6 +394,7 @@ pub fn media(window: &Window, cx: &App) -> Media {
     let environment = cx.try_global::<Environment>();
     Media {
         theme: cx.theme().tokens,
+        dark: cx.theme().appearance == crate::theme::Appearance::Dark,
         viewport: environment
             .and_then(|environment| environment.viewport)
             .unwrap_or((f32::from(size.width), f32::from(size.height))),
@@ -7472,6 +7473,21 @@ mod tests {
         frame(cx);
         crate::primitives::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
+    }
+
+    /// What `@media` asks of the theme is answered by the window's, whatever its tokens are laid over with.
+    #[test]
+    fn media_is_dark_in_the_dark_theme() {
+        use crate::theme::{Appearance, Theme};
+        let mut app = app();
+        let cx = open(&mut app, |_, _| El::new().into_any_element());
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let dark = cx.update(|window, cx| {
+                Theme::set(appearance, cx);
+                media(window, cx).dark
+            });
+            assert_eq!(dark, appearance == Appearance::Dark);
+        }
     }
 
     /// An outline follows each corner of its box, and a square one stays square however far out the ring is.
