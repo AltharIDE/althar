@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 11:34:40 +0000
+Date: Wed, 23 Dec 2026 11:43:48 +0000
 Subject: [PATCH] An icon in a scaled box is where the scale puts it, and what
  fades holds what stacks in it
 
@@ -8,10 +8,10 @@ An icon was rounded to whole pixels under a scale as well, up to half a pixel of
 draws what a transform moves where it falls. And putting what stacks in its order took it out of the group it fades
 with: the group's end was ordered as any other content, before it. A group is a stacking context, as CSS's `opacity` is.
 ---
- gpui/src/scene.rs    | 29 +++++++++++++++++++++++++++++
- gpui/src/stacking.rs |  5 +++++
- gpui/src/window.rs   | 10 +++++++---
- 3 files changed, 41 insertions(+), 3 deletions(-)
+ gpui/src/scene.rs    | 29 +++++++++++++++++++++
+ gpui/src/stacking.rs |  5 ++++
+ gpui/src/window.rs   | 60 +++++++++++++++++++++++++++++++++++++++++---
+ 3 files changed, 91 insertions(+), 3 deletions(-)
 
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
 index a772bba..e2702fd 100644
@@ -70,10 +70,31 @@ index d039fe3..209cc1e 100644
          }
          None
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 9ed3842..a5f5499 100644
+index 9ed3842..24f18b9 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -7428,9 +7428,13 @@ impl Window {
+@@ -6214,6 +6214,20 @@ impl Window {
+         result
+     }
+ 
++    /// Where a box painted at `bounds` now is drawn, in device pixels: between them where a scale puts it there.
++    pub fn drawn_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
++        self.painted_bounds(bounds)
++    }
++
++    /// Paints `f` where it says in the window, whatever scale is around it ([`Self::with_paint_scale`]): for what is
++    /// drawn by its [`Self::drawn_bounds`] already.
++    pub fn without_paint_scale<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
++        let scaled = std::mem::take(&mut self.paint_scale);
++        let result = f(self);
++        self.paint_scale = scaled;
++        result
++    }
++
+     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
+     /// paints ([`Self::snap_bounds`]), and, where they're scaled, then drawn where the scale
+     /// puts them, edges antialiased, as Chromium draws a transformed layer.
+@@ -7428,9 +7442,13 @@ impl Window {
                  .size
                  .map(|value| ScaledPixels(value.0 as f32 / SMOOTH_SVG_SCALE_FACTOR)),
          };
@@ -90,3 +111,46 @@ index 9ed3842..a5f5499 100644
  
          let sprite = MonochromeSprite {
              order: 0,
+@@ -13971,6 +13989,42 @@ mod tests {
+             .unwrap();
+     }
+ 
++    /// An icon in a scaled box is as large as the scale makes it and where it puts it, not put on whole pixels again.
++    #[gpui::test]
++    fn test_a_scaled_icon_is_where_the_scale_puts_it(cx: &mut TestAppContext) {
++        const ICON: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><path d='M0 0h16v16z'/></svg>";
++        let window = cx.add_window(|_, _| {
++            PaintTestView(Rc::new(|window| {
++                if window.scale_factor() != 1. {
++                    return;
++                }
++                let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
++                let mut places = Vec::new();
++                window.with_paint_scale(0.97, bounds.origin, |window| {
++                    places.push(window.drawn_bounds(bounds));
++                    window.without_paint_scale(|window| places.push(window.drawn_bounds(bounds)));
++                });
++                let widths = places.iter().map(|place| place.size.width.0);
++                assert_eq!(widths.collect::<Vec<_>>(), [16. * 0.97, 16.]);
++            }))
++        });
++        cx.simulate_window_scale_factor_change(window.into(), 1.);
++        cx.update_window(window.into(), |_, window, cx| {
++            window.draw(cx).clear(cx);
++            window.invalidator.set_phase(crate::DrawPhase::Paint);
++            let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
++            window.with_paint_scale(0.97, bounds.origin, |window| {
++                let unit = crate::TransformationMatrix::unit();
++                (window.paint_svg(bounds, "icon".into(), Some(ICON), unit, crate::black(), cx))
++                    .unwrap();
++            });
++            window.invalidator.set_phase(crate::DrawPhase::None);
++            let sprite = window.next_frame.scene.monochrome_sprites.last().unwrap();
++            assert_eq!(sprite.bounds.size.width.0, 16. * 0.97);
++        })
++        .unwrap();
++    }
++
+     /// Its parts, each cut to its own pixels, are together every pixel it touches, and none is drawn twice.
+     #[gpui::test]
+     fn test_a_scaled_border_is_drawn_on_every_pixel_it_touches(cx: &mut TestAppContext) {

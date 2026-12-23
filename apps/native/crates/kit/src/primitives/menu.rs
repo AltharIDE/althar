@@ -442,7 +442,10 @@ impl RenderOnce for Menu {
             super::overlay::gives_back(None, window);
             // Gone: focus goes back to its button, unless it was put somewhere since, as into another menu.
             let now = window.focused(cx);
-            let since = kept.read(cx).moved_on || (now.is_some() && now != was);
+            let since = match now.is_some() {
+                true => now != was,
+                false => kept.read(cx).moved_on,
+            };
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
             if !since && wanted && kept.read(cx).trigger_tracks {
                 let trigger = trigger_focus.clone();
