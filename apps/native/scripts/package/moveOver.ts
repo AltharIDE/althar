@@ -2,6 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
+  cpSync,
   createReadStream,
   existsSync,
   mkdirSync,
@@ -40,6 +41,8 @@ if (process.env.CI !== 'true') throw new Error("This uses the person's own folde
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
+/** A feed with nobody there: the real one's last release would else be installed over the native app as it quits. */
+const NOWHERE = 'http://127.0.0.1:9/'
 /** A version newer than any. */
 const NEWER = '99.0.0'
 const DRAFT = 'Written before the move'
@@ -122,7 +125,7 @@ const install = async () => {
 }
 
 const start = (env: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) => {
-  const given: NodeJS.ProcessEnv = { ...process.env, DO_NOT_TRACK: '1', APPIMAGE_EXTRACT_AND_RUN: '1', ...env }
+  const given: NodeJS.ProcessEnv = { ...process.env, DO_NOT_TRACK: '1', APPIMAGE_EXTRACT_AND_RUN: '1', ALTHAR_UPDATE_FEED: NOWHERE, ...env }
   for (const name of ['ALTHAR_PROFILE', 'ALTHAR_NODE', 'ALTHAR_RUNTIME', 'NODE_OPTIONS']) delete given[name]
   // An AppImage that unpacks itself names every file it has.
   return spawn(program, args, { env: given, stdio: ['ignore', 'ignore', process.platform === 'linux' ? 'ignore' : 'inherit'] })
@@ -165,7 +168,7 @@ interface Button {
 }
 interface Page {
   readonly url: () => string
-  readonly getByRole: (role: 'button', options: { readonly name: string; readonly exact?: boolean }) => Button
+  readonly getByRole: (role: 'button' | 'list', options: { readonly name: string | RegExp; readonly exact?: boolean }) => Button
   readonly evaluate: (script: string) => Promise<unknown>
   readonly screenshot: (options: { readonly path: string }) => Promise<unknown>
 }
@@ -177,8 +180,17 @@ const { chromium } = createRequire(join(desktop, 'package.json'))('@playwright/t
   readonly chromium: { readonly connectOverCDP: (address: string) => Promise<Browser> }
 }
 
-/** The Electron release as a person has it: used, its draft on the disk, and quit with the native package waiting. */
-const throughElectron = async (feed: string | undefined) => {
+/** Quits an app on Windows by its Ctrl+Q, as a person does: closing its window would leave it in the tray. */
+const quitByKey = async (app: Started) => {
+  const script = `$keys = New-Object -ComObject WScript.Shell; if ($keys.AppActivate(${app.pid})) { Start-Sleep -Milliseconds 500; $keys.SendKeys('^q') }`
+  for (let tried = 0; tried < 5 && !ended(app); tried += 1) {
+    spawnSync('powershell', ['-NoProfile', '-Command', script], { stdio: 'inherit' })
+    await until(() => ended(app), 10)
+  }
+}
+
+/** Opens the Electron release, with its window to use. */
+const openElectron = async (feed?: string) => {
   const port = 9300 + Math.floor(Math.random() * 500)
   // A runner lets no program but a system's own have Chromium's sandbox (Ubuntu's AppArmor).
   const sandbox = process.platform === 'linux' ? ['--no-sandbox'] : []
@@ -201,6 +213,20 @@ const throughElectron = async (feed: string | undefined) => {
         .map((one) => one.url())
         .join(', ')}`,
     )
+  const quits = async () => {
+    if (mac) app.kill('SIGTERM')
+    else if (windows) await quitByKey(app)
+    else await page.getByRole('button', { name: 'Close the window' }).click()
+    const gone = await until(() => ended(app), 60)
+    await browser.close().catch(() => undefined)
+    return gone
+  }
+  return { page, quits }
+}
+
+/** The Electron release as a person has it: used, its draft on the disk, and quit with the native package waiting. */
+const throughElectron = async (feed: string | undefined) => {
+  const { page, quits } = await openElectron(feed)
   const skip = page.getByRole('button', { name: 'Skip', exact: true })
   await skip.waitFor({ timeout: 120_000 })
   await skip.click()
@@ -222,10 +248,39 @@ const throughElectron = async (feed: string | undefined) => {
     })
   check(`${before} opens where a person's does, and keeps a draft`, await until(written, 60), windowFolder)
   if (feed !== undefined) check('its updater finds the native app and brings it down', await until(downloaded, 180))
-  if (mac) app.kill('SIGTERM')
-  else await page.getByRole('button', { name: 'Close the window' }).click()
-  check('it quits', await until(() => ended(app), 60))
-  await browser.close().catch(() => undefined)
+  check('it quits', await quits())
+}
+
+/**
+ * A person who goes back: the release installed again over the native app, on what that one left. Where the native app's store is
+ * newer than the release knows, the release refuses it and opens no window; then the way back is the copy Althar keeps from before
+ * it moved the store, put in its place.
+ */
+const backToElectron = async () => {
+  if (mac) rmSync(macApp, { recursive: true })
+  check(`${before} installs over the native app`, await install())
+  if (windows) await until(() => existsSync(electrons), 60)
+  const store = join(profile, 'althar.sqlite')
+  const backups = join(profile, 'backups')
+  const copies = existsSync(backups) ? readdirSync(backups).filter((name) => name.endsWith('.sqlite')) : []
+  const [copy] = copies.toSorted()
+  if (copy !== undefined) {
+    process.stdout.write(`      the store has moved on since ${before}; its copy from before: ${copies.join(', ')}\n`)
+    rmSync(`${store}-wal`, { force: true })
+    rmSync(`${store}-shm`, { force: true })
+    cpSync(join(backups, copy), store)
+  }
+  const { page, quits } = await openElectron()
+  const agents = page.getByRole('list', { name: /^Agents on / })
+  const shown = await agents.waitFor({ timeout: 120_000 }).then(
+    () => true,
+    () => false,
+  )
+  await page.screenshot({ path: join(work, 'back.png') })
+  check(`${before} opens again${copy === undefined ? '' : ', on the copy'}`, shown)
+  const drafts = String(await page.evaluate(`localStorage.getItem('althar.drafts')`))
+  check('its window has the draft as it was left', drafts.includes(DRAFT), drafts)
+  check('it quits again', await quits())
 }
 
 const registry = (...args: ReadonlyArray<string>) => spawnSync('reg', ['query', ...args], { encoding: 'utf8' }).stdout
@@ -261,8 +316,13 @@ const holds = (folder: string): number => {
 
 check(`the last Electron release, ${before}, installs`, await install())
 mkdirSync(profile, { recursive: true })
-// Closing its window quits it, as a person may choose; and dark, to be found again.
-writeFileSync(join(profile, 'desktop.json'), JSON.stringify({ keepWorkingOnClose: false, appearance: 'dark' }))
+// Closing its window quits it, as a person may choose; opened at login; and dark, to be found again.
+writeFileSync(join(profile, 'desktop.json'), JSON.stringify({ keepWorkingOnClose: false, openAtLogin: true, appearance: 'dark' }))
+// And as the release's switch in Settings puts it in Windows, by the name moves/login.ts has it write itself.
+if (windows) {
+  const run = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+  execFileSync('reg', ['add', run, '/v', 'electron.app.Althar', '/d', `"${program}" --hidden`, '/f'], { stdio: 'inherit' })
+}
 const was = statSync(program).ctimeMs
 const feed = mac ? undefined : await serve()
 await throughElectron(feed?.url)
@@ -283,14 +343,16 @@ if (process.platform !== 'linux') {
 feed?.close()
 
 const state = join(windowFolder, 'window-state.json')
-const mainLogs = () =>
-  [profile, windowFolder, join(home, 'Library', 'Logs'), appData]
+const mainLogs = () => {
+  const found = [profile, windowFolder, join(home, 'Library', 'Logs')]
     .filter((folder) => existsSync(folder))
     .flatMap((folder) =>
       readdirSync(folder, { recursive: true, encoding: 'utf8' })
-        .filter((name) => /(^|[\\/])main\.log$/.test(name) && !/Code|Chrome/.test(name))
+        .filter((name) => /(^|[\\/])main\.log$/.test(name))
         .map((name) => join(folder, name)),
     )
+  return [...new Set(found)]
+}
 const everything = () => mainLogs().map(read).join('\n')
 // Only what the native app says: the Electron one wrote in the same log.
 const said = everything().length
@@ -307,7 +369,10 @@ check(
   read(join(profile, 'desktop.json')).includes('"appearance": "dark"'),
   read(join(profile, 'desktop.json')),
 )
-check('its first screen is drawn from the store the release made', await until(() => log().includes('stage=first-screen-drawn'), 150))
+check(
+  'its first screen is drawn from the store the release made',
+  (await until(() => log().includes('stage=first-screen-drawn'), 150)) && log().includes('native=true'),
+)
 if (windows) onceOnWindows('after')
 process.stdout.write(
   `      left of Electron's in the window folder: ${readdirSync(windowFolder, { withFileTypes: true })
@@ -320,6 +385,8 @@ if (windows) spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'])
 else if (!ended(app)) process.kill(Number(pid ?? app.pid), 'SIGTERM')
 await until(() => ended(app), 60)
 if (failed > 0) process.stdout.write(`--- main.log\n${log().slice(-6000)}\n`)
+
+await backToElectron()
 
 if (process.platform === 'linux') {
   // The deb over the deb, as a package manager brings one: what either needs of the system is let be.

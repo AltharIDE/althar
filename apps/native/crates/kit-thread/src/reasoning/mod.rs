@@ -242,10 +242,13 @@ impl IntoEl for Reasoning {
                                     true => format!("on:{label}").into(),
                                     false => "done".into(),
                                 };
+                                let part = key.clone();
                                 says.class(&STYLES, "relabelled")
                                     .id(key)
                                     .on(div().id("label"))
-                                    .finish(|label| label.part("label").into_any_element())
+                                    .finish(move |label| {
+                                        label.shaped_part("label", &part, None).into_any_element()
+                                    })
                             })
                             .text(label.clone());
                         if live {
