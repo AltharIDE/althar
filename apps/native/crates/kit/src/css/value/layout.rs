@@ -207,6 +207,14 @@ impl Css {
             }
             _ => {
                 style.display = Some(gpui_kit::Display::Block);
+                if let Some((count, width)) = self.extra.multicol
+                    && (count.is_some() || width.is_some())
+                {
+                    let width = width.map(|width| gpui_kit::px(width).into());
+                    style.columns = Some(gpui_kit::Columns { count, width });
+                    // `normal` is 1em between columns, and nothing between a grid's or a flex box's.
+                    style.gap.width = Some(definite(self.column_gap.unwrap_or(Len::Em(1.)), em));
+                }
                 return part;
             }
         }
