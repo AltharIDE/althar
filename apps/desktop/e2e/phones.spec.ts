@@ -87,8 +87,8 @@ test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and take
 
     // Again, from Settings' own Pair a phone…: a new code at once, the phone listed under it, and Remove takes it off.
     await phones.getByRole('button', { name: 'Pair a phone…' }).click()
-    // Settings names the workspace by the device it's on: This Mac, or This computer on Linux and Windows.
-    dialog = page.getByRole('dialog', { name: /^Pair a phone with This (Mac|computer)$/ })
+    // Settings names the workspace by the device it's on: This Mac, This PC on Windows, or This computer on Linux.
+    dialog = page.getByRole('dialog', { name: /^Pair a phone with This (Mac|PC|computer)$/ })
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()
     await expect(dialog.getByText('Paired with a code')).toBeVisible()
     await dialog.getByText('iPhone', { exact: true }).hover()
