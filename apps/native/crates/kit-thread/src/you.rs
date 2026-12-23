@@ -213,10 +213,13 @@ impl RenderOnce for You {
 }
 
 impl IntoEl for You {
-    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+    fn into_el(self, _: &mut Window, cx: &mut App) -> El {
         let t = words().kit.thread.you;
         let id = self.id.clone();
         let queued = self.delivery == Delivery::Queued;
+        if let Some(focus) = &self.focus {
+            althar_kit::text::selection::words_in(focus, cx);
+        }
         let you = el(&STYLES, if queued { "you queued" } else { "you" })
             .tag("article")
             .attr("data-rhythm", Rhythm::You.name())
