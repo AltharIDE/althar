@@ -3,28 +3,29 @@
 //! does; it draws nothing of its own and takes no press. The window's view hears it, as the web's document does.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, SharedString, Subscription, Window,
+    MouseMoveEvent, Pixels, SharedString, Subscription, Window, WindowId,
 };
 
 use super::{Goes, Going};
 use crate::navigation::Place;
 
-/// The window being drawn: its way, and the workspace it shows.
-struct Drawn {
-    goes: Goes,
-    workspace: String,
-}
+/// Each window's way and the workspace it shows, by the window, since a part of one may be drawn alone after another
+/// window was.
+#[derive(Default)]
+struct Shows(HashMap<WindowId, (Goes, String)>);
 
-impl Global for Drawn {}
+impl Global for Shows {}
 
-/// Says whose screens are drawn next.
-pub(crate) fn draws(goes: Goes, workspace: String, cx: &mut App) {
-    cx.set_global(Drawn { goes, workspace });
+/// Says what a window shows, as it is drawn.
+pub(crate) fn shows(window: &Window, goes: Goes, workspace: String, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    cx.default_global::<Shows>().0.insert(id, (goes, workspace));
 }
 
 /// `child`, which opens the task of `thread_id`.
@@ -71,12 +72,11 @@ impl Element for Opens {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        self.tells = cx.try_global::<Drawn>().map(|drawn| {
+        let id = window.window_handle().window_id();
+        let shown = (cx.try_global::<Shows>()).and_then(|shows| shows.0.get(&id));
+        self.tells = shown.map(|(goes, workspace)| {
             let place = Place::thread(self.thread_id.clone());
-            (
-                drawn.goes.clone(),
-                place.in_workspace(drawn.workspace.clone()),
-            )
+            (goes.clone(), place.in_workspace(workspace.clone()))
         });
         (self.child.request_layout(window, cx), ())
     }
@@ -165,20 +165,25 @@ mod tests {
     use std::cell::RefCell;
 
     use gpui_kit::{
-        Context, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton,
-        ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, div, point, px,
-        size,
+        Context, InteractiveElement as _, Modifiers, MouseButton, ParentElement as _, Render,
+        Styled as _, TestAppContext, VisualTestContext, div, point, px, size,
     };
 
     use super::*;
 
     /// Two rows, each opening a task by a button of its own.
     struct Rows {
+        goes: Goes,
         focus: [FocusHandle; 2],
     }
 
     impl Render for Rows {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Rows>) -> impl gpui_kit::IntoElement {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Rows>,
+        ) -> impl gpui_kit::IntoElement {
+            shows(window, self.goes.clone(), "here".to_owned(), cx);
             div().size_full().children((0..2).map(|at| {
                 let button = div()
                     .id(at)
@@ -206,13 +211,10 @@ mod tests {
     ) {
         let said: Rc<RefCell<Vec<Going>>> = Rc::default();
         let hears = said.clone();
-        cx.update(|cx| {
-            let goes = Goes::new(move |going, _| hears.borrow_mut().push(going));
-            draws(goes, "here".to_owned(), cx);
-        });
+        let goes = Goes::new(move |going, _| hears.borrow_mut().push(going));
         let focus = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
         let kept = focus.clone();
-        let (_, cx) = cx.add_window_view(move |_, _| Rows { focus });
+        let (_, cx) = cx.add_window_view(move |_, _| Rows { goes, focus });
         cx.simulate_resize(size(px(300.), px(200.)));
         // A window that isn't the active one has no focus to tell of.
         cx.update(|window, _| window.activate_window());
