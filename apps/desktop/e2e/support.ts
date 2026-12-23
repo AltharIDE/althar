@@ -14,11 +14,14 @@ import {
 import { delimiter, dirname, join } from 'node:path'
 
 import { budget } from '@althar/testing/budget'
-import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+import { _electron as electron, type ElectronApplication, type Locator, type Page, expect as playwright, test } from '@playwright/test'
 
 import { ALL_OFF, type FeatureFlags } from '../src/main/preferences/featureFlags'
 
 /* What the end-to-end tests share: the app launched on a profile of its own, with the fake agents, and the person's ways in. */
+
+/** Waits as the tests' config has it (playwright.config.ts), where a script outside them seeds a profile with these too. */
+const expect = playwright.configure({ timeout: budget.medium })
 
 const app = join(import.meta.dirname, '..')
 
