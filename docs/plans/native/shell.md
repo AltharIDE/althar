@@ -844,7 +844,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | nothing kept, no permission, no download, no window | yes | in-memory context per shot | web-helper/src/pages.rs:268; cef_page.rs:494 | live shot tests | engine alone: Linux, macOS, Windows |
-| sound muted while drawing | yes |  | shots.rs take; web-helper/src/pages.rs | none | nowhere |
+| sound muted while drawing | yes | asked again as it loads: Chromium forgets it where it is muted before | shots.rs take; web-helper/src/cef_page.rs | live:a_page_muted_is_not_heard (skipped with no PulseAudio) | engine alone: Linux |
 
 ### browser/workerTunnels.ts
 
