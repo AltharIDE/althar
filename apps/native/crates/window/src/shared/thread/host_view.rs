@@ -103,7 +103,7 @@ impl ThreadHost {
         reads: PartReads,
         scope: &Scope,
     ) -> ThreadHost {
-        ThreadHost(Rc::new(Beside {
+        let host = ThreadHost(Rc::new(Beside {
             editor: RefCell::default(),
             thread_id: thread_id.to_owned(),
             code,
@@ -115,7 +115,14 @@ impl ThreadHost {
             away: Cell::new(true),
             workspace,
             scope: scope.clone(),
-        }))
+        }));
+        let under = Rc::downgrade(&host.0);
+        host.code().set_clear_under(move || {
+            if let Some(under) = under.upgrade() {
+                ThreadHost(under).shut();
+            }
+        });
+        host
     }
 
     /// Whether the thread's files are elsewhere, as those of a task at work on a worker are, or it has none of its own.
@@ -233,11 +240,12 @@ impl ThreadHost {
             return Some(panel);
         }
         let open = self.0.open.borrow().clone()?;
-        Some(match open {
+        let panel = match open {
             Open::Document(doc) => self.document(doc, version),
             Open::Table(table) => self.table(&table, version),
             Open::File(file) => self.file(&file, version, window, cx),
-        })
+        };
+        Some(self.0.code.over(panel))
     }
 
     fn opens_document(&self, doc: DocRef) {

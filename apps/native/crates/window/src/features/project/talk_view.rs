@@ -1480,7 +1480,7 @@ impl Render for TalkScreen {
             })
             .composer(parts::view(&self.composer));
         // Code or a file opened since takes a canvas's place, as a canvas opened takes theirs.
-        if self.canvas.is_some() && self.opened.is_open() {
+        if self.canvas.is_some() && self.opened.is_open() && !self.opened.code().is_on_top() {
             self.canvas = None;
             self.beside = None;
         }
@@ -1498,7 +1498,7 @@ impl Render for TalkScreen {
             }
         }));
         let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
-            Some(beside) => Some(div().size_full().child(beside).into_any_element()),
+            Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
             None => opened.panel(
                 width,
                 now,
