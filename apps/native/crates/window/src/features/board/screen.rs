@@ -2,7 +2,8 @@
 //! the window keeps of the person's habits on it (the lanes they collapsed, Running's order), and each press on it
 //! shown at once and sent behind. Drawn by `view::board` on the kit's board.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 
 use althar_client::reads::Watch;
@@ -521,6 +522,23 @@ impl Render for BoardScreen {
                     });
                 })
         });
+        // Not the clock, nor anything drawn again around it.
+        let revision = {
+            let mut hashed = DefaultHasher::new();
+            Rc::as_ptr(&snapshot).hash(&mut hashed);
+            format!("{:?} {:?} {:?}", self.shelf, closing.busy, closing.failed).hash(&mut hashed);
+            for under_way in [
+                acting.pushing,
+                acting.merging,
+                acting.settling,
+                acting.resolving,
+                acting.sending,
+            ] {
+                under_way.iter().collect::<BTreeSet<_>>().hash(&mut hashed);
+            }
+            (acting.failed.keys().collect::<BTreeSet<_>>()).hash(&mut hashed);
+            hashed.finish()
+        };
         page.children(asking).child(
             div().flex_1().min_h_0().child(board(
                 &BoardShown {
@@ -535,6 +553,7 @@ impl Render for BoardScreen {
                     arrived: self.model.arrived(),
                     more_settled: self.model.more_settled(),
                     titles,
+                    revision,
                     landing: self.landing.clone(),
                     line_failed: line_failed.as_deref(),
                     current: None,
@@ -563,6 +582,8 @@ impl Render for BoardScreen {
                 },
                 on,
                 on_move,
+                window,
+                cx,
             )),
         )
     }

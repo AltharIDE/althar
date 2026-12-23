@@ -288,6 +288,7 @@ impl Island {
             window.set_focusable(false);
             window.set_window_shadow(false);
             window.set_mouse_passthrough(true);
+            crate::quiet::clear(window);
             // Made while Althar is in front, it starts hidden, as Electron's is shown only if it isn't.
             let front = opens.althar_in_front(cx);
             if front {

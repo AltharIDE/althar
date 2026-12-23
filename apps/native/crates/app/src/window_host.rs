@@ -169,9 +169,6 @@ fn in_distro(path: &Path) -> Option<(String, String)> {
     (path.to_str().filter(|_| cfg!(windows))).and_then(wsl_path_of)
 }
 
-/// The window a report is open for: Althar has one.
-const REPORTS_FROM: u64 = 0;
-
 pub struct AppHost {
     services: Arc<Services>,
     granting: Granting,
@@ -327,7 +324,7 @@ fn portrait_at(path: &Path) -> Option<Portrait> {
 }
 
 /// Opens an address read already in the person's browser.
-fn browse(address: Option<String>) {
+pub(crate) fn browse(address: Option<String>) {
     if let Some(address) = address
         && let Err(error) = open_external(&address)
     {
@@ -800,6 +797,10 @@ impl Host for AppHost {
         })
     }
 
+    fn editor_picture(&self, editor: &str) -> Option<String> {
+        crate::editor_icons::address_of(editor, &crate::places::Places::here().home)
+    }
+
     fn app_icons(&self) -> Vec<AppIconChoice> {
         // By the window's clock, as Electron's page reads its own.
         let now = althar_kit::clock::now();
@@ -920,11 +921,15 @@ impl Host for AppHost {
                 false
             }
         });
-        let relays_off = self.reaches.relays_off.clone();
+        let (relays_off, cx) = (self.reaches.relays_off.clone(), self.cx.clone());
         async move {
             let kept = keeping.await;
             if kept && !on {
                 relays_off();
+            }
+            if kept {
+                // Every window shows it, not only the one it was changed in.
+                cx.update(|cx| cx.refresh_windows());
             }
             kept
         }
@@ -937,6 +942,7 @@ impl Host for AppHost {
             // What was pressed to ask for it has gone by then: the picture is of what the person was looking at.
             cx.background_executor().timer(SETTLES).await;
             let window = cx.update(|cx| cx.active_window().or(cx.windows().first().copied()));
+            let from = window.map_or(0, |window| window.window_id().as_u64());
             let shot = match window {
                 Some(window) => crate::picture::of(window, &mut cx).await,
                 None => None,
@@ -947,7 +953,7 @@ impl Host for AppHost {
                     let bytes = base64::engine::general_purpose::STANDARD.encode(&picture.bytes);
                     format!("data:{};base64,{bytes}", picture.kind)
                 });
-                let opened = services.reports().open(REPORTS_FROM, &context, picture);
+                let opened = services.reports().open(from, &context, picture);
                 OpenedReport {
                     report_id: opened.report_id,
                     email: opened.email,

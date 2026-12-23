@@ -50,7 +50,7 @@
 //!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
 //! `@starting-style`, a box turned by other than quarters (its icons and letters are; the box is drawn at the nearest
-//! quarter), a `clip-path` other than a square `inset()`, `pointer-events`, a border
+//! quarter), a `clip-path` other than a square `inset()`, a border
 //! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
 //! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
 //! written in Rust beside its `El`.
@@ -394,6 +394,7 @@ pub fn media(window: &Window, cx: &App) -> Media {
     let environment = cx.try_global::<Environment>();
     Media {
         theme: cx.theme().tokens,
+        dark: cx.theme().appearance == crate::theme::Appearance::Dark,
         viewport: environment
             .and_then(|environment| environment.viewport)
             .unwrap_or((f32::from(size.width), f32::from(size.height))),
@@ -495,6 +496,8 @@ pub fn colour_here(name: &str, plain: Hsla, window: &Window, cx: &App) -> Hsla {
 struct Scoped {
     above: Option<Rc<Above>>,
     focus: Option<FocusHandle>,
+    /// `pointer-events` of a component drawn as an element of the tree, which takes no more of its style than a look.
+    hears: Option<bool>,
     child: AnyElement,
 }
 
@@ -544,7 +547,8 @@ impl Element for Scoped {
         if let Some(focus) = &self.focus {
             window.set_focus_handle(focus, cx);
         }
-        self.within(|child| child.prepaint(window, cx));
+        let hears = self.hears;
+        self.within(|child| window.with_pointer_events(hears, |window| child.prepaint(window, cx)));
     }
 
     fn paint(
@@ -2609,6 +2613,7 @@ impl Build {
                         made: Cell::new(0),
                     });
                     let scoped = Scoped {
+                        hears: None,
                         above: Some(above),
                         focus,
                         child: element,
@@ -2859,7 +2864,7 @@ impl Build {
             // What loops is moved by the scene, its light drawn by its component.
             let layers = layers_of(&css, &look, font, scale)
                 .filter(|_| !css.extra.loops() && !css.extra.filled);
-            let (part, held_in) = Dress {
+            let dress = Dress {
                 css: &css,
                 look: &look,
                 font,
@@ -2867,8 +2872,14 @@ impl Build {
                 held: (layers.into_iter().map(IntoElement::into_any_element))
                     .chain(text.into_iter().map(IntoElement::into_any_element))
                     .collect(),
-            }
-            .style(div());
+            };
+            // Behind what the element holds, which hears the pointer itself.
+            let behind = css.extra.z_index.flatten().is_some_and(|level| level < 0);
+            let host = dress.heard(div());
+            let (part, held_in) = dress.style(match behind {
+                true => host.pointer_events(false),
+                false => host,
+            });
             let element = part.children(held_in).into_any_element();
             let element = match name {
                 Some(name) => crate::observe::pseudo_part(
@@ -3019,6 +3030,7 @@ impl Build {
                         made: Cell::new(0),
                     });
                     let scoped = Scoped {
+                        hears: None,
                         above: Some(above),
                         focus,
                         child: element,
@@ -3232,7 +3244,8 @@ impl Build {
             .is_some_and(|(ground, _)| ground.is_some())
             .then(|| {
                 let mut bare = look.clone();
-                bare.background = None;
+                // None at all would leave it the rule's own, over the gradients.
+                bare.background = Some(gpui_kit::transparent_black());
                 if let Some(shadows) = &mut bare.shadows {
                     shadows.0.retain(|shadow| shadow.inset);
                 }
@@ -3332,7 +3345,15 @@ impl Build {
                 ],
             }
         });
-        let element = match (host, followed, part.key()) {
+        // A box that scrolls where nothing around it is named is known by its class and its place in the tree: with no
+        // key it couldn't scroll at all.
+        let key = part.key().or_else(|| {
+            let name = scrolls
+                .then(|| part_name(&self.tree, part.node))
+                .flatten()?;
+            Some(ElementId::from((name, part.node as usize)))
+        });
+        let element = match (host, followed, key) {
             // What the component draws of its own is under this element, as far as selectors read it.
             (Host::Styled(component), ..) => Scoped {
                 above: Some(Rc::new(Above {
@@ -3344,6 +3365,7 @@ impl Build {
                     made: Cell::new(0),
                 })),
                 focus: None,
+                hears: css.extra.pointer_events,
                 child: component(dress),
             }
             .into_any_element(),
@@ -3458,6 +3480,7 @@ impl Build {
         };
         let element = match self.parts[at].focus.take() {
             Some(focus) => Scoped {
+                hears: None,
                 above: None,
                 focus: Some(focus),
                 child: element,
@@ -3504,7 +3527,8 @@ impl Build {
             (self.tree.node(self.parts[at].node).parent)
                 .is_some_and(|parent| self.tree.node(parent).items)
         };
-        let level = (css.extra.z_index.flatten()).filter(|_| css.position.is_some() || item());
+        let level =
+            (css.extra.z_index.flatten()).filter(|_| css.extra.positioned == Some(true) || item());
         let holds_in = css.extra.isolated == Some(true)
             || css.extra.transform.is_some()
             || css
@@ -4082,13 +4106,34 @@ struct Dress<'a> {
 }
 
 impl Dress<'_> {
-    fn on<E: Styled + ParentElement>(self, host: E) -> E {
+    fn on<E: Styled + ParentElement + InteractiveElement>(self, host: E) -> E {
+        let host = self.heard(host);
         let (mut part, held) = self.style(host);
         // An outline, a container's measure and anything placed out of the flow stand on this element.
         if part.style().position.is_none() {
             part.style().position = Some(gpui_kit::Position::Relative);
         }
         part.children(held)
+    }
+
+    /// `host` hit as CSS hits a box: the topmost under the pointer hears it, with what that stands in, and nothing else
+    /// behind. What can lie over something else is hit though it does nothing of its own; and `pointer-events: none`
+    /// lets the pointer through it and what is in it.
+    fn heard<E: InteractiveElement>(&self, host: E) -> E {
+        let css = self.css;
+        let pulled = |len: &Option<Len>| {
+            len.and_then(|len| len.px(self.font))
+                .is_some_and(|px| px < 0.)
+        };
+        let covers = css.extra.positioned == Some(true)
+            || css.extra.z_index.flatten().is_some()
+            || self.look.drawn_apart()
+            || css.margin.iter().any(pulled);
+        let host = host.pointer_box(covers);
+        match css.extra.pointer_events {
+            Some(hears) => host.pointer_events(hears),
+            None => host,
+        }
     }
 
     /// `host` in the style, and what it was to hold.
@@ -4262,6 +4307,32 @@ mod tests {
         frame(cx);
         let max = handle.max_offset();
         assert_eq!((f32::from(max.x), f32::from(max.y)), (0., 30.));
+    }
+
+    /// A box that scrolls has its colour under its gradient, once: over it, the gradient wouldn't be seen.
+    #[test]
+    fn a_scrolling_box_paints_its_colour_once_under_its_gradient() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            (El::new().id("scroller"))
+                .style("overflow-y", "auto")
+                .style("height", "200px")
+                .style("width", "100px")
+                .style(
+                    "background",
+                    "radial-gradient(circle, #000, transparent), #fff",
+                )
+                .child(El::new().style("height", "50px"))
+                .into_any_element()
+        });
+        frame(cx);
+        let white = Some(gpui_kit::rgb(0xffffff).into());
+        let grounds = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .filter(|quad| quad.background.as_solid() == white)
+                .count()
+        });
+        assert_eq!(grounds, 1);
     }
 
     /// A custom property set above a component is what the component reads (`--signal: var(--signal-on-ink)`), and the
@@ -4729,6 +4800,13 @@ mod tests {
             cx.update(|window, cx| titled::said(window, cx)).as_deref(),
             Some("The whole name")
         );
+        // On one line, whatever room GPUI lays a tooltip out in.
+        let tall = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .map(|quad| quad.bounds.size.height.as_f32() / window.scale_factor())
+                .fold(0., f32::max)
+        });
+        assert!(tall < 30., "{tall}");
         // From the name to the row around it.
         rest(cx, 40., 600);
         assert!(shown(cx));
@@ -4744,6 +4822,93 @@ mod tests {
         assert!(!shown(cx));
         rest(cx, 300., 600);
         assert!(!shown(cx));
+    }
+
+    /// What floats over a thread takes the press, though it does nothing of its own there, and what is under it hears
+    /// nothing: the asides' pill over a card's button. What it stands in is still hovered and pressed; and what says
+    /// `pointer-events: none` lets the pointer through, but for what in it says `auto`.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_topmost_box_alone_is_pressed_and_what_it_stands_in() {
+        let mut app = app();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let kept = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let part = |name: &'static str| {
+                let heard = kept.clone();
+                El::new().id(name).on(div()
+                    .id(name)
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        heard.borrow_mut().push(name)
+                    }))
+            };
+            let over = |el: El, left: &'static str| {
+                el.style("position", "absolute")
+                    .style("top", "0")
+                    .style("left", left)
+                    .style("width", "50px")
+                    .style("height", "40px")
+            };
+            part("face")
+                .style("position", "relative")
+                .style("width", "300px")
+                .style("height", "100px")
+                .child(part("card").style("height", "100px"))
+                .child(over(part("strip"), "0").child(over(El::new(), "50px")))
+                .child(
+                    over(El::new(), "100px")
+                        .style("width", "150px")
+                        .style("pointer-events", "none")
+                        .child(over(part("fade"), "0"))
+                        .child(over(part("auto"), "50px").style("pointer-events", "auto")),
+                )
+                .into_any_element()
+        });
+        let mut at = |x: f32, y: f32| {
+            cx.simulate_mouse_down(inside(x, y), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(inside(x, y), MouseButton::Left, Modifiers::none());
+            heard.take()
+        };
+        assert_eq!(at(10., 10.), ["strip", "face"]);
+        assert_eq!(at(60., 10.), ["strip", "face"]);
+        assert_eq!(at(110., 10.), ["card", "face"]);
+        assert_eq!(at(160., 10.), ["auto", "face"]);
+        assert_eq!(at(210., 10.), ["card", "face"]);
+        assert_eq!(at(10., 60.), ["card", "face"]);
+    }
+
+    /// A component drawn as an element of the tree hears the pointer as that element's rules say: the asides' × and +, whose
+    /// strip lets the pointer through and gives it back to what stands in it (`.strip > *`).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_component_hears_the_pointer_as_its_element_says() {
+        static ASIDES: Module = Module::new("thread/Asides/Asides.module.css");
+        for (rule, heard) in [("strip", true), ("", false)] {
+            let mut app = app();
+            let pressed = Rc::new(Cell::new(false));
+            let hears = pressed.clone();
+            let cx = open(&mut app, move |_, _| {
+                let hears = hears.clone();
+                let add = crate::primitives::IconButton::new(
+                    "add",
+                    crate::foundations::IconName::Plus,
+                    "New aside",
+                )
+                .on_click(move |_, _, _| hears.set(true));
+                el(&ASIDES, rule)
+                    .style("width", "100px")
+                    .style("pointer-events", "none")
+                    .child(el(&ASIDES, "float").styling(add))
+                    .into_any_element()
+            });
+            let add = nodes(cx)
+                .into_iter()
+                .find(|node| node.node.role() == Role::Button)
+                .expect("the button");
+            cx.simulate_click(add.bounds.center(), Modifiers::none());
+            frame(cx);
+            assert_eq!(pressed.get(), heard, "under {rule:?}");
+        }
     }
 
     /// A `z-index` counts in the stacking context around it, not among siblings alone: a button in a row's cell is over
@@ -4762,7 +4927,6 @@ mod tests {
                         .id(name)
                         .on(div()
                             .id(name)
-                            .occlude()
                             .on_mouse_down(MouseButton::Left, move |_, _, _| {
                                 heard.borrow_mut().push(name)
                             }))
@@ -7108,6 +7272,32 @@ mod tests {
         assert_eq!(top(cx), rest);
     }
 
+    /// A box that scrolls does so though neither it nor anything around it is named, as Runnables' scripts are.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_overflows_scrolls_with_no_name() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let list = El::new()
+                .style("max-height", "100px")
+                .style("width", "200px")
+                .style("overflow", "auto")
+                .child(seen("first", Role::Heading, "300px"));
+            El::new().child(list).into_any_element()
+        });
+        let rest = bounds_of(cx, Role::Heading).top();
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: inside(10., 10.),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
+        });
+        frame(cx);
+        frame(cx);
+        assert_eq!(bounds_of(cx, Role::Heading).top(), rest - px(60.));
+    }
+
     /// An item that nothing stretches and that is wider at its narrowest than its track (the side panel in a narrow
     /// thread) is as tall as what it holds is at its own width, not at the track's.
     #[cfg(feature = "test-support")]
@@ -7431,6 +7621,21 @@ mod tests {
         frame(cx);
         crate::primitives::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
+    }
+
+    /// What `@media` asks of the theme is answered by the window's, whatever its tokens are laid over with.
+    #[test]
+    fn media_is_dark_in_the_dark_theme() {
+        use crate::theme::{Appearance, Theme};
+        let mut app = app();
+        let cx = open(&mut app, |_, _| El::new().into_any_element());
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let dark = cx.update(|window, cx| {
+                Theme::set(appearance, cx);
+                media(window, cx).dark
+            });
+            assert_eq!(dark, appearance == Appearance::Dark);
+        }
     }
 
     /// An outline follows each corner of its box, and a square one stays square however far out the ring is.

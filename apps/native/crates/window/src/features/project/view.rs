@@ -332,8 +332,17 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         window = window.element(failure(error, &on));
     }
     window = match shown.instead {
-        // No taller than its room: a long page scrolls in it, and the foot stays under it.
-        Some(instead) => window.element(div().flex_1().min_h_0().overflow_hidden().child(instead)),
+        // No taller than its room, which it fills as it would the window's column on the web: a long page scrolls in
+        // it, and the foot stays under it.
+        Some(instead) => window.element(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(instead),
+        ),
         None => window.child(rooms),
     };
     window = window.element(shown.foot);

@@ -5,9 +5,11 @@ import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { pdf } from '@althar/documents/testing'
 import { artifactPath } from '@althar/runtime/artifacts'
 import { test } from '@playwright/test'
-import { expect, launch, type Win } from './driver/driver'
+import { expect, type Win } from './driver/driver'
+import { launchWithFiles } from './driver/files'
 import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 import { repository } from '../tests/repository'
 
@@ -92,17 +94,19 @@ const onTheWorkspace = async () => {
   const host = await refusingHost()
   const repo = repository(root)
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
-  // A picture of the repository's, for a lead there to publish.
+  // A picture of the repository's, and a form, for a lead there to publish.
   writeFileSync(join(repo, 'receipt.png'), Buffer.from(PICTURE, 'base64'))
-  execFileSync('git', ['add', 'receipt.png'], { cwd: repo })
+  writeFileSync(join(repo, 'form.pdf'), pdf([{ lines: ['The form'] }]))
+  execFileSync('git', ['add', 'receipt.png', 'form.pdf'], { cwd: repo })
   execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', 'commit', '-q', '-m', 'A receipt'], { cwd: repo })
-  const app = await launch(root, { ALTHAR_FAKE_REMOTE: host.url }).catch(async (error: unknown) => {
+  const { app, files } = await launchWithFiles(root, { ALTHAR_FAKE_REMOTE: host.url }).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
     await host.close()
     throw error
   })
   const close = async () => {
+    await files.close()
     await app.close()
     daemon.kill('SIGTERM')
     await ended
@@ -153,7 +157,7 @@ const onTheWorkspace = async () => {
       .getByRole('button', { name: /^kestrel/ })
       .click()
     await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
-    return { app, remote, profile, endpoint, close }
+    return { app, files, remote, profile, endpoint, close }
   } catch (error) {
     await close()
     throw error
@@ -249,6 +253,31 @@ test('a workspace’s window shows a picture its lead publishes', async () => {
     await expect(panel.getByRole('img', { name: 'receipt' })).toBeVisible()
     await expect(panel.getByText('Althar couldn’t read this canvas.')).toHaveCount(0)
     await shoot(remote, 'workspace-work-picture')
+  } finally {
+    await close()
+  }
+})
+
+test('a workspace’s window shows a form its lead publishes, in the viewer that reads it', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { files, remote, close } = await onTheWorkspace()
+  try {
+    await startTask(remote, 'Keep the form')
+    await remote
+      .getByRole('button', { name: /Keep the form/ })
+      .first()
+      .click()
+    await toConversation(remote)
+    await say(remote, 'Publish the form. [lead:canvas-file form.pdf]')
+    const panel = remote.getByRole('complementary', { name: 'form' })
+    const published = await files.shownIn(panel, 'form.pdf')
+    await expect.poll(() => published.locator('canvas').count()).toBeGreaterThan(0)
+    await expect.poll(() => published.getByText('The form').count()).toBeGreaterThan(0)
+    await expect(panel.getByText('Althar couldn’t read this canvas.')).toHaveCount(0)
+    await shoot(remote, 'workspace-work-form')
   } finally {
     await close()
   }
