@@ -415,6 +415,7 @@ impl RenderOnce for Menu {
                 });
             }
             Change::Shut => {
+                super::overlay::drop_focus(&content, window, cx);
                 // A press outside keeps focus where it went; otherwise it is given back once the menu has gone.
                 let restore = (!kept.read(cx).interacted_outside).then(|| window.focused(cx));
                 if restore.is_some() {
@@ -2003,6 +2004,47 @@ mod plays {
         assert!(!has(accesskit::Role::Dialog, cx));
     }
 
+    /// Going, a menu has no focus, nor what is around it, as `inert` has it on the web: its button takes it once the menu
+    /// has gone, and a key meanwhile isn't its button's.
+    #[test]
+    fn nothing_has_the_focus_as_it_goes() {
+        use gpui_kit::InteractiveElement as _;
+
+        let app = Box::leak(Box::new(app()));
+        let around: Rc<std::cell::RefCell<Option<gpui_kit::FocusHandle>>> = Rc::default();
+        let kept = around.clone();
+        let cx = open(app, move |_, cx| {
+            let around = kept
+                .borrow_mut()
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone();
+            let menu = Menu::new("more", Button::new("trigger", "More"), "More for this task")
+                .child(MenuItem::new("Go on"));
+            div().track_focus(&around).child(menu).into_any_element()
+        });
+        let within = |cx: &mut gpui_kit::VisualTestContext| {
+            let around = around.borrow().clone().expect("drawn");
+            cx.update(|window, cx| around.contains_focused(window, cx))
+        };
+        let button = named(accesskit::Role::Button, "More", cx).bounds.center();
+        click(button, cx);
+        after(Duration::from_millis(300), cx);
+        keys("down", cx);
+        assert!(within(cx));
+        keys("escape", cx);
+        after(Duration::from_millis(16), cx);
+        assert!(has(accesskit::Role::Menu, cx), "still going");
+        assert!(!within(cx));
+        // Enter now opens nothing: the button doesn't have it yet.
+        keys("enter", cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+        assert!(within(cx), "its button has it, the menu gone");
+        keys("enter", cx);
+        after(Duration::from_millis(300), cx);
+        assert!(has(accesskit::Role::Menu, cx));
+    }
+
     /// `MenuFocus.test.tsx`: a menu that goes gives focus back to its button.
     #[test]
     fn focus_goes_back_to_its_button() {
@@ -2165,8 +2207,7 @@ mod keys {
         });
     }
 
-    /// A menu has its letters while it is open; shut, the next key is the page's, though it hasn't faded out yet and an
-    /// item of it has focus still.
+    /// A menu has its letters while it is open; shut, the next key is the page's, though it hasn't faded out yet.
     #[test]
     fn a_key_pressed_as_it_goes_is_the_pages() {
         let mut app = app();

@@ -1856,6 +1856,14 @@ thread_local! {
     static GIVES_BACK: RefCell<Option<(WindowId, WeakFocusHandle)>> = const { RefCell::new(None) };
 }
 
+/// Puts down the focus where it is in `content`, a menu or a list going: it is `inert` on the web, so nothing in it has the
+/// focus, nor what is around it `:focus-within`, and a key is the page's until the focus is given back.
+pub(super) fn drop_focus(content: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if content.contains_focused(window, cx) {
+        window.blur(cx);
+    }
+}
+
 /// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).
 pub(super) fn gives_back(opener: Option<&FocusHandle>, window: &Window) {
     let id = window.window_handle().window_id();
