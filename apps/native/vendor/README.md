@@ -682,7 +682,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
     on the main thread alone.
 
-152. **What scrolls does by the middle button** (`gpui`), on Windows, as Chromium has it there alone
+157. **What scrolls does by the middle button** (`gpui`), on Windows, as Chromium has it there alone
      (`App::set_middle_button_scrolls`). Pressed over a box with room to scroll, its content goes the way the pointer is from
      the press, at Chromium's speed for how far, until the next press, which presses nothing else, or Escape; let go further
      off than 15 px, it ends there. A press that something stops starts none. The cursor is the system's own for
