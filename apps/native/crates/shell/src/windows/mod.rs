@@ -7,6 +7,7 @@
 //! ([`BESIDE`]), so the two don't hide each other.
 
 pub mod accent;
+pub mod caret;
 pub mod chrome;
 pub mod desktop;
 pub mod external;

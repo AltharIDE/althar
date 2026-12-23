@@ -70,7 +70,5 @@ leading the bar.
 ## What a browser gives by itself
 
 - Spelling, underlined and corrected.
-- Text or a link dragged in from another app.
-- On Linux, words selected are not the primary selection, and the middle button doesn't paste it.
-- The caret blinks at 500 ms whatever the system says; on Windows the middle button doesn't scroll (both to check).
+- On Windows the middle button doesn't scroll (to check).
 - Windows' contrast themes ([native.md](../native.md)).

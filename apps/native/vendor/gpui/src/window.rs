@@ -8635,22 +8635,10 @@ impl Window {
             // to internal drag and drop events.
             PlatformInput::FileDrop(file_drop) => match file_drop {
                 FileDropEvent::Entered { position, paths } => {
-                    self.mouse_position = position;
-                    let source_window = self.handle.window_id();
-                    if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
-                        cx.active_drag = Some(AnyDrag {
-                            value: Arc::new(paths.clone()),
-                            view: cx.new(|_| paths).into(),
-                            cursor_offset: position,
-                            cursor_style: None,
-                            external_payload_source: None,
-                        });
-                    }
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::default(),
-                    })
+                    self.dragged_in(position, paths, cx)
+                }
+                FileDropEvent::TextEntered { position, text } => {
+                    self.dragged_in(position, text, cx)
                 }
                 FileDropEvent::Pending { position } => {
                     self.mouse_position = position;
@@ -8740,6 +8728,31 @@ impl Window {
             propagate: cx.propagate_event,
             default_prevented: self.default_prevented,
         }
+    }
+
+    /// What another app drags in becomes the active drag, and the mouse move it comes with.
+    fn dragged_in<T: Render + Clone>(
+        &mut self,
+        position: Point<Pixels>,
+        dragged: T,
+        cx: &mut App,
+    ) -> PlatformInput {
+        self.mouse_position = position;
+        let source_window = self.handle.window_id();
+        if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
+            cx.active_drag = Some(AnyDrag {
+                value: Arc::new(dragged.clone()),
+                view: cx.new(|_| dragged).into(),
+                cursor_offset: position,
+                cursor_style: None,
+                external_payload_source: None,
+            });
+        }
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        })
     }
 
     fn promote_external_drag_to_platform(&mut self, event: &PlatformInput, cx: &mut App) {
@@ -11113,7 +11126,7 @@ mod tests {
     use crate::{
         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
-        Empty, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FileDropEvent,
+        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths, FileDropEvent,
         FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
         KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
         MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
@@ -13448,6 +13461,54 @@ mod tests {
         })
         .unwrap();
         assert_eq!(*dropped.borrow(), [path]);
+    }
+
+    /// Words dragged in from another app land as files do, and only on what takes words.
+    #[gpui::test]
+    fn words_are_dropped_from_another_app(cx: &mut TestAppContext) {
+        struct Target(Rc<RefCell<Vec<String>>>);
+
+        impl Render for Target {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (words, files) = (self.0.clone(), self.0.clone());
+                div()
+                    .size_full()
+                    .on_drop(move |text: &ExternalText, _, _| {
+                        words.borrow_mut().push(text.0.to_string());
+                    })
+                    .on_drop(move |_: &ExternalPaths, _, _| {
+                        files.borrow_mut().push("files".into());
+                    })
+            }
+        }
+
+        let dropped = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let dropped = dropped.clone();
+            move |_, _| Target(dropped)
+        });
+        let position = point(px(10.), px(10.));
+        let entered = || FileDropEvent::TextEntered {
+            position,
+            text: ExternalText("https://example.com/".into()),
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            // Dragged out again, and then let go inside.
+            for event in [
+                entered(),
+                FileDropEvent::Exited,
+                entered(),
+                FileDropEvent::Pending { position },
+                FileDropEvent::Submit { position },
+            ] {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                window.draw(cx).clear(cx);
+            }
+            assert!(!cx.has_active_drag());
+        })
+        .unwrap();
+        assert_eq!(*dropped.borrow(), ["https://example.com/"]);
     }
 
     struct FileDropExitView(Rc<Cell<usize>>);
