@@ -1369,7 +1369,9 @@ impl Frame {
     }
 }
 
-const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
+/// The textures of pictures a window shows no more that it keeps, to show them again without sending them to the graphics
+/// card again: a few large ones. Each is kept decoded by whoever holds the picture.
+const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 16 * 1024 * 1024;
 
 struct ResidentImageTile {
     texture_id: AtlasTextureId,
