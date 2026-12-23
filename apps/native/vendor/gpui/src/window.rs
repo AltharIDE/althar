@@ -1788,6 +1788,12 @@ pub struct Window {
     pub(crate) last_input_modality: InputModality,
     /// Whether a key was pressed since the last press of a pointer.
     pub(crate) keyed_since_press: bool,
+    /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
+    tabbing: bool,
+    /// Whether a list only measured rows of its overdraw, since the window was last drawn whole.
+    pub(crate) measured_rows: bool,
+    /// The moves by Tab, backward or not, that wait for a frame with those rows.
+    tabs_waiting: SmallVec<[bool; 2]>,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -3216,6 +3222,9 @@ impl Window {
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
             keyed_since_press: false,
+            tabbing: false,
+            measured_rows: false,
+            tabs_waiting: SmallVec::new(),
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3584,8 +3593,11 @@ impl Window {
     }
 
     /// Move focus to next tab stop.
+    ///
+    /// A list only measures the rows near its view, which so have no tab stop. While the person moves by Tab they are drawn,
+    /// as a browser has them on the page; the first such move waits for the frame that does.
     pub fn focus_next(&mut self, cx: &mut App) {
-        if !self.focus_enabled {
+        if !self.focus_enabled || self.tab_waits(false) {
             return;
         }
 
@@ -3593,6 +3605,30 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.next(from.as_ref()) {
             self.focus(&handle, cx);
             self.reveal(handle.id, cx);
+        }
+    }
+
+    /// Whether a move by Tab waits for the rows of lists that were only measured to be drawn, or for one that does.
+    fn tab_waits(&mut self, backward: bool) -> bool {
+        let waits = !self.tabs_waiting.is_empty() || self.measured_rows && !self.is_read_whole();
+        if waits {
+            self.tabs_waiting.push(backward);
+            self.tabbing = true;
+            // The frame is drawn whole, as the last one was read less far.
+            self.invalidator.set_dirty(true);
+        }
+        waits
+    }
+
+    /// Makes the moves by Tab that waited for the frame just drawn.
+    fn move_waiting_tabs(&mut self, cx: &mut App) {
+        // What a list still only measures, as one drawn since, waits no longer.
+        self.measured_rows = false;
+        for backward in mem::take(&mut self.tabs_waiting) {
+            match backward {
+                true => self.focus_prev(cx),
+                false => self.focus_next(cx),
+            }
         }
     }
 
@@ -3630,7 +3666,7 @@ impl Window {
 
     /// Move focus to previous tab stop.
     pub fn focus_prev(&mut self, cx: &mut App) {
-        if !self.focus_enabled {
+        if !self.focus_enabled || self.tab_waits(true) {
             return;
         }
 
@@ -4950,6 +4986,9 @@ impl Window {
     /// any more, or painted through something else, is drawn anew in a frame drawn at once in its place (`kept.rs`).
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
         let mut drawn = self.draw_frame(cx);
+        if !self.tabs_waiting.is_empty() {
+            self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
+        }
         // What is in a part drawn anew can be painted through something else in turn: seldom more than once.
         for _ in 0..4 {
             let again = self.take_drawn_again();
@@ -5291,6 +5330,9 @@ impl Window {
         }
         self.next_frame.fonts = fonts;
         self.next_frame.read_whole = read_whole;
+        if self.refreshing {
+            self.measured_rows = false;
+        }
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
@@ -8338,6 +8380,14 @@ impl Window {
             PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
             _ => {}
         }
+        // Moving by Tab ends at a press, or at a key that isn't it.
+        match &event {
+            PlatformInput::KeyDown(key) if key.keystroke.key == "tab" => {}
+            PlatformInput::KeyDown(_) | PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => {
+                self.tabbing = false
+            }
+            _ => {}
+        }
         if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
             self.draw_what_changed();
         }
@@ -9830,14 +9880,14 @@ impl Window {
     }
 
     /// Whether something reads the whole page, what is scrolled out of sight with it: assistive
-    /// technology, or a test that keeps the text painted. What is drawn only as it nears the view
+    /// technology, Tab as the person moves by it, or a test that keeps the text painted. What is drawn only as it nears the view
     /// (a list's rows) is then drawn that much further, as a browser has it on the page.
     pub fn is_read_whole(&self) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         if self.painted_text.is_some() {
             return true;
         }
-        self.is_a11y_active()
+        self.tabbing || self.is_a11y_active()
     }
 
     /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls
@@ -12473,6 +12523,8 @@ mod tests {
     struct Rows {
         rows: Vec<(usize, FocusHandle)>,
         scroll: ScrollHandle,
+        /// What it keeps clear at its top.
+        clear: Pixels,
     }
 
     impl Render for Rows {
@@ -12482,6 +12534,7 @@ mod tests {
                 .h(px(100.))
                 .w(px(100.))
                 .overflow_y_scroll()
+                .scroll_padding_top(self.clear)
                 .track_scroll(&self.scroll)
                 .children(
                     self.rows
@@ -12500,6 +12553,7 @@ mod tests {
                     .map(|at| (at, cx.focus_handle().tab_stop(true)))
                     .collect(),
                 scroll,
+                clear: px(0.),
             }
         });
         let handles = cx
@@ -12598,6 +12652,45 @@ mod tests {
         // From the last to the first.
         assert_eq!(reach(1, false), 0.);
         assert_eq!(reach(1, true), 300.);
+    }
+
+    /// What a scroller keeps clear at its top is no place for what Tab reaches: `scroll-padding-top`, as under a thread's
+    /// fade.
+    #[gpui::test]
+    fn tab_scrolls_what_it_reaches_clear_of_the_scroll_padding(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_scrollbars(Some(crate::Scrollbars {
+                look: Some(crate::ScrollbarLook::Hidden),
+                size: crate::ScrollbarSize::Thin,
+                color: crate::ScrollbarColor {
+                    thumb: crate::black(),
+                    track: crate::transparent_black(),
+                },
+            }));
+        });
+        // Tab five times and back three, as Chromium leaves the same box: to the edge of what is left, or the middle of it.
+        // With 70 kept clear of its 100, each row is taller than what is left.
+        let kept = [
+            (20., [0., 0., 20., 80., 100., 100., 40., 20.]),
+            (70., [0., 0., 10., 55., 95., 55., 15., 0.]),
+        ];
+        for (clear, stands) in kept {
+            let (window, _, scroll) = rows(cx);
+            let padded = window.update(cx, |rows, _, cx| {
+                rows.clear = px(clear);
+                cx.notify();
+            });
+            padded.unwrap();
+            cx.run_until_parked();
+            let went: Vec<f32> = (0..8)
+                .map(|time| {
+                    tab(window, time >= 5, cx);
+                    cx.run_until_parked();
+                    -f32::from(scroll.offset().y)
+                })
+                .collect();
+            assert_eq!(went, stands, "{clear} kept clear");
+        }
     }
 
     /// A view that takes a while over each press on it, and changes for those that say so.

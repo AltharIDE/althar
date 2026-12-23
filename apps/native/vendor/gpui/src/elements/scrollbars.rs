@@ -1185,11 +1185,12 @@ pub(crate) struct ScrolledByKey {
 }
 
 impl ScrolledByKey {
-    /// The box as what is in it is brought into view: `inside` is where its content shows.
-    pub(crate) fn area(self, inside: Bounds<Pixels>) -> ScrollArea {
+    /// The box as what is in it is brought into view: `inside` is where its content shows, and `clear` what it keeps
+    /// clear of that at each edge (`scroll-padding`).
+    pub(crate) fn area(self, inside: Bounds<Pixels>, clear: Edges<Pixels>) -> ScrollArea {
         ScrollArea {
             by_key: self,
-            inside,
+            inside: inside.extend(clear.map(|by| -*by)),
         }
     }
 
@@ -1233,7 +1234,7 @@ impl ScrolledByKey {
 #[derive(Clone)]
 pub(crate) struct ScrollArea {
     by_key: ScrolledByKey,
-    /// Where its content shows.
+    /// Where its content shows, but for what it keeps clear at its edges.
     inside: Bounds<Pixels>,
 }
 
