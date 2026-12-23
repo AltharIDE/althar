@@ -2109,16 +2109,6 @@ impl Element for Div {
 
         let mut child_min = point(Pixels::MAX, Pixels::MAX);
         let mut child_max = Point::default();
-        // How far what is out of the flow reaches.
-        let mut out = Size::<Pixels>::default();
-        let mut spread = |id: LayoutId, bounds: &Bounds<Pixels>, window: &Window| {
-            if let Some(reach) = window.reach_out_of_flow(id) {
-                out = out.max(&reach);
-                return;
-            }
-            child_min = child_min.min(&bounds.origin);
-            child_max = child_max.max(&bounds.bottom_right());
-        };
         if let Some(handle) = self.interactivity.scroll_anchor.as_ref() {
             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
         }
@@ -2129,22 +2119,28 @@ impl Element for Div {
             state.child_bounds = Vec::with_capacity(request_layout.child_layout_ids.len());
             for child_layout_id in &request_layout.child_layout_ids {
                 let child_bounds = window.layout_bounds(*child_layout_id);
-                spread(*child_layout_id, &child_bounds, window);
+                child_min = child_min.min(&child_bounds.origin);
+                child_max = child_max.max(&child_bounds.bottom_right());
                 state.child_bounds.push(child_bounds);
             }
-            Size::from((child_max - child_min).max(&Point::default())).max(&out)
+            (child_max - child_min).into()
         } else {
             for child_layout_id in &request_layout.child_layout_ids {
                 let child_bounds = window.layout_bounds(*child_layout_id);
-                spread(*child_layout_id, &child_bounds, window);
+                child_min = child_min.min(&child_bounds.origin);
+                child_max = child_max.max(&child_bounds.bottom_right());
 
                 if has_prepaint_listener {
                     children_bounds.push(child_bounds);
                 }
             }
-            Size::from((child_max - child_min).max(&Point::default())).max(&out)
+            (child_max - child_min).into()
         };
 
+        // What it lays out itself scrolls as CSS says; only what is laid out another way says how large its content is.
+        self.interactivity.scroll_range = (self.interactivity.layout_id)
+            .filter(|_| self.interactivity.scroll_offset.is_some())
+            .map(|id| window.scroll_range(id));
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -2269,6 +2265,8 @@ impl scrollbars::Scrolls for ScrolledBox {
 #[derive(Default)]
 pub struct Interactivity {
     pub(crate) layout_id: Option<LayoutId>,
+    /// How far its content scrolls, where the layout says it.
+    pub(crate) scroll_range: Option<Size<Pixels>>,
     /// What its content shows in, where scrollbars take room beside it.
     pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
     pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
@@ -2708,7 +2706,11 @@ impl Interactivity {
                 let borders = bounds.size - scrolling.inside.size;
                 padded_content_size = padded_content_size + borders + scrolling.room;
             }
-            let scroll_max = Point::from(padded_content_size - bounds.size)
+            let scroll_max = (self.scroll_range)
+                .map_or(
+                    Point::from(padded_content_size - bounds.size),
+                    Point::from,
+                )
                 .map(round_to_two_decimals)
                 .max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children

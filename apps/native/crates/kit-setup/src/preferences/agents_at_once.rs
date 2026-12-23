@@ -290,7 +290,10 @@ impl AgentsAtOnce {
                 js(45. + heat * 55.),
             ),
         };
+        // `.clicked`'s ink edge, which this style, given to the thumb itself, would otherwise cover.
+        let clicked = !own && clicks > 0;
         let edge = match heat > 0. {
+            false if clicked => "1px solid var(--ink-fill)".to_owned(),
             false => "1px solid var(--line-3)".to_owned(),
             true => format!(
                 "1px solid color-mix(in srgb, var(--warm) {}%, var(--line-3))",
@@ -438,7 +441,7 @@ impl AgentsAtOnce {
                 el(&STYLES, "thumb")
                     .tag("span")
                     .when(held.is_some(), |thumb| thumb.class(&STYLES, "held"))
-                    .when(!own && clicks > 0, |thumb| thumb.class(&STYLES, "clicked"))
+                    .when(clicked, |thumb| thumb.class(&STYLES, "clicked"))
                     .on(div().id((id.clone(), SharedString::from(format!("thumb-{clicks}")))))
                     .finish(|thumb| thumb.part("thumb").into_any_element())
                     .style("left", glided)

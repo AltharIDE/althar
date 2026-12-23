@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use althar_kit::ActiveTheme as _;
 use althar_kit::theme::{Appearance, Theme};
 use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
+use althar_shell::places::heic;
 use althar_shell::preferences::{CookieKeep as KeptFor, LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
@@ -38,7 +39,7 @@ use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::tunnels::Way;
-use althar_web::viewer::Viewed;
+use althar_web::viewer::{Made, Viewed};
 use althar_web::web::Web;
 use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
@@ -292,7 +293,22 @@ fn answer_of(done: Result<serde_json::Value, String>) -> Answer {
 
 /// Carries out what the runtime asked, on a thread of its own, and answers it.
 pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
-    let Some(core) = CORE.get() else { return };
+    let Some(core) = CORE.get() else {
+        // Asked before they are set up: answered in words all the same, as nothing else would.
+        let not_yet = || answer_of(Err("Althar’s pages aren’t ready yet.".into()));
+        match ask {
+            PagesAsk::Page { request_id, .. } => {
+                let answer = not_yet();
+                runtime.post(ToRuntime::PageDone { request_id, answer });
+            }
+            PagesAsk::Shot { request_id, .. } => {
+                let answer = not_yet();
+                runtime.post(ToRuntime::ScreenshotTaken { request_id, answer });
+            }
+            _ => {}
+        }
+        return;
+    };
     match ask {
         PagesAsk::Listening(ports) => {
             core.web.keep_from_canvases(ports.iter().copied());
@@ -317,7 +333,13 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
             call,
         } => {
             let gave_up = Arc::new(AtomicBool::new(false));
-            going().insert(request_id.clone(), gave_up.clone());
+            // Said twice, it is done once: the first is under way.
+            match going().entry(request_id.clone()) {
+                std::collections::hash_map::Entry::Occupied(_) => return,
+                std::collections::hash_map::Entry::Vacant(free) => {
+                    free.insert(gave_up.clone());
+                }
+            }
             let _ = std::thread::Builder::new()
                 .name("page-call".into())
                 .spawn(move || {
@@ -528,6 +550,13 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     .detach();
 }
 
+/// Althar is quitting: a call of an agent's hears that the page is going, while its session is stopped.
+pub fn quitting() {
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        beside.set_quitting();
+    }
+}
+
 /// Althar quits, the runtime stopped: what pages keep only until then goes. Blocking.
 pub fn quit() {
     if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
@@ -722,6 +751,14 @@ impl Tabbed {
 /// Puts the owner's page beside the conversation on show, where that conversation is the owner's; a page gone takes
 /// its pane with it.
 fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut App) {
+    // One that closed (its task settled) takes its tab with it, whatever conversation is on show.
+    if page.is_none() && cx.has_global::<PageTabs>() {
+        let pages = view.read(cx).pages();
+        if pages.place_of(owner) == Some(Where::Tab) {
+            pages.forget(owner);
+        }
+        cx.global_mut::<PageTabs>().panes.remove(owner);
+    }
     let Some(shown) = Conversation::shown(view, cx).filter(|shown| shown.is_of(owner, cx)) else {
         return;
     };
@@ -1040,17 +1077,25 @@ impl PageHost for Opening {
         }
         let store = core.data.join("artifacts");
         let found = cx.background_executor().spawn(async move {
-            Some(match at {
-                FileAt::Path { name, path } => Viewed { name, at: path },
+            let (name, at) = match at {
+                FileAt::Path { name, path } => (name, path),
                 FileAt::Artifact { manifest, path } => {
                     let manifest = manifest_at(&store, &manifest)?;
                     let file = file_in(&manifest, &path)?;
-                    Viewed {
-                        name: name_of(&file.path).to_owned(),
-                        at: artifact_path(&store, &file.sha256),
-                    }
+                    (
+                        name_of(&file.path).to_owned(),
+                        artifact_path(&store, &file.sha256),
+                    )
                 }
-            })
+            };
+            let made = heic::is_photo(&name)
+                .then(|| heic::to_jpeg(&at))
+                .flatten()
+                .map(|jpeg| Made {
+                    at: jpeg.path(),
+                    kept: Arc::new(jpeg),
+                });
+            Some(Viewed { name, at, made })
         });
         let ready = cx
             .background_executor()

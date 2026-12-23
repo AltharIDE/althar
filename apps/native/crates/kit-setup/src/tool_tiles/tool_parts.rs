@@ -237,11 +237,18 @@ impl RenderOnce for TileLine {
                 .into_any_element(),
             tone => {
                 let line = ControlLine::new(tone.map(|_| ControlTone::Yours));
-                match self.words {
-                    Said::Words(words) => line.words(words),
-                    other => line.child(other.into(El::new())),
-                }
-                .into_any_element()
+                // The web's is inline in `.toggleLine`, whose own line (11.5px at 1.45) holds it a pixel down: the
+                // engine sets no strut round an element.
+                El::new()
+                    .style("display", "flex")
+                    .style("flex-direction", "column")
+                    .style("padding-top", "1px")
+                    .style("min-height", "16.675px")
+                    .element(match self.words {
+                        Said::Words(words) => line.words(words),
+                        other => line.child(other.into(El::new())),
+                    })
+                    .into_any_element()
             }
         }
     }

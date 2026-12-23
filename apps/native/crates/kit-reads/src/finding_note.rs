@@ -2,8 +2,7 @@
 //! reviewer's words under it, and what the lead did.
 //!
 //! The one you're on comes into view on the web as it is drawn; here the code's scroller brings it (`scrollerOf`
-//! has no counterpart in GPUI's tree yet), and a long claim kept shut is cut to its first lines as a block, where the
-//! web clamps the lines of its words.
+//! has no counterpart in GPUI's tree yet).
 
 use std::{rc::Rc, sync::LazyLock};
 
@@ -13,6 +12,7 @@ use althar_kit::{
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::LinkButton,
+    text::clamp::clamped,
 };
 use althar_words::{types::FindingNoteText, words};
 use gpui_kit::{
@@ -233,13 +233,15 @@ impl RenderOnce for FindingNote {
         if !body.is_empty() {
             note = note.child(
                 el(&STYLES, if whole { "body" } else { "shut" })
-                    // Shut, its first three lines (Markdown's 13 px at 1.6), cut as Chromium's clamp cuts a box of
-                    // blocks: at the line, with no "…", where GPUI's clamp would put one in a run of words.
+                    // Shut, its first three lines (Markdown's 13 px at 1.6), whichever blocks they are of.
                     .when(!whole, |shut| {
                         shut.style("display", "block")
                             .style("max-height", format!("{}px", 3. * 13. * 1.6))
                     })
-                    .element(Markdown::new(child_id("claim"), body)),
+                    .element(match whole {
+                        true => Markdown::new(child_id("claim"), body).into_any_element(),
+                        false => clamped(3, Markdown::new(child_id("claim"), body)),
+                    }),
             );
         }
         if long && !current {

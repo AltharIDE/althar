@@ -622,6 +622,7 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
         && run.word_break.is_none()
         && !run.ellipsis
         && run.clamp.is_none()
+        && !crate::text::clamp::counts()
         && place.is_none()
     {
         return collapsed(text).into_any_element();
@@ -1837,7 +1838,8 @@ impl Build {
             }
             // What stands for a control drawn inside it has the focus while the control does; one that takes
             // text shows it however it came, as Chromium's `:focus-visible` does, another only from the keyboard.
-            let control = matches!(&*node.tag, "input" | "textarea" | "select");
+            // So has a link, whose host takes the focus itself.
+            let control = matches!(&*node.tag, "input" | "textarea" | "select" | "a");
             let followed = within | if control { focus } else { 0 };
             if asked & followed != 0 {
                 let (handle, holds) = kept(ElementId::from((key.clone(), "css-focus")), window, cx);
@@ -3135,23 +3137,42 @@ impl Build {
             && width > 0.
         {
             let width = snapped(width, window.scale_factor());
-            // Its corners as they are drawn: the consumer's, where it sets them.
+            // Its offset is a whole number of the screen's pixels too.
+            let offset = css.extra.outline_offset.unwrap_or(0.);
+            let offset = match offset {
+                0. => 0.,
+                offset => snapped(offset.abs(), window.scale_factor()).copysign(offset),
+            };
+            // Its corners as they are drawn, each its own: the consumer's, where it sets them.
             let refined = self.parts[at].refine.as_ref().and_then(|refine| {
                 match refine.corner_radii.top_left? {
                     gpui_kit::AbsoluteLength::Pixels(radius) => Some(f32::from(radius)),
                     gpui_kit::AbsoluteLength::Rems(_) => None,
                 }
             });
-            let radius = refined
-                .or_else(|| css.radius[0].and_then(|len| len.px(font)))
-                .unwrap_or(0.);
-            let mut ring = outline(radius, css.extra.outline_offset.unwrap_or(0.), width, ink);
+            // A square corner stays square, however far out the ring is.
+            let corner = |at: usize| {
+                let radius = refined.or_else(|| css.radius[at].and_then(|len| len.px(font)));
+                match radius.unwrap_or(0.) {
+                    0. => px(0.),
+                    radius => px((radius + offset + width).max(0.)),
+                }
+            };
+            let mut ring = outline(0., offset, width, ink)
+                .rounded_tl(corner(0))
+                .rounded_tr(corner(1))
+                .rounded_br(corner(2))
+                .rounded_bl(corner(3));
             ring.style().border_style = css.extra.outline_line;
             // Round a corner that is a share of its box, the same share of the ring's: a circle's ring is a circle.
-            if let (None, Some(Len::Percent(share))) = (refined, css.radius[0]) {
+            if refined.is_none() {
+                let share = |at: usize| match css.radius[at] {
+                    Some(Len::Percent(share)) => Some(Some(share)),
+                    _ => None,
+                };
                 let shares = &mut ring.style().corner_shares;
-                (shares.top_left, shares.top_right) = (Some(Some(share)), Some(Some(share)));
-                (shares.bottom_right, shares.bottom_left) = (Some(Some(share)), Some(Some(share)));
+                (shares.top_left, shares.top_right) = (share(0), share(1));
+                (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
             }
             match scrolls {
                 true => over.push(ring.into_any_element()),
@@ -7348,7 +7369,13 @@ mod tests {
                             .id("option")
                             .child(el(&QUESTION, "input").tag("input").element(field("typed"))),
                     )
-                    .child(el(&LAUNCH, "pickable").id("row").element(field("picked")))
+                    .child(
+                        // Round, as a square ring is painted as four bars, none of them a box with a border.
+                        el(&LAUNCH, "pickable")
+                            .id("row")
+                            .style("border-radius", "6px")
+                            .element(field("picked")),
+                    )
                     .child(
                         el(&LIGHTS, "lights")
                             .id("lights")
@@ -7404,6 +7431,37 @@ mod tests {
         frame(cx);
         crate::primitives::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
+    }
+
+    /// An outline follows each corner of its box, and a square one stays square however far out the ring is.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_outline_follows_each_corner() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .style("width", "100px")
+                .style("height", "40px")
+                .style("border-radius", "10px 10px 0 0")
+                .style("outline", "2px solid #f00")
+                .style("outline-offset", "3px")
+                .into_any_element()
+        });
+        let quads = cx.update(|window, _| window.painted_quads());
+        let ring = (quads.iter())
+            .find(|quad| quad.border_widths.top.as_f32() > 0.)
+            .expect("the ring");
+        let scale = cx.update(|window, _| window.scale_factor());
+        let corners = ring.corner_radii.map(|radius| radius.as_f32() / scale);
+        assert_eq!(
+            [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left
+            ],
+            [15., 15., 0., 0.]
+        );
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on

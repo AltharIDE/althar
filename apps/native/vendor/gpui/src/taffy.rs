@@ -568,14 +568,8 @@ impl TaffyLayoutEngine {
                     if let Some(baseline) = first_baseline {
                         use taffy::ResolveOrZero;
                         let width = input.parent_size.width;
-                        let padding: f32 = style
-                            .padding
-                            .top
-                            .resolve_or_zero(width, |calc, basis| calc.resolve(basis));
-                        let border: f32 = style
-                            .border
-                            .top
-                            .resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+                        let padding: f32 = style.padding.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+                        let border: f32 = style.border.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
                         output.baselines =
                             taffy::Baselines::from_first(Some(padding + border + baseline));
                     }
@@ -605,6 +599,16 @@ impl TaffyLayoutEngine {
     // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
     // and a story's boxes don't drift from Chromium's by a pixel every few rows.
 
+    /// How far what a box holds scrolls each way: with the padding after it, and with nothing of what stands over its
+    /// top or its left.
+    pub fn scroll_range(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
+        let range = self.taffy.scroll_range(id.into());
+        size(
+            Pixels(range.width / scale_factor),
+            Pixels(range.height / scale_factor),
+        )
+    }
+
     /// The room a box's scrollbars took beside its content: the vertical one's width and the horizontal one's height.
     pub fn scrollbar_room(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
         let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
@@ -617,22 +621,6 @@ impl TaffyLayoutEngine {
             }
         };
         size(room(style.overflow.y), room(style.overflow.x))
-    }
-
-    /// How much content one out of the flow (`position: absolute`) makes of what holds it, beside that one's padding: it
-    /// lies on the padding, which is only after what is in the flow. `None` for one that is in it.
-    pub fn reach_out_of_flow(&self, id: LayoutId, scale_factor: f32) -> Option<Size<Pixels>> {
-        let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
-        if style.position != taffy::style::Position::Absolute {
-            return None;
-        }
-        let around = self.taffy.parent(id.into())?;
-        let around = self.taffy.layout(around).expect(EXPECT_MESSAGE);
-        let own = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
-        let (border, padding) = (around.border, around.padding);
-        let across = own.location.x + own.size.width - border.left - padding.left - padding.right;
-        let down = own.location.y + own.size.height - border.top - padding.top - padding.bottom;
-        Some(size(across, down).map(|reach| Pixels((reach / scale_factor).max(0.))))
     }
 
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {

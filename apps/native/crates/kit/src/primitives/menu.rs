@@ -581,7 +581,8 @@ impl RenderOnce for Menu {
     }
 }
 
-/// The highlighted item's description, at the foot of a menu of one-line rows: drawn after the items, which say it.
+/// The highlighted item's description, at the foot of a menu of one-line rows: drawn after the items, which say it. Not
+/// as the menu goes, when it is gone from the page's at once.
 #[derive(IntoElement)]
 struct Said;
 
@@ -594,7 +595,7 @@ impl RenderOnce for Said {
             .entries
             .borrow()
             .iter()
-            .find(|entry| entry.focus.is_focused(window))
+            .find(|entry| !menu.closing && entry.focus.is_focused(window))
             .and_then(|entry| entry.description.clone());
         match said {
             None => div().into_any_element(),
@@ -1194,7 +1195,14 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                     .when(tall, |check| check.mt(px(2.)))
                     .text_color(colour(if disabled { theme.t_4 } else { theme.t_1 }))
                     .when(checked == Some(true), |check| {
-                        check.child(Icon::new(IconName::Check).size(12.))
+                        // The web's `.check` is a line of the item's text, the drawing on its baseline: a pixel down
+                        // a line 1.45 times as tall as the words.
+                        check.child(
+                            div()
+                                .h(px(18.125))
+                                .pt(px(1.))
+                                .child(Icon::new(IconName::Check).size(12.)),
+                        )
                     }),
             )
         });
@@ -1403,8 +1411,9 @@ impl RenderOnce for MenuSegments {
             let forced = forced::take(Kind::new("div").role("menuitemradio"));
             let pointer = Pointer::read(&id, &focus, forced, window, cx);
             let highlighted = focus.is_focused(window) || forced.focus;
+            // The one on has no ground of its own: the web's menu draws no indicator behind its choices.
             let (ground, ink) = match (checked, highlighted || pointer.hovered || pointer.held) {
-                (true, _) => (colour(theme.segment_on), theme.t_1),
+                (true, _) => (gpui_kit::transparent_black(), theme.t_1),
                 (false, true) => (colour(theme.pressed_paper), theme.t_1),
                 (false, false) => (gpui_kit::transparent_black(), theme.t_3),
             };
@@ -1439,13 +1448,15 @@ impl RenderOnce for MenuSegments {
                 .text_color(ink)
                 .map(
                     |segment| match (checked, highlighted || pointer.hovered, pointer.held) {
-                        (true, _, _) => segment.font_weight(gpui_kit::FontWeight(550.)).shadow({
-                            let mut lift = shadows(theme.lift);
-                            if pointer.focus_visible && highlighted {
+                        (true, _, _) => segment.font_weight(gpui_kit::FontWeight(550.)).when(
+                            pointer.focus_visible && highlighted,
+                            |segment| {
+                                // `.segment[aria-checked='true']:focus-visible`: lifted, under its ring.
+                                let mut lift = shadows(theme.lift);
                                 lift.push(edge(1.5, colour(theme.signal)));
-                            }
-                            lift
-                        }),
+                                segment.shadow(lift)
+                            },
+                        ),
                         (false, _, true) | (false, true, _) => segment
                             .when(pointer.focus_visible && highlighted, |segment| {
                                 segment.shadow(vec![edge(1.5, colour(theme.signal))])

@@ -100,6 +100,9 @@ impl RenderOnce for SplitBar {
     }
 }
 
+/// How far past its box the trace's dot and line may draw: the dot's radius.
+const OUT: f32 = 2.;
+
 /// The CPU over the last readings, right to left from now: all of it as a line, Althar's part as cobalt under it.
 /// Fewer readings than there is room for begin part way along, at a dot, the room before them left empty. Drawn as the
 /// web's `<svg>` is, from the same path data: the engine draws no `<path>`, so the document stays hand-written beside
@@ -166,9 +169,9 @@ impl Trace {
             ));
         }
         format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{body}</svg>"#,
-            w = self.width,
-            h = self.height,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="-{OUT} -{OUT} {w} {h}">{body}</svg>"#,
+            w = self.width + 2. * OUT,
+            h = self.height + 2. * OUT,
         )
     }
 
@@ -180,16 +183,25 @@ impl Trace {
         // width of an `<svg>`'s picture; laid along, it is as wide as its column and as tall as its view box says at
         // that width (`.along .spark { height: auto }`).
         let picture = Picture::new(document);
+        // `overflow: visible`: the document is `OUT` larger all round than the box, so what it begins and ends with
+        // isn't cut in half at the box's edge.
+        let over = || div().absolute().top(px(-OUT)).left(px(-OUT));
         let picture = if self.along {
             let shape = div().w_full().pt(relative(self.height / self.width));
-            let over = div().absolute().top_0().left_0().size_full();
+            let over = over().right(px(-OUT)).bottom(px(-OUT));
             div()
                 .relative()
                 .w_full()
                 .child(shape)
                 .child(over.child(picture))
         } else {
-            (div().flex_none().w(px(self.width)).h(px(self.height))).child(picture)
+            let over = over()
+                .w(px(self.width + 2. * OUT))
+                .h(px(self.height + 2. * OUT));
+            (div().relative().flex_none())
+                .w(px(self.width))
+                .h(px(self.height))
+                .child(over.child(picture))
         };
         el(&PEEK, "spark")
             .tag("svg")
