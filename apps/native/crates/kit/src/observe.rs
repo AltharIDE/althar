@@ -68,6 +68,8 @@ pub struct Moves {
     pub ran: bool,
     /// Whether it is its component that sizes it, and nothing eases on it ([`say_sized`]): its colours turn at once.
     pub sized: bool,
+    /// Whether a script's animation plays on it: the web lists it for that, though it stand still all the while.
+    pub plays: bool,
 }
 
 impl Default for Moves {
@@ -79,6 +81,7 @@ impl Default for Moves {
             turns: 0.,
             ran: false,
             sized: false,
+            plays: false,
         }
     }
 }
@@ -609,6 +612,30 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         }
         #[cfg(not(feature = "test-support"))]
         {
+            self.part(name)
+        }
+    }
+
+    /// A part of one shape of what a script takes from one shape to another, kept by which (`key`): the other's of its
+    /// name is another. With `plays`, the script sizes it, and it is told whether its animation plays.
+    fn shaped_part(self, name: &'static str, key: &str, plays: Option<bool>) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = match plays {
+                Some(_) => self.sized_part(name),
+                None => self.part(name),
+            };
+            if let (Some(own), Some(plays)) = (&mut part.own, plays) {
+                own.plays = plays;
+            }
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&(name, key), &mut hasher);
+            part.kept = Some(std::hash::Hasher::finish(&hasher));
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = (key, plays);
             self.part(name)
         }
     }

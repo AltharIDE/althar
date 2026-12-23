@@ -1322,6 +1322,9 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         .filter_map(|(row, _)| Some((row.moves?, *row)))
         .collect();
     let near = |one: f32, two: f32| (one - two).abs() < 0.0005;
+    if said.iter().any(|(moves, _)| moves.plays) {
+        return Some(true);
+    }
     let ran = said.iter().any(|(moves, _)| moves.ran);
     // What a press or a first measure moves at once is moved by the web's first sample, as the page lays itself out
     // before it is read; here it is by the frame after. A move that runs is under way in the samples that follow.
