@@ -39,7 +39,7 @@ use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::tunnels::Way;
-use althar_web::viewer::{Made, Viewed};
+use althar_web::viewer::{self, Made, Viewed};
 use althar_web::web::Web;
 use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
@@ -1083,6 +1083,17 @@ impl PageHost for Opening {
         let store = core.data.join("artifacts");
         let found = cx.background_executor().spawn(async move {
             let (name, at) = match at {
+                FileAt::Parts { name, parts } => {
+                    return Some(Viewed {
+                        name,
+                        at: PathBuf::new(),
+                        made: None,
+                        parts: Some(viewer::Parts {
+                            size: parts.size,
+                            read: parts.read,
+                        }),
+                    });
+                }
                 FileAt::Path { name, path } => (name, path),
                 FileAt::Artifact { manifest, path } => {
                     let manifest = manifest_at(&store, &manifest)?;
@@ -1100,7 +1111,12 @@ impl PageHost for Opening {
                     at: jpeg.path(),
                     kept: Arc::new(jpeg),
                 });
-            Some(Viewed { name, at, made })
+            Some(Viewed {
+                name,
+                at,
+                made,
+                parts: None,
+            })
         });
         let ready = cx
             .background_executor()

@@ -919,8 +919,8 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| thread file shown from its workspace, read in 2 MB pieces | partly | pictures ≤64 MB held whole; all others read WHOLE to a temp file first, so a long video doesn't start until all of it has come | window/src/shared/files/viewing.rs:146 | viewing.rs units; e2e viewer | Linux, in the app |
-| ranges, 206/416, nosniff, no-store, strict policy | yes | served from the local copy | web/src/viewer.rs:119,135 | viewer.rs units | its unit tests: Linux, macOS, Windows |
+| thread file shown from its workspace, read in 2 MB pieces | partly | a film or a sound of more than a piece is read as it plays; the rest is read whole to a temp file first, a picture held whole up to 64 MB | window/src/shared/files/viewing.rs parts; web/src/viewer.rs read_parts; web-helper/src/schemes.rs | viewing.rs and viewer.rs units; live:a_long_file_plays…; e2e viewer (a long sound too). From a workspace elsewhere: none | Linux, in the app |
+| ranges, 206/416, nosniff, no-store, strict policy | yes | served from the local copy, or a part at a time | web/src/viewer.rs; web-helper/src/schemes.rs skip | viewer.rs units; live:a_long_file_plays… and e2e viewer (a seek) | its unit tests: Linux, macOS, Windows; the seek in the app on Linux |
 | file changed as read, gone, too large, away: said | yes | too large: 64 MB for pictures natively read (Electron has no such cap) | viewing.rs:131,175,209 | e2e viewer (broken file) | Linux, in the app |
 | .mov served as video/mp4 so Chromium plays it | yes | plays only where the engine has its codec | web/src/viewer.rs | none | nowhere |
 | mp4/H.264, AAC m4a play | no | CEF's standard build has no H.264, HEVC or AAC (web/src/lib.rs:43, docs/research/native-gates.md:142) |  | live and e2e viewer play wav only |  |

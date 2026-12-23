@@ -1983,6 +1983,97 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
     web.stop();
 }
 
+/// A long sound read from elsewhere plays before all of it has come: its page asks for what it plays, on from where an
+/// answer ended, and for where the person goes in it, and never for what lies between.
+#[test]
+fn a_long_file_plays_as_it_is_read() {
+    use althar_web::viewer::{Look, Parts, Viewed, open};
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("parts", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/viewer");
+    if !bundle.join("index.html").exists() {
+        eprintln!("skipped: no {}", bundle.display());
+        return;
+    }
+    // Some 380 MB of silence, 384 kB a second, more than a player holds.
+    let sound: u32 = 384_000 * 1_000;
+    let mut head = b"RIFF".to_vec();
+    head.extend((36 + sound).to_le_bytes());
+    head.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    head.extend(96_000_u32.to_le_bytes());
+    head.extend(384_000_u32.to_le_bytes());
+    head.extend(b"\x04\0\x10\0data");
+    head.extend(sound.to_le_bytes());
+    let asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+    let (size, hearing) = (44 + u64::from(sound), asked.clone());
+    let read = move |from: u64, most: u64| {
+        let to = (from + most).min(size);
+        hearing.lock().unwrap().push((from, to));
+        Some(
+            (from..to)
+                .map(|at| *head.get(at as usize).unwrap_or(&0))
+                .collect(),
+        )
+    };
+    let viewed = Viewed {
+        name: "long.wav".into(),
+        at: PathBuf::new(),
+        made: None,
+        parts: Some(Parts {
+            size,
+            read: Arc::new(read),
+        }),
+    };
+    let look = Look {
+        dark: false,
+        locale: "en",
+    };
+    let page = open(&web, bundle, viewed, look, (700, 500), |_| {}).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |expression: &str| {
+        let call = json!({ "expression": expression, "returnByValue": true, "userGesture": true });
+        (devtools.call("Runtime.evaluate", call, WAIT))
+            .map_or(Value::Null, |said| said["result"]["value"].clone())
+    };
+    let until = |what: &str, holds: &str| {
+        let by = Instant::now() + WAIT;
+        while evaluate(holds) != json!(true) {
+            assert!(
+                Instant::now() < by,
+                "no {what}: {} {:?}",
+                evaluate(
+                    "[...document.querySelectorAll('audio')].map(a => `${a.currentTime} ${a.duration} ${a.error?.message}`).join()"
+                ),
+                asked.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until(
+        "sound",
+        "Math.round(document.querySelector('audio')?.duration) === 1000",
+    );
+    // Past what the first answer holds, some five seconds.
+    evaluate(
+        "{ const a = document.querySelector('audio'); a.muted = true; a.playbackRate = 8; a.play(); 0 }",
+    );
+    until("play", "document.querySelector('audio').currentTime > 12");
+    evaluate("{ const a = document.querySelector('audio'); a.pause(); a.currentTime = 990; 0 }");
+    until(
+        "place near its end",
+        "(a => !a.seeking && a.currentTime === 990 && a.readyState >= 2)(document.querySelector('audio'))",
+    );
+    let asked = asked.lock().unwrap().clone();
+    assert!(asked.iter().all(|(from, to)| to - from <= 2 * 1024 * 1024));
+    let whole: u64 = asked.iter().map(|(from, to)| to - from).sum();
+    assert!(whole < size / 4, "{whole} of it was read: {asked:?}");
+    web.stop();
+}
+
 /// The desktop's viewer in a page of the helper's: each kind of file read and shown by its own words, a part of it at a
 /// time where it is read so, in the language and the theme it was opened in; and nothing but the file reached.
 #[test]
@@ -2018,6 +2109,7 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
             name: name.into(),
             at,
             made: None,
+            parts: None,
         };
         let look = Look {
             dark: true,

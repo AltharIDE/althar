@@ -26,7 +26,7 @@ use gpui_kit::{
 
 use super::address::FileAsked;
 use super::shown::{name_of, shows_file};
-use crate::features::browser::host::{self, FileAt};
+use crate::features::browser::host::{self, FileAt, Parts};
 
 /// How much of a file is read at a time (the contract's `FILE_PIECE`).
 const PIECE: i64 = 2 * 1024 * 1024;
@@ -68,6 +68,62 @@ pub fn shows(path: &str, cx: &App) -> bool {
 pub struct Kept {
     folder: PathBuf,
     path: PathBuf,
+}
+
+/// Whether a file is played, and so read as it is.
+fn plays(name: &str) -> bool {
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    matches!(
+        &*extension.to_ascii_lowercase(),
+        "mp4" | "m4v" | "mov" | "webm" | "mp3" | "m4a" | "wav" | "ogg" | "flac"
+    )
+}
+
+/// A film or a sound read from its workspace as its page asks, once its first piece said how large it is.
+fn parts(
+    workspace: Rc<Workspace>,
+    asked: Source,
+    first: FilePiece,
+    cx: &mut AsyncApp,
+) -> Result<Parts, Trouble> {
+    type Ask = (u64, async_channel::Sender<Option<Vec<u8>>>);
+    let said = &words().kit.files.file_viewer.trouble;
+    let held = (STANDARD.decode(first.body_base64)).map_err(|_| said.stopped)?;
+    let size = u64::try_from(first.bytes).unwrap_or_default();
+    let version = first.version;
+    let (ask, asks) = async_channel::unbounded::<Ask>();
+    // Ends with the page, which alone asks.
+    cx.spawn(async move |cx| {
+        while let Ok((from, tell)) = asks.recv().await {
+            let from = i64::try_from(from).unwrap_or(i64::MAX);
+            let piece = (asked.piece(&workspace, from, Some(version.clone())).await).ok();
+            // Of the same bytes as the first.
+            let body = piece
+                .filter(|piece| piece.version == version)
+                .map(|piece| piece.body_base64);
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = tell.try_send(body.and_then(|body| STANDARD.decode(body).ok()));
+                })
+                .await;
+        }
+    })
+    .detach();
+    let read = move |from: u64, most: u64| {
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        // What the first piece holds is here already.
+        let here = (usize::try_from(from).ok()).and_then(|from| held.get(from..));
+        if let Some(here) = here.filter(|here| !here.is_empty()) {
+            return Some(here[..here.len().min(most)].to_vec());
+        }
+        let (tell, told) = async_channel::bounded(1);
+        ask.send_blocking((from, tell)).ok()?;
+        let mut part = told.recv_blocking().ok()??;
+        part.truncate(most);
+        Some(part)
+    };
+    let read = Arc::new(read);
+    Ok(Parts { size, read })
 }
 
 impl Kept {
@@ -140,6 +196,22 @@ fn trouble_of(failed: &Failed) -> Trouble {
 pub enum Read {
     Bytes(Vec<u8>),
     Kept(Kept),
+    Parts(Parts),
+}
+
+impl Read {
+    /// Where the app's page for a file has it, and what keeps it there meanwhile; none for one read whole.
+    pub fn at(self, name: &str) -> Option<(FileAt, Option<Kept>)> {
+        let name = name.to_owned();
+        match self {
+            Read::Bytes(_) => None,
+            Read::Kept(kept) => {
+                let path = kept.path.clone();
+                Some((FileAt::Path { name, path }, Some(kept)))
+            }
+            Read::Parts(parts) => Some((FileAt::Parts { name, parts }, None)),
+        }
+    }
 }
 
 /// What a workspace gives the bytes of a piece at a time: a thread's file, or a version of a canvas that is one.
@@ -200,7 +272,8 @@ impl Source {
     }
 }
 
-/// Reads a file from its workspace: held whole for a picture, else kept on this computer a piece at a time.
+/// Reads a file from its workspace: held whole for a picture, as it plays for a long film or sound, else kept on this
+/// computer a piece at a time.
 pub async fn read(
     workspace: Rc<Workspace>,
     asked: Source,
@@ -217,6 +290,9 @@ pub async fn read(
             .map_err(|failed| trouble_of(&failed))?;
         if picture && piece.bytes > PICTURE_BYTES {
             return Err(said.too_large);
+        }
+        if version.is_none() && !picture && plays(&name) && piece.bytes > PIECE {
+            return parts(workspace, asked, piece, cx).map(Read::Parts);
         }
         // Each of the same bytes as the first.
         if version.as_ref().is_some_and(|was| *was != piece.version) {
@@ -273,7 +349,7 @@ enum Stage {
     /// On the app's page for it; what it reads goes with it.
     Page(
         AnyView,
-        #[expect(dead_code, reason = "held for as long as its page shows it")] Kept,
+        #[expect(dead_code, reason = "held for as long as its page shows it")] Option<Kept>,
     ),
 }
 
@@ -325,7 +401,7 @@ impl Viewer {
                     (Ok(Read::Bytes(bytes)), format) => Stage::Picture(Arc::new(
                         Image::from_bytes(format.unwrap_or(ImageFormat::Png), bytes),
                     )),
-                    (Ok(Read::Kept(kept)), _) => page(kept, &named(&reads), cx.weak_entity(), cx),
+                    (Ok(read), _) => page(read, &named(&reads), cx.weak_entity(), cx),
                 };
                 if let Some(opened) = this.opened.as_mut().filter(|it| it.asked == reads) {
                     opened.stage = stage;
@@ -350,23 +426,18 @@ impl Viewer {
     }
 }
 
-/// Where the app's page for a file kept here has it.
-pub fn kept_at(kept: &Kept, name: &str) -> FileAt {
-    FileAt::Path {
-        name: name.to_owned(),
-        path: kept.path.clone(),
-    }
-}
-
-/// The app's page for a file kept here; why there is none, where this computer can draw no page.
-fn page(kept: Kept, name: &str, viewer: WeakEntity<Viewer>, cx: &mut App) -> Stage {
-    let at = kept_at(&kept, name);
+/// The app's page for a file; why there is none, where this computer can draw no page.
+fn page(read: Read, name: &str, viewer: WeakEntity<Viewer>, cx: &mut App) -> Stage {
+    let undrawn = Stage::Trouble(words().kit.files.file_viewer.undrawn);
+    let Some((at, kept)) = read.at(name) else {
+        return undrawn;
+    };
     let drawn = Rc::new(move |cx: &mut App| {
         let _ = viewer.update(cx, |_, cx| cx.notify());
     });
     match host::host(cx).and_then(|host| host.viewer(at, drawn, cx)) {
         Some(view) => Stage::Page(view, kept),
-        None => Stage::Trouble(words().kit.files.file_viewer.undrawn),
+        None => undrawn,
     }
 }
 

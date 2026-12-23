@@ -37,7 +37,37 @@ pub struct Viewed {
     pub at: PathBuf,
     /// For a phone's photo, which Chromium draws none of: the JPEG made of it, kept while it is shown.
     pub made: Option<Made>,
+    /// For one read as it is played, on another computer, say: its parts, and `at` is nowhere.
+    pub parts: Option<Parts>,
 }
+
+/// The most of a file read a part at a time that one answer holds.
+const PART: u64 = 2 * 1024 * 1024;
+
+/// A file read a part at a time, as its page asks for it: how large it is, and what reads so many of its bytes from one
+/// on, none where they can't be had. Called off the window's thread, it waits for them.
+#[derive(Clone)]
+pub struct Parts {
+    pub size: u64,
+    pub read: Arc<ReadPart>,
+}
+
+/// Reads the bytes from one on, at most so many.
+pub type ReadPart = dyn Fn(u64, u64) -> Option<Vec<u8>> + Send + Sync;
+
+impl std::fmt::Debug for Parts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parts").field("size", &self.size).finish()
+    }
+}
+
+impl PartialEq for Parts {
+    fn eq(&self, other: &Parts) -> bool {
+        Arc::ptr_eq(&self.read, &other.read)
+    }
+}
+
+impl Eq for Parts {}
 
 /// A JPEG made of a photo: where it is, held by whatever keeps it there.
 #[derive(Clone)]
@@ -156,10 +186,10 @@ fn part_of(range: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     })
 }
 
-fn read(path: &Path, range: Option<&str>, name: &str, immutable: bool) -> Answered {
-    use std::io::{Read as _, Seek as _, SeekFrom};
+/// What every answer with a file says of it.
+fn headers_of(name: &str, immutable: bool) -> Vec<(String, String)> {
     let header = |name: &str, value: String| (name.to_owned(), value);
-    let mut headers = vec![
+    vec![
         header("content-type", type_of(name).to_owned()),
         header("x-content-type-options", "nosniff".into()),
         header("cross-origin-resource-policy", "same-origin".into()),
@@ -174,7 +204,46 @@ fn read(path: &Path, range: Option<&str>, name: &str, immutable: bool) -> Answer
             .into(),
         ),
         header("content-security-policy", POLICY.into()),
-    ];
+    ]
+}
+
+/// Answers with the part of a file asked for, or the whole where none is: its first bytes, as many as one answer holds,
+/// said to run as far as they do. The rest is asked for as the page takes it.
+fn read_parts(parts: &Parts, range: Option<&str>, name: &str) -> Answered {
+    let size = parts.size;
+    let mut headers = headers_of(name, false);
+    let mut say = |name: &str, value: String| headers.push((name.to_owned(), value));
+    let (status, from, to) = match range.and_then(|range| part_of(range, size)) {
+        Some(Err(())) => {
+            say("content-range", format!("bytes */{size}"));
+            return Answered {
+                headers,
+                ..Answered::bare(416)
+            };
+        }
+        Some(Ok((from, to))) => {
+            say("content-range", format!("bytes {from}-{to}/{size}"));
+            (206, from, to)
+        }
+        None => (200, 0, size.saturating_sub(1)),
+    };
+    let length = to - from + 1;
+    say("content-length", length.to_string());
+    let body = (parts.read)(from, length.min(PART)).filter(|body| !body.is_empty());
+    let Some(body) = body else {
+        return Answered::bare(502);
+    };
+    Answered {
+        status,
+        headers,
+        body,
+    }
+}
+
+fn read(path: &Path, range: Option<&str>, name: &str, immutable: bool) -> Answered {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let header = |name: &str, value: String| (name.to_owned(), value);
+    let mut headers = headers_of(name, immutable);
     let opened = std::fs::File::open(path)
         .and_then(|file| Ok((file.metadata()?, file)))
         .ok()
@@ -220,9 +289,10 @@ pub fn serve_viewer(bundle: &Path, viewed: &Viewed, url: &str, range: Option<&st
         .and_then(|path| path.split(['?', '#']).next())
         .and_then(decode_component);
     match path.as_deref() {
-        Some(FILE) => match &viewed.made {
-            Some(made) => read(&made.at, range, "photo.jpg", false),
-            None => read(&viewed.at, range, &viewed.name, false),
+        Some(FILE) => match (&viewed.made, &viewed.parts) {
+            (Some(made), _) => read(&made.at, range, "photo.jpg", false),
+            (None, Some(parts)) => read_parts(parts, range, &viewed.name),
+            (None, None) => read(&viewed.at, range, &viewed.name, false),
         },
         // A name in the bundle, never a way out of it.
         Some(path)
@@ -309,6 +379,7 @@ mod tests {
                 name,
                 at,
                 made: None,
+                parts: None,
             },
         )
     }
@@ -316,6 +387,40 @@ mod tests {
     fn header(answer: &Answered, name: &str) -> Option<String> {
         let found = answer.headers.iter().find(|(key, _)| key == name);
         found.map(|(_, value)| value.clone())
+    }
+
+    #[test]
+    fn a_file_read_as_it_plays_is_answered_a_part_at_a_time() {
+        let bytes: Vec<u8> = (0..PART as usize * 2 + 10).map(|at| at as u8).collect();
+        let (size, held) = (bytes.len() as u64, bytes.clone());
+        let read = Arc::new(move |from: u64, most: u64| {
+            let to = (from + most).min(held.len() as u64);
+            held.get(from as usize..to as usize).map(<[u8]>::to_vec)
+        });
+        let parts = Parts { size, read };
+        // Asked for all that follows, it gives as much as one answer holds, and says which.
+        let first = read_parts(&parts, Some("bytes=5-"), "film.mov");
+        assert_eq!((first.status, first.body.len() as u64), (206, PART));
+        let said = format!("bytes 5-{}/{size}", size - 1);
+        assert_eq!(header(&first, "content-range"), Some(said));
+        let length = Some((size - 5).to_string());
+        assert_eq!(header(&first, "content-length"), length);
+        assert_eq!(header(&first, "content-type"), Some("video/mp4".into()));
+        let last = read_parts(&parts, Some("bytes=-3"), "film.mov");
+        assert_eq!(
+            (last.status, &last.body[..]),
+            (206, &bytes[bytes.len() - 3..])
+        );
+        let past = read_parts(&parts, Some(&format!("bytes={size}-")), "film.mov");
+        assert_eq!(past.status, 416);
+        let whole = read_parts(&parts, None, "film.mov");
+        assert_eq!((whole.status, whole.body.len() as u64), (200, PART));
+        assert_eq!(header(&whole, "content-length"), Some(size.to_string()));
+        let away = Parts {
+            size,
+            read: Arc::new(|_, _| None),
+        };
+        assert_eq!(read_parts(&away, Some("bytes=0-"), "film.mov").status, 502);
     }
 
     #[test]
