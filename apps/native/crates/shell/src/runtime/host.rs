@@ -608,6 +608,9 @@ fn start(
 ) -> io::Result<(Arc<Launch>, Process)> {
     let node = find_node(options.node.as_deref())?;
     let bundle = find_bundle(options.bundle.as_deref())?;
+    #[cfg(target_os = "linux")]
+    let inherited: Vec<(OsString, OsString)> = crate::system::graphics::given().collect();
+    #[cfg(not(target_os = "linux"))]
     let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let system = proxy::system(&|name| std::env::var(name).ok());
     let (ours, mut process) = launch::start(
