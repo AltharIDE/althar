@@ -527,19 +527,31 @@ impl RenderOnce for Popover {
                 part: Some(part),
                 ..Default::default()
             });
+            // Its width is inline on the web (`style="width: …"`), which a play reads.
+            let observed = |panel: gpui_kit::AnyElement| match props.width {
+                Some(width) => crate::observe::dom_element(
+                    panel,
+                    crate::observe::DomSaid {
+                        tag: "div".into(),
+                        style: vec![("width".into(), format!("{width}px").into())],
+                        ..Default::default()
+                    },
+                ),
+                None => panel,
+            };
             // A consumer's entrance moves it too, by a fraction of a pixel as it goes.
             let entrance = entrance.filter(|_| shown);
             let drawn = match entrance {
                 Some((_, dy)) => {
                     let dy = dy * (1. - pop.opacity);
                     Moved::new(
-                        panel.observe().into_any_element(),
+                        observed(panel.observe().into_any_element()),
                         point(px(0.), px(dy)),
                         1.,
                     )
                     .into_any_element()
                 }
-                None => panel.observe().into_any_element(),
+                None => observed(panel.observe().into_any_element()),
             };
             Anchored::new(anchor, Placing::new(props.placement, props.align), drawn)
                 .scale(pop.scale)

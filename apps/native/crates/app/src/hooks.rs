@@ -4,7 +4,8 @@
 //! `find role:button`, `screenshot /tmp/shot.png`, …), which gpui-kit's own driver serves only in a debug build, and
 //! the app's own commands besides:
 //!
-//! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes;
+//! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes, with the CPU the
+//!   app took until then;
 //! - `open home`, `open project <id>`, `open thread <id>`, `open settings <section>`: goes there as the window does, once it is connected, and is
 //!   answered once it shows;
 //! - `finder`: opens the finder over the window, or closes it where it is open, as ⌘K does;
@@ -146,8 +147,9 @@ use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
-    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, PaintedText,
-    ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window, div, px,
+    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, Keystroke,
+    PaintedText, ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window,
+    div, px,
 };
 use serde_json::{Value, json};
 
@@ -420,6 +422,7 @@ fn on_window(
         "tree" => said(tree(window, cx)),
         _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
+        _ if line.starts_with("insert ") => said(insert(&line["insert ".len()..], window, cx)),
         "close" => said(
             cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
                 .map(|()| json!({}))
@@ -432,6 +435,29 @@ fn on_window(
                 .execute(line, cx)
                 .unwrap_or_else(|| json!({ "ok": true }).to_string())
         }),
+    }
+}
+
+/// Words put in the field that has the keys, all at once, as a page's `fill` puts them: `type` draws a frame for each letter.
+fn insert(words: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let words: String = serde_json::from_str(words).map_err(|_| "which words, as JSON")?;
+    let taken = cx.update(|cx| {
+        window.update(cx, |_, window, cx| {
+            // The field of the last frame drawn takes them.
+            window.render_frame(cx);
+            let whole = Keystroke {
+                key_char: Some(words),
+                ..Keystroke::default()
+            };
+            let taken = window.dispatch_keystroke(whole, cx);
+            window.render_frame(cx);
+            taken
+        })
+    });
+    match taken {
+        Ok(true) => Ok(json!({})),
+        Ok(false) => Err("no field has the keys".to_owned()),
+        Err(_) => Err("the window has closed".to_owned()),
     }
 }
 
@@ -707,7 +733,11 @@ async fn run(
         ["clipboard"] => Ok(json!({
             "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
         })),
-        ["ready"] => ready(view, window, cx).await,
+        // What the app itself took to come this far, beside what it waited.
+        ["ready"] => ready(view, window, cx).await.map(|mut answer| {
+            answer["cpuMs"] = json!(crate::cpu::spent().as_millis() as u64);
+            answer
+        }),
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,

@@ -13,7 +13,8 @@
 //! (`althar_kit::motion::reorder::Reorder::key`), and a wheel that turns up and down moves the tabs across, as GPUI
 //! scrolls a list that only goes sideways. A tab is dragged along the bar to change the order: `Reorder` holds the drag,
 //! and the window's moves and release follow it. The × turns up out of a tab's dot (`turning::Cross`, the glyph the
-//! close button is given). Not yet native: `ListMotion`'s grow and fade of a tab opened or closed. The fading of
+//! close button is given). A tab opened grows in, a closed
+//! one fades and the rest close up (`ListMotion`). The fading of
 //! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
 
 use std::rc::Rc;
@@ -23,7 +24,11 @@ use althar_kit::{
     css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, Logo, ProjectInk, ProjectMark},
-    motion::reorder::Reorder,
+    motion::{
+        list_motion::{Enter, Options as MotionOptions, list_motion},
+        message_motion::Said,
+        reorder::Reorder,
+    },
     observe::{Observe as _, ObservePart as _},
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator,
@@ -938,6 +943,27 @@ impl RenderOnce for ProjectTabs {
                 },
             ))
         };
+        // A tab opened grows in, a closed one fades, and the rest close up; dragged, the tabs are the drag's to move.
+        // The web's `ListMotion` takes every update, so what stands before the tabs is part of what they are drawn from.
+        let lists = {
+            let tabs = props.tabs.iter().map(|tab| tab.id.clone()).collect();
+            let mut beside: Vec<SharedString> = Vec::new();
+            beside.extend(props.home.then(|| "home".into()));
+            beside.extend(props.settings.is_some().then(|| "settings".into()));
+            beside.extend(props.althar.is_some().then(|| "althar".into()));
+            beside.extend(current.clone().map(|id| format!("at-{id}").into()));
+            list_motion(
+                (id.clone(), "motion"),
+                vec![("tabs".into(), tabs), ("beside".into(), beside)],
+                MotionOptions {
+                    enter: Enter::Grow,
+                    still: dragging.is_some(),
+                    ..MotionOptions::default()
+                },
+                window,
+                cx,
+            )
+        };
         for (at, tab) in props.tabs.iter().enumerate() {
             let is_current = current.as_ref() == Some(&tab.id);
             let mut after = Vec::new();
@@ -989,8 +1015,17 @@ impl RenderOnce for ProjectTabs {
                     .id(tab_id(&format!("tab-{}", tab.id)))
                     .role(Role::ListItem)
                     .on_hover(hears))
-                .observed()
                 .attr("data-move", tab.id.clone())
+                .finish({
+                    let (lists, key, tab) = (lists.clone(), tab.id.clone(), tab.clone());
+                    // Moved as a whole, which its own box is not a part of.
+                    move |host| {
+                        lists
+                            .item(key, Said(host))
+                            .copy(move |_, _| still(&tab, is_current))
+                            .into_any_element()
+                    }
+                })
                 .child(button);
             if is_current {
                 li = li.class(&STYLES, "current");
@@ -1057,12 +1092,14 @@ impl RenderOnce for ProjectTabs {
                 window.refresh();
             }
         };
-        let tabs = tabs.observed().on(div()
-            .id(tab_id("list"))
-            .role(Role::List)
-            .overflow_x_scroll()
-            .track_scroll(&scroll)
-            .on_scroll(wheel));
+        let tabs = tabs
+            .on(div()
+                .id(tab_id("list"))
+                .role(Role::List)
+                .overflow_x_scroll()
+                .track_scroll(&scroll)
+                .on_scroll(wheel))
+            .finish(move |host| lists.root(host.observe()).into_any_element());
 
         let mut nav = el(&STYLES, "nav")
             .tag("nav")
@@ -1535,6 +1572,26 @@ fn pointed(
             }
         },
     )
+}
+
+/// A tab as it was, for the copy that fades where it stood once it's closed.
+fn still(tab: &ProjectTab, current: bool) -> AnyElement {
+    let mut li = el(&STYLES, "tab project").tag("li").child(
+        el(&STYLES, "select")
+            .tag("button")
+            .child(
+                el(&STYLES, "mark").tag("svg").styling(
+                    ProjectMark::new(tab.seed.clone(), tab.ink)
+                        .size(15.)
+                        .running(tab.running),
+                ),
+            )
+            .child(el(&STYLES, "name").tag("span").text(tab.name.clone())),
+    );
+    if current {
+        li = li.class(&STYLES, "current");
+    }
+    li.into_any_element()
 }
 
 /// A tab that hears the pointer itself ([`pointed`]): it says whether it is under it, so the engine doesn't follow it

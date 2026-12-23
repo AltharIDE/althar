@@ -22,6 +22,7 @@ use futures_lite::future::{self, BoxedLocal};
 use super::cancel::Cancel;
 use super::model::{OwnSkill, ServerHere};
 use crate::press::command_id;
+use crate::workspaces::Workspaces;
 
 /// The variables a server reads from where it runs, in its variables, its headers, its arguments or its address, each once.
 pub fn variables_of(server: &NewServer) -> Vec<String> {
@@ -226,6 +227,36 @@ impl Signal {
 
     pub fn cancel(&self) -> &Cancel {
         &self.cancel
+    }
+}
+
+/// Gives `signal` up as the workspace's connection drops: what waits on it won't be answered. It hears the connection
+/// until it is let go.
+#[must_use = "it hears the connection only while it is held"]
+pub struct AbortedAsItDrops {
+    workspaces: Rc<Workspaces>,
+    heard: u64,
+}
+
+impl AbortedAsItDrops {
+    pub fn new(workspaces: &Rc<Workspaces>, id: &str, signal: &Signal) -> AbortedAsItDrops {
+        let (gone, on, of) = (signal.clone(), Rc::downgrade(workspaces), id.to_owned());
+        let heard = workspaces.subscribe(move |id| {
+            let open = |on: Rc<Workspaces>| on.connected(id).is_some_and(|link| link.is_open());
+            if id == of && !on.upgrade().is_some_and(open) {
+                gone.abort();
+            }
+        });
+        AbortedAsItDrops {
+            workspaces: workspaces.clone(),
+            heard,
+        }
+    }
+}
+
+impl Drop for AbortedAsItDrops {
+    fn drop(&mut self) {
+        self.workspaces.unsubscribe(self.heard);
     }
 }
 

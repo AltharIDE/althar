@@ -10,11 +10,14 @@ const MODULE: &str = "src/setup/TrackerBinding/TrackerBinding.tsx";
 const STORIES: &str = "src/setup/TrackerBinding/TrackerBinding.stories.tsx";
 
 pub fn register(registry: &mut Registry) {
-    // Drawn on its own, in no list, as a fragment: its rows are side by side in the cell that holds them.
+    // Drawn on its own, in no list, as a fragment: its rows are side by side in the cell that holds them, each the
+    // stage's child, so centred in it and set apart by its gap.
     registry.component(MODULE, "TrackerBinding", |props, window, cx| {
         let rows = Box::new(binding(props, false, window, cx)).rows(false, window, cx);
         El::new()
             .style("display", "flex")
+            .style("align-items", "center")
+            .style("column-gap", "8px")
             .children(rows)
             .into_any_element()
     });

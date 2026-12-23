@@ -821,18 +821,13 @@ fn fills() -> El {
     El::new().style("position", "absolute").style("inset", "0")
 }
 
-/// `light` on the stage, gone before it reaches the words. The web masks it as a whole; the engine fades each column
-/// on its own, so where they cross more shows. Over the stage's plain ground, the ground laid over it is the same mask.
+/// `light` on the stage, gone before it reaches the words: its stylesheet's mask, over all of it as one.
 fn veiled(light: El) -> El {
-    const VEIL: &str = "linear-gradient(to top, transparent 0%, \
-        color-mix(in srgb, var(--n-2) 45%, transparent) 42%, var(--n-2) 82%)";
     el(&STYLES, "light")
         .attr("aria-hidden", "true")
         // The engine draws what is under the page's words first, in the order it is given.
         .style("z-index", "0")
-        .style("mask-image", "none")
         .child(light)
-        .child(fills().style("background", VEIL))
 }
 
 /// Whether a key pressed is Paste, on this system.

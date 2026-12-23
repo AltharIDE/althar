@@ -15,7 +15,8 @@ use althar_client::Workspaces;
 use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::model::{OwnSkill, ServerHere};
 use althar_client::elsewhere::servers::{
-    ADD, ADD_WITHIN, Adder, Signal, add_to, ask_dialog, own_skills_in, shown_of, workspace_silent,
+    ADD, ADD_WITHIN, AbortedAsItDrops, Adder, Signal, add_to, ask_dialog, own_skills_in, shown_of,
+    workspace_silent,
 };
 use althar_contract::{NewServer, SyncedAgent};
 use althar_shell::services::{OwnTools, Services};
@@ -131,7 +132,9 @@ impl ToolsHere for AppToolsHere {
                 })
             };
             let runtime = workspace.runtime().clone();
+            let hears = AbortedAsItDrops::new(&workspaces, &id, &signal);
             let failed = add_to(open, &runtime, &chosen, &agents, &signal, ADD_WITHIN).await;
+            drop(hears);
             ServersAdded {
                 cancelled: false,
                 failed,
@@ -142,14 +145,15 @@ impl ToolsHere for AppToolsHere {
 
     fn skills(&self) -> BoxedLocal<Vec<OwnSkill>> {
         let (services, cx) = (self.services.clone(), self.cx.clone());
+        let log = services.clone();
         async move {
             let Some(said) = own(services, OwnTools::Skills, &cx).await else {
                 return Vec::new();
             };
             own_skills_in(&said).unwrap_or_else(|| {
-                eprintln!(
-                    "this computer's skills came in a shape they never have: none are offered"
-                );
+                let line =
+                    "This computer’s skills came in a shape they never have: none are offered.";
+                log.log().warn(line, &[]);
                 Vec::new()
             })
         }

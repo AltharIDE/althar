@@ -32,6 +32,10 @@ pub enum Does {
     Cut,
     Copy,
     Paste,
+    /// Pastes the text alone, on a Mac.
+    PasteAndMatchStyle,
+    /// Takes out what is selected, on a Mac.
+    Delete,
     SelectAll,
     ResetZoom,
     ZoomIn,
@@ -126,6 +130,8 @@ pub fn role(does: Does, platform: &str) -> Item {
         Does::Cut => ("Cut", Some("CommandOrControl+X")),
         Does::Copy => ("Copy", Some("CommandOrControl+C")),
         Does::Paste => ("Paste", Some("CommandOrControl+V")),
+        Does::PasteAndMatchStyle => ("Paste and Match Style", Some("Command+Alt+Shift+V")),
+        Does::Delete => ("Delete", None),
         Does::SelectAll => ("Select All", Some("CommandOrControl+A")),
         Does::ResetZoom => ("Actual Size", Some("CommandOrControl+0")),
         Does::ZoomIn => ("Zoom In", Some("CommandOrControl+Plus")),
@@ -146,7 +152,8 @@ pub fn role(does: Does, platform: &str) -> Item {
 }
 
 /// A Mac's menu bar (`setAppMenu`): Electron's own, as it was before Althar set one, with Check for Updates… under
-/// About where the app updates, Computers in File, and Help holding Report a Problem….
+/// About where the app updates, Computers in File, and Help holding Report a Problem…. Its menus are Electron's roles, whose
+/// names it doesn't take from Althar's words, whatever language the app is in.
 fn mac_menu(asked: MenuFor) -> Vec<Menu> {
     let said = &words().main.app.menu;
     let p = asked.platform;
@@ -178,16 +185,19 @@ fn mac_menu(asked: MenuFor) -> Vec<Menu> {
     } else {
         roles(&[Does::Close])
     };
-    // Electron's editMenu, viewMenu and windowMenu roles on a Mac (speech and substitutions aside, which GPUI's menus
-    // don't offer).
+    // Electron's editMenu, viewMenu and windowMenu roles on a Mac (speech and substitutions aside, which act on
+    // AppKit's own text views and on Chromium's, and Althar's fields are neither).
     let mut edit = roles(&[Does::Undo, Does::Redo]);
     edit.push(Item::Separator);
     edit.extend(roles(&[
         Does::Cut,
         Does::Copy,
         Does::Paste,
+        Does::PasteAndMatchStyle,
+        Does::Delete,
         Does::SelectAll,
     ]));
+    // The system's own menus go by the system's names, as Electron's roles do, whatever language Althar is in.
     vec![
         Menu {
             label: asked.name.to_owned(),
@@ -195,17 +205,17 @@ fn mac_menu(asked: MenuFor) -> Vec<Menu> {
             items: app,
         },
         Menu {
-            label: said.file.to_owned(),
+            label: "File".to_owned(),
             role: Some("fileMenu"),
             items: file,
         },
         Menu {
-            label: said.edit.to_owned(),
+            label: "Edit".to_owned(),
             role: Some("editMenu"),
             items: edit,
         },
         Menu {
-            label: said.view.to_owned(),
+            label: "View".to_owned(),
             role: Some("viewMenu"),
             items: view_items(asked, true),
         },
@@ -382,6 +392,30 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn edits_as_a_macs_apps_do_by_the_systems_names() {
+        let menu = app_menu(mac(false));
+        let edit = (menu.iter().find(|one| one.role == Some("editMenu"))).unwrap();
+        assert_eq!(
+            labels(edit),
+            [
+                "Undo",
+                "Redo",
+                "-",
+                "Cut",
+                "Copy",
+                "Paste",
+                "Paste and Match Style",
+                "Delete",
+                "Select All"
+            ]
+        );
+        assert_eq!(
+            keystroke("Command+Alt+Shift+V", true).as_deref(),
+            Some("cmd-alt-shift-v")
+        );
     }
 
     #[test]

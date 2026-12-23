@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 
 use althar_client::Workspace;
 use althar_shell::edge::{
-    EdgePlace, Rect, SheetInput, Size, edge_in, find_tray, gdbus, sheet_bounds, tray_items,
+    EdgePlace, FOCUS_SETTLE, Rect, SheetInput, Size, edge_in, follow_tray, sheet_bounds, tray_items,
 };
 use althar_shell::windows::portal::follow_scheme;
 use althar_shell::windows::scheme::{Scheme, dark_panel};
@@ -106,24 +106,26 @@ pub struct Edge {
     shows_tray: Cell<bool>,
     /// One of Althar's windows is in front.
     in_front: Cell<bool>,
+    /// How often the windows said whether they are in front: what was said before the last isn't taken.
+    fronts: Cell<u64>,
 }
 
-/// Whether the system shows a tray: as a build with the tests' hooks is told (`ALTHAR_FAKE_TRAY`, `1` or `0`), else
-/// as the system says (`althar_shell::edge::find_tray`).
-fn shows_tray() -> bool {
+/// Says whether the system shows a tray, now and as that changes: as a build with the tests' hooks is told
+/// (`ALTHAR_FAKE_TRAY`, `1` or `0`), else as the system says (`althar_shell::edge::follow_tray`).
+fn follows_tray(changed: impl Fn(bool) + Send + 'static) {
     if cfg!(feature = "test-hooks") {
         match std::env::var("ALTHAR_FAKE_TRAY").as_deref() {
-            Ok("1") => return true,
-            Ok("0") => return false,
+            Ok("1") => return changed(true),
+            Ok("0") => return changed(false),
             _ => {}
         }
     }
-    find_tray(althar_shell::attention::notify::platform(), gdbus)
+    follow_tray(changed);
 }
 
 impl Edge {
-    /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), and
-    /// the mark put there once it says.
+    /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), the mark
+    /// put there once it says, and taken away where the panel that showed it goes.
     pub fn start(does: Rc<dyn EdgeDoes>, reach: Arc<Reach>, cx: &mut App) -> Rc<Edge> {
         let (heard, hearing) = async_channel::unbounded();
         let edge = Rc::new(Edge {
@@ -140,6 +142,7 @@ impl Edge {
             island: RefCell::new(None),
             shows_tray: Cell::new(false),
             in_front: Cell::new(false),
+            fronts: Cell::new(0),
         });
         let (sheet, places) = (edge.clone(), edge.clone());
         let island = Island::start(
@@ -161,22 +164,23 @@ impl Edge {
             }
         })
         .detach();
-        let (found, finding) = async_channel::bounded(1);
-        let asked = std::thread::Builder::new()
-            .name("althar-tray".into())
-            .spawn(move || {
-                let _ = found.send_blocking(shows_tray());
-            });
-        if asked.is_ok() {
-            let shown = edge.clone();
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                if finding.recv().await == Ok(true) {
-                    shown.shows_tray.set(true);
-                    cx.update(|cx| shown.apply(cx));
+        let (found, finding) = async_channel::unbounded();
+        follows_tray(move |shows| {
+            let _ = found.send_blocking(shows);
+        });
+        let shown = edge.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(shows) = finding.recv().await {
+                if shown.shows_tray.replace(shows) != shows {
+                    cx.update(|cx| {
+                        shown.apply(cx);
+                        // Settings › Appearance says it as it draws.
+                        cx.refresh_windows();
+                    });
                 }
-            })
-            .detach();
-        }
+            }
+        })
+        .detach();
         let hears = edge.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             while let Ok(heard) = hearing.recv().await {
@@ -210,11 +214,22 @@ impl Edge {
         ));
     }
 
-    /// One of Althar's windows came to the front, or none of them is there now.
+    /// One of Althar's windows came to the front, or none of them is there now: taken once it has stood so for
+    /// `FOCUS_SETTLE`, as moving between two of them leaves none in front on the way.
     pub fn front(self: &Rc<Edge>, in_front: bool, cx: &mut App) {
-        if self.in_front.replace(in_front) != in_front {
-            self.apply(cx);
-        }
+        let mine = self.fronts.get() + 1;
+        self.fronts.set(mine);
+        let edge = Rc::downgrade(self);
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            cx.background_executor().timer(FOCUS_SETTLE).await;
+            let Some(edge) = edge.upgrade() else {
+                return;
+            };
+            if edge.fronts.get() == mine && edge.in_front.replace(in_front) != in_front {
+                cx.update(|cx| edge.apply(cx));
+            }
+        })
+        .detach();
     }
 
     /// Whether a screen has a notch, and the system a tray or a menu bar.
@@ -352,27 +367,26 @@ impl Edge {
         if self.opening.get() || self.close_sheet(cx) {
             return;
         }
-        let holds = |area: Bounds<gpui_kit::Pixels>, mark: &Rect| {
-            area.contains(&point(
-                px((mark.x + mark.width / 2.0) as f32),
-                px((mark.y + mark.height / 2.0) as f32),
-            ))
+        let holds = |area: &Rect, mark: &Rect| {
+            let (x, y) = (mark.x + mark.width / 2.0, mark.y + mark.height / 2.0);
+            (area.x..area.x + area.width).contains(&x)
+                && (area.y..area.y + area.height).contains(&y)
         };
         let primary = cx.primary_display();
-        // The screen the mark is on: any of Windows'; a Mac's primary alone, as GPUI doesn't say where its others are.
+        // The screen the mark is on, and the mark from where a window on that screen is placed from.
         let on = mark.and_then(|mark| {
-            if cfg!(target_os = "macos") {
-                primary
-                    .clone()
-                    .filter(|display| holds(display.bounds(), &mark))
-            } else {
-                cx.displays()
-                    .into_iter()
-                    .find(|display| holds(display.bounds(), &mark))
-            }
+            let (id, place) =
+                (crate::displays::places(cx).into_iter()).find(|(_, place)| holds(place, &mark))?;
+            let (x, y) = crate::displays::corner(place);
+            let mark = Rect {
+                x: mark.x - x,
+                y: mark.y - y,
+                ..mark
+            };
+            Some((cx.find_display(id)?, mark))
         });
-        let mark = mark.filter(|_| on.is_some());
-        let Some(display) = on.or(primary) else {
+        let mark = on.as_ref().map(|(_, mark)| *mark);
+        let Some(display) = on.map(|(display, _)| display).or(primary) else {
             return;
         };
         let area = display.visible_bounds();

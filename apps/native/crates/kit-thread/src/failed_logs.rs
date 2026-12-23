@@ -149,6 +149,7 @@ impl IntoEl for FailedLogs {
                                 .on(div()
                                     .id(link_id.clone())
                                     .role(Role::Link)
+                                    .tab_index(0)
                                     .aria_label(t.open)
                                     .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
                                 .id(link_id)

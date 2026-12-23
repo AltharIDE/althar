@@ -35,6 +35,7 @@ use crate::elsewhere_host::ElsewhereHost;
 #[cfg(feature = "test-hooks")]
 use crate::hooks;
 use crate::places::Places;
+use crate::slow_frames;
 use crate::{
     ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
     pages, window_host, window_icon, window_size, workspace_updates, zoom,
@@ -207,7 +208,12 @@ impl Shell {
         };
         let shell = self.clone();
         let shows = (id.to_owned(), view);
+        let launch = self.services.launch().clone();
+        let log = self.services.log().clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+            let made = window.window_handle().window_id().as_u64();
+            launch.mark("renderer-entry", None, Some(made));
+            slow_frames::watch(log, window, cx);
             window.on_next_frame(|_, _| println!("first frame"));
             if !framed {
                 chrome::without_frame(window);
@@ -267,7 +273,7 @@ impl Shell {
     /// What every window needs of the app, set as each opens.
     fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
-        let opens = self.clone();
+        let (opens, asks) = (self.clone(), self.clone());
         computer::set_up(
             move |thread, cx| {
                 let thread = thread.to_owned();
@@ -277,13 +283,13 @@ impl Shell {
                     cx,
                 );
             },
+            move |cx| !asks.quitting.get() && asks.view_of(HERE, cx).is_some(),
             cx,
         );
         let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
         let async_cx = cx.to_async();
         let editors = move |id: &str| {
-            let saved = elsewhere.controller().list().ok()?;
-            let one = saved.into_iter().find(|one| one.id == id)?;
+            let one = elsewhere.saved_of(id)?;
             Some(Rc::new(editors_elsewhere::AppEditorsElsewhere {
                 reach: one.reach,
                 workspaces: workspaces.clone(),

@@ -52,6 +52,7 @@ use gpui_kit::App;
 
 use crate::keys::ThreadedKeys;
 use crate::setups::AppSetups;
+use crate::workers::apart;
 use crate::workspace_updates::AppUpdates;
 
 /// How many items a page of a thread reads, as this computer's workspace reads them.
@@ -161,7 +162,8 @@ impl HomeAttentionEvents for Told {
 
     fn failed(&self, id: &str, reason: &str) {
         self.0.attention().workspace_gone(id);
-        eprintln!("a workspace elsewhere isn't heard: {reason}");
+        let line = format!("Couldn't hear what {id} says needs you: {reason}");
+        self.0.log().warn(&line, &[]);
     }
 }
 
@@ -262,7 +264,7 @@ impl Elsewhere {
                 cancel
                     .or(checked)
                     .await
-                    .ok_or_else(unopened)?
+                    .ok_or_else(|| words().main.app.workspace_process.cancelled.to_owned())?
                     .map_err(|error| althar_client::Failed::of(error).words())
             })
         });
@@ -351,11 +353,8 @@ impl Elsewhere {
             // The system's opener is told on a thread of its own: it may wait on the browser.
             open_page: Rc::new(|url| {
                 let url = url.to_owned();
-                std::thread::spawn(move || {
-                    if let Err(why) = open_external(&url) {
-                        eprintln!("a confirmation's page didn't open: {why}");
-                    }
-                });
+                let opening = apart(move || open_external(&url).map_err(|why| why.to_string()));
+                Box::pin(opening)
             }),
             store: Rc::new(|| Options {
                 kept: None,
@@ -391,12 +390,7 @@ impl Elsewhere {
         if id == HERE {
             return None;
         }
-        let saved = (self.controller().list().ok())
-            .and_then(|all| all.into_iter().find(|one| one.id == id));
-        saved.or_else(|| {
-            let state = self.controller().state(self.owner_of(id)?);
-            state.current.workspace().cloned()
-        })
+        self.controller().saved_or_open(id, self.owner_of(id))
     }
 
     /// The window by its id in the OS window, as its owner.
@@ -446,6 +440,7 @@ impl Elsewhere {
             keepers.stop();
         }
         self.connections.close();
+        self.controller().flush();
     }
 }
 
@@ -619,8 +614,8 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
         self.elsewhere.setups.act(action);
     }
 
-    fn wsl(&self, _fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
-        self.elsewhere.setups.wsl()
+    fn wsl(&self, fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
+        self.elsewhere.setups.wsl(fresh)
     }
 
     fn saved_distros(&self) -> HashSet<String> {

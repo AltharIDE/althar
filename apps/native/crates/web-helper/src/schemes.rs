@@ -56,11 +56,50 @@ fn page_of(browser: Option<&mut Browser>) -> Option<PageId> {
 struct Answer {
     status: u16,
     headers: Vec<(String, String)>,
+    /// What came of the body and wasn't read yet, from `at`: its start, then each part after it in place of the one before.
     body: Vec<u8>,
     at: usize,
+    /// How much of the body came, and how long it is.
+    came: u64,
+    length: u64,
+    /// The rest of it stopped coming.
+    stopped: bool,
     callback: Option<Held<Callback>>,
     /// The window answered before CEF was told to wait for it.
     answered: bool,
+    /// The request, as it is said again for more.
+    request: u64,
+    url: String,
+    range: Option<String>,
+    /// CEF waits for more of the body.
+    reading: Option<Reading>,
+}
+
+/// A read CEF waits on: where its bytes go, and how many it has room for.
+struct Reading {
+    callback: ResourceReadCallback,
+    out: *mut u8,
+    room: usize,
+}
+// SAFETY: the callback is thread-safe, as `Held`'s are; the buffer is CEF's, for this read alone until its callback is
+// called or the request is cancelled, which lets go of it under the same lock.
+unsafe impl Send for Reading {}
+
+/// What CEF is told of a read that failed (`net::ERR_FAILED`).
+const FAILED: i32 = -2;
+
+impl Answer {
+    /// Copies what is there to `out`, `room` bytes at most: how many.
+    ///
+    /// # Safety
+    /// `out` is a buffer of `room` bytes, for this call alone.
+    unsafe fn give(&mut self, out: *mut u8, room: usize) -> usize {
+        let count = (self.body.len() - self.at).min(room);
+        // SAFETY: `count` is at most what is left of the body, and at most `room`.
+        unsafe { std::ptr::copy_nonoverlapping(self.body.as_ptr().add(self.at), out, count) };
+        self.at += count;
+        count
+    }
 }
 
 /// A CEF object held across threads: CEF's ref-counted objects may be used from any thread.
@@ -75,9 +114,26 @@ fn waiting() -> std::sync::MutexGuard<'static, Option<HashMap<u64, Arc<Mutex<Ans
     WAITING.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// The window's answer to a canvas request.
-pub fn respond(request: u64, status: u16, headers: Vec<(String, String)>, body: String) {
-    let Some(answer) = waiting().as_mut().and_then(|map| map.remove(&request)) else {
+/// The answer a request waits for; let go of once all of it came.
+fn answer_of(request: u64) -> Option<Arc<Mutex<Answer>>> {
+    waiting().as_ref()?.get(&request).cloned()
+}
+
+fn let_go(request: u64) {
+    if let Some(map) = waiting().as_mut() {
+        map.remove(&request);
+    }
+}
+
+/// The window's answer to a canvas request: its body whole, or the start of one `length` long.
+pub fn respond(
+    request: u64,
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+    length: Option<u64>,
+) {
+    let Some(answer) = answer_of(request) else {
         return;
     };
     let mut answer = answer.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -86,10 +142,42 @@ pub fn respond(request: u64, status: u16, headers: Vec<(String, String)>, body: 
     answer.body = base64::engine::general_purpose::STANDARD
         .decode(body)
         .unwrap_or_default();
+    answer.came = answer.body.len() as u64;
+    answer.length = length.unwrap_or(answer.came);
+    if answer.came >= answer.length {
+        let_go(request);
+    }
     match answer.callback.take() {
         Some(Held(callback)) => callback.cont(),
         None => answer.answered = true,
     }
+}
+
+/// The next of an answer's body, which CEF waits to read: none where it stopped coming.
+pub fn rest(request: u64, body: String) {
+    let Some(answer) = answer_of(request) else {
+        return;
+    };
+    let mut answer = answer.lock().unwrap_or_else(|poison| poison.into_inner());
+    let body = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .unwrap_or_default();
+    answer.stopped = body.is_empty();
+    answer.came += body.len() as u64;
+    (answer.body, answer.at) = (body, 0);
+    if answer.stopped || answer.came >= answer.length {
+        let_go(request);
+    }
+    let Some(reading) = answer.reading.take() else {
+        return;
+    };
+    if answer.stopped {
+        reading.callback.cont(FAILED);
+        return;
+    }
+    // SAFETY: the read's own buffer, which CEF keeps until its callback is called.
+    let count = unsafe { answer.give(reading.out, reading.room) };
+    reading.callback.cont(count as i32);
 }
 
 wrap_resource_handler! {
@@ -116,7 +204,9 @@ wrap_resource_handler! {
             // is then read here, at once, rather than continuing a wait CEF hasn't started.
             let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
             waiting().get_or_insert_with(HashMap::new).insert(id, self.answer.clone());
-            say(&FromHelper::Request { page, request: id, url, range: Some(range).filter(|range| !range.is_empty()) });
+            let range = Some(range).filter(|range| !range.is_empty());
+            (answer.request, answer.url, answer.range) = (id, url.clone(), range.clone());
+            say(&FromHelper::Request { page, request: id, url, range });
             if answer.answered {
                 *handle_request = 1;
             } else {
@@ -139,8 +229,30 @@ wrap_resource_handler! {
                 }
             }
             if let Some(length) = response_length {
-                *length = answer.body.len() as i64;
+                *length = answer.length as i64;
             }
+        }
+
+        fn skip(
+            &self,
+            bytes_to_skip: i64,
+            bytes_skipped: Option<&mut i64>,
+            _callback: Option<&mut ResourceSkipCallback>,
+        ) -> ::std::os::raw::c_int {
+            // CEF passes over what comes before the part a request asks for. An answer of a part starts there already; one
+            // of the whole is passed over here.
+            let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
+            let skipped = if answer.status == 206 {
+                bytes_to_skip
+            } else {
+                let count = (answer.body.len() - answer.at).min(bytes_to_skip.max(0) as usize);
+                answer.at += count;
+                count as i64
+            };
+            let Some(bytes_skipped) = bytes_skipped else { return 0 };
+            // Nothing there to pass over: the part asked for isn't there.
+            *bytes_skipped = if skipped > 0 { skipped } else { i64::from(FAILED) };
+            i32::from(skipped > 0)
         }
 
         fn read(
@@ -148,25 +260,47 @@ wrap_resource_handler! {
             data_out: *mut u8,
             bytes_to_read: ::std::os::raw::c_int,
             bytes_read: Option<&mut ::std::os::raw::c_int>,
-            _callback: Option<&mut ResourceReadCallback>,
+            callback: Option<&mut ResourceReadCallback>,
         ) -> ::std::os::raw::c_int {
             let Some(bytes_read) = bytes_read else { return 0 };
-            let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
-            let left = answer.body.len() - answer.at;
-            let count = left.min(bytes_to_read.max(0) as usize);
-            if count == 0 || data_out.is_null() {
-                *bytes_read = 0;
+            *bytes_read = 0;
+            let room = bytes_to_read.max(0) as usize;
+            if data_out.is_null() || room == 0 {
                 return 0;
             }
-            // SAFETY: CEF gives a buffer of `bytes_to_read` bytes; `count` is at most that.
-            unsafe { std::ptr::copy_nonoverlapping(answer.body.as_ptr().add(answer.at), data_out, count) };
-            answer.at += count;
-            *bytes_read = count as i32;
+            let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
+            // SAFETY: CEF gives a buffer of `bytes_to_read` bytes.
+            let count = unsafe { answer.give(data_out, room) };
+            if count > 0 {
+                *bytes_read = count as i32;
+                return 1;
+            }
+            if answer.stopped {
+                *bytes_read = FAILED;
+                return 0;
+            }
+            // All of it was read; or the next of it is asked for, and CEF waits for its callback.
+            let (true, Some(page), Some(callback)) = (answer.came < answer.length, self.page, callback) else {
+                return 0;
+            };
+            answer.reading = Some(Reading { callback: callback.clone(), out: data_out, room });
+            say(&FromHelper::More {
+                page,
+                request: answer.request,
+                url: answer.url.clone(),
+                range: answer.range.clone(),
+                at: answer.came,
+            });
             1
         }
 
         fn cancel(&self) {
-            self.answer.lock().unwrap_or_else(|poison| poison.into_inner()).callback = None;
+            let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
+            answer.callback = None;
+            answer.reading = None;
+            let request = answer.request;
+            drop(answer);
+            let_go(request);
         }
     }
 }
@@ -346,7 +480,7 @@ impl PageRequests {
         let own = (self.shared.purpose == Purpose::Preview)
             .then(|| tunnels::host_of(url))
             .flatten();
-        let sent = (self.shared.sent.lock()).unwrap_or_else(|poison| poison.into_inner());
+        let sent = self.shared.sent_to();
         let asked = tunnels::Asked {
             url,
             main_frame: self.navigation && main,
@@ -391,8 +525,9 @@ wrap_request_handler! {
                     // An address asked for or typed, or a move of the bar's; what a document starts itself never goes
                     // as Althar's.
                     let sent = source == TransitionType::EXPLICIT.get_raw()
-                        || source == TransitionType::RELOAD.get_raw()
-                        || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0;
+                        || self.shared.moved.swap(false, Ordering::SeqCst)
+                            && (source == TransitionType::RELOAD.get_raw()
+                                || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0);
                     self.shared.send_to(sent.then(|| tunnels::host_of(&url)).flatten());
                     *self.shared.setting_out.lock().unwrap_or_else(|poison| poison.into_inner()) = url.clone();
                 }

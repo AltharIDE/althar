@@ -18,7 +18,7 @@ use std::{
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
-    control::{Pointer, focus_handle},
+    control::{Pointer, focus_as_drawn, focus_handle},
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::IconName,
@@ -522,8 +522,7 @@ impl RenderOnce for Question {
         if props.focus_on_mount && !kept.read(cx).brought {
             kept.update(cx, |kept, _| kept.brought = true);
             if let Some(first) = focuses.first().and_then(|handles| handles.first()) {
-                let first = first.clone();
-                window.defer(cx, move |window, cx| first.focus(window, cx));
+                focus_as_drawn(first, window, cx);
             }
         }
 
@@ -1145,8 +1144,10 @@ fn input(
         host = host.aria_description(note);
     }
     if !disabled {
-        host = host.track_focus(&focus.clone().tab_stop(stop)).on_key_down(
-            move |event: &KeyDownEvent, window, cx| {
+        host = host
+            .key_context(crate::CHOICE)
+            .track_focus(&focus.clone().tab_stop(stop))
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 match key {
                     "space" => choose_at(j, cx),
@@ -1166,12 +1167,12 @@ fn input(
                 }
                 cx.stop_propagation();
                 window.refresh();
-            },
-        );
+            });
     }
     // a disabled fieldset's inputs are disabled, as a browser says them
     el(&STYLES, "input")
         .tag("input")
+        .attr("type", if multiple { "checkbox" } else { "radio" })
         .id(id.clone())
         .on(host)
         .finish(move |host| {

@@ -818,9 +818,6 @@ impl HeightEdge {
             .role(Role::Splitter)
             .aria_orientation(gpui_kit::accesskit::Orientation::Horizontal)
             .aria_label(self.label.clone())
-            .aria_numeric_value(f64::from(value))
-            .aria_min_numeric_value(f64::from(least))
-            .aria_max_numeric_value(f64::from(most))
             .track_focus(&focus)
             .on_key_down(key)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
@@ -828,7 +825,13 @@ impl HeightEdge {
             });
         host = Pointer::track(&id, host, window, cx);
         let dragging = drag.read(cx).is_some();
+        // `aria-valuenow`, `-valuemin` and `-valuemax`, as attributes: Chromium's tree doesn't carry them for a
+        // separator, so neither does this one's (`ResizeHandle`).
+        let number = |value: f32| SharedString::from(format!("{value}"));
         el(&STYLES, "edge")
+            .attr("aria-valuenow", number(value))
+            .attr("aria-valuemin", number(least))
+            .attr("aria-valuemax", number(most))
             .id(id)
             .pointer(pointer)
             .attr("data-dragging", dragging.to_string())
@@ -1141,7 +1144,10 @@ mod tests {
         let (heights, lowered, mut app) = (Rc::default(), Rc::default(), harness::app());
         let cx = harness::open(&mut app, drawer(300., 600., &heights, &lowered));
         let edge = harness::node(cx, Role::Splitter, "Drawer");
-        assert_eq!(edge.node.numeric_value(), Some(300.));
+        assert_eq!(
+            f32::from(harness::node(cx, Role::Region, "Drawer").bounds.size.height),
+            300.
+        );
         // A press on the edge focuses it; it is the drawer's, so its keys are heard there.
         cx.simulate_mouse_down(
             harness::middle(&edge),

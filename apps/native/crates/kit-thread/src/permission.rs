@@ -520,7 +520,7 @@ impl Card<'_> {
                         .id(cmd_id.clone())
                         .role(Role::Code)
                         .aria_label(t.command)
-                        .track_focus(&focus_handle(&cmd_id, window, cx)))
+                        .track_focus(&focus_handle(&cmd_id, window, cx).tab_stop(true)))
                     .observed()
                     .text(request.cmd.clone()),
             )
@@ -601,6 +601,7 @@ impl Card<'_> {
                         accesskit::Toggled::False
                     })
                     .track_focus(&focus.clone().tab_stop(on))
+                    .key_context(crate::CHOICE)
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
                         let key = event.keystroke.key.as_str();
                         let to = match key {
@@ -633,6 +634,7 @@ impl Card<'_> {
                 .child(
                     el(&STYLES, "radio")
                         .tag("input")
+                        .attr("type", "radio")
                         .id(radio_id.clone())
                         .on(radio)
                         .observed(),
@@ -857,7 +859,7 @@ fn through(id: &ElementId, through: &IrreversibleThrough) -> El {
             el(&STYLES, "throughCommand")
                 .tag("code")
                 .id(code.clone())
-                .on(div().id(code).role(Role::Code))
+                .on(div().id(code).role(Role::Code).tab_index(0))
                 .observed()
                 .text(command.clone())
         }

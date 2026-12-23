@@ -21,6 +21,9 @@ use althar_client::elsewhere::model::{
 use althar_client::elsewhere::ports::{
     ApprovalPage, Dial, Keys, Link, OwnerKey, PendingKey, Restore, Signer, Transports,
 };
+use althar_client::elsewhere::servers::{
+    ADD_WITHIN, AbortedAsItDrops, Adder, Signal, add_to, workspace_silent_on,
+};
 use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{Standing, Workspaces};
 use althar_contract::transport::Connection;
@@ -28,7 +31,8 @@ use althar_contract::transport::device::Sign;
 use althar_contract::transport::https::HttpsTarget;
 use althar_contract::transport::pairing::PairingCode;
 use althar_contract::{
-    AnswerPayload, ApiError, Client, ClientIdentity, ClientRole, Handshake, wire,
+    AnswerPayload, ApiError, Client, ClientIdentity, ClientRole, Handshake, NewServer, SyncedAgent,
+    wire,
 };
 use althar_store::sync::Options as StoreOptions;
 use althar_store::testing::TestRuntime;
@@ -333,6 +337,8 @@ struct At {
     connections: Rc<Connections>,
     /// The pages opened in the browser.
     pages: Rc<RefCell<Vec<String>>>,
+    /// Why the browser doesn't open, where it doesn't.
+    unopened: Rc<RefCell<Option<String>>>,
     _profile: tempfile::TempDir,
 }
 
@@ -352,6 +358,8 @@ fn fixture() -> At {
     let reading = relayed.clone();
     let pages: Rc<RefCell<Vec<String>>> = Rc::default();
     let opens = pages.clone();
+    let unopened: Rc<RefCell<Option<String>>> = Rc::default();
+    let refuses = unopened.clone();
     let connections = Connections::new(Options {
         controller: controller.clone(),
         workspaces: workspaces.clone(),
@@ -359,7 +367,11 @@ fn fixture() -> At {
         keys: keys.clone(),
         relayed: Rc::new(move || reading.get()),
         runtime: runtime.runtime(),
-        open_page: Rc::new(move |url| opens.borrow_mut().push(url.to_owned())),
+        open_page: Rc::new(move |url| {
+            opens.borrow_mut().push(url.to_owned());
+            let opened = refuses.borrow().clone().map_or(Ok(()), Err);
+            Box::pin(async move { opened })
+        }),
         store: Rc::new(StoreOptions::default),
     });
     At {
@@ -371,6 +383,7 @@ fn fixture() -> At {
         workspaces,
         connections,
         pages,
+        unopened,
         _profile: profile,
     }
 }
@@ -477,6 +490,54 @@ fn keeps_its_screens_saying_it_is_disconnected_when_a_connection_drops_and_recon
     at.runtime.run();
     assert_eq!(at.standing(&over_ssh()), Some(Standing::Connected));
     assert!(at.workspaces.connected(&over_ssh().id).unwrap().is_open());
+}
+
+/// A workspace that takes a server and never says it did.
+struct Silent;
+
+impl Adder for Silent {
+    fn add_server(&self, _: NewServer, _: Vec<SyncedAgent>) -> BoxedLocal<Result<(), String>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[test]
+fn gives_up_adding_servers_as_the_connection_drops_and_not_as_another_workspace_changes() {
+    let at = fixture();
+    let id = over_ssh().id;
+    let on = WindowWorkspace::of(over_ssh());
+    at.connections.follow(2, on).unwrap();
+    at.runtime.run();
+    let signal = Signal::new();
+    let hears = AbortedAsItDrops::new(&at.workspaces, &id, &signal);
+    let adding = at.runtime.start({
+        let (runtime, signal) = (at.runtime.runtime(), signal.clone());
+        let server = NewServer {
+            name: "github".to_owned(),
+            ..Default::default()
+        };
+        async move {
+            let open = |_: Cancel| -> BoxedLocal<Result<Rc<dyn Adder>, String>> {
+                Box::pin(async { Ok(Rc::new(Silent) as Rc<dyn Adder>) })
+            };
+            let agents = [SyncedAgent::Claude];
+            add_to(open, &runtime, &[server], &agents, &signal, ADD_WITHIN).await
+        }
+    });
+    at.runtime.run();
+    at.workspaces.add("another", false);
+    at.runtime.run();
+    assert!(!signal.cancel().is_cancelled(), "its own is still open");
+    // At once, long before the workspace's time to answer is up.
+    at.transports.last_pipe().end();
+    at.runtime.run();
+    assert_eq!(adding.take(), [workspace_silent_on("github")]);
+    // Let go, it hears no more.
+    drop(hears);
+    let later = Signal::new();
+    drop(AbortedAsItDrops::new(&at.workspaces, &id, &later));
+    at.workspaces.set_standing(&id, Standing::Reconnecting);
+    assert!(!later.cancel().is_cancelled());
 }
 
 #[test]
@@ -739,6 +800,10 @@ fn answers_a_paired_workspaces_permission_on_the_page_the_person_confirms_it_on(
     at.connections.reconnect(&id);
     at.runtime.run();
     assert_eq!(refused(&left).as_deref(), Some(said.connection_changed));
+    // A page the browser didn't open is said at once: nobody can confirm on it.
+    *at.unopened.borrow_mut() = Some("no browser".to_owned());
+    let shut = hears(&at, at.connections.answer_permission(&id, &answer("cmd_4")));
+    assert_eq!(refused(&shut).as_deref(), Some("no browser"));
     // Over SSH, the workspace takes the call itself.
     at.connections
         .follow(3, WindowWorkspace::of(over_ssh()))

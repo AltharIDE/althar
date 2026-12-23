@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use althar_web::protocol::{Button, DragKind, FromHelper, KeyKind, MouseKind, Purpose, ToHelper};
 use althar_web::web::{Opening, PageEvent, Web};
 use base64::Engine;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -712,6 +712,7 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
                         } else {
                             String::new()
                         },
+                        length: None,
                     });
                 }
                 let _ = tell.send(event);
@@ -794,6 +795,7 @@ fn a_frame_of_a_canvas_goes_to_the_web_and_nowhere_else() {
                     status: 200,
                     headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
                     body: base64::engine::general_purpose::STANDARD.encode(&html),
+                    length: None,
                 });
             }
             let _ = tell.send(event);
@@ -972,6 +974,7 @@ fn no_socket_of_a_canvas_reaches_althar_s_listeners_and_every_other_goes_through
                     status: 200,
                     headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
                     body: base64::engine::general_purpose::STANDARD.encode(body),
+                    length: None,
                 });
             }
             let _ = tell.send(event);
@@ -1656,6 +1659,21 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     let state = beside.state(owner).unwrap();
     assert_eq!((state.line, state.preview_files.is_some()), (None, true));
 
+    // The page's own way back into the run is not Althar's: it gets nothing of it, where the bar's does.
+    beside.person_open(owner, &site).unwrap();
+    until("the site again", &|_, title| title == "Site");
+    let before = asked.lock().unwrap().len();
+    evaluate("history.go(-2)");
+    until("refused again", &|address, _| address.ends_with("/linked"));
+    assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
+    beside.person_move(owner, PageMove::Forward);
+    until("forward", &|address, _| address.ends_with("/app"));
+    beside.person_move(owner, PageMove::Back);
+    until("the bar's back", &|address, title| {
+        address.ends_with("/linked") && title == "ran and heard ok"
+    });
+    assert!((asked.lock().unwrap()[before..].iter()).any(|path| path == "/linked"));
+
     // An app of many files is counted as they come, and a script it needs that fails is said, to the lead too.
     beside
         .person_open(owner, &format!("{tunnel}/many"))
@@ -1950,7 +1968,7 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
 /// time where it is read so, in the language and the theme it was opened in; and nothing but the file reached.
 #[test]
 fn a_file_is_shown_in_the_viewer_by_its_kind() {
-    use althar_web::viewer::{Look, Viewed, open, set_dark};
+    use althar_web::viewer::{Bytes, Look, Viewed, open, set_dark};
 
     let cache = tempfile::tempdir().unwrap();
     let Some(web) = web_for("viewer", cache.path()) else {
@@ -1979,7 +1997,8 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         let (tell, events) = mpsc::channel();
         let viewed = Viewed {
             name: name.into(),
-            at,
+            bytes: Bytes::At(at),
+            made: None,
         };
         let look = Look {
             dark: true,
@@ -2036,6 +2055,98 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         }
         web.close(page);
     }
+    web.stop();
+}
+
+/// A sound longer than is given at once, from a workspace: as long as it is before all of it has come, played on from near
+/// its end with what is between left unread, and one that stops coming said as one that can't be played.
+#[test]
+fn a_long_sound_plays_from_where_the_person_is_with_no_more_read_than_that_takes() {
+    use althar_web::viewer::{Bytes, Look, Viewed, open};
+
+    const RATE: usize = 48_000;
+    const SECONDS: usize = 600;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("long-sound", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/viewer");
+    if !bundle.join("index.html").exists() {
+        eprintln!("skipped: no {}", bundle.display());
+        return;
+    }
+    // Sixteen bits of silence, 57 MB of it.
+    let samples = RATE * SECONDS * 2;
+    let size = 44 + samples;
+    let mut head = Vec::new();
+    head.extend(b"RIFF");
+    head.extend((36 + samples as u32).to_le_bytes());
+    head.extend(b"WAVEfmt ");
+    head.extend(16u32.to_le_bytes());
+    head.extend([1, 0, 1, 0]);
+    head.extend((RATE as u32).to_le_bytes());
+    head.extend((RATE as u32 * 2).to_le_bytes());
+    head.extend([2, 0, 16, 0]);
+    head.extend(b"data");
+    head.extend((samples as u32).to_le_bytes());
+    let read = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let viewed = Viewed {
+        name: "long.wav".into(),
+        made: None,
+        bytes: Bytes::Pieces {
+            size: size as u64,
+            read: {
+                let read = read.clone();
+                Arc::new(move |from, length| {
+                    let mut piece = vec![0; (length as usize).min(size - from as usize)];
+                    read.lock().unwrap().push(piece.len() as u64);
+                    if (from as usize) < head.len() {
+                        let start = &head[from as usize..];
+                        let count = start.len().min(piece.len());
+                        piece[..count].copy_from_slice(&start[..count]);
+                    }
+                    Ok(piece)
+                })
+            },
+        },
+    };
+    let look = Look {
+        dark: false,
+        locale: "en",
+    };
+    let page = open(&web, bundle, viewed, look, (700, 500), |_| {}).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |expression: &str| {
+        let asked =
+            json!({ "expression": expression, "returnByValue": true, "awaitPromise": true });
+        devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
+    };
+    let until = |expression: &str| {
+        let by = Instant::now() + WAIT;
+        while evaluate(expression) != json!(true) {
+            let stands = evaluate(
+                "(() => { const a = document.querySelector('audio'); return a && [a.duration, a.currentTime, a.error?.message] })()",
+            );
+            assert!(Instant::now() < by, "never {expression}: {stands}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    until(&format!(
+        "document.querySelector('audio')?.duration === {SECONDS}"
+    ));
+    // As the person's own press lets it play.
+    let pressed = json!({ "expression": "void 0", "userGesture": true });
+    devtools.call("Runtime.evaluate", pressed, WAIT).unwrap();
+    evaluate(
+        "(() => { const a = document.querySelector('audio'); a.muted = true; a.currentTime = 590; void a.play() })()",
+    );
+    until("document.querySelector('audio').currentTime > 590.5");
+    let taken: u64 = read.lock().unwrap().iter().sum();
+    assert!(
+        taken < size as u64 / 2,
+        "{taken} bytes of {size} were read to play its end"
+    );
     web.stop();
 }
 
@@ -3209,7 +3320,8 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
                 height: 300,
                 scale: 1.0,
                 purpose: Purpose::Beside,
-                profile: None,
+                // Its own, as every page beside a conversation has: one that keeps nothing is refused notifications with no word.
+                profile: Some("task-guards".into()),
                 listening: vec![],
                 allowed: vec![],
             },
@@ -3256,9 +3368,8 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         "the download refused",
         |event| matches!(event, PageEvent::Said(FromHelper::Download { name, offered: Some(offered), .. }) if name == "report.pdf" && offered.ends_with("/report.pdf")),
     );
-    // No page gets notifications or its location. (CEF's Alloy runtime denies them itself, before its prompt handler
-    // is asked; the camera and the screen go through the helper's handler, refused and said, on a computer that has
-    // them; this one has none.)
+    // No page gets notifications or its location. (The camera and the screen are refused and said too, on a computer
+    // that has them; this one has none.)
     let asked = devtools
         .call(
             "Runtime.evaluate",
@@ -3270,6 +3381,62 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         )
         .unwrap();
     assert_eq!(asked["result"]["value"], "denied, denied 1");
+    let host = url.trim_start_matches("http://").trim_end_matches('/');
+    // Each is said, with who asked, and the next time the page is there too: Chromium keeps no refusal of its own.
+    let ask = |script: &str, what: &str| {
+        for _ in 0..2 {
+            run(script);
+            wait_for(
+                &events,
+                what,
+                |event| matches!(event, PageEvent::Said(FromHelper::Asked { what: said, host: from, .. }) if said == what && from == host),
+            );
+            run("location.reload()");
+            wait_for(&events, "the page loaded again", |event| {
+                matches!(
+                    event,
+                    PageEvent::Said(FromHelper::Address { loading: false, .. })
+                )
+            });
+        }
+    };
+    ask("Notification.requestPermission()", "notifications");
+    ask(
+        "navigator.geolocation.getCurrentPosition(() => {}, () => {})",
+        "location",
+    );
+    ask(
+        "navigator.requestMIDIAccess().catch(() => {})",
+        "MIDI devices",
+    );
+    ask(
+        "navigator.clipboard.readText().catch(() => {})",
+        "clipboard",
+    );
+    // No device is ever chosen for one: each chooser is answered with none.
+    for (script, none) in [
+        (
+            "navigator.hid.requestDevice({ filters: [] }).then(all => String(all.length))",
+            "0",
+        ),
+        (
+            "navigator.serial.requestPort().catch(e => e.name)",
+            "NotFoundError",
+        ),
+        (
+            "navigator.usb.requestDevice({ filters: [] }).catch(e => e.name)",
+            "NotFoundError",
+        ),
+    ] {
+        let chosen = devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true }),
+                WAIT,
+            )
+            .unwrap();
+        assert_eq!(chosen["result"]["value"], none, "{script}");
+    }
     // A sign-in come to by a redirect starts again in the browser from what was asked for.
     let redirects = redirecting("https://claude.ai/login?visit=1");
     run(&format!("location.href = {}", json!(redirects)));
@@ -3390,7 +3557,31 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
     let url = serve("<html><head><title>Kept</title></head><body><h1>Kept</h1></body></html>");
     let beside = Beside::new(web.clone(), overlay);
     let owners: Vec<String> = (0..5).map(|n| format!("task_{n:032x}")).collect();
-    for owner in &owners {
+    let said = |owner: &str, call: Value| {
+        beside
+            .call(&json!(owner), &call)
+            .map(|done| done["text"].as_str().unwrap_or("").to_owned())
+    };
+    // The first is read on a phone's viewport, with something in its log.
+    let open = json!({ "op": "open", "url": format!("{url}{}", owners[0]) });
+    said(&owners[0], open).unwrap();
+    said(&owners[0], json!({ "op": "viewport", "viewport": "phone" })).unwrap();
+    let logs = json!({ "op": "evaluate", "script": "console.log('one'); console.log('two')" });
+    said(&owners[0], logs).unwrap();
+    let read = said(&owners[0], json!({ "op": "snapshot" })).unwrap();
+    assert!(read.contains("Kept"), "{read}");
+    let log = said(
+        &owners[0],
+        json!({ "op": "logs", "since": 0, "kind": "all" }),
+    )
+    .unwrap();
+    let mark = log
+        .rsplit("Log mark: ")
+        .next()
+        .and_then(|mark| mark.trim_end_matches('.').parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("a mark in {log}"));
+    assert!(mark >= 2, "{log}");
+    for owner in &owners[1..] {
         let opened = beside
             .call(
                 &json!(owner),
@@ -3420,8 +3611,20 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
     let state = state["text"].as_str().unwrap();
     assert!(
         state.contains(&format!("{url}{} (“Kept”)", owners[0]))
-            && state.contains("Shown: asleep; it wakes where it was when a tool needs it"),
+            && state.contains("Shown: asleep; it wakes where it was when a tool needs it")
+            && state.contains("phone")
+            && state.contains(&format!("Log mark: {mark}")),
         "{state}"
+    );
+    // The refs read before it slept name nothing in the page it wakes as.
+    let stale = said(
+        &owners[0],
+        json!({ "op": "click", "target": { "ref": "e1" }, "button": "left", "double": false }),
+    )
+    .unwrap_err();
+    assert!(
+        stale.contains("e1") && stale.contains("snapshot"),
+        "{stale}"
     );
     // A tool wakes it where it was.
     let woke = beside
@@ -3431,6 +3634,12 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
         )
         .unwrap();
     assert_eq!(woke["text"], format!("/{}", owners[0]));
+    let laid = said(
+        &owners[0],
+        json!({ "op": "evaluate", "script": "screen.width < 500" }),
+    )
+    .unwrap();
+    assert_eq!(laid, "true", "as it was laid out before it slept");
     assert!(!beside.is_asleep(&owners[0]));
     // Its conversation on show keeps it awake, and shows one asleep awake again.
     beside.shown(&owners[0], true);
@@ -3439,6 +3648,152 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
         beside.page_of(&owners[1]).is_some(),
         "woken as its conversation shows"
     );
+    web.stop();
+}
+
+/// A page as an agent reads and pictures it off screen and on a 2x screen, what its log says of where a message came from,
+/// how a download is named, and that only an agent's leaving takes a page from work it asks to keep.
+#[test]
+fn a_page_is_left_pictured_and_logged_as_electron_s_was() {
+    use althar_web::beside::{Beside, Line, PageMove};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("left", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Work</title></head><body style='margin:0'><div style='height:2000px'>work</div>\
+         <a id='get' download='budget.csv' href='data:text/csv,a'>get</a></body></html>",
+    );
+    let beside = Beside::new(web.clone(), overlay);
+    let owner = format!("task_{:032x}", 7);
+    let done = |call: Value| beside.call(&json!(owner), &call);
+    let said = |call: Value| done(call).map(|done| done["text"].as_str().unwrap_or("").to_owned());
+    let evaluates = |script: &str| said(json!({ "op": "evaluate", "script": script })).unwrap();
+    let until = |what: &str, holds: &dyn Fn() -> bool| {
+        let by = Instant::now() + WAIT;
+        while !holds() {
+            assert!(Instant::now() < by, "{what}: {:?}", beside.state(&owner));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    said(json!({ "op": "open", "url": url })).unwrap();
+    let page = beside.page_of(&owner).unwrap();
+
+    // Off screen again after a panel of its own, it is laid out whole, as one never shown is.
+    beside.shown(&owner, true);
+    web.resize(page, 400, 300, 1.0);
+    until("the panel's size", &|| evaluates("innerWidth") == "400");
+    beside.shown(&owner, false);
+    until("its own size", &|| evaluates("innerWidth") == "1280");
+
+    // On a 2x screen a picture is at 1x all the same, whole or as it shows.
+    beside.shown(&owner, true);
+    until("the panel's size again", &|| {
+        evaluates("innerWidth") == "400"
+    });
+    web.resize(page, 400, 300, 2.0);
+    until("the screen's pixels", &|| {
+        evaluates("devicePixelRatio") == "2"
+    });
+    let shows = done(json!({ "op": "screenshot", "fullPage": false })).unwrap();
+    assert_eq!(
+        (&shows["picture"]["width"], &shows["picture"]["height"]),
+        (&json!(400), &json!(300)),
+        "{}",
+        shows["text"]
+    );
+    let whole = done(json!({ "op": "screenshot", "fullPage": true })).unwrap();
+    assert!(
+        whole["text"].as_str().unwrap().contains("the whole page"),
+        "{}",
+        whole["text"]
+    );
+    assert!(
+        whole["picture"]["width"].as_u64().unwrap() <= 400
+            && whole["picture"]["height"].as_u64().unwrap() >= 2000,
+        "{}",
+        whole["text"]
+    );
+
+    // A message says the line of the file it came from.
+    evaluates(
+        "const s = document.createElement('script'); s.textContent = '\\nconsole.error(\"late\")\\n//# sourceURL=http://x/js/app.js'; document.body.append(s)",
+    );
+    until("the message's place", &|| {
+        let log = said(json!({ "op": "logs", "since": 0, "kind": "all" })).unwrap();
+        log.contains("late (app.js:2)")
+    });
+
+    // A download is refused by the name the page gives it.
+    evaluates("document.getElementById('get').click()");
+    until("the download's name", &|| {
+        matches!(
+            beside.state(&owner).and_then(|state| state.line),
+            Some(Line::Download { name, .. }) if name == "budget.csv"
+        )
+    });
+
+    // The person's own leaving is the page's to stop; an agent's isn't, and the agent hears that it asked.
+    let pressed = "addEventListener('beforeunload', (event) => event.preventDefault())";
+    evaluates(pressed);
+    said(json!({ "op": "click", "target": { "selector": "div" }, "button": "left", "double": false })).unwrap();
+    // The agent's last action has been over a moment.
+    until("nobody at work", &|| {
+        beside.state(&owner).is_some_and(|state| !state.working)
+    });
+    evaluates("window.kept = 1");
+    until("nobody at work again", &|| {
+        beside.state(&owner).is_some_and(|state| !state.working)
+    });
+    beside.person_move(&owner, PageMove::Reload);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        evaluates("window.kept === undefined ? 'left' : 'kept'"),
+        "kept"
+    );
+    let left = said(json!({ "op": "move", "move": "reload" })).unwrap();
+    assert!(left.contains("unsaved") || left.contains("asked"), "{left}");
+
+    // What draws it stops: its bar says so where it was, and it opens there loaded again.
+    #[cfg(target_os = "linux")]
+    {
+        // This test's own helper, whose Chromium keeps what it keeps in its folder.
+        let kept = cache.path().to_string_lossy().into_owned();
+        let all = under(std::process::id());
+        let (helper, _) = all
+            .iter()
+            .find(|(id, command)| {
+                !command.contains("--type=")
+                    && command.contains("althar-web-helper")
+                    && under(*id)
+                        .iter()
+                        .any(|(_, command)| command.contains(&kept))
+            })
+            .unwrap_or_else(|| panic!("a helper on {kept}: {all:?}"));
+        let killed = std::process::Command::new("kill")
+            .args(["-9", &helper.to_string()])
+            .status();
+        assert!(killed.unwrap().success());
+        until("the line saying it stopped", &|| {
+            matches!(
+                beside.state(&owner),
+                Some(state) if state.line == Some(Line::Gone) && state.address.starts_with(&url)
+            )
+        });
+        beside.person_move(&owner, PageMove::Reload);
+        until("the page again", &|| {
+            beside.state(&owner).is_some_and(|state| {
+                state.line.is_none() && state.title == "Work" && !state.loading
+            })
+        });
+    }
     web.stop();
 }
 
@@ -3791,11 +4146,38 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     );
     std::fs::create_dir_all(&closed).unwrap();
     std::fs::create_dir_all(&canvas).unwrap();
+    // One owner's with no page open goes whole, and only its own.
+    let alone = folder("task-fedcba9876543210fedcba9876543210");
+    std::fs::create_dir_all(&alone).unwrap();
+    assert_eq!(last.clear("task_fedcba9876543210fedcba9876543210"), Ok(()));
+    assert!(!alone.exists() && closed.is_dir());
     assert_eq!(last.clear_all(), Ok(()));
     assert!(!closed.exists() && canvas.is_dir());
     call(&last, json!({ "op": "open", "url": one }));
     assert_eq!(call(&last, note)["text"], "null");
     web.stop_now();
+}
+
+/// How each renderer under this test stands, as Linux says it, and what takes a crash's dump; nothing elsewhere.
+fn renderers() -> Vec<String> {
+    #[cfg(not(target_os = "linux"))]
+    return Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        let read = |path: String| std::fs::read_to_string(path).unwrap_or_default();
+        let dumps = read("/proc/sys/kernel/core_pattern".into());
+        let mut said = vec![format!("dumps: {}", dumps.trim())];
+        for (pid, command) in under(std::process::id()) {
+            if command.contains("--type=renderer") {
+                let status = read(format!("/proc/{pid}/status"));
+                let kept = status
+                    .lines()
+                    .filter(|line| line.starts_with("State:") || line.starts_with("CoreDumping:"));
+                said.push(format!("{pid}: {}", kept.collect::<Vec<_>>().join(", ")));
+            }
+        }
+        said
+    }
 }
 
 #[test]
@@ -3967,13 +4349,79 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     assert_eq!(state.line, Some(Line::SignIn(SignInService::Claude)));
     assert_eq!(*sent.lock().unwrap(), ["https://claude.ai/login?own"]);
 
+    // A page that asks to stay keeps the person on it, and not an agent, who is told.
+    evaluate(
+        "addEventListener('beforeunload', (event) => { event.preventDefault(); event.returnValue = '' }); true",
+    );
+    let page = beside.page_of(owner).unwrap();
+    // It may ask only once somebody has used it.
+    web.devtools(page)
+        .unwrap()
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "1", "userGesture": true }),
+            WAIT,
+        )
+        .unwrap();
+    until("the agent done with it", &|state| !state.working);
+    beside.person_open(owner, &url).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(beside.state(owner).unwrap().address, second, "it stayed");
+    let went = beside
+        .call(&json!(owner), &json!({ "op": "open", "url": url }))
+        .unwrap();
+    assert!(
+        went["text"].as_str().unwrap().contains("asked to stay"),
+        "{went}"
+    );
+    beside.person_open(owner, &second).unwrap();
+    until("the second page again", &|state| {
+        state.address == second && !state.loading
+    });
+
+    // On a fine screen an agent's picture is still of the page's own pixels.
+    web.resize(page, 640, 480, 2.0);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + devicePixelRatio") != "640 2" {
+        assert!(Instant::now() < deadline, "never on a fine screen");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for whole in [false, true] {
+        let shot = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "screenshot", "fullPage": whole }),
+            )
+            .unwrap();
+        assert_eq!(shot["picture"]["width"], 640, "{}", shot["text"]);
+        assert_eq!(shot["picture"]["height"], 480, "{}", shot["text"]);
+    }
+
     // Its renderer dies: said, until it is loaded again.
     let page = beside.page_of(owner).unwrap();
+    let (_, hears) = beside.watch(owner).unwrap();
     let devtools = web.devtools(page).unwrap();
     std::thread::spawn(move || devtools.call("Page.crash", json!({}), Duration::from_secs(1)));
-    until("the page gone", &|state| {
-        state.line == Some(Line::Gone) && !state.loading
-    });
+    let deadline = Instant::now() + WAIT;
+    let mut heard = Vec::new();
+    loop {
+        heard.extend(hears.try_iter().filter_map(|event| match event {
+            PageEvent::Frame { .. } => None,
+            other => Some(format!("{other:?}")),
+        }));
+        let state = beside.state(owner).expect("the page is open");
+        if state.line == Some(Line::Gone) && !state.loading {
+            break;
+        }
+        // Which it was: a death nobody heard of, one heard of and cleared, or a renderer that isn't dead yet, as one the
+        // system is still writing a dump of.
+        assert!(
+            Instant::now() < deadline,
+            "waited for the page gone: {state:?}\nheard: {heard:#?}\nrunning: {:#?}",
+            renderers()
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
     beside.person_move(owner, PageMove::Reload);
     until("the page back", &|state| {
         state.line.is_none() && !state.loading && state.address == second
@@ -4016,9 +4464,10 @@ fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
         "<html><head><title>Upload</title></head><body style='margin:0'>\
          <input type=file id=one style='position:absolute;left:20px;top:20px;width:300px;height:30px'>\
          <input type=file id=many multiple style='position:absolute;left:20px;top:80px;width:300px;height:30px'>\
+         <input type=file id=whole webkitdirectory style='position:absolute;left:20px;top:140px;width:300px;height:30px'>\
          <script>for (const input of document.querySelectorAll('input')) input.addEventListener('change', async () => {\
            const said = [];\
-           for (const file of input.files) said.push(file.name + '=' + await file.text());\
+           for (const file of input.files) said.push((file.webkitRelativePath || file.name) + '=' + await file.text());\
            document.title = input.id + ': ' + said.join(', ');\
          })</script></body></html>",
     );
@@ -4119,6 +4568,28 @@ fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
         &events,
         "the files read by the page",
         |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "many: a.txt=one, b.txt=two"),
+    );
+
+    // One that takes a folder asks for a folder, and reads what is in it.
+    let inner = folder.path().join("album");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::write(inner.join("one.txt"), "sea").unwrap();
+    press(60.0, 155.0);
+    let asked = wait_for(&events, "the folder asked for", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "folder"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![inner.to_string_lossy().into_owned()],
+    });
+    wait_for(
+        &events,
+        "the folder read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "whole: album/one.txt=sea"),
     );
     web.stop();
 }
