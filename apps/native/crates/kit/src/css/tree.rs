@@ -8,7 +8,7 @@
 //! and under its ancestors, as the web's DOM has it.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -65,6 +65,16 @@ pub struct Node {
     pub last_child: Option<u32>,
     /// How many siblings stand before it and after it that aren't in its tree ([`super::El::among`]).
     pub unseen: (u16, u16),
+    /// What a component drew in its place, a foreign element's: what those after it read of it.
+    pub worn: OnceCell<Rc<Worn>>,
+}
+
+/// What the first element of a component is, as it is drawn in a foreign element's place ([`Tree::stand`]).
+#[derive(Hash)]
+pub struct Worn {
+    tag: SharedString,
+    classes: Vec<(u16, &'static str)>,
+    attrs: Vec<(SharedString, SharedString)>,
 }
 
 impl Node {
@@ -74,6 +84,7 @@ impl Node {
         self.classes.hash(hasher);
         self.attrs.hash(hasher);
         self.inline.hash(hasher);
+        self.worn.get().hash(hasher);
         (
             self.states,
             self.settled,
@@ -254,6 +265,16 @@ impl Tree {
                 node.scope.push(*sheet);
             }
         }
+        // Its siblings before it are drawn, and those after it are yet to be: they read it here.
+        if place.next.is_some() {
+            place.worn.get_or_init(|| {
+                Rc::new(Worn {
+                    tag: node.tag.clone(),
+                    classes: node.classes.clone(),
+                    attrs: node.attrs.clone(),
+                })
+            });
+        }
         self.nodes.push(node);
         // Its own number stays unused: what is above and beside it knows it by the slot's.
         slot
@@ -358,14 +379,17 @@ impl<'a> At<'a> {
 
 impl<'a> Element<'a> for At<'a> {
     fn tag(self) -> &'a str {
-        &self.own().tag
+        let own = self.own();
+        match own.worn.get() {
+            Some(worn) if own.tag.is_empty() => &worn.tag,
+            _ => &own.tag,
+        }
     }
 
     fn class(self, sheet: u16, name: &str) -> bool {
-        self.own()
-            .classes
-            .iter()
-            .any(|(of, own)| *of == sheet && *own == name)
+        let own = self.own();
+        let worn = own.worn.get().map_or(&[][..], |worn| &worn.classes);
+        (own.classes.iter().chain(worn)).any(|(of, own)| *of == sheet && *own == name)
     }
 
     fn global(self, name: &str) -> bool {
@@ -378,7 +402,13 @@ impl<'a> Element<'a> for At<'a> {
 
     fn attr(self, name: &str) -> Option<&'a str> {
         let own = self.own();
-        match own.attr(name) {
+        let worn = || {
+            let attrs = &own.worn.get()?.attrs;
+            (attrs.iter().rev())
+                .find(|(own, _)| own.as_ref() == name)
+                .map(|(_, value)| value)
+        };
+        match own.attr(name).or_else(worn) {
             Some(value) => Some(value.as_ref()),
             // An element given a class has the attribute, as `[class]` and `:not([class])` read it; its classes are
             // its module's, under names of their own, so only that it is there is read.
@@ -427,6 +457,28 @@ impl<'a> Element<'a> for At<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a component drew in its place is read by what comes after it: a conversation's parts are spaced by the
+    /// `data-rhythm` of the one before, each a component's own.
+    #[test]
+    fn what_a_component_drew_is_seen_by_those_after_it() {
+        let mut outer = Tree::default();
+        let root = outer.add(None, Node::new("div"));
+        let before = outer.add(Some(root), Node::new(""));
+        let after = outer.add(Some(root), Node::new(""));
+        let outer = Rc::new(outer);
+        let mut fold = Node::new("section");
+        fold.attrs.push(("data-rhythm".into(), "fold".into()));
+        fold.classes.push((GLOBAL, "line"));
+        Tree::within(outer.clone(), before).stand(fold);
+        let mut inner = Tree::within(outer, after);
+        let stood = inner.stand(Node::new("p"));
+        let prev = inner.at(stood).prev().expect("the one before");
+        assert_eq!(prev.tag(), "section");
+        assert_eq!(prev.attr("data-rhythm"), Some("fold"));
+        assert!(prev.global("line"));
+        assert_eq!(prev.attr("title"), None);
+    }
 
     /// A tree within another's element stands its first element in that one's place: its parent's child between its
     /// siblings, as selectors read them; what is added under it is its own.
