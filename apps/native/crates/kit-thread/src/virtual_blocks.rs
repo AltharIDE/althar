@@ -850,6 +850,29 @@ mod tests {
         assert!(articles > 2 && articles < 60, "{articles} articles drawn");
     }
 
+    /// One turn of the wheel, however large, goes as far as it says: to the thread's start, over what was never drawn.
+    #[test]
+    fn a_turn_of_the_wheel_goes_as_far_as_it_says_over_blocks_not_drawn_yet() {
+        let mut app = app();
+        let (thread, _) = long_thread(400);
+        let cx = show(&thread, &mut app);
+        let turn = |by: f32, cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: point(px(300.), px(400.)),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+            frame(cx);
+        };
+        turn(5000., cx);
+        let part = thread.list().logical_scroll_top().item_ix;
+        assert!(part > 300 && part < 395 && !thread.near_start(), "{part}");
+        turn(1_000_000., cx);
+        let top = thread.list().logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (0, px(0.)));
+        assert!(thread.near_start() && !thread.follows());
+    }
+
     /// The margin under a block's last part collapses with the space over the next, as between siblings.
     #[test]
     fn a_margin_under_a_block_collapses_with_the_next_ones_space() {

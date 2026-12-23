@@ -1,9 +1,6 @@
 //! `primitives/Problem`: `<Problem size? banner? action?>{words}</Problem>`.
 
-use althar_kit::{
-    css::El,
-    primitives::{Problem, ProblemProps},
-};
+use althar_kit::primitives::{Problem, ProblemProps};
 use gpui_kit::{AnyElement, App, IntoElement, Window, div, prelude::*};
 
 use crate::tree::{Props, Registry};
@@ -13,10 +10,11 @@ pub fn register(registry: &mut Registry) {
 }
 
 /// What a story says went wrong (`error="…"`): words, set as the problem around them sets its own, or what it drew.
+#[cfg(any(feature = "dock", feature = "outputs"))]
 pub fn problem_words(props: &Props, key: &str) -> Option<AnyElement> {
     match props.str(key) {
         Some(words) => Some(
-            El::new()
+            althar_kit::css::El::new()
                 .tag("span")
                 .text(words.to_owned())
                 .into_any_element(),

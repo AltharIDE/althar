@@ -71,8 +71,12 @@ impl<'a> Props<'a> {
     }
 
     /// Whether a story's own component gives the first `module` it renders none of `key`: a prop its story takes away
-    /// (`picker={undefined}`), which the export leaves out of its props as one it never named.
+    /// (`picker={undefined}`), which the export leaves out of its props as one it never named; or, where the story is
+    /// that component, given its args, whether they set it to `undefined`.
     pub fn takes_away(&self, module: &str, key: &str) -> bool {
+        if self.renders.is_none() {
+            return (self.at.drawing().taken.iter()).any(|taken| &**taken == key);
+        }
         (self.renders.and_then(|renders| find(renders, module)))
             .is_some_and(|props| props.get(key).is_none())
     }
