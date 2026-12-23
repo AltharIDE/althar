@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:11:00 +0000
+Subject: [PATCH] What is out of the flow adds no padding to what a box scrolls
+
+A box's content was measured as all its children together, and its padding added to that: one laid over the whole box,
+padding and all, made it scroll by its padding. Padding comes after what is in the flow alone; what is out of it adds
+what of it reaches past the box, as CSS has it.
+---
+ gpui/src/elements/div.rs        | 20 ++++++++++++++------
+ gpui/src/elements/scrollbars.rs | 30 ++++++++++++++++++++++++++++++
+ gpui/src/taffy.rs               | 26 ++++++++++++++++++++++++--
+ gpui/src/window.rs              |  8 ++++++++
+ 4 files changed, 76 insertions(+), 8 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index c41f928..8cba6d5 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2109,6 +2109,16 @@ impl Element for Div {
+ 
+         let mut child_min = point(Pixels::MAX, Pixels::MAX);
+         let mut child_max = Point::default();
++        // How far what is out of the flow reaches.
++        let mut out = Size::<Pixels>::default();
++        let mut spread = |id: LayoutId, bounds: &Bounds<Pixels>, window: &Window| {
++            if let Some(reach) = window.reach_out_of_flow(id) {
++                out = out.max(&reach);
++                return;
++            }
++            child_min = child_min.min(&bounds.origin);
++            child_max = child_max.max(&bounds.bottom_right());
++        };
+         if let Some(handle) = self.interactivity.scroll_anchor.as_ref() {
+             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
+         }
+@@ -2119,22 +2129,20 @@ impl Element for Div {
+             state.child_bounds = Vec::with_capacity(request_layout.child_layout_ids.len());
+             for child_layout_id in &request_layout.child_layout_ids {
+                 let child_bounds = window.layout_bounds(*child_layout_id);
+-                child_min = child_min.min(&child_bounds.origin);
+-                child_max = child_max.max(&child_bounds.bottom_right());
++                spread(*child_layout_id, &child_bounds, window);
+                 state.child_bounds.push(child_bounds);
+             }
+-            (child_max - child_min).into()
++            Size::from((child_max - child_min).max(&Point::default())).max(&out)
+         } else {
+             for child_layout_id in &request_layout.child_layout_ids {
+                 let child_bounds = window.layout_bounds(*child_layout_id);
+-                child_min = child_min.min(&child_bounds.origin);
+-                child_max = child_max.max(&child_bounds.bottom_right());
++                spread(*child_layout_id, &child_bounds, window);
+ 
+                 if has_prepaint_listener {
+                     children_bounds.push(child_bounds);
+                 }
+             }
+-            (child_max - child_min).into()
++            Size::from((child_max - child_min).max(&Point::default())).max(&out)
+         };
+ 
+         self.interactivity.prepaint(
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index 4322eb5..d270fbb 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -1517,6 +1517,36 @@ mod tests {
+         assert_eq!(size_of("grows").height, px(20.));
+     }
+ 
++    /// What lies over a box and its padding makes nothing to scroll to; what reaches past it does, as far as it goes.
++    #[crate::test]
++    fn what_is_out_of_the_flow_adds_no_padding(cx: &mut TestAppContext) {
++        let (fits, past) = (ScrollHandle::new(), ScrollHandle::new());
++        let boxes = {
++            let (fits, past) = (fits.clone(), past.clone());
++            move || {
++                let over = || div().absolute().top_0().left_0();
++                let scroller = |handle: &ScrollHandle, name: &'static str, tall: f32| {
++                    div()
++                        .id(name)
++                        .relative()
++                        .size(px(100.))
++                        .p(px(20.))
++                        .overflow_scroll()
++                        .track_scroll(handle)
++                        .child(over().w_full().h(px(tall)))
++                        .child(div().h(px(30.)))
++                };
++                div()
++                    .child(scroller(&fits, "fits", 100.))
++                    .child(scroller(&past, "past", 130.))
++                    .into_any_element()
++            }
++        };
++        shown(ScrollbarLook::Overlay, cx, boxes);
++        assert_eq!(Point::from(fits.max_offset()), at(0., 0.));
++        assert_eq!(Point::from(past.max_offset()), at(0., 30.));
++    }
++
+     /// `scrollbar-gutter: stable both-edges` keeps its room either side though nothing overflows, and though no
+     /// scrollbar is drawn.
+     #[crate::test]
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 3eef310..a014385 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -568,8 +568,14 @@ impl TaffyLayoutEngine {
+                     if let Some(baseline) = first_baseline {
+                         use taffy::ResolveOrZero;
+                         let width = input.parent_size.width;
+-                        let padding: f32 = style.padding.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+-                        let border: f32 = style.border.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
++                        let padding: f32 = style
++                            .padding
++                            .top
++                            .resolve_or_zero(width, |calc, basis| calc.resolve(basis));
++                        let border: f32 = style
++                            .border
++                            .top
++                            .resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+                         output.baselines =
+                             taffy::Baselines::from_first(Some(padding + border + baseline));
+                     }
+@@ -613,6 +619,22 @@ impl TaffyLayoutEngine {
+         size(room(style.overflow.y), room(style.overflow.x))
+     }
+ 
++    /// How much content one out of the flow (`position: absolute`) makes of what holds it, beside that one's padding: it
++    /// lies on the padding, which is only after what is in the flow. `None` for one that is in it.
++    pub fn reach_out_of_flow(&self, id: LayoutId, scale_factor: f32) -> Option<Size<Pixels>> {
++        let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
++        if style.position != taffy::style::Position::Absolute {
++            return None;
++        }
++        let around = self.taffy.parent(id.into())?;
++        let around = self.taffy.layout(around).expect(EXPECT_MESSAGE);
++        let own = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
++        let (border, padding) = (around.border, around.padding);
++        let across = own.location.x + own.size.width - border.left - padding.left - padding.right;
++        let down = own.location.y + own.size.height - border.top - padding.top - padding.bottom;
++        Some(size(across, down).map(|reach| Pixels((reach / scale_factor).max(0.))))
++    }
++
+     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
+         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
+             return layout;
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index d95ea1c..62ab897 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7044,6 +7044,14 @@ impl Window {
+         )
+     }
+ 
++    /// How much content a box out of the flow makes of what holds it, once it is laid out; `None` for one in it.
++    pub(crate) fn reach_out_of_flow(&self, id: LayoutId) -> Option<Size<Pixels>> {
++        let scale_factor = self.scale_factor();
++        self.layout_engine
++            .as_ref()
++            .and_then(|engine| engine.reach_out_of_flow(id, scale_factor))
++    }
++
+     /// The room a box's scrollbars took beside its content, once it is laid out.
+     pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
+         let scale_factor = self.scale_factor();

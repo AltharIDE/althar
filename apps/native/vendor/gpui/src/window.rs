@@ -1629,6 +1629,8 @@ pub struct Window {
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
     default_prevented: bool,
+    /// What the keys nothing takes scroll.
+    pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
     mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
@@ -3014,6 +3016,7 @@ impl Window {
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
+            scrolls_by_key: Default::default(),
             mouse_position,
             mouse_hit_test: HitTest::default(),
             modifiers,
@@ -7046,6 +7049,14 @@ impl Window {
         )
     }
 
+    /// How much content a box out of the flow makes of what holds it, once it is laid out; `None` for one in it.
+    pub(crate) fn reach_out_of_flow(&self, id: LayoutId) -> Option<Size<Pixels>> {
+        let scale_factor = self.scale_factor();
+        self.layout_engine
+            .as_ref()
+            .and_then(|engine| engine.reach_out_of_flow(id, scale_factor))
+    }
+
     /// The room a box's scrollbars took beside its content, once it is laid out.
     pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
         let scale_factor = self.scale_factor();
@@ -7384,6 +7395,17 @@ impl Window {
                 }
             },
         )));
+    }
+
+    /// Paints `paint` as if in the element around the one being painted, which then hears its keys.
+    pub(crate) fn in_dispatch_parent(&mut self, paint: impl FnOnce(&mut Window)) {
+        let Some(node) = self.next_frame.dispatch_tree.active_node_id() else {
+            return paint(self);
+        };
+        let parent = self.next_frame.dispatch_tree.parent_of(node);
+        self.next_frame.dispatch_tree.set_active_node(parent);
+        paint(self);
+        self.next_frame.dispatch_tree.set_active_node(node);
     }
 
     /// Register a key event listener on this node for the next frame. The type of event
@@ -7894,6 +7916,9 @@ impl Window {
             return;
         }
 
+        if event.is::<crate::MouseDownEvent>() {
+            self.scrolls_by_key.press_starts();
+        }
         let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
 
         // Capture phase, events bubble from back to front. Handlers for this phase are used for
@@ -7918,6 +7943,9 @@ impl Window {
         }
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
+        if event.is::<crate::MouseDownEvent>() {
+            self.scrolls_by_key.pressed(self.focus_generation);
+        }
 
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {
@@ -7951,16 +7979,21 @@ impl Window {
         if !prefer_character_input {
             return InputPreference::KeyBindings;
         }
-        let Some(mut input_handler) = self.platform_window.take_input_handler() else {
-            return InputPreference::KeyBindings;
-        };
-        let accepts_text_input = input_handler.accepts_text_input(self, cx);
-        self.platform_window.set_input_handler(input_handler);
-        if accepts_text_input {
+        if self.accepts_text_input(cx) {
             InputPreference::CharacterInput
         } else {
             InputPreference::KeyBindings
         }
+    }
+
+    /// Whether what has the focus is typed in.
+    fn accepts_text_input(&mut self, cx: &mut App) -> bool {
+        let Some(mut input_handler) = self.platform_window.take_input_handler() else {
+            return false;
+        };
+        let accepts_text_input = input_handler.accepts_text_input(self, cx);
+        self.platform_window.set_input_handler(input_handler);
+        accepts_text_input
     }
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
@@ -8232,6 +8265,7 @@ impl Window {
         dispatch_path: &SmallVec<[DispatchNodeId; 32]>,
         cx: &mut App,
     ) {
+        self.scrolls_by_key.key_starts();
         // Capture phase
         for node_id in dispatch_path {
             let node = self.rendered_frame.dispatch_tree.node(*node_id);
@@ -8253,6 +8287,16 @@ impl Window {
                 if !cx.propagate_event {
                     return;
                 }
+            }
+        }
+
+        // What the window itself does by a key is done once nothing else has taken it.
+        if let Some(event) = event.downcast_ref::<KeyDownEvent>()
+            && !self.default_prevented
+        {
+            let types = self.accepts_text_input(cx);
+            if self.scroll_by_key(event, types, cx) {
+                cx.propagate_event = false;
             }
         }
     }
