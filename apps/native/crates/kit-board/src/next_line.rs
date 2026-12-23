@@ -821,9 +821,9 @@ impl RenderOnce for NextLine {
             let key = row_id.clone();
             // Behind a row as it slides past the others, the first paint the web finds behind it: the board's sheet, or
             // paper for a line on its own.
-            let paper = colour(match &board {
-                Some(_) => cx.theme().tokens.n_2,
-                None => cx.theme().tokens.paper,
+            let paper = colour(match outer {
+                true => cx.theme().tokens.n_2,
+                false => cx.theme().tokens.paper,
             });
             rows.push(item.finish(move |host| {
                 // Moved as a whole, which its own box, the row's, is not a part of.

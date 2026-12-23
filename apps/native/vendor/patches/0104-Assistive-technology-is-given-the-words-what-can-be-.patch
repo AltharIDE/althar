@@ -103,10 +103,10 @@ index c265348..c91eb03 100644
      }
  
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c01555f..9c2d68c 100644
+index cb1963c..15934e2 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -9345,6 +9345,59 @@ impl Window {
+@@ -9454,6 +9454,59 @@ impl Window {
          self.is_a11y_active()
      }
  
@@ -166,7 +166,7 @@ index c01555f..9c2d68c 100644
      /// Debug representation of the last frame's accessibility information.
      pub fn debug_a11y_tree_json(&self) -> Option<String> {
          self.a11y.debug_tree_json()
-@@ -9391,6 +9444,25 @@ impl Window {
+@@ -9500,6 +9553,25 @@ impl Window {
  
          // Fall back to built-in action handling.
          match request.action {
@@ -192,7 +192,7 @@ index c01555f..9c2d68c 100644
              accesskit::Action::Click => {
                  if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
                      let center = bounds.center();
-@@ -12094,6 +12166,109 @@ mod tests {
+@@ -12212,6 +12284,109 @@ mod tests {
          );
      }
  

@@ -6,10 +6,7 @@
 //! `EmptyState` (`setup/EmptyState`) is the other half of the area's to port: [`empty`] stands in for it, drawn on
 //! its own module as it renders, until it lands.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     control::focus_handle,
@@ -216,53 +213,9 @@ struct Editing {
     refocus: Option<Refocus>,
 }
 
-/// The list's width and each card's height, as last drawn.
-#[derive(Default)]
-struct Columns {
-    width: Option<f32>,
-    heights: Vec<Option<f32>>,
-}
-
-type Laid = Rc<RefCell<Columns>>;
-
 /// How many columns of at least 280px, 12px apart, a list this wide holds.
 fn columns_in(width: f32) -> usize {
     (((width + GAP) / (280. + GAP)).floor() as usize).max(1)
-}
-
-/// The column each card goes in: in turn, none taller than the least height that fits them all in `count`
-/// columns. Until every card has been measured, they are all in the first.
-fn balanced(heights: &[Option<f32>], count: usize) -> Vec<usize> {
-    let Some(heights) = heights.iter().copied().collect::<Option<Vec<f32>>>() else {
-        return vec![0; heights.len()];
-    };
-    let filled = |most: f32| {
-        let (mut column, mut tall) = (0, 0.);
-        heights
-            .iter()
-            .map(|height| {
-                if tall > 0. && tall + height + GAP > most {
-                    (column, tall) = (column + 1, 0.);
-                }
-                tall += height + GAP;
-                column
-            })
-            .collect::<Vec<usize>>()
-    };
-    let mut tried: Vec<f32> = (0..heights.len())
-        .flat_map(|from| {
-            heights[from..].iter().scan(0., |sum, height| {
-                *sum += height + GAP;
-                Some(*sum)
-            })
-        })
-        .collect();
-    tried.sort_by(f32::total_cmp);
-    tried
-        .into_iter()
-        .map(filled)
-        .find(|places| places.last().is_none_or(|last| *last < count))
-        .unwrap_or_else(|| vec![0; heights.len()])
 }
 
 impl RenderOnce for ProjectNotes {
@@ -311,21 +264,17 @@ impl RenderOnce for ProjectNotes {
                 &none_focus,
             )
         } else {
-            // `.list { columns: 280px }`, which the engine doesn't draw: as many columns as the width holds, filled
-            // in turn and as even as their cards let them be, from the heights each was last drawn at.
-            let laid = window
-                .use_keyed_state((id.clone(), "columns"), cx, |_, _| Laid::default())
+            // How wide a card is, as last drawn: a field's height waits on it.
+            let across = window
+                .use_keyed_state((id.clone(), "across"), cx, |_, _| {
+                    Rc::<Cell<Option<f32>>>::default()
+                })
                 .read(cx)
                 .clone();
-            laid.borrow_mut().heights.resize(props.notes.len(), None);
-            let (count, places, width) = {
-                let laid = laid.borrow();
-                let count = laid.width.map_or(1, columns_in);
-                let width = laid
-                    .width
-                    .map(|width| (width - GAP * (count - 1) as f32) / count as f32);
-                (count, balanced(&laid.heights, count), width)
-            };
+            let width = across.get().map(|width| {
+                let count = columns_in(width);
+                (width - GAP * (count - 1) as f32) / count as f32
+            });
             let rows: Vec<El> = props
                 .notes
                 .iter()
@@ -337,23 +286,6 @@ impl RenderOnce for ProjectNotes {
                             .id(sub(&id, format!("note-{}", note.id)))
                             .role(Role::ListItem))
                         .observed();
-                    let row = row.style("position", "relative").element({
-                        let laid = laid.clone();
-                        canvas(
-                            move |bounds, window, _| {
-                                let height = f32::from(bounds.size.height);
-                                let mut laid = laid.borrow_mut();
-                                if let Some(kept) = laid.heights.get_mut(index)
-                                    && kept.replace(height) != Some(height)
-                                {
-                                    window.request_animation_frame();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0()
-                    });
                     let note_id = sub(&id, format!("of-{}", note.id));
                     match (&on_edit, open.as_ref() == Some(&note.id)) {
                         (Some(on_edit), true) => {
@@ -545,37 +477,17 @@ impl RenderOnce for ProjectNotes {
                     }
                 })
                 .collect();
-            let mut columns: Vec<Vec<El>> = (0..count).map(|_| Vec::new()).collect();
-            for (row, at) in rows.into_iter().zip(places) {
-                columns[at].push(row);
-            }
-            // A card's margin where a column breaks after it is truncated, as CSS fragments it, and, where there are
-            // several, the last column's as well: balanced, the list is as tall as the tallest one's cards. One column
-            // keeps its last card's.
-            for column in columns.iter_mut().take(if count > 1 { count } else { 0 }) {
-                if let Some(last) = column.pop() {
-                    column.push(last.style("margin-bottom", "0"));
-                }
-            }
             el(&STYLES, "list")
                 .tag("ul")
                 .on(div().id(sub(&id, "list")).role(Role::List))
                 .observed()
-                .style("display", "flex")
-                .style("gap", "12px")
                 .style("position", "relative")
-                .children(columns.into_iter().map(|rows| {
-                    El::new()
-                        .style("flex", "1 1 0px")
-                        .style("min-width", "0")
-                        .children(rows)
-                }))
+                .children(rows)
                 .element({
-                    let laid = laid.clone();
                     canvas(
                         move |bounds, window, _| {
                             let width = f32::from(bounds.size.width);
-                            if laid.borrow_mut().width.replace(width) != Some(width) {
+                            if across.replace(Some(width)) != Some(width) {
                                 window.request_animation_frame();
                             }
                         },
@@ -780,20 +692,6 @@ mod tests {
         keys("enter", cx);
         frame(cx);
         assert_eq!(edited.borrow().len(), 1);
-    }
-
-    #[test]
-    fn fills_its_columns_in_turn_as_even_as_the_cards_let_it() {
-        use super::{balanced, columns_in};
-
-        assert_eq!(columns_in(716.), 2);
-        assert_eq!(columns_in(200.), 1);
-        let heights = |all: &[f32]| all.iter().copied().map(Some).collect::<Vec<_>>();
-        assert_eq!(balanced(&heights(&[98., 98., 98.]), 2), [0, 0, 1]);
-        assert_eq!(balanced(&heights(&[98., 98., 78.]), 2), [0, 1, 1]);
-        assert_eq!(balanced(&heights(&[200., 50., 50.]), 2), [0, 1, 1]);
-        assert_eq!(balanced(&heights(&[80., 80.]), 3), [0, 1]);
-        assert_eq!(balanced(&[Some(80.), None], 2), [0, 0]);
     }
 
     /// The web tests' one note, being said in other words.
