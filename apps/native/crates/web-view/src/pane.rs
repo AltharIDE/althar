@@ -51,6 +51,9 @@ pub struct Over {
 /// The window's own line for a page as it stands now; none where the page's own holds.
 pub type Overs = Rc<dyn Fn(Option<&PageState>, &App) -> Option<Over>>;
 
+/// How the bar says a page's address, where the address itself doesn't say where it is.
+pub type SaysAddress = Rc<dyn Fn(&PageState) -> Option<String>>;
+
 /// Whether something holds of a page as it stands.
 pub type Holds = Rc<dyn Fn(&PageState, &App) -> bool>;
 /// Asks about a host.
@@ -66,11 +69,13 @@ pub struct AskLead {
 }
 
 /// A comment made on the page, where it waits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PageComment {
     pub id: String,
     pub note: String,
     pub pin: PagePin,
+    /// What it is on as it was pointed at, for where the page no longer has it.
+    pub on: Pointed,
 }
 
 /// The comments the person makes on the page, as they wait to be sent.
@@ -157,6 +162,7 @@ pub struct PagePane {
     on_close: Option<Act>,
     on_change_keep: Option<Act>,
     overs: Option<Overs>,
+    says_address: Option<SaysAddress>,
     ask_lead: Option<AskLead>,
     dock: Option<(Docked, Act)>,
     comments: Option<Rc<dyn PageComments>>,
@@ -313,6 +319,7 @@ impl PagePane {
             on_close: None,
             on_change_keep: None,
             overs: None,
+            says_address: None,
             ask_lead: None,
             dock: None,
             comments: None,
@@ -388,27 +395,45 @@ impl PagePane {
         .detach();
     }
 
-    /// Opens a comment made before again, on its element; nothing where the page no longer has it.
+    /// Opens a comment made before again, on its element, or over the page's top where it no longer has it.
     pub fn reopen(&mut self, id: &str, cx: &mut Context<Self>) {
         let all = self.comments.as_ref().map(|comments| comments.all());
         let Some(comment) = all.into_iter().flatten().find(|one| one.id == id) else {
             return;
         };
         let (beside, owner, pin) = (self.beside.clone(), self.owner.clone(), comment.pin.clone());
+        // Laid out as it was made: an element may show at one size alone.
+        let viewport = comment.on.viewport;
+        if self.state().is_some_and(|state| state.viewport != viewport) {
+            let scale = self
+                .room
+                .and_then(|room| device_box(room, viewport))
+                .map_or(1.0, |(_, scale)| scale);
+            self.tell(viewport, scale, cx);
+        }
         let finding = cx
             .background_executor()
             .spawn(async move { beside.person_find(&owner, &pin.selector, &pin.address) });
         cx.spawn(async move |this, cx| {
             let found = finding.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(pointed) = found {
-                    this.writing = Some(Writing {
-                        n: comment.pin.n,
-                        existing: Some(comment),
-                        pointed,
-                    });
-                    cx.notify();
-                }
+                // Gone from the page: it opens over the page as it is, at its top, to change or remove.
+                let pointed = found.unwrap_or_else(|| Pointed {
+                    at: althar_web::picked::BoxRect {
+                        x: 16.0,
+                        y: 16.0,
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                    crop: None,
+                    ..comment.on.clone()
+                });
+                this.writing = Some(Writing {
+                    n: comment.pin.n,
+                    existing: Some(comment),
+                    pointed,
+                });
+                cx.notify();
             });
         })
         .detach();
@@ -505,6 +530,12 @@ impl PagePane {
     /// Where it is, and moving it to a tab of its own, or back beside the conversation.
     pub fn docked(mut self, at: Docked, on: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.dock = Some((at, Rc::new(on)));
+        self
+    }
+
+    /// Says its address in the bar as `says` has it, where that says one.
+    pub fn says_address(mut self, says: SaysAddress) -> PagePane {
+        self.says_address = Some(says);
         self
     }
 
@@ -626,9 +657,6 @@ impl PagePane {
 
     /// An address the person typed: the page goes there, or its line says why not; a sign-in opens in their browser.
     fn navigate(&mut self, typed: &str, cx: &mut Context<Self>) {
-        if let Some(outside) = Beside::sign_in(typed) {
-            althar_kit::links::outside(&outside, cx);
-        }
         let (beside, owner) = (self.beside.clone(), self.owner.clone());
         let typed = typed.to_owned();
         // Off the window's thread: a page opened first may start the helper.
@@ -754,6 +782,9 @@ impl Render for PagePane {
         let state = self.state();
         self.pin(state.as_ref(), cx);
         let (address, full) = bar_address(state.as_ref());
+        let address = (self.says_address.as_ref().zip(state.as_ref()))
+            .and_then(|(says, state)| says(state))
+            .unwrap_or(address);
         let viewport = state.as_ref().map_or(Viewport::Fit, |state| state.viewport);
         let loaded = state
             .as_ref()
