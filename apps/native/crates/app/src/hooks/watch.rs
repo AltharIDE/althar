@@ -70,11 +70,16 @@ impl Watched {
         {
             self.changes += 1;
             match self.changed {
-                Some((before, _)) if at.duration_since(before) < BURST => {
+                Some((before, was)) if at.duration_since(before) < BURST => {
                     if !self.said {
+                        let area = |[left, top, right, bottom]: Area| {
+                            format!("x {left}..{right}, y {top}..{bottom}")
+                        };
                         self.animations.push(format!(
-                            "pixels kept changing in x {}..{}, y {}..{}",
-                            found[0], found[2], found[1], found[3]
+                            "pixels kept changing in {}, {} ms after {}",
+                            area(found),
+                            at.duration_since(before).as_millis(),
+                            area(was)
                         ));
                         self.said = true;
                     }
