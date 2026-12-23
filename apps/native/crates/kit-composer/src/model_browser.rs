@@ -1364,6 +1364,40 @@ mod tests {
         (cx, calls)
     }
 
+    /// The headings over the columns stay as more models than fit go by under them.
+    #[test]
+    fn keeps_the_headings_in_sight_as_the_models_scroll() {
+        let mut many = props(&[], &[], &[]);
+        many.models = (0..40)
+            .map(|at| {
+                let mut one = many.models[at % many.models.len()].clone();
+                one.id = format!("model-{at}").into();
+                one.name = format!("Model {at}").into();
+                one
+            })
+            .collect();
+        let (cx, _) = shown(many);
+        let at = |cx: &mut VisualTestContext, words: &str| {
+            cx.update(|window, _| {
+                let lines = althar_kit::observe::painted_text(window);
+                let line = lines.iter().find(|line| line.text.as_ref() == words);
+                line.map(|line| line.bounds.origin)
+            })
+            .unwrap_or_else(|| panic!("no {words:?}"))
+        };
+        let (heading, row) = (at(cx, "Default effort"), at(cx, "Model 3"));
+        let over = row + point(px(4.), px(4.));
+        cx.simulate_mouse_move(over, None, gpui_kit::Modifiers::none());
+        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: over,
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            ..Default::default()
+        });
+        frame(cx);
+        assert_eq!(at(cx, "Model 3"), row - point(px(0.), px(60.)));
+        assert_eq!(at(cx, "Default effort"), heading);
+    }
+
     /// How many parts are drawn anew by `act`, with nothing stale in what the window shows after it.
     fn anew(cx: &mut VisualTestContext, act: impl FnOnce(&mut VisualTestContext)) -> usize {
         cx.update(|window, cx| {
