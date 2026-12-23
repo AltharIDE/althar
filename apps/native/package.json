@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "windows": "bun conformance/windows/windows.ts",
     "budget": "bun conformance/budget/budget.ts",
     "budget:frames": "bun conformance/budget/frames.ts",
     "check": "vp check",

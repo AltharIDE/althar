@@ -621,6 +621,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     scroller's own edge, or its middle, so in a thread it stood under the fade at the top, and 15 px from where Chromium
     puts it. `Style` gains `scroll_padding`, and the box a stop is brought into view in is what that leaves, for one taller
     than it too.
+138. **gpui-base's own tests hold on the patched crates** (`gpui-base`): they ran nowhere. A row's fill covers whole device
+    pixels, a length is laid out in 64ths of one, a press on nothing that takes the focus lets go of it, a toast on its way
+    stands between two pixels, and the text a menu's Delete is tried on ends with a line of its own.
+139. **What is painted can have less of its colour** (`gpui`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`,
+    `gpui_platform_apple`), as CSS's `filter: saturate()` and `grayscale()` (`Window::with_paint_saturation`). Fills,
+    borders, glyphs and shadows are mixed with their grey as they are painted and pictures in the renderers, where
+    `PolychromeSprite::grayscale` says how much. The mix is linear, so draining each thing drains the whole.
 
 ### What the patches don't do yet
 
@@ -646,6 +653,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 - Under a paint turn, hitboxes aren't turned, so what is turned should hear no pointer (the kit prepaints it under
   an empty content mask); canvas paths and surfaces aren't turned, and an emoji or an image keeps its own way up
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
+- gpui-base's rich text (`TextView`, its `InlineFlow`), which the app draws none of, still places and wraps a line that
+  holds inline code or a picture as before patches 1 and 3 set plain text as Chromium does: three of its tests hold the
+  two equal, and `tests/run.py` names them.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
 

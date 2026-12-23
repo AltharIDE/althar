@@ -2142,7 +2142,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         cx: &mut gpui::Context<InputBaseState<M>>,
     ) -> Pixels {
         for _ in 0..2 {
-            let room = if state.beside_scrollbar { taken } else { px(0.) };
+            let room = if state.beside_scrollbar {
+                taken
+            } else {
+                px(0.)
+            };
             let wrap_width = Self::wrap_width(state, text_width - room);
             if measures || (state.last_layout.as_ref()).is_none_or(|l| l.wrap_width != wrap_width) {
                 state.display_map.on_layout_changed(wrap_width, cx);
@@ -2153,7 +2157,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             }
             state.beside_scrollbar = over;
         }
-        if state.beside_scrollbar { taken } else { px(0.) }
+        if state.beside_scrollbar {
+            taken
+        } else {
+            px(0.)
+        }
     }
 
     /// Layout shaped lines for whitespace indicators (space and tab).
@@ -4184,7 +4192,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
                         let fits = state.mode.max_rows() as f64;
-                        Self::wrap_beside_scrollbar(state, width - reserved, fits, (true, taken), cx);
+                        Self::wrap_beside_scrollbar(
+                            state,
+                            width - reserved,
+                            fits,
+                            (true, taken),
+                            cx,
+                        );
                         state.mode.update_auto_grow(&state.display_map);
                     }
                     state.mode.max_rows().min(state.mode.rows())
@@ -6254,8 +6268,18 @@ mod tests {
             let state = editor.read(cx);
             for row in 0..3 {
                 let band = state.row_bounds(row).unwrap().scale(window.scale_factor());
+                // A fill starts and ends on whole device pixels, each edge on the nearest.
+                let covers = |bounds: &Bounds<gpui::ScaledPixels>| {
+                    let near = |at: gpui::ScaledPixels, edge: gpui::ScaledPixels| {
+                        (at.0 - edge.0).abs() <= 0.5
+                    };
+                    near(bounds.top(), band.top())
+                        && near(bounds.bottom(), band.bottom())
+                        && bounds.left().0 <= band.left().0 + 0.5
+                        && bounds.right().0 >= band.right().0 - 0.5
+                };
                 assert!(
-                    painted.iter().any(|bounds| bounds.intersect(&band) == band),
+                    painted.iter().any(covers),
                     "row {row}: no red background over {band:?} in {painted:?}"
                 );
             }

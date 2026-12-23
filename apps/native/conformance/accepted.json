@@ -198,5 +198,12 @@
     "rules": ["motion"],
     "reason": "The web's own captures of it differ from run to run (three in a row on a quiet machine gave three pictures, and one of them its play stopped before its second press)",
     "by": "native-window-rooms"
+  },
+  {
+    "case": "primitives-select--searchable/*@*",
+    "component": "Select",
+    "rules": ["tree", "pixels"],
+    "reason": "The play picks and opens it again as it leaves: Chromium's popover then loses the focus with nothing to give it back to, where the native one gives it back to its trigger, as a person needs it",
+    "by": "native-p3-engine-paint"
   }
 ]

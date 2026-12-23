@@ -1,0 +1,192 @@
+/*
+ * The home both apps are opened on (windows.ts), seeded as a person would fill it, through the desktop's own specs' steps
+ * (apps/desktop/e2e/driver/flows.ts) with their fake agents and their fake GitHub: a project with a task that was
+ * reviewed, fixed and has its draft pull request, one that kept an artifact, and one that changed several files.
+ *
+ * What it says of when is moved three days back once the app is closed, so "3 days ago" is the same however long after
+ * one app the other is opened. It is kept in out/windows/seed.tar and put back in the same place before each launch, as
+ * its worktrees and its store name it by its path; --reseed makes it again.
+ */
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+import { expect } from '../../../desktop/e2e/driver/driver'
+import { launchElectron } from '../../../desktop/e2e/driver/electron'
+import { connectGitHub, openFirstProject, say, showPanes, startTask, toConversation } from '../../../desktop/e2e/driver/flows'
+import { author, repository } from '../../../desktop/tests/repository'
+
+/** Raised when what is seeded changes, so a kept home is seeded again. */
+const SEED_VERSION = 1
+
+export const PROJECT = 'kestrel'
+/** Reviewed, a finding fixed, reviewed again, its draft pull request open. */
+export const REVIEWED = 'Add a retry to the checkout call'
+/** Its lead kept an artifact. */
+export const DRAWN = 'Sell gift cards'
+/** Its lead's change is several files. */
+export const CHANGED = 'Rate-limit refunds per partner'
+
+const HOME = join(tmpdir(), 'althar-windows', 'home')
+/** An empty home, for the welcome. */
+const EMPTY = join(tmpdir(), 'althar-windows', 'empty')
+const REMOTE = join(HOME, 'api.git')
+
+/** What each app is started with, besides what every spec's app has: the fake GitHub's repository, and a computer always as busy. */
+export const ENV = { ALTHAR_FAKE_REMOTE: REMOTE, ALTHAR_FAKE_LOAD: '0.3' }
+
+const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...author } })
+
+/** Files of a small shop, so a change of them has something to be a change of. */
+const FILES: Readonly<Record<string, string>> = {
+  'README.md':
+    '# kestrel\n\nThe shop’s API: checkout, refunds and the partners who sell through it.\n\n- `src/checkout.ts` takes a payment\n- `src/refunds.ts` gives one back\n',
+  'package.json': `${JSON.stringify({ name: PROJECT, scripts: { dev: 'node server.js', test: 'node --test' } }, null, 2)}\n`,
+  'src/checkout.ts':
+    'export const checkout = async (cart: Cart) => {\n  const total = cart.items.reduce((sum, item) => sum + item.price, 0)\n  return pay(total)\n}\n',
+  'src/refunds.ts': 'export const refund = async (order: Order) => {\n  if (order.refunded) return\n  await pay(-order.total)\n}\n',
+}
+
+const write = (under: string, files: Readonly<Record<string, string>>) => {
+  for (const [path, words] of Object.entries(files)) {
+    mkdirSync(dirname(join(under, path)), { recursive: true })
+    writeFileSync(join(under, path), words)
+  }
+}
+
+const seed = async () => {
+  const repo = repository(HOME, PROJECT)
+  write(repo, FILES)
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'Checkout and refunds')
+  git(HOME, 'init', '-q', '--bare', '-b', 'main', REMOTE)
+  git(repo, 'remote', 'add', 'origin', 'https://github.test/kestrel/api.git')
+  git(repo, 'push', '-q', REMOTE, 'main')
+  const app = await launchElectron(HOME, ENV, {})
+  const { window } = app
+  try {
+    await window.setSize(1280, 840)
+    await openFirstProject(app, repo)
+    await connectGitHub(window)
+
+    await say(window, `${REVIEWED}. [coordinator:plan] [lead:finish] [lead:edit] [review:findings]`)
+    await window.getByRole('button', { name: 'Start now' }).click()
+    await expect(window.getByText('PR #1')).toBeVisible({ timeout: 120_000 })
+
+    await startTask(window, DRAWN, '[lead:artifact] [lead:finish]')
+    await window
+      .getByRole('button', { name: /Open task/ })
+      .last()
+      .click()
+    await toConversation(window)
+    await expect(window.getByRole('figure').filter({ hasText: 'Store screens' }).getByText(/^v1/)).toBeVisible({ timeout: 120_000 })
+    await window.getByRole('button', { name: `Back to ${PROJECT}` }).click()
+
+    await startTask(window, CHANGED, '[lead:finish] [lead:edit]')
+    await expect(window.getByText('PR #2')).toBeVisible({ timeout: 120_000 })
+    const worktree = /worktree (.*)\nHEAD .*\nbranch refs\/heads\/althar\/rate-limit/.exec(
+      git(repo, 'worktree', 'list', '--porcelain'),
+    )?.[1]
+    if (worktree === undefined) throw new Error(`No worktree of ${CHANGED}`)
+    write(worktree, {
+      'src/refunds.ts':
+        'import { limit } from ./limits\n\nexport const refund = async (order: Order) => {\n  if (order.refunded) return\n  await limit(order.partner)\n  await pay(-order.total)\n}\n'.replace(
+          './limits',
+          "'./limits'",
+        ),
+      'src/limits.ts':
+        'const window = 60_000\n\n/** Ten refunds a minute, for each partner. */\nexport const limit = (partner: string) => take(partner, 10, window)\n',
+      'test/limits.test.ts':
+        "import { limit } from '../src/limits'\n\ntest('ten a minute', () => expect(limit('kite')).resolves.toBe(true))\n",
+    })
+    git(worktree, 'add', '.')
+    git(worktree, 'commit', '-q', '-m', 'Limit refunds per partner')
+
+    await showPanes(window, { conversation: true, board: true })
+  } finally {
+    await app.close()
+  }
+}
+
+/** Every moment the store says, `by` ms earlier: they are ISO 8601 in UTC, alone or in JSON. */
+const moveBack = (by: number) => {
+  const store = new DatabaseSync(join(HOME, 'profile', 'althar.sqlite'))
+  const moment = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g
+  store.function('moved', { deterministic: true }, (words) =>
+    typeof words === 'string' ? words.replace(moment, (at) => new Date(Date.parse(at) - by).toISOString()) : words,
+  )
+  const quoted = (name: unknown) => `"${String(name).replaceAll('"', '""')}"`
+  try {
+    store.exec('PRAGMA foreign_keys = OFF')
+    // A store guards some of its rows against any change: they are put back as they were.
+    const triggers = store.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'").all()
+    store.exec('BEGIN')
+    for (const { name } of triggers) store.exec(`DROP TRIGGER ${quoted(name)}`)
+    const tables = store
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%'")
+      .all()
+    for (const { name } of tables) {
+      for (const column of store.prepare(`PRAGMA table_info(${quoted(name)})`).all()) {
+        if (!/TEXT/i.test(String(column.type))) continue
+        const at = quoted(column.name)
+        store.exec(`UPDATE ${quoted(name)} SET ${at} = moved(${at}) WHERE ${at} GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z*'`)
+      }
+    }
+    for (const { sql } of triggers) store.exec(String(sql))
+    store.exec('COMMIT')
+  } finally {
+    store.close()
+  }
+}
+
+const DAYS = 24 * 60 * 60 * 1000
+
+/** The seeded home, as it was left, in its place; the task threads in it by their titles. */
+export const seeded = async (out: string, reseed: boolean): Promise<string> => {
+  const archive = join(out, 'seed.tar')
+  const said = join(out, 'seed.json')
+  const kept =
+    existsSync(said) && existsSync(archive) ? (JSON.parse(readFileSync(said, 'utf8')) as { version: number; home: string }) : undefined
+  rmSync(HOME, { recursive: true, force: true })
+  mkdirSync(HOME, { recursive: true })
+  if (reseed || kept?.version !== SEED_VERSION || kept.home !== HOME) {
+    process.stderr.write(`Seeding ${HOME}…\n`)
+    await seed()
+    moveBack(3 * DAYS)
+    mkdirSync(out, { recursive: true })
+    // Not the links to git, Node and Bun each launch makes in its home.
+    execFileSync('tar', ['-cf', archive, '--exclude=./.e2e-path', '-C', HOME, '.'])
+    writeFileSync(said, `${JSON.stringify({ version: SEED_VERSION, home: HOME })}\n`)
+    rmSync(HOME, { recursive: true, force: true })
+    mkdirSync(HOME, { recursive: true })
+  }
+  execFileSync('tar', ['-xf', archive, '-C', HOME])
+  return HOME
+}
+
+/** A home no one has used. */
+export const empty = () => {
+  rmSync(EMPTY, { recursive: true, force: true })
+  mkdirSync(EMPTY, { recursive: true })
+  return EMPTY
+}
+
+/** The thread of the task titled `title`, in the seeded home. */
+export const threadOf = (title: string): string => {
+  const store = new DatabaseSync(join(HOME, 'profile', 'althar.sqlite'), { readOnly: true })
+  try {
+    const found = store
+      .prepare(
+        "SELECT threads.id AS id FROM threads JOIN tasks ON tasks.id = threads.task_id WHERE threads.kind = 'task' AND tasks.title = ?",
+      )
+      .get(title)
+    if (found === undefined) throw new Error(`No task titled ${title}`)
+    return String(found.id)
+  } finally {
+    store.close()
+  }
+}
