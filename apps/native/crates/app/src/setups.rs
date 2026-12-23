@@ -6,11 +6,12 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use althar_client::elsewhere::model::{SetupAction, SetupTarget, WorkspaceSetup, WslLook};
 use althar_contract::API_VERSION;
-use althar_contract::transport::ssh::SshTarget;
+use althar_contract::transport::ssh::{self, SshTarget};
 use althar_shell::services::Services;
 use althar_shell::workspaces::owner::WorkspaceOwners;
 use althar_shell::workspaces::release::find_release;
@@ -18,7 +19,7 @@ use althar_shell::workspaces::run::{Cancel, run_program};
 use althar_shell::workspaces::setup::Setups;
 use althar_shell::workspaces::setup::system::NativeSetup;
 use althar_shell::workspaces::wsl::distros::{look_at_wsl, native_run};
-use althar_shell::workspaces::wsl::keeper::{WslKeepers, native_keeper};
+use althar_shell::workspaces::wsl::keeper::WslKeepers;
 use futures_lite::future::{BoxedLocal, FutureExt as _};
 use gpui_kit::{App, AsyncApp, Task};
 
@@ -30,11 +31,8 @@ type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
 
 /// The OpenSSH a workspace's connection runs; `tools` is another folder's, in a build from source.
 pub fn ssh_program(tools: Option<&Path>) -> PathBuf {
-    match tools {
-        Some(tools) => tools.join(if cfg!(windows) { "ssh.exe" } else { "ssh" }),
-        None if cfg!(windows) => PathBuf::from("ssh.exe"),
-        None => PathBuf::from("/usr/bin/ssh"),
-    }
+    let tool = tools.map(|tools| tools.join(if cfg!(windows) { "ssh.exe" } else { "ssh" }));
+    ssh::ssh_program(tool.as_deref(), &ssh::process_environment())
 }
 
 /// Makes the person's window the owner of a workspace set up or updated from here, by the ssh its connection runs.
@@ -56,8 +54,15 @@ pub fn claims(
     }
 }
 
+/// How long a look at WSL stands for the next.
+const LOOKED: Duration = Duration::from_secs(5);
+
+/// When WSL was looked at last, and what was seen.
+type Seen = Arc<Mutex<Option<(Instant, WslLook)>>>;
+
 pub struct AppSetups {
     setups: Arc<Setups>,
+    seen: Seen,
     /// The setup as last said.
     now: Rc<RefCell<Option<WorkspaceSetup>>>,
     hears: Hearers,
@@ -67,13 +72,15 @@ pub struct AppSetups {
 
 impl AppSetups {
     /// Opens on the setup the profile kept, where one was under way. `tools` is another folder's OpenSSH, in a build
-    /// from source; `name` this computer's, as a workspace lists its owner's device.
+    /// from source; `name` this computer's, as a workspace lists its owner's device; `keepers` what keeps a distro
+    /// running, on Windows.
     pub fn new(
         profile: PathBuf,
         tools: Option<PathBuf>,
         owners: OwnerAsks,
         name: String,
         services: Arc<Services>,
+        keepers: Option<Arc<WslKeepers>>,
         cx: &App,
     ) -> Rc<AppSetups> {
         let source = Source::here();
@@ -86,7 +93,7 @@ impl AppSetups {
             }),
             tools,
             Some(claim),
-            cfg!(windows).then(|| Arc::new(WslKeepers::new(native_keeper()))),
+            keepers,
         );
         let (tell, told) = async_channel::unbounded::<Option<WorkspaceSetup>>();
         let setups = Setups::new(Arc::new(system), move |setup| {
@@ -111,6 +118,7 @@ impl AppSetups {
             }
         });
         Rc::new(AppSetups {
+            seen: Seen::default(),
             setups: Arc::new(setups),
             now,
             hears,
@@ -140,12 +148,23 @@ impl AppSetups {
             .detach();
     }
 
-    /// WSL as it is on this PC; none where this isn't Windows.
-    pub fn wsl(&self) -> Option<BoxedLocal<Result<WslLook, String>>> {
+    /// WSL as it is on this PC, looked at a few seconds apart at most, or afresh; none where this isn't Windows.
+    pub fn wsl(&self, fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
         cfg!(windows).then(|| {
+            let seen = self.seen.clone();
             let looking = self.cx.background_executor().spawn(async move {
+                // A look asked for meanwhile is this one.
+                let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some((at, look)) = seen.as_ref()
+                    && !fresh
+                    && at.elapsed() < LOOKED
+                {
+                    return Ok(look.clone());
+                }
                 let env = std::env::vars().collect();
-                Ok(look_at_wsl(&native_run, &Cancel::new(), &env, true))
+                let look = look_at_wsl(&native_run, &Cancel::new(), &env, true);
+                *seen = Some((Instant::now(), look.clone()));
+                Ok(look)
             });
             looking.boxed_local()
         })

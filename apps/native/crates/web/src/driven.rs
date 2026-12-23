@@ -568,6 +568,8 @@ impl Beside {
                 open: true,
                 address: asleep.url.clone(),
                 title: asleep.title.clone(),
+                viewport: asleep.viewport,
+                mark: asleep.mark,
                 place: Place::Asleep,
                 ..none
             },
@@ -632,7 +634,7 @@ impl Beside {
         let asleep = locked(&self.asleep).get(&owner.id).cloned();
         if let (Some(asleep), None) = (asleep, self.page_of(&owner.id)) {
             // Its profile as it was, before the call is carried out.
-            let (page, standing) = self.open(owner, &asleep.url)?;
+            let (page, standing) = self.wake(owner, &asleep)?;
             arrived(&standing, 0);
             self.offer(&owner.id, page);
         }

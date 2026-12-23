@@ -119,6 +119,7 @@ impl At {
     }
 
     fn file(&self) -> Value {
+        self.glances.flush();
         let text = fs::read_to_string(self.profile.path().join("home-glances.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }
@@ -329,5 +330,6 @@ fn keeps_names_and_inks_across_launches_prunes_forgotten_workspaces_and_ignores_
     broken
         .report(1, "local", &json!([told("althar", 0, 0)]))
         .unwrap();
+    broken.flush();
     assert_eq!(at.file()["projects"]["local"].as_array().unwrap().len(), 1);
 }

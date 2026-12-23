@@ -113,6 +113,8 @@ impl RenderOnce for SelectingOver {
                 cx.notify();
             }),
         });
+        let focus = kept.read(cx).focus.clone();
+        selection.update(cx, |selection, _| selection.keyed(&focus));
         let offered = selecting.on_quote.is_some() || selecting.on_ask.is_some();
         let (focus, words, at) = {
             let kept = kept.read(cx);

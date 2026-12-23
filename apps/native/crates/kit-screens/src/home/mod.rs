@@ -6,8 +6,8 @@
 //!
 //! - The web is given what is in progress and makes the projects' rows of it; here the consumer gives the list itself,
 //!   made of what it already knows ([`Home::new`]).
-//! - Each piece's own arrival as the window opens, and the first call's coming to a home at rest (`data-arrive-each`,
-//!   screens/Launch), are not here yet.
+//! - The first call to come to a home at rest arrives piece by piece, as on the web ([`arrives`]), and as the window
+//!   opens onto it ([`Launch`](crate::Launch)) its middle does too.
 
 mod chat_bar;
 
@@ -17,7 +17,10 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Light, ProjectMark},
-    motion::list_motion::{Lists, Options, list_motion},
+    motion::{
+        arrive::{Arrives, arrives},
+        list_motion::{Lists, Options, list_motion},
+    },
     primitives::{
         Caret, Disclosure, DisclosureTrigger, Fold, HeadingLevel, OWN_ESCAPE, OpenWith, Opening,
         Pressable, VisuallyHidden, overlaid,
@@ -203,7 +206,13 @@ impl RenderOnce for SinceLine {
 }
 
 /// One project's calls, under its mark and name; the lines needn't say whose again.
-fn group(id: &ElementId, project: ProjectRef, lines: Vec<HomeNeed>, lists: &Lists) -> El {
+fn group(
+    id: &ElementId,
+    project: ProjectRef,
+    lines: Vec<HomeNeed>,
+    lists: &Lists,
+    arrives: &Arrives,
+) -> El {
     let at: ElementId = (id.clone(), project.seed.clone()).into();
     let head = heading(
         (at.clone(), "head").into(),
@@ -220,19 +229,19 @@ fn group(id: &ElementId, project: ProjectRef, lines: Vec<HomeNeed>, lists: &List
             .role(Role::Region)
             .aria_label(project.name.clone()))
         .observed()
-        .element(lists.item(
-            SharedString::from(format!("group:{}", project.seed)),
-            div().child(head),
-        ))
+        .element({
+            let key = SharedString::from(format!("group:{}", project.seed));
+            let head = arrives.piece(key.clone(), div().child(head));
+            lists.item(key, div().child(head))
+        })
         .element(
             NeedList::new(
                 (at, "calls"),
                 lines
                     .into_iter()
                     .map(|need| {
-                        lists
-                            .item(need.key, div().child(need.line))
-                            .into_any_element()
+                        let line = arrives.piece(need.key.clone(), div().child(need.line));
+                        (lists.item(need.key, div().child(line))).into_any_element()
                     })
                     .collect::<Vec<_>>(),
             )
@@ -340,6 +349,11 @@ impl RenderOnce for Home {
             }
             None => {
                 let waits = !self.needs.is_empty();
+                // Those it was drawn with are there.
+                let waited = window.use_keyed_state((id.clone(), "waited"), cx, |_, _| waits);
+                let came =
+                    waited.update(cx, |waited, _| !std::mem::replace(waited, waits)) && waits;
+                let arrives = arrives((id.clone(), "arrives"), came, window, cx);
                 let groups = groups_of(self.needs);
                 let keys = groups
                     .iter()
@@ -366,39 +380,49 @@ impl RenderOnce for Home {
                     )
                     // `min-height: calc(46% + 38px)`: the engine takes a share or px, so the px stand over it.
                     .child(El::new().style("height", "38px").style("flex-shrink", "0"))
-                    .child(
-                        el(&STYLES, "middle")
-                            .style("min-height", "46%")
-                            .children(self.ask.into_iter().map(|one| El::new().element(one))),
-                    );
+                    .child(el(&STYLES, "middle").style("min-height", "46%").children(
+                        self.ask.into_iter().enumerate().map(|(at, one)| {
+                            let key = SharedString::from(format!("ask-{at}"));
+                            El::new().element(match arrives.any() {
+                                true => arrives.piece(key, div().child(one)),
+                                false => one.into_any_element(),
+                            })
+                        }),
+                    ));
                 if waits {
-                    let needs = el(&STYLES, "needs")
-                        .tag("section")
-                        .on(div()
-                            .id((id.clone(), "needs"))
-                            .role(Role::Region)
-                            .aria_label(text.needs))
-                        .observed()
-                        .child(
-                            heading(
-                                (id.clone(), "needs-title").into(),
-                                2,
-                                "needsTitle",
-                                text.needs.into(),
+                    let needs =
+                        el(&STYLES, "needs")
+                            .tag("section")
+                            .on(div()
+                                .id((id.clone(), "needs"))
+                                .role(Role::Region)
+                                .aria_label(text.needs))
+                            .observed()
+                            .element(
+                                arrives.piece(
+                                    "title",
+                                    div().child(
+                                        heading(
+                                            (id.clone(), "needs-title").into(),
+                                            2,
+                                            "needsTitle",
+                                            text.needs.into(),
+                                        )
+                                        .text(text.needs),
+                                    ),
+                                ),
                             )
-                            .text(text.needs),
-                        )
-                        .children(
-                            groups
-                                .into_iter()
-                                .map(|(project, lines)| group(&id, project, lines, &lists)),
-                        );
-                    page = page.child(el(&STYLES, "below").element(lists.root(needs)).when(
+                            .children(groups.into_iter().map(|(project, lines)| {
+                                group(&id, project, lines, &lists, &arrives)
+                            }));
+                    let below = el(&STYLES, "below").element(lists.root(needs)).when(
                         !self.since.is_empty(),
                         |below| {
-                            below.child(since_of(&id, self.since, &self.looked, self.on_open_event))
+                            let since = since_of(&id, self.since, &self.looked, self.on_open_event);
+                            below.element(arrives.piece("since", div().child(since)))
                         },
-                    ));
+                    );
+                    page = page.element(arrives.within(below));
                 }
                 stream = stream
                     .child(

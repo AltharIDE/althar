@@ -147,6 +147,8 @@ pub struct PagePane {
     _watching: Option<Subscription>,
     /// How much of the browser engine has come, the first time a page opens.
     fetching: Option<f32>,
+    /// Why the page asked for didn't open, and what asks for it again.
+    unopened: Option<(SharedString, Act)>,
     /// The frame's size, as last laid out.
     room: Option<(f32, f32)>,
     /// The viewport and scale the page was last told.
@@ -304,6 +306,7 @@ impl PagePane {
             page: None,
             _watching: None,
             fetching: None,
+            unopened: None,
             room: None,
             told: None,
             on_close: None,
@@ -541,6 +544,12 @@ impl PagePane {
         cx.notify();
     }
 
+    /// Says why the page asked for didn't open, with Try again, which does `again`; `None` as it is asked for.
+    pub fn set_unopened(&mut self, unopened: Option<(SharedString, Act)>, cx: &mut Context<Self>) {
+        self.unopened = unopened;
+        cx.notify();
+    }
+
     /// Draws the owner's page, where it has one now and the pane doesn't draw it yet: called as a page opens for it.
     pub fn watch(&mut self, cx: &mut Context<Self>) {
         let open = self.beside.page_of(&self.owner);
@@ -675,6 +684,14 @@ impl PagePane {
             }
             return Some(line);
         }
+        if let Some((why, again)) = self.unopened.clone() {
+            let dismiss = act(|this, _| this.unopened = None);
+            return Some(
+                PageLine::new("page-line", IconName::Offline, why)
+                    .action(said.try_again, move |window, cx| again(window, cx))
+                    .on_dismiss(dismiss),
+            );
+        }
         let state = state?;
         let Some(line) = &state.line else {
             // A run on a worker can serve hundreds of files before its app draws anything.
@@ -739,7 +756,9 @@ impl Render for PagePane {
         let loaded = state
             .as_ref()
             .is_some_and(|state| !state.address.is_empty());
-        let empty = !loaded && state.as_ref().is_none_or(|state| state.line.is_none());
+        let empty = !loaded
+            && self.unopened.is_none()
+            && state.as_ref().is_none_or(|state| state.line.is_none());
         let this = cx.entity().downgrade();
         let act = |act: fn(&mut PagePane, &mut Context<PagePane>)| {
             let this = this.clone();

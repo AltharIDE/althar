@@ -152,6 +152,20 @@ pub(crate) struct Held {
 pub(crate) struct Asleep {
     pub(crate) url: String,
     pub(crate) title: String,
+    pub(crate) viewport: Viewport,
+    /// Where its log had got to: what it says once awake is counted on from there.
+    pub(crate) mark: u64,
+}
+
+impl Asleep {
+    fn of(standing: &Standing, logs: &Logs) -> Asleep {
+        Asleep {
+            url: standing.url.clone(),
+            title: standing.title.clone(),
+            viewport: standing.viewport,
+            mark: logs.mark(),
+        }
+    }
 }
 
 /// How long the person has pages keep their cookies and storage, now.
@@ -214,7 +228,8 @@ impl Beside {
     }
 
     /// How long the person has pages keep what they keep; given once, as Althar starts, when what a quit left behind that was
-    /// to go with it goes. Not ported: what a task kept that was settled while Althar wasn't running.
+    /// to go with it goes. What a task kept that was settled while Althar wasn't running goes
+    /// once the runtime is there to say so ([`Beside::owners_kept`]).
     pub fn set_keep(&self, keep: Keep) {
         if self.keep.set(keep).is_err() || !clears_at(self.keeps(), Moment::Started) {
             return;
@@ -241,6 +256,11 @@ impl Beside {
                 let _ = std::fs::remove_dir_all(folder);
             }
         }
+    }
+
+    /// Whether how long pages keep things is known: nothing is thrown away on a guess.
+    pub fn knows_keep(&self) -> bool {
+        self.keep.get().is_some()
     }
 
     /// How long pages keep their cookies: until the task is done, where the person's choice isn't known yet.
@@ -378,8 +398,20 @@ impl Beside {
         Some((held.page, heard))
     }
 
-    /// Closes the pages of owners whose tasks are settled or projects removed (`settled`/`forget` in main).
+    /// The owners whose pages kept something, for the runtime to say which are over (pages.ts's `ownersOnDisk`).
+    pub fn owners_kept(&self) -> Vec<String> {
+        let folders = self.web.profiles().into_iter();
+        folders
+            .filter_map(|(_, folder)| Some(owner_of_folder(&folder)?.id))
+            .collect()
+    }
+
+    /// Tasks settled, or projects removed: their pages close and what they kept goes, unless the person has each site
+    /// keep its own, which leaves both (pages.ts's `moment`).
     pub fn settle(&self, owners: &[String]) {
+        if !clears_at(self.keeps(), Moment::Settled) {
+            return;
+        }
         for owner in owners {
             locked(&self.asleep).remove(owner);
             let held = locked(&self.pages).remove(owner);
@@ -390,10 +422,8 @@ impl Beside {
             if let Some(tunnels) = self.tunnels.get() {
                 tunnels.release(owner);
             }
-            // What its pages kept goes with it, once CEF has let go of the files, but where sites keep their own.
-            let goes = clears_at(self.keeps(), Moment::Settled);
-            let folder = self.folder_of(owner).filter(|_| goes);
-            if let Some(folder) = folder {
+            // What its pages kept goes with it, once CEF has let go of the files.
+            if let Some(folder) = self.folder_of(owner) {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(2));
                     let _ = std::fs::remove_dir_all(folder);
@@ -457,7 +487,7 @@ impl Beside {
         if let (true, Some(asleep), Some(named)) = (shown, asleep, owner_of_str(owner))
             && self.page_of(owner).is_none()
         {
-            let _ = self.open(&named, &asleep.url);
+            let _ = self.wake(&named, &asleep);
         }
         let told = locked(&self.pages).get_mut(owner).map(|held| {
             if held.shown && !shown {
@@ -492,13 +522,7 @@ impl Beside {
         for (owner, _) in hidden.into_iter().take(sleeping) {
             if let Some(held) = pages.remove(&owner) {
                 let standing = locked(&held.standing);
-                locked(&self.asleep).insert(
-                    owner,
-                    Asleep {
-                        url: standing.url.clone(),
-                        title: standing.title.clone(),
-                    },
-                );
+                locked(&self.asleep).insert(owner, Asleep::of(&standing, &locked(&held.logs)));
                 drop(standing);
                 self.web.close(held.page);
             }
@@ -622,7 +646,14 @@ impl Beside {
                 return false;
             }
             held.works += 1;
-            std::mem::replace(&mut held.working, working) != working
+            let changed = std::mem::replace(&mut held.working, working) != working;
+            if changed {
+                self.web.send(ToHelper::Working {
+                    page: held.page,
+                    working,
+                });
+            }
+            changed
         });
         if told {
             self.changed(owner);
@@ -917,16 +948,42 @@ impl Beside {
         owner: &Owner,
         url: &str,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        self.open_from(owner, url, Viewport::Fit, 0)
+    }
+
+    /// Opens a page asleep where it was: its address, the viewport it was laid out at, and its log counted on.
+    pub(crate) fn wake(
+        &self,
+        owner: &Owner,
+        asleep: &Asleep,
+    ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        let woken = self.open_from(owner, &asleep.url, asleep.viewport, asleep.mark)?;
+        if asleep.viewport != Viewport::Fit {
+            // Off the caller's thread, which may be the window's: it asks the page's DevTools.
+            let (beside, page, standing) = (self.clone(), woken.0, woken.1.clone());
+            std::thread::spawn(move || beside.emulate(page, &standing));
+        }
+        Ok(woken)
+    }
+
+    fn open_from(
+        &self,
+        owner: &Owner,
+        url: &str,
+        viewport: Viewport,
+        mark: u64,
+    ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
         *locked(&self.opens).entry(owner.id.clone()).or_default() += 1;
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),
             loading: url != BLANK,
+            viewport,
             scale: 1.0,
             ..Standing::default()
         }));
         let watchers: Arc<Mutex<Vec<Sender<PageEvent>>>> = Arc::default();
         let newest: Arc<Mutex<Option<PageEvent>>> = Arc::default();
-        let logs = Arc::new(Mutex::new(logs_of(CAPACITY, 0)));
+        let logs = Arc::new(Mutex::new(logs_of(CAPACITY, mark)));
         let desk = Arc::new(Desk::of(self.folder_of(&owner.id)));
         let asked_to_stay = desk.clone();
         desk.shows(url);
@@ -934,7 +991,8 @@ impl Beside {
             standing.clone(),
             (watchers.clone(), newest.clone(), logs.clone()),
         );
-        let pages = self.pages.clone();
+        let (pages, asleep) = (self.pages.clone(), self.asleep.clone());
+        let outside = self.outside.clone();
         let owner_id = owner.id.clone();
         // The folder Electron's partition kept it in (`task-<hex>`), so what a page kept is found the same way.
         let profile = partition_of(owner)
@@ -957,6 +1015,8 @@ impl Beside {
                 ways,
                 move |event| {
                     let (watchers, newest, logs) = &kept;
+                    // What the person's browser opens, where no view of the page is there to open it.
+                    let mut unseen = None;
                     match &event {
                         PageEvent::Frame { .. } => *locked(newest) = Some(event.clone()),
                         PageEvent::Said(FromHelper::Address {
@@ -1070,10 +1130,11 @@ impl Beside {
                                 return;
                             }
                         }
-                        PageEvent::Said(FromHelper::Outside { url, .. }) => {
+                        PageEvent::Said(FromHelper::Outside { url, from, .. }) => {
                             if let Some(service) = sign_in_of(url) {
                                 locked(&keep).line = Some(Line::SignIn(service));
                             }
+                            unseen = Some(from.as_ref().unwrap_or(url).clone());
                         }
                         PageEvent::Said(FromHelper::Asked { what, .. }) => {
                             let mut standing = locked(&keep);
@@ -1084,7 +1145,10 @@ impl Beside {
                             });
                         }
                         PageEvent::Said(FromHelper::Crashed { .. }) => {
-                            locked(&keep).line = Some(Line::Gone)
+                            let mut standing = locked(&keep);
+                            standing.line = Some(Line::Gone);
+                            standing.loading = false;
+                            standing.dialog = None;
                         }
                         PageEvent::Said(FromHelper::Closed { .. }) | PageEvent::Gone => {
                             let mut pages = locked(&pages);
@@ -1094,14 +1158,30 @@ impl Beside {
                                     .is_some_and(|held| Some(held.page) == page_in(&event))
                             {
                                 pages.remove(&owner_id);
+                                // The whole helper went, not the page: it opens again where it was, as one asleep does.
+                                if matches!(event, PageEvent::Gone) {
+                                    let standing = locked(&keep);
+                                    locked(&asleep).insert(
+                                        owner_id.clone(),
+                                        Asleep::of(&standing, &locked(logs)),
+                                    );
+                                }
                             }
                         }
                         _ => {}
                     }
-                    locked(watchers).retain(|watcher| watcher.send(event.clone()).is_ok());
+                    let watched = {
+                        let mut watchers = locked(watchers);
+                        watchers.retain(|watcher| watcher.send(event.clone()).is_ok());
+                        !watchers.is_empty()
+                    };
+                    if let (false, Some(address), Some(outside)) = (watched, unseen, outside.get())
+                    {
+                        outside(&address);
+                    }
                 },
             )
-            .map_err(|why| format!("Althar couldn’t open the page: {why:?}"))?;
+            .map_err(|why| why.words())?;
         // The page's console, kept from its start for `logs`.
         if let Some(devtools) = self.web.devtools(page) {
             let logs = logs.clone();

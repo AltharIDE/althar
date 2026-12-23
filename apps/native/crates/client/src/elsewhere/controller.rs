@@ -59,6 +59,48 @@ pub enum UsageEvent {
     },
 }
 
+impl UsageEvent {
+    /// As usage data names it, with what it says: words of a fixed list alone (`WorkspaceUsageEvent`).
+    pub fn said(&self) -> serde_json::Value {
+        let ended = |outcome: &Outcome, done: &'static str| match outcome {
+            Outcome::Done => done,
+            Outcome::Failed => "failed",
+            Outcome::Cancelled => "cancelled",
+        };
+        let (name, properties) = match self {
+            UsageEvent::Pairing(outcome) => (
+                "home_pairing",
+                serde_json::json!({ "outcome": ended(outcome, "paired") }),
+            ),
+            UsageEvent::SshCheck(outcome) => (
+                "home_ssh_check",
+                serde_json::json!({ "outcome": ended(outcome, "verified") }),
+            ),
+            UsageEvent::WslCheck(outcome) => (
+                "home_wsl_check",
+                serde_json::json!({ "outcome": ended(outcome, "verified") }),
+            ),
+            UsageEvent::Connection { transport, outcome } => {
+                let transport = match transport {
+                    WorkspaceKind::Ssh => "ssh",
+                    WorkspaceKind::Https => "https",
+                    WorkspaceKind::Wsl => "wsl",
+                };
+                let outcome = match outcome {
+                    ConnectionOutcome::Connected => "connected",
+                    ConnectionOutcome::Failed => "failed",
+                    ConnectionOutcome::Disconnected => "disconnected",
+                };
+                (
+                    "home_connection",
+                    serde_json::json!({ "transport": transport, "outcome": outcome }),
+                )
+            }
+        };
+        serde_json::json!({ "name": name, "properties": properties })
+    }
+}
+
 /// How a check or a pairing ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -106,6 +148,8 @@ pub trait Glances {
     fn report(&self, owner: Owner, key: &str, projects: &Value) -> Result<(), String>;
     /// A window's report isn't live any more.
     fn drop_owner(&self, owner: Owner);
+    /// What is kept is on the disk once this returns, as the app quits.
+    fn flush(&self) {}
 }
 
 /// What the controller is made with.
@@ -399,6 +443,13 @@ impl Controller {
         self.checks.borrow_mut().clear();
     }
 
+    /// The app quits: what Manage workspaces draws by is on the disk.
+    pub fn flush(&self) {
+        if let Some(glances) = &self.options.glances {
+            glances.flush();
+        }
+    }
+
     pub fn list(&self) -> Result<Vec<RemoteWorkspace>, String> {
         self.options.store.list()
     }
@@ -409,6 +460,19 @@ impl Controller {
             return Ok(());
         }
         self.options.store.relayed(id, relays)
+    }
+
+    /// A workspace's projects, by its key: live where a window that told them is connected.
+    pub fn projects_of(&self, key: &str) -> Option<WorkspaceProjects> {
+        let live = |owner: Owner| {
+            self.windows.borrow().get(&owner).is_some_and(|window| {
+                matches!(
+                    window.state.connection,
+                    ConnectionState::Local | ConnectionState::Connected
+                )
+            })
+        };
+        self.options.glances.as_ref()?.projects_of(key, &live)
     }
 
     /// What the chip's menu and Manage workspaces show: the saved workspaces, how each window's stands (the best of the
@@ -429,21 +493,13 @@ impl Controller {
         let mut projects = BTreeMap::new();
         let mut opened = BTreeMap::new();
         if let Some(glances) = &self.options.glances {
-            let live = |owner: Owner| {
-                self.windows.borrow().get(&owner).is_some_and(|window| {
-                    matches!(
-                        window.state.connection,
-                        ConnectionState::Local | ConnectionState::Connected
-                    )
-                })
-            };
             let mut keys: Vec<String> = vec!["local".to_owned()];
             keys.extend(workspaces.iter().map(|one| one.workspace_id.clone()));
             keys.extend(glances.keys());
             let mut seen = HashSet::new();
             for key in keys {
                 if seen.insert(key.clone())
-                    && let Some(known) = glances.projects_of(&key, &live)
+                    && let Some(known) = self.projects_of(&key)
                 {
                     projects.insert(key, known);
                 }

@@ -748,6 +748,23 @@ mod tests {
         node
     }
 
+    /// A flat background over one with a gradient (`.way:hover` over `.wayClone`) takes the gradient's place too.
+    #[test]
+    fn a_colour_hovered_takes_the_place_of_a_gradient() {
+        static SETUP: Module = Module::new("setup/ProjectSetup/ProjectSetup.module.css");
+        let media = Media::desktop(tokens::Theme::light(), (900., 900.));
+        let way = |hovered| {
+            let mut way = node("button", &SETUP, &["way", "wayClone"]);
+            way.inline.push(("--ink".into(), "#1155aa".into()));
+            way.states = way.states.with(State::Hover, hovered);
+            style_of(way, &media)
+        };
+        assert!(way(false).extra.layers.as_ref().is_some());
+        let hovered = way(true);
+        assert!(hovered.extra.layers.is_none(), "{:?}", hovered.unread);
+        assert_eq!(background(&hovered), colour(tokens::Theme::light().n_2));
+    }
+
     /// A tree of the root and one element under it; the element's style.
     fn style_of(element: Node, media: &Media) -> Rc<Css> {
         let mut tree = Tree::default();

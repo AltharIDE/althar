@@ -77,8 +77,8 @@ pub struct Benches {
 impl Benches {
     pub fn new(saved: &Saved, scope: &Scope) -> Benches {
         Benches {
-            page: BenchWidth::new(saved.clone(), PAGE_BENCH, 1280., scope),
-            document: BenchWidth::new(saved.clone(), BENCH, 1280., scope),
+            page: BenchWidth::unmeasured(saved.clone(), PAGE_BENCH, scope),
+            document: BenchWidth::unmeasured(saved.clone(), BENCH, scope),
             board: None,
         }
     }

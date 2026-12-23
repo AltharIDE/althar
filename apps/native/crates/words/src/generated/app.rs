@@ -8865,6 +8865,9 @@ pub struct AppProjectsPageView {
     pub(crate) preview_loading: fn(f64) -> String,
     pub preview_failed: &'static str,
     pub gone: &'static str,
+    /// Why the built-in browser's engine, downloaded the first time a page opens, isn't there, or couldn't start or show the page.
+    pub engine: AppProjectsPageViewEngine,
+    pub try_again: &'static str,
     pub reload: &'static str,
     pub(crate) run_stopped: fn(Option<&str>) -> String,
     pub run_again: &'static str,
@@ -8941,6 +8944,18 @@ pub struct AppProjectsPageViewRefused {
     pub file: &'static str,
     pub scheme: &'static str,
     pub address: &'static str,
+}
+
+/// Why the built-in browser's engine, downloaded the first time a page opens, isn't there, or couldn't start or show the page.
+///
+/// `app.projects.pageView.engine`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngine {
+    pub unsupported: &'static str,
+    pub network: &'static str,
+    pub checksum: &'static str,
+    pub disk: &'static str,
+    pub start: &'static str,
 }
 
 /// `app.projects.pageTab`
