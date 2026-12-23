@@ -182,6 +182,8 @@ const workerReach = {
 /** A worker's update (workerUpdates). */
 const workerUpdates = {
   noneNewer: 'It found no newer release it trusts.',
+  /** Its updater stayed on another release than the one its workspace asked for. */
+  otherRelease: (on: string, asked: string) => `It’s still on ${on}, not ${asked} as asked.`,
   refused: 'Couldn’t ask it to update.',
   cancelRefused: 'It had started already, so it goes on.',
 }

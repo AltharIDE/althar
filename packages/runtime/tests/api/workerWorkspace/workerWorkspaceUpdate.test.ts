@@ -10,7 +10,13 @@ import {
   WORKER_VERSION_REFUSED,
   type AgentWorkerHello,
 } from '@althar/worker-protocol'
-import { isWorkerBusy, WORKER_UPDATE_LOST, WORKER_UPDATE_UNSUPPORTED, withWorkerUpdateTiming } from '@althar/worker-protocol/agent-runs'
+import {
+  isWorkerBusy,
+  WORKER_UPDATE_LOST,
+  WORKER_UPDATE_NO_RELEASE,
+  WORKER_UPDATE_UNSUPPORTED,
+  withWorkerUpdateTiming,
+} from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 
 import { testAgentWorker } from '../../../../worker-protocol/integration/workerAgentClient'
@@ -132,7 +138,7 @@ const homeOf = (release?: string) =>
     const standing = () => workspace.enrolled?.()?.find((one) => one.workerId === workerId)
     return { workerId, listener, workspace, connect, standing }
   })
-const aHome = homeOf()
+const aHome = homeOf('0.3.0')
 
 it.live('brings a worker that connects on another release to its own, and updates one at work anyway where asked', () =>
   Effect.scoped(
@@ -160,7 +166,7 @@ it.live('brings a worker that connects on another release to its own, and update
   ),
 )
 
-it.live('asks an idle worker at once, keeps work off it while it updates, and is done when it comes back on a new release', () =>
+it.live('asks an idle worker at once, keeps work off it while it updates, and is done when it comes back on its workspace’s release', () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { workerId, listener, workspace, connect, standing } = yield* aHome
@@ -186,13 +192,13 @@ it.live('asks an idle worker at once, keeps work off it while it updates, and is
 
       worker.send(said(AgentWorkerUpdateOutcome.STARTED))
       yield* until(Effect.sync(standing), (one) => one?.update?.state === 'started')
-      // Its updater restarts it: the stream drops, and it comes back on its new release.
+      // Its updater restarts it: the stream drops, and it comes back on the release its workspace asked for, its own.
       worker.close()
       yield* until(Effect.sync(standing), (one) => one?.connected === false)
       assert.deepInclude(standing(), { update: { state: 'started' } })
       const back = yield* connect()
-      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.1'))))?.case, 'hello')
-      assert.deepInclude(standing(), { connected: true, busy: false, release: '0.3.1', update: { state: 'done', version: '0.3.1' } })
+      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      assert.deepInclude(standing(), { connected: true, busy: false, release: '0.3.0', update: { state: 'done', version: '0.3.0' } })
     }),
   ),
 )
@@ -227,9 +233,14 @@ it.live('asks a worker at work once its run ends, on its next stream, and says w
       yield* Effect.promise(() => pending.then(() => undefined).catch(() => undefined))
       assert.isUndefined(yield* Effect.promise(() => worker.read()))
 
-      // Its next stream is between runs: asked there, it finds nothing newer, and is free again.
+      // Its next stream is between runs, on its workspace's release: what it was asked for, so done, and free again.
       const next = yield* connect()
       assert.strictEqual((yield* Effect.promise(() => next.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      const done = yield* until(Effect.sync(standing), (one) => one?.update?.state === 'done')
+      assert.deepInclude(done, { busy: false, update: { state: 'done', version: '0.3.0' } })
+
+      // Asked again there, it's told at once, and its updater finds nothing newer.
+      yield* workspace.update!(workerId)
       assert.strictEqual((yield* Effect.promise(() => next.read()))?.case, 'update')
       next.send(said(AgentWorkerUpdateOutcome.CURRENT, { version: '0.3.0' }))
       const current = yield* until(Effect.sync(standing), (one) => one?.update?.state === 'current')
@@ -405,6 +416,24 @@ it.live('refuses a worker that can’t be asked, fails one asked while away that
       // Connected, it's refused at once.
       assert.strictEqual(yield* Effect.flip(workspace.update!(workerId)), WORKER_UPDATE_UNSUPPORTED)
       assert.strictEqual(yield* Effect.flip(workspace.update!(`wrk_${'9'.repeat(32)}`)), 'This workspace has no such worker.')
+    }),
+  ),
+)
+
+it.live('never tells a worker to update where its workspace names no release to bring it to', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // A workspace naming none: told, its worker's updater would find no release asked, stay, and say it's current.
+      const { workerId, listener, workspace, connect, standing } = yield* homeOf()
+      const worker = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => worker.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      assert.strictEqual(yield* Effect.flip(workspace.update!(workerId)), WORKER_UPDATE_NO_RELEASE)
+      assert.strictEqual(yield* Effect.flip(workspace.update!(workerId, true)), WORKER_UPDATE_NO_RELEASE)
+      assert.deepInclude(standing(), { connected: true, busy: false })
+      assert.notProperty(standing(), 'update')
+      // Nothing reached it: the first it hears is the next run's start.
+      void listener.agentWorkers.start(workerId, { projectId, folderId, providerId: 'codex' }).catch(() => undefined)
+      assert.strictEqual((yield* Effect.promise(() => worker.read()))?.case, 'start')
     }),
   ),
 )

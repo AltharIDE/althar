@@ -12,11 +12,14 @@ import { useServices } from '../../data/Services'
 import { tasksOf } from './useWorkers'
 
 /*
- * A worker's update, as the window offers and runs it: the release its workspace
- * brings its workers to as they connect (`WorkspaceWorkers.release`; from an older
- * workspace, which names none, the newest published, which main reads as Add a
- * worker does), each worker's release against it, and what its workspace says of
- * its update (`WorkspaceWorker.update`), as the kit says it (`WorkerUpdateView`).
+ * A worker's update, as the window offers and runs it: the release its update
+ * really brings it to, which is its workspace's own, named to the worker as it
+ * is asked (`WorkspaceWorkers.release`), and never a newer one published that
+ * the workspace doesn't run, since its workers run its release and no other.
+ * From an older workspace, which names none, only a worker whose own updater
+ * moves to the newest published (0.3.4 or before) has a release to go to. Each
+ * worker's release against it, and what its workspace says of its update
+ * (`WorkspaceWorker.update`), as the kit says it (`WorkerUpdateView`).
  *
  * What the person pressed shows at once and holds, by worker, until a read
  * the workspace answered after taking it says so: a read that left before it
@@ -29,16 +32,32 @@ import { tasksOf } from './useWorkers'
 export const updateText = words.app.connections.workerUpdates
 
 /**
- * The release a workspace's workers are brought to: the workspace's own, as it says it; from an older workspace, which names none, the
- * newest published, where main can find it. Null where neither is known.
+ * The releases a workspace's workers update by: its own, which it names to each it asks (none from an older workspace), and
+ * the newest published, where main can find it, which its workers get only once the workspace runs it.
  */
-export const useWorkerRelease = (workers: WorkspaceWorkers | null | undefined): string | null => {
-  const named = workers?.release
-  const newest = useNewestWorkerRelease(
-    named === undefined && (workers?.workers ?? []).some((one) => one.release !== undefined || one.connected),
-  )
-  return named ?? newest
+export interface WorkerReleases {
+  readonly workspace: string | null
+  readonly published: string | null
 }
+
+/** The releases a workspace's workers update by, as it names its own and main finds the newest published. */
+export const useWorkerReleases = (workers: WorkspaceWorkers | null | undefined): WorkerReleases => {
+  const workspace = workers?.release ?? null
+  const published = useNewestWorkerRelease((workers?.workers ?? []).some((one) => one.release !== undefined || one.connected))
+  return { workspace, published }
+}
+
+/**
+ * The release a worker's update really brings it to: its workspace's own, the one its workspace names as it asks; from an older
+ * workspace, which names none, the newest published, but only for a worker whose own updater moves to that by itself (one that
+ * takes its workspace's release would be asked with none, and refuses). Null where it has none to go to.
+ */
+export const targetOf = (worker: WorkspaceWorker, releases: WorkerReleases): string | null =>
+  releases.workspace ?? (worker.takesNamedRelease === true ? null : releases.published)
+
+/** A newer release is published than the workspace runs: its workers get it only once the workspace updates, first. */
+export const workspaceFirst = (releases: WorkerReleases): boolean =>
+  releases.workspace !== null && releases.published !== null && newer(releases.published, releases.workspace)
 
 /** The newest worker release published, where main can find it: null where none is, or it can't be found out. */
 const useNewestWorkerRelease = (enabled = true): string | null => {
@@ -127,20 +146,20 @@ export const withIntents = (workers: WorkspaceWorkers | null, intents: ReadonlyM
       }
 
 /**
- * Where a worker's update stands, as the window shows it: none where it runs the newest and none was asked for, or
- * neither its release nor the newest is known.
+ * Where a worker's update stands, as the window shows it, against the release its update brings it to (`targetOf`): none where
+ * it runs that one and none was asked for, or neither its release nor that one is known.
  */
 export const workerUpdateOf = (
   worker: WorkspaceWorker,
-  newest: string | null,
+  target: string | null,
   refused?: string,
   cancelRefused?: string,
 ): WorkerUpdateView | undefined => {
-  // Behind the newest release; where it doesn't say its own, behind its workspace's, as one its workspace serves a version behind is.
+  // Behind that release; where it doesn't say its own, behind its workspace's, as one its workspace serves a version behind is.
   // One its workspace turns away for its release isn't connected, and its reach says to update it: not said twice.
   const behind =
-    newest !== null && (worker.release === undefined ? worker.connected && worker.behind === 'worker' : newer(newest, worker.release))
-  const to = newest ?? worker.release ?? ''
+    target !== null && (worker.release === undefined ? worker.connected && worker.behind === 'worker' : newer(target, worker.release))
+  const to = target ?? worker.release ?? ''
   // Update anyway moves only a worker whose updater can: an older one's waits for its runs whatever it's told.
   const anyway = worker.takesNamedRelease === true ? {} : { anyway: false }
   if (refused !== undefined) return { state: 'failed', to, message: refused }
@@ -173,22 +192,26 @@ export const workerUpdateOf = (
     case 'failed':
       return { state: 'failed', to, message: update.message }
     case 'current':
+      // Its updater stayed on another release than the one asked: failed, saying both, at once; one that says none, and is
+      // still behind, found nothing it trusts.
+      if (update.version !== undefined && target !== null && update.version !== target)
+        return { state: 'failed', to, message: updateText.otherRelease(update.version, target) }
       return behind ? { state: 'failed', to, message: updateText.noneNewer } : undefined
     case undefined:
-      if (!behind || newest === null) return undefined
+      if (!behind || target === null) return undefined
       return worker.updatesOnRequest === true
-        ? { state: 'offer', to: newest, ...(worker.release === undefined ? {} : { from: worker.release }) }
-        : { state: 'byItself', to: newest }
+        ? { state: 'offer', to: target, ...(worker.release === undefined ? {} : { from: worker.release }) }
+        : { state: 'byItself', to: target }
   }
 }
 
 /** The workspace's workers as their updates need them, for the kit's `fleetUpdate`. */
-export const updatingWorkersOf = (workers: WorkspaceWorkers | null, newest: string | null, said: Pressed): UpdatingWorker[] =>
+export const updatingWorkersOf = (workers: WorkspaceWorkers | null, releases: WorkerReleases, said: Pressed): UpdatingWorker[] =>
   (withIntents(workers, said.intents)?.workers ?? []).map((worker) => ({
     id: worker.workerId,
     name: workerName(worker),
     tasks: tasksOf(worker).map((task) => ({ title: task.title })),
-    update: workerUpdateOf(worker, newest, said.refused.get(worker.workerId), said.cancelRefused.get(worker.workerId)),
+    update: workerUpdateOf(worker, targetOf(worker, releases), said.refused.get(worker.workerId), said.cancelRefused.get(worker.workerId)),
   }))
 
 /** Whether any worker's update is asked for or under way: its workspace is read more often then. */

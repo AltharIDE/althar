@@ -292,6 +292,25 @@ describe('Computers, with updates', () => {
     expect(screen.getByText('0.2.2')).toBeTruthy()
     expect(screen.getByText('0.3.0 is out')).toBeTruthy()
   })
+
+  it('says, opened out, that the workspace updates first where a newer release is out than it runs, offering none', () => {
+    render(
+      <Computers
+        workspace={{ name: 'This Mac', load: LOAD_BUSY, agents: null }}
+        workers={{ enabled: true, list: [{ ...WORKER_FREE, release: '0.4.0' }] }}
+        opened={WORKER_FREE.id}
+        onOpen={() => undefined}
+        onAdd={() => undefined}
+        onRemove={() => undefined}
+        onUpdate={() => undefined}
+        newest="0.5.0"
+        workspaceFirst
+      />,
+    )
+    expect(screen.getByText('0.5.0 is out. The workspace updates first, then its workers.')).toBeTruthy()
+    expect(screen.queryByText('0.5.0 is out')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
+  })
 })
 
 describe('the bar’s Updates', () => {

@@ -9,7 +9,7 @@ import { LAST_WITHOUT_HOME_SETTINGS, newer } from '../../../workspaces/workspace
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { useUpdate } from '../../shared/window/useUpdate'
-import { updating, updatingWorkersOf, usePressed, useWorkerRelease, useWorkerUpdates } from '../../shared/computers/workerUpdates'
+import { updating, updatingWorkersOf, usePressed, useWorkerReleases, useWorkerUpdates } from '../../shared/computers/workerUpdates'
 import { useWorkspaceName, useWorkspaceUpdating } from '../workspaces/useWorkspaces'
 import { hideUpdate, useHiddenUpdates } from './hidden'
 import { appRow, homeRow, whereStill, workersRow } from './rows'
@@ -18,8 +18,8 @@ import { appRow, homeRow, whereStill, workersRow } from './rows'
  * Every update in the window's bar, left of CPU and MEM, under one glyph
  * (the kit's Updates), in place of Althar's own line: Althar's update on this
  * computer; the window's workspace's, where that's another computer and a newer
- * release is out; and the workspace's workers', against the newest worker
- * release. The workers are read once a minute, and every few seconds while
+ * release is out; and the workspace's workers', against the release it brings
+ * them to, its own. The workers are read once a minute, and every few seconds while
  * an update of theirs is asked for or under way. Each row is put aside until
  * its next release; with none left, the bar says for a moment where they
  * still are, a way there.
@@ -62,10 +62,10 @@ export function BarUpdates() {
     retry: false,
   })
   const workers = workersRead.data ?? null
-  const newest = useWorkerRelease(workers)
+  const releases = useWorkerReleases(workers)
   const pressed = usePressed()
   const updates = useWorkerUpdates()
-  const list = updatingWorkersOf(workers, newest, pressed)
+  const list = updatingWorkersOf(workers, releases, pressed)
   const counted = list.filter((one) => one.update !== undefined).length
 
   const hidden = useHiddenUpdates()
@@ -79,7 +79,7 @@ export function BarUpdates() {
   const versions: Record<UpdateKind, string> = {
     app: app.ready?.version ?? '',
     workspace: workspaceNewest ?? '',
-    workers: newest ?? '',
+    workers: releases.workspace ?? releases.published ?? '',
   }
   const rows = [
     appRow(app.ready),
