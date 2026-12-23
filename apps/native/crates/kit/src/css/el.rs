@@ -5086,6 +5086,64 @@ mod tests {
         assert_eq!(width(cx, Role::Table), 300.);
     }
 
+    /// Words in what the keys reach but is no control, a table that scrolls, are selected from a press on it, which gives it
+    /// the focus; and a button's press selects nothing, as ever.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn selects_words_in_what_takes_the_focus_and_does_nothing() {
+        use crate::text::{Selection, selectable, selection::words_in};
+        let mut app = app();
+        let selection = app.update(|cx| gpui_kit::AppContext::new(cx, |_| Selection::new()));
+        let (table, control) = app.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let held = (selection.clone(), table.clone());
+        let cx = open(&mut app, move |_, cx| {
+            let (selection, table) = held.clone();
+            let holder = table.clone();
+            let lines = El::new()
+                .id("page")
+                .style("position", "absolute")
+                .style("inset", "0")
+                .child(
+                    El::new()
+                        .style("line-height", "20px")
+                        .on(div().id("table").track_focus(&table))
+                        .element(Holding(holder))
+                        .text("Two words"),
+                )
+                .child(
+                    El::new()
+                        .style("line-height", "20px")
+                        .on(div().id("control").track_focus(&control))
+                        .text("Press me"),
+                );
+            #[derive(gpui_kit::IntoElement)]
+            struct Holding(gpui_kit::FocusHandle);
+            impl gpui_kit::RenderOnce for Holding {
+                fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+                    words_in(&self.0, cx);
+                    El::new()
+                }
+            }
+            let _ = cx;
+            selectable(&selection, lines).into_any_element()
+        });
+        let mut drag = |y: f32| {
+            let at = |x: f32| point(px(x), px(y));
+            cx.simulate_mouse_down(at(0.), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(at(300.), Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(at(300.), MouseButton::Left, Modifiers::none());
+            frame(cx);
+            cx.update(|window, cx| (selection.read(cx).text(), table.is_focused(window)))
+        };
+        assert_eq!(drag(8.), ("Two words".to_owned(), true));
+        assert!(!drag(28.).1);
+        assert_eq!(
+            drag(28.).0,
+            "Two words",
+            "a control's press leaves what is selected"
+        );
+    }
+
     /// Words the engine draws are selected as a browser's are: dragged over from one block to the next, a word pressed
     /// twice, and what says `user-select: none` left out; with the elements they stand in.
     #[cfg(feature = "test-support")]
@@ -5177,7 +5235,7 @@ mod tests {
                         Said::Element { standing, children } => {
                             walk(children, &format!("{under}/{}", standing.tag), found)
                         }
-                        Said::Words { text, selected } => found.push(format!(
+                        Said::Words { text, selected, .. } => found.push(format!(
                             "{under}: {text}{}",
                             if selected.is_some() { " *" } else { "" }
                         )),

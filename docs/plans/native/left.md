@@ -72,7 +72,6 @@ leading the bar.
 ## What a browser gives by itself
 
 - Spelling, underlined and corrected.
-- Rich text on the clipboard: copied words lose their bold, links, lists and tables where they are pasted.
 - Text or a link dragged in from another app.
 - On Linux, words selected are not the primary selection, and the middle button doesn't paste it.
 - The caret blinks at 500 ms whatever the system says; on Windows the middle button doesn't scroll (both to check).

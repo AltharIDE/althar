@@ -652,6 +652,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+145. **Words go on the clipboard as HTML beside their text** (`gpui`, and each `gpui_platform_*`). `ClipboardString` had
+    text alone, so what was copied lost its bold, links, lists and tables where it was pasted. It may have HTML too, written
+    as each system has it: `text/html` on X11 and Wayland, `public.html` on a Mac, and Windows' "HTML Format" with its head
+    of offsets. It is only written: a paste into the app reads the text.
 
 ### What the patches don't do yet
 
