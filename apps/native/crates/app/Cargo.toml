@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# The window as the conformance suite reads a story (hooks/case.rs).
+althar-case = { path = "../case", optional = true }
 althar-client = { path = "../client" }
 althar-contract = { path = "../contract" }
 # The theme the driver shows the window in (`appearance light`), as the kit's parts read it, and the kit's root type,
@@ -127,10 +129,12 @@ image = { version = "=0.25.10", default-features = false, features = ["ico", "pn
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
 test-hooks = [
+  "dep:althar-case",
   "dep:althar-kit-thread",
   "image/png",
   "dep:althar-kit-coordinator",
   "althar-kit-coordinator/test-hooks",
+  "althar-kit-home/test-hooks",
   "gpui-kit/driver",
   "althar-kit/test-support",
   "althar-shell/test-hooks",

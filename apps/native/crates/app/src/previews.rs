@@ -121,7 +121,7 @@ impl Previews {
                 title: Some(words().main.app.preview.title.into()),
                 ..Default::default()
             }),
-            app_id: Some("althar".into()),
+            app_id: Some(althar_shell::desktop_id().into()),
             icon: crate::window_icon(),
             ..Default::default()
         };

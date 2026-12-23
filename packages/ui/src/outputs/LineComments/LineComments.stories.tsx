@@ -91,6 +91,19 @@ export const Empty: Story = {
   },
 }
 
+/** By key: the arrows go from number to number, and Shift takes the lines with them, the box under them. */
+export const ByKey: Story = {
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    body.getByRole('button', { name: 'Comment on line 22' }).focus()
+    await userEvent.keyboard('{ArrowDown}')
+    await expect(body.getByRole('button', { name: 'Comment on line 23' })).toHaveFocus()
+    await expect(body.queryByRole('textbox')).toBeNull()
+    await userEvent.keyboard('{ArrowUp}{Shift>}{ArrowDown}{/Shift}')
+    await waitFor(() => expect(body.getByRole('textbox', { name: 'Comment on lines 22–23' })).toHaveFocus())
+  },
+}
+
 /** Comments gathered before sending: each a note under its lines, numbered as its chip in the composer is; Send takes them all. */
 export const Gathering: Story = {
   args: { comments: GATHERED },
