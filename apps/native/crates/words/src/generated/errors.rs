@@ -945,6 +945,8 @@ pub struct ErrorsProject {
     pub folder_refused: ErrorsProjectFolderRefused,
     /// Why a repository couldn't be cloned, by why.
     pub clone_refused: ErrorsProjectCloneRefused,
+    /// The computer the work is on has no git, by its system: how to get it there. An app open on Windows doesn't see what was installed since.
+    pub git_missing: ErrorsProjectGitMissing,
     /// Why a project's repository couldn't be put on a host, by why.
     pub publish_refused: ErrorsProjectPublishRefused,
     /// A new repository that can't be made where asked.
@@ -1018,6 +1020,7 @@ impl ErrorsProjectFolderRefused {
 pub struct ErrorsProjectCloneRefused {
     pub(crate) sso: fn(&Remote<'_>) -> String,
     pub(crate) not_found: fn(&Remote<'_>) -> String,
+    pub(crate) unreachable: fn(&Remote<'_>) -> String,
     pub(crate) failed: fn(&Remote<'_>) -> String,
     pub(crate) unknown: fn() -> Option<String>,
 }
@@ -1030,6 +1033,10 @@ impl ErrorsProjectCloneRefused {
         crate::js::Whole::whole((self.not_found)(arg0))
     }
 
+    pub fn unreachable(&self, arg0: &Remote<'_>) -> String {
+        crate::js::Whole::whole((self.unreachable)(arg0))
+    }
+
     pub fn failed(&self, arg0: &Remote<'_>) -> String {
         crate::js::Whole::whole((self.failed)(arg0))
     }
@@ -1037,6 +1044,17 @@ impl ErrorsProjectCloneRefused {
     pub fn unknown(&self) -> Option<String> {
         crate::js::Whole::whole((self.unknown)())
     }
+}
+
+/// The computer the work is on has no git, by its system: how to get it there. An app open on Windows doesn't see what was installed since.
+///
+/// `errors.project.gitMissing`
+#[derive(Clone, Copy)]
+pub struct ErrorsProjectGitMissing {
+    pub macos: &'static str,
+    pub windows: &'static str,
+    pub linux: &'static str,
+    pub unknown: Option<&'static str>,
 }
 
 /// Why a project's repository couldn't be put on a host, by why.

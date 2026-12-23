@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, ConnectGuideEmail to ErrorCodePersonRequired.
+//! The wire's types, ConnectGuideEmail to ErrorCodePairingRefused.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -867,6 +867,7 @@ tagged_union! {
         ConnectorFailed(ErrorCodeConnectorFailed) = "ConnectorFailed",
         PushRefused(ErrorCodePushRefused) = "PushRefused",
         GitFailed(ErrorCodeGitFailed) = "GitFailed",
+        GitMissing(ErrorCodeGitMissing) = "GitMissing",
         SignOutFailed(ErrorCodeSignOutFailed) = "SignOutFailed",
         AccountRefused(ErrorCodeAccountRefused) = "AccountRefused",
         OutwardUncertain(ErrorCodeOutwardUncertain) = "OutwardUncertain",
@@ -1374,6 +1375,7 @@ open_literals! {
     pub enum ErrorCodeCloneRefusedWhy / Unknown {
         Sso = "sso",
         NotFound = "not_found",
+        Unreachable = "unreachable",
         Failed = "failed",
     }
 }
@@ -1727,6 +1729,26 @@ pub struct ErrorCodeGitFailed {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Part of `ErrorCode`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ErrorCodeGitMissing {
+    #[serde(rename = "_tag")]
+    pub tag: Lit<{ lit::GIT_MISSING }>,
+    pub on: ErrorCodeGitMissingOn,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+open_literals! {
+    /// Part of `ErrorCode`, as the wire has it. A newer workspace may send others: `Unknown` holds one.
+    pub enum ErrorCodeGitMissingOn / Unknown {
+        Macos = "macos",
+        Windows = "windows",
+        Linux = "linux",
+    }
 }
 
 /// Part of `ErrorCode`, as the wire has it.
@@ -2141,26 +2163,6 @@ pub struct ErrorCodePairingRefused {
     #[serde(rename = "_tag")]
     pub tag: Lit<{ lit::PAIRING_REFUSED }>,
     pub why: ErrorCodePairingRefusedWhy,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-open_literals! {
-    /// Part of `ErrorCode`, as the wire has it. A newer workspace may send others: `Unknown` holds one.
-    pub enum ErrorCodePairingRefusedWhy / Unknown {
-        Code = "code",
-        TooMany = "too_many",
-        Unreachable = "unreachable",
-    }
-}
-
-/// Part of `ErrorCode`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ErrorCodePersonRequired {
-    #[serde(rename = "_tag")]
-    pub tag: Lit<{ lit::PERSON_REQUIRED }>,
-    pub why: ErrorCodePersonRequiredWhy,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

@@ -14,7 +14,7 @@ use std::{
 use std::path::PathBuf;
 
 use super::page::with_spans;
-use althar_kit::observe;
+use althar_kit::{clock, observe};
 use anyhow::{Result, bail};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, DispatchPhase,
@@ -263,6 +263,7 @@ impl Host for Tree<'_> {
                     (self.cx.clone()).update_window(window, |_, window, _| observe::drawn(window))
                 };
                 let before = drawn()?;
+                clock::pass(*by);
                 self.cx.executor().advance_clock(*by);
                 self.cx.run_until_parked();
                 Ok(Done {
@@ -317,6 +318,7 @@ impl Host for Headless<'_> {
     fn apply(&mut self, op: &Op) -> Result<Done> {
         match op {
             Op::Tick(by) => {
+                clock::pass(*by);
                 self.cx.advance_clock(*by);
                 self.cx.run_until_parked();
                 Ok(Done::default())

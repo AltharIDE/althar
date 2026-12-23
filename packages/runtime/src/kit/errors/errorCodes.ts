@@ -54,7 +54,6 @@ const BARE = [
   'NothingToWaitFor',
   'NotHeld',
   'RulesChanged',
-  'GitFailed',
   'OutwardUncertain',
   'DraftUntitled',
   'CommandIdReused',
@@ -190,10 +189,14 @@ const made = (error: unknown): unknown => {
         ...(why === 'repositories_inside' && Array.isArray(fieldOf(error, 'names')) ? { names: strings(error, 'names') } : {}),
       }
     }
+    case 'GitFailed': {
+      const on = text(error, 'missing')
+      return on === '' ? { _tag: tag } : { _tag: 'GitMissing', on }
+    }
     case 'CloneRefused':
       return {
         _tag: tag,
-        why: oneOf(fieldOf(error, 'reason'), ['sso', 'not_found'], 'failed'),
+        why: oneOf(fieldOf(error, 'reason'), ['sso', 'not_found', 'unreachable'], 'failed'),
         remote: text(error, 'remote'),
         host: text(error, 'host'),
       }

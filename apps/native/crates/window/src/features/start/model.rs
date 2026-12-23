@@ -5,7 +5,7 @@
 //! the runtime has them: what didn't go through comes back with that read, and the error says why. One signed out or
 //! removed offers its agent's models no more, so they are read again too.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use althar_client::reads::{Again, Watch, keys};
@@ -44,6 +44,9 @@ struct Inner {
     /// An account whose removal couldn't sign it out, which can be removed anyway.
     unremoved: Option<String>,
     install_failed: HashMap<String, String>,
+    /// Those pressed to download and not answered yet: each shows as downloading from the press, since the read sent
+    /// after it may land before the runtime has started.
+    started: HashSet<String>,
     /// How many times the agents were read here: a read that found nothing changed moves it on too.
     checked: u64,
 }
@@ -157,6 +160,12 @@ impl StartModel {
                     (change.show)(agent);
                 }
             }
+            for agent in &mut agents {
+                let pressed = inner.started.contains(&agent.id);
+                if let Some(download) = agent.download.as_mut().filter(|_| pressed) {
+                    download.installing = true;
+                }
+            }
         });
         Some(agents)
     }
@@ -216,11 +225,13 @@ impl StartModel {
         self.inner.get().unremoved.clone()
     }
 
-    /// Downloads an agent Althar can fetch, then asks the agents again; its row says it downloads as soon as the runtime
-    /// starts it, read from the press.
+    /// Downloads an agent Althar can fetch, then asks the agents again; its row says it downloads from the press until
+    /// the download is answered.
     pub fn install(&self, agent_id: &str) {
-        self.inner
-            .update_if(|inner| inner.install_failed.remove(agent_id).is_some());
+        self.inner.update(|inner| {
+            inner.install_failed.remove(agent_id);
+            inner.started.insert(agent_id.to_owned());
+        });
         let done = self
             .workspace
             .calls()
@@ -238,10 +249,15 @@ impl StartModel {
             let (done, ()) = futures_lite::future::zip(done, first).await;
             if let Err(failed) = done {
                 inner.update(|inner| {
-                    inner.install_failed.insert(agent_id, failed.words());
+                    inner
+                        .install_failed
+                        .insert(agent_id.clone(), failed.words());
                 });
             }
             last.await;
+            inner.update(|inner| {
+                inner.started.remove(&agent_id);
+            });
         });
     }
 

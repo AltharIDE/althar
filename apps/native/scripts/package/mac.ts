@@ -84,6 +84,23 @@ export const layOut = (
   }
 }
 
+/** The Developer ID a keychain signs Althar by, out of what `security find-identity -v` says of it: its hash. */
+export const developerIdIn = (said: string): string | undefined => /^\s*\d+\) ([0-9A-F]{40}) "Developer ID Application: /m.exec(said)?.[1]
+
+/**
+ * Who signs: ALTHAR_MAC_IDENTITY, a Developer ID Application's name or hash; else the one in the keychain CSC_KEYCHAIN names, as a
+ * release's job makes one; else nobody (`-`, ad hoc).
+ */
+export const signer = (): string => {
+  const asked = process.env.ALTHAR_MAC_IDENTITY?.trim() ?? ''
+  if (asked !== '') return asked
+  const keychain = process.env.CSC_KEYCHAIN ?? ''
+  if (process.platform !== 'darwin' || keychain === '') return '-'
+  const found = developerIdIn(execFileSync('security', ['find-identity', '-v', '-p', 'codesigning', keychain], { encoding: 'utf8' }))
+  if (found === undefined) throw new Error(`${keychain} holds no Developer ID Application.`)
+  return found
+}
+
 const JIT = 'com.apple.security.cs.allow-jit'
 const UNSIGNED_MEMORY = 'com.apple.security.cs.allow-unsigned-executable-memory'
 const ANY_LIBRARY = 'com.apple.security.cs.disable-library-validation'
@@ -101,6 +118,13 @@ export const entitlementsFor = (inApp: string, adHoc: boolean, arch: string): Re
     return [JIT, ...(arch === 'x64' ? [UNSIGNED_MEMORY] : []), ...(adHoc ? [ANY_LIBRARY] : [])]
   if (inApp.startsWith(join('Contents', 'Frameworks'))) return [JIT, ANY_LIBRARY]
   return []
+}
+
+/** Signs the disk image as the app in it is. */
+export const signDmg = (dmg: string, identity: string) => {
+  const keychain = process.env.CSC_KEYCHAIN ?? ''
+  const from = keychain === '' ? [] : ['--keychain', keychain]
+  execFileSync('codesign', ['--force', '--sign', identity, '--timestamp', ...from, dmg], { stdio: 'inherit' })
 }
 
 /** Signs the app as `identity` ('-' for ad hoc), from the keychain named in CSC_KEYCHAIN where one is, and checks the whole of it. */
