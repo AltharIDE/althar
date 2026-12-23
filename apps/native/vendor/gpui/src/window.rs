@@ -9811,7 +9811,10 @@ impl Window {
         }
     }
 
-    fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
+    /// Where what is laid out at `bounds` is, for assistive technology: in the window's device pixels, where the scale it is
+    /// painted at ([`Self::with_paint_scale`]) puts it.
+    pub(crate) fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
+        let bounds = self.paint_scale.map_bounds(bounds);
         let scale = self.scale_factor();
         accesskit::Rect {
             x0: f64::from(bounds.left().0 * scale),
@@ -13987,6 +13990,31 @@ mod tests {
         cx.simulate_window_scale_factor_change(window.into(), 1.);
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
+    }
+
+    /// What is in a scaled box is where it shows for assistive technology too, and is pressed there.
+    #[gpui::test]
+    fn test_a_scaled_node_says_where_it_shows(cx: &mut TestAppContext) {
+        struct Scaled;
+        impl Render for Scaled {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let button = div()
+                    .id("button")
+                    .role(crate::Role::Button)
+                    .w(px(100.))
+                    .h(px(40.));
+                div().child(crate::scaled(div().w(px(100.)).child(button), 0.5))
+            }
+        }
+        let (_, cx) = cx.add_window_view(|_, _| Scaled);
+        cx.simulate_accessibility_activation();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let shown = Bounds::new(point(px(25.), px(10.)), size(px(50.), px(20.)));
+            let bounds: Vec<_> = window.a11y.node_bounds.values().copied().collect();
+            assert!(bounds.contains(&shown), "{bounds:?}");
+        });
     }
 
     /// An icon in a scaled box is as large as the scale makes it and where it puts it, not put on whole pixels again.
