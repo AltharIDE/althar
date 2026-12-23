@@ -203,11 +203,13 @@ const described = (steps: ReadonlyArray<Step>): string =>
     })
     .join('.')
 
+/** ImageMagick, by its own name off Linux: `convert` is another program on Windows. */
+export const MAGICK = process.platform === 'linux' ? 'convert' : 'magick'
+
 /** Where the window was shot, cropped to `box` (logical px, at the window's `scale`). */
 const crop = (shot: string, path: string, box: { x: number; y: number; width: number; height: number }, scale: number) => {
   const [x, y, width, height] = [box.x, box.y, box.width, box.height].map((one) => Math.round(one * scale))
-  // ImageMagick by its own name off Linux: `convert` is another program on Windows.
-  execFileSync(process.platform === 'linux' ? 'convert' : 'magick', [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
+  execFileSync(MAGICK, [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
 }
 
 /** The native app's X window, found by the process that made it, with xdotool. */
@@ -234,6 +236,9 @@ const xShot = (pid: number, path: string) => execFileSync('import', ['-window', 
 export const NAMED = new WeakMap<Win, { name: string }>()
 
 export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<string, unknown>>>()
+
+/** Each app's window on the X display, by its process, as xdotool names it (frame.ts). */
+export const X_WINDOW = new WeakMap<App, () => string>()
 
 /** Each app's environment besides the specs' own, which its next start is given (hooks.ts, `setClock`). */
 export const ENV = new WeakMap<App, Record<string, string>>()
@@ -439,7 +444,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const middleShows = (now: Tree, found: Found) => {
       const [box, view] = [boundsOf(found), seenThrough(now, found)]
       const middle = box.y + box.height / 2
-      return middle >= view.y && middle <= view.y + view.height
+      // The edge itself is past the last row a press can land on.
+      return middle >= view.y && middle < view.y + view.height
     }
     /**
      * Whether a button floats over a part's middle, where it is pressed: a pill over the end of the thread that scrolls the part.
@@ -1077,7 +1083,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     running,
     ended: () => ended,
     pasteFile: async (field, path) => {
-      await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      // Copied by another program, as File Explorer does: GPUI puts no files on Windows' clipboard, only takes them.
+      if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
+      else await hooks.ask(`copy files ${JSON.stringify([path])}`)
       await field.press('ControlOrMeta+v')
     },
     clipboardText: async () => ((await hooks.ask('clipboard')) as { readonly text: string | null }).text ?? '',
@@ -1088,6 +1096,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
   }
   NATIVE.set(made, (command) => hooks.ask(command))
+  X_WINDOW.set(made, () => {
+    if (child.pid === undefined) throw new Error('The native app doesn’t run')
+    return xWindow(child.pid)
+  })
   ENV.set(made, kept)
   return made
 }
