@@ -496,6 +496,12 @@ impl ArtifactDrawing {
 
 type Laid = Rc<RefCell<Option<Rc<DrawingPlan>>>>;
 
+/// How far on what is drawn is, `run` ms after it was put up: it starts counting at the frame after, as the web's
+/// first `requestAnimationFrame` does.
+fn drawn_at(run: f64) -> f64 {
+    (run - 1000. / 60.).max(0.)
+}
+
 impl RenderOnce for ArtifactDrawing {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ArtifactDrawing { id, props, class } = self;
@@ -505,7 +511,7 @@ impl RenderOnce for ArtifactDrawing {
         // Still where asked, with motion reduced, and while loops are held at their start.
         let moving = !props.still && !cx.reduce_motion() && !loops::held();
         let t = match moving {
-            true => loops::running(id.clone(), window, cx).as_secs_f64() * 1000.,
+            true => drawn_at(loops::running(id.clone(), window, cx).as_secs_f64() * 1000.),
             false => STILL_AT,
         };
         let laid: Laid = window

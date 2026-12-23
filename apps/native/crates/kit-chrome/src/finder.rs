@@ -396,6 +396,14 @@ impl RenderOnce for Finder {
                 // A press in the box is not one on the scrim under it.
                 .occlude()
                 .capture_key_down(keys))
+            // The page under it is not read while it is open, as Radix hides it.
+            .finish(|dialog| {
+                let covers = Aria {
+                    covers: true,
+                    ..Aria::default()
+                };
+                dialog.aria(covers).observe().into_any_element()
+            })
             // `<VisuallyHidden><Dialog.Title>`: a heading in a box of no size.
             .child(
                 El::new()
@@ -574,7 +582,14 @@ impl RenderOnce for SearchDialog {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(dialog.observe()),
+                    .child(
+                        dialog
+                            .aria(Aria {
+                                covers: true,
+                                ..Aria::default()
+                            })
+                            .observe(),
+                    ),
             )
             .into_any_element();
         deferred(
@@ -636,7 +651,14 @@ fn row_of(
         .id((id.clone(), format!("row-{index}")))
         .attr("aria-selected", on.to_string())
         .on(host)
-        .observed()
+        .finish(move |row| {
+            row.aria(Aria {
+                active: on,
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element()
+        })
         .child(head);
     if meta {
         let mut line = el(&STYLES, "meta").tag("span");
