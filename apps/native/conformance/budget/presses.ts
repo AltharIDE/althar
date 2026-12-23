@@ -116,6 +116,31 @@ const toolsOf = (app: NativeDriver, log: string) => {
         .matchAll(/frame duration: (\S+)/g),
     ].map(([, said = '']) => ms(said))
   /** Says a row of what `act` took: the frames drawn meanwhile, and the presses it timed. */
+  /**
+   * Presses made by the pointer itself, in the window on the display, where `at` says for each: from the button's event to
+   * the frame that shows what it did in the system's hands, by the engine's own clock (`Took::Press`).
+   */
+  const real = (times: number, at: (press: number) => Promise<string>, then?: () => Promise<unknown>) => async () => {
+    const took: number[] = []
+    const shown = xWindow(app)
+    if (shown === undefined) throw new Error('The window isn’t on the display')
+    execFileSync('xdotool', ['windowmove', shown, '0', '0'], { env: process.env })
+    await sleep(300)
+    for (let i = 0; i < times; i++) {
+      const [x = '', y = ''] = (await at(i)).split(' ')
+      execFileSync('xdotool', ['mousemove', x, y], { env: process.env })
+      await sleep(600)
+      await app.ask('presses')
+      execFileSync('xdotool', ['click', '1'], { env: process.env })
+      await sleep(700)
+      const { presses } = (await app.ask('presses')) as unknown as { presses: ReadonlyArray<{ event: string; ms: number }> }
+      const up = presses.findLast((press) => press.event === 'pointerup')
+      if (up === undefined) throw new Error('The window heard no press of the pointer')
+      took.push(up.ms)
+      await then?.()
+    }
+    return took
+  }
   const row = async (what: string, act: () => Promise<ReadonlyArray<number> | undefined>, seconds?: number) => {
     const from = statSync(log).size
     const presses = await act()
@@ -172,7 +197,7 @@ const toolsOf = (app: NativeDriver, log: string) => {
       await sleep(150)
     }
   }
-  return { row, parts, found, click, middle }
+  return { row, real, parts, found, click, middle }
 }
 
 const only = values.only.split(',')
@@ -192,7 +217,7 @@ try {
   mkdirSync(out, { recursive: true })
   if (!existsSync(command[0] ?? '')) throw new Error(`No native app at ${command[0]}`)
   for (const by of ['picker', 'pointer'].filter((one) => only.includes(one)))
-    await on('ten-tasks', async (app, { row, found, click, middle }) => {
+    await on('ten-tasks', async (app, { row, real, found, click, middle }) => {
       await app.ask('open settings tasks')
       await sleep(1000)
       await click(/^Tune$/, 4)
@@ -229,41 +254,9 @@ try {
         await loaded(() => row('The same, every core busy', press(20)))
         return
       }
-      // By the pointer itself: the driver draws five frames of its own, each whole, for every press it makes. Its clock
-      // starts as a press is asked for, of nothing here, and what goes by before the button is pressed is taken off.
-      const real = (times: number) => async () => {
-        const pointer = Bun.spawn(['xdotool', '-'], { stdin: 'pipe', env: { ...process.env } })
-        const xdo = (line: string) => {
-          pointer.stdin.write(`${line}\n`)
-          void pointer.stdin.flush()
-        }
-        const took: number[] = []
-        xdo(`windowmove ${xWindow(app)} 0 0`)
-        await sleep(300)
-        for (let i = 0; i < times; i++) {
-          const [now] = await found(new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
-          if (now === undefined) break
-          await app.ask(`timed ${name}`)
-          xdo(`mousemove ${middle(now)}`)
-          await sleep(600)
-          const asked = performance.now()
-          await app.ask('click "nothing by this name"').catch(() => undefined)
-          await sleep(200)
-          const pressed = performance.now()
-          xdo('click 1')
-          let ms: unknown = null
-          for (let tries = 0; ms === null && tries < 50; tries++) {
-            await sleep(100)
-            ms = (await app.ask('took')).ms
-          }
-          if (ms === null) throw new Error('A press of the pointer changed nothing')
-          took.push(Number(ms) - (pressed - asked))
-        }
-        pointer.kill()
-        return took
-      }
-      await row('Model picker, pressed by the pointer itself', real(12))
-      await loaded(() => row('The same, every core busy', real(12)))
+      const at = async () => middle((await found(new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)))[0] as Part)
+      await row('Model picker, pressed by the pointer itself', real(12, at))
+      await loaded(() => row('The same, every core busy', real(12, at)))
       await row('The pointer over its rows', async () => {
         for (let i = 0; i < 60; i++) {
           await app.ask(`move ${first.bounds.x - 200} ${300 + (i % 12) * 34}`)
@@ -336,7 +329,7 @@ try {
       })
     })
   if (only.includes('board'))
-    await on('board-1200', async (app, { row }) => {
+    await on('board-1200', async (app, { row, real, found, middle }) => {
       const { projects } = JSON.parse(readFileSync(join(out, 'seeds', 'board-1200.json'), 'utf8')) as {
         projects: ReadonlyArray<{ id: string }>
       }
@@ -353,6 +346,23 @@ try {
           return undefined
         },
         5,
+      )
+      // Between two projects' tabs, and into a card's task and back.
+      const button = async (label: RegExp) => middle((await found(label, 'button'))[0] as Part)
+      await row(
+        'A tab, pressed by the pointer itself',
+        real(12, (press) => button(press % 2 === 0 ? /^Project 13$/ : /^Project 1$/)),
+      )
+      await row(
+        'A card of the board, pressed so',
+        real(
+          8,
+          () => button(/^Task 40$/),
+          async () => {
+            await app.ask(`open project ${projects[0]?.id}`)
+            await sleep(500)
+          },
+        ),
       )
     })
 } finally {

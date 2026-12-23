@@ -150,6 +150,79 @@ impl Element for Rotated {
     }
 }
 
+/// `child` with its words and icons leaning by `lean` quarter turns about `origin`, a point of its box in shares of its
+/// width and height, as `transform: skewX(-6deg)` leans a name not given yet: laid out where it is, upright.
+pub(super) struct Leaning {
+    child: AnyElement,
+    lean: f32,
+    origin: Point<f32>,
+}
+
+impl Leaning {
+    pub(super) fn new(child: AnyElement, lean: f32, origin: Point<f32>) -> Leaning {
+        Leaning {
+            child,
+            lean,
+            origin,
+        }
+    }
+}
+
+impl Element for Leaning {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let pivot = point(
+            bounds.left() + bounds.size.width * self.origin.x,
+            bounds.top() + bounds.size.height * self.origin.y,
+        );
+        let child = &mut self.child;
+        window.with_paint_skew(radians(self.lean * FRAC_PI_2), pivot, |window| {
+            child.paint(window, cx)
+        });
+    }
+}
+
 impl Element for Turned {
     /// The size it is laid out in, before the turn.
     type RequestLayoutState = Size<Pixels>;
