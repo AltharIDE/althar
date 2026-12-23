@@ -211,7 +211,8 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
         try {
           return !(readFileSync(proc, 'utf8').split(') ')[1] ?? '').startsWith('Z ')
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+          // Gone before its file is opened, or between that and its read.
+          if (['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) return false
           throw error
         }
       }

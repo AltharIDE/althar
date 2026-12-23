@@ -1778,6 +1778,8 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// What the scene moves by, and since when: for a picture of it, taken with no app at hand.
+    scene_clock: (crate::BackgroundExecutor, Instant),
     /// How many frames it has shown.
     presented: usize,
     /// Who hears how long each frame and each press took ([`Window::on_took`]).
@@ -3224,6 +3226,7 @@ impl Window {
             hovered,
             needs_present,
             scene_animation_interval,
+            scene_clock: (cx.background_executor().clone(), cx.synced_animation_epoch),
             presented: 0,
             took: None,
             presses: SmallVec::new(),
@@ -4106,13 +4109,19 @@ impl Window {
         self.next_frame.scene.end_loop()
     }
 
-    pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
-        self.rendered_frame.scene.advance_animations(elapsed);
-        let now = cx.background_executor().now();
-        self.rendered_frame.scene.advance_loops(now);
+    pub(crate) fn advance_scene_animations(&mut self, _: &App) {
+        let now = self.pose_scene();
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval(now));
+    }
+
+    /// Moves what the scene moves to where it is now, and says when that is.
+    fn pose_scene(&mut self) -> Instant {
+        let (clock, since) = &self.scene_clock;
+        let now = clock.now();
+        self.rendered_frame.scene.advance_animations(now - *since);
+        self.rendered_frame.scene.advance_loops(now);
+        now
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4276,7 +4285,9 @@ impl Window {
         target_os = "macos",
         target_os = "linux"
     ))]
-    pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
+    pub fn render_to_image(&mut self) -> anyhow::Result<image::RgbaImage> {
+        // As a screen shows it: a frame drawn and not presented yet has what the scene moves where it rests.
+        self.pose_scene();
         self.platform_window
             .render_to_image(&self.rendered_frame.scene)
     }
