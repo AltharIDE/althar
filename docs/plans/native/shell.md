@@ -40,7 +40,7 @@ none of the cookies the Electron app kept for pages.
 | `src/main/` | ported | partly | not ported | not needed |
 | --- | --- | --- | --- | --- |
 | `boot.ts` | 1 | 0 | 0 | 1 |
-| `main.ts` | 23 | 0 | 2 | 3 |
+| `main.ts` | 24 | 0 | 1 | 3 |
 | `windows` | 42 | 0 | 0 | 4 |
 | `quit` | 8 | 0 | 0 | 0 |
 | `attention` | 17 | 1 | 0 | 0 |
@@ -60,7 +60,7 @@ none of the cookies the Electron app kept for pages.
 | `report` | 12 | 0 | 0 | 0 |
 | `system` | 13 | 1 | 1 | 2 |
 | `updates` | 7 | 1 | 0 | 0 |
-| all | 481 | 10 | 4 | 33 |
+| all | 482 | 10 | 3 | 33 |
 
 ## boot.ts
 
@@ -102,7 +102,7 @@ none of the cookies the Electron app kept for pages.
 | before-quit: sessions stopped, 20 s grace then kill, dictation and computer use stopped, remote connections closed, page cookies cleared (4 s at most), exit | yes | pages::quit's own 4 s limit was not checked | app/src/main.rs:1177-1217; shell/src/runtime/host.rs:31,696-726 | app/tests/launch.rs starts_its_runtime…quits_clean; e2e quit, restarts | Linux, in the app |
 | Quit with no runtime running quits at once | yes |  | shell/src/quit/mod.rs:270-275 | quit tests | its unit tests: Linux, macOS, Windows |
 | ALTHAR_QUIET (no Dock, no focus, clear windows, no notifications) | no | test hook only: windows show and take focus under e2e |  | none |  |
-| ALTHAR_NO_RUNTIME (failure screen for specs) | no | test hook only. window.spec.ts reaches the failure screen for the maximize test some other way on native: not checked |  | none |  |
+| ALTHAR_NO_RUNTIME (failure screen for specs) | yes | said at once, not after the wait; the runtime is started and never connected to |  | e2e window | Linux, in the app |
 | ALTHAR_FAKE_SPEECH / FAKE_MICROPHONE / FAKE_POSTHOG | yes |  | shell/src/dictation; shell/src/diagnostics/posthog.rs | e2e dictation, usage | Linux, in the app |
 | ALTHAR_NATIVE_KEYRING | not needed | undoes Playwright's mock keychain |  |  |  |
 
