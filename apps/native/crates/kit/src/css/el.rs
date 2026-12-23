@@ -495,6 +495,8 @@ pub fn colour_here(name: &str, plain: Hsla, window: &Window, cx: &App) -> Hsla {
 struct Scoped {
     above: Option<Rc<Above>>,
     focus: Option<FocusHandle>,
+    /// `pointer-events` of a component drawn as an element of the tree, which takes no more of its style than a look.
+    hears: Option<bool>,
     child: AnyElement,
 }
 
@@ -544,7 +546,8 @@ impl Element for Scoped {
         if let Some(focus) = &self.focus {
             window.set_focus_handle(focus, cx);
         }
-        self.within(|child| child.prepaint(window, cx));
+        let hears = self.hears;
+        self.within(|child| window.with_pointer_events(hears, |window| child.prepaint(window, cx)));
     }
 
     fn paint(
@@ -2609,6 +2612,7 @@ impl Build {
                         made: Cell::new(0),
                     });
                     let scoped = Scoped {
+                        hears: None,
                         above: Some(above),
                         focus,
                         child: element,
@@ -3025,6 +3029,7 @@ impl Build {
                         made: Cell::new(0),
                     });
                     let scoped = Scoped {
+                        hears: None,
                         above: Some(above),
                         focus,
                         child: element,
@@ -3350,6 +3355,7 @@ impl Build {
                     made: Cell::new(0),
                 })),
                 focus: None,
+                hears: css.extra.pointer_events,
                 child: component(dress),
             }
             .into_any_element(),
@@ -3464,6 +3470,7 @@ impl Build {
         };
         let element = match self.parts[at].focus.take() {
             Some(focus) => Scoped {
+                hears: None,
                 above: None,
                 focus: Some(focus),
                 child: element,
@@ -4825,6 +4832,40 @@ mod tests {
         assert_eq!(at(160., 10.), ["auto", "face"]);
         assert_eq!(at(210., 10.), ["card", "face"]);
         assert_eq!(at(10., 60.), ["card", "face"]);
+    }
+
+    /// A component drawn as an element of the tree hears the pointer as that element's rules say: the asides' × and +, whose
+    /// strip lets the pointer through and gives it back to what stands in it (`.strip > *`).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_component_hears_the_pointer_as_its_element_says() {
+        static ASIDES: Module = Module::new("thread/Asides/Asides.module.css");
+        for (rule, heard) in [("strip", true), ("", false)] {
+            let mut app = app();
+            let pressed = Rc::new(Cell::new(false));
+            let hears = pressed.clone();
+            let cx = open(&mut app, move |_, _| {
+                let hears = hears.clone();
+                let add = crate::primitives::IconButton::new(
+                    "add",
+                    crate::foundations::IconName::Plus,
+                    "New aside",
+                )
+                .on_click(move |_, _, _| hears.set(true));
+                el(&ASIDES, rule)
+                    .style("width", "100px")
+                    .style("pointer-events", "none")
+                    .child(el(&ASIDES, "float").styling(add))
+                    .into_any_element()
+            });
+            let add = nodes(cx)
+                .into_iter()
+                .find(|node| node.node.role() == Role::Button)
+                .expect("the button");
+            cx.simulate_click(add.bounds.center(), Modifiers::none());
+            frame(cx);
+            assert_eq!(pressed.get(), heard, "under {rule:?}");
+        }
     }
 
     /// A `z-index` counts in the stacking context around it, not among siblings alone: a button in a row's cell is over
