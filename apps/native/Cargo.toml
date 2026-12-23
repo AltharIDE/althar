@@ -27,6 +27,8 @@ serde_json = { version = "=1.0.157", features = ["float_roundtrip", "unbounded_d
 # Chromium's line box, baseline, wrapping and ellipsis, a scale at paint time, and for tests the lines a frame painted.
 # gpui-base and gpui-component come with it, as their struct literals of GPUI's fonts and hitboxes need its new fields.
 [patch.crates-io]
+accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
+accesskit_macos = { path = "vendor/accesskit_macos" }
 cosmic-text = { path = "vendor/cosmic-text" }
 gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }

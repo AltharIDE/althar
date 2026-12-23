@@ -1,0 +1,97 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+heading "kestrel" level=1
+button "kestrel"
+banner "kestrel"
+text "nothing running"
+radiogroup "view"
+radio "tasks" on=false
+radio "artifacts" on=false
+radio "automations" on=false
+radio "settings" on=true
+button "main" expanded=false opens=dialog
+button "run" expanded=false opens=dialog
+button "more" expanded=false opens=menu
+navigation "project settings"
+list
+listitem
+button "general"
+listitem
+button "code and issues"
+list
+listitem
+button "tasks"
+listitem
+button "rules" focused
+listitem
+button "running"
+list
+listitem
+button "instructions"
+listitem
+button "notes"
+button "remove from althar…"
+region "rules"
+heading "rules" level=2
+region "agents may"
+heading "agents may" level=3
+text "reach the web"
+button "more about reach the web"
+text "pages could steer a lead into sending private code in a url"
+switch "reach the web" on=true
+text "do anything without asking"
+button "more about do anything without asking"
+text "only what can t be undone asks"
+switch "do anything without asking" on=true
+region "what still asks"
+heading "what still asks" level=3
+button "about what still asks"
+text "rewrite or remove git history"
+button "more about rewrite or remove git history"
+combobox "rewrite or remove git history" value="Ask me" expanded=false opens=listbox
+text "deploy or publish"
+button "more about deploy or publish"
+combobox "deploy or publish" value="Ask me" expanded=false opens=listbox
+text "post for you"
+button "more about post for you"
+combobox "post for you" value="Ask me" expanded=false opens=listbox
+region "commands"
+heading "commands" level=3
+button "about commands"
+button "add a command"
+text "no command has a rule of its own"
+region "outside the sandbox"
+heading "outside the sandbox" level=3
+button "about outside the sandbox"
+text "full access"
+button "more about full access"
+text "0 commands"
+button "show full access"
+text "sites without asking"
+button "more about sites without asking"
+text "0 site"
+button "show sites without asking"
+region "last 0 days"
+heading "last 0 days" level=3
+button "about last 0 days"
+text "nothing asked you or was refused"
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"

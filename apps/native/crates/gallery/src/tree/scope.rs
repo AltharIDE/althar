@@ -32,6 +32,8 @@ pub struct Drawing {
     pub file: Rc<str>,
     /// Its args, over its component's defaults.
     pub args: Value,
+    /// The args it sets to `undefined`: what it takes from a component of its own that would have it otherwise.
+    pub taken: Vec<Rc<str>>,
     pub content: Content,
     /// Its decorators, the innermost first.
     pub decorators: Vec<Value>,
