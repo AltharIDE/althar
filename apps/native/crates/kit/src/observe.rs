@@ -466,6 +466,35 @@ pub fn still_copy(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
     }
 }
 
+/// Where something stands that may be drawn above the page (a card on its way to its lane): the gallery records it as in
+/// what it stands in, as the web's element is.
+#[derive(Clone, Default)]
+pub struct Standing {
+    #[cfg(feature = "test-support")]
+    within: std::rc::Rc<std::cell::RefCell<Option<recording::Within>>>,
+}
+
+impl Standing {
+    /// `element`, recorded where it was last said to stand ([`Standing::here`]). Itself, unless the gallery is reading.
+    pub fn of(&self, element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+        #[cfg(feature = "test-support")]
+        {
+            use gpui_kit::IntoElement as _;
+            recording::Travelling(element, self.within.clone()).into_any_element()
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            element
+        }
+    }
+
+    /// It stands in what is drawn now, though it is drawn after.
+    pub fn here(&self) {
+        #[cfg(feature = "test-support")]
+        self.within.replace(Some(recording::within()));
+    }
+}
+
 /// What a list draws of an item that left it, in its place: on the web it is the item's own element, put back over the
 /// page to fade, so the motion capture reads the part drawn first in it as the item it was. Itself, unless the gallery
 /// is reading.
@@ -1098,6 +1127,76 @@ mod recording {
             let around = COPY.replace(true);
             self.0.prepaint(window, cx);
             COPY.set(around);
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            self.0.paint(window, cx);
+        }
+    }
+
+    /// What is being drawn, in the tree and in the engine's.
+    pub(super) type Within = (Vec<Above>, Vec<usize>);
+
+    pub(super) fn within() -> Within {
+        let above = ABOVE.with(|stack| stack.borrow().clone());
+        (above, DOM_STACK.with(|stack| stack.borrow().clone()))
+    }
+
+    /// An element that may be drawn later than what it stands in ([`super::Standing`]).
+    pub struct Travelling(
+        pub(super) gpui_kit::AnyElement,
+        pub(super) std::rc::Rc<RefCell<Option<Within>>>,
+    );
+
+    impl Element for Travelling {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.0.request_layout(window, cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let Some((above, dom)) = self.1.take() else {
+                self.0.prepaint(window, cx);
+                return;
+            };
+            let above = ABOVE.replace(above);
+            let dom = DOM_STACK.replace(dom);
+            self.0.prepaint(window, cx);
+            ABOVE.set(above);
+            DOM_STACK.set(dom);
         }
 
         fn paint(

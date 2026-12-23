@@ -165,7 +165,7 @@ impl<'a, H: Host> Driver<'a, H> {
             // animation's own end is heard: focus an exit gives back as it ends (a popover's, to its trigger) is
             // given after, and stays. So where focus moved as the last animation finished, it isn't put down.
             // What it goes to may start more of its own (a button's tooltip), which nothing waits for either.
-            let held = self.page()?.focus;
+            let mut held = self.page()?.focus;
             let given_back = loop {
                 // Drawn once for where everything is now, and again for what still asks to go on from there: what has
                 // just ended is done with at its last frame, and what follows shows at the next.
@@ -173,7 +173,17 @@ impl<'a, H: Host> Driver<'a, H> {
                 let asked = self.frame()?;
                 let now = self.page()?.focus;
                 if now.is_some() && now != held {
-                    break true;
+                    // The last one only where nothing it waited for goes on: a menu gives focus back as it goes, while
+                    // the rows its choice moved still slide.
+                    let before = self.boxes()?;
+                    self.op(Op::Tick(self.window.next_frame()))?;
+                    self.frame()?;
+                    let after = self.boxes()?;
+                    if !(after.iter()).any(|(id, at)| before.get(id).is_some_and(|was| was != at)) {
+                        break true;
+                    }
+                    held = now;
+                    continue;
                 }
                 if asked == 0 || self.elapsed >= until {
                     break false;
@@ -190,6 +200,12 @@ impl<'a, H: Host> Driver<'a, H> {
             Ok(()) | Err(Stop::Play(_)) => Ok((self.played, self.window.tape)),
             Err(Stop::Capture(error)) => Err(error),
         }
+    }
+
+    /// Where each node is drawn now.
+    fn boxes(&mut self) -> Run<HashMap<u64, Bounds<Pixels>>> {
+        let nodes = &self.page()?.nodes;
+        Ok(nodes.iter().map(|node| (node.id, node.bounds)).collect())
     }
 
     fn step(&mut self, step: &Step, patient: bool) -> Run<()> {

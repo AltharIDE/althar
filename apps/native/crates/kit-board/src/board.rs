@@ -20,7 +20,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::BoardLane},
     motion::{
-        Timing,
+        Timing, heard,
         list_motion::{Options as MotionOptions, Version, list_motion},
         mix, now, reduced_motion,
     },
@@ -186,15 +186,16 @@ fn tracks(lanes: &[LaneCount], rails: &[BoardLane], narrowest: f32) -> Vec<Track
         .collect()
 }
 
-/// What the columns are now, where they are still easing to `to`: asks for the frames until they are there. As a
+/// What the columns are at `at`, where they are still easing to `to` then: asks for the frames until they are there. As a
 /// transition of `grid-template-columns` does, each track's least and most ease, and the grid is laid out by them.
 fn easing_columns(
     ease: &ColumnsEase,
     to: &[Track],
+    at: Instant,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Vec<Track>> {
-    let elapsed = now(cx).saturating_duration_since(ease.since);
+    let elapsed = at.saturating_duration_since(ease.since);
     if reduced_motion(cx) || elapsed >= COLUMNS.duration {
         return None;
     }
@@ -320,7 +321,8 @@ impl RenderOnce for Board {
         if let Some(before) = before.filter(|before| *before != rails && width > 0.) {
             let was = tracks(&self.lanes, &before, narrowest);
             let from = match kept.read(cx).ease.clone() {
-                Some(ease) => easing_columns(&ease, &was, window, cx).unwrap_or(was),
+                // From where they stood as the change was heard.
+                Some(ease) => easing_columns(&ease, &was, heard(cx), window, cx).unwrap_or(was),
                 None => was,
             };
             let since = now(cx);
@@ -331,7 +333,7 @@ impl RenderOnce for Board {
         kept.update(cx, |kept, _| kept.rails = Some(rails.clone()));
         let ease = kept.read(cx).ease.clone();
         let eased = (ease.filter(|ease| ease.from.len() == self.lanes.len()))
-            .and_then(|ease| easing_columns(&ease, &to, window, cx));
+            .and_then(|ease| easing_columns(&ease, &to, now(cx), window, cx));
         // `safe center`: columns wider than the board start at its left edge (the engine centres what overflows).
         let least = |tracks: &[Track]| tracks.iter().map(|track| track[0]).sum::<f32>();
         let overflows = width > 0. && least(eased.as_ref().unwrap_or(&to)) > width + 0.5;

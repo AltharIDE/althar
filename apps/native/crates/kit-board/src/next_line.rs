@@ -25,7 +25,12 @@
 //! What the engine doesn't draw: `z-index`, so the row lifted is drawn under the rows that follow it where it passes
 //! them (it has its paper, not its stack).
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
@@ -34,7 +39,7 @@ use althar_kit::{
     foundations::IconName,
     motion::{
         list_motion::{Lists, Options as MotionOptions, list_motion},
-        reduced_motion,
+        now, reduced_motion,
         reorder::{Axis, Landing, Moved, Release, Reorder},
     },
     observe::Observe as _,
@@ -195,6 +200,11 @@ struct State {
     measured: String,
     /// The line last drawn, for what an acknowledgement waits to see change.
     drawn: Vec<SharedString>,
+    /// The order last shown, and how many times each row of it was taken out and put back ([`put_back`]).
+    order: Vec<SharedString>,
+    remade: HashMap<SharedString, usize>,
+    /// Whether the lane scrolls at its edge, a row being dragged.
+    scrolling: bool,
     layout: Rc<RefCell<Layout>>,
     /// Each row's grip's focus, as its menu has made it (the focus handle is keyed where the menu is drawn).
     grips: Grips,
@@ -372,6 +382,10 @@ struct Grip {
     /// Where it says its focus, by row.
     grips: Grips,
     row: SharedString,
+    /// How many times its row was taken out of the document and put back.
+    remade: usize,
+    /// Just put back: drawn once as it is with no focus, which it is given again after.
+    fresh: bool,
     opening: Option<Opening>,
 }
 
@@ -390,7 +404,12 @@ impl RenderOnce for Grip {
         self.grips
             .borrow_mut()
             .insert(self.row.clone(), opening.focus.clone());
-        let (root, pointer) = Pressable {
+        // What is put back in the document starts anew: nothing of it eases from how it was.
+        let own = ElementId::from((
+            self.id.clone(),
+            SharedString::from(format!("made-{}", self.remade)),
+        ));
+        let (root, mut pointer) = Pressable {
             on_click: Some(self.on_click),
             slot: Slotted {
                 popup: opening.popup,
@@ -402,7 +421,11 @@ impl RenderOnce for Grip {
             ..Pressable::new(self.id, self.label, forced::take(Kind::new("button")))
         }
         .build(window, cx);
+        if self.fresh {
+            pointer.focus_visible = false;
+        }
         el(&STYLES, "grip")
+            .id(own)
             .tag("button")
             .attr("type", "button")
             .attr("data-grip", "")
@@ -530,6 +553,9 @@ impl RenderOnce for NextLine {
             refocus: None,
             measured: String::new(),
             drawn: Vec::new(),
+            order: Vec::new(),
+            remade: HashMap::new(),
+            scrolling: false,
             layout: Rc::new(RefCell::new(Layout::default())),
             grips: Grips::default(),
             escape: None,
@@ -590,7 +616,7 @@ impl RenderOnce for NextLine {
 
         // Rows measured at the press are no longer the rows there are, where one joined or left under the pointer.
         let line = shown.join("\n");
-        let refocus = state.update(cx, |kept, _| {
+        let (refocus, fresh, remade) = state.update(cx, |kept, _| {
             kept.reorder
                 .set_ids(shown.clone(), if movable { shown.len() } else { 0 });
             if kept.measured != line {
@@ -599,8 +625,17 @@ impl RenderOnce for NextLine {
                 kept.measured = line.clone();
             }
             kept.drawn = ids.clone();
-            kept.refocus.take()
+            let fresh = put_back(&kept.order, &shown);
+            for row in &fresh {
+                *kept.remade.entry(row.clone()).or_default() += 1;
+            }
+            kept.remade.retain(|row, _| shown.contains(row));
+            kept.order = shown.clone();
+            (kept.refocus.take(), fresh, kept.remade.clone())
         });
+        if !fresh.is_empty() {
+            window.request_animation_frame();
+        }
         let ctx = Rc::new(Ctx {
             state: state.clone(),
             ids: ids.clone(),
@@ -728,6 +763,8 @@ impl RenderOnce for NextLine {
                         }),
                         grips: grips.clone(),
                         row: row_id.clone(),
+                        remade: remade.get(row_id).copied().unwrap_or_default(),
+                        fresh: fresh.contains(row_id),
                         opening: None,
                     };
                     let mut menu = Menu::new(mid, grip, text.menu)
@@ -798,6 +835,8 @@ impl RenderOnce for NextLine {
                 .when(lifted, |item| item.class(&STYLES, "lifted"))
                 .when(settling, |item| item.class(&STYLES, "settling"))
                 .tag("li")
+                // The same row as it lifts and lands, whatever its classes say.
+                .id((id.clone(), SharedString::from(format!("item-{row_id}"))))
                 .attr("data-row", row_id.clone())
                 .attr("data-move", row_id.clone())
                 .on(host)
@@ -937,11 +976,14 @@ fn hear(
                 return;
             }
             let held = event.pressed_button == Some(MouseButton::Left);
-            let _ = &scroller;
             let moved = state.update(cx, |kept, _| kept.reorder.moved(at(event.position), held));
             match moved {
                 Moved::Nothing => {}
                 Moved::Dragging => {
+                    if !state.read(cx).scrolling {
+                        state.update(cx, |kept, _| kept.scrolling = true);
+                        scroll_at_edge(state.clone(), scroller.clone(), None, window);
+                    }
                     // Escape puts the row back, wherever the focus is: heard for as long as it is dragged.
                     if state.read(cx).escape.is_none() {
                         let (ctx, kept) = (ctx.clone(), state.clone());
@@ -997,27 +1039,61 @@ fn hear(
             window.refresh();
         }
     });
-    let dragging = state.read(cx).reorder.dragging().is_some();
-    if !dragging {
-        return;
-    }
-    // The lane scrolls while the pointer is held at its edge.
-    let by = state.read(cx).reorder.edge(room(scroller));
-    if let Some(handle) = scroller
-        && by != 0.
-    {
-        let was = handle.offset();
-        let limit = handle.max_offset().y;
-        let to = (was.y - px(by)).clamp(-limit, px(0.));
-        if to != was.y {
-            handle.set_offset(point(was.x, to));
-            let scroll = -f32::from(to);
-            state.update(cx, |kept, _| kept.reorder.scrolled(scroll));
-        }
-    }
-    window.request_animation_frame();
-    let _ = cx;
 }
+
+/// While a row is dragged, the lane scrolls as the pointer is held at its edge: a step a frame, from the next on.
+fn scroll_at_edge(
+    state: Entity<State>,
+    scroller: Option<ScrollHandle>,
+    last: Option<Instant>,
+    window: &mut Window,
+) {
+    window.on_next_frame(move |window, cx| {
+        if state.read(cx).reorder.dragging().is_none() {
+            state.update(cx, |kept, _| kept.scrolling = false);
+            return;
+        }
+        let by =
+            (scroller.as_ref()).map_or(0., |handle| state.read(cx).reorder.edge(handle.bounds()));
+        let at = now(cx);
+        let steps =
+            by != 0. && last.is_none_or(|last| at.saturating_duration_since(last) > SAME_FRAME);
+        if let Some(handle) = &scroller
+            && steps
+        {
+            let was = handle.offset();
+            // The row held is placed by where the lane stood as the step began, as React draws it: a step behind while
+            // the lane goes, and under the pointer once it stops.
+            state.update(cx, |kept, _| kept.reorder.scrolled(-f32::from(was.y)));
+            let to = (was.y - px(by)).clamp(-handle.max_offset().y, px(0.));
+            if to != was.y {
+                handle.set_offset(point(was.x, to));
+            }
+        }
+        scroll_at_edge(state, scroller, if steps { Some(at) } else { last }, window);
+        window.refresh();
+    });
+}
+
+/// The rows React takes out of the document and puts back where they go as the line drawn as `was` becomes `now`: each
+/// that stood before one it now stands after.
+fn put_back(was: &[SharedString], now: &[SharedString]) -> HashSet<SharedString> {
+    let mut last = 0;
+    let mut moved = HashSet::new();
+    for row in now {
+        let Some(at) = was.iter().position(|one| one == row) else {
+            continue;
+        };
+        if at < last {
+            moved.insert(row.clone());
+        }
+        last = last.max(at);
+    }
+    moved
+}
+
+/// Two draws no further apart than this are one frame's: the lane takes one step for them.
+const SAME_FRAME: Duration = Duration::from_micros(100);
 
 /// The words under a dragged row are not for selecting.
 fn clear_selection(_: &mut Window) {}
@@ -1030,6 +1106,24 @@ mod tests {
         rc::Rc,
         time::Duration,
     };
+
+    #[test]
+    fn a_row_that_goes_after_one_it_stood_before_is_put_back() {
+        let line = |ids: &str| -> Vec<gpui_kit::SharedString> {
+            ids.chars().map(|id| id.to_string().into()).collect()
+        };
+        let back = |now: &str| {
+            let mut back: Vec<_> = super::put_back(&line("abc"), &line(now))
+                .into_iter()
+                .collect();
+            back.sort();
+            back
+        };
+        assert_eq!(back("abc"), line(""));
+        assert_eq!(back("bca"), line("a"));
+        assert_eq!(back("cab"), line("ab"));
+        assert_eq!(back("bcda"), line("a"));
+    }
 
     use althar_kit::{
         observe::{Node, Observe as _},
@@ -1985,6 +2079,11 @@ mod tests {
 
     // ---- scrolling the lane while a row is dragged ----
 
+    /// The display's next frame.
+    fn next(cx: &mut VisualTestContext) {
+        after(Duration::from_micros(16_667), cx);
+    }
+
     #[test]
     fn scrolls_while_the_pointer_is_held_at_an_edge_the_row_going_with_it() {
         let mut rig = Rig::new(&["a", "b", "c", "d", "e", "f", "g", "h"]);
@@ -2004,30 +2103,30 @@ mod tests {
             first < px(0.),
             "the lane scrolls while the pointer is held at its edge"
         );
-        frame(cx);
+        next(cx);
         assert_eq!(scroller.offset().y, first - px(10.));
         // The row is still under the pointer, though the lane has moved.
         assert!((top_of("a", cx) - held).abs() < 0.5);
-        frame(cx);
+        next(cx);
         assert_eq!(scroller.offset().y, first - px(20.));
         // Away from the edge, it stops.
         drag_to(below(from, 40.), cx);
-        frame(cx);
+        next(cx);
         let stopped = scroller.offset().y;
-        frame(cx);
+        next(cx);
         assert_eq!(scroller.offset().y, stopped);
         // At the top's edge, back the other way, as far as the top.
         drag_to(point(from.x, lane.top() + px(4.)), cx);
         for _ in 0..4 {
-            frame(cx);
+            next(cx);
         }
         assert_eq!(scroller.offset().y, px(0.));
         release(point(from.x, lane.top() + px(4.)), cx);
         settle(cx);
         // Let go, it scrolls no more.
         cx.simulate_mouse_move(edge, None, PLAIN);
-        frame(cx);
-        frame(cx);
+        next(cx);
+        next(cx);
         assert_eq!(scroller.offset().y, px(0.));
     }
 
@@ -2045,7 +2144,7 @@ mod tests {
         let edge = point(from.x, lane.bottom() - px(8.));
         drag_to(edge, cx);
         for _ in 0..40 {
-            frame(cx);
+            next(cx);
         }
         assert_eq!(scroller.offset().y, -scroller.max_offset().y);
         release(edge, cx);
