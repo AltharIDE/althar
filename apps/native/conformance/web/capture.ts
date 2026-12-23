@@ -264,6 +264,12 @@ interface Tab {
 /** When a story that never settles is read, in ms from its first frame: the clock stops there on both sides (held.json). */
 const heldAt = new Map(held.map(({ story, at }) => [story, at]))
 
+/**
+ * Takes the mouse off a page just opened. Chromium has the mouse nobody moved at a new page's corner, wherever it was on the
+ * last, and hovers what comes to lie there: a board's first lane, its button shown.
+ */
+const mouseOff = (page: Page) => page.mouse.move(-1, -1)
+
 /** What the motion capture made of a case: motion.json written, nothing that moved, or an error (motion-error.txt). */
 type MotionResult = 'moving' | 'still' | 'failed'
 
@@ -282,6 +288,7 @@ const captureMotion = async (
 ): Promise<MotionResult> => {
   const { page, cdp } = tab
   await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
+  await mouseOff(page)
   if (script) {
     // The script is the play: once the story is drawn (the clock holds at its first frame until the script starts).
     const until = performance.now() + options.timeout
@@ -395,6 +402,7 @@ const capture = async (
     let script = options.plays ? scriptOf(wanted.story) : undefined
     const draw = async () => {
       await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
+      await mouseOff(page)
       return page.waitForFunction(renderPhase, wanted.story, { timeout: options.timeout, polling: 50 }).then((handle) => handle.jsonValue())
     }
     let phase = await draw()

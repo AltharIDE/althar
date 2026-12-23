@@ -23,6 +23,9 @@ const HOST: &str = "viewer";
 /// Where the page has the file.
 const FILE: &str = ".file";
 
+/// What the page opens to ask for the file in its own app.
+const APP: &str = ".app";
+
 /// What the page may do: run the viewer's own code and read the file beside it.
 const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; \
     style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; img-src 'self' data: blob:; \
@@ -47,6 +50,8 @@ pub struct Viewed {
     /// Its name, which says what it is shown as.
     pub name: String,
     pub bytes: Bytes,
+    /// Its kind has an app on this computer, which the page offers where it can't show it ([`asks_for_its_app`]).
+    pub own_app: bool,
     /// For a phone's photo, which Chromium draws none of: the JPEG made of it, kept while it is shown.
     pub made: Option<Made>,
 }
@@ -77,18 +82,33 @@ fn origin() -> String {
 /// The page's address for a file.
 fn address(viewed: &Viewed, look: Look) -> String {
     let theme = if look.dark { "dark" } else { "light" };
+    let app = if viewed.own_app { "&app=1" } else { "" };
     format!(
-        "{}index.html?name={}&theme={theme}&locale={}",
+        "{}index.html?name={}&theme={theme}&locale={}{app}",
         origin(),
         encode_component(&viewed.name),
         encode_component(look.locale)
     )
 }
 
+/// Whether the person asked, on the page, for its file in its own app.
+pub fn asks_for_its_app(event: &PageEvent) -> bool {
+    let PageEvent::Said(FromHelper::Popup { url, .. }) = event else {
+        return false;
+    };
+    url.strip_prefix(&origin()) == Some(APP)
+}
+
 /// Sets the page's theme as the window's changes. It blocks, so it is called off the window's thread.
 pub fn set_dark(devtools: &Devtools, dark: bool) {
     let theme = if dark { "dark" } else { "light" };
     let asked = json!({ "expression": format!("globalThis.altharTheme?.('{theme}')") });
+    let _ = devtools.call("Runtime.evaluate", asked, Duration::from_secs(5));
+}
+
+/// Opens Find on the page, for the window's find key. It blocks, so it is called off the window's thread.
+pub fn find(devtools: &Devtools) {
+    let asked = json!({ "expression": "globalThis.altharFind?.()" });
     let _ = devtools.call("Runtime.evaluate", asked, Duration::from_secs(5));
 }
 
@@ -409,7 +429,16 @@ mod tests {
         let name = "Q3 report.pdf".to_owned();
         let bytes = Bytes::At(at);
         let made = None;
-        (folder, Viewed { name, bytes, made })
+        let own_app = false;
+        (
+            folder,
+            Viewed {
+                name,
+                bytes,
+                own_app,
+                made,
+            },
+        )
     }
 
     fn header(answer: &Answered, name: &str) -> Option<String> {
@@ -423,6 +452,7 @@ mod tests {
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let viewed = Viewed {
             name: "demo.mov".to_owned(),
+            own_app: false,
             made: None,
             bytes: Bytes::Pieces {
                 size,
@@ -472,6 +502,7 @@ mod tests {
         ] {
             let gone = Viewed {
                 name: "demo.mov".to_owned(),
+                own_app: false,
                 made: None,
                 bytes: Bytes::Pieces {
                     size,
@@ -496,6 +527,11 @@ mod tests {
             page,
             "althar-canvas://viewer/index.html?name=Q3%20report.pdf&theme=dark&locale=en"
         );
+        let has_app = Viewed {
+            own_app: true,
+            ..viewed.clone()
+        };
+        assert_eq!(address(&has_app, look), format!("{page}&app=1"));
         let answer = serve_viewer(&bundle, &viewed, &page, None);
         assert_eq!(answer.status, 200);
         assert_eq!(
@@ -530,6 +566,20 @@ mod tests {
         }
         let other = "althar-canvas://c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3/index.html";
         assert_eq!(serve_viewer(&bundle, &viewed, other, None).status, 404);
+    }
+
+    #[test]
+    fn hears_a_file_asked_for_in_its_own_app_and_no_other_address() {
+        let opened = |url: &str| {
+            asks_for_its_app(&PageEvent::Said(FromHelper::Popup {
+                page: 1,
+                url: url.to_owned(),
+            }))
+        };
+        assert!(opened("althar-canvas://viewer/.app"));
+        for other in ["https://althar.test/.app", "althar-canvas://viewer/.app/x"] {
+            assert!(!opened(other), "{other}");
+        }
     }
 
     #[test]

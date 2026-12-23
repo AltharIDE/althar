@@ -11,7 +11,7 @@
  * release build with `--features test-hooks`. On Linux they run on a display of their own that no one sees.
  */
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, readdirSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
@@ -134,10 +134,23 @@ const standing = async (app: App, every = 300, within = 15_000) => {
 const failures: string[] = []
 let taken = 0
 
+/** The engine the native app's pages run on, kept from one run to the next (or `ALTHAR_NATIVE_WEB`): the first fetches it. */
+const ENGINE = resolve(process.env.ALTHAR_NATIVE_WEB ?? join(options.out, 'web'))
+const engine = () => {
+  if (existsSync(ENGINE)) process.env.ALTHAR_NATIVE_WEB = ENGINE
+}
+const keepEngine = (home: string) => {
+  const web = join(home, 'profile', 'web')
+  if (existsSync(ENGINE) || !existsSync(web)) return
+  const fetched = readdirSync(web, { withFileTypes: true }).filter((one) => one.isDirectory() && /^cef-[^.]*(\.\d+)*-[^.]*$/.test(one.name))
+  for (const { name } of fetched) cpSync(join(web, name), join(ENGINE, name), { recursive: true, verbatimSymlinks: true })
+}
+
 const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
   const screens = wanted.filter((screen) => screen.on === on)
   if (screens.length === 0) return
   const home = on === 'seeded' ? await seeded(options.out, options.reseed && kind === options.apps[0]) : empty()
+  if (kind === 'native') engine()
   const app = await (kind === 'electron' ? launchElectron : launchNative)(home, ENV, {})
   const { window } = app
   try {
@@ -165,7 +178,9 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
             // On the bar, over nothing that answers it.
             await window.mouse.move(Math.round(width / 2), 2)
             const { read, settled } = await standing(app)
-            await window.screenshot({ path: join(folder, 'shot.png') })
+            // An artifact's page is a view of its own over Electron's window, which the window's own picture leaves out.
+            const paged = (await app.canvas.shown()) !== null
+            await (paged ? app.canvas : window).screenshot({ path: join(folder, 'shot.png') })
             const said = {
               story: screen.name,
               theme,
@@ -198,6 +213,7 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
     }
   } finally {
     await app.close().catch((error: unknown) => console.error(`Closing ${kind}: ${String(error)}`))
+    if (kind === 'native') keepEngine(home)
   }
 }
 

@@ -160,6 +160,20 @@ impl ShellTransports {
     }
 }
 
+/// A connection to a workspace paired over HTTPS, as a device signing with its key.
+async fn reached(target: &HttpsTarget, signer: &dyn Sign) -> Result<Link, Box<ApiError>> {
+    let (connection, driver, identity) = https::open(target, signer).await?;
+    let ended = drive(driver, None)?;
+    let client = Client::new(connection, Some(&identity)).await?;
+    let relays = client.info().and_then(|info| info.relays.clone());
+    Ok(Link {
+        client,
+        identity,
+        relays,
+        ended,
+    })
+}
+
 /// Drives a connection on a thread of its own, and what it holds goes with it: what says it ended.
 fn drive(
     driver: althar_contract::transport::Driver,
@@ -285,7 +299,10 @@ impl Transports for ShellTransports {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_millis() as i64);
-            https::pair(&code, &public_key, &*signer, &name, now).await
+            let target = https::pair(&code, &public_key, &*signer, &name, now).await?;
+            // Opened once with the place it was given, and let go: paired is said only of what can be reached.
+            reached(&target, &*signer).await?;
+            Ok(target)
         })
     }
 
@@ -300,18 +317,9 @@ impl Transports for ShellTransports {
                 target,
                 workspace_id,
             } => self.in_wsl(target, workspace_id),
-            Dial::Https { target, signer } => Box::pin(async move {
-                let (connection, driver, identity) = https::open(&target, &*signer).await?;
-                let ended = drive(driver, None)?;
-                let client = Client::new(connection, Some(&identity)).await?;
-                let relays = client.info().and_then(|info| info.relays.clone());
-                Ok(Link {
-                    client,
-                    identity,
-                    relays,
-                    ended,
-                })
-            }),
+            Dial::Https { target, signer } => {
+                Box::pin(async move { reached(&target, &*signer).await })
+            }
         }
     }
 

@@ -193,6 +193,8 @@ export const useComposer = (
       put = withQueued(current, said.text)
       return put
     })
+    // To be changed where it is: the field takes the focus, its caret after the words.
+    focusDraft(draft)
     if (said.dictated === true) setDraftDictated(draft, true)
     const unimage = images.restore(said)
     // Its comments on the diff wait there again, to be sent with the next; taken off with the rest where it was refused.

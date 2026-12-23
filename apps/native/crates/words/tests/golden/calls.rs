@@ -9114,6 +9114,8 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         ("main.app.folders.cloneTitle", "text", Value::from(w.main.app.folders.clone_title)),
         ("main.app.folders.clone", "text", Value::from(w.main.app.folders.clone)),
         ("main.app.folders.cloneHere", "text", Value::from(w.main.app.folders.clone_here)),
+        ("main.app.folders.unopened", "text", Value::from(w.main.app.folders.unopened)),
+        ("main.app.folders.unopenedDetail", "text", Value::from(w.main.app.folders.unopened_detail)),
         ("main.app.taskFolders.home", "text", Value::from(w.main.app.task_folders.home)),
         ("main.app.taskFolders.setOutside", "text", Value::from(w.main.app.task_folders.set_outside)),
         ("main.app.taskFolders.title", "text", Value::from(w.main.app.task_folders.title)),
