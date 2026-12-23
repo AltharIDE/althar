@@ -3309,6 +3309,38 @@ mod tests {
         Ok(())
     }
 
+    /// A box with a border that a scale leaves between pixels covers its share of each pixel its edges fall in, where the
+    /// middle of that pixel is outside it too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_border_between_pixels_covers_its_share_of_the_outer_ones() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+        let mut boxed = solid_quad(4.7, 4.6, 14.6, 14.7, gpui::transparent_black());
+        boxed.content_mask = solid_quad(0., 0., 24., 24., gpui::black()).content_mask;
+        boxed.border_widths = gpui::Edges::all(1.5.into());
+        boxed.border_color = gpui::white();
+        scene.insert_primitive(boxed);
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+        let shown = |x, y| f32::from(image.get_pixel(x, y).0[0]) / 255.;
+        for (side, shown, share) in [
+            ("left", shown(4, 12), 0.3),
+            ("top", shown(12, 4), 0.4),
+            ("right", shown(19, 12), 0.3),
+            ("bottom", shown(12, 19), 0.3),
+            ("past the left", shown(3, 12), 0.),
+            ("past the bottom", shown(12, 20), 0.),
+        ] {
+            assert!(
+                (shown - share).abs() < 0.02,
+                "{shown} on the {side}, not {share}"
+            );
+        }
+        Ok(())
+    }
+
     /// What leans is drawn past its own picture's edges as far as it leans, each row about where that puts it.
     #[cfg(target_os = "linux")]
     #[test]

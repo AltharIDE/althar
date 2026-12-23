@@ -54,12 +54,13 @@ pub fn raised() -> bool {
     RAISED.get() != px(0.)
 }
 
-/// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`). Whether
-/// an animation that ends is among them.
-pub fn frame_asked(asked: usize) -> bool {
+/// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`). How
+/// many of them are animations that end.
+pub fn frame_asked(asked: usize) -> usize {
     let own = HELD_ASKS.replace(0) + althar_kit::observe::asked_by_script();
-    ANIMATING.set(asked > own);
-    asked > own
+    let animations = asked.saturating_sub(own);
+    ANIMATING.set(animations > 0);
+    animations
 }
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
