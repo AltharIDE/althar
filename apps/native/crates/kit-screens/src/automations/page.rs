@@ -493,6 +493,30 @@ impl AutomationPage {
         }
     }
 
+    /// One made is run or turned on only once what its card shows is what is kept.
+    fn once(&self, then: Then, kept: &Entity<Kept>) -> Then {
+        let (kept, check) = (kept.clone(), self.on.check.clone());
+        Rc::new(move |window, cx| {
+            if check.as_ref().is_none_or(|check| check(cx)) {
+                return then(window, cx);
+            }
+            kept.update(cx, |kept, cx| {
+                kept.lacks.0.set(true);
+                cx.notify();
+            });
+        })
+    }
+
+    /// Turned on or off: on, as [`Self::once`] has it.
+    fn switches(&self, kept: &Entity<Kept>) -> Option<(Then, Then)> {
+        let on = self.on.switch.clone()?;
+        let off = on.clone();
+        Some((
+            self.once(Rc::new(move |window, cx| on(true, window, cx)), kept),
+            Rc::new(move |window, cx| off(false, window, cx)),
+        ))
+    }
+
     /// What can be done to it, at the bar's end.
     fn actions(&self, kept: &Entity<Kept>, cx: &App) -> El {
         let t = &words().kit.screens.automation_page;
@@ -530,14 +554,14 @@ impl AutomationPage {
                         .variant(ButtonVariant::Quiet)
                         .icon(IconName::Play)
                         .disabled(busy)
-                        .on_click(presses(run)),
+                        .on_click(presses(self.once(run, kept))),
                 );
             }
             if let Some(turn_on) = self.on.turn_on.clone() {
                 actions = actions.element(
                     Button::new(self.sub("turn-on"), t.turn_on)
                         .busy(busy)
-                        .on_click(presses(turn_on)),
+                        .on_click(presses(self.once(turn_on, kept))),
                 );
             }
         } else {
@@ -554,15 +578,18 @@ impl AutomationPage {
                         .variant(ButtonVariant::Quiet)
                         .icon(IconName::Play)
                         .disabled(busy)
-                        .on_click(presses(run)),
+                        .on_click(presses(self.once(run, kept))),
                 );
             }
-            if let Some(on) = self.on.switch.clone() {
+            if let Some((on, off)) = self.switches(kept) {
                 actions = actions.child(
                     el(&STYLES, "switch").tag("span").element(
                         Switch::new(self.sub("switch"), props.on)
                             .label(t.on)
-                            .on_change(move |now, window, cx| on(now, window, cx)),
+                            .on_change(move |now, window, cx| match now {
+                                true => on(window, cx),
+                                false => off(window, cx),
+                            }),
                     ),
                 );
             }
@@ -610,7 +637,7 @@ impl AutomationPage {
     }
 
     /// It paused itself: why, and what to do.
-    fn needs(&self, why: SharedString) -> El {
+    fn needs(&self, why: SharedString, kept: &Entity<Kept>) -> El {
         let t = &words().kit.screens.automation_page;
         let busy = self.props.busy;
         let mut needs = el(&STYLES, "needs").child(
@@ -619,6 +646,7 @@ impl AutomationPage {
                 .child(el(&STYLES, "needsNote").tag("span").text(why)),
         );
         if let Some(run) = self.on.run_now.clone() {
+            let run = self.once(run, kept);
             needs = needs.element(
                 Button::new(self.sub("run-it-now"), t.run_it_now)
                     .variant(ButtonVariant::Quiet)
@@ -626,12 +654,12 @@ impl AutomationPage {
                     .on_click(move |_, window, cx| run(window, cx)),
             );
         }
-        if let Some(on) = self.on.switch.clone() {
+        if let Some((on, _)) = self.switches(kept) {
             needs = needs.element(
                 Button::new(self.sub("turn-back-on"), t.turn_back_on)
                     .variant(ButtonVariant::Signal)
                     .disabled(busy)
-                    .on_click(move |_, window, cx| on(true, window, cx)),
+                    .on_click(move |_, window, cx| on(window, cx)),
             );
         }
         needs
@@ -824,7 +852,7 @@ impl RenderOnce for AutomationPage {
                 column.child(el(&STYLES, "error").element(Problem::new(self.sub("error"), error)))
             })
             .when_some(props.paused_itself.clone(), |column, why| {
-                column.child(self.needs(why))
+                column.child(self.needs(why, &kept))
             })
             .child(body);
         let dialog = deleting.then(|| self.deleting(&kept)).flatten();

@@ -85,18 +85,18 @@ test('zooms its text by the keys, and opens again zoomed as it was left', async 
     await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await app.window.still()
     expect(await zoom(app)).toBeCloseTo(1, 2)
-    // Chromium's steps: 110%, then 125%.
+    // By half a level each, as Electron's View menu: 110%, then 120%.
     pressByKeyboard(app, 'ctrl+shift+equal')
     pressByKeyboard(app, 'ctrl+shift+equal')
-    await expect.poll(() => zoom(app)).toBeCloseTo(1.25, 2)
+    await expect.poll(() => zoom(app)).toBeCloseTo(1.2, 2)
     await app.window.screenshot({ path: 'test-results/must-work-zoomed.png' })
     pressByKeyboard(app, 'ctrl+minus')
-    await expect.poll(() => zoom(app)).toBeCloseTo(1.1, 2)
+    await expect.poll(() => zoom(app)).toBeCloseTo(1.2 ** 0.5, 2)
   })
   const again = await launch(home)
   await closing(again, async () => {
     await again.window.still()
-    await expect.poll(() => zoom(again)).toBeCloseTo(1.1, 2)
+    await expect.poll(() => zoom(again)).toBeCloseTo(1.2 ** 0.5, 2)
     pressByKeyboard(again, 'ctrl+0')
     await expect.poll(() => zoom(again)).toBeCloseTo(1, 2)
   })
