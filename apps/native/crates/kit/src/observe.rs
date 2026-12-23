@@ -508,10 +508,12 @@ impl Standing {
         }
     }
 
-    /// It stands in what is drawn now, though it is drawn after.
-    pub fn here(&self) {
+    /// It stands in what is drawn now, though it is drawn after, `by` so far from its place and over `behind`.
+    pub fn here(&self, by: gpui_kit::Point<gpui_kit::Pixels>, behind: Option<gpui_kit::Hsla>) {
         #[cfg(feature = "test-support")]
-        self.within.replace(Some(recording::within()));
+        self.within.replace(Some(recording::within((by, behind))));
+        #[cfg(not(feature = "test-support"))]
+        let _ = (by, behind);
     }
 }
 
@@ -869,6 +871,9 @@ mod recording {
         static COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Whether the part observed next is an item that left its list ([`super::leaving_item`]).
         static LEFT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// How far from its place what is drawn next travels: the web's is a copy of it, beside the item itself, which
+        /// waits unseen there.
+        static TRAVELS: std::cell::Cell<Option<Travel>> = const { std::cell::Cell::new(None) };
         /// What was said of the part observed next ([`super::say`]).
         pub(crate) static SAID: std::cell::Cell<Option<super::Said>> =
             const { std::cell::Cell::new(None) };
@@ -1184,12 +1189,15 @@ mod recording {
         }
     }
 
-    /// What is being drawn, in the tree and in the engine's.
-    pub(super) type Within = (Vec<Above>, Vec<usize>);
+    /// What is being drawn, in the tree and in the engine's, and how far from there what is drawn after it goes.
+    pub(super) type Within = (Vec<Above>, Vec<usize>, Travel);
 
-    pub(super) fn within() -> Within {
+    /// How far from its place a thing is drawn, and what fills it where it has no background of its own.
+    type Travel = (gpui_kit::Point<Pixels>, Option<Hsla>);
+
+    pub(super) fn within(by: Travel) -> Within {
         let above = ABOVE.with(|stack| stack.borrow().clone());
-        (above, DOM_STACK.with(|stack| stack.borrow().clone()))
+        (above, DOM_STACK.with(|stack| stack.borrow().clone()), by)
     }
 
     /// An element that may be drawn later than what it stands in ([`super::Standing`]).
@@ -1229,13 +1237,15 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
-            let Some((above, dom)) = self.1.take() else {
+            let Some((above, dom, by)) = self.1.take() else {
                 self.0.prepaint(window, cx);
                 return;
             };
             let above = ABOVE.replace(above);
             let dom = DOM_STACK.replace(dom);
+            TRAVELS.set(Some(by));
             self.0.prepaint(window, cx);
+            TRAVELS.set(None);
             ABOVE.set(above);
             DOM_STACK.set(dom);
         }
@@ -1589,6 +1599,35 @@ mod recording {
                     FRAMES.with(|frames| {
                         let mut frames = frames.borrow_mut();
                         let frame = frames.entry(key(window)).or_default();
+                        if let Some((by, behind)) = TRAVELS.take()
+                            && let Some(name) = self.said.as_ref().and_then(|said| said.part)
+                        {
+                            let mut hasher = std::hash::DefaultHasher::new();
+                            std::hash::Hash::hash(&("travels", node_id(id)), &mut hasher);
+                            frame.parts.push(Part {
+                                name,
+                                bounds: drawn,
+                                laid: bounds,
+                                looped: None,
+                                kept: Some(std::hash::Hasher::finish(&hasher)),
+                                colours: self
+                                    .said
+                                    .as_ref()
+                                    .map(|said| (said.background.or(behind), said.color)),
+                                moves: Some(super::Moves {
+                                    shift: [f32::from(by.x), f32::from(by.y), 0., 0.],
+                                    ran: true,
+                                    ..super::Moves::default()
+                                }),
+                                styled: true,
+                                above: None,
+                                painted: true,
+                                left: false,
+                                opacity: 1.,
+                                visible: true,
+                                layer: LAYER.get().0,
+                            });
+                        }
                         frame.nodes.push(Node {
                             id: node_id(id),
                             path,
