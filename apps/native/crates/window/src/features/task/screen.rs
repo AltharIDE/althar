@@ -134,8 +134,9 @@ use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::dictation::Voice;
 use crate::shared::models::browser::{Browse, Browsing as TeamModels, ModelsBrowser};
+use crate::shared::models::catalog::on_worker;
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
-use crate::shared::models::view::worker_choice;
+use crate::shared::models::view::{OnChoice, worker_choice};
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::artifact_view::newest_in_rounds;
@@ -444,7 +445,6 @@ impl TaskScreen {
                 goes.clone(),
                 move |cx| {
                     let _ = me.update(cx, |this, cx| {
-                        this.blocks.to_bottom();
                         this.refresh(cx);
                         cx.notify();
                     });
@@ -2257,24 +2257,32 @@ impl TaskScreen {
         let models = self.model.models();
         let me = cx.entity().downgrade();
         let (picks, moves) = (me.clone(), me.clone());
+        let on_change: OnChoice = Rc::new(move |choice, _, cx| {
+            let _ = picks.update(cx, |this, cx| {
+                if let Some(asking) = &mut this.moving {
+                    asking.pick = choice;
+                }
+                cx.notify();
+            });
+        });
+        let known = models.as_deref().map_or(&[][..], Vec::as_slice);
         let picker = worker_choice(
             "move-pick",
             words().app.task.move_pick.owner,
-            models.as_deref().map_or(&[], Vec::as_slice),
+            known,
             &agents,
             worker,
             &asking.pick,
             &self.saved,
-            Rc::new(move |choice, _, cx| {
-                let _ = picks.update(cx, |this, cx| {
-                    if let Some(asking) = &mut this.moving {
-                        asking.pick = choice;
-                    }
-                    cx.notify();
-                });
-            }),
-        )
-        .in_a_row(None);
+            on_change.clone(),
+        );
+        let (known, agents) = match worker {
+            Some(worker) => on_worker(known, &agents, worker),
+            None => (known.to_vec(), agents),
+        };
+        let picker = (self.team_models)
+            .offer(picker, &known, &agents, &asking.pick, on_change)
+            .in_a_row(None);
         Some(
             MoveTaskDialog::new(
                 "move-task",
@@ -3447,7 +3455,11 @@ impl Render for TaskScreen {
                 .map(IntoElement::into_any_element),
         );
         over.extend(self.attach_dialog(cx).map(IntoElement::into_any_element));
-        over.extend(self.move_dialog(cx).map(IntoElement::into_any_element));
+        if let Some(dialog) = self.move_dialog(cx) {
+            over.push(dialog.into_any_element());
+            let every = self.team_models.over("move-models");
+            over.extend(every.map(IntoElement::into_any_element));
+        }
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
         let refused = self.model.turn_undo().review_files();
         let open = self.open_in_change(&head, cx);
@@ -3523,7 +3535,15 @@ fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
         move |_, _| undoes.turn_undo().undo(&undoes.items()),
         move |_, _| closes.turn_undo().close(),
     )
-    .busy(asked.busy);
+    .busy(asked.busy)
+    .return_focus({
+        // The message it was asked from is gone by then: what it said is in the composer, which takes the keys.
+        let model = model.clone();
+        move |_, _| {
+            (model.composing().drafts).focus_draft(model.draft(), None);
+            None
+        }
+    });
     if let Some(refused) = asked.refused {
         if !refused.files.is_empty() {
             let reviews = model.clone();

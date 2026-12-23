@@ -8,12 +8,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use althar_client::{Failed, Workspace};
-use althar_contract::{Call, IssueChangesCard, IssueDraftCard, ReviewVerdict, calls};
+use althar_contract::{
+    Call, IssueChangesCard, IssueDraftCard, NoticeItemContentOfferBringIn, ReviewVerdict, calls,
+};
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::features::elsewhere::not_brought_in::NotBroughtInOf;
 use crate::features::team::offer::ReviewOffers;
 use crate::model::{Scope, State};
 use crate::shared::cards::changes_card::{ChangesActions, ChangesCard};
@@ -119,6 +122,8 @@ struct Inner {
     pressed: State<HashMap<String, Pressed>>,
     drafts: RefCell<HashMap<String, (IssueDraftCard, Rc<DraftCard>)>>,
     offers: ReviewOffers,
+    /// What didn't come in from other tools, by the line that says so.
+    missed: RefCell<HashMap<String, Rc<NotBroughtInOf>>>,
     /// Each run's console, read while it is open.
     consoles: RefCell<HashMap<String, Rc<Console>>>,
     scope: Scope,
@@ -163,6 +168,7 @@ impl Cards {
             moves: State::new(HashMap::new(), scope),
             pressed: State::new(HashMap::new(), scope),
             drafts: RefCell::default(),
+            missed: RefCell::default(),
             consoles: RefCell::default(),
             scope: scope.clone(),
         }))
@@ -171,6 +177,19 @@ impl Cards {
     /// The reviews its lines offer.
     pub fn offers(&self) -> &ReviewOffers {
         &self.0.offers
+    }
+
+    /// What a line says didn't come in from other tools, and trying it again.
+    pub fn missed(&self, id: &str, offer: &NoticeItemContentOfferBringIn) -> Rc<NotBroughtInOf> {
+        let mut missed = self.0.missed.borrow_mut();
+        let made = || {
+            Rc::new(NotBroughtInOf::new(
+                self.0.workspace.clone(),
+                offer.into(),
+                &self.0.scope,
+            ))
+        };
+        missed.entry(id.to_owned()).or_insert_with(made).clone()
     }
 
     /// The console of a run Althar started.
