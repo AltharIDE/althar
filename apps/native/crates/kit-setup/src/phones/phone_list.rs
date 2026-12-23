@@ -283,7 +283,12 @@ impl RenderOnce for PhoneList {
                         .child(
                             el(&STYLES, "words")
                                 .tag("span")
-                                .child(el(&STYLES, "name").tag("span").text(phone.name.clone()))
+                                .child(
+                                    el(&STYLES, "name")
+                                        .tag("span")
+                                        .attr("title", phone.name.clone())
+                                        .text(phone.name.clone()),
+                                )
                                 .child(el(&STYLES, "meta").tag("span").text(meta))
                                 .when_some(
                                     approval.zip(self.approvals.as_ref()),

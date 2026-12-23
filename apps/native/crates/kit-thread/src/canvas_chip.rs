@@ -114,6 +114,7 @@ impl RenderOnce for CanvasChip {
         let name = match on_open {
             None => el(&STYLES, "chipName")
                 .tag("span")
+                .attr("title", title.clone())
                 .child(mark())
                 .child(words),
             Some(open) => {
@@ -129,6 +130,7 @@ impl RenderOnce for CanvasChip {
                 .build(window, cx);
                 el(&STYLES, "chipName")
                     .tag("button")
+                    .attr("title", t.open(&title))
                     .id(press)
                     .pointer(pointer)
                     .on(host)

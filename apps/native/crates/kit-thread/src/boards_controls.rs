@@ -371,7 +371,12 @@ impl RenderOnce for BoardsControls {
                         .on_click(step(-1))
                         .tipped(child("before-tip"), window, cx),
                 )
-                .child(el(&STYLES, "stepName").tag("span").text(all[at].1.clone()));
+                .child(
+                    el(&STYLES, "stepName")
+                        .tag("span")
+                        .attr("title", all[at].1.clone())
+                        .text(all[at].1.clone()),
+                );
             if all.len() > 1 {
                 stepper = stepper.child(
                     el(&STYLES, "stepCount")

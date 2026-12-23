@@ -150,6 +150,7 @@ impl Styled for NeedLine {
 fn glance(line_id: &ElementId, command: &str) -> El {
     let glance = command_glance(command);
     el(&STYLES, "glance")
+        .attr("title", command.to_owned())
         .children(glance.lines.into_iter().map(|line| {
             el(&STYLES, "brief").tag("p").child(
                 el(&CODE, "code")
@@ -225,18 +226,24 @@ impl RenderOnce for NeedLine {
                     )
                 }
                 .build(window, cx);
-                el(&STYLES, "title").tag("h3").on(heading).observed().child(
-                    el(&STYLES, "open")
-                        .tag("button")
-                        .attr("type", "button")
-                        .pointer(pointer)
-                        .on(root)
-                        .observed()
-                        .text(title),
-                )
+                el(&STYLES, "title")
+                    .tag("h3")
+                    .attr("title", title.clone())
+                    .on(heading)
+                    .observed()
+                    .child(
+                        el(&STYLES, "open")
+                            .tag("button")
+                            .attr("type", "button")
+                            .pointer(pointer)
+                            .on(root)
+                            .observed()
+                            .text(title),
+                    )
             }
             None => el(&STYLES, "title")
                 .tag("h3")
+                .attr("title", title.clone())
                 .on(heading)
                 .observed()
                 .text(title),
