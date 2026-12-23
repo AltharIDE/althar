@@ -126,7 +126,8 @@ impl Element for Marker {
                     lines.truncate(kept);
                 }
             }
-            // Its box starts two thirds of the ascent and 8px before the content, and the shape stands 1px into it:
+            // Its box starts two thirds of the ascent and 8 pixels before the content, the shape 1 into it, and a
+            // circle's line is 1 wide, the screen's whatever its scale, which Chromium zooms none of but the font for:
             // a third of the ascent across, its top half the rest of the ascent's two thirds below the ascent's.
             ListType::Disc | ListType::Circle | ListType::Square => {
                 // In device pixels, as Chromium zooms for them, its font's ascent a whole number of them.
@@ -135,7 +136,7 @@ impl Element for Marker {
                 let (offset, side) = (ascent * 2 / 3, (ascent * 2 / 3 + 1) / 2);
                 let shape = Bounds::new(
                     point(
-                        start - device(offset) - px(7.),
+                        start - device(offset) - device(7),
                         baseline - device(ascent) + device(3 * (ascent - ascent * 2 / 3) / 2),
                     ),
                     size(device(side), device(side)),
@@ -144,14 +145,14 @@ impl Element for Marker {
                 let clear = transparent_black();
                 window.paint_quad(match self.list {
                     ListType::Disc => quad(shape, round, colour, 0., clear, BorderStyle::Solid),
-                    // Stroked 1px wide along its edge, half of it outside.
+                    // Stroked along its edge, half of it outside.
                     ListType::Circle => {
-                        let stroked = shape.dilate(px(0.5));
+                        let stroked = shape.dilate(px(0.5 / scale));
                         quad(
                             stroked,
-                            round + px(0.5),
+                            round + px(0.5 / scale),
                             clear,
-                            1.,
+                            1. / scale,
                             colour,
                             BorderStyle::Solid,
                         )
