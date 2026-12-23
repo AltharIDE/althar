@@ -187,6 +187,13 @@ fn node_key(id: NodeId) -> DefaultKey {
 
 const EXPECT_MESSAGE: &str = "we should avoid taffy layout errors by construction if possible";
 
+/// Where a node stands in the tree: in what, and between which.
+pub(crate) struct Stood {
+    parent: NodeId,
+    before: Vec<NodeId>,
+    after: Vec<NodeId>,
+}
+
 impl TaffyLayoutEngine {
     pub fn new() -> Self {
         let mut taffy = TaffyTree::new();
@@ -388,12 +395,13 @@ impl TaffyLayoutEngine {
         &mut self,
         was: LayoutId,
         now: LayoutId,
+        stood: Option<Stood>,
         input: Option<taffy::LayoutInput>,
         window: &mut Window,
         cx: &mut App,
     ) {
         if was != now {
-            self.put_in_place(was, now);
+            self.put_in_place(stood, now);
             self.taffy.take_layout_of(now.0, was.0);
         }
         self.forget_bounds_under(now);
@@ -409,14 +417,28 @@ impl TaffyLayoutEngine {
         }
     }
 
-    /// Has `now` stand among `was`'s siblings in its place.
-    pub(crate) fn put_in_place(&mut self, was: LayoutId, now: LayoutId) {
-        if let Some(parent) = self.taffy.parent(was.0) {
-            let children: Vec<NodeId> = (self.taffy.child_ids(parent))
-                .map(|child| if child == was.0 { now.0 } else { child })
+    /// Where `id` stands, for [`Self::put_in_place`]: read before its nodes are asked for again, as what then holds other
+    /// things can have its root's node for one of them.
+    pub(crate) fn stood(&self, id: LayoutId) -> Option<Stood> {
+        let parent = self.taffy.parent(id.0)?;
+        let mut children = self.taffy.child_ids(parent);
+        let before = children.by_ref().take_while(|child| *child != id.0).collect();
+        Some(Stood {
+            parent,
+            before,
+            after: children.collect(),
+        })
+    }
+
+    /// Has `now` stand where what it is in place of `stood`.
+    pub(crate) fn put_in_place(&mut self, stood: Option<Stood>, now: LayoutId) {
+        if let Some(stood) = stood {
+            let children: Vec<NodeId> = (stood.before.into_iter())
+                .chain([now.0])
+                .chain(stood.after)
                 .collect();
             self.taffy
-                .set_children(parent, &children)
+                .set_children(stood.parent, &children)
                 .expect(EXPECT_MESSAGE);
         }
     }
