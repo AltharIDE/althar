@@ -37,6 +37,8 @@ pub struct Over {
 struct Laid {
     over: Cell<Option<Over>>,
     bench: RefCell<Option<AnyElement>>,
+    /// Whether the conversation left one there as it was last drawn.
+    left: Cell<bool>,
 }
 
 /// The place over a project's board: the project says where it is as it draws, whichever conversation of its shows leaves
@@ -49,6 +51,11 @@ impl OverBoard {
     pub fn set(&self, over: Option<Over>) {
         self.0.over.set(over);
         self.0.bench.take();
+    }
+
+    /// Whether the conversation left a panel here as it was last drawn: until it doesn't, the two are drawn together.
+    pub fn left(&self) -> bool {
+        self.0.left.get()
     }
 
     /// What was left there, drawn where the project draws this.
@@ -75,6 +82,11 @@ pub struct Benches {
 }
 
 impl Benches {
+    /// Whether what opens lies over a board, laid there by what holds it.
+    pub fn over_a_board(&self) -> bool {
+        self.board.is_some()
+    }
+
     pub fn new(saved: &Saved, scope: &Scope) -> Benches {
         Benches {
             page: BenchWidth::unmeasured(saved.clone(), PAGE_BENCH, scope),
@@ -101,6 +113,9 @@ impl Benches {
         let bench = if page { &self.page } else { &self.document };
         bench.resized(f64::from(f32::from(window.viewport_size().width)));
         let over = (self.board.as_ref()).and_then(|board| Some((board, board.0.over.get()?)));
+        if let Some(board) = &self.board {
+            board.0.left.set(false);
+        }
         let Some((board, over)) = over else {
             let width = bench.width(None) as f32;
             return match panel(width, window, cx) {
@@ -134,6 +149,7 @@ impl Benches {
                 .style(side, format!("{}px", over.talk))
                 .style("width", format!("{width}px"));
             *board.0.bench.borrow_mut() = Some(bench.into_any_element());
+            board.0.left.set(true);
         }
         face
     }

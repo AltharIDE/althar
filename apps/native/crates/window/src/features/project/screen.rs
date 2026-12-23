@@ -57,6 +57,7 @@ use crate::shared::window::read_failed::read_failed;
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Live, scope};
+use crate::views::parts;
 use crate::views::{Goes, host, taken};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
@@ -805,20 +806,6 @@ impl Render for ProjectScreen {
             None => (Vec::new(), None),
         };
         let over = over.or_else(|| self.draw_team(cx));
-        let conversation = match &self.talk {
-            Some(talk) => talk.clone().into_any_element(),
-            // Its thread isn't known: being read, or why it couldn't be.
-            None => match self.model.error() {
-                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
-                    ThreadSkeleton::new("project-reading", words().app.shared.pending.thread),
-                )),
-                Some(error) => {
-                    let reads = self.live.read(cx).workspace().reads().clone();
-                    el(&STYLES, "loading").element(read_failed("project-failed", error, &reads))
-                }
-            }
-            .into_any_element(),
-        };
         let panes = shown_of(self.room);
         // Why a move on an aside failed, over the board where the conversation doesn't show.
         let failed = (self.talk.as_ref().filter(|_| !panes.talk))
@@ -864,17 +851,38 @@ impl Render for ProjectScreen {
             .as_ref()
             .and_then(|flights| flights.draw(window, cx));
         let landing = flights.and_then(|flights| flights.landing());
+        // Each is drawn alone as it alone moves, but for what the project draws with it: a card coming down on the board, a
+        // panel the conversation leaves over it.
+        let board = match landing {
+            Some(_) => self.board.clone().into_any_element(),
+            None => parts::view(&self.board).into_any_element(),
+        };
         self.board.update(cx, |board, _| board.landing = landing);
+        let over_board = (panes.talk && panes.board).then(|| Over {
+            talk: f64::from(width),
+            room: f64::from(f32::from(window.viewport_size().width)) - f64::from(width),
+            swapped: self.swapped,
+        });
         let laid = self.talk.as_ref().map(|talk| {
             let place = talk.read(cx).board_place();
-            let all = f64::from(f32::from(window.viewport_size().width));
-            place.set((panes.talk && panes.board).then(|| Over {
-                talk: f64::from(width),
-                room: all - f64::from(width),
-                swapped: self.swapped,
-            }));
+            place.set(over_board);
             place.place().into_any_element()
         });
+        let conversation = match &self.talk {
+            Some(talk) if talk.read(cx).leaves_a_bench() => talk.clone().into_any_element(),
+            Some(talk) => parts::view_by(talk, over_board).into_any_element(),
+            // Its thread isn't known: being read, or why it couldn't be.
+            None => match self.model.error() {
+                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
+                    ThreadSkeleton::new("project-reading", words().app.shared.pending.thread),
+                )),
+                Some(error) => {
+                    let reads = self.live.read(cx).workspace().reads().clone();
+                    el(&STYLES, "loading").element(read_failed("project-failed", error, &reads))
+                }
+            }
+            .into_any_element(),
+        };
         project(
             ProjectShown {
                 name: &name,
@@ -904,7 +912,7 @@ impl Render for ProjectScreen {
                     .flex()
                     .flex_col()
                     .children(failed)
-                    .child(div().flex_1().min_h_0().child(self.board.clone()))
+                    .child(div().flex_1().min_h_0().child(board))
                     .into_any_element(),
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
