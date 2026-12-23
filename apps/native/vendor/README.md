@@ -675,6 +675,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
     every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
     anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
+153. **A line's "…" has no letter-spacing** (`gpui`). Chromium shapes the "…" of a line it cuts by the font alone; it was
+    measured and drawn with the words' own spacing, so where that is negative a line kept a letter more than the web's.
 156. **The system's box for a question is made apart from being shown** (`gpui_platform_macos`, `gpui_platform_windows`).
     What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
