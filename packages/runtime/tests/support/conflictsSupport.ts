@@ -126,6 +126,27 @@ export const rounds = (taskId: string) =>
       SELECT state, attempt, pull_request_url AS url, pushed_head FROM conflict_resolutions WHERE task_id = ${taskId} ORDER BY created_at`,
   )
 
+/**
+ * Each time a round of the task asked its lead, in order: which round (the first, the second…), its try, what asked it,
+ * and, for a try again, why the one before didn't hold. A test that counts the asks says which came where there are more.
+ */
+export const asks = (taskId: string) =>
+  Effect.map(
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ round: number; payload: string }>`
+        SELECT (SELECT count(*) FROM conflict_resolutions r WHERE r.task_id = ${taskId} AND r.created_at <= c.created_at) AS round, e.payload
+        FROM record_events e JOIN conflict_resolutions c ON c.id = e.aggregate_id
+        WHERE e.aggregate_type = 'conflict_resolution' AND e.type = 'conflict_resolution.asked' AND c.task_id = ${taskId}
+        ORDER BY e.sequence`,
+    ),
+    (rows) =>
+      rows.map(({ round, payload }) => {
+        const { attempt, by, failure } = JSON.parse(payload) as { attempt: number; by: string; failure?: string }
+        return failure === undefined ? { round, attempt, by } : { round, attempt, by, failure }
+      }),
+  )
+
 /** What the lead was asked, in the task's thread. */
 export const asked = (threadId: string) =>
   Effect.map(
