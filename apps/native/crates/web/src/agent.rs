@@ -55,6 +55,8 @@ pub struct Agent<'a, C: Cdp> {
     cdp: &'a C,
     overlay: &'a str,
     pub(crate) mac: bool,
+    /// When it gives up on what isn't answered, where that is sooner.
+    by: Option<Instant>,
 }
 
 fn ms(ms: u64) -> Duration {
@@ -97,7 +99,22 @@ fn thrown_in(answer: &Value) -> Option<String> {
 impl<'a, C: Cdp> Agent<'a, C> {
     /// `overlay` is the in-page driver's script; `mac` whether `ControlOrMeta` means Meta.
     pub fn new(cdp: &'a C, overlay: &'a str, mac: bool) -> Self {
-        Self { cdp, overlay, mac }
+        Self {
+            cdp,
+            overlay,
+            mac,
+            by: None,
+        }
+    }
+
+    /// The same, giving up on whatever isn't answered by then.
+    pub(crate) fn until(&self, by: Instant) -> Agent<'a, C> {
+        Agent {
+            by: Some(by),
+            cdp: self.cdp,
+            overlay: self.overlay,
+            mac: self.mac,
+        }
     }
 
     pub(crate) fn cdp(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -105,7 +122,10 @@ impl<'a, C: Cdp> Agent<'a, C> {
     }
 
     fn cdp_for(&self, method: &str, params: Value, within: Duration) -> Result<Value, String> {
-        self.cdp.call(method, params, within).map_err(wrong)
+        let left = (self.by).map_or(within, |by| {
+            (by.saturating_duration_since(Instant::now())).clamp(ms(1), within)
+        });
+        self.cdp.call(method, params, left).map_err(wrong)
     }
 
     /// A fresh isolated world in the page's main frame: a world lasts as long as its document.
@@ -188,6 +208,9 @@ impl<'a, C: Cdp> Agent<'a, C> {
     /// there on Linux than on Windows. Asked anyway once the wait is over, and the driver says what it can't read.
     fn rooted_world(&self) -> Result<i64, String> {
         let started = Instant::now();
+        let over = |started: Instant| {
+            started.elapsed() >= ROOTED || self.by.is_some_and(|by| Instant::now() >= by)
+        };
         loop {
             let rooted = self.world(DRIVER_WORLD).and_then(|context| {
                 self.evaluate_in(
@@ -199,8 +222,8 @@ impl<'a, C: Cdp> Agent<'a, C> {
             });
             match rooted {
                 Ok((context, true)) => return Ok(context),
-                Ok((context, false)) if started.elapsed() >= ROOTED => return Ok(context),
-                Err(why) if started.elapsed() >= ROOTED => return Err(why),
+                Ok((context, false)) if over(started) => return Ok(context),
+                Err(why) if over(started) => return Err(why),
                 _ => std::thread::sleep(Duration::from_millis(30)),
             }
         }

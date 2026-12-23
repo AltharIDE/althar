@@ -1,5 +1,6 @@
 //! A text area's grip, at its bottom right corner, which pulls it taller and shorter (`resize: vertical`), drawn as
-//! Chromium draws one: two strokes across the corner, black at 60%, on whole device pixels.
+//! Chromium draws one: two strokes across the corner, black at 60% with white at
+//! 60% beside each, on whole device pixels.
 
 use gpui_kit::{
     App, Bounds, DispatchPhase, Entity, InteractiveElement as _, IntoElement, MouseButton,

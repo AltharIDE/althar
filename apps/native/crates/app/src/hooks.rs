@@ -4,7 +4,8 @@
 //! `find role:button`, `screenshot /tmp/shot.png`, …), which gpui-kit's own driver serves only in a debug build, and
 //! the app's own commands besides:
 //!
-//! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes;
+//! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes, with the CPU the
+//!   app took until then;
 //! - `open home`, `open project <id>`, `open thread <id>`, `open settings <section>`: goes there as the window does, once it is connected, and is
 //!   answered once it shows;
 //! - `finder`: opens the finder over the window, or closes it where it is open, as ⌘K does;
@@ -707,7 +708,11 @@ async fn run(
         ["clipboard"] => Ok(json!({
             "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
         })),
-        ["ready"] => ready(view, window, cx).await,
+        // What the app itself took to come this far, beside what it waited.
+        ["ready"] => ready(view, window, cx).await.map(|mut answer| {
+            answer["cpuMs"] = json!(crate::cpu::spent().as_millis() as u64);
+            answer
+        }),
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,

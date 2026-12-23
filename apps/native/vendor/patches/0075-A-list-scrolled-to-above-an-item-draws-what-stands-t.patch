@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:57:16 +0000
-Subject: [PATCH 75/81] A list scrolled to above an item draws what stands
+Subject: [PATCH 75/85] A list scrolled to above an item draws what stands
  there
 
 scroll_to with an offset over its item's top, as for one brought in with room

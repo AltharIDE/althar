@@ -2,14 +2,17 @@
 
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
 use althar_client::computer::{ComputerState, Control, Phase};
 use althar_kit::foundations::keys::{chord, is_mac, keys};
 use althar_kit::foundations::vocabulary::ComputerPhase;
 use althar_kit_reads::shell::{ImageRef, ImageView};
 use althar_kit_thread::computer_use::{ComputerAnswer, ComputerAsk, ComputerLatest, ComputerUse};
 use gpui_kit::{
-    App, Context, Entity, Image, ImageFormat, IntoElement as _, ObjectFit, Styled as _,
-    StyledImage as _, Subscription, WeakEntity, img,
+    App, Context, Entity, Image, ImageFormat, IntoElement as _, ObjectFit, SharedString,
+    Styled as _, StyledImage as _, Subscription, WeakEntity, img,
 };
 
 use super::computer::ComputerCard;
@@ -22,6 +25,8 @@ pub struct ComputerHere {
     computer: Entity<Computer>,
     /// Its last picture, to draw.
     picture: Option<Arc<Image>>,
+    /// That picture as its own bytes, which it is saved by.
+    address: SharedString,
     _heard: Subscription,
 }
 
@@ -32,6 +37,15 @@ fn picture_of(state: Option<&ComputerState>) -> Option<Arc<Image>> {
         _ => ImageFormat::Png,
     };
     Some(Arc::new(Image::from_bytes(format, seen.file.to_vec())))
+}
+
+/// The picture as an address that holds it (`data:`), as `save_picture` takes one.
+fn address_of(state: Option<&ComputerState>) -> SharedString {
+    let Some(seen) = state.and_then(|state| state.preview.as_ref()) else {
+        return SharedString::default();
+    };
+    let bytes = STANDARD.encode(&seen.file);
+    format!("data:{};base64,{bytes}", seen.mime_type).into()
 }
 
 impl ComputerHere {
@@ -46,6 +60,7 @@ impl ComputerHere {
         });
         Some(ComputerHere {
             picture: picture_of(card.state()),
+            address: address_of(card.state()),
             card,
             computer,
             _heard: heard,
@@ -60,6 +75,7 @@ impl ComputerHere {
         let mine = self.card.heard(state);
         if mine {
             self.picture = picture_of(self.card.state());
+            self.address = address_of(self.card.state());
         }
         mine
     }
@@ -125,6 +141,8 @@ impl ComputerHere {
                 of: of.to_owned().into(),
                 image: ImageRef {
                     name: of.to_owned().into(),
+                    // Only the window holds it: saved as its own bytes.
+                    original: Some(self.address.clone()),
                     view: Some(ImageView::new(move |_, _| {
                         img(picture.clone())
                             .size_full()

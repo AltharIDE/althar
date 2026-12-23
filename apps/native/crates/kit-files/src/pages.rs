@@ -208,6 +208,7 @@ fn page_el(
                 .on(div()
                     .id((id.clone(), format!("link {index} {at}")))
                     .role(Role::Link)
+                    .tab_index(0)
                     .aria_label(name)
                     .aria_description(url.clone())
                     .on_click(move |_, window, cx| on_link(&url, window, cx)))
