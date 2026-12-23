@@ -104,5 +104,7 @@ export default defineConfig(({ mode }) =>
     'runtime/runtime': 'src/runtime/boot.ts',
     'speech/speech': 'src/speech/speech.ts',
     'computer/worker': 'src/computer/worker.ts',
+    // What the native app runs for a report with no runtime to ask.
+    'runtime/agents': 'src/main/report/agents.ts',
   }),
 )
