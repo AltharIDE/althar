@@ -30,7 +30,7 @@ use althar_shell::runtime::{Runtime, ToRuntime};
 use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
 use althar_shell::system::icons;
-use althar_shell::system::open::open_external;
+use althar_shell::system::open::{open_external, open_folder};
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_shell::windows::external::{outside_address, thread_link_address};
 use althar_shell::windows::scheme::Scheme;
@@ -53,7 +53,7 @@ use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use base64::Engine as _;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task, WindowAppearance};
+use gpui_kit::{App, AsyncApp, PathPromptOptions, Task, WindowAppearance};
 use serde_json::Value;
 
 use crate::chrome::Chrome;
@@ -262,44 +262,27 @@ impl AppHost {
     }
 }
 
-/// How the system's picker of folders asks.
-#[derive(Default)]
-pub struct Asks {
-    /// What it is called, off a Mac.
-    pub title: &'static str,
-    /// What is picked, in words, which a Mac's picker shows.
-    pub message: SharedString,
-    /// Its button; the system's own word without one.
-    pub button: &'static str,
-    /// Where it opens; where the system likes without one.
-    pub at: Option<PathBuf>,
-    /// Hidden folders show, as an account's often is.
-    pub hidden: bool,
+/// The person's own home, whatever folder a spec has code looked for in.
+fn home() -> PathBuf {
+    let set = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    set.map(PathBuf::from).unwrap_or_default()
 }
 
-/// The person's home folder, where a picker for a place of theirs opens.
-fn home() -> Option<PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+/// The system's picker for one folder, saying nothing of its own yet: what `picking` opens.
+pub fn a_folder() -> PathPromptOptions {
+    PathPromptOptions {
+        directories: true,
+        ..Default::default()
+    }
 }
 
 /// The folders the person picks: those a spec said, in a test build, else the system's picker's; none where they cancel.
-pub fn picking(asks: Asks, several: bool, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
+pub fn picking(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
     #[cfg(feature = "test-hooks")]
     if let Some(chosen) = crate::hooks::chosen_folders() {
-        let most = if several { chosen.len() } else { 1 };
+        let most = if options.multiple { chosen.len() } else { 1 };
         return async move { chosen.into_iter().take(most).collect() }.boxed_local();
     }
-    let said = |words: SharedString| (!words.is_empty()).then_some(words);
-    let options = PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: several,
-        prompt: said(asks.button.into()),
-        title: said(asks.title.into()),
-        message: said(asks.message),
-        directory: asks.at,
-        hidden: asks.hidden,
-    };
     asked_for(options, cx)
 }
 
@@ -362,14 +345,14 @@ impl AppHost {
     /// Asks for one folder, and gives what `then` makes of it off the window's thread.
     fn pick_one<A: Send + 'static>(
         &self,
-        asks: Asks,
-        then: impl FnOnce(&Services, &Path) -> Option<A> + Send + 'static,
+        options: PathPromptOptions,
+        then: impl FnOnce(&Granting, &Path) -> Option<A> + Send + 'static,
     ) -> BoxedLocal<Option<A>> {
-        let picked = picking(asks, false, &self.cx);
-        let (services, executor) = (self.services.clone(), self.cx.background_executor().clone());
+        let picked = picking(options, &self.cx);
+        let (granting, executor) = (self.granting.clone(), self.cx.background_executor().clone());
         async move {
             let path = picked.await.into_iter().next()?;
-            executor.spawn(async move { then(&services, &path) }).await
+            executor.spawn(async move { then(&granting, &path) }).await
         }
         .boxed_local()
     }
@@ -441,33 +424,29 @@ impl Host for AppHost {
 
     fn pick_folder(&self, purpose: PickFor) -> BoxedLocal<Option<String>> {
         let folders = words().main.app.folders;
-        let asks = match purpose {
-            PickFor::Project => Asks {
-                message: folders.repository.into(),
-                ..Asks::default()
+        let options = match purpose {
+            PickFor::Project => PathPromptOptions {
+                message: Some(folders.repository.into()),
+                ..a_folder()
             },
             // An account's folder is often hidden, as ~/.codex-work is: those show too.
-            PickFor::Account => Asks {
-                message: folders.account.into(),
-                at: home(),
+            PickFor::Account => PathPromptOptions {
+                message: Some(folders.account.into()),
+                directory: Some(home()),
                 hidden: true,
-                ..Asks::default()
+                ..a_folder()
             },
         };
-        self.pick_one(asks, |services, path| {
-            services.allow_folder(path, GRANT_WAIT)
-        })
+        self.pick_one(options, |granting, path| granting.allow(path))
     }
 
     fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
-        let picked = picking(
-            Asks {
-                message: words().main.app.folders.project_folders.into(),
-                ..Asks::default()
-            },
-            true,
-            &self.cx,
-        );
+        let options = PathPromptOptions {
+            multiple: true,
+            message: Some(words().main.app.folders.project_folders.into()),
+            ..a_folder()
+        };
+        let picked = picking(options, &self.cx);
         let (granting, executor) = (self.granting.clone(), self.cx.background_executor().clone());
         async move {
             let paths = picked.await;
@@ -490,16 +469,14 @@ impl Host for AppHost {
         } else {
             folders.place_named(name)
         };
-        let asks = Asks {
-            title: folders.place_title,
-            message: message.into(),
-            button: folders.make_here,
-            at: home(),
-            ..Asks::default()
+        let options = PathPromptOptions {
+            title: Some(folders.place_title.into()),
+            message: Some(message.into()),
+            prompt: Some(folders.make_here.into()),
+            directory: Some(home()),
+            ..a_folder()
         };
-        self.pick_one(asks, |services, path| {
-            services.allow_folder(path, GRANT_WAIT)
-        })
+        self.pick_one(options, |granting, path| granting.allow(path))
     }
 
     fn clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
@@ -517,16 +494,16 @@ impl Host for AppHost {
 
     fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
         let folders = words().main.app.folders;
-        let asks = Asks {
-            title: folders.clone_title,
-            message: folders.clone.into(),
-            button: folders.clone_here,
-            at: Some(code_home()),
-            ..Asks::default()
+        let options = PathPromptOptions {
+            title: Some(folders.clone_title.into()),
+            message: Some(folders.clone.into()),
+            prompt: Some(folders.clone_here.into()),
+            directory: Some(code_home()),
+            ..a_folder()
         };
-        self.pick_one(asks, |services, path| {
+        self.pick_one(options, |granting, path| {
             Some(ClonePlace {
-                grant: services.allow_folder(path, GRANT_WAIT)?,
+                grant: granting.allow(path)?,
                 place: shown_at(path, &code_home()),
             })
         })
@@ -607,10 +584,8 @@ impl Host for AppHost {
         let prompt = choose_picture_words();
         let options = PathPromptOptions {
             files: true,
-            directories: false,
-            multiple: false,
-            message: Some(prompt.into()),
-            ..PathPromptOptions::default()
+            prompt: Some(prompt.into()),
+            ..Default::default()
         };
         let picked = asked_for(options, &self.cx);
         let executor = self.cx.background_executor().clone();
@@ -919,7 +894,7 @@ impl Host for AppHost {
             StoragePlace::Logs => self.places.logs.clone(),
             StoragePlace::Worktrees => self.task_root.now(),
         };
-        open_external(&path.to_string_lossy()).map_err(|error| error.to_string())
+        open_folder(&path).map_err(|error| error.to_string())
     }
 
     fn feature(&self, feature: Feature) -> bool {

@@ -302,6 +302,23 @@ fn puts_a_forgotten_workspace_back_where_it_was_within_a_moment_and_never_one_th
 }
 
 #[test]
+fn still_knows_a_workspace_forgotten_with_its_window_open_and_only_by_that_window() {
+    let at = fixture();
+    let saved = at.saved("First");
+    let known = |window| at.controller.saved_or_open(&saved.id, window);
+    let on = WindowWorkspace::of(saved.clone());
+    at.controller.register(2, on).unwrap();
+    assert_eq!(known(None), Some(saved.clone()));
+    at.controller.forget(1, &json!(saved.id)).unwrap();
+    assert!(at.controller.list().unwrap().is_empty());
+    assert_eq!(known(Some(2)), Some(saved.clone()));
+    assert_eq!(known(None), None);
+    assert_eq!(known(Some(1)), None, "a window on another workspace");
+    at.controller.closed(2);
+    assert_eq!(known(Some(2)), None, "its window closed");
+}
+
+#[test]
 fn opens_a_workspace_on_one_of_its_projects_and_refuses_a_project_id_that_isnt_one() {
     let at = fixture();
     let workspace = at.saved("VPS");

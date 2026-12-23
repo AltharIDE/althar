@@ -7,7 +7,9 @@
 //! the person; opening, input and closing never wait.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -77,6 +79,8 @@ impl OpenError {
 }
 
 type Listener = Arc<dyn Fn(PageEvent) + Send + Sync>;
+/// Hears how a helper exited, or why one didn't start.
+type Exits = Box<dyn Fn(io::Result<ExitStatus>) + Send + Sync>;
 /// Who is told how CEF's download stands.
 type Told = Box<dyn Fn(State) + Send>;
 
@@ -112,6 +116,8 @@ struct Inner {
     kept: Kept,
     upstream: OnceLock<Upstream>,
     gate: OnceLock<Result<u16, String>>,
+    /// Who hears how each helper exited, or why one didn't start.
+    exits: OnceLock<Exits>,
 }
 
 /// Has a page's `prefers-color-scheme` say what Althar is. Over DevTools, as CEF's own colour scheme of a profile never
@@ -158,6 +164,7 @@ impl Web {
                 kept: Kept::default(),
                 upstream: OnceLock::new(),
                 gate: OnceLock::new(),
+                exits: OnceLock::new(),
             }),
         }
     }
@@ -170,6 +177,11 @@ impl Web {
     /// The proxies a canvas's connections go on through, as the person's system says them; said before one opens.
     pub fn through(&self, upstream: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) {
         let _ = self.inner.upstream.set(Arc::new(upstream));
+    }
+
+    /// Hears how each helper exits from here on, or why one didn't start: said before one opens.
+    pub fn on_exit(&self, hears: impl Fn(io::Result<ExitStatus>) + Send + Sync + 'static) {
+        let _ = self.inner.exits.set(Box::new(hears));
     }
 
     /// The way out of a canvas's pages, opened with the first.
@@ -409,13 +421,23 @@ impl Web {
                     Web { inner }.heard(line);
                 }
             },
-            move || {
+            move |status| {
                 if let Some(inner) = ended.upgrade() {
-                    Web { inner }.ended(which);
+                    let web = Web { inner };
+                    web.ended(which);
+                    if let (Some(hears), Some(status)) = (web.inner.exits.get(), status) {
+                        hears(Ok(status));
+                    }
                 }
             },
         )
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| {
+            let said = why.to_string();
+            if let Some(hears) = self.inner.exits.get() {
+                hears(Err(why));
+            }
+            said
+        })?;
         let process = Arc::new(process);
         *locked(&self.inner.process) = Some(process.clone());
         self.keep();
@@ -493,6 +515,7 @@ impl Web {
             | FromHelper::Devtools { page, .. }
             | FromHelper::Popup { page, .. }
             | FromHelper::Request { page, .. }
+            | FromHelper::More { page, .. }
             | FromHelper::Accessible { page, .. }
             | FromHelper::Refused { page, .. }
             | FromHelper::Fetched { page, .. }

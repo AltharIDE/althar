@@ -712,6 +712,7 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
                         } else {
                             String::new()
                         },
+                        length: None,
                     });
                 }
                 let _ = tell.send(event);
@@ -794,6 +795,7 @@ fn a_frame_of_a_canvas_goes_to_the_web_and_nowhere_else() {
                     status: 200,
                     headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
                     body: base64::engine::general_purpose::STANDARD.encode(&html),
+                    length: None,
                 });
             }
             let _ = tell.send(event);
@@ -972,6 +974,7 @@ fn no_socket_of_a_canvas_reaches_althar_s_listeners_and_every_other_goes_through
                     status: 200,
                     headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
                     body: base64::engine::general_purpose::STANDARD.encode(body),
+                    length: None,
                 });
             }
             let _ = tell.send(event);
@@ -1965,7 +1968,7 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
 /// time where it is read so, in the language and the theme it was opened in; and nothing but the file reached.
 #[test]
 fn a_file_is_shown_in_the_viewer_by_its_kind() {
-    use althar_web::viewer::{Look, Viewed, open, set_dark};
+    use althar_web::viewer::{Bytes, Look, Viewed, open, set_dark};
 
     let cache = tempfile::tempdir().unwrap();
     let Some(web) = web_for("viewer", cache.path()) else {
@@ -1994,7 +1997,7 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         let (tell, events) = mpsc::channel();
         let viewed = Viewed {
             name: name.into(),
-            at,
+            bytes: Bytes::At(at),
             made: None,
         };
         let look = Look {
@@ -2052,6 +2055,98 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         }
         web.close(page);
     }
+    web.stop();
+}
+
+/// A sound longer than is given at once, from a workspace: as long as it is before all of it has come, played on from near
+/// its end with what is between left unread, and one that stops coming said as one that can't be played.
+#[test]
+fn a_long_sound_plays_from_where_the_person_is_with_no_more_read_than_that_takes() {
+    use althar_web::viewer::{Bytes, Look, Viewed, open};
+
+    const RATE: usize = 48_000;
+    const SECONDS: usize = 600;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("long-sound", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/viewer");
+    if !bundle.join("index.html").exists() {
+        eprintln!("skipped: no {}", bundle.display());
+        return;
+    }
+    // Sixteen bits of silence, 57 MB of it.
+    let samples = RATE * SECONDS * 2;
+    let size = 44 + samples;
+    let mut head = Vec::new();
+    head.extend(b"RIFF");
+    head.extend((36 + samples as u32).to_le_bytes());
+    head.extend(b"WAVEfmt ");
+    head.extend(16u32.to_le_bytes());
+    head.extend([1, 0, 1, 0]);
+    head.extend((RATE as u32).to_le_bytes());
+    head.extend((RATE as u32 * 2).to_le_bytes());
+    head.extend([2, 0, 16, 0]);
+    head.extend(b"data");
+    head.extend((samples as u32).to_le_bytes());
+    let read = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let viewed = Viewed {
+        name: "long.wav".into(),
+        made: None,
+        bytes: Bytes::Pieces {
+            size: size as u64,
+            read: {
+                let read = read.clone();
+                Arc::new(move |from, length| {
+                    let mut piece = vec![0; (length as usize).min(size - from as usize)];
+                    read.lock().unwrap().push(piece.len() as u64);
+                    if (from as usize) < head.len() {
+                        let start = &head[from as usize..];
+                        let count = start.len().min(piece.len());
+                        piece[..count].copy_from_slice(&start[..count]);
+                    }
+                    Ok(piece)
+                })
+            },
+        },
+    };
+    let look = Look {
+        dark: false,
+        locale: "en",
+    };
+    let page = open(&web, bundle, viewed, look, (700, 500), |_| {}).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |expression: &str| {
+        let asked =
+            json!({ "expression": expression, "returnByValue": true, "awaitPromise": true });
+        devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
+    };
+    let until = |expression: &str| {
+        let by = Instant::now() + WAIT;
+        while evaluate(expression) != json!(true) {
+            let stands = evaluate(
+                "(() => { const a = document.querySelector('audio'); return a && [a.duration, a.currentTime, a.error?.message] })()",
+            );
+            assert!(Instant::now() < by, "never {expression}: {stands}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    until(&format!(
+        "document.querySelector('audio')?.duration === {SECONDS}"
+    ));
+    // As the person's own press lets it play.
+    let pressed = json!({ "expression": "void 0", "userGesture": true });
+    devtools.call("Runtime.evaluate", pressed, WAIT).unwrap();
+    evaluate(
+        "(() => { const a = document.querySelector('audio'); a.muted = true; a.currentTime = 590; void a.play() })()",
+    );
+    until("document.querySelector('audio').currentTime > 590.5");
+    let taken: u64 = read.lock().unwrap().iter().sum();
+    assert!(
+        taken < size as u64 / 2,
+        "{taken} bytes of {size} were read to play its end"
+    );
     web.stop();
 }
 

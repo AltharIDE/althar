@@ -439,6 +439,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     it out, as Electron's `hiddenInMissionControl`.
 88. **A picture that moves holds one frame until it is in sight** (`gpui`). Patch 69 kept its second frame and its decoder
     from when it was read, so nine pictures below a README's first held 29 MB no one had seen.
+89. **A window says how long each frame and each press took** (`gpui`). `Window::on_took` hears a frame's time, from when
+    it was asked for until it was handed to the system, and a press's until the frame it changed was, or until it was
+    handled where it changed nothing. The app logs its slow ones by it (`app/src/slow_frames.rs`); GPUI's own profiler,
+    which measures more, isn't built in.
+90. **A save dialog offers one kind of file** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
+    `gpui_platform_windows`). `App::prompt_for_new_file` asks where a file of one kind goes, by its name and extension,
+    as Electron's `showSaveDialog` does.
 
 ### What the patches don't do yet
 

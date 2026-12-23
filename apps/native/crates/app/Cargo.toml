@@ -136,3 +136,5 @@ test-hooks = [
 # The app's own tests: the window's drafts on the store's test runtime.
 [dev-dependencies]
 althar-store = { path = "../store", features = ["testing"] }
+# A log's folder of a test's own.
+tempfile = "=3.27.0"
