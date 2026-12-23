@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -1101,6 +1101,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
       else if (process.platform === 'darwin') execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
       else await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      // Another program's copy is the system's to hand on: what is pasted is what the app has of it by then.
+      await expect
+        .poll(async () => ((await hooks.ask('clipboard')) as { readonly files: ReadonlyArray<string> }).files.map((one) => basename(one)), {
+          message: 'the app sees the file copied',
+        })
+        .toEqual([basename(path)])
       await field.press('ControlOrMeta+v')
     },
     clipboardText: async () => ((await hooks.ask('clipboard')) as { readonly text: string | null }).text ?? '',
