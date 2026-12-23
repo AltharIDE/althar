@@ -127,7 +127,7 @@ use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
 use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
-use crate::shared::models::browser::{Browse, ModelsBrowser};
+use crate::shared::models::browser::{Browse, Browsing as TeamModels, ModelsBrowser};
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
 use crate::shared::models::view::worker_choice;
 use crate::shared::tasks::TaskStatus;
@@ -142,6 +142,7 @@ use crate::shared::thread::view::{
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
+use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
@@ -269,6 +270,8 @@ pub struct TaskScreen {
     graph_open: Option<String>,
     /// Its team, while its dialog is open.
     team: Option<ChangeTeam>,
+    /// Every model, behind the team dialog's pickers.
+    team_models: TeamModels,
     attaching: Option<Attaching>,
     helpers: HelperWork,
     outcomes: ReviewOutcomes,
@@ -508,6 +511,7 @@ impl TaskScreen {
                 .watch(&keys::connections(), false, move || told.changed())
         };
         let browser = ModelsBrowser::new(&workspace, &saved, &own_scope);
+        let team_models = TeamModels::new(&workspace, &saved, &own_scope);
         let wanted = {
             let told = own_scope.clone();
             on_wanted(move || told.changed())
@@ -548,6 +552,7 @@ impl TaskScreen {
             abandoning: None,
             graph_open: None,
             team: None,
+            team_models,
             attaching: None,
             helpers,
             outcomes,
@@ -657,8 +662,8 @@ impl TaskScreen {
     /// Has what `shell` is given open its links as the task's conversation does.
     fn links_of(&self, shell: &mut ThreadShell, task_id: &str, cx: &Context<TaskScreen>) {
         let me = cx.weak_entity();
-        let open = move |address: &str, cx: &mut App| {
-            let _ = me.update(cx, |this, cx| this.opens_address(address, None, cx));
+        let open = move |url: SharedString, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.opens_address(&url, None, cx));
         };
         opens_links(shell, Some(task_id), open, cx);
     }
@@ -3196,12 +3201,11 @@ impl Render for TaskScreen {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
                     ThreadSkeleton::new("task-reading", words().app.shared.pending.thread),
                 )),
-                Some(error) => {
-                    el(&STYLES, "loading").element(althar_kit::primitives::Problem::new(
-                        "task-read-failed",
-                        SharedString::from(error),
-                    ))
-                }
+                Some(error) => el(&STYLES, "loading").element(read_failed(
+                    "task-read-failed",
+                    error,
+                    self.model.workspace().reads(),
+                )),
             };
             return window_of(
                 reading.into_any_element(),
@@ -3308,6 +3312,7 @@ impl Render for TaskScreen {
                 &self.model.agents().unwrap_or_default(),
                 models.as_deref().map_or(&[], Vec::as_slice),
                 &self.saved,
+                &self.team_models,
             );
             over.push(dialog.into_any_element());
         }

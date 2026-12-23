@@ -238,6 +238,15 @@ fn to_tile_position(unit_vertex: vec2<f32>, tile: AtlasTile) -> vec2<f32> {
   return (vec2<f32>(tile.bounds.origin) + unit_vertex * vec2<f32>(tile.bounds.size)) / atlas_size;
 }
 
+// The middles of a tile's first and last texels: a picture drawn larger than it is reads no further, past which is
+// what is round it in the atlas.
+fn tile_middles(tile: AtlasTile) -> vec4<f32> {
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let first = vec2<f32>(tile.bounds.origin) + 0.5;
+    let last = first + vec2<f32>(tile.bounds.size) - 1.0;
+    return vec4<f32>(first / atlas_size, last / atlas_size);
+}
+
 fn distance_from_clip_rect_impl(position: vec2<f32>, clip_bounds: Bounds) -> vec4<f32> {
     let tl = position - clip_bounds.origin;
     let br = clip_bounds.origin + clip_bounds.size - position;
@@ -1419,6 +1428,7 @@ struct PolySpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) sprite_id: u32,
     @location(2) @interpolate(flat) opacity: f32,
+    @location(3) @interpolate(flat) tile_middles: vec4<f32>,
 }
 
 @vertex
@@ -1430,6 +1440,7 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let clipped = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
     out.position = to_device_position_impl(clipped.position);
     out.tile_position = to_tile_position(clipped.unit_vertex, sprite.tile);
+    out.tile_middles = tile_middles(sprite.tile);
     let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u
         && !is_rounded(sprite.rounding);
     out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
@@ -1439,7 +1450,8 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    var color = textureSample(t_sprite, s_sprite, input.tile_position);
+    let read = clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
+    var color = textureSample(t_sprite, s_sprite, read);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return blend_color(color, input.opacity);
     }

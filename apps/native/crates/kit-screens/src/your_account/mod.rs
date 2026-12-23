@@ -462,7 +462,8 @@ fn way_mark(kind: WayKind) -> WayMark {
 /// A row's own menu, there on hover or reached by keys.
 fn more_menu(id: &ElementId, title: &SharedString, item: MenuItem) -> AnyElement {
     let button = IconButton::new(sub(id, "more"), IconName::More, text().more(title))
-        .size(IconButtonSize::Small);
+        .size(IconButtonSize::Small)
+        .dressed(|button| button.class(&STYLES, "more"));
     Menu::new(sub(id, "menu"), button, title.clone())
         .align(Align::End)
         .child(item)

@@ -150,13 +150,46 @@ pub fn features(spaced: bool, tabular: bool) -> FontFeatures {
     ))
 }
 
+/// How wide what an `<input size>` holds is, of `letters` letters (twenty where it has no `size`) at `font` px, as
+/// Chromium reckons it (`LayoutTextControlSingleLine::PreferredContentLogicalWidth`): all but one of them as wide as the
+/// font's average (`OS/2.xAvgCharWidth`), and one as its widest (its `head` table's box). It is reckoned in the screen's
+/// pixels: an average past a half and the widest rounded to one, and the whole up.
+pub fn input_width(family: Family, letters: usize, font: f32, scale: f32) -> f32 {
+    // Of the latin faces the web draws them in, in em.
+    let (average, widest) = match family {
+        Family::Sans => (1250. / 2048., 5690. / 2048.),
+        Family::Mono => (0.602, 2.905),
+    };
+    let size = font * scale;
+    let average = f32::max(average * size, (average * size).round());
+    let others = letters.saturating_sub(1) as f32;
+    (others * average + (widest * size).round() - 0.001).ceil() / scale
+}
+
 #[cfg(test)]
 mod tests {
     use std::{borrow::Cow, path::Path, sync::Arc};
 
     use gpui_kit::{DevicePixels, SvgRenderer, SvgSize, TestAppContext, TestDispatcher, size};
 
-    use super::{files::FILES, load};
+    use super::{Family, files::FILES, input_width, load};
+
+    /// Chromium's own widths of an `<input>` in Inter, at a scale of 1 and of 2.
+    #[test]
+    fn an_input_is_as_wide_as_chromiums() {
+        for (font, one, two) in [
+            (11., 164., 158.5),
+            (12., 173., 176.),
+            (12.5, 187., 179.5),
+            (13.5, 195., 194.5),
+            (14., 210., 201.5),
+            (16., 234., 234.5),
+            (24., 352., 345.),
+        ] {
+            assert_eq!(input_width(Family::Sans, 20, font, 1.), one, "{font}");
+            assert_eq!(input_width(Family::Sans, 20, font, 2.), two, "{font}");
+        }
+    }
 
     /// A line of words as a document sets it, in `family` at `weight`.
     fn line(family: &str, weight: u16) -> String {

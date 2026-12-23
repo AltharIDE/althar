@@ -6,12 +6,12 @@
 //! What the web gets from Radix's `Dialog` is made here without the kit's `Dialog`, whose box is a titled question:
 //! the dialog is drawn over the page as the kit's modals are (`defer_draw`, in its own observed layer), takes the
 //! pointer under it, closes on a press on its scrim or Escape (where nothing opened in it, a select or a tooltip,
-//! takes the key first), and puts focus in the search as it opens.
+//! takes the key first), and puts focus in the search as it opens. It is a layer of the kit's (`Layer`): opened from a
+//! dialog it is over it, with the keys and the focus, and gives focus back to what had it.
 //!
 //! Where it differs from the web, and why:
-//! - It doesn't go back to its middle as it unmounts: the kit's `Layer` (focus kept inside, the opener given focus
-//!   back) is crate-private to `althar-kit`, as is what leaves a still copy behind for a closing dialog's fade. What a
-//!   consumer that closes it needs of both is a public modal beside `Dialog` (reported with the port).
+//! - It doesn't go back to its middle as it unmounts: what leaves a still copy behind for a closing dialog's fade is
+//!   crate-private to `althar-kit`.
 //! - A name is "cut" where the cell it sits in, as it was last laid out, is narrower than the name as its type sets it
 //!   (the web asks the DOM for `scrollWidth > clientWidth`), and only then does hovering or focusing it say it in full.
 //! - A pinned model's pin is drawn as the kit's outlined pin: the web fills it (`fill: currentColor`), which the kit's
@@ -28,8 +28,8 @@ use althar_kit::{
     foundations::{Brand, BrandMark, Icon, IconName, keys},
     observe::{Observe as _, ObservePart as _},
     primitives::{
-        Align, Kbd, Model, ModelInfo, Pressable, Select, SelectOption, Tooltip, VisuallyHidden,
-        WithOverlay, overlaid,
+        Align, InLayer, Kbd, Layer, Model, ModelInfo, OnEscape, Pressable, Select, SelectOption,
+        Tabbing as _, Tooltip, VisuallyHidden, WithOverlay, current_layer, loop_tab,
         roving::{Orientation, Roving},
     },
     theme::colour,
@@ -37,8 +37,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit,
+    MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakFocusHandle, Window, accesskit,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     canvas, div,
     prelude::FluentBuilder as _,
@@ -253,8 +253,10 @@ impl ModelBrowser {
 #[derive(Default)]
 struct Kept {
     filter: Filter,
-    /// Focus has gone to the search as it opened.
-    arrived: bool,
+    /// The layer it is, from when focus went to the search as it opened.
+    layer: Option<Layer>,
+    /// What had focus then.
+    opener: Option<WeakFocusHandle>,
 }
 
 /// How wide a cell was as it was last laid out, for what is cut short in it.
@@ -282,7 +284,22 @@ impl RenderOnce for ModelBrowser {
         let t_foot = text(&p.text.foot, &base.foot);
         let t_retry = text(&p.text.retry, &base.retry);
 
-        let kept = window.use_keyed_state((id.clone(), "kept"), cx, |_, _| Kept::default());
+        let kept = window.use_keyed_state((id.clone(), "kept"), cx, |window, cx| {
+            // Gone, it gives focus back, unless what is drawn now has taken it.
+            let me = cx.entity();
+            window
+                .observe_release(&me, cx, |kept: &mut Kept, window, cx| {
+                    kept.layer = None;
+                    let taken = (window.focused(cx)).is_some_and(|focus| focus.is_rendered(window));
+                    if let Some(opener) = kept.opener.take().and_then(|opener| opener.upgrade())
+                        && !taken
+                    {
+                        opener.focus(window, cx);
+                    }
+                })
+                .detach();
+            Kept::default()
+        });
         let filter = kept.read(cx).filter.clone();
 
         // The search: one line of text, typed in as it opens.
@@ -316,10 +333,34 @@ impl RenderOnce for ModelBrowser {
             use gpui_kit::Focusable as _;
             search.read(cx).focus_handle(cx)
         };
-        if !kept.read(cx).arrived {
-            kept.update(cx, |kept, _| kept.arrived = true);
-            focus_as_drawn(&search_focus, window, cx);
-        }
+        let close: Then = self.on_close.clone().unwrap_or_else(|| Rc::new(|_, _| {}));
+        // It is over what it was opened from, and keeps the focus in it.
+        let content = focus_handle(&(id.clone(), "content").into(), window, cx);
+        let on_escape: OnEscape = {
+            let close = close.clone();
+            Rc::new(move |_, window, cx| {
+                close(window, cx);
+                true
+            })
+        };
+        let layer = kept.read(cx).layer.clone();
+        let layer = match layer {
+            Some(layer) => {
+                layer.on_escape(on_escape, cx);
+                layer
+            }
+            None => {
+                let layer = Layer::open(current_layer(), on_escape, window, cx);
+                layer.traps_focus(&content, cx);
+                let opener = window.focused(cx).map(|focus| focus.downgrade());
+                kept.update(cx, |kept, _| {
+                    kept.layer = Some(layer.clone());
+                    kept.opener = opener;
+                });
+                focus_as_drawn(&search_focus, window, cx);
+                layer
+            }
+        };
 
         let rows = rows_of(&p, &query, &filter);
         let marked = rows.iter().any(|m| m.mark.is_some());
@@ -336,7 +377,6 @@ impl RenderOnce for ModelBrowser {
             .map(|m| focus_handle(&(id.clone(), format!("row-{}", m.id)).into(), window, cx))
             .collect();
 
-        let close: Then = self.on_close.clone().unwrap_or_else(|| Rc::new(|_, _| {}));
         let pick: On<SharedString> = self
             .on_pick
             .clone()
@@ -355,12 +395,8 @@ impl RenderOnce for ModelBrowser {
                 p.blocked.clone(),
                 row_focus.clone(),
             );
-            let (search_focus, pick, toggle_pin, close) = (
-                search_focus.clone(),
-                pick.clone(),
-                toggle_pin.clone(),
-                close.clone(),
-            );
+            let (search_focus, pick, toggle_pin) =
+                (search_focus.clone(), pick.clone(), toggle_pin.clone());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = event.keystroke.key.as_str();
                 let modifiers = event.keystroke.modifiers;
@@ -374,13 +410,6 @@ impl RenderOnce for ModelBrowser {
                 let at = usable.iter().position(|focus| focus.is_focused(window));
                 let on_search = search_focus.is_focused(window);
                 match key {
-                    "escape" if !modifiers.modified() => {
-                        // What opened in it, a list or a tip, takes the key first.
-                        if !overlaid(window, cx) {
-                            close(window, cx);
-                            cx.stop_propagation();
-                        }
-                    }
                     "down" if !modifiers.modified() && (on_search || at.is_some()) => {
                         let next = at
                             .map_or(0, |at| at + 1)
@@ -906,6 +935,8 @@ impl RenderOnce for ModelBrowser {
 
         // Drawn as the web's portal is: over the page, laid out in the window, a scrim and the box in it.
         let viewport = window.viewport_size();
+        // Its scrim is all of the window: a press on it is this one's, and not outside what it was opened from.
+        layer.set_bounds(Bounds::new(Point::default(), viewport));
         let dialog_id: ElementId = (id.clone(), "dialog").into();
         let dialog = el(&STYLES, "dialog")
             .id(dialog_id.clone())
@@ -913,7 +944,17 @@ impl RenderOnce for ModelBrowser {
                 .id(dialog_id)
                 .role(Role::Dialog)
                 .aria_label(t_title.clone())
+                .track_focus(&content)
                 .capture_key_down(on_keys)
+                .on_tab(
+                    {
+                        let content = content.clone();
+                        move |back, window, cx| {
+                            loop_tab(&content, back, window, cx);
+                        }
+                    },
+                    cx,
+                )
                 // The scrim hears a press outside the box, not one in it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()))
@@ -974,7 +1015,7 @@ impl RenderOnce for ModelBrowser {
             .child(dialog);
         WithOverlay::new(
             div().size(px(0.)),
-            Some(portal.into_any_element()),
+            Some(InLayer::new(Some(layer), portal).into_any_element()),
             althar_tokens::Z_DIALOG,
         )
     }
@@ -1382,6 +1423,30 @@ mod tests {
             *calls.borrow(),
             ["pick kimi-k2", "pin kimi-k2", "connect", "close"]
         );
+    }
+
+    /// Opened from a dialog, it is over it: what is typed is its search's, and Escape and its scrim close it alone.
+    #[test]
+    fn over_a_dialog_it_has_the_keys_and_the_presses() {
+        let app = Box::leak(Box::new(app()));
+        let calls = Calls::default();
+        let draw = calls.clone();
+        let cx = open(app, move |_, _| {
+            let under = draw.clone();
+            althar_kit::primitives::Dialog::new("team", "Team", move |_, _| {
+                under.borrow_mut().push("close the dialog".into());
+            })
+            .child(browser(props(&[], &[], &["claude-code"]), &draw))
+            .into_any_element()
+        });
+        for _ in 0..3 {
+            frame(cx);
+        }
+        typed("haiku", cx);
+        assert_eq!(with_role(Role::ListItem, cx).len(), 1);
+        keys("escape", cx);
+        crate::harness::click(point(gpui_kit::px(4.), gpui_kit::px(4.)), cx);
+        assert_eq!(*calls.borrow(), ["close", "close"]);
     }
 
     #[test]

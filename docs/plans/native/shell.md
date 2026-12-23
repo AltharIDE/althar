@@ -26,7 +26,7 @@ installed, opened, updated and removed (`native-package`, all three). Nobody has
 
 Lines said to be ported that only a unit test proves, or nothing does, and that a person would notice at once if they were
 wrong. The ten worst that Linux can show were proved in the running app on 23 December (`e2e/mustWork.spec.ts`), and one of
-them was wrong: links in a thread. What is left, for a Mac or Windows unless said:
+them was wrong: a link in a thread, or in a task's Outputs. What is left, for a Mac or Windows unless said:
 
 - A notification as the system shows it, its sound, and Settings › Notifications' state and test.
 - The chosen Dock icon at start; the Mac's own menu; the lights in its bar; Quit from the Dock, a logout and a shutdown
@@ -146,7 +146,7 @@ none of the cookies the Electron app kept for pages.
 | Pages hide as the window closes or reloads | yes |  | app/src/pages.rs:530; windows.rs:802 | e2e browser | Linux, in the app |
 | Usage hears a window shown or in front | yes |  | app/src/windows.rs:228,434 | e2e usage | Linux, in the app |
 | Links open in the browser: https, or http on this computer | yes | one with credentials is refused | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests; e2e mustWork "a link in the conversation…" | Linux, in the app |
-| A thread's link opens any http page in the browser | yes | Was missing until 23 December: no thread was given what opens its links, so plain http opened nowhere and Settings › Browser's Beside did nothing for a link | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press); e2e mustWork "a link in the conversation…", "a link to this computer opens beside…" | Linux, in the app |
+| A thread's link opens any http page in the browser | yes | one to this computer opens beside its conversation instead, as Electron's does (window/src/features/browser/host.rs) | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press); e2e mustWork "a link in the conversation…", pageLink | Linux, in the app |
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
 | Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs; e2e mustWork "pastes into a terminal…" | Linux, in the app |
@@ -720,7 +720,7 @@ none of the cookies the Electron app kept for pages.
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | single-page app routing itself to a sign-in (did-navigate-in-page): goes back, previous address opens outside | yes |  |  | none: no page of a sign-in to try it on | nowhere |
 | address, back and forward in the bar follow in-page (pushState/hash) navigations | yes |  | web-helper/src/cef_page.rs:409 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
-| failed load said with its host; aborted loads ignored | yes |  | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar…, clearing_a_page_forgets… (a 401's own answer) | engine alone: Linux |
+| failed load said with its host; aborted loads ignored | yes | Chrome's own error page is emptied, and its name isn't the page's; nothing loads it again by itself (`disable-auto-reload`) | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar…, a_page_that_does_not_answer…, clearing_a_page_forgets… (a 401's own answer) | engine alone: Linux |
 | "The page stopped" when its renderer dies, with Reload | yes |  | beside.rs:1060 handles it; nothing sends it | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | (native only) the whole helper dies | yes |  | beside.rs state, person_move | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
 | download refused, named, "Download in your browser" | yes |  | cef_page.rs on_before_download | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
@@ -1039,7 +1039,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | partly | The engine says how long each took (GPUI patch 86). A press is said by its event, not what it was on, and a frame without what held it: an element has no name outside a test's build | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
+| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | partly | The engine says how long each took (GPUI patches 89, 100). A press is said by its event and the role of what it was on; a frame without what held it, as there are no scripts to name | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
 
 ### diagnostics/launch.ts
 
