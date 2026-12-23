@@ -18,6 +18,7 @@ use super::ways::{
 };
 use althar_contract::Service;
 
+use crate::shared::window::read_failed::read_failed;
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/connections/Connections.module.css");
@@ -54,7 +55,7 @@ pub fn connections(
     let root = el(&STYLES, "connections").id(id.clone());
     let Some(list) = model.list() else {
         return match model.error() {
-            Some(error) => root.element(Problem::new(sub("failed"), error)),
+            Some(error) => root.element(read_failed("connections-failed", error, model.reads())),
             // The shape of what is coming, as a part of a screen waits.
             None => root.child(
                 El::new()

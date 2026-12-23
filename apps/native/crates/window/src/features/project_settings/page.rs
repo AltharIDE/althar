@@ -63,6 +63,7 @@ use crate::navigation::Place;
 use crate::shared::cards::put_on_host::{HostConnection, PutOnHost, host_choices};
 use crate::shared::instructions::view::InstructionsSection;
 use crate::shared::repositories::work_toward::WorkToward;
+use crate::shared::window::pending_view::part_pending;
 use crate::shared::words::{ago, short_folder, workspace_name};
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, Going};
@@ -512,7 +513,8 @@ impl ProjectSettingsScreen {
     /// The notes its coordinator keeps, newest first, each saying who kept it and when.
     fn notes(&self) -> Vec<AnyElement> {
         let Some(notes) = self.model.notes() else {
-            return Vec::new();
+            let reading = words().app.shared.pending.page;
+            return vec![part_pending("notes-reading", reading).into_any_element()];
         };
         let kept = &words().app.settings.notes.kept;
         let now = Timestamp::now();
@@ -581,10 +583,13 @@ impl ProjectSettingsScreen {
                 label: t.label.into(),
                 groups,
                 value: self.section.clone().into(),
-                action: Some(SettingsNavAction {
-                    title: t.remove.into(),
-                    icon: IconName::Close,
-                    danger: true,
+                // Removed only where the workspace lets this window: another computer's keeps its projects' removal.
+                action: (self.workspace.calls()).can_call("RemoveProject").then(|| {
+                    SettingsNavAction {
+                        title: t.remove.into(),
+                        icon: IconName::Close,
+                        danger: true,
+                    }
                 }),
                 text: SettingsNavText::default(),
             },

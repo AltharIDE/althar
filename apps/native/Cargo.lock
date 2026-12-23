@@ -676,6 +676,7 @@ dependencies = [
  "futures-lite",
  "icu_collator",
  "indexmap",
+ "regress",
  "serde",
  "serde_json",
 ]
