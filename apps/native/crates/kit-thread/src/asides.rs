@@ -23,7 +23,7 @@ use althar_kit::{
     observe::Observe as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Kbd, LiveDot,
-        Popover, Pressable, Reveal, Revealed,
+        Popover, Pressable, Reveal, Revealed, over_page,
     },
 };
 use althar_words::words;
@@ -558,11 +558,12 @@ impl IntoEl for AsidePill {
                 .role(Role::TabList)
                 .aria_label(t.label))
             .observed()
-            .element(pop);
+            // The strip floats over the conversation, so what passes under its buttons isn't pointed at with them.
+            .element(over_page(pop));
         if open.is_some() {
             let on_pick = self.on_pick.clone();
             let back_id: ElementId = (id.clone(), "back").into();
-            tabs = tabs.element(lazy(move |window, cx| {
+            tabs = tabs.element(over_page(lazy(move |window, cx| {
                 let t = words().kit.thread.aside_pill;
                 let forced = forced::take(Kind::new("button"));
                 let mut pressable = Pressable::new(back_id.clone(), t.coordinator.into(), forced);
@@ -572,15 +573,11 @@ impl IntoEl for AsidePill {
                     .tag("button")
                     .id(back_id.clone())
                     .pointer(pointer)
-                    // Pointed at, it alone is: what passes under it shows nothing.
-                    .on(root
-                        .role(Role::Tab)
-                        .aria_selected(false)
-                        .block_mouse_except_scroll())
+                    .on(root.role(Role::Tab).aria_selected(false))
                     .observed()
                     .glyph(Icon::new(IconName::ChevronL).size(12.))
                     .text(t.coordinator)
-            }));
+            })));
         }
         let mut strip = el(&STYLES, "strip")
             .attr("data-conversation-bar", "true")
@@ -588,28 +585,23 @@ impl IntoEl for AsidePill {
             .child(tabs);
         if let (Some(open), Some(on_clear)) = (&open, self.on_clear.clone()) {
             let which = open.id.clone();
-            strip = strip.element(
+            strip = strip.element(over_page(
                 IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
                     .dressed(|button| button.class(&STYLES, "float"))
                     .size(IconButtonSize::Small)
-                    .floating()
                     .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
-            );
+            ));
         }
         let on_new = self.on_new.clone();
         let mut add = IconButton::new((id.clone(), "add"), IconName::Plus, t.add)
             .size(IconButtonSize::Small)
-            .floating()
+            .dressed(|button| button.class(&STYLES, "float"))
             .tooltip_align(Align::End)
             .on_click(move |_, window, cx| on_new(window, cx));
         if let Some(keys) = self.new_kbd.clone() {
             add = add.kbd(keys);
         }
-        strip.child(
-            el(&STYLES, "float")
-                .style("display", "inline-grid")
-                .styling(add),
-        )
+        strip.element(over_page(add))
     }
 }
 
@@ -683,10 +675,7 @@ impl RenderOnce for HeadingButton {
             .id(id.clone())
             .pointer(pointer)
             .attr("aria-expanded", if expanded { "true" } else { "false" })
-            .on(root
-                .role(Role::Tab)
-                .aria_selected(true)
-                .block_mouse_except_scroll())
+            .on(root.role(Role::Tab).aria_selected(true))
             .finish(|host| {
                 host.aria(Aria {
                     has_popup: Some(HasPopup::Listbox),
@@ -1280,5 +1269,18 @@ mod tests {
             cx.simulate_mouse_move(button, None, none);
             assert!(!under.get(), "{button:?}");
         }
+        // Its name still opens the search, though nothing round it is pointed at.
+        let name = (nodes(cx).into_iter())
+            .find(|node| {
+                node.node.role() == Role::Tab && node.node.label() == Some("Stripe API version")
+            })
+            .expect("the name");
+        cx.simulate_click(name.bounds.center(), none);
+        frame(cx);
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == Role::ListBox)
+        );
     }
 }
