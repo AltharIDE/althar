@@ -1640,6 +1640,8 @@ fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElem
             }),
         },
     )
+    // By its title alone, as a card.
+    .task_words(|_| String::new())
     .on_open(draw.open(&work.thread_id));
     if let Some((_, url, _)) = closes {
         row = row.on_action(draw.tell(BoardIntent::ClosePullRequest {

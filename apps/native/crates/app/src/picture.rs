@@ -1,12 +1,12 @@
-//! What a window shows, as a picture: what a report of a problem goes with (`reports.ts`, `capturePage`). A Mac's renderer
-//! and Linux's draw the frame again and read it back, whatever lies over the window and with or without a compositor;
-//! Windows is asked for the window's own pixels.
+//! What a window shows, as a picture: what a report of a problem goes with (`reports.ts`, `capturePage`). On a Mac and on
+//! Linux the renderer draws the frame again and reads it back, so nothing that lies over the window is in it, and neither
+//! X11 nor Wayland is asked for it; Windows is asked for the window's own pixels.
 
 use gpui_kit::{AnyWindowHandle, AsyncApp};
 use image::RgbaImage;
 
 /// What `window` shows now.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub async fn of(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage> {
     let taken = window.update(cx, |_, window, _| window.render_to_image());
     match taken.ok()? {
@@ -35,15 +35,14 @@ pub async fn of(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage>
     }
 }
 
-/// What `window` shows now, for a spec: read off the display whether or not something composites it, as the specs'
-/// Xvfb has nothing over the app's window.
+/// What `window` shows now, for a spec: read off the display, as it came to it. The specs' Xvfb has nothing over it.
 #[cfg(all(feature = "test-hooks", target_os = "linux"))]
 pub async fn on_screen(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage> {
     let handle = window.update(cx, |_, window, _| system::handle(window));
     let handle = handle.ok()??;
     let taken = cx
         .background_executor()
-        .spawn(async move { system::pixels(handle) });
+        .spawn(async move { system::picture(handle) });
     taken.await.ok().flatten()
 }
 
@@ -75,8 +74,7 @@ mod system {
         }
     }
 
-    /// The window's pixels, as the display has them.
-    pub fn pixels(
+    pub fn picture(
         window: u32,
     ) -> Result<Option<RgbaImage>, Box<dyn std::error::Error + Send + Sync>> {
         let (connection, _) = x11rb::connect(None)?;

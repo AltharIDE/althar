@@ -126,7 +126,8 @@ fn type_of(name: &str) -> &'static str {
         "ico" => "image/x-icon",
         "svg" => "image/svg+xml",
         "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
+        // A film from a Mac or a phone: served as MP4, which it is made as, so Chromium plays it.
+        "mov" => "video/mp4",
         "webm" => "video/webm",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",

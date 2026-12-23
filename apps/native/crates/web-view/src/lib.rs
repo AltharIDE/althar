@@ -100,6 +100,8 @@ pub struct PageView {
     dialog: Option<(String, String, String)>,
     /// A prompt opened: its field takes the keys as it is drawn.
     asks_for_words: Rc<Cell<bool>>,
+    /// How many it has shown: each prompt's field is its own.
+    dialogs: usize,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -175,6 +177,7 @@ impl PageView {
             pan: None,
             dialog: None,
             asks_for_words: Rc::default(),
+            dialogs: 0,
             standing,
             frame: None,
             stale: Vec::new(),
@@ -241,6 +244,7 @@ impl PageView {
             pan: None,
             dialog: None,
             asks_for_words: Rc::default(),
+            dialogs: 0,
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -390,6 +394,7 @@ impl PageView {
                         ..
                     } => {
                         self.asks_for_words.set(kind == "prompt");
+                        self.dialogs += 1;
                         self.dialog = Some((kind, message, default));
                     }
                     FromHelper::DialogClosed { .. } => self.dialog = None,
@@ -982,7 +987,7 @@ impl Render for PageView {
                 // A prompt's answer, which starts as the page gives it and goes with OK.
                 .children((kind == "prompt").then(|| {
                     let typing = cx.entity().downgrade();
-                    Field::new("page-dialog-answer")
+                    Field::new(("page-dialog-answer", self.dialogs))
                         .aria_label(message.clone())
                         .focus_when(self.asks_for_words.clone())
                         .default_value(default.clone())

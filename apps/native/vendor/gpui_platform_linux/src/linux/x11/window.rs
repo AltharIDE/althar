@@ -1813,16 +1813,11 @@ impl PlatformWindow for X11Window {
     }
 
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
-        let (width, height, pixels) = self
-            .0
-            .state
-            .borrow_mut()
-            .renderer
-            .as_mut()
-            .ok_or_else(|| anyhow::anyhow!("the window is gone"))?
-            .draw_to_pixels(scene)?;
-        image::RgbaImage::from_raw(width, height, pixels)
-            .ok_or_else(|| anyhow::anyhow!("the window's picture isn't as large as it says"))
+        let mut state = self.0.state.borrow_mut();
+        let Some(renderer) = &mut state.renderer else {
+            anyhow::bail!("the window has nothing to draw with");
+        };
+        renderer.render_to_image(scene)
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
