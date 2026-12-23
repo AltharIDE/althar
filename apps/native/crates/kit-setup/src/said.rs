@@ -66,6 +66,13 @@ impl From<SharedString> for Said {
     }
 }
 
+/// An element of the web's, which lies in its line as its CSS has it: an `inline-flex` box on the words' baseline.
+impl From<El> for Said {
+    fn from(element: El) -> Said {
+        Said::Line(vec![Bit::Span(Box::new(element))])
+    }
+}
+
 impl From<AnyElement> for Said {
     fn from(element: AnyElement) -> Said {
         Said::Element(element)

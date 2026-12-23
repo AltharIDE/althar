@@ -953,8 +953,8 @@ mod tests {
 
     use althar_kit::foundations::{IconName, vocabulary::BoardLane};
     use gpui_kit::{
-        AnyElement, IntoElement, ParentElement as _, Role, SharedString, Styled as _,
-        VisualTestContext, div, px,
+        AnyElement, AppContext as _, IntoElement, ParentElement as _, Role, SharedString,
+        Styled as _, VisualTestContext, div, px,
     };
 
     use super::{
@@ -1202,6 +1202,44 @@ mod tests {
         for _ in 0..3 {
             frame(cx);
         }
+    }
+
+    /// A board drawn again, as when something opens over it, draws none of its cards that didn't change: nothing it gives
+    /// them is new.
+    #[test]
+    fn drawn_again_it_draws_none_of_its_cards() {
+        let (boards, drawn) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let mut app = app();
+        // Read by the page, which is drawn again as it is told of it.
+        let over = app.update(|cx| cx.new(|_| false));
+        let (count, board, opens) = (drawn.clone(), boards.clone(), over.clone());
+        let cx = open(&mut app, move |_, cx| {
+            opens.read(cx);
+            board.set(board.get() + 1);
+            let count = count.clone();
+            let card = althar_kit::css::kept("kept-card", (), move |_, _| {
+                count.set(count.get() + 1);
+                let id = "card".into();
+                crate::card(&id, crate::Shape::Card, false, Some(Rc::new(|_, _| {})))
+            });
+            let lane = BoardColumn::new("lane-yours", BoardLane::Yours, 1)
+                .children([card.into_any_element()]);
+            let counted = vec![LaneCount {
+                lane: BoardLane::Yours,
+                count: 1,
+                filled: None,
+            }];
+            let version = vec![(BoardLane::Yours, vec!["card".into()])];
+            Board::new("board", "Tasks", counted, [lane.into_any_element()])
+                .version(version)
+                .into_any_element()
+        });
+        settle(cx);
+        let once = (boards.get(), drawn.get());
+        over.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(boards.get() > once.0, "the board was drawn again");
+        assert_eq!(drawn.get(), once.1);
     }
 
     #[test]

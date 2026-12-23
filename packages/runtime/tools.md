@@ -1048,6 +1048,56 @@ Changes one of the project's automations, by its id or its name, as the person a
         "label": {
           "type": "string",
           "description": "For on: issueLabeled, the label, as the tracker names it."
+        },
+        "label_match": {
+          "type": "string",
+          "enum": [
+            "is",
+            "contains",
+            "matches"
+          ],
+          "description": "How label is compared: is it (when left out), contains it, or matches it as a JavaScript regular expression. In any case."
+        },
+        "only": {
+          "type": "array",
+          "description": "With on: runs only where every one of these holds. Pull requests: title, author (login), source (its branch), target (the branch it goes into); for checksFailed and branchChecksFailed also check (a failed check’s name), for pullRequestCommented and mentioned also comment and commenter. Issues: title, label. branchPushed takes none.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "title",
+                  "author",
+                  "source",
+                  "target",
+                  "check",
+                  "comment",
+                  "commenter",
+                  "label"
+                ]
+              },
+              "match": {
+                "type": "string",
+                "enum": [
+                  "contains",
+                  "excludes",
+                  "is",
+                  "isNot",
+                  "matches"
+                ],
+                "description": "excludes is doesn’t contain; matches takes a JavaScript regular expression. Any case."
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "match",
+              "value"
+            ]
+          }
         }
       }
     },
@@ -4754,6 +4804,56 @@ Proposes an automation, when the person asks for work that should start by itsel
         "label": {
           "type": "string",
           "description": "For on: issueLabeled, the label, as the tracker names it."
+        },
+        "label_match": {
+          "type": "string",
+          "enum": [
+            "is",
+            "contains",
+            "matches"
+          ],
+          "description": "How label is compared: is it (when left out), contains it, or matches it as a JavaScript regular expression. In any case."
+        },
+        "only": {
+          "type": "array",
+          "description": "With on: runs only where every one of these holds. Pull requests: title, author (login), source (its branch), target (the branch it goes into); for checksFailed and branchChecksFailed also check (a failed check’s name), for pullRequestCommented and mentioned also comment and commenter. Issues: title, label. branchPushed takes none.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "title",
+                  "author",
+                  "source",
+                  "target",
+                  "check",
+                  "comment",
+                  "commenter",
+                  "label"
+                ]
+              },
+              "match": {
+                "type": "string",
+                "enum": [
+                  "contains",
+                  "excludes",
+                  "is",
+                  "isNot",
+                  "matches"
+                ],
+                "description": "excludes is doesn’t contain; matches takes a JavaScript regular expression. Any case."
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "match",
+              "value"
+            ]
+          }
         }
       }
     },

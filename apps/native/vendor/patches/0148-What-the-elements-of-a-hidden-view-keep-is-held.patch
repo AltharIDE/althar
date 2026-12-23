@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 17:55:17 +0000
+Date: Wed, 23 Dec 2026 20:15:38 +0000
 Subject: [PATCH] What the elements of a hidden view keep is held
 
 ---
@@ -8,8 +8,8 @@ Subject: [PATCH] What the elements of a hidden view keep is held
  gpui-component/src/tooltip.rs |   2 +-
  gpui/src/gpui.rs              |   2 +-
  gpui/src/kept.rs              | 298 +++++++++++++++++++++++++++++++++-
- gpui/src/window.rs            |  71 +++++++-
- 5 files changed, 362 insertions(+), 13 deletions(-)
+ gpui/src/window.rs            |  64 +++++++-
+ 5 files changed, 357 insertions(+), 11 deletions(-)
 
 diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
 index e630032..dd5d455 100644
@@ -433,7 +433,7 @@ index f73077c..c7181ac 100644
          }
      }
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 684f349..666f504 100644
+index 3a9358c..43ba20b 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1780,6 +1780,8 @@ pub struct Window {
@@ -462,17 +462,7 @@ index 684f349..666f504 100644
              presented: 0,
              took: None,
              presses: SmallVec::new(),
-@@ -4401,7 +4406,8 @@ impl Window {
-     /// Intersects the visual viewport with the full layout area inset by system
-     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
-     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
--        let insets = (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
-+        let insets =
-+            (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
-         let viewport = self.viewport_size();
-         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
-         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
-@@ -5184,6 +5190,8 @@ impl Window {
+@@ -5185,6 +5190,8 @@ impl Window {
          self.layout_engine.as_mut().unwrap().clear();
          self.text_system().finish_frame();
          self.next_frame.finish(&mut self.rendered_frame);
@@ -481,7 +471,7 @@ index 684f349..666f504 100644
          self.keep_tab_place();
  
          self.invalidator.set_phase(DrawPhase::Focus);
-@@ -6662,10 +6670,20 @@ impl Window {
+@@ -6678,10 +6685,20 @@ impl Window {
          key: impl Into<ElementId>,
          cx: &mut App,
          init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
@@ -504,7 +494,7 @@ index 684f349..666f504 100644
                  if let Some(state) = state {
                      (state.clone(), state)
                  } else {
-@@ -6677,6 +6695,17 @@ impl Window {
+@@ -6693,6 +6710,17 @@ impl Window {
          })
      }
  
@@ -522,7 +512,7 @@ index 684f349..666f504 100644
      /// Use a piece of state that exists as long this element is being rendered in consecutive frames, without needing to specify a key
      ///
      /// NOTE: This method uses the location of the caller to generate an ID for this state.
-@@ -6705,6 +6734,32 @@ impl Window {
+@@ -6721,6 +6749,32 @@ impl Window {
          global_id: &GlobalElementId,
          f: impl FnOnce(Option<S>, &mut Self) -> (R, S),
      ) -> R
@@ -555,7 +545,7 @@ index 684f349..666f504 100644
      where
          S: 'static,
      {
-@@ -6715,6 +6770,7 @@ impl Window {
+@@ -6731,6 +6785,7 @@ impl Window {
          if let Some(any) = state {
              let ElementStateBox {
                  inner,
@@ -563,7 +553,7 @@ index 684f349..666f504 100644
                  #[cfg(debug_assertions)]
                  type_name,
              } = any;
-@@ -6750,6 +6806,7 @@ impl Window {
+@@ -6766,6 +6821,7 @@ impl Window {
                  key,
                  ElementStateBox {
                      inner: state_box,
@@ -571,7 +561,7 @@ index 684f349..666f504 100644
                      #[cfg(debug_assertions)]
                      type_name,
                  },
-@@ -6761,6 +6818,7 @@ impl Window {
+@@ -6777,6 +6833,7 @@ impl Window {
                  key,
                  ElementStateBox {
                      inner: Box::new(Some(state)),
@@ -579,7 +569,7 @@ index 684f349..666f504 100644
                      #[cfg(debug_assertions)]
                      type_name: std::any::type_name::<S>(),
                  },
-@@ -10425,7 +10483,8 @@ impl Window {
+@@ -10441,7 +10498,8 @@ impl Window {
              .next_frame
              .element_states
              .remove(&key)
@@ -589,14 +579,3 @@ index 684f349..666f504 100644
          (key, state)
      }
  
-@@ -13137,7 +13196,9 @@ mod tests {
-                 click_count: 1,
-                 ..Default::default()
-             };
--            shown.clone().simulate_input(PlatformInput::MouseDown(event));
-+            shown
-+                .clone()
-+                .simulate_input(PlatformInput::MouseDown(event));
-         };
-         // Where it would be unzoomed, and where it is.
-         press(25., 25.);

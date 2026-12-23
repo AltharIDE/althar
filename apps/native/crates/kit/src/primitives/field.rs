@@ -8,7 +8,7 @@ use gpui_kit::{
     Focusable as _, FontWeight, GlobalElementId, InspectorElementId, InteractiveElement,
     IntoElement, LayoutId, ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
-    Window,
+    WeakEntity, Window,
     base::input::{
         Input, InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState,
     },
@@ -429,6 +429,33 @@ struct Listening {
     /// `maxLength`, and what it held when it last did: a change past it is undone or cut.
     longest: Option<usize>,
     last: SharedString,
+    /// What was last told of words still being composed: an `<input>` says each of their changes too.
+    composed: Option<SharedString>,
+}
+
+/// Tells what a field holds as its words are composed, and once they are given up: its own change comes only with what
+/// is picked.
+fn hear_composing(
+    listening: &WeakEntity<Listening>,
+    composing: bool,
+    value: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(listening) = listening.upgrade() else {
+        return;
+    };
+    let told = listening.update(cx, |listening, _| {
+        if !composing && listening.composed.is_none() {
+            return None;
+        }
+        let new = listening.composed.as_ref().unwrap_or(&listening.last) != &value;
+        listening.composed = composing.then(|| value.clone());
+        listening.on_change.clone().filter(|_| new)
+    });
+    if let Some(told) = told {
+        told(&value, window, cx);
+    }
 }
 
 impl RenderOnce for Field {
@@ -534,14 +561,16 @@ impl RenderOnce for Field {
             Listening::default()
         });
         let submit = submit_form();
-        let held = match &kept {
-            Kept::Line(state) => state.read(cx).value(),
-            Kept::Lines(state) => state.read(cx).value(),
+        let (held, composing) = match &kept {
+            Kept::Line(state) => (state.read(cx).value(), state.read(cx).is_composing()),
+            Kept::Lines(state) => (state.read(cx).value(), state.read(cx).is_composing()),
         };
         let longest = self.longest;
         listening.update(cx, |listening, _| {
             listening.longest = longest;
-            listening.last = held;
+            if !composing {
+                listening.last = held;
+            }
             listening.on_change = self.on_change.clone();
             listening.submit = submit;
             listening.secondary = self.on_secondary_enter.clone();
@@ -549,15 +578,31 @@ impl RenderOnce for Field {
         if listening.read(cx).subscription.is_none() {
             let handler = listening.downgrade();
             let on_change = move |value: SharedString, window: &mut Window, cx: &mut App| {
-                let on_change = handler
-                    .upgrade()
-                    .and_then(|listening| listening.read(cx).on_change.clone());
+                let on_change = handler.upgrade().and_then(|listening| {
+                    listening.update(cx, |listening, _| {
+                        let told = listening.composed.take().as_ref() == Some(&value);
+                        listening.on_change.clone().filter(|_| !told)
+                    })
+                });
                 if let Some(on_change) = on_change {
                     on_change(&value, window, cx);
                 }
             };
             let handler = listening.downgrade();
             let sends = self.enter_sends;
+            let composes = listening.downgrade();
+            let composed = match &kept {
+                Kept::Line(state) => window.observe(state, cx, move |state, window, cx| {
+                    let state = state.read(cx);
+                    let (composing, value) = (state.is_composing(), state.value());
+                    hear_composing(&composes, composing, value, window, cx)
+                }),
+                Kept::Lines(state) => window.observe(state, cx, move |state, window, cx| {
+                    let state = state.read(cx);
+                    let (composing, value) = (state.is_composing(), state.value());
+                    hear_composing(&composes, composing, value, window, cx)
+                }),
+            };
             let subscription = match &kept {
                 // Enter in a line submits the form it is in, as an `<input>`'s does.
                 Kept::Line(state) => {
@@ -614,7 +659,7 @@ impl RenderOnce for Field {
                 }
             };
             listening.update(cx, |listening, _| {
-                listening.subscription = Some(subscription)
+                listening.subscription = Some(Subscription::join(subscription, composed))
             });
         }
 
@@ -1053,7 +1098,7 @@ impl RenderOnce for FieldError {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
+    use gpui_kit::{EntityInputHandler as _, IntoElement, ParentElement, Styled, div, px};
 
     use super::*;
     use crate::{
@@ -1091,6 +1136,47 @@ mod tests {
         assert_eq!(*said.borrow(), ["ac", "b"]);
     }
 
+    /// A field says its words as they are composed, as an `<input>` does, once more where they are given up, and not
+    /// again for what was picked where it is what was already said.
+    #[test]
+    fn a_field_says_what_is_composed() {
+        type Line = Entity<gpui_kit::base::input::InputState>;
+        let said: Rc<RefCell<Vec<SharedString>>> = Rc::default();
+        let line: Rc<RefCell<Option<Line>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (said, line) = (said.clone(), line.clone());
+            move |window, cx| {
+                *line.borrow_mut() = Some(Field::state("name", window, cx));
+                let said = said.clone();
+                Field::new("name")
+                    .on_change(move |now, _, _| said.borrow_mut().push(now.clone()))
+                    .into_any_element()
+            }
+        });
+        let line = line.borrow().clone().expect("the field's line");
+        let compose = |words: &str, cx: &mut gpui_kit::VisualTestContext| {
+            line.update_in(cx, |line, window, cx| {
+                line.replace_and_mark_text_in_range(None, words, None, window, cx)
+            });
+            frame(cx);
+        };
+        compose("に", cx);
+        compose("にほ", cx);
+        line.update_in(cx, |line, window, cx| {
+            line.replace_text_in_range(None, "にほ", window, cx)
+        });
+        frame(cx);
+        assert_eq!(*said.borrow(), ["に", "にほ"]);
+        compose("ん", cx);
+        compose("", cx);
+        line.update_in(cx, |line, window, cx| {
+            line.replace_text_in_range(None, "a", window, cx)
+        });
+        frame(cx);
+        assert_eq!(said.borrow()[2..], ["にほん", "にほ", "にほa"]);
+    }
+
     /// Draws a field, putting in its line what the parent says before it is drawn and again after.
     #[derive(IntoElement)]
     struct Naming {
@@ -1113,7 +1199,9 @@ mod tests {
     /// A text area's rows run to its padding's edge, as a browser's do, and its placeholder wraps as its text would.
     #[test]
     fn an_areas_rows_run_to_its_edge() {
-        const WORDS: &str = "one more word";
+        // Kerned, it is narrower than its letters add up to.
+        const WORDS: &str =
+            "How you like agents to work and talk with you: the language to write in";
         let mut app = app();
         let held = Rc::new(RefCell::new(SharedString::default()));
         let given = held.clone();

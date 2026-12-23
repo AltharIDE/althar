@@ -108,6 +108,8 @@ interface Acceptance {
   readonly component: string
   /** The rules whose failure it accepts. */
   readonly rules?: readonly Rule[]
+  /** Only the differences that say one of these, globs over a difference's words: any other of those rules still fails. */
+  readonly saying?: readonly string[]
   /** Where `threshold` holds, in CSS pixels of the frame; without one, it holds for all the pixels judged. */
   readonly area?: Box
   /** The share of the area's pixels (or all those judged) that may differ, in place of 0.5%. */
@@ -136,6 +138,8 @@ const acceptances: Acceptance[] = (() => {
     if (!text(entry.reason)) fail(`${where}: every difference accepted says why (reason)`)
     if (!text(entry.by)) fail(`${where}: and who accepted it (by)`)
     for (const rule of entry.rules ?? []) if (!isRule(rule)) fail(`${where}: there is no rule ${String(rule)}`)
+    if (entry.saying !== undefined && (!Array.isArray(entry.saying) || !entry.saying.every(text) || !entry.rules?.length))
+      fail(`${where}: saying lists what the differences of its rules say`)
     if (entry.threshold !== undefined && !(entry.threshold >= 0 && entry.threshold <= 1))
       fail(`${where}: a threshold is a share, from 0 to 1`)
     if (entry.area && !(entry.area.width > 0 && entry.area.height > 0)) fail(`${where}: an area has a width and a height`)
@@ -720,9 +724,15 @@ const compareCase = (key: string, webFolder: string, nativeFolder: string): Outc
   const failures = rules
     .filter((rule) => (found.get(rule)?.length ?? 0) > 0)
     .map((rule) => {
-      const accepting = accepted.find((entry) => entry.rules?.includes(rule))
-      if (accepting) used.add(accepting)
-      return { rule, differences: found.get(rule) ?? [], accepted: accepting !== undefined }
+      const differences = found.get(rule) ?? []
+      const accepting = accepted.filter((entry) => entry.rules?.includes(rule))
+      // Those no entry accepts, or, where each is accepted, all of them.
+      const left = differences.filter((difference) => {
+        const by = accepting.find((entry) => entry.saying === undefined || entry.saying.some((words) => glob(words).test(difference)))
+        if (by) used.add(by)
+        return by === undefined
+      })
+      return { rule, differences: left.length > 0 ? left : differences, accepted: left.length === 0 }
     })
   const result: Result = failures.length === 0 ? 'pass' : failures.every((one) => one.accepted) ? 'accepted' : 'fail'
   let side: string | null = null

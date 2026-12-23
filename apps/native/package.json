@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "windows": "bun conformance/windows/windows.ts",
     "budget": "bun conformance/budget/budget.ts",
     "budget:frames": "bun conformance/budget/frames.ts",
     "check": "vp check",
@@ -16,6 +17,8 @@
     "css": "bun scripts/css.ts",
     "css:check": "bun scripts/css.ts --check",
     "css:golden": "bun scripts/cssGolden.ts",
+    "dates": "bun scripts/dates.ts",
+    "dates:check": "bun scripts/dates.ts --check",
     "news": "bun scripts/news.ts",
     "news:check": "bun scripts/news.ts --check",
     "words": "bun scripts/words.ts",

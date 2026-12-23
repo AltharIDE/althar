@@ -39,10 +39,13 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, Notes, ParentElement, Pixels, Point, SharedString,
-    Size, Styled, Window, div, point, px,
+    AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
+    MouseUpEvent, Notes, ParentElement, Pixels, Point, SharedString, Size, Styled, WeakEntity,
+    Window, div, point, px,
 };
+
+use crate::primitives::Provide;
 
 use super::{ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop};
 
@@ -134,6 +137,10 @@ struct State {
     update: Option<Update>,
     room: Option<Bounds<Pixels>>,
     stood: HashMap<SharedString, Stood>,
+    /// Where the item under a press now held stood as it went down, and what the press opens.
+    pressed: Option<(Bounds<Pixels>, Opens)>,
+    /// What hears it, as given to what the lists hold.
+    held_press: Option<Rc<HeldPress>>,
     journeys: HashMap<SharedString, Journey>,
     furthest: Option<(SharedString, f32)>,
     entering: HashMap<SharedString, (Instant, u64)>,
@@ -486,6 +493,7 @@ pub struct Lists {
     pop: f32,
     now: Instant,
     entering: Rc<HashMap<SharedString, Instant>>,
+    held: Rc<HeldPress>,
 }
 
 /// Lists that move as a whole, keyed by `id` in the place that draws them, holding `lists` this frame.
@@ -500,16 +508,19 @@ pub fn list_motion(
     let reduced = reduced_motion(cx);
     let pop = scale_pop(cx);
     let state = window.use_keyed_state(id.into(), cx, |_, _| State::default());
-    let entering = state.update(cx, |state, _| {
+    let itself = state.downgrade();
+    let (entering, held) = state.update(cx, |state, _| {
         state.take(lists, options, now, reduced);
         state
             .entering
             .retain(|_, (since, _)| entering(options.enter, reduced, pop, now - *since).is_some());
-        state
+        let entering = state
             .entering
             .iter()
             .map(|(key, (since, _))| (key.clone(), *since))
-            .collect::<HashMap<_, _>>()
+            .collect::<HashMap<_, _>>();
+        let held = (state.held_press).get_or_insert_with(|| Rc::new(HeldPress { state: itself }));
+        (entering, held.clone())
     });
     if !entering.is_empty() {
         window.request_animation_frame();
@@ -521,6 +532,41 @@ pub fn list_motion(
         pop,
         now,
         entering: Rc::new(entering),
+        held,
+    }
+}
+
+fn area(bounds: Bounds<Pixels>) -> f32 {
+    f32::from(bounds.size.width) * f32::from(bounds.size.height)
+}
+
+/// The lists a part is drawn in, for a press on it that outlasts its place ([`HeldPress::press`]): what [`Lists::root`]
+/// provides to all it holds, whoever keyed it. The same one for as long as the lists are: what a kept part is given is
+/// part of what it is drawn from, and a new one at each draw would draw every card again.
+pub struct HeldPress {
+    state: WeakEntity<State>,
+}
+
+/// What a press opens.
+type Opens = Rc<dyn Fn(&mut Window, &mut App)>;
+
+impl HeldPress {
+    /// The pointer went down at `at`, on an item that `opens`: where it stands is where the button may come up, though by then the
+    /// item has gone to another list and is drawn there by another part, or slid from under it. Without it a card that set
+    /// off between the two answered nothing.
+    pub fn press(&self, at: Point<Pixels>, opens: Opens, cx: &mut App) {
+        let _ = self.state.update(cx, |state, _| {
+            let under = state.stood.values().map(|stood| stood.shown);
+            // The smallest, where one passes over another or holds it.
+            let under = (under.filter(|shown| shown.contains(&at)))
+                .min_by(|one, two| area(*one).total_cmp(&area(*two)));
+            state.pressed = under.map(|stood| (stood, opens));
+        });
+    }
+
+    /// The item heard its own press, or a control of its own did.
+    pub fn heard(&self, cx: &mut App) {
+        let _ = self.state.update(cx, |state, _| state.pressed = None);
     }
 }
 
@@ -541,7 +587,7 @@ impl Lists {
     pub fn root(&self, child: impl IntoElement) -> Root {
         Root {
             state: self.state.clone(),
-            child: child.into_any_element(),
+            child: Provide::new(self.held.clone(), child).into_any_element(),
         }
     }
 
@@ -878,6 +924,27 @@ impl Element for Root {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Before what the items hear, so that they hear a press going up first.
+        let state = self.state.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                return;
+            }
+            let pressed = state.update(cx, |state, _| state.pressed.take());
+            if let Some((at, opens)) = pressed
+                && at.contains(&event.position)
+                && !cx.has_active_drag()
+            {
+                opens(window, cx);
+            }
+        });
+        // A press that begins anywhere is not the last one's, wherever that ended.
+        let state = self.state.clone();
+        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture {
+                state.update(cx, |state, _| state.pressed = None);
+            }
+        });
         self.child.paint(window, cx);
     }
 }

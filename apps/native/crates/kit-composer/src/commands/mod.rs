@@ -10,6 +10,8 @@
 
 use std::rc::Rc;
 
+use althar_kit::primitives::{Reveal, Revealed};
+
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     css::{El, Module, el},
@@ -578,9 +580,11 @@ fn row_parts(row: &CommandRow) -> Vec<El> {
             tile(pick.icon.unwrap_or(IconName::Tool)),
             el(&STYLES, "name pickName")
                 .tag("span")
+                .attr("title", format!("{sign}{}", pick.name))
                 .text(format!("{sign}{}", pick.name)),
             el(&STYLES, "does")
                 .tag("span")
+                .when_some(pick.does.clone(), |does, words| does.attr("title", words))
                 .text(pick.does.clone().unwrap_or_default()),
         ],
         CommandRow::Action(label) => vec![
@@ -622,8 +626,13 @@ fn row_parts(row: &CommandRow) -> Vec<El> {
 }
 
 impl RenderOnce for CommandPanel {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let reveal = window
+            .use_keyed_state((id.clone(), "reveal"), cx, |_, _| Reveal::default())
+            .read(cx)
+            .clone();
+        reveal.follow(self.active);
         let picked = match &self.state {
             CommandState::Picked(picked) => Some(picked.command.clone()),
             _ => None,
@@ -680,6 +689,7 @@ impl RenderOnce for CommandPanel {
             let make_row = |index: usize, row: CommandRow| {
                 let disabled =
                     matches!(&row, CommandRow::Command(command) if command.unavailable.is_some());
+                let reveal = reveal.clone();
                 let (pick, move_to, taken) = (on_pick.clone(), on_active.clone(), row.clone());
                 el(&STYLES, "row")
                     .attr(
@@ -707,13 +717,14 @@ impl RenderOnce for CommandPanel {
                             }
                         }))
                     .finish(move |row| {
-                        row.aria(Aria {
-                            disabled,
-                            active: index == active,
-                            ..Aria::default()
-                        })
-                        .observe()
-                        .into_any_element()
+                        let row = row
+                            .aria(Aria {
+                                disabled,
+                                active: index == active,
+                                ..Aria::default()
+                            })
+                            .observe();
+                        Revealed::new(row, index == active, &reveal).into_any_element()
                     })
                     .children(row_parts(&row))
             };
@@ -753,7 +764,10 @@ impl RenderOnce for CommandPanel {
         });
         el(&STYLES, "panel")
             .attr("data-commands", "")
-            .id(id.clone())
+            .on(div()
+                .id(id.clone())
+                .overflow_y_scroll()
+                .track_scroll(reveal.scroll()))
             .when_some(head, |panel, head| panel.child(head))
             .when_some(list, |panel, list| panel.child(list))
             .when_some(self.note.filter(|_| has_picks), |panel, note| {
