@@ -31,7 +31,7 @@ use crate::features::accounts::sign_in::AccountSignIn;
 use crate::features::accounts::view::agent_sign_in;
 use crate::features::connections::flow_view::connecting_here;
 use crate::features::connections::model::ConnectionsModel;
-use crate::features::connections::view::connections;
+use crate::features::connections::view::{Drawn, connections};
 use crate::features::connections::walk::{Connect, Opens};
 use crate::features::connections::ways::{ServiceKind, host_connected, trackers_offered};
 use crate::features::elsewhere::model::ElsewhereModel;
@@ -462,7 +462,7 @@ impl StartScreen {
         connections(
             id,
             &self.connections,
-            Some(only),
+            Drawn::Only(only),
             Rc::new(move |connecting, _, _| {
                 let opens = Opens {
                     service: connecting.service,

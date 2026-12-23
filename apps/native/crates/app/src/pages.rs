@@ -457,7 +457,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }));
         cx.spawn(async move |cx: &mut AsyncApp| {
             while let Ok(address) = asked.recv().await {
-                cx.update(|cx| cx.open_url(&address));
+                cx.update(|cx| althar_kit::links::outside(&address, cx));
             }
         })
         .detach();
@@ -1026,9 +1026,10 @@ impl PageHost for Opening {
                 .unwrap_or_else(|poison| poison.into_inner())
                 .clone(),
         );
-        let ready = cx
-            .background_executor()
-            .spawn(async move { ensure_cef(core) });
+        let ready = move |cx: &mut App| {
+            cx.background_executor()
+                .spawn(async move { ensure_cef(core) })
+        };
         // The page's own, for the board whose Download is pressed in it: known once it is made.
         let drawn: Rc<RefCell<Option<WeakEntity<CanvasPage>>>> = Rc::default();
         let (pressed, downloading) = (drawn.clone(), (canvases.clone(), target.clone()));
@@ -1073,40 +1074,44 @@ impl PageHost for Opening {
             return None;
         }
         let store = core.data.join("artifacts");
-        let found = cx.background_executor().spawn(async move {
-            let (name, bytes) = match at {
-                FileAt::Pieces { name, pieces } => (
-                    name,
-                    Bytes::Pieces {
-                        size: pieces.size,
-                        read: pieces.read,
-                    },
-                ),
-                FileAt::Artifact { manifest, path } => {
-                    let manifest = manifest_at(&store, &manifest)?;
-                    let file = file_in(&manifest, &path)?;
-                    (
-                        name_of(&file.path).to_owned(),
-                        Bytes::At(artifact_path(&store, &file.sha256)),
-                    )
-                }
-            };
-            let photo = heic::is_photo(&name).then(|| match &bytes {
-                Bytes::At(at) => heic::to_jpeg(at),
-                Bytes::Pieces { size, read } => heic::to_jpeg_of(*size, &**read),
+        let asks = move |cx: &mut App| {
+            let (store, at) = (store.clone(), at.clone());
+            let found = cx.background_executor().spawn(async move {
+                let (name, bytes) = match at {
+                    FileAt::Pieces { name, pieces } => (
+                        name,
+                        Bytes::Pieces {
+                            size: pieces.size,
+                            read: pieces.read,
+                        },
+                    ),
+                    FileAt::Artifact { manifest, path } => {
+                        let manifest = manifest_at(&store, &manifest)?;
+                        let file = file_in(&manifest, &path)?;
+                        (
+                            name_of(&file.path).to_owned(),
+                            Bytes::At(artifact_path(&store, &file.sha256)),
+                        )
+                    }
+                };
+                let photo = heic::is_photo(&name).then(|| match &bytes {
+                    Bytes::At(at) => heic::to_jpeg(at),
+                    Bytes::Pieces { size, read } => heic::to_jpeg_of(*size, &**read),
+                });
+                let made = photo.flatten().map(|jpeg| Made {
+                    at: jpeg.path(),
+                    kept: Arc::new(jpeg),
+                });
+                Some(Viewed { name, bytes, made })
             });
-            let made = photo.flatten().map(|jpeg| Made {
-                at: jpeg.path(),
-                kept: Arc::new(jpeg),
-            });
-            Some(Viewed { name, bytes, made })
-        });
-        let ready = cx
-            .background_executor()
-            .spawn(async move { ensure_cef(core) });
+            let ready = cx
+                .background_executor()
+                .spawn(async move { ensure_cef(core) });
+            (found, ready)
+        };
         let web = core.web.clone();
         Some(
-            cx.new(|cx| FilePage::new(web, bundle, found, ready, drawn, cx))
+            cx.new(|cx| FilePage::new(web, bundle, asks, drawn, cx))
                 .into(),
         )
     }

@@ -226,9 +226,19 @@ const serve = async () => {
   const said = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${digest(file)}\n    size: ${statSync(file).size}\n`
   const server = createServer((asked, answer) => {
     if (asked.url?.endsWith('.yml') === true) return void answer.writeHead(asked.url.endsWith(feed) ? 200 : 404).end(said)
+    // The installer's map, electron-builder's own: the same for the version before, as it is the same installer.
+    if (asked.url?.endsWith('.blockmap') === true && existsSync(`${file}.blockmap`))
+      return void answer.writeHead(200).end(readFileSync(`${file}.blockmap`))
     if (asked.url?.endsWith(name) !== true) return void answer.writeHead(404).end()
-    answer.writeHead(200, { 'content-length': statSync(file).size })
-    createReadStream(file).pipe(answer)
+    const { size } = statSync(file)
+    // A range where one is asked for, as GitHub's releases give: what the updater tells an update's difference by.
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(asked.headers.range ?? '') ?? []
+    if (from === undefined || to === undefined) {
+      answer.writeHead(200, { 'content-length': size })
+      return void createReadStream(file).pipe(answer)
+    }
+    answer.writeHead(206, { 'content-range': `bytes ${from}-${to}/${size}`, 'content-length': Number(to) - Number(from) + 1 })
+    createReadStream(file, { start: Number(from), end: Number(to) }).pipe(answer)
   })
   await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
   const address = server.address()
@@ -321,6 +331,13 @@ if (updating && opened) {
       : join(home, 'cache', 'althar-updater')
   const pending = join(cache, 'pending', 'update-info.json')
   check('the newer version is found and downloaded', await until(() => read(pending).includes(feed.name), 120))
+  // Told from the AppImage that runs, or the installer Windows keeps; a Mac's first has no zip to be told from.
+  const came = () =>
+    read(second.main)
+      .split('\n')
+      .find((line) => line.includes('message="Update downloaded"')) ?? ''
+  await until(() => came() !== '', 30)
+  check('only what of it is new was fetched', came() !== '' && came().includes('whole_because') === mac, came())
   // On a Mac the app in the zip is unpacked and its signature checked before it is ready, which takes a slow disk a while.
   check('and is ready to go in', await until(() => read(second.main).includes('message="Update ready"'), 180))
   check('Althar quits with it', await quit(second))
