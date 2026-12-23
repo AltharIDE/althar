@@ -310,9 +310,14 @@ try {
       )
       await app.ask(`type ${words}`)
       await sleep(500)
-      await row('A long thread, words coming in', async () => {
+      await row('A long thread, a message sent and answered', async () => {
         await app.ask('key enter')
         await sleep(9000)
+        return undefined
+      })
+      // As fast as an agent writes.
+      await row('A long thread, words coming in', async () => {
+        await app.ask('say 160 50')
         return undefined
       })
       await row('A long thread, typed in', async () => {
