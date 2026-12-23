@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 
 use super::{ENTER, MOVE, Transform, mix, moved};
+use crate::observe::ObservePart as _;
 
 /// Room past the edge, while it glides, for the shadows of what it holds.
 pub const SHADOWS: Pixels = px(12.);
@@ -32,6 +33,7 @@ pub fn size_motion(id: impl Into<ElementId>) -> SizeMotion {
     SizeMotion {
         id: id.into(),
         step: None,
+        content_part: None,
         style: StyleRefinement::default(),
         children: Vec::new(),
         inner: None,
@@ -41,6 +43,7 @@ pub fn size_motion(id: impl Into<ElementId>) -> SizeMotion {
 pub struct SizeMotion {
     id: ElementId,
     step: Option<SharedString>,
+    content_part: Option<&'static str>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
     inner: Option<AnyElement>,
@@ -50,6 +53,13 @@ impl SizeMotion {
     /// What is on show, by name: a new one fades in.
     pub fn step(mut self, step: impl Into<SharedString>) -> Self {
         self.step = Some(step.into());
+        self
+    }
+
+    /// Names what it holds for the gallery's motion capture, as the web names the `div` that fades a new step in.
+    /// The holder, whose height glides, is named with [`ObservePart::part`].
+    pub fn content_part(mut self, name: &'static str) -> Self {
+        self.content_part = Some(name);
         self
     }
 }
@@ -151,7 +161,11 @@ impl Element for SizeMotion {
         if fade.is_some() {
             window.request_animation_frame();
         }
-        let content = div().flex_shrink_0().children(self.children.drain(..));
+        let content = div().children(self.children.drain(..));
+        let content = match self.content_part {
+            Some(name) => div().flex_shrink_0().child(content.part(name)),
+            None => content.flex_shrink_0(),
+        };
         let mut inner = moved(content, fade.unwrap_or(Transform::NONE)).into_any_element();
         let inner_id = inner.request_layout(window, cx);
         self.inner = Some(inner);
@@ -200,7 +214,9 @@ impl Element for SizeMotion {
             };
             let told = sizing.was != Some(to);
             sizing.was = Some(to);
-            if let Some(from) = from
+            // Only a new size starts a glide, as the web's observer is told only of one.
+            if told
+                && let Some(from) = from
                 && (from - to).abs() >= px(1.)
                 && !reduced
             {
@@ -369,8 +385,19 @@ mod tests {
             "{} against {expected}",
             height(&below)
         );
+        // Drawn again on the way, at the same size: the glide goes on, not begun again.
+        set(&view, cx, |it| it.tall = 100.);
+        let from = height(&below);
+        after(50, cx);
+        after(50, cx);
+        let expected = mix(from, 100., MOVE.progress(Duration::from_millis(100)));
+        assert!(
+            (height(&below) - expected).abs() < 2.,
+            "{} against {expected}",
+            height(&below)
+        );
         after(500, cx);
-        assert_eq!(height(&below), 180.);
+        assert_eq!(height(&below), 100.);
     }
 
     #[test]
