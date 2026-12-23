@@ -17,10 +17,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const channels = vi.hoisted(() => ({ listened: new Map<string, (...args: Array<unknown>) => unknown>() }))
 const sessions = vi.hoisted(() => ({ protocols: new Map<string, (request: Request) => Promise<Response>>() }))
-/** The views made, and what a canvas of boards' ground answers as it starts: null where it doesn't. */
+/** The views made, what a canvas of boards' ground answers as it starts (null where it doesn't), and how many times it was asked to. */
 const views = vi.hoisted(() => ({
   made: [] as Array<{ fire: (name: string, ...args: Array<unknown>) => void }>,
   started: null as { seq: number; state: unknown } | null,
+  starts: 0,
 }))
 
 vi.mock('electron', () => ({
@@ -52,8 +53,11 @@ vi.mock('electron', () => ({
       isDestroyed: () => false,
       close: () => {},
       capturePage: async () => ({ isEmpty: () => true }),
-      executeJavaScriptInIsolatedWorld: async (_world: number, scripts: ReadonlyArray<{ code: string }>) =>
-        scripts[0]?.code.includes('__altharGround.start(') === true ? views.started : null,
+      executeJavaScriptInIsolatedWorld: async (_world: number, scripts: ReadonlyArray<{ code: string }>) => {
+        if (scripts[0]?.code.includes('__altharGround.start(') !== true) return null
+        views.starts += 1
+        return views.started
+      },
     }
     setBackgroundColor() {}
     setVisible() {}
@@ -472,7 +476,6 @@ describe('Althar’s tokens, as a canvas reads them', () => {
 
 describe('what a canvas view says is there to be seen', () => {
   const panel = { x: 0, y: 0, width: 400, height: 300 }
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
   const begin = (root: string) => {
     views.made.length = 0
@@ -527,11 +530,14 @@ describe('what a canvas view says is there to be seen', () => {
       [{ seq: 1, state: {} }, 1],
     ] as const) {
       views.started = started
+      views.starts = 0
       const { canvases, window, shown } = begin(root)
       canvases.show(window, THREAD, target, panel)
       views.made[0]?.fire('did-finish-load')
       expect(shown()).toEqual([])
-      await settle()
+      // The ground is started once its boards are read off the disk, however long that takes. What it says on its
+      // start's answer follows on that answer's promise alone, so it has been said by the time waitFor's timer looks.
+      await vi.waitFor(() => expect(views.starts).toBe(1))
       expect(shown()).toHaveLength(count)
       canvases.close(THREAD)
     }
