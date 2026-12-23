@@ -428,6 +428,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     a wash standing over its top and left made it scroll, and the margin before its first child was lost from its end. It
     is where the furthest of them ends now, with its margin and the box's padding (`TaffyTree::scroll_range`); less than
     half a pixel makes no scrollbar.
+87. **A picture that moves holds one frame until it is in sight** (`gpui`). Patch 69 kept its second frame and its decoder
+    from when it was read, so nine pictures below a README's first held 29 MB no one had seen.
 
 ### What the patches don't do yet
 
