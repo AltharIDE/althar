@@ -638,7 +638,7 @@ mod tests {
         harness::after(Duration::from_millis(150), cx);
         assert!(has(cx, Role::List));
         harness::after(Duration::from_millis(10), cx);
-        harness::gone(cx);
+        harness::after(tokens::EXIT, cx);
         assert!(!has(cx, Role::List));
     }
 
@@ -754,7 +754,7 @@ mod tests {
                 "{keys}"
             );
             // Choosing one closes the preview: open it again for the next.
-            harness::gone(cx);
+            harness::after(tokens::EXIT, cx);
             harness::keys("down", cx);
             harness::after(tokens::ENTER, cx);
         }
@@ -786,7 +786,7 @@ mod tests {
         let second = harness::node(cx, Role::Button, "Permission Push to main");
         harness::click(harness::middle(&second), cx);
         assert_eq!(*opened.borrow(), ["b"]);
-        harness::gone(cx);
+        harness::after(tokens::EXIT, cx);
         assert!(!has(cx, Role::List));
     }
 
@@ -802,7 +802,7 @@ mod tests {
         open_by_keyboard(cx);
         harness::keys("down", cx);
         harness::keys("escape", cx);
-        harness::gone(cx);
+        harness::after(tokens::EXIT, cx);
         assert!(!has(cx, Role::List));
         harness::keys("down", cx);
         harness::after(tokens::ENTER, cx);

@@ -140,13 +140,6 @@ pub fn where_of_address(address: &str) -> Where {
         .unwrap_or(Where::Home)
 }
 
-/// The projects whose tabs stay, for [`Tabs::seed`]: those there are, and the one the window is on (`current`), which a
-/// list read before it was made, or brought back, doesn't have yet.
-pub fn staying(projects: &[ProjectSummary], current: Option<&str>) -> BTreeSet<String> {
-    let there = projects.iter().map(|project| project.id.as_str());
-    there.chain(current).map(str::to_owned).collect()
-}
-
 /// The tabs a window opens with before it has kept any: the projects where work runs or something waits on the person,
 /// else the one worked in last.
 pub fn first_open(projects: &[ProjectSummary]) -> Vec<String> {
@@ -762,19 +755,6 @@ mod tests {
             saved.get(STORED).as_deref(),
             Some(r#"{"open":["p2"],"places":{}}"#)
         );
-    }
-
-    #[test]
-    fn a_project_the_window_is_on_keeps_its_tab_until_the_list_has_it() {
-        let tabs = Tabs::new(Saved::in_memory());
-        tabs.seed(ids(&["p1"]), &staying(&[], Some("p1")));
-        // Brought back, the window goes to it before what is read has it.
-        tabs.change(|kept| arrived(kept, "back", TabPlace::Project));
-        tabs.seed(ids(&["p1"]), &staying(&[], Some("back")));
-        assert_eq!(tabs.kept().unwrap().open, ids(&["back"]));
-        // On Home, or another, one that isn't there is forgotten.
-        tabs.seed(ids(&["p1"]), &staying(&[], None));
-        assert_eq!(tabs.kept().unwrap().open, ids(&["p1"]));
     }
 
     #[test]

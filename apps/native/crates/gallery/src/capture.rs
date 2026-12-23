@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use althar_kit::{Appearance, Theme, clock, observe};
+use althar_kit::{Appearance, Theme, clock, foundations::loops, observe};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, Modifiers, MouseMoveEvent,
@@ -196,6 +196,8 @@ fn capture(
     // The pixels, where the same input leaves them.
     pixels.update(|cx| Theme::set(shown, cx));
     let drawn = drawing()?;
+    let held = held(&story.id);
+    let running = held.map(|_| Running::new());
     let window: AnyWindowHandle = pixels
         .open_window(viewport, |_, cx| {
             cx.new(|_| StoryView::new(drawn, story.layout, Rc::new(Cell::new(None))))
@@ -205,9 +207,22 @@ fn capture(
     pixels.update_window(window, |_, window, _| window.activate_window())?;
     pixels.run_until_parked();
     pixels.update_window(window, |_, window, cx| off_the_page(window, cx))?;
-    settle(&mut InPixels { cx: pixels, window })?;
-    let diverged = plays::replay(&tape, pixels, window)?;
-    settle(&mut InPixels { cx: pixels, window })?;
+    let diverged = match held {
+        Some(at) => {
+            loops::unseen(true);
+            InPixels { cx: pixels, window }.draw()?;
+            loops::unseen(false);
+            let diverged = plays::replay(&tape, pixels, window)?;
+            run_on(&mut InPixels { cx: pixels, window }, lasted(&tape), at)?;
+            diverged
+        }
+        None => {
+            settle(&mut InPixels { cx: pixels, window })?;
+            let diverged = plays::replay(&tape, pixels, window)?;
+            settle(&mut InPixels { cx: pixels, window })?;
+            diverged
+        }
+    };
     pixels.update_window(window, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -215,6 +230,7 @@ fn capture(
     let shot = pixels
         .capture_screenshot(window)
         .context("GPUI's offscreen renderer drew no picture")?;
+    drop(running);
     pixels.update_window(window, |_, window, _| window.remove_window())?;
     pixels.run_until_parked();
 
@@ -279,10 +295,27 @@ fn read_tree(
     viewport: gpui_kit::Size<Pixels>,
     scale: f32,
 ) -> Result<Read> {
+    let held = held(&story.id);
+    let _running = held.map(|_| Running::new());
     let (window, root) = open_in_tree(tree, drawing.clone(), story, shown, viewport, scale)?;
-    settle(&mut InTree { cx: tree, window })?;
-    let (played, tape) = plays::play(story, &drawing, root.clone(), tree, window, viewport)?;
-    let settled = settle(&mut InTree { cx: tree, window })?;
+    let (played, tape, settled) = match held {
+        Some(at) => {
+            loops::unseen(true);
+            InTree { cx: tree, window }.draw()?;
+            loops::unseen(false);
+            let (played, tape) =
+                plays::play(story, &drawing, root.clone(), tree, window, viewport)?;
+            run_on(&mut InTree { cx: tree, window }, lasted(&tape), at)?;
+            (played, tape, true)
+        }
+        None => {
+            settle(&mut InTree { cx: tree, window })?;
+            let (played, tape) =
+                plays::play(story, &drawing, root.clone(), tree, window, viewport)?;
+            let settled = settle(&mut InTree { cx: tree, window })?;
+            (played, tape, settled)
+        }
+    };
     let (a11y, recorded, lines) = tree.clone().update_window(window, |_, window, cx| {
         observe::begin_frame(window);
         window.keep_painted_text(true);
@@ -406,6 +439,71 @@ impl Drive for InPixels<'_> {
         self.cx.advance_clock(by);
         self.cx.run_until_parked();
     }
+}
+
+/// When a story that never settles is read, from its first frame (`conformance/held.json`): the clock stops there on both
+/// sides.
+pub fn held(story: &str) -> Option<Duration> {
+    #[derive(serde::Deserialize)]
+    struct Held {
+        story: String,
+        at: u64,
+    }
+    static HELD: std::sync::LazyLock<Vec<Held>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../conformance/held.json"))
+            .expect("conformance/held.json lists stories")
+    });
+    (HELD.iter())
+        .find(|held| held.story == story)
+        .map(|held| Duration::from_millis(held.at))
+}
+
+/// Loops let go while a story is read at its time, and held at their start again after.
+struct Running;
+
+impl Running {
+    fn new() -> Running {
+        loops::hold(false);
+        loops::unseen(true);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        loops::unseen(false);
+        loops::hold(true);
+    }
+}
+
+/// How long a play took, by its tape.
+fn lasted(tape: &[plays::Op]) -> Duration {
+    (tape.iter())
+        .map(|op| match op {
+            plays::Op::Tick(by) => *by,
+            _ => Duration::ZERO,
+        })
+        .sum()
+}
+
+/// Draws the window on from `now` after its first frame to `at`, a frame every 1/60 s on the way, as the motion capture
+/// has it.
+fn run_on(window: &mut impl Drive, mut now: Duration, at: Duration) -> Result<()> {
+    if now > at {
+        bail!("its play is done {now:?} after its first frame, past {at:?}, where it is held");
+    }
+    for count in 1.. {
+        let next = motion::frame_time(count).min(at);
+        if next > now {
+            window.tick(next - now);
+            window.draw()?;
+            now = next;
+        }
+        if now == at {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Draws the window until nothing asks for another frame, stepping the clock a frame at a time; whether it got there

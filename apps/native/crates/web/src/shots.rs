@@ -141,7 +141,7 @@ pub fn take(web: &Web, shot: &Shot, listening: &[u16], within: Duration) -> Resu
         )
         .map_err(|why| why.words())?;
     web.send(ToHelper::Muted { page });
-    let taken = match drawn(web, page, shot, by, &heard) {
+    let taken = match drawn(web, page, shot, listening, by, &heard) {
         // Whatever it was at as the time ran out, it is that it took too long.
         Err(_) if Instant::now() >= by => Err(late()),
         taken => taken,
@@ -169,6 +169,7 @@ fn drawn(
     web: &Web,
     page: u32,
     shot: &Shot,
+    listening: &[u16],
     by: Instant,
     heard: &mpsc::Receiver<PageEvent>,
 ) -> Result<Taken, String> {
@@ -179,6 +180,13 @@ fn drawn(
             return Err(late());
         }
         match heard.recv_timeout(Duration::from_millis(50)) {
+            // Sent on to one of Althar's own listeners, the gate turns it away as a load that failed, which may come
+            // before the page's guard says where it was going.
+            Ok(PageEvent::Said(FromHelper::Failed { url, .. }))
+                if shot.canvas && crate::rules::reaches_althar(&url, listening) =>
+            {
+                return Err(stray_words(&url, true));
+            }
             Ok(PageEvent::Said(FromHelper::Failed { words, code, .. })) => {
                 let words = if words.is_empty() {
                     code.to_string()

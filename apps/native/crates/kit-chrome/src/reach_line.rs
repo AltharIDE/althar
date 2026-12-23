@@ -215,7 +215,7 @@ mod tests {
             "{said}"
         );
         harness::keys("escape", cx);
-        harness::gone(cx);
+        harness::after(tokens::EXIT, cx);
         assert!(
             harness::nodes(cx)
                 .iter()
