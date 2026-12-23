@@ -3,8 +3,9 @@
 //! couple of seconds, as Electron reads `net.isOnline()`, which costs nothing: it asks the system, not the network.
 //!
 //! Read as Chromium's network change notifier reads it on Linux: online while any interface but the loopback and a
-//! tunnel is up and running (has its carrier). On a Mac the same from the interfaces (Chromium asks
-//! SCNetworkReachability instead; unverified, no runner). On Windows, while the Network List Manager knows of any network
+//! tunnel is up and running (has its carrier). On a Mac, as Chromium asks SCNetworkReachability there: while any address
+//! can be reached with no connection to make first; its interfaces don't say, as several (`awdl0`, `utun0`) run with no
+//! network at all. On Windows, while the Network List Manager knows of any network
 //! that is connected.
 
 use std::sync::Arc;
@@ -23,7 +24,55 @@ pub fn is_online() -> bool {
     platform::is_online()
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::ffi::c_void;
+
+    use core_foundation_sys::base::{Boolean, CFAllocatorRef, CFRelease, kCFAllocatorDefault};
+
+    /// `kSCNetworkReachabilityFlagsReachable` and `…ConnectionRequired`.
+    const REACHABLE: u32 = 1 << 1;
+    const CONNECTION_REQUIRED: u32 = 1 << 2;
+
+    #[link(name = "SystemConfiguration", kind = "framework")]
+    unsafe extern "C" {
+        fn SCNetworkReachabilityCreateWithAddress(
+            allocator: CFAllocatorRef,
+            address: *const libc::sockaddr,
+        ) -> *const c_void;
+        fn SCNetworkReachabilityGetFlags(target: *const c_void, flags: *mut u32) -> Boolean;
+    }
+
+    /// Whether what the system says of an address is that it is reached now.
+    pub fn reaches(flags: u32) -> bool {
+        flags & REACHABLE != 0 && flags & CONNECTION_REQUIRED == 0
+    }
+
+    pub fn is_online() -> bool {
+        // SAFETY: all zeroes is a sockaddr_in, given its length and family below: 0.0.0.0, any address.
+        let mut any: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        any.sin_len = size_of::<libc::sockaddr_in>() as u8;
+        any.sin_family = libc::AF_INET as libc::sa_family_t;
+        let mut flags = 0;
+        // SAFETY: the address outlives the call that copies it; what it makes is released once, here.
+        let read = unsafe {
+            let target = SCNetworkReachabilityCreateWithAddress(
+                kCFAllocatorDefault,
+                (&raw const any).cast(),
+            );
+            if target.is_null() {
+                return true;
+            }
+            let read = SCNetworkReachabilityGetFlags(target, &mut flags);
+            CFRelease(target);
+            read
+        };
+        // Can't be read: said as online, so nothing waits on a guess.
+        read == 0 || reaches(flags)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 mod platform {
     use std::ffi::CStr;
 
@@ -165,6 +214,14 @@ mod tests {
         let said: Vec<bool> = (0..3).map(|_| heard.recv().unwrap()).collect();
         assert_eq!(said, [true, false, true]);
         drop(watching);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_is_online_while_it_reaches_an_address_with_no_connection_to_make() {
+        assert!(platform::reaches(0b010));
+        assert!(!platform::reaches(0b110));
+        assert!(!platform::reaches(0));
     }
 
     #[test]
