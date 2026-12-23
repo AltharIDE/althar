@@ -202,6 +202,19 @@ impl Default for HoverCardProps {
     }
 }
 
+/// The focus a press is about to bring, until its card hears it.
+#[derive(Default)]
+struct PressedFocus(Option<FocusHandle>);
+
+impl gpui_kit::Global for PressedFocus {}
+
+/// A press brings focus to `focus` that no pointer's press on it says: an arrow's choice in a radio group (which clicks
+/// what it moves to), or a scripted click on what no pointer reaches. A card or tip round it takes that focus for a
+/// press's own, and doesn't open on it.
+pub fn press_brings_focus(focus: &FocusHandle, cx: &mut App) {
+    cx.set_global(PressedFocus(Some(focus.clone())));
+}
+
 /// Detail shown while you point at `trigger` or focus it: `HoverCard::new("context", trigger, card, words)`, where
 /// `words` are the card's text, read as the trigger's description.
 #[derive(IntoElement)]
@@ -441,6 +454,14 @@ impl RenderOnce for HoverCard {
             let kept = card_kept.read(cx);
             (kept.focused, kept.pressed)
         };
+        let mut pressed = pressed;
+        if focused
+            && !was_focused
+            && cx.default_global::<PressedFocus>().0.as_ref() == Some(&trigger_focus)
+        {
+            cx.set_global(PressedFocus(None));
+            pressed = true;
+        }
         if focused != was_focused {
             card_kept.update(cx, |kept, _| {
                 kept.focused = focused;

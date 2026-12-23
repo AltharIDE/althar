@@ -302,7 +302,14 @@ impl<H: Host> Driver<'_, H> {
                 Some("radio" | "checkbox") => "space",
                 _ => "enter",
             };
-            self.focus(element)?;
+            // A click's focus, not the keyboard's: no tip opens on it.
+            match self.held(element)? {
+                Some(held) => {
+                    self.op(Op::ClickFocus(held))?;
+                    self.settle_input()?;
+                }
+                None => self.focus(element)?,
+            }
             return (0..count.max(1)).try_for_each(|_| self.press_with(key, Modifiers::none()));
         }
         let at = self.spot(element)?;
