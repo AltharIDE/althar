@@ -6,7 +6,7 @@
 import type { App, Win } from '../../../desktop/e2e/driver/app'
 import { expect } from '../../../desktop/e2e/driver/driver'
 import { pastTheTour, showPanes } from '../../../desktop/e2e/driver/flows'
-import { CHANGED, DRAWN, PROJECT, REVIEWED, threadOf } from './seed'
+import { AUTOMATED, CHANGED, DRAWN, PROJECT, REVIEWED, threadOf } from './seed'
 
 export interface Screen {
   /** Its case's name: `<area>--<screen>`, as a story's. */
@@ -113,6 +113,23 @@ const view =
       .click()
   }
 
+/** A project's automations, and not the page of one left open there. */
+const automations = async (app: App) => {
+  await view('Automations')(app)
+  const { window } = app
+  const list = window.getByRole('button', { name: 'New automation' })
+  const back = window.getByRole('button', { name: 'Automations', exact: true })
+  await expect(list.or(back).first()).toBeVisible()
+  if (await back.isVisible()) await back.click()
+  await expect(list).toBeVisible()
+}
+
+const automation = async (app: App) => {
+  await automations(app)
+  await app.window.getByRole('button', { name: AUTOMATED, exact: true }).click()
+  await expect(app.window.getByRole('heading', { name: 'Limits' })).toBeVisible()
+}
+
 const SETTINGS = [
   'agents',
   'mcp-servers',
@@ -136,6 +153,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
     on: 'seeded',
     open: async ({ window }) => {
       await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
+      await expect(window.getByText('2 commits not shipped')).toBeVisible()
     },
   },
   { name: 'project--both', what: 'A project: its conversation and its board', on: 'seeded', open: panes(true, true) },
@@ -150,7 +168,10 @@ export const SCREENS: ReadonlyArray<Screen> = [
       await window.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Artifacts' }).click()
     },
   },
-  { name: 'project--automations', what: 'A project’s automations, with none yet', on: 'seeded', open: view('Automations') },
+  { name: 'project--automations', what: 'A project’s automations', on: 'seeded', open: automations },
+  { name: 'project--automation', what: 'An automation’s page', on: 'seeded', open: automation },
+  over('menus--automation-starts', 'What an automation starts on', automation, 'On a schedule', 'menu'),
+  over('menus--automation-when', 'When an automation runs', automation, 'Every weekday at 9:00', 'menu'),
   {
     name: 'project--artifact',
     what: 'An artifact in its room',
@@ -163,6 +184,8 @@ export const SCREENS: ReadonlyArray<Screen> = [
         .first()
         .click()
       await expect(app.window.getByRole('button', { name: 'Back to Artifacts' })).toBeVisible()
+      // Native fetches the engine its pages run on, the first time (windows.ts).
+      await expect.poll(async () => (await app.canvas.shown()) !== null, { timeout: 300_000 }).toBe(true)
     },
     close: async ({ window }) => {
       await window.getByRole('button', { name: 'Back to Artifacts' }).click()
