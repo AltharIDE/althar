@@ -531,8 +531,7 @@ crate::util::parse::impl_parse_for_keyword_enum!(Overflow,
 ///     stacking context) are outside of Taffy's scope.
 ///
 /// The `style` containment type has no effect on layout and is therefore not represented
-/// (it is accepted and ignored when parsing). Size and inline-size containment are not
-/// currently implemented.
+/// (it is accepted and ignored when parsing). Size containment is not currently implemented.
 ///
 /// <https://developer.mozilla.org/en-US/docs/Web/CSS/contain>
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
@@ -550,6 +549,10 @@ impl Contain {
     /// effects don't affect layout.
     /// <https://drafts.csswg.org/css-contain-2/#containment-paint>
     pub const PAINT: Contain = Contain(1 << 1);
+    /// Inline-size containment: the box's own width is worked out as if it held nothing, as a
+    /// `container-type: inline-size` has it. What holds it says how wide it is, or its own style does.
+    /// <https://drafts.csswg.org/css-contain-3/#containment-inline-size>
+    pub const INLINE_SIZE: Contain = Contain(1 << 2);
     /// The containment implied by `contain: content` (`layout paint`, ignoring style containment)
     pub const CONTENT: Contain = Contain(Contain::LAYOUT.0 | Contain::PAINT.0);
 

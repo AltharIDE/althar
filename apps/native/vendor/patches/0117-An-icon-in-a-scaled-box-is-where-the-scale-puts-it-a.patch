@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 11:34:40 +0000
+Subject: [PATCH] An icon in a scaled box is where the scale puts it, and what
+ fades holds what stacks in it
+
+An icon was rounded to whole pixels under a scale as well, up to half a pixel off and grown to a whole size; Chromium
+draws what a transform moves where it falls. And putting what stacks in its order took it out of the group it fades
+with: the group's end was ordered as any other content, before it. A group is a stacking context, as CSS's `opacity` is.
+---
+ gpui/src/scene.rs    | 29 +++++++++++++++++++++++++++++
+ gpui/src/stacking.rs |  5 +++++
+ gpui/src/window.rs   | 10 +++++++---
+ 3 files changed, 41 insertions(+), 3 deletions(-)
+
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index a772bba..e2702fd 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -3176,6 +3176,35 @@ mod tests {
+         assert_eq!(drawn(&mut again), drawn(&mut scene));
+     }
+ 
++    /// What a group holds that stacks over the rest of it is still in it, and fades with it.
++    #[test]
++    fn what_stacks_in_a_group_fades_with_it() {
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid(0., 0., 100.));
++        scene.start_group(0.75, None);
++        scene.mark_stack(StackMark::Start(2));
++        scene.insert_primitive(solid(10., 10., 20.));
++        scene.mark_stack(StackMark::End);
++        scene.insert_primitive(solid(50., 10., 20.));
++        scene.end_group();
++        scene.insert_primitive(solid(80., 10., 10.));
++        scene.finish();
++        let mut opacities: Vec<_> = (scene.quads.iter())
++            .map(|quad| {
++                (
++                    quad.bounds.left().0,
++                    quad.background.as_solid().map(|one| one.a),
++                )
++            })
++            .collect();
++        opacities.sort_by(|one, other| one.0.total_cmp(&other.0));
++        let expected = [(0., 1.), (10., 0.75), (50., 0.75), (80., 1.)];
++        assert_eq!(
++            opacities,
++            expected.map(|(left, opacity)| (left, Some(opacity)))
++        );
++    }
++
+     /// A group in a group is laid back in it, and one that fades along its box is laid back as much as it is faded there.
+     #[test]
+     fn a_group_in_a_group_and_one_faded_along_its_box() {
+diff --git a/gpui/src/stacking.rs b/gpui/src/stacking.rs
+index d039fe3..209cc1e 100644
+--- a/gpui/src/stacking.rs
++++ b/gpui/src/stacking.rs
+@@ -87,6 +87,11 @@ pub(crate) fn stacked_operations(operations: &[PaintOperation]) -> Option<Vec<Ra
+             }
+             // What stacks in a layer or a loop stays as it is painted there.
+             PaintOperation::Stack(mark) if whole == 0 => return Some((at, *mark)),
++            // What fades as one is a stacking context: what is in it stacks between where it starts and ends.
++            PaintOperation::StartGroup(_) if whole == 0 => {
++                return Some((at + 1, StackMark::Start(0)));
++            }
++            PaintOperation::EndGroup if whole == 0 => return Some((at, StackMark::End)),
+             _ => {}
+         }
+         None
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 9ed3842..a5f5499 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7428,9 +7428,13 @@ impl Window {
+                 .size
+                 .map(|value| ScaledPixels(value.0 as f32 / SMOOTH_SVG_SCALE_FACTOR)),
+         };
+-        let final_bounds = svg_bounds
+-            .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
+-            .map_size(|size| size.ceil());
++        // Where a scale puts it, as Chromium draws what is transformed; put on whole pixels otherwise.
++        let final_bounds = match self.paint_scale.is_identity() {
++            true => svg_bounds
++                .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
++                .map_size(|size| size.ceil()),
++            false => bounds,
++        };
+ 
+         let sprite = MonochromeSprite {
+             order: 0,

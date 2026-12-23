@@ -3,30 +3,21 @@
 //! click away: a dialog of the stops in plain words, where a click on a stop's icon turns it on or off for this Ship.
 //! Under way, the same button greys and keeps its route, the stop it is at in bold.
 //!
-//! The split is made here rather than by `SplitButton`, which takes its main half's words as a string: Ship's is two
-//! lines (its name over its route). The halves are the kit's `Button`s under the `.ship` element, so the module's
-//! `.ship > button` rules reach them as they do on the web; the chevron's shape is `SplitButton`'s own (GPUI's style,
-//! as that primitive has it). A stop's `title` (the dialog's why, on a fixed stop) has no counterpart in GPUI.
+//! A stop's `title` (the dialog's why, on a fixed stop) has no counterpart in GPUI.
 
 use std::rc::Rc;
 
 use althar_kit::{
-    ActiveTheme as _,
-    aria::{Aria, AriaExt as _},
-    control::edge,
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{
         Icon, IconName,
         vocabulary::{ShipFar, ShipStop},
     },
-    observe::Observe as _,
     primitives::{
-        Align, Button, ButtonProps, ButtonSize, ButtonVariant, Dialog, HoverCard, LinkButton, Menu,
-        MenuItem, MenuSegment, MenuSegments, MenuSeparator, MenuSwitchItem, OpenWith, Opener as _,
-        Opening, Placement, Pressable,
+        Align, Button, ButtonVariant, Dialog, HoverCard, LinkButton, Menu, MenuItem, MenuSegment,
+        MenuSegments, MenuSeparator, MenuSwitchItem, Placement, Pressable, SplitButton,
     },
-    theme::{colour, wash},
 };
 use althar_words::{
     args::{About, Route},
@@ -34,13 +25,12 @@ use althar_words::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, div, point, prelude::FluentBuilder as _, px,
+    Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use serde::{Deserialize, Serialize};
 
 static STYLES: Module = Module::new("outputs/ShipButton/ShipButton.module.css");
-static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
 
 /// The stops, in the order a Ship takes them.
 pub const ORDER: [ShipStop; 4] = [
@@ -701,15 +691,9 @@ impl RenderOnce for ShipButton {
                     .at(under_way.as_ref().map(|going| going.at))
                     .build(),
             );
-        let signal = !going;
         let variant = match going {
             true => ButtonVariant::Default,
             false => ButtonVariant::Signal,
-        };
-        let main_props = ButtonProps {
-            variant,
-            disabled: props.disabled,
-            ..ButtonProps::default()
         };
         // Its name is what it holds: its words, then the route line's.
         let taken: Vec<&str> = ORDER
@@ -722,154 +706,60 @@ impl RenderOnce for ShipButton {
             None => t.ship.into(),
         };
         let name = format!("{said} {}", t.line_label(&taken));
-        let main = if going {
-            // Under way it says it is disabled (`aria-disabled`) and stays a button to read: `Button` has no way to
-            // say that without `disabled`'s look, so its part of the module is drawn here.
-            let (root, pointer) = Pressable::new(
-                (id.clone(), "main").into(),
-                name.clone().into(),
-                forced::take(Kind::new("button")),
-            )
-            .build(window, cx);
-            let mut half = div()
-                .flex_1()
-                .justify_center()
-                .rounded_tr(px(0.))
-                .rounded_br(px(0.));
-            el(&BUTTON, "button default")
-                .tag("button")
-                .attr("aria-disabled", "true")
-                .pointer(pointer)
-                .on(root)
-                .finish(|host| {
-                    host.aria(Aria {
-                        disabled: true,
-                        ..Aria::default()
-                    })
-                    .observe()
-                    .into_any_element()
-                })
-                .refine(half.style())
-                .element(label)
-                .into_any_element()
-        } else {
-            let mut main = Button::new((id.clone(), "main"), t.ship)
-                .aria_label(name)
-                .props(main_props.clone())
-                .content(label)
-                .flex_1()
-                .justify_center()
-                .rounded_tr(px(0.))
-                .rounded_br(px(0.));
-            if let Some(ship) = self.on_ship.clone() {
-                main = main.on_click(move |_, window, cx| ship(window, cx));
+        let note = props.note.clone().filter(|_| !going);
+        let mut split = SplitButton::new(id.clone(), t.ship, t.more)
+            .variant(variant)
+            .disabled(props.disabled)
+            .aria_disabled(going)
+            .class(&STYLES, "ship")
+            .name(name)
+            .content(label)
+            .menu(move |chevron| {
+                let mut menu = Menu::new(menu_id, chevron, more)
+                    .align(Align::End)
+                    .width(310.);
+                if let Some(note) = note {
+                    menu = menu.note(note);
+                }
+                for child in children {
+                    menu = menu.child(child);
+                }
+                menu.into_any_element()
+            });
+        split.style().refine(&self.style);
+        if going {
+            split = split.class(&STYLES, "going");
+            if props.waiting {
+                split = split.class(&STYLES, "sunk");
             }
-            main.into_any_element()
-        };
-        let main = match going {
-            true => main,
-            false => {
-                let open = open_guide.clone();
+        } else {
+            if let Some(ship) = self.on_ship.clone() {
+                split = split.on_click(move |_, window, cx| ship(window, cx));
+            }
+            let (open, card_id) = (open_guide.clone(), id.clone());
+            let says = t.says(&route_of(&route), &about, props.ready_already);
+            split = split.around(move |main| {
                 let card = el(&STYLES, "says")
                     .tag("span")
-                    .child(El::new().tag("span").text(t.says(
-                        &route_of(&route),
-                        &about,
-                        props.ready_already,
-                    )))
+                    .child(El::new().tag("span").text(says.clone()))
                     .element(
-                        LinkButton::new((id.clone(), "how"), t.how_it_works)
+                        LinkButton::new((card_id.clone(), "how"), t.how_it_works)
                             .on_click(move |_, window, cx| open(window, cx)),
                     );
-                HoverCard::new(
-                    (id.clone(), "says"),
-                    main,
-                    card,
-                    t.says(&route_of(&route), &about, props.ready_already),
-                )
-                .placement(Placement::Below)
-                .align(Align::Center)
-                .width(300.)
-                .into_any_element()
-            }
-        };
-
-        // The chevron, as `SplitButton` draws it.
-        let theme = cx.theme().tokens;
-        let (chevron_id, disabled) = ((id.clone(), "more"), props.disabled);
-        let chevron = OpenWith(Box::new(move |opening: Opening| {
-            let open = opening.expanded == Some(true);
-            let (background, ink) = match (open, signal) {
-                (true, true) => (Some(theme.signal_fill_pressed), theme.on_signal),
-                (true, false) => (Some(theme.pressed_paper), theme.t_1),
-                (false, true) => (None, theme.on_signal),
-                (false, false) => (None, theme.t_3),
-            };
-            let button = Button::new(chevron_id, more)
-                .props(ButtonProps {
-                    variant,
-                    size: ButtonSize::default(),
-                    disabled,
-                    ..ButtonProps::default()
-                })
-                .aria_label(more)
-                .content(Icon::new(IconName::ChevronD).size(10.))
-                // The chevron's press opens its menu and goes no further, as the web's stops it.
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .flex_none()
-                .justify_center()
-                .px(px(0.))
-                .w(px(28.))
-                .when(!signal, |button| button.ml(px(-1.)))
-                .rounded_tl(px(0.))
-                .rounded_bl(px(0.))
-                .text_color(colour(ink))
-                .when_some(background, |button, background| {
-                    button.bg(colour(background))
-                })
-                .when(signal, |button| {
-                    button.shadow(vec![gpui_kit::BoxShadow {
-                        offset: point(px(1.), px(0.)),
-                        ..edge(0., wash(colour(theme.on_signal), 0.28))
-                    }])
-                });
-            button.opening(opening)
-        }));
-        let mut menu = Menu::new(menu_id, chevron, more)
-            .align(Align::End)
-            .width(310.);
-        if let (false, Some(note)) = (going, props.note.clone()) {
-            menu = menu.note(note);
+                HoverCard::new((card_id, "says"), main, card, says)
+                    .placement(Placement::Below)
+                    .align(Align::Center)
+                    .width(300.)
+                    .into_any_element()
+            });
         }
-        for child in children {
-            menu = menu.child(child);
-        }
-
-        let group = el(&STYLES, "ship")
-            .when(going, |ship| ship.class(&STYLES, "going"))
-            .when(going && props.waiting, |ship| ship.class(&STYLES, "sunk"))
-            .on(div().id(id.clone()).role(Role::Group))
-            .observed()
-            .finish(move |host| match going {
-                true => host
-                    .aria(Aria {
-                        disabled: true,
-                        ..Aria::default()
-                    })
-                    .observe()
-                    .into_any_element(),
-                false => host.observe().into_any_element(),
-            })
-            .refine(&self.style)
-            .element(main)
-            .element(menu);
 
         let open = *guide.read(cx);
         // A consumer's `> *` (`.actions > * { flex: 1 1 0 }`) reaches it through this box, which it fills.
         let mut shown = El::new()
             .style("display", "flex")
             .style("flex-direction", "column")
-            .element(group);
+            .element(split);
         if open {
             let off = guide.clone();
             let mut dialog = ShipGuide::new(

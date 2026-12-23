@@ -561,8 +561,12 @@ impl RenderOnce for PagePanel {
         .align(Align::Start)
         .child(facts.into_any_element());
 
+        // At rest, a long address ends in "…", as the web's field cuts one: the input scrolls its words instead, so it is
+        // there unseen, for the press that starts editing.
+        let rests = !focused && !shown.is_empty();
         let field = el(&STYLES, "field")
             .tag("input")
+            .when(rests, |field| field.style("position", "relative"))
             .attr("placeholder", t.address)
             .attr("spellcheck", "false")
             .attr("data-own-escape", "")
@@ -574,7 +578,32 @@ impl RenderOnce for PagePanel {
                 .aria_placeholder(t.address)
                 .aria_value(shown.clone()))
             .observed()
-            .element(Input::new(&input));
+            .element(
+                div()
+                    .size_full()
+                    .when(rests, |input| input.opacity(0.))
+                    .child(Input::new(&input)),
+            )
+            .when(rests, |field| {
+                let words = El::new()
+                    .tag("span")
+                    .style("width", "100%")
+                    .style("padding", "0 4px")
+                    .style("overflow", "hidden")
+                    .style("white-space", "nowrap")
+                    .style("text-overflow", "ellipsis")
+                    .text(shown.clone());
+                let at_rest = El::new()
+                    .tag("span")
+                    .style("position", "absolute")
+                    .style("inset", "0")
+                    .style("display", "flex")
+                    .style("align-items", "center");
+                field.child(at_rest.child(words).when_some(
+                    althar_kit::observe::whole_text(shown.clone()),
+                    |line, whole| line.element(whole),
+                ))
+            });
         let address = el(
             &STYLES,
             if editing {

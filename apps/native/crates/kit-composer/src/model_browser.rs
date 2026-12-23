@@ -753,8 +753,11 @@ impl RenderOnce for ModelBrowser {
                         // The input's focus is the search's: gpui-base's input has no node of its own.
                         let focus = search_focus.clone();
                         move |host| {
-                            althar_kit::observe::say_focus(focus);
-                            host.observe().into_any_element()
+                            althar_kit::observe::say_focus(focus.clone());
+                            althar_kit::aria::AriaExt::aria(host, Default::default())
+                                .focused_by(&focus)
+                                .observe()
+                                .into_any_element()
                         }
                     })
                     .element(Input::new(&search)),
@@ -792,7 +795,15 @@ impl RenderOnce for ModelBrowser {
                     modal: true,
                     ..Default::default()
                 });
-                host.observe().into_any_element()
+                althar_kit::aria::AriaExt::aria(
+                    host,
+                    althar_kit::aria::Aria {
+                        covers: true,
+                        ..Default::default()
+                    },
+                )
+                .observe()
+                .into_any_element()
             })
             // Radix's title, in `VisuallyHidden`: a pixel pulled out of the flow, its `h2` below it, clipped away, with
             // the box Chromium gives one (1px wide, 1.5em of 13px high at the root's line height, 0.83em above).

@@ -174,7 +174,7 @@ impl Popover {
 
     /// Enters as a consumer's class says, in place of growing from what opened it: from a point of its own top,
     /// `inset` in from its right edge, starting `dy` from its place (`transform: scale(…) translateY(dy)`). It
-    /// shuts as any popover does.
+    /// shuts as any popover does, into the same point.
     pub fn entrance(mut self, inset: f32, dy: f32) -> Popover {
         self.entrance = Some((inset, dy));
         self
@@ -577,9 +577,10 @@ impl RenderOnce for Popover {
                 ),
                 None => panel,
             };
+            // Its origin is its own as it shuts too, as the web's `transform-origin` is; only the entrance moves it.
+            let origin = entrance.map(|(inset, _)| inset);
             // A consumer's entrance moves it too, by a fraction of a pixel as it goes.
-            let entrance = entrance.filter(|_| shown);
-            let drawn = match entrance {
+            let drawn = match entrance.filter(|_| shown) {
                 Some((_, dy)) => {
                     let dy = dy * (1. - pop.opacity);
                     Moved::new(
@@ -593,7 +594,7 @@ impl RenderOnce for Popover {
             };
             Anchored::new(anchor, Placing::new(props.placement, props.align), drawn)
                 .scale(pop.scale)
-                .grows_from_top_right(entrance.map(|(inset, _)| inset))
+                .grows_from_top_right(origin)
                 .placed(placed)
                 .layer(layer)
                 .inert(!shown)

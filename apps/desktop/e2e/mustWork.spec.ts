@@ -1,11 +1,14 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { test } from '@playwright/test'
+import sharp from 'sharp'
 
 import { repository } from '../tests/repository'
 import { type App, appKind, expect, launch } from './driver/driver'
+import { copyPicture } from './driver/clipboard'
 import { terminalKeys } from './driver/edges'
 import { openFirstProject, pastTheTour, say, shown, startTask, toConversation } from './driver/flows'
 import { doubleClickByPointer, frameOf, pressByKeyboard } from './driver/frame'
@@ -220,5 +223,111 @@ test('quits at once with no runtime running', async () => {
     expect(await app.runtimePid()).toBeUndefined()
     await app.pressMenu('quit')
     await app.ended()
+  })
+})
+
+/** What the coordinator says it was sent, once the picture in its composer goes. */
+const seenByCoordinator = async (app: App, kind: string) => {
+  const page = app.window
+  await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img').first()).toBeVisible()
+  await say(page, 'What is off here?')
+  await expect(page.getByText(new RegExp(`saw images: ${kind} \\d+ B`)).first()).toBeAttached()
+}
+
+const composer = (app: App) => app.window.getByRole('textbox', { name: /^Tell .* something/ })
+
+test('a screenshot pasted from the clipboard, with no file behind it, goes as a picture', async () => {
+  const { app, home } = await opened()
+  await closing(app, async () => {
+    await openFirstProject(app, repository(home))
+    const picture = join(home, 'shot.png')
+    await app.window.screenshot({ path: picture })
+    await copyPicture(app, picture)
+    await composer(app).click()
+    await app.window.keyboard.press('ControlOrMeta+V')
+    await seenByCoordinator(app, 'image/png')
+  })
+})
+
+test('a picture’s file copied in the file manager goes as a picture, not as a file', async () => {
+  const { app, home } = await opened()
+  await closing(app, async () => {
+    await openFirstProject(app, repository(home))
+    const picture = join(home, 'shot.png')
+    await app.window.screenshot({ path: picture })
+    await app.pasteFile(composer(app), picture)
+    await seenByCoordinator(app, 'image/png')
+  })
+})
+
+test('an iPhone’s photo opens as a picture, from what was sent', async () => {
+  test.skip(process.platform !== 'darwin', 'only a Mac’s own sips reads HEIC')
+  const { app, home } = await opened()
+  await closing(app, async () => {
+    const page = app.window
+    await openFirstProject(app, repository(home))
+    const [picture, photo] = [join(home, 'shot.png'), join(home, 'IMG_0001.HEIC')]
+    await page.screenshot({ path: picture })
+    execFileSync('sips', ['-s', 'format', 'heic', picture, '--out', photo])
+    await app.pasteFile(composer(app), photo)
+    await expect(page.getByRole('list', { name: '1 attachment to send' })).toBeVisible()
+    await say(page, 'What is off here?')
+    await page.getByRole('button', { name: 'Open IMG_0001.HEIC' }).click()
+    const shown = page.getByRole('complementary', { name: 'IMG_0001.HEIC' })
+    await expect(shown.getByRole('img', { name: 'IMG_0001.HEIC' })).toBeVisible()
+    await expect(shown.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+    await page.screenshot({ path: 'test-results/must-work-heic.png' })
+  })
+})
+
+/** How much of the window is drawn in reds, and in greens, well away from any grey. */
+const reddened = async (app: App) => {
+  const path = join(mkdtempSync(join(tmpdir(), 'althar-shot-')), 'window.png')
+  await app.window.screenshot({ path })
+  const { data } = await sharp(path).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  let [red, green] = [0, 0]
+  for (let at = 0; at < data.length; at += 3) {
+    const [r = 0, g = 0, b = 0] = [data[at], data[at + 1], data[at + 2]]
+    if (r > g + 90 && r > b + 90) red += 1
+    if (g > r + 60 && g > b + 40) green += 1
+  }
+  return { red: red > 300, green: green > 300 }
+}
+
+test('takes the desktop’s accent, as Settings has it, and follows it as it changes', async () => {
+  test.skip(process.platform !== 'linux', 'a Linux desktop says it through its Settings portal')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  mkdirSync(join(home, 'profile'), { recursive: true })
+  writeFileSync(preferences(home), JSON.stringify({ accent: 'system' }))
+  const desktop = await settingsPortal('light', [0.85, 0.1, 0.1])
+  try {
+    const app = await launch(home, desktop.env)
+    await closing(app, async () => {
+      await app.window.still()
+      await expect.poll(() => reddened(app)).toEqual({ red: true, green: false })
+      desktop.colour([0.1, 0.6, 0.2])
+      await expect.poll(() => reddened(app)).toEqual({ red: false, green: true })
+      await app.window.screenshot({ path: 'test-results/must-work-accent.png' })
+      desktop.close()
+    })
+  } finally {
+    desktop.close()
+  }
+})
+
+/** A sound of the system's: a Mac names each, elsewhere there is one. */
+const SOUND = process.platform === 'darwin' ? 'Glass' : 'default'
+
+test('a notification sounds as Settings has it', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  mkdirSync(join(home, 'profile'), { recursive: true })
+  writeFileSync(preferences(home), JSON.stringify({ sound: SOUND }))
+  const app = await launch(home)
+  await closing(app, async () => {
+    await openFirstProject(app, repository(home))
+    await app.attention.catch()
+    await app.attention.away(true)
+    await startTask(app.window, 'Read my planner')
+    await expect.poll(() => app.attention.notifications()).toMatchObject([{ title: 'Read my planner', silent: false }])
   })
 })

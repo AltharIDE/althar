@@ -102,6 +102,8 @@ pub struct Done {
     pub propagated: bool,
     /// For a frame, how many things asked for it.
     pub asked: usize,
+    /// For a frame, how many of them are animations that end.
+    pub animations: usize,
     /// For time passing, whether what the window shows changed meanwhile.
     pub changed: bool,
 }
@@ -186,7 +188,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             // Kept for either window: the elements that take focus and scroll are, beside the lines.
             window.keep_painted_text(true);
             done.asked = window.simulate_next_frame(cx);
-            crate::frame::frame_asked(done.asked);
+            done.animations = crate::frame::frame_asked(done.asked);
             window.refresh();
             window.draw(cx).clear(cx);
             if let Some(keep) = keep {

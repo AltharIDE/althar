@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 10:05:53 +0000
+Date: Wed, 23 Dec 2026 11:34:39 +0000
 Subject: [PATCH] A box with a border or round corners covers its share of its
  outermost pixels
 
@@ -8,32 +8,18 @@ A box that a scale leaves between pixels was drawn over its own bounds, so a pix
 nothing of it, however much of the pixel it covers: a scaled border was thinner on one side than on the other. It and
 the strips it is cut in are drawn over the whole pixels it touches, and its shader works out the share of each.
 ---
- gpui/src/window.rs                      | 74 +++++++++++++++++++------
- gpui_platform_apple/src/shaders.metal   | 15 ++++-
- gpui_renderer_d3d11/src/shaders.hlsl    | 15 ++++-
+ gpui/src/window.rs                      | 67 +++++++++++++++++++++----
+ gpui_platform_apple/src/shaders.metal   | 15 +++++-
+ gpui_renderer_d3d11/src/shaders.hlsl    | 15 +++++-
  gpui_renderer_wgpu/src/shaders.wgsl     | 13 ++++-
- gpui_renderer_wgpu/src/wgpu_renderer.rs | 32 +++++++++++
- 5 files changed, 130 insertions(+), 19 deletions(-)
+ gpui_renderer_wgpu/src/wgpu_renderer.rs | 32 ++++++++++++
+ 5 files changed, 129 insertions(+), 13 deletions(-)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c68895d..126990d 100644
+index 323efe2..9ed3842 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -3645,12 +3645,7 @@ impl Window {
- 
-     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
-     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
--    pub fn focus_next_in(
--        &mut self,
--        container: &FocusHandle,
--        backward: bool,
--        cx: &mut App,
--    ) -> bool {
-+    pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
-         if !self.focus_enabled {
-             return false;
-         }
-@@ -7012,11 +7007,7 @@ impl Window {
+@@ -6986,11 +6986,7 @@ impl Window {
              true => quad.bounds,
              false => Self::largest_border_interior(&quad),
          };
@@ -46,7 +32,7 @@ index c68895d..126990d 100644
          let (wide, tall) = (inside.size.width.0, inside.size.height.0);
          if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
              self.next_frame.scene.insert_primitive(cut);
-@@ -7096,17 +7087,23 @@ impl Window {
+@@ -7070,17 +7066,23 @@ impl Window {
              return;
          }
  
@@ -75,7 +61,7 @@ index c68895d..126990d 100644
          };
  
          // A plain border's strips can be plain rectangles of the border color.
-@@ -10682,6 +10679,15 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+@@ -10754,6 +10756,15 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
      )
  }
  
@@ -91,7 +77,7 @@ index c68895d..126990d 100644
  #[cfg(test)]
  mod tests {
      use std::{
-@@ -13785,6 +13791,42 @@ mod tests {
+@@ -13960,6 +13971,42 @@ mod tests {
              .unwrap();
      }
  

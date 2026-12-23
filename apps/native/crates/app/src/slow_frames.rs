@@ -30,6 +30,16 @@ fn entry_of(took: Took) -> Entry {
     }
 }
 
+/// Each press since a spec last asked: its event, which press it is of, and how long it took to show, in ms (hooks.rs, `presses`).
+#[cfg(feature = "test-hooks")]
+static PRESSES: std::sync::Mutex<Vec<(&'static str, u32, f64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Takes them, for a spec that asked.
+#[cfg(feature = "test-hooks")]
+pub fn presses() -> Vec<(&'static str, u32, f64)> {
+    (PRESSES.lock()).map_or_else(|_| Vec::new(), |mut all| std::mem::take(&mut *all))
+}
+
 /// What took long, a line each, as Electron's main says them.
 fn logged(log: &MainLog, window: u64, said: &SlowFrames) {
     for frame in &said.frames {
@@ -64,6 +74,17 @@ pub fn watch(log: MainLog, window: &mut Window, cx: &App) {
     })));
     let cx = cx.to_async();
     window.on_took(move |took| {
+        #[cfg(feature = "test-hooks")]
+        if let Took::Press {
+            event,
+            press,
+            lasted,
+            ..
+        } = took
+            && let Ok(mut all) = PRESSES.lock()
+        {
+            all.push((event, press, lasted.as_secs_f64() * 1000.));
+        }
         let Some(wait) = frames.borrow_mut().took(&[entry_of(took)]) else {
             return;
         };
