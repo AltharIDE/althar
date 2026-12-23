@@ -308,6 +308,16 @@ pub enum GridAutoFlow {
     ColumnDense,
 }
 
+/// CSS's `columns`: how many a block sets its children in, how wide each is at least, or both. No child is broken
+/// between two, and they are as even as that lets them be.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Columns {
+    /// `column-count`: as many, or at most as many where a width is given too.
+    pub count: Option<u16>,
+    /// `column-width`: as many as fit at this width, each then as wide as they are together.
+    pub width: Option<AbsoluteLength>,
+}
+
 /// The CSS styling that can be applied to an element via the `Styled` trait
 #[derive(Clone, Refineable, Debug)]
 #[refineable(Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -405,6 +415,8 @@ pub struct Style {
     /// How large should the gaps between items in a flex container be?
     #[refineable]
     pub gap: Size<DefiniteLength>,
+    /// The columns a block's children are set in, `gap.width` apart, where they are (CSS's `columns`).
+    pub columns: Option<Columns>,
 
     // Flexbox properties
     /// Which direction does the main axis flow in?
@@ -1085,6 +1097,7 @@ impl Default for Style {
             max_size: Size::auto(),
             aspect_ratio: None,
             gap: Size::default(),
+            columns: None,
             // Alignment
             align_items: None,
             align_self: None,
