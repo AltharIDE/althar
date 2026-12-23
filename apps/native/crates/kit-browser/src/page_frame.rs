@@ -458,6 +458,7 @@ impl RenderOnce for CommentBox {
             // The textarea's focus is the textbox's, as on the web: GPUI puts it on the input under this element,
             // which has no node of its own.
             .finish(move |host| {
+                let given = focus.clone();
                 althar_kit::observe::say(althar_kit::observe::Said {
                     focus: Some(focus),
                     attrs: vec![
@@ -467,7 +468,10 @@ impl RenderOnce for CommentBox {
                     ],
                     ..Default::default()
                 });
-                host.observe().into_any_element()
+                althar_kit::aria::AriaExt::aria(host, Default::default())
+                    .focused_by(&given)
+                    .observe()
+                    .into_any_element()
             })
             .element(gpui_kit::base::input::Textarea::new(&area));
 

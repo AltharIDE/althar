@@ -496,6 +496,14 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
+    /// How many texts and other parts with no id each node on the stack holds, which their ids are made of.
+    texts: SmallVec<[usize; 16]>,
+    /// How many of what is being drawn say they are hidden from assistive technology.
+    hidden: usize,
+    /// The option the field that has the focus is on, of a list it stands apart from.
+    option: Option<NodeId>,
+    /// The modal dialogs drawn, in order: what came before the last is out of reach.
+    modals: SmallVec<[NodeId; 2]>,
     #[cfg(debug_assertions)]
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
@@ -513,6 +521,10 @@ impl A11yNodeBuilder {
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
+            texts: SmallVec::new(),
+            hidden: 0,
+            option: None,
+            modals: SmallVec::new(),
             #[cfg(debug_assertions)]
             node_info: FxHashMap::default(),
         }
@@ -559,6 +571,7 @@ impl A11yNodeBuilder {
         }
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
+        self.texts.push(0);
         true
     }
 
@@ -703,9 +716,120 @@ impl A11yNodeBuilder {
     pub(crate) fn pop(&mut self) {
         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
 
+        self.texts.pop();
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
             self.all_nodes.push((id, node));
             self.log.push(Logged::Pop);
+        }
+    }
+
+    /// Words drawn in the current node, as a node of their own: nothing where they have no letter or digit, where what
+    /// is drawn is hidden from assistive technology, or in what is read by its name, or its value, alone.
+    pub(crate) fn push_text(&mut self, text: &str, bounds: accesskit::Rect) {
+        if self.hidden > 0 || !text.contains(char::is_alphanumeric) {
+            return;
+        }
+        // Words its name doesn't say are read in it, as a shortcut at a menu item's end is.
+        let plain = |words: &str| {
+            let mut plain: String = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            plain.make_ascii_lowercase();
+            plain
+        };
+        let said = |node: &accesskit::Node| match node.role() {
+            role if named_by_what_it_holds(role) => {
+                (node.label()).is_some_and(|name| plain(name).contains(&plain(text)))
+            }
+            role => holds_no_words(role),
+        };
+        if self.nodes_stack.iter().any(said) {
+            return;
+        }
+        let mut node = accesskit::Node::new(accesskit::Role::Label);
+        node.set_value(text);
+        node.set_bounds(bounds);
+        self.push_part(node);
+    }
+
+    /// A node of what has no id, in the current one: known from frame to frame by how many such came before it there.
+    pub(crate) fn push_part(&mut self, node: accesskit::Node) {
+        let (Some(parent), Some(at)) = (self.ids_stack.last(), self.texts.last_mut()) else {
+            return;
+        };
+        if self.hidden > 0 {
+            return;
+        }
+        let mut hasher = std::hash::DefaultHasher::default();
+        (parent.0, "part", *at).hash(&mut hasher);
+        *at += 1;
+        self.push_leaf(NodeId(hasher.finish()), node);
+    }
+
+    /// Whether what is drawn from now on is hidden from assistive technology, until as many say it isn't.
+    pub(crate) fn hide(&mut self, hidden: bool) {
+        self.hidden = match hidden {
+            true => self.hidden + 1,
+            false => self.hidden.saturating_sub(1),
+        };
+    }
+
+    /// The node being drawn, where it isn't the window.
+    pub(crate) fn current(&self) -> Option<NodeId> {
+        self.ids_stack
+            .last()
+            .copied()
+            .filter(|id| *id != ROOT_NODE_ID)
+    }
+
+    /// The current node is the option a field elsewhere is on, which its keys move and Enter takes.
+    pub(crate) fn set_option(&mut self) {
+        self.option = self.current();
+    }
+
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.hidden > 0
+    }
+
+    /// The current node is a modal dialog.
+    pub(crate) fn set_modal(&mut self) {
+        if let Some(id) = self.current() {
+            self.modals.push(id);
+        }
+    }
+
+    /// Takes from the tree what stands before the last modal dialog, as a page's is hidden while one is open: all but
+    /// the live regions, which still speak. What comes after it, as a menu opened in it, stays.
+    fn leave_the_modal(&self, nodes: &mut Vec<(NodeId, accesskit::Node)>) {
+        let Some(modal) = self.modals.last().copied() else {
+            return;
+        };
+        let mut all: FxHashMap<NodeId, accesskit::Node> = nodes.drain(..).collect();
+        let parents: FxHashMap<NodeId, NodeId> = (all.iter())
+            .flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id)))
+            .collect();
+        if let Some(node) = all.get_mut(&modal) {
+            node.set_modal();
+        }
+        let mut within = modal;
+        while let Some(around) = parents.get(&within).copied() {
+            let children =
+                (all.get(&around)).map_or_else(Vec::new, |node| node.children().to_vec());
+            let before = children.iter().position(|child| *child == within);
+            let mut at = 0..;
+            let left = (children.into_iter())
+                .filter(|child| at.next() >= before || keeps_what_is_live(*child, &mut all))
+                .collect::<Vec<_>>();
+            if let Some(node) = all.get_mut(&around) {
+                node.set_children(left);
+            }
+            within = around;
+        }
+        // Only what can still be reached goes to the platform, which refuses what nothing holds.
+        let mut reached = vec![ROOT_NODE_ID];
+        while let Some(id) = reached.pop() {
+            if let Some(node) = all.remove(&id) {
+                reached.extend(node.children());
+                nodes.push((id, node));
+            }
         }
     }
 
@@ -728,6 +852,11 @@ impl A11yNodeBuilder {
 
         self.ids_stack.push(ROOT_NODE_ID);
         self.nodes_stack.push(root_node);
+        self.texts.clear();
+        self.texts.push(0);
+        self.hidden = 0;
+        self.option = None;
+        self.modals.clear();
         self.focus = None;
         self.active_descendant = None;
     }
@@ -806,6 +935,13 @@ impl A11yNodeBuilder {
             }
         }
 
+        // Read as the focus while a field has it, as `aria-activedescendant` has it.
+        if let (Some(option), Some(focus), None) = (self.option, self.focus, self.active_descendant)
+            && (self.all_nodes.iter()).any(|(id, node)| *id == focus && is_a_field(node.role()))
+        {
+            self.active_descendant = Some(option);
+        }
+
         let focus = match self.active_descendant {
             Some(id) if self.has_node(id) => id,
             Some(id) => {
@@ -820,7 +956,13 @@ impl A11yNodeBuilder {
             _ => self.focus.unwrap_or(ROOT_NODE_ID),
         };
 
-        let nodes = std::mem::take(&mut self.all_nodes);
+        let mut nodes = std::mem::take(&mut self.all_nodes);
+        self.leave_the_modal(&mut nodes);
+        // Left behind what the dialog covers, focus is on the dialog.
+        let focus = match self.modals.last() {
+            Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
+            _ => focus,
+        };
         let update = TreeUpdate {
             nodes,
             tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
@@ -876,6 +1018,80 @@ impl A11yNodeBuilder {
 
         update
     }
+}
+
+/// Roles read by their name, which what they hold gives them: a button's words aren't read again in it.
+fn named_by_what_it_holds(role: accesskit::Role) -> bool {
+    use accesskit::Role::*;
+    matches!(
+        role,
+        Button
+            | DefaultButton
+            | CheckBox
+            | RadioButton
+            | Switch
+            | Link
+            | Heading
+            | MenuItem
+            | MenuItemCheckBox
+            | MenuItemRadio
+            | ListBoxOption
+            | Tab
+            | TreeItem
+            | Tooltip
+            | Image
+            | DisclosureTriangle
+    )
+}
+
+/// Roles read by their value, or that are words themselves: what is drawn in them says nothing more.
+fn holds_no_words(role: accesskit::Role) -> bool {
+    use accesskit::Role::*;
+    matches!(
+        role,
+        Label
+            | TextRun
+            | TextInput
+            | MultilineTextInput
+            | SearchInput
+            | PasswordInput
+            | EmailInput
+            | NumberInput
+            | UrlInput
+            | EditableComboBox
+            | Slider
+            | SpinButton
+            | ProgressIndicator
+            | Meter
+            | Splitter
+    )
+}
+
+/// Roles typed in.
+fn is_a_field(role: accesskit::Role) -> bool {
+    use accesskit::Role::*;
+    matches!(
+        role,
+        TextInput | MultilineTextInput | SearchInput | ComboBox | EditableComboBox
+    )
+}
+
+/// Leaves only what is live in `id`, and what holds it: whether anything is.
+fn keeps_what_is_live(id: NodeId, all: &mut FxHashMap<NodeId, accesskit::Node>) -> bool {
+    let Some(node) = all.get(&id) else {
+        return false;
+    };
+    if node.live().is_some_and(|live| live != accesskit::Live::Off) {
+        return true;
+    }
+    let left: Vec<NodeId> = (node.children().to_vec().into_iter())
+        .filter(|child| keeps_what_is_live(*child, all))
+        .collect();
+    let any = !left.is_empty();
+    if let Some(node) = all.get_mut(&id) {
+        node.set_children(left);
+    }
+    any
 }
 
 #[cfg(test)]

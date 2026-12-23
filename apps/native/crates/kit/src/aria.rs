@@ -5,7 +5,7 @@
 //! was; `.observe()` comes after it, to record what it wrote.
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
+    AnyElement, App, Bounds, Element, ElementId, FocusHandle, GlobalElementId, InspectorElementId,
     InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement, Pixels, Role,
     SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
     prelude::FluentBuilder as _,
@@ -28,6 +28,11 @@ pub struct Aria {
     pub invalid: bool,
     /// `aria-modal`.
     pub modal: bool,
+    /// It covers the page, as Radix's modal parts do: nothing under it is read while it is open. The web hides the page
+    /// and says nothing on the part, so this is no `aria-modal`.
+    pub covers: bool,
+    /// The option the field over its list is on (`aria-activedescendant`): what is read as the field's keys move.
+    pub active: bool,
     /// `aria-live`, or what a role implies (a status is polite, an alert assertive).
     pub live: Option<Live>,
     pub has_popup: Option<HasPopup>,
@@ -38,12 +43,25 @@ pub struct Aria {
 pub struct WithAria<E> {
     inner: E,
     aria: Aria,
+    focus: Option<FocusHandle>,
+}
+
+impl<E> WithAria<E> {
+    /// It has the focus where `focus` does, for a screen reader: a field round the input that takes the keys.
+    pub fn focused_by(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
 }
 
 pub trait AriaExt: Sized {
     /// Writes `aria` on the node GPUI builds for this part.
     fn aria(self, aria: Aria) -> WithAria<Self> {
-        WithAria { inner: self, aria }
+        WithAria {
+            inner: self,
+            aria,
+            focus: None,
+        }
     }
 }
 
@@ -119,6 +137,15 @@ impl<E: Element> Element for WithAria<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if self.aria.covers {
+            window.accessibility_modal();
+        }
+        if self.aria.active {
+            window.accessibility_option();
+        }
+        if let Some(focus) = &self.focus {
+            window.accessibility_focus(focus);
+        }
         self.inner
             .prepaint(id, inspector, bounds, layout, window, cx)
     }
@@ -146,6 +173,7 @@ impl<E: Element> Element for WithAria<E> {
         let aria = &self.aria;
         if aria.disabled {
             node.set_disabled();
+            node.remove_action(accesskit::Action::Click);
         }
         if aria.busy {
             node.set_busy();

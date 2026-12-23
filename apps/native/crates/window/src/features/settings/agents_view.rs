@@ -413,7 +413,8 @@ impl Agents<'_> {
             body.push(self.install(agent, downloading));
         }
         let body = body.into_iter().fold(
-            El::new().style("display", "grid").style("gap", "30px"),
+            // `.drillBody`'s gap, between the parts of a page opened out: less than between a page's own sections.
+            El::new().style("display", "grid").style("gap", "24px"),
             El::element,
         );
         let on_open = self.on_open.clone();
