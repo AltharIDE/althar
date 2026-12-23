@@ -619,6 +619,17 @@ impl RenderOnce for Field {
                 });
             }
         }
+        // Tab into one line chooses what it holds, as a browser's does; not into several.
+        super::tabbing::hear(cx);
+        let had = window.use_keyed_state((self.id.clone(), "had"), cx, |_, _| false);
+        let has = kept.focused(window, cx);
+        if had.update(cx, |had, _| std::mem::replace(had, has)) != has
+            && has
+            && !self.area
+            && super::tabbing::tabbed()
+        {
+            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(SelectAll), cx));
+        }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
         let focused = (kept.focused(window, cx) || self.forced.focus) && !disabled;

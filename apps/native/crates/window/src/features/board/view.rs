@@ -31,8 +31,8 @@ use althar_kit_board::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, Role, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, App, ElementId, IntoElement, ParentElement as _, Role, ScrollHandle, SharedString,
+    Styled as _, Window, div, px,
 };
 
 use super::arrived::Arrived;
@@ -93,6 +93,7 @@ pub struct BoardShown<'a> {
     /// Beside the conversation, where its lanes may be narrower.
     pub beside: bool,
     pub folds: &'a BoardFolds,
+    pub scrolls: &'a LaneScrolls,
     pub order: RunningOrder,
     pub arrived: &'a Arrived,
     pub more_settled: bool,
@@ -132,6 +133,15 @@ pub struct BoardShown<'a> {
     pub abandon_failed: Option<&'a str>,
     /// Its rows start a plan, hold it, and change its team; none where nothing here can.
     pub team: Option<Teams>,
+}
+
+/// How far each lane is scrolled, kept while the board is out of sight behind a task or another tab.
+#[derive(Clone, Default)]
+pub struct LaneScrolls {
+    pub next: ScrollHandle,
+    pub running: ScrollHandle,
+    pub yours: ScrollHandle,
+    pub settled: ScrollHandle,
 }
 
 /// What the rows of Up next offer of a plan's team.
@@ -1040,8 +1050,9 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         team: shown.team.clone(),
     });
     let nothing = lanes.next.is_empty() && lanes.stopped.is_empty();
-    let mut column =
-        BoardColumn::new("lane-next", BoardLane::Next, lanes.up_next as u32).filled(!nothing);
+    let mut column = BoardColumn::new("lane-next", BoardLane::Next, lanes.up_next as u32)
+        .scroller(shown.scrolls.next.clone())
+        .filled(!nothing);
     // Chats on Scratch, off the lanes: one chip, opened in place, by their latest exchange; Clear settles one. It heads Up
     // next whether anything waits there or not; with none, nothing does, nor takes its gap.
     if !lanes.scratch.is_empty() {
@@ -1114,6 +1125,7 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             &waiting_rows,
             &plan_rows,
             &held_rows,
+            shown.scrolls.next.clone(),
         ));
     }
     // Cards apart, as the lane's others are; a list rules rows, not cards.
@@ -1184,6 +1196,7 @@ fn next_line(
     waiting_rows: &[&Task],
     plan_rows: &[&Task],
     held_rows: &[&Task],
+    scroller: ScrollHandle,
 ) -> AnyElement {
     let t = text();
     let plan_ids: HashSet<&str> = plan_rows.iter().map(|work| work.task_id.as_str()).collect();
@@ -1229,6 +1242,7 @@ fn next_line(
             None => div().into_any_element(),
         },
     )
+    .scroller(scroller)
     .lists(draw.lists.clone())
     .head("planned", move |_, _| divider(text().planned, None, false))
     .head("after", move |_, _| {
@@ -1403,6 +1417,7 @@ fn running_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     let order = t.running_order;
     let on = draw.on.clone();
     BoardColumn::new("lane-running", BoardLane::Running, lanes.at_work as u32)
+        .scroller(shown.scrolls.running.clone())
         .filled(!lanes.running.is_empty())
         .order(LaneChoice {
             label: order.label.into(),
@@ -1654,7 +1669,9 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             &ready_card_of(work, Some(shown.acting)),
         ));
     }
-    BoardColumn::new("lane-you", BoardLane::Yours, yours_of(lanes) as u32).children(children)
+    BoardColumn::new("lane-you", BoardLane::Yours, yours_of(lanes) as u32)
+        .scroller(shown.scrolls.yours.clone())
+        .children(children)
 }
 
 /// A task kept for later, as a row in Settled's place while Kept shows: what it is and when it was kept, with Done at its
@@ -1788,6 +1805,7 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         BoardLane::Settled,
         lanes.settled_total.max(0.0) as u32,
     )
+    .scroller(shown.scrolls.settled.clone())
     .filled(lanes.settled_total > 0.0 || !lanes.kept.is_empty());
     // What was kept for later, named beside Settled in its head while there is some; pressing it shows it in Settled's
     // place.

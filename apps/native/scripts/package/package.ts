@@ -222,7 +222,10 @@ for (const arch of arches) {
     refresh(feed, dmg)
     // The next processor's feed is written over this one.
     macFeeds.push(readFileSync(feed, 'utf8'))
-    process.stdout.write(`${dmg}\n${join(dist, made.zip)}\n`)
+    const zip = join(dist, made.zip)
+    // What the next update's difference is told by: a release carries it beside the zip.
+    if (!existsSync(`${zip}.blockmap`)) throw new Error(`The packages are missing ${made.zip}.blockmap`)
+    process.stdout.write(`${dmg}\n${zip}\n${zip}.blockmap\n`)
   } else {
     const app = join(dist, windows ? 'win-unpacked' : 'linux-unpacked')
     await stageResources(join(app, 'resources'), arch)

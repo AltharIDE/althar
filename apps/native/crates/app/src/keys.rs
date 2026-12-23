@@ -23,6 +23,7 @@ fn said(failure: Failure) -> String {
     let keyring = words().main.app.keyring;
     match failure {
         Failure::NoKeyring(_) => keyring.unlock_to_pair.to_owned(),
+        Failure::NoPortalKey(_) => keyring.no_portal_key.to_owned(),
         Failure::Unreadable => keyring.key_unopened.to_owned(),
     }
 }

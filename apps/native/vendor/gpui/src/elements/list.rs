@@ -1688,6 +1688,7 @@ impl Element for List {
         style.refine(&self.style);
 
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        window.hitbox_scrolls(&hitbox);
 
         // Its own content scrolls down whatever its style says, and has the room of a scrollbar taken from it here.
         style.overflow = point(Overflow::Hidden, Overflow::Scroll);
@@ -1724,14 +1725,16 @@ impl Element for List {
             let shown = state.scrollbar_shown;
             let mut over = shown;
             let laid_out = window.transact(|window| {
-                let layout = state.prepaint_items(
-                    bounds,
-                    padding,
-                    autoscroll,
-                    &mut self.render_item,
-                    window,
-                    cx,
-                );
+                let layout = window.within_hitbox(Some(&hitbox), |window| {
+                    state.prepaint_items(
+                        bounds,
+                        padding,
+                        autoscroll,
+                        &mut self.render_item,
+                        window,
+                        cx,
+                    )
+                });
                 if layout.is_ok() {
                     let content = state.items.summary().height + padding.along(Axis::Vertical);
                     over = content > bounds.size.height;
@@ -1819,12 +1822,18 @@ impl Element for List {
             }
         });
 
+        let mut scrolled = false;
         if let Some(drawn) = &prepaint.scrollbars {
             let scrolls = Rc::new(self.state.clone());
             // The box around it has the focus where a browser's own scroller would.
+            let mut area = None;
             window.in_dispatch_parent(|window| {
-                drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window);
+                area = Some(drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window));
             });
+            if let Some(area) = area {
+                window.next_frame.tab_stops.begin_area(area.area(bounds));
+                scrolled = true;
+            }
         }
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -1832,6 +1841,9 @@ impl Element for List {
                 item.element.paint(window, cx);
             }
         });
+        if scrolled {
+            window.next_frame.tab_stops.end_area();
+        }
         if let Some(drawn) = prepaint.scrollbars.take() {
             drawn.paint(Rc::new(self.state.clone()), window, cx);
         }

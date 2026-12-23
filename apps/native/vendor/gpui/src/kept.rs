@@ -175,6 +175,8 @@ struct Place {
     rem_size: Pixels,
     paint_scale: PaintScale,
     opacity: (f32, f32),
+    /// Whether it hears the pointer ([`Window::with_pointer_events`]).
+    pointer_events: bool,
 }
 
 /// What is only known as a part is painted, as what is around it is hovered or pressed: how opaque that is, what turns,
@@ -260,6 +262,8 @@ struct Record {
     id: RecordId,
     /// The dispatch node it is in.
     under: Option<DispatchNodeId>,
+    /// The hitbox it stands in, by where it is among its frame's.
+    within: Option<usize>,
     prepaint: Range<PrepaintStateIndex>,
     /// None until it is painted.
     paint: Option<Range<PaintIndex>>,
@@ -326,6 +330,10 @@ pub(crate) struct Copying {
     pub(crate) subtrees: Vec<ReusedSubtree>,
     /// The dispatch node the stretch is in.
     under: Option<DispatchNodeId>,
+    /// The last frame's hitboxes copied so far, by where they are there, each stretch with where it begins in this one, and
+    /// the one of this frame that the stretch stands in ([`Window::within_hitbox`]).
+    pub(crate) hitboxes: Vec<(Range<usize>, usize)>,
+    within: Option<usize>,
     /// Whether a piece of it wasn't the one it is a copy of.
     broken: bool,
     /// Records whose stretch ends in a later piece: which, and where it ended.
@@ -341,6 +349,16 @@ impl Copying {
             // What isn't in the stretch is what it is in.
             .or(self.under)
             .unwrap_or(id)
+    }
+
+    /// Where the hitbox a copy stands in is in this frame, which was `within` of the last: one copied with it, or else what
+    /// all of the stretch stands in now.
+    pub(crate) fn hitbox(&self, within: Option<usize>) -> Option<usize> {
+        let copied = within.and_then(|at| {
+            let (was, now) = (self.hitboxes.iter()).find(|(was, _)| was.contains(&at))?;
+            Some(at - was.start + now)
+        });
+        copied.or(self.within)
     }
 }
 
@@ -406,6 +424,7 @@ impl Place {
             rem_size: window.rem_size(),
             paint_scale: window.paint_scale(),
             opacity: window.opacities(),
+            pointer_events: window.pointer_events,
         }
     }
 }
@@ -766,6 +785,7 @@ impl Window {
         self.next_frame.records.add(Record {
             id: facts.record,
             under: self.next_frame.dispatch_tree.active_node_id(),
+            within: self.hitbox_within,
             prepaint: start.clone()..start,
             paint: None,
             was: None,
@@ -922,6 +942,7 @@ impl Window {
             rounded: mem::replace(&mut self.rounded_mask, place.rounded_mask),
             scale: mem::replace(&mut self.paint_scale, place.paint_scale),
             opacity: self.set_opacities(place.opacity),
+            pointer_events: mem::replace(&mut self.pointer_events, place.pointer_events),
         }
     }
 
@@ -931,6 +952,7 @@ impl Window {
         self.rounded_mask = before.rounded;
         self.paint_scale = before.scale;
         self.set_opacities(before.opacity);
+        self.pointer_events = before.pointer_events;
     }
 
     /// The parts in the stretch `range` of the last frame's records drawn anew in this one, in order, each with its record.
@@ -958,6 +980,7 @@ impl Window {
         let first = self.next_frame.records.len();
         let mut copying = Copying {
             under: self.next_frame.dispatch_tree.active_node_id(),
+            within: self.hitbox_within,
             ..Copying::default()
         };
         let mut from = range.start.clone();
@@ -965,7 +988,9 @@ impl Window {
             self.copy_piece(from..record.prepaint.start.clone(), &mut copying);
             // It is in the node it was in, which is open yet; what the piece ends with, beside it, is over.
             (self.next_frame.dispatch_tree).close_reused(&mut copying.open, record.under);
+            let within = mem::replace(&mut self.hitbox_within, copying.hitbox(record.within));
             self.prepaint_alone(&record, cx);
+            self.hitbox_within = within;
             from = record.prepaint.end.clone();
         }
         self.copy_piece(from..range.end, &mut copying);
@@ -998,6 +1023,7 @@ impl Window {
             let at = records.add(Record {
                 id: record.id,
                 under: record.under.map(|under| copying.node(under)),
+                within: copying.hitbox(record.within),
                 prepaint: start..end,
                 paint: None,
                 was: record.paint.clone(),
@@ -1282,6 +1308,7 @@ struct PlaceBefore {
     rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     scale: PaintScale,
     opacity: (f32, f32),
+    pointer_events: bool,
 }
 
 /// A kept part between its layout and its prepaint.
@@ -1486,8 +1513,10 @@ impl Window {
         let frame = &self.rendered_frame;
         let scene = &frame.scene;
         let mut hears = said(
-            &(frame.hitboxes.iter())
-                .map(|hitbox| (hitbox.bounds, hitbox.content_mask, hitbox.behavior))
+            &(frame.hitboxes.iter().zip(&frame.hitbox_places))
+                .map(|(hitbox, stands)| {
+                    (hitbox.bounds, hitbox.content_mask, hitbox.behavior, *stands)
+                })
                 .collect::<Vec<_>>(),
         );
         hears.push(format!(
@@ -2176,6 +2205,101 @@ lines"
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let stale = cx.update(|window, cx| window.stale_in_frame(cx));
             assert_eq!(stale, None, "after {step} steps, by {did:?}");
+        }
+    }
+
+    /// A card on a page, and a button in it, each a part; and over the page what floats, or what lets the pointer through.
+    struct Page {
+        heard: Rc<RefCell<Vec<&'static str>>>,
+        marked: Entity<usize>,
+        over: Option<bool>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            fn hears(
+                name: &'static str,
+                heard: &Rc<RefCell<Vec<&'static str>>>,
+            ) -> crate::Stateful<crate::Div> {
+                let (pressed, over) = (heard.clone(), heard.clone());
+                (div().id(name).pointer_box(false))
+                    .on_click(move |_, _, _| pressed.borrow_mut().push(name))
+                    .on_hover(move |is, _, _| {
+                        if *is {
+                            over.borrow_mut().push("over");
+                            over.borrow_mut().push(name);
+                        }
+                    })
+            }
+            let (heard, marked) = (self.heard.clone(), self.marked.clone());
+            let card = kept("card", (), move |_, _| {
+                let (inside, marked) = (heard.clone(), marked.clone());
+                let button = kept("button", (), move |_, cx| {
+                    let marks = format!("{}", marked.read(cx));
+                    hears("button", &inside).size(px(40.)).child(marks)
+                });
+                (hears("card", &heard).absolute().size(px(100.)))
+                    .child(div().id("before").pointer_box(true).size(px(10.)))
+                    .child(button)
+            });
+            let over = self.over.map(|floats| {
+                (hears("over", &self.heard).absolute().size_full()).pointer_events(floats)
+            });
+            (hears("page", &self.heard).size_full())
+                .child(div().child(card))
+                .children(over)
+        }
+    }
+
+    #[gpui::test]
+    fn a_part_copied_or_drawn_alone_is_hit_with_what_it_stands_in_and_under_what_floats(
+        cx: &mut TestAppContext,
+    ) {
+        let heard = Rc::<RefCell<Vec<_>>>::default();
+        let told = heard.clone();
+        let (page, cx) = cx.add_window_view(|_, cx| Page {
+            heard: told,
+            marked: cx.new(|_| 0),
+            over: None,
+        });
+        cx.simulate_resize(size(px(200.), px(200.)));
+        cx.run_until_parked();
+        let marked = page.read_with(cx, |page, _| page.marked.clone());
+        let pressed = |cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(point(px(190.), px(190.)), None, Modifiers::none());
+            heard.borrow_mut().clear();
+            cx.simulate_mouse_move(point(px(20.), px(30.)), None, Modifiers::none());
+            cx.simulate_click(point(px(20.), px(30.)), Modifiers::none());
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            mem::take(&mut *heard.borrow_mut())
+        };
+        let over = |over: Option<bool>, cx: &mut VisualTestContext| {
+            page.update(cx, |page, cx| {
+                page.over = over;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let all = ["over", "button", "over", "card", "button", "card", "page"];
+        for _ in 0..3 {
+            // The button drawn alone, in the card copied around it in two stretches.
+            marked.update(cx, |marked, cx| {
+                *marked += 1;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let mut heard = pressed(cx);
+            heard.sort_unstable();
+            let mut all = all.to_vec();
+            all.sort_unstable();
+            assert_eq!(heard, all);
+            over(Some(true), cx);
+            assert_eq!(pressed(cx), ["over", "page"], "what floats alone hears it");
+            over(Some(false), cx);
+            let mut heard = pressed(cx);
+            heard.sort_unstable();
+            assert_eq!(heard, all, "what lets it through doesn't");
+            over(None, cx);
         }
     }
 }

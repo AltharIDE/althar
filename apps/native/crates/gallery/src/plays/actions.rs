@@ -302,7 +302,14 @@ impl<H: Host> Driver<'_, H> {
                 Some("radio" | "checkbox") => "space",
                 _ => "enter",
             };
-            self.focus(element)?;
+            // A click's focus, not the keyboard's: no tip opens on it.
+            match self.held(element)? {
+                Some(held) => {
+                    self.op(Op::ClickFocus(held))?;
+                    self.settle_input()?;
+                }
+                None => self.focus(element)?,
+            }
             return (0..count.max(1)).try_for_each(|_| self.press_with(key, Modifiers::none()));
         }
         let at = self.spot(element)?;
@@ -738,8 +745,9 @@ impl<H: Host> Driver<'_, H> {
         left: Option<&Measure>,
     ) -> Run<()> {
         let element = self.one(target)?;
-        let top = top.map(|top| self.measure(top)).transpose()?;
-        let left = left.map(|left| self.measure(left)).transpose()?;
+        // Chromium keeps what is set at a whole pixel, and a script reads it back so.
+        let top = (top.map(|top| self.measure(top)).transpose()?).map(f64::round);
+        let left = (left.map(|left| self.measure(left)).transpose()?).map(f64::round);
         let page = self.page()?;
         let Some(bounds) = targets::bounds(page, &element) else {
             return fails("it isn't there to scroll");

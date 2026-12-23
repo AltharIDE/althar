@@ -307,6 +307,11 @@ fn outset_to_pixels(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
 
 #[expect(missing_docs)]
 impl Scene {
+    /// Whether what is drawn now is moved as it is drawn, or turned by quarters.
+    pub(crate) fn moves_or_turns(&self) -> bool {
+        !self.loop_stack.is_empty() || self.turn.is_some()
+    }
+
     pub fn clear(&mut self) {
         self.paint_operations.clear();
         self.primitive_bounds.clear();
@@ -2056,7 +2061,9 @@ impl Rounding {
         } else {
             bottom
         };
-        if (to - from).max(0.) * bounds.size.width.0 < WORTH_IT {
+        // Nothing of it over a corner, by this reckoning, though [`Self::cuts`] says some is, by the last bit of a float.
+        let whole = from <= top && to >= bottom;
+        if whole || (to - from).max(0.) * bounds.size.width.0 < WORTH_IT {
             return None;
         }
         let part = move |(from, to): (f32, f32)| {
@@ -2946,6 +2953,26 @@ mod tests {
             ),
             corner_radii: Corners::all(ScaledPixels(radius)),
         }
+    }
+
+    /// A box that starts where a corner ends, but for the last bit of a float, isn't over the corner by one reckoning and
+    /// is by another: it is cut as a whole, not split for ever into what it was.
+    #[test]
+    fn a_box_that_starts_where_a_round_corner_ends_is_drawn() {
+        let (top, radius) = (374.561_95_f32, 8.4_f32);
+        let clip = Rounding {
+            bounds: Bounds::new(
+                point(ScaledPixels(0.), ScaledPixels(top)),
+                size(ScaledPixels(900.), ScaledPixels(900.)),
+            ),
+            corner_radii: Corners::all(ScaledPixels(radius)),
+        };
+        let bounds = Bounds::new(
+            point(ScaledPixels(0.), ScaledPixels(top + radius)),
+            size(ScaledPixels(900.), ScaledPixels(400.)),
+        );
+        assert!(clip.cuts(bounds));
+        assert!(clip.beside_the_corners(bounds).is_none());
     }
 
     /// Only what comes to a round corner is cut by it: the rest is drawn as it was, a rectangle among the opaque ones.

@@ -17,7 +17,7 @@ use gpui_kit::{AnyElement, ElementId, IntoElement as _, ParentElement as _};
 
 use super::flow_view::connect_flow;
 use super::model::ConnectionsModel;
-use super::view::{Connecting, connections};
+use super::view::{Connecting, Drawn, connections};
 use super::walk::{Connect, Opens};
 use super::ways::{products_of, service_name};
 use crate::host::Hosted;
@@ -69,6 +69,9 @@ struct Open {
     listed: bool,
     walk: Option<Rc<Connect>>,
 }
+
+/// How far down the window it stands, and the most of it that it takes (`Connections.module.css`'s `.dialog`).
+const STANDS: (f32, f32) = (0.1, 0.8);
 
 /// The dialog, kept by the screen it opens over.
 pub struct ConnectDialog {
@@ -185,13 +188,14 @@ impl ConnectDialog {
             return Some(
                 Dialog::new(sub("dialog"), t.connections_view.label, move |_, _| close())
                     .width(720.)
+                    .stands(STANDS.0, STANDS.1)
                     .actions([Button::new(sub("done"), t.connect_dialog.done)
                         .on_click(move |_, _, _| done())
                         .into_any_element()])
                     .child(connections(
                         sub("list"),
                         &self.connections,
-                        None,
+                        Drawn::Columns,
                         Rc::new(move |connecting, _, _| {
                             if let Some(me) = walking.upgrade() {
                                 me.walk(connecting);
@@ -207,6 +211,7 @@ impl ConnectDialog {
             close();
         })
         .width(480.)
+        .stands(STANDS.0, STANDS.1)
         .holding(true);
         if stepped || listed {
             let (stepping, me) = (walk.clone(), self.me.clone());

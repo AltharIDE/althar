@@ -1,6 +1,6 @@
 //! Parts of a view drawn again only as what they are drawn from changes, so a frame costs what changed in it: the
 //! pointer over a row, a letter typed or a switch turning draws the part it is in, and the rest of the window comes
-//! from the last frame (GPUI's `kept`, vendor/README.md, patch 92).
+//! from the last frame (GPUI's `kept`, vendor/README.md, patch 104).
 //!
 //! What a part is drawn from, and how a change of it is known:
 //!

@@ -235,7 +235,7 @@ try {
         const pointer = Bun.spawn(['xdotool', '-'], { stdin: 'pipe', env: { ...process.env } })
         const xdo = (line: string) => {
           pointer.stdin.write(`${line}\n`)
-          pointer.stdin.flush()
+          void pointer.stdin.flush()
         }
         const took: number[] = []
         xdo(`windowmove ${xWindow(app)} 0 0`)
