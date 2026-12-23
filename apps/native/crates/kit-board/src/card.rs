@@ -20,12 +20,14 @@ use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
     css::{El, Module, State, el},
     forced::{self, Kind},
+    motion::list_motion::Lists,
     observe::Observe as _,
-    primitives::Pressable,
+    primitives::{Pressable, provided},
 };
 use gpui_kit::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 /// The board's own module: what its cards and rows share, its lanes and its columns.
@@ -61,6 +63,18 @@ pub fn own_press(cx: &mut App) {
 /// it opens. Make it before what it holds (its title, its own buttons), so a `States` cell's forced states reach it as
 /// they reach the web's: the article, then its first button, the title.
 pub fn card(id: &ElementId, shape: Shape, current: bool, on_open: Option<Open>) -> El {
+    moving_card(id, shape, current, on_open, None)
+}
+
+/// [`card`], keyed `moves` among the board's lists where it is on a board that moves them (`data-move`).
+pub(crate) fn moving_card(
+    id: &ElementId,
+    shape: Shape,
+    current: bool,
+    on_open: Option<Open>,
+    moves: Option<Moves>,
+) -> El {
+    let lists = moves.and_then(|moves| Some((provided::<Lists>()?, moves)));
     let forced = forced::take(Kind::new("article"));
     let host = div()
         .id(id.clone())
@@ -84,13 +98,33 @@ pub fn card(id: &ElementId, shape: Shape, current: bool, on_open: Option<Open>) 
     .when(forced.hover, |card| card.state(State::Hover, true))
     .on(host)
     .finish(move |host| {
-        host.aria(Aria {
-            current: current.then_some(AriaCurrent::True),
-            ..Aria::default()
-        })
-        .observe()
-        .into_any_element()
+        let host = host
+            .aria(Aria {
+                current: current.then_some(AriaCurrent::True),
+                ..Aria::default()
+            })
+            .observe();
+        match lists {
+            None => host.into_any_element(),
+            Some((lists, moves)) => {
+                let item = lists.item(moves.key, div().child(host));
+                match moves.copy {
+                    Some(copy) => item.copy(move |window, cx| copy(window, cx)),
+                    None => item,
+                }
+                .into_any_element()
+            }
+        }
     })
+}
+
+/// What draws a card again, pressing nothing, to fade where it stood once it's gone.
+pub(crate) type StillCopy = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// A card's key among the board's, and its still copy for when it goes.
+pub(crate) struct Moves {
+    pub key: SharedString,
+    pub copy: Option<StillCopy>,
 }
 
 /// A card's or row's title: with `on_open`, the button that opens the card; without, its words. At most two lines show; the whole
