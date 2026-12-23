@@ -32,9 +32,9 @@ use std::{
 
 use gpui_kit::{
     AbsoluteLength, AnyElement, App, AvailableSpace, Bounds, BoxShadow, Corners, Element,
-    ElementId, Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
-    Pixels, Point, Refineable, SharedString, Style, StyleRefinement, Styled, Window, div, point,
-    px, size, transparent_black,
+    ElementId, Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Notes,
+    ParentElement, Pixels, Point, Refineable, SharedString, Style, StyleRefinement, Styled, Window,
+    div, point, px, size, transparent_black,
 };
 
 use crate::{
@@ -74,6 +74,40 @@ struct Shot {
     ghosts: Vec<(Ghost, Bounds<Pixels>)>,
 }
 
+/// Where one thing on the edge stands.
+#[derive(Clone)]
+enum Stands {
+    Piece(SharedString, PieceWas),
+    Surface(SharedString, SurfaceWas),
+    Other(SharedString, Bounds<Pixels>),
+    Ghost(Ghost, Bounds<Pixels>),
+}
+
+impl Shot {
+    fn take(&mut self, stands: Stands) {
+        match stands {
+            Stands::Piece(key, was) => {
+                self.pieces.insert(key, was);
+            }
+            Stands::Surface(key, was) => {
+                self.surfaces.insert(key, was);
+            }
+            Stands::Other(key, bounds) => {
+                self.others.insert(key, bounds);
+            }
+            Stands::Ghost(copy, bounds) => self.ghosts.push((copy, bounds)),
+        }
+    }
+}
+
+/// What `state`'s frame has of where it `stands`, which a copy of it into another says of that one's.
+fn note(state: &Entity<State>, stands: Stands, window: &mut Window, cx: &App) {
+    let (state, notes) = (state.clone(), state.read(cx).notes.clone());
+    window.note(&notes, move |cx| {
+        state.update(cx, |state, _| state.now.take(stands.clone()))
+    });
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Glide {
     by: Point<Pixels>,
@@ -109,6 +143,8 @@ struct State {
     before: Shot,
     /// Where everything stands as this frame draws it, the shot of the next change.
     now: Shot,
+    /// Emptied with `now`, for what is copied to say again where it stands.
+    notes: Notes,
     glides: HashMap<SharedString, Glide>,
     reshapes: HashMap<SharedString, Reshape>,
     fading_in: Rc<RefCell<HashMap<SharedString, Instant>>>,
@@ -152,6 +188,7 @@ pub fn edge_held(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) ->
     state.update(cx, |state, _| {
         state.reduced = reduced;
         state.before = std::mem::take(&mut state.now);
+        state.notes.empty();
         state.change = None;
         state.settle(now);
     });
@@ -209,6 +246,7 @@ pub fn edge_morph(
         state.reduced = reduced;
         let was = state.shape.replace(shape.clone());
         let shot = std::mem::take(&mut state.now);
+        state.notes.empty();
         state.change = None;
         if was.is_some_and(|was| was != shape) {
             state.change(shot);
@@ -481,12 +519,12 @@ impl Element for Glider {
     ) -> Glided {
         let now = cx.background_executor().now();
         let key = self.key.clone();
-        let (by, scale, origin) = self.state.update(cx, |state, _| {
+        let (by, scale, origin, stands) = self.state.update(cx, |state, _| {
             let travel = !state.reduced;
             match &self.kind {
                 Kind::Ghost(copy) => {
-                    state.now.ghosts.push((copy.clone(), bounds));
-                    (Point::default(), 1., point(0., 0.))
+                    let stands = Stands::Ghost(copy.clone(), bounds);
+                    (Point::default(), 1., point(0., 0.), stands)
                 }
                 Kind::Other => {
                     if let Some(was) = state.change.as_ref().and_then(|shot| shot.others.get(&key))
@@ -508,8 +546,8 @@ impl Element for Glider {
                         }
                     }
                     let (by, _) = glide_of(state, &key, now);
-                    state.now.others.insert(key.clone(), bounds + by);
-                    (by, 1., point(0., 0.))
+                    let stands = Stands::Other(key.clone(), bounds + by);
+                    (by, 1., point(0., 0.), stands)
                 }
                 Kind::Piece { center, font } => {
                     if let Some(was) = state.change.as_ref().and_then(|shot| shot.pieces.get(&key))
@@ -535,18 +573,17 @@ impl Element for Glider {
                         |glide| glide.origin,
                     );
                     let (by, scale) = glide_of(state, &key, now);
-                    state.now.pieces.insert(
-                        key.clone(),
-                        PieceWas {
-                            shown: drawn(bounds, by, scale, origin),
-                            font: font * scale * self.read,
-                            center: *center,
-                        },
-                    );
-                    (by, scale, origin)
+                    let was = PieceWas {
+                        shown: drawn(bounds, by, scale, origin),
+                        font: font * scale * self.read,
+                        center: *center,
+                    };
+                    (by, scale, origin, Stands::Piece(key.clone(), was))
                 }
             }
         });
+        (self.state).update(cx, |state, _| state.now.take(stands.clone()));
+        note(&self.state, stands, window, cx);
         if by != Point::default() || scale != 1. || self.fading {
             window.request_animation_frame();
         }
@@ -757,16 +794,16 @@ impl Element for Surface {
                 state.reshapes.remove(&key);
             }
             let (box_, radii, shadows) = at.unwrap_or((bounds, radii, shadows.clone()));
-            state.now.surfaces.insert(
-                key.clone(),
-                SurfaceWas {
-                    shown: box_,
-                    radii,
-                    shadows: shadows.clone(),
-                },
-            );
             (box_, radii, shadows, going)
         });
+        let was = SurfaceWas {
+            shown: box_,
+            radii,
+            shadows: shadows.clone(),
+        };
+        let stands = Stands::Surface(self.key.clone(), was);
+        (self.state).update(cx, |state, _| state.now.take(stands.clone()));
+        note(&self.state, stands, window, cx);
         if going || self.opacity < 1. {
             window.request_animation_frame();
         }
@@ -1198,5 +1235,42 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(500));
         frame(cx);
         assert_eq!((top("chip"), top("pill")), (px(480.), px(510.)));
+    }
+
+    /// What stands on an edge in a part that is copied is in the shot of the frame: a change glides it from there.
+    #[test]
+    fn what_stands_in_a_part_copied_is_in_the_shot() {
+        struct Pill(Option<Entity<State>>);
+        impl Render for Pill {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let edge = edge_morph("edge", "pill", window, cx);
+                self.0 = Some(edge.state.clone());
+                let part = gpui_kit::kept("part", (), move |_, _| {
+                    let box_ = || div().h(px(20.)).w(px(100.));
+                    let copy = |_: &HashSet<SharedString>, _: &mut Window, _: &mut App| {
+                        div().into_any_element()
+                    };
+                    div()
+                        .child(edge.other("other", box_()))
+                        .child(edge.ghost(copy, box_()))
+                });
+                div().child(part)
+            }
+        }
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::Theme::set(crate::Appearance::Light, cx);
+        });
+        let (pill, cx) = app.add_window_view(|_, _| Pill(None));
+        for _ in 0..3 {
+            pill.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let state = pill.read_with(cx, |pill, _| pill.0.clone().expect("drawn"));
+            let shot = state.read_with(cx, |state, _| {
+                (state.now.others.len(), state.now.ghosts.len())
+            });
+            assert_eq!(shot, (1, 1));
+        }
     }
 }

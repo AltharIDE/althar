@@ -42,6 +42,19 @@ pub(crate) fn page(cx: &App) -> &'static tokens::Theme {
     PAGE.get().unwrap_or(cx.global::<Theme>().tokens)
 }
 
+/// The page's theme, where what is drawn now is in one made from it: for a part drawn alone (`css::kept`).
+pub(crate) fn around() -> Option<&'static tokens::Theme> {
+    PAGE.get()
+}
+
+/// Runs `f` as in what [`around`] said.
+pub(crate) fn within_page<R>(page: Option<&'static tokens::Theme>, f: impl FnOnce() -> R) -> R {
+    let before = PAGE.replace(page);
+    let made = f();
+    PAGE.set(before);
+    made
+}
+
 /// `f` in the page's theme, for what opens over the window from inside a part that sets some of it again.
 pub(crate) fn outside<R>(cx: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
     let Some(page) = PAGE.take() else {
