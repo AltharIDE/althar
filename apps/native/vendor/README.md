@@ -635,6 +635,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     looked for in a list of families by its script, Noto's first, so Hebrew stood in another font than the web's wherever
     both were installed. Chromium takes the generic family the stack ends in (`sans-serif`, `monospace`), then its standard
     font, then the first font fontconfig has for the page's language, and so does this, read on a thread of its own.
+147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
+    U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
+    room is taken back from what follows, and the mark takes no letter spacing.
 
 ### What the patches don't do yet
 
