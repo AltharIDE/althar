@@ -144,7 +144,7 @@ mod tests {
     /// A part's own theme is what it holds alone: what opens from inside it is in the page's, and it is back after.
     #[test]
     fn what_opens_from_inside_is_in_the_pages_theme() {
-        let mut cx = TestAppContext::single();
+        let cx = TestAppContext::single();
         cx.update(|cx| {
             Theme::set(Appearance::Dark, cx);
             let base = cx.global::<Theme>().tokens;
