@@ -155,7 +155,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, Streams, scope};
 use crate::views::parts;
-use crate::views::{Goes, Going, taken};
+use crate::views::{Goes, Going, taken, typed};
 
 pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
@@ -3149,7 +3149,7 @@ impl TaskScreen {
         if !self.within
             && let Some(forward) = steps(keystroke)
             && self.face() == Face::Talk
-            && !taken(window, cx)
+            && !typed(window)
         {
             self.step(forward, cx);
             return true;
