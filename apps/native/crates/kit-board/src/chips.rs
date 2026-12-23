@@ -247,7 +247,6 @@ impl RenderOnce for FileChips {
                     .child(
                         // `Path`'s own root is `min-width: 0; overflow: hidden`, as `Path.module.css` says.
                         el(&STYLES, "path")
-                            .attr("title", file.path.clone())
                             .style("min-width", "0")
                             .style("overflow", "hidden")
                             .element(
