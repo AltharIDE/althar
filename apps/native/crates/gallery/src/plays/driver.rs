@@ -453,8 +453,15 @@ impl<'a, H: Host> Driver<'a, H> {
     }
 
     /// Time passing until a check is tried again: 50 ms on, or as soon as what the page shows changes, as Testing
-    /// Library watches the page for it (a tip that opens 180 ms after it is pointed at is found then).
+    /// Library watches the page for it (a tip that opens 180 ms after it is pointed at is found then, and what a
+    /// menu covered as soon as the menu is gone).
     fn wait_for_change(&mut self) -> Run<()> {
+        let holds = |driver: &Self| {
+            let nodes = &driver.window.published().nodes;
+            let holds = nodes.iter().map(|node| (node.id, node.node.role()));
+            holds.collect::<Vec<_>>()
+        };
+        let before = holds(self);
         let mut left = INTERVAL;
         while !left.is_zero() {
             let mut step = left.min(self.window.next_frame());
@@ -472,6 +479,9 @@ impl<'a, H: Host> Driver<'a, H> {
                 }
             }
             self.frame()?;
+            if holds(self) != before {
+                return Ok(());
+            }
         }
         Ok(())
     }
