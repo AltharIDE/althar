@@ -1095,6 +1095,32 @@ impl<NodeContext> TaffyTree<NodeContext> {
         Ok(self.nodes[node.into()].cache.is_empty())
     }
 
+    /// The input `node` was last laid out with, for [`Self::layout_again_with_measure`].
+    pub fn last_input(&self, node: NodeId) -> Option<LayoutInput> {
+        self.nodes[node.into()].cache.final_input
+    }
+
+    /// Lays out what is in `node` again, in the size and the place it has: with `input`, which it was last laid out with.
+    /// What is around it isn't laid out, as it needn't be where what is in it takes as much room as it did.
+    pub fn layout_again_with_measure<MeasureFunction>(
+        &mut self,
+        node: NodeId,
+        input: LayoutInput,
+        measure_function: MeasureFunction,
+    ) -> LayoutOutput
+    where
+        MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
+    {
+        let mut taffy_view = TaffyView { taffy: self, measure_function };
+        crate::tree::LayoutPartialTree::compute_child_layout(&mut taffy_view, node, input)
+    }
+
+    /// Gives `node` the layout `other` has: the same size, in the same place.
+    pub fn take_layout_of(&mut self, node: NodeId, other: NodeId) {
+        let layout = self.nodes[other.into()].unrounded_layout;
+        self.nodes[node.into()].unrounded_layout = layout;
+    }
+
     /// Updates the stored layout of the provided `node` and its children
     pub fn compute_layout_with_measure<MeasureFunction>(
         &mut self,

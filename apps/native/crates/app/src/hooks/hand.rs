@@ -3,7 +3,13 @@
 //! - `hand hold <keystroke>`, `hand let-go <keystroke>`: one key pressed and held, as Space is to move around a canvas of
 //!   boards, then let go;
 //! - `hand down|move|up <x> <y> [left|middle]`: the pointer, with the button that is down; past the window's edge too, as
-//!   the system goes on saying where it is while a button pressed in the window is down.
+//!   the system goes on saying where it is while a button pressed in the window is down;
+//! - `click <x> <y>`: the pointer there, pressed and let go, each as the system sends it: what it moves is heard before the
+//!   next, and a frame is drawn of what changed. `timed` counts from the button let go, which is what acts, as Electron's
+//!   does (timed.rs).
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -11,6 +17,8 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px,
 };
 use serde_json::{Value, json};
+
+use super::timed;
 
 pub(super) fn answer(
     line: &str,
@@ -46,6 +54,90 @@ pub(super) fn answer(
     })
     .map(|()| json!({}))
     .map_err(|_| "the window has closed".to_owned())
+}
+
+/// Presses again within this, this near, are one more of the same press, as the driver of the kit counts them.
+const AGAIN: Duration = Duration::from_millis(500);
+const NEAR: f32 = 4.;
+
+struct Press {
+    at: Instant,
+    x: f32,
+    y: f32,
+    count: usize,
+}
+
+static LAST: Mutex<Option<Press>> = Mutex::new(None);
+
+/// How many presses there one now makes in a row.
+fn presses(x: f32, y: f32) -> usize {
+    let Ok(mut last) = LAST.lock() else { return 1 };
+    let count = match &*last {
+        Some(was) if was.at.elapsed() <= AGAIN && (was.x - x).hypot(was.y - y) <= NEAR => {
+            was.count + 1
+        }
+        _ => 1,
+    };
+    let at = Instant::now();
+    *last = Some(Press { at, x, y, count });
+    count
+}
+
+/// Where a `click` that says nothing but where is.
+pub(super) fn clicks_at(line: &str) -> Option<(f32, f32)> {
+    let mut words = line.strip_prefix("click ")?.split_whitespace();
+    let at = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+    words.next().is_none().then_some(at)
+}
+
+/// The pointer moved to `x`, `y`, pressed and let go.
+pub(super) fn click(
+    (x, y): (f32, f32),
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let position = point(px(x), px(y));
+    let (button, click_count) = (MouseButton::Left, presses(x, y));
+    let modifiers = cx
+        .update(|cx| window.update(cx, |_, window, _| window.modifiers()))
+        .map_err(|_| "the window has closed".to_owned())?;
+    let does = [
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        }),
+    ];
+    for event in does {
+        if matches!(event, PlatformInput::MouseUp(_)) {
+            timed::pressed();
+        }
+        // Apart, so what the event moved is heard before the frame.
+        let sent = cx.update(|cx| {
+            window.update(cx, |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+        });
+        // What it pressed may have closed it.
+        if sent.is_err() {
+            break;
+        }
+        let _ = cx.update(|cx| window.update(cx, |_, window, cx| window.draw(cx).clear(cx)));
+    }
+    Ok(json!({}))
 }
 
 fn pointer(

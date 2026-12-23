@@ -279,6 +279,11 @@ impl WindowInvalidator {
         mem::take(&mut self.inner.borrow_mut().frame_dirty)
     }
 
+    /// Has `view` drawn anew in the next frame, which is drawn at once.
+    pub fn dirty_view(&self, view: EntityId) {
+        self.inner.borrow_mut().dirty_views.insert(view);
+    }
+
     pub fn take_views(&self) -> FxHashSet<EntityId> {
         mem::take(&mut self.inner.borrow_mut().dirty_views)
     }
@@ -528,22 +533,19 @@ pub(crate) struct FocusRef {
 impl FocusId {
     /// Obtains whether the element associated with this handle is currently focused.
     pub fn is_focused(&self, window: &Window) -> bool {
-        window.focus == Some(*self)
+        window.asked_focus(crate::kept::Asked::Is(*self))
     }
 
     /// Obtains whether the element associated with this handle contains the focused
     /// element or is itself focused.
-    pub fn contains_focused(&self, window: &Window, cx: &App) -> bool {
-        window
-            .focused(cx)
-            .is_some_and(|focused| self.contains(focused.id, window))
+    pub fn contains_focused(&self, window: &Window, _: &App) -> bool {
+        window.asked_focus(crate::kept::Asked::Contains(*self))
     }
 
     /// Obtains whether the element associated with this handle is contained within the
     /// focused element or is itself focused.
-    pub fn within_focused(&self, window: &Window, cx: &App) -> bool {
-        let focused = window.focused(cx);
-        focused.is_some_and(|focused| focused.id.contains(*self, window))
+    pub fn within_focused(&self, window: &Window, _: &App) -> bool {
+        window.asked_focus(crate::kept::Asked::Within(*self))
     }
 
     /// Obtains whether this handle contains the given handle in the most recently rendered frame.
@@ -815,11 +817,18 @@ impl HitboxId {
     ///
     /// See [`Hitbox::is_hovered`] for details.
     pub fn is_hovered(self, window: &Window) -> bool {
+        let over = self.is_hovered_now(window);
+        window.asked_hover(self, over);
+        over
+    }
+
+    /// [`Self::is_hovered`], with nothing drawn by the answer.
+    pub(crate) fn is_hovered_now(self, window: &Window) -> bool {
         // If this hitbox has captured the pointer, it's always considered hovered
         if window.captured_hitbox == Some(self) {
             return true;
         }
-        if window.last_input_was_keyboard() {
+        if window.last_input_modality == InputModality::Keyboard {
             return false;
         }
         self.hit_test(window)
@@ -1082,16 +1091,15 @@ pub(crate) struct DeferredDraw {
     absolute_offset: Point<Pixels>,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
-    /// The entities the deferred element accessed while it was last drawn, in
-    /// any phase, restored when its prepaint is reused.
-    accessed_entities: FxHashSet<EntityId>,
+    /// The part kept from frame to frame it was put over the window from, if any, whose reads are its own (`kept.rs`).
+    part: Option<Rc<crate::kept::Facts>>,
 }
 
 pub(crate) struct Frame {
     pub(crate) focus: Option<FocusId>,
     pub(crate) window_active: bool,
     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
-    accessed_element_states: Vec<(GlobalElementId, TypeId)>,
+    pub(crate) accessed_element_states: Vec<(GlobalElementId, TypeId)>,
     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
@@ -1100,8 +1108,14 @@ pub(crate) struct Frame {
     pub(crate) hitbox_places: Vec<HitboxPlace>,
     pub(crate) stacked_hitboxes: crate::stacking::StackedHitboxes,
     /// Whether a stack was started whose own box hasn't been drawn yet ([`Window::stack_content`]).
-    stack_opened: bool,
+    pub(crate) stack_opened: bool,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
+    /// Where each part that can be drawn from this frame is in it (`kept.rs`).
+    pub(crate) records: crate::kept::Records,
+    /// How often the fonts it was set in had been changed.
+    fonts: usize,
+    /// Whether it was read whole, and drew what is scrolled out of sight too ([`Window::is_read_whole`]).
+    read_whole: bool,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
@@ -1118,7 +1132,7 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct PrepaintStateIndex {
     hitboxes_index: usize,
     hitbox_marks_index: usize,
@@ -1127,9 +1141,35 @@ pub(crate) struct PrepaintStateIndex {
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
     line_layout_index: LineLayoutIndex,
+    pub(crate) records_index: usize,
+    pub(crate) a11y_index: usize,
 }
 
-#[derive(Clone, Default)]
+impl PrepaintStateIndex {
+    /// Where it is, in a stretch copied from one that began at `was` to `now`.
+    pub(crate) fn moved(&self, was: &Self, now: &Self) -> Self {
+        PrepaintStateIndex {
+            hitboxes_index: self.hitboxes_index - was.hitboxes_index + now.hitboxes_index,
+            hitbox_marks_index: self.hitbox_marks_index - was.hitbox_marks_index
+                + now.hitbox_marks_index,
+            tooltips_index: self.tooltips_index - was.tooltips_index + now.tooltips_index,
+            deferred_draws_index: self.deferred_draws_index - was.deferred_draws_index
+                + now.deferred_draws_index,
+            dispatch_tree_index: self.dispatch_tree_index - was.dispatch_tree_index
+                + now.dispatch_tree_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - was.accessed_element_states_index
+                + now.accessed_element_states_index,
+            records_index: self.records_index - was.records_index + now.records_index,
+            a11y_index: self.a11y_index - was.a11y_index + now.a11y_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&was.line_layout_index, &now.line_layout_index),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
@@ -1141,6 +1181,39 @@ pub(crate) struct PaintIndex {
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
     painted_images_index: usize,
+    window_controls_index: usize,
+    a11y_actions_index: usize,
+}
+
+impl PaintIndex {
+    /// Where it is, in a stretch copied from one that began at `was` to `now`.
+    pub(crate) fn moved(&self, was: &Self, now: &Self) -> Self {
+        PaintIndex {
+            scene_index: self.scene_index - was.scene_index + now.scene_index,
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.debug_bounds_index - was.debug_bounds_index
+                + now.debug_bounds_index,
+            mouse_listeners_index: self.mouse_listeners_index - was.mouse_listeners_index
+                + now.mouse_listeners_index,
+            input_handlers_index: self.input_handlers_index - was.input_handlers_index
+                + now.input_handlers_index,
+            cursor_styles_index: self.cursor_styles_index - was.cursor_styles_index
+                + now.cursor_styles_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - was.accessed_element_states_index
+                + now.accessed_element_states_index,
+            tab_handle_index: self.tab_handle_index - was.tab_handle_index + now.tab_handle_index,
+            painted_images_index: self.painted_images_index - was.painted_images_index
+                + now.painted_images_index,
+            window_controls_index: self.window_controls_index - was.window_controls_index
+                + now.window_controls_index,
+            a11y_actions_index: self.a11y_actions_index - was.a11y_actions_index
+                + now.a11y_actions_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&was.line_layout_index, &now.line_layout_index),
+        }
+    }
 }
 
 impl Frame {
@@ -1164,6 +1237,9 @@ impl Frame {
             stacked_hitboxes: Default::default(),
             stack_opened: false,
             window_control_hitboxes: Vec::new(),
+            records: Default::default(),
+            fonts: 0,
+            read_whole: false,
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
@@ -1199,6 +1275,7 @@ impl Frame {
         self.stacked_hitboxes.clear();
         self.stack_opened = false;
         self.window_control_hitboxes.clear();
+        self.records.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
         self.focus = None;
@@ -1541,7 +1618,7 @@ impl WindowImageAtlasCache {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
-enum InputModality {
+pub(crate) enum InputModality {
     Mouse,
     Keyboard,
     Touch,
@@ -1636,7 +1713,7 @@ pub struct Window {
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
-    layout_engine: Option<TaffyLayoutEngine>,
+    pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -1644,7 +1721,7 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     /// The hitbox what is prepainted now stands in, by where it is among the next frame's ([`Self::within_hitbox`]).
-    hitbox_within: Option<usize>,
+    pub(crate) hitbox_within: Option<usize>,
     /// Whether what is prepainted now hears the pointer ([`Self::with_pointer_events`]).
     pub(crate) pointer_events: bool,
     /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
@@ -1687,6 +1764,8 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// What it keeps from frame to frame of what is kept in it (`kept.rs`).
+    pub(crate) keeping: crate::kept::Keeping,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -1726,9 +1805,9 @@ pub struct Window {
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
-    last_input_modality: InputModality,
+    pub(crate) last_input_modality: InputModality,
     /// Whether a key was pressed since the last press of a pointer.
-    keyed_since_press: bool,
+    pub(crate) keyed_since_press: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2456,7 +2535,7 @@ impl Window {
                 .spawn(async move {
                     while activation_receiver.recv().await.is_ok() {
                         handle
-                            .update(&mut async_cx, |_, window, _| window.refresh())
+                            .update(&mut async_cx, |_, window, _| window.refresh_whole())
                             .with_context(|| {
                                 format!(
                                     "handling accessibility activation for window {:?}",
@@ -2473,7 +2552,7 @@ impl Window {
                 .spawn(async move {
                     while deactivation_receiver.recv().await.is_ok() {
                         handle
-                            .update(&mut async_cx, |_, window, _| window.refresh())
+                            .update(&mut async_cx, |_, window, _| window.refresh_whole())
                             .with_context(|| {
                                 format!(
                                     "handling accessibility deactivation for window {:?}",
@@ -2705,7 +2784,7 @@ impl Window {
                                 if force_render {
                                     // Bypass cached view reuse so we don't replay stale
                                     // atlas tile references after a GPU device recovery.
-                                    window.refresh();
+                                    window.refresh_whole();
                                 }
                                 let arena_clear_needed = window.draw(cx);
                                 window.advance_scene_animations(cx);
@@ -2776,7 +2855,7 @@ impl Window {
             let mut cx = cx.to_async();
             move || {
                 handle
-                    .update(&mut cx, |_, window, _| window.refresh())
+                    .update(&mut cx, |_, window, _| window.refresh_whole())
                     .with_context(|| {
                         format!(
                             "handling visual viewport change for window {:?}",
@@ -2790,7 +2869,7 @@ impl Window {
             let mut cx = cx.to_async();
             move |_| {
                 handle
-                    .update(&mut cx, |_, window, _| window.refresh())
+                    .update(&mut cx, |_, window, _| window.refresh_whole())
                     .with_context(|| {
                         format!("handling insets change for window {:?}", handle.window_id())
                     })
@@ -2872,7 +2951,7 @@ impl Window {
                             .retain(|callback| callback(window, cx));
 
                         window.bounds_changed(cx);
-                        window.refresh();
+                        window.refresh_whole();
 
                         SystemWindowTabController::update_last_active(cx, window.handle.id);
                     })
@@ -2907,7 +2986,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, _| {
                         window.hovered.set(active);
-                        window.refresh();
+                        window.refresh_whole();
                     })
                     .with_context(|| {
                         format!(
@@ -3114,6 +3193,7 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            keeping: Default::default(),
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -3371,7 +3451,7 @@ impl Window {
     {
         let view = cx.new(|cx| build_view(self, cx));
         self.root = Some(view.clone().into());
-        self.refresh();
+        self.refresh_whole();
         view
     }
 
@@ -3390,14 +3470,48 @@ impl Window {
         self.handle
     }
 
-    /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
+    /// Mark the window as dirty, scheduling it to be redrawn on the next frame: what changed since the handler that asks for
+    /// it began. That is what read the entities it updated, drawn as though each were notified, while the rest may come from
+    /// the last frame (`kept.rs`); or all of it, where it updated none or changed a global, as what it did can't be told.
     pub fn refresh(&mut self) {
+        if self.invalidator.not_drawing() {
+            match crate::touched::take() {
+                Some(mut changed) => {
+                    // The root holds everything, and is updated to reach the window.
+                    if let Some(root) = &self.root
+                        && changed.remove(&root.entity_id())
+                        && changed.is_empty()
+                    {
+                        return self.refresh_whole();
+                    }
+                    for entity in changed {
+                        self.invalidator.dirty_view(entity);
+                    }
+                    self.invalidator.set_dirty(true);
+                }
+                None => self.refresh_whole(),
+            }
+        } else {
+            self.refresh_whole();
+        }
+    }
+
+    /// Has the whole window drawn again, nothing in it from the last frame.
+    pub fn refresh_whole(&mut self) {
         if self.invalidator.not_drawing() {
             self.refreshing = true;
             self.invalidator.set_dirty(true);
         } else {
             // Asked for as the frame is laid out or painted, by what goes by a size only then known: the next frame.
             self.refresh_once_drawn = true;
+        }
+    }
+
+    /// Has the window drawn again, each part kept in it from the last frame where nothing it asked of the window answers
+    /// otherwise now: where the focus is, and what the person last pressed (`kept.rs`).
+    pub(crate) fn draw_what_changed(&mut self) {
+        if self.invalidator.not_drawing() {
+            self.invalidator.set_dirty(true);
         }
     }
 
@@ -3446,7 +3560,7 @@ impl Window {
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
 
-        self.refresh();
+        self.draw_what_changed();
     }
 
     /// Remove focus from all elements within this context's window.
@@ -3462,7 +3576,7 @@ impl Window {
         }
         self.focus = None;
         self.sync_native_view_focus();
-        self.refresh();
+        self.draw_what_changed();
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
@@ -4015,7 +4129,7 @@ impl Window {
         cx.sync_window_update_display(self);
         self.mouse_position = self.platform_window.mouse_position();
 
-        self.refresh();
+        self.refresh_whole();
 
         self.bounds_observers
             .clone()
@@ -4414,7 +4528,7 @@ impl Window {
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
-            self.refresh();
+            self.refresh_whole();
         }
     }
 
@@ -4815,18 +4929,18 @@ impl Window {
     /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
-        self.last_input_modality == InputModality::Keyboard
+        self.asked_focus(crate::kept::Asked::Keyboard)
     }
 
     /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
     /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
     pub fn focus_is_visible(&self) -> bool {
-        self.keyed_since_press
+        self.asked_focus(crate::kept::Asked::Visible)
     }
 
     /// Returns whether the last input event came from a touch screen.
     pub fn last_input_was_touch(&self) -> bool {
-        self.last_input_modality == InputModality::Touch
+        self.asked_focus(crate::kept::Asked::Touch)
     }
 
     /// The current state of the keyboard's capslock
@@ -4836,8 +4950,40 @@ impl Window {
 
     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
     /// the contents of the new [`Scene`], use [`Self::present`].
-    #[profiling::function]
+    ///
+    /// A part drawn from the last frame that turns out, once the frame is laid out, to be under the pointer now or not to be
+    /// any more, or painted through something else, is drawn anew in a frame drawn at once in its place (`kept.rs`).
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        let mut drawn = self.draw_frame(cx);
+        // What is in a part drawn anew can be painted through something else in turn: seldom more than once.
+        for _ in 0..4 {
+            let again = self.take_drawn_again();
+            let unsound = mem::take(&mut self.keeping.unsound);
+            if again.is_empty() && !unsound {
+                return drawn;
+            }
+            drawn.clear(cx);
+            if unsound {
+                self.refresh_whole();
+            }
+            for view in again {
+                self.invalidator.dirty_view(view);
+            }
+            drawn = self.draw_frame(cx);
+        }
+        // Said still, it moves by itself: the next frame has it.
+        for view in self.take_drawn_again() {
+            self.on_next_frame(move |_, cx| cx.notify(view));
+        }
+        drawn
+    }
+
+    #[profiling::function]
+    fn draw_frame(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        crate::touched::while_drawing(|| self.draw_frame_now(cx))
+    }
+
+    fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -4850,7 +4996,7 @@ impl Window {
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
         if self.platform_window.prepare_frame() {
-            self.refresh();
+            self.refresh_whole();
         }
         self.invalidate_entities();
         cx.entities.clear_accessed();
@@ -4862,7 +5008,7 @@ impl Window {
             let now = crate::ScrollbarLook::of(&scrollbars, cx);
             if now != look {
                 cx.scrollbars = Some((scrollbars, now));
-                self.refresh();
+                self.refresh_whole();
             }
         }
 
@@ -4914,6 +5060,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.keeping.finish();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -5011,7 +5158,7 @@ impl Window {
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
         if mem::take(&mut self.refresh_once_drawn) || self.focus != focus_before_listeners {
-            self.refresh();
+            self.refresh_whole();
         }
         self.needs_present.set(true);
 
@@ -5046,6 +5193,7 @@ impl Window {
         let mut views = self.invalidator.take_views();
         for entity in views.drain() {
             self.mark_view_dirty(entity);
+            self.keeping.notified.insert(entity);
         }
         self.invalidator.replace_views(views);
     }
@@ -5102,7 +5250,7 @@ impl Window {
     #[cfg(feature = "profiler")]
     pub fn set_debug_frame_overlay_mode(&mut self, mode: DebugFrameOverlayMode) {
         self.debug_frame_overlay.set_mode(mode);
-        self.refresh();
+        self.refresh_whole();
     }
 
     /// Advances the debug frame overlay through its hidden, frame-time-only,
@@ -5117,7 +5265,7 @@ impl Window {
     #[cfg(feature = "profiler")]
     pub fn reset_debug_frame_overlay_stats(&mut self) {
         self.debug_frame_overlay.reset_stats();
-        self.refresh();
+        self.refresh_whole();
     }
 
     fn draw_roots(&mut self, cx: &mut App) {
@@ -5127,7 +5275,21 @@ impl Window {
         self.a11y.sync_active_flag();
         if self.a11y.is_active() {
             self.a11y.begin_frame();
+        } else {
+            self.a11y.sent(false);
         }
+        // A tree not read whole before, or not sent, has nothing to be drawn from; nor has text in other fonts, nor what is
+        // drawn further than the view, or no further.
+        let fonts = self.text_system.font_generation();
+        let read_whole = self.is_read_whole();
+        if self.a11y.starts_over()
+            || self.rendered_frame.fonts != fonts
+            || self.rendered_frame.read_whole != read_whole
+        {
+            self.refreshing = true;
+        }
+        self.next_frame.fonts = fonts;
+        self.next_frame.read_whole = read_whole;
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
@@ -5153,10 +5315,12 @@ impl Window {
         let scale_factor = self.scale_factor();
         #[cfg(feature = "profiler")]
         let request_layout_start = Instant::now();
+        let mut phases = crate::kept::Phases::begin(self);
         let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
         let root_layout_id = root_element.request_layout(self, cx);
         #[cfg(feature = "profiler")]
         let prepaint_start = Instant::now();
+        phases.next();
         self.layout_engine
             .as_mut()
             .unwrap()
@@ -5204,6 +5368,7 @@ impl Window {
         #[cfg(feature = "profiler")]
         let paint_start = Instant::now();
         self.invalidator.set_phase(DrawPhase::Paint);
+        phases.next();
         self.with_stacking(0, |window| root_element.paint(window, cx));
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -5221,6 +5386,7 @@ impl Window {
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);
+        phases.end(self);
 
         #[cfg(feature = "profiler")]
         self.window_profiler
@@ -5235,7 +5401,10 @@ impl Window {
         self.a11y.sync_active_flag();
         let a11y_active_end_of_frame = self.a11y.is_active();
 
-        let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
+        let should_send_a11y_update = a11y_active_start_of_frame
+            && a11y_active_end_of_frame
+            // A tree that isn't true isn't sent: the frame is drawn whole in its place.
+            && !self.keeping.unsound;
 
         if a11y_active_start_of_frame {
             // Harvest frame metadata for the debug dump while the live window
@@ -5247,6 +5416,7 @@ impl Window {
             };
             // clear the builder state regardless
             let tree_update = self.a11y.end_frame(frame_info);
+            self.a11y.sent(should_send_a11y_update);
 
             if should_send_a11y_update {
                 log::debug!(
@@ -5378,8 +5548,11 @@ impl Window {
                 if let Some(mut element) = element {
                     let content_mask =
                         self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
-                    let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
-                        self.with_rendered_view(current_view, |window| {
+                    let part = self.next_frame.deferred_draws[deferred_draw_ix]
+                        .part
+                        .clone();
+                    self.drawing_over(part.as_ref(), cx, |window, cx| {
+                        window.with_rendered_view(current_view, |window| {
                             window.with_rem_size(Some(rem_size), |window| {
                                 window.with_absolute_element_offset(absolute_offset, |window| {
                                     window.with_content_mask(content_mask, |window| {
@@ -5389,17 +5562,9 @@ impl Window {
                             });
                         });
                     });
-                    self.next_frame.deferred_draws[deferred_draw_ix].accessed_entities =
-                        accessed_entities;
                     self.next_frame.deferred_draws[deferred_draw_ix].element = Some(element);
                 } else {
-                    cx.entities.extend_accessed(
-                        self.next_frame.deferred_draws[deferred_draw_ix]
-                            .accessed_entities
-                            .iter()
-                            .copied(),
-                    );
-                    self.reuse_prepaint(prepaint_range);
+                    self.reuse_prepaint(prepaint_range, cx);
                 }
                 let prepaint_end = self.prepaint_index();
                 self.end_stack();
@@ -5436,8 +5601,9 @@ impl Window {
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
-                let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
-                    self.with_rendered_view(deferred_draw.current_view, |window| {
+                let part = deferred_draw.part.clone();
+                self.drawing_over(part.as_ref(), cx, |window, cx| {
+                    window.with_rendered_view(deferred_draw.current_view, |window| {
                         window.with_content_mask(content_mask, |window| {
                             window.with_rem_size(Some(deferred_draw.rem_size), |window| {
                                 element.paint(window, cx);
@@ -5445,9 +5611,10 @@ impl Window {
                         })
                     })
                 });
-                deferred_draw.accessed_entities.extend(accessed_entities);
             } else {
-                self.reuse_paint(deferred_draw.paint_range.clone());
+                let records = deferred_draw.prepaint_range.start.records_index
+                    ..deferred_draw.prepaint_range.end.records_index;
+                self.reuse_paint(deferred_draw.paint_range.clone(), records, cx);
             }
             let paint_end = self.paint_index();
             self.end_stack();
@@ -5473,10 +5640,19 @@ impl Window {
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             line_layout_index: self.text_system.layout_index(),
+            records_index: self.next_frame.records.len(),
+            a11y_index: self.a11y.nodes.logged(),
         }
     }
 
-    pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+    /// Prepaints `range` of the last frame as it was, but for the records of the parts in it.
+    pub(crate) fn copy_prepaint(
+        &mut self,
+        range: Range<PrepaintStateIndex>,
+        copying: &mut crate::kept::Copying,
+    ) {
+        self.a11y
+            .replay(range.start.a11y_index..range.end.a11y_index, self.focus);
         let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
         self.next_frame.stacked_hitboxes.marks.extend(
             self.rendered_frame.stacked_hitboxes.marks
@@ -5489,13 +5665,12 @@ impl Window {
                 .iter()
                 .cloned(),
         );
+        (copying.hitboxes).push((range.start.hitboxes_index..range.end.hitboxes_index, now));
         self.next_frame.hitbox_places.extend(
             self.rendered_frame.hitbox_places[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
                 .map(|place| HitboxPlace {
-                    // What isn't in one of those kept with it is in what these stand in now.
-                    within: (place.within.and_then(|at| at.checked_sub(was)))
-                        .map_or(self.hitbox_within, |at| Some(at + now)),
+                    within: copying.hitbox(place.within),
                     ..*place
                 }),
         );
@@ -5518,11 +5693,13 @@ impl Window {
             range.start.dispatch_tree_index..range.end.dispatch_tree_index,
             &mut self.rendered_frame.dispatch_tree,
             self.focus,
+            &mut copying.open,
         );
 
         if reused_subtree.contains_focus() {
             self.next_frame.focus = self.focus;
         }
+        copying.subtrees.push(reused_subtree);
 
         self.next_frame.deferred_draws.extend(
             self.rendered_frame.deferred_draws
@@ -5530,7 +5707,7 @@ impl Window {
                 .iter()
                 .map(|deferred_draw| DeferredDraw {
                     current_view: deferred_draw.current_view,
-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
+                    parent_node: copying.node(deferred_draw.parent_node),
                     element_id_stack: deferred_draw.element_id_stack.clone(),
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     content_mask: deferred_draw.content_mask,
@@ -5540,9 +5717,58 @@ impl Window {
                     absolute_offset: deferred_draw.absolute_offset,
                     prepaint_range: deferred_draw.prepaint_range.clone(),
                     paint_range: deferred_draw.paint_range.clone(),
-                    accessed_entities: deferred_draw.accessed_entities.clone(),
+                    part: deferred_draw.part.clone(),
                 }),
         );
+    }
+
+    /// The layout nodes asked for so far this frame: a place among them, for [`Self::layout_claims_from`].
+    pub(crate) fn layout_claims(&self) -> usize {
+        (self.layout_engine.as_ref()).map_or(0, |engine| engine.claims.len())
+    }
+
+    /// Takes the layout nodes asked for since `from`, which are no concern of what is around what asked for them.
+    pub(crate) fn take_layout_claims(&mut self, from: usize) -> Rc<[crate::kept::LayoutClaim]> {
+        (self.layout_engine.as_mut()).map_or_else(
+            || Rc::from([]),
+            |engine| engine.claims.drain(from..).collect(),
+        )
+    }
+
+    /// Lays out `now` where `was`, kept this frame, was laid out, with what it was.
+    pub(crate) fn lay_out_in_place(
+        &mut self,
+        was: LayoutId,
+        now: LayoutId,
+        input: Option<taffy::LayoutInput>,
+        cx: &mut App,
+    ) {
+        if let Some(mut engine) = self.layout_engine.take() {
+            engine.lay_out_in_place(was, now, input, self, cx);
+            self.layout_engine = Some(engine);
+        }
+    }
+
+    /// How opaque what is drawn now is, as it is laid out and as it is painted.
+    pub(crate) fn opacities(&self) -> (f32, f32) {
+        (self.element_opacity, self.painted_opacity)
+    }
+
+    /// Has what is drawn from now on be so opaque; how opaque it was.
+    pub(crate) fn set_opacities(&mut self, (element, painted): (f32, f32)) -> (f32, f32) {
+        (
+            mem::replace(&mut self.element_opacity, element),
+            mem::replace(&mut self.painted_opacity, painted),
+        )
+    }
+
+    /// How the glyphs and SVGs painted now are rotated.
+    pub(crate) fn rotation(&self) -> TransformationMatrix {
+        self.sprite_rotation
+    }
+
+    pub(crate) fn set_rotation(&mut self, rotation: TransformationMatrix) -> TransformationMatrix {
+        mem::replace(&mut self.sprite_rotation, rotation)
     }
 
     pub(crate) fn paint_index(&self) -> PaintIndex {
@@ -5557,10 +5783,22 @@ impl Window {
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
             painted_images_index: self.next_frame.painted_images.len(),
+            window_controls_index: self.next_frame.window_control_hitboxes.len(),
+            a11y_actions_index: self.a11y.actions_logged(),
         }
     }
 
-    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+    /// Paints again what the last frame painted in `range`: whether that is all of it.
+    pub(crate) fn copy_paint(&mut self, range: Range<PaintIndex>) -> bool {
+        let began = self.paint_index();
+        self.a11y
+            .replay_actions(range.start.a11y_actions_index..range.end.a11y_actions_index);
+        self.next_frame.window_control_hitboxes.extend(
+            self.rendered_frame.window_control_hitboxes
+                [range.start.window_controls_index..range.end.window_controls_index]
+                .iter()
+                .cloned(),
+        );
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
@@ -5608,6 +5846,7 @@ impl Window {
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
         );
+        range.end.moved(&range.start, &began) == self.paint_index()
     }
 
     /// Push a text style onto the stack, and call a function with that style active.
@@ -6181,6 +6420,9 @@ impl Window {
                 .accessed_element_states
                 .truncate(index.accessed_element_states_index);
             self.text_system.truncate_layouts(index.line_layout_index);
+            let copied = self.next_frame.records.truncate(index.records_index);
+            self.keeping.spent.extend(copied);
+            self.a11y.nodes.truncate(index.a11y_index);
         }
         result
     }
@@ -6452,7 +6694,7 @@ impl Window {
             absolute_offset,
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
-            accessed_entities: FxHashSet::default(),
+            part: self.open_part(),
         });
     }
 
@@ -8037,7 +8279,7 @@ impl Window {
             _ => {}
         }
         if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
-            self.refresh();
+            self.draw_what_changed();
         }
 
         // Handlers may set this to false by calling `stop_propagation`.
@@ -8128,12 +8370,12 @@ impl Window {
                     if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                         cx.active_drag.take();
                     }
-                    self.refresh();
+                    self.refresh_whole();
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
                 FileDropEvent::Ended => {
                     cx.end_platform_drag(self.handle.window_id());
-                    self.refresh();
+                    self.refresh_whole();
                     PlatformInput::FileDrop(FileDropEvent::Ended)
                 }
             },
@@ -8222,7 +8464,7 @@ impl Window {
         if self.platform_window.start_external_drag(&payload)
             && cx.hand_active_drag_to_platform(self.handle.window_id())
         {
-            self.refresh();
+            self.refresh_whole();
         }
     }
 
@@ -8390,6 +8632,7 @@ impl Window {
         // special purposes, such as detecting events outside of a given Bounds.
         for listener in &mut mouse_listeners {
             let listener = listener.as_mut().unwrap();
+            crate::touched::begin();
             listener(event, DispatchPhase::Capture, self, cx);
             if !cx.propagate_event {
                 break;
@@ -8400,6 +8643,7 @@ impl Window {
         if cx.propagate_event {
             for listener in mouse_listeners.iter_mut().rev() {
                 let listener = listener.as_mut().unwrap();
+                crate::touched::begin();
                 listener(event, DispatchPhase::Bubble, self, cx);
                 if !cx.propagate_event {
                     break;
@@ -8428,12 +8672,12 @@ impl Window {
             if event.is::<MouseMoveEvent>() {
                 // If this was a mouse move event, redraw the window so that the
                 // active drag can follow the mouse cursor.
-                self.refresh();
+                self.refresh_whole();
             } else if event.is::<MouseUpEvent>() {
                 // If this was a mouse up event, cancel the active drag and redraw
                 // the window.
                 cx.active_drag = None;
-                self.refresh();
+                self.refresh_whole();
             }
         }
 
@@ -8748,6 +8992,7 @@ impl Window {
             let node = self.rendered_frame.dispatch_tree.node(*node_id);
 
             for key_listener in node.key_listeners.clone() {
+                crate::touched::begin();
                 key_listener(event, DispatchPhase::Capture, self, cx);
                 if !cx.propagate_event {
                     return;
@@ -8760,6 +9005,7 @@ impl Window {
             // Handle low level key events
             let node = self.rendered_frame.dispatch_tree.node(*node_id);
             for key_listener in node.key_listeners.clone() {
+                crate::touched::begin();
                 key_listener(event, DispatchPhase::Bubble, self, cx);
                 if !cx.propagate_event {
                     return;
@@ -8790,6 +9036,7 @@ impl Window {
         for node_id in dispatch_path.iter().rev() {
             let node = self.rendered_frame.dispatch_tree.node(*node_id);
             for listener in node.modifiers_changed_listeners.clone() {
+                crate::touched::begin();
                 listener(event, self, cx);
                 if !cx.propagate_event {
                     return;
@@ -9027,6 +9274,7 @@ impl Window {
                 if action_type == any_action.type_id() {
                     #[cfg(feature = "profiler")]
                     self.window_profiler.begin_action_handler(action, cx);
+                    crate::touched::begin();
                     listener(any_action, DispatchPhase::Capture, self, cx);
                     #[cfg(feature = "profiler")]
                     self.window_profiler.end_action_handler();
@@ -9051,6 +9299,7 @@ impl Window {
                     cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
                     #[cfg(feature = "profiler")]
                     self.window_profiler.begin_action_handler(action, cx);
+                    crate::touched::begin();
                     listener(any_action, DispatchPhase::Bubble, self, cx);
                     #[cfg(feature = "profiler")]
                     self.window_profiler.end_action_handler();
@@ -9547,11 +9796,7 @@ impl Window {
         action: accesskit::Action,
         listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
     ) {
-        self.a11y
-            .action_listeners
-            .entry(node_id)
-            .or_default()
-            .push((action, Box::new(listener)));
+        self.a11y.add_action(node_id, action, Box::new(listener));
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -9563,6 +9808,7 @@ impl Window {
             let mut matched = false;
             for (action, listener) in &mut listeners {
                 if *action == request.action {
+                    crate::touched::begin();
                     listener(extra_data, self, cx);
                     matched = true;
                 }
@@ -9630,7 +9876,7 @@ impl Window {
                 None
             }
         };
-        self.refresh();
+        self.refresh_whole();
     }
 
     /// Returns true if the window is in inspector mode.
