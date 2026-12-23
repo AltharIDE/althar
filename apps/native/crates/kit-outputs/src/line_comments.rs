@@ -4,13 +4,12 @@
 //! a commit of the lead's changes them, it steps back as addressed. In the thread, the person's message shows each with
 //! its code, and its place opens the diff on it.
 //!
-//! Where it isn't the web's: the box's text is the kit's `FieldArea`, which sends on Cmd/Ctrl+Enter and starts a line
-//! on Enter (the web's textarea sends on Enter and starts one on Shift+Enter, and leaves on Escape); a place's `title`
+//! Where it isn't the web's: a place's `title`
 //! (its whole path on hover) and the note's scroll into view when it is the one opened from the thread have no
 //! counterpart here yet. The diff's own line and pick types are the thread's, not ported: the fields this reads are
 //! [`DiffLine`] and [`DiffPick`].
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -306,7 +305,12 @@ impl RenderOnce for LineCommentBox {
                 }
             }
         };
+        // The field takes the focus as the box appears.
+        let asked =
+            window.use_keyed_state((id.clone(), "asked"), cx, |_, _| Rc::new(Cell::new(true)));
+        let asked = asked.read(cx).clone();
         let field = Field::area((id.clone(), "field"))
+            .focus_when(asked)
             .aria_label(label.clone())
             .placeholder(t.placeholder)
             .default_value(self.default_value.to_string())
@@ -319,7 +323,7 @@ impl RenderOnce for LineCommentBox {
                     window.refresh();
                 }
             })
-            .on_secondary_enter({
+            .on_enter({
                 let submit = submit.clone();
                 move |window, cx| submit(window, cx)
             });
@@ -676,15 +680,14 @@ impl RenderOnce for CommentExcerpt {
 }
 
 /// `packages/ui/tests/outputs/LineComments/lineComments.test.tsx`, as far as the parts' logic and words go: what a
-/// picked stretch quotes, what a box sends, and what a note and an excerpt say. The web's test drives the textarea's
-/// keys (Enter sends, Shift+Enter starts a line, Escape leaves) and clicks the buttons it draws; the box's text is
-/// the kit's `FieldArea` here, which keeps its keys, so those two are the tests of the kit's field and of the parts
-/// below, not of these.
+/// picked stretch quotes, what a box sends and its keys, and what a note and an excerpt say. The web's test clicks the
+/// buttons it draws and leaves by Escape, which the Changes view answers here.
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Count, app, click, nodes, open};
+    use crate::harness::{Count, app, click, frame, keys, nodes, open};
     use althar_kit::observe::Node;
+    use std::cell::RefCell;
 
     fn at(kind: &str, text: &str, at: u32) -> DiffLine {
         let text = text.to_owned();
@@ -861,6 +864,31 @@ mod tests {
             .open("src/dir/app.ts", &lines_of(&shown(|_| {}).lines));
         assert!(named(&found, "button", &want), "{found:?}");
         assert_eq!(opened.get(), 0);
+    }
+
+    #[test]
+    fn takes_the_focus_as_it_appears_sends_on_enter_and_starts_a_line_on_shift_enter() {
+        let mut app = app();
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let heard = sent.clone();
+        let cx = open(&mut app, move |_, _| {
+            let heard = heard.clone();
+            LineCommentBox::new(
+                "box",
+                "Line 4",
+                1,
+                move |note, _, _| heard.borrow_mut().push(note.to_owned()),
+                |_, _| {},
+            )
+            .into_any_element()
+        });
+        frame(cx);
+        cx.simulate_input("one");
+        keys("shift-enter", cx);
+        cx.simulate_input("two");
+        assert!(sent.borrow().is_empty());
+        keys("enter", cx);
+        assert_eq!(*sent.borrow(), ["one\ntwo"]);
     }
 
     #[test]
