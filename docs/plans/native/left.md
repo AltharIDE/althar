@@ -53,5 +53,4 @@ names; and the workspace leading the bar.
 ## What a browser gives by itself
 
 - Spelling, underlined and corrected.
-- On Windows the middle button doesn't scroll (to check).
 - Windows' contrast themes ([native.md](../native.md)).

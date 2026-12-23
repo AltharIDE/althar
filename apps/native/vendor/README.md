@@ -681,6 +681,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
      showing where (`App::active_drag_of`), as a paste does. On Linux and FreeBSD what is selected in a field, by the pointer
      or the keys, is the primary selection, but never a password's, and the middle button pastes it where it is pressed.
 
+152. **What scrolls does by the middle button** (`gpui`), on Windows, as Chromium has it there alone
+     (`App::set_middle_button_scrolls`). Pressed over a box with room to scroll, its content goes the way the pointer is from
+     the press, at Chromium's speed for how far, until the next press, which presses nothing else, or Escape; let go further
+     off than 15 px, it ends there. A press that something stops starts none. The cursor is the system's own for
+     sizing up and down, or across: Chromium's, with a dot between its arrows, is a picture of its own.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

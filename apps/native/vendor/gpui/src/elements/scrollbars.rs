@@ -1201,6 +1201,24 @@ impl ScrolledByKey {
         }
     }
 
+    /// How far it can scroll each way; none once it is gone.
+    pub(crate) fn reach(&self) -> Option<Point<Pixels>> {
+        Some(self.state.upgrade()?.borrow().reach?.max)
+    }
+
+    pub(crate) fn offset(&self) -> Point<Pixels> {
+        self.scrolls.offset()
+    }
+
+    /// Put there at once, whatever it was gliding to.
+    pub(crate) fn put(&self, offset: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        if let Some(state) = self.state.upgrade() {
+            state.borrow_mut().glide = None;
+        }
+        self.scrolls.scroll_to(offset, window, cx);
+        cx.notify(self.view);
+    }
+
     /// Whether it had any further to go that way, and so went.
     fn scroll(&self, key: KeyScroll, window: &mut Window, cx: &mut App) -> bool {
         let Some(state) = self.state.upgrade() else {
@@ -1326,6 +1344,11 @@ impl ScrollsByKey {
 
     pub(crate) fn press_starts(&mut self) {
         self.pressed.clear();
+    }
+
+    /// Those the pointer was last pressed in.
+    pub(crate) fn pressed_in(&self) -> &[ScrolledByKey] {
+        &self.pressed
     }
 
     pub(crate) fn pressed(&mut self, moves: u64) {

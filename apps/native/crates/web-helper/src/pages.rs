@@ -576,6 +576,7 @@ fn handle(message: ToHelper) {
             x,
             y,
             files,
+            text,
             modifiers,
         } => with_page(page, |browser, shared| {
             let Some(host) = browser.host() else { return };
@@ -584,7 +585,7 @@ fn handle(message: ToHelper) {
                 y: y.round() as i32,
                 modifiers: modifiers | flag(Button::Left),
             };
-            dragging::files(shared, &host, kind, &files, &event);
+            dragging::from_outside(shared, &host, kind, &files, &text, &event);
         }),
         ToHelper::Wheel {
             page,
