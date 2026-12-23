@@ -1410,7 +1410,12 @@ impl RenderOnce for RunnableList {
                 words_el = words_el.child(
                     el(&STYLES, "line")
                         .tag("span")
-                        .child(el(&STYLES, "command").tag("code").text(one.command.clone()))
+                        .child(
+                            el(&STYLES, "command")
+                                .tag("code")
+                                .attr("title", one.command.clone())
+                                .text(one.command.clone()),
+                        )
                         .child(el(&STYLES, "about").tag("span").text(one.about.clone())),
                 );
                 let default: AnyElement = if place == 0 {

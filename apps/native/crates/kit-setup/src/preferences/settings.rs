@@ -268,17 +268,33 @@ type Do = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct NotificationPermission {
     id: ElementId,
     permission: NotifyPermission,
+    words: Option<NotificationWords>,
     /// One was sent from here: the button offers another.
     sent: bool,
     on_open_settings: Option<Do>,
     on_test: Option<Do>,
 }
 
+/// What the row says of its system: a Mac's words are its own, another's are given.
+#[derive(Clone, Copy, Debug)]
+pub struct NotificationWords {
+    pub denied: &'static str,
+    pub unknown: &'static str,
+    pub open_settings: &'static str,
+}
+
 impl NotificationPermission {
+    /// The words of another system than a Mac.
+    pub fn words(mut self, words: NotificationWords) -> NotificationPermission {
+        self.words = Some(words);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, permission: NotifyPermission) -> NotificationPermission {
         NotificationPermission {
             id: id.into(),
             permission,
+            words: None,
             sent: false,
             on_open_settings: None,
             on_test: None,
@@ -325,19 +341,24 @@ impl NotificationPermission {
     /// Its row.
     fn row(self) -> SettingRow {
         let t = &words().kit.setup.notification_permission;
+        let own = self.words.unwrap_or(NotificationWords {
+            denied: t.denied,
+            unknown: t.unknown,
+            open_settings: t.open_settings,
+        });
         let id = self.id;
         let (permission, sent) = (self.permission, self.sent);
         let said = match permission {
             NotifyPermission::Allowed => t.allowed,
-            NotifyPermission::Denied => t.denied,
-            NotifyPermission::Unknown => t.unknown,
+            NotifyPermission::Denied => own.denied,
+            NotifyPermission::Unknown => own.unknown,
         };
         let note = match (permission, self.on_open_settings) {
             (NotifyPermission::Allowed, _) | (_, None) => Said::from(said),
             (_, Some(open)) => Said::Line(vec![
                 Bit::Words(format!("{said} ").into()),
                 Bit::Inline(
-                    LinkButton::new((id.clone(), "settings"), t.open_settings)
+                    LinkButton::new((id.clone(), "settings"), own.open_settings)
                         .on_click(move |_, window, cx| open(window, cx))
                         .into_any_element(),
                 ),
