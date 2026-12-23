@@ -1219,6 +1219,7 @@ mod window_tests {
             id: "codex".into(),
             name: "Codex".into(),
             short: "Codex".into(),
+            via: Some("via Codex CLI".into()),
             ..Default::default()
         }
     }
@@ -1399,6 +1400,11 @@ mod window_tests {
             assert!(says(words, cx), "{words}");
         }
         assert!(says("Opus 5", cx));
+        // A step says how its agent is reached, as the agent's own name does.
+        let through = buttons
+            .iter()
+            .any(|name| name.starts_with("Review 1") && name.contains("Codex , via Codex CLI"));
+        assert!(through, "{buttons:?}");
     }
 
     #[test]
