@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -32,7 +32,12 @@ export const keepSymbols = (programs: string, folder: string, build: string): st
   }
   if (process.platform === 'darwin') {
     const kept = join(folder, `${build}.dwarf`)
-    copyFileSync(join(programs, 'althar-native.dSYM/Contents/Resources/DWARF/althar-native'), kept)
+    // Cargo names the bundle after the program, and leaves the one file in it the name it was linked by, a hash at its end.
+    const held = join(programs, 'althar-native.dSYM/Contents/Resources/DWARF')
+    const [made, ...others] = readdirSync(held)
+    if (made === undefined || others.length > 0)
+      throw new Error(`${held} holds ${[made, ...others].join(', ') || 'nothing'}, not one program's symbols.`)
+    copyFileSync(join(held, made), kept)
     return kept
   }
   // Windows' are read through the program they are of, which names them: both, in a folder of their own.
