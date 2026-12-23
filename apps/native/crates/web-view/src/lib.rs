@@ -502,7 +502,7 @@ impl PageView {
                     | FromHelper::Popup { url, .. }
                         if url.starts_with("https://") || url.starts_with("http://") =>
                     {
-                        cx.open_url(&url);
+                        althar_kit::links::outside(&url, cx);
                         return;
                     }
                     FromHelper::Caret {
