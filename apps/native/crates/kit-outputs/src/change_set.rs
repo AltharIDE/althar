@@ -1157,7 +1157,6 @@ impl RenderOnce for ChangeSet {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::IntoElement as _;
     use serde_json::json;
 
     use super::*;

@@ -23,7 +23,7 @@ use super::header_reads::{HeaderReads, made_of};
 use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
-use super::runs::{have_of, runs_of};
+use super::runs::{RunsLead, have_of, runs_of};
 use super::talk_view::{Said, ShowsTalk, TalkScreen, move_failed};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
@@ -318,12 +318,14 @@ impl ProjectScreen {
                 self.model.project_id(),
                 &self.saved,
                 self.goes.clone(),
-                Rc::new(move |_, cx| {
-                    let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
-                }),
-                Rc::new(move |window, cx| {
-                    foot.update(cx, |foot, cx| foot.new_terminal(window, cx));
-                }),
+                RunsLead {
+                    on_ask: Rc::new(move |_, cx| {
+                        let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
+                    }),
+                    on_terminal: Rc::new(move |window, cx| {
+                        foot.update(cx, |foot, cx| foot.new_terminal(window, cx));
+                    }),
+                },
                 &self.scope,
             ));
             self._changing

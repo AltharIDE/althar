@@ -54,15 +54,21 @@ impl RunsFor for ProjectRuns {
     }
 }
 
-/// The project's Run; `on_ask` asks the coordinator to work out what it runs.
+/// Where the project's Run leads.
+pub struct RunsLead {
+    /// Asks the coordinator to work out what it runs.
+    pub on_ask: OnAsk,
+    pub on_terminal: OnTerminal,
+}
+
+/// The project's Run.
 pub fn runs_of(
     room: ProjectRoom,
     workspace: &Rc<Workspace>,
     project_id: &str,
     saved: &Saved,
     goes: Goes,
-    on_ask: OnAsk,
-    on_terminal: OnTerminal,
+    leads: RunsLead,
     scope: &Scope,
 ) -> RunsView {
     let does = Rc::new(ProjectRuns(room));
@@ -71,13 +77,13 @@ pub fn runs_of(
         dialogs: RunDialogs {
             model: RunsModel::new(workspace.clone(), project_id, scope),
             showing: State::new(None, scope),
-            on_ask,
+            on_ask: leads.on_ask,
             after_edit: Some(RunDialog::List),
         },
         on_connect: Some(Rc::new(move |_, cx| {
             goes.tell(Going::OpenSettings(Some("connections".into())), cx);
         })),
-        on_terminal,
+        on_terminal: leads.on_terminal,
     }
 }
 
