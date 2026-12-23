@@ -107,6 +107,9 @@ impl HttpClient for Served {
             if let (None, Some(still)) = (&of, crate::stills::at(&address)) {
                 return answered(still);
             }
+            if let (None, Some(icon)) = (&of, crate::editor_icons::at(&address)) {
+                return answered(icon);
+            }
             let Some(asked) = asked else {
                 return answered(None);
             };
