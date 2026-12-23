@@ -143,7 +143,8 @@ impl RenderOnce for ComingNext {
                 _ => 1.,
             };
             let picture = (one.picture).map(|picture| {
-                picture::drawn(picture, &sub(&card, "picture"), near, cx).class(&STYLES, "picture")
+                picture::drawn(picture, &sub(&card, "picture"), near, window, cx)
+                    .class(&STYLES, "picture")
             });
             let title = sub(&card, "title");
             let body = el(&STYLES, "body")

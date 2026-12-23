@@ -34,6 +34,32 @@ pub type OpenIt = Rc<dyn Fn(&mut Window, &mut App)>;
 
 type EditorOf = Box<dyn Fn(&str) -> Option<OpenIt>>;
 
+/// What a thread's screen gives the parts in it, kept for as long as nothing it is made of moved: a row is taken from the
+/// last frame while it is given the same (`althar_kit::css::kept`), and what is made anew is another.
+///
+/// `K` is what it is made of: how often any model said it changed ([`crate::model::moved`]: what is open beside the thread,
+/// and the editors there are), and what else its screen puts in it.
+pub struct KeptShell<K>(Option<(K, Rc<ThreadShell>)>);
+
+impl<K> Default for KeptShell<K> {
+    fn default() -> KeptShell<K> {
+        KeptShell(None)
+    }
+}
+
+impl<K: PartialEq> KeptShell<K> {
+    pub fn of(&mut self, of: K, make: impl FnOnce() -> ThreadShell) -> Rc<ThreadShell> {
+        if let Some((was, shell)) = &self.0
+            && *was == of
+        {
+            return shell.clone();
+        }
+        let shell = Rc::new(make());
+        self.0 = Some((of, shell.clone()));
+        shell
+    }
+}
+
 /// What is open beside the thread, under the code open on top of it.
 #[derive(Clone)]
 enum Open {
