@@ -83,7 +83,18 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
 
     // A path that isn't there says so, with nothing to open.
     await page.getByRole('button', { name: 'Open docs/plan.md' }).last().click()
-    await expect(page.getByRole('complementary', { name: 'plan.md' }).getByText('There’s no such file')).toBeVisible()
+    const missing = page.getByRole('complementary', { name: 'plan.md' })
+    await expect(missing.getByText('There’s no such file')).toBeVisible()
+
+    // The names of the conversation, one after another: by the panel's arrows, and by ⌥↓ and ⌥↑.
+    await missing.getByRole('button', { name: 'The reference before' }).click()
+    await expect(panel).toBeVisible()
+    await panel.getByRole('button', { name: 'The next reference' }).click()
+    await expect(missing).toBeVisible()
+    await page.keyboard.press('Alt+ArrowUp')
+    await expect(panel).toBeVisible()
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(missing).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('complementary')).toHaveCount(0)
 
@@ -108,6 +119,11 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await changed.click()
     const file = page.getByRole('complementary', { name: 'change.txt' })
     await expect(file).toBeVisible()
+    // Before it, the one the lead's report names.
+    await file.getByRole('button', { name: 'The reference before' }).click()
+    await expect(page.getByRole('complementary', { name: 'checkout.ts' })).toBeVisible()
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(file).toBeVisible()
     await file.getByRole('radio', { name: /^Change/ }).click()
     await expect(file.getByRole('group', { name: 'change.txt' })).toBeVisible()
     await page.mouse.move(10, 400)
@@ -122,6 +138,11 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     expect(asked).toContain(slashed(realpathSync(join(home, 'worktrees'))))
     expect(asked).not.toContain(slashed(realpathSync(checkout)))
     writeFileSync('test-results/code-opened.log', editor.asked())
+
+    // It stays beside the task's outputs, as beside its conversation.
+    await page.getByRole('radio', { name: /^Outputs/ }).click()
+    await expect(page.getByRole('button', { name: /^Review the diff/ })).toBeVisible()
+    await expect(file).toBeVisible()
   } finally {
     await app.close()
   }

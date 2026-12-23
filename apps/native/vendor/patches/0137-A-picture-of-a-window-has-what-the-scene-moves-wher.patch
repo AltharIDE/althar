@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:33:56 +0000
+Subject: [PATCH] A picture of a window has what the scene moves where it is
+
+`Window::render_to_image` drew the last frame's scene as it was painted, and a
+frame is moved to the time it is shown at only as it is presented. So one drawn
+and not presented yet, as a test driver's is, had all that loops at rest: a
+halo was a whole disc. The scene is posed for the picture as for the screen, by
+the app's clock, which the window keeps as the picture is asked for with no app
+at hand.
+---
+ gpui/src/looped.rs | 27 +++++++++++++++++++++++++++
+ gpui/src/window.rs | 23 +++++++++++++++++------
+ 2 files changed, 44 insertions(+), 6 deletions(-)
+
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index 7b46871..1180e8d 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -528,6 +528,33 @@ mod tests {
+         assert!((quad(cx).0 - 16.).abs() < 0.1);
+     }
+ 
++    /// The test's window has no renderer, and gives no picture; its scene is what one would be drawn from.
++    #[crate::test]
++    fn a_picture_has_it_where_it_is_and_not_at_rest(cx: &mut TestAppContext) {
++        let start = cx.executor().now();
++        let motion = LoopMotion::new(Duration::from_secs(1), start, halves);
++        let window = cx.add_window(|_, _| Moving {
++            motion,
++            drawn: 0,
++            took: Rc::default(),
++            path: false,
++        });
++        cx.run_until_parked();
++        cx.executor().advance_clock(Duration::from_millis(250));
++        use crate::AppContext as _;
++        let opacity = cx.update_window(window.into(), |_, window, cx| {
++            window.refresh();
++            window.draw(cx).clear(cx);
++            let _ = window.render_to_image();
++            let red: Hsla = rgb(0xff0000).into();
++            let quads = window.rendered_frame.scene.quads.iter();
++            let mut inks = quads.filter_map(|quad| quad.background.as_solid());
++            inks.find(|ink| ink.h == red.h && ink.s > 0.9)
++                .map(|ink| ink.a)
++        });
++        assert_eq!(opacity.unwrap(), Some(0.75));
++    }
++
+     #[crate::test]
+     fn says_what_the_scene_cant_move(cx: &mut TestAppContext) {
+         let start = cx.executor().now();
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 555b898..1132090 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1770,6 +1770,8 @@ pub struct Window {
+     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
+     /// `Some`, the scene must keep being presented even when nothing is redrawn.
+     scene_animation_interval: Rc<Cell<Option<Duration>>>,
++    /// What the scene moves by, and since when: for a picture of it, taken with no app at hand.
++    scene_clock: (crate::BackgroundExecutor, Instant),
+     /// How many frames it has shown.
+     presented: usize,
+     /// Who hears how long each frame and each press took ([`Window::on_took`]).
+@@ -3196,6 +3198,7 @@ impl Window {
+             hovered,
+             needs_present,
+             scene_animation_interval,
++            scene_clock: (cx.background_executor().clone(), cx.synced_animation_epoch),
+             presented: 0,
+             took: None,
+             presses: SmallVec::new(),
+@@ -4035,15 +4038,21 @@ impl Window {
+         self.next_frame.scene.end_loop()
+     }
+ 
+-    pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
+-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+-        self.rendered_frame.scene.advance_animations(elapsed);
+-        let now = cx.background_executor().now();
+-        self.rendered_frame.scene.advance_loops(now);
++    pub(crate) fn advance_scene_animations(&mut self, _: &App) {
++        let now = self.pose_scene();
+         self.scene_animation_interval
+             .set(self.rendered_frame.scene.animation_frame_interval(now));
+     }
+ 
++    /// Moves what the scene moves to where it is now, and says when that is.
++    fn pose_scene(&mut self) -> Instant {
++        let (clock, since) = &self.scene_clock;
++        let now = clock.now();
++        self.rendered_frame.scene.advance_animations(now - *since);
++        self.rendered_frame.scene.advance_loops(now);
++        now
++    }
++
+     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
+     ///
+     /// Tests have no platform frame loop, so this simulates the delivery of the
+@@ -4204,7 +4213,9 @@ impl Window {
+         target_os = "macos",
+         target_os = "linux"
+     ))]
+-    pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
++    pub fn render_to_image(&mut self) -> anyhow::Result<image::RgbaImage> {
++        // As a screen shows it: a frame drawn and not presented yet has what the scene moves where it rests.
++        self.pose_scene();
+         self.platform_window
+             .render_to_image(&self.rendered_frame.scene)
+     }

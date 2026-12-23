@@ -621,6 +621,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     scroller's own edge, or its middle, so in a thread it stood under the fade at the top, and 15 px from where Chromium
     puts it. `Style` gains `scroll_padding`, and the box a stop is brought into view in is what that leaves, for one taller
     than it too.
+137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
+    it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
+    whole disc. It is posed by the app's clock, as for the screen.
 
 ### What the patches don't do yet
 
