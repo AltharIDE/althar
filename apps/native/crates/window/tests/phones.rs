@@ -95,7 +95,7 @@ fn lets_phones_in_then_counts_a_code_down_until_one_uses_it() {
         other => panic!("not waiting: {other:?}"),
     };
     assert_eq!(left(&model), 300_000);
-    assert!(model.shuts_out() && model.reach().unwrap().contains("mac.local"));
+    assert!(model.shuts_out() && model.reach(false).unwrap().contains("mac.local"));
     on.runtime.adjust(10_000);
     assert_eq!(left(&model), 290_000);
 

@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { connectGitHub, openFirstProject, say, showPanes } from './driver/flows'
+import { connectGitHub, openFirstProject, say, showPanes, toConversation } from './driver/flows'
 
 /*
  * An optional check's failure holds nothing back (#1117), in a real window with the fake agent and the fake GitHub
@@ -51,6 +51,32 @@ test('a pull request whose only failure is an optional check reads as ready to a
     await expect(card.getByText('1 required check passed')).toBeVisible()
     await page.mouse.move(1400, 300)
     await card.screenshot({ path: 'test-results/optional-checks-card.png', animations: 'disabled' })
+  } finally {
+    await app.close()
+  }
+})
+
+test('checks that passed are one quiet line of the task’s conversation, its pull request a link in it', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const repo = repository(home)
+  const remote = join(home, 'api.git')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
+  execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote, ALTHAR_FAKE_CHECKS: JSON.stringify([{ name: 'test', state: 'passed' }]) })
+  const page = app.window
+  try {
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
+    await connectGitHub(page)
+    await say(page, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+    await page.getByRole('button', { name: 'Start now' }).click()
+    await expect(page.getByText('PR #1')).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    await app.catchOutside()
+    await page.getByRole('link', { name: '#1', exact: true }).click()
+    await expect.poll(() => app.outside()).toEqual(['https://github.test/kestrel/api/pull/1'])
   } finally {
     await app.close()
   }

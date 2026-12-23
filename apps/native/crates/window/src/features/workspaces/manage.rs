@@ -298,6 +298,16 @@ impl Manage {
         })
     }
 
+    /// Undo has stood long enough: the app holds what was forgotten only a while longer. Whether it was this one's.
+    pub fn settled(&self, id: &str) -> bool {
+        let mut state = self.state.borrow_mut();
+        let mine = (state.last.as_ref()).is_some_and(|last| last.workspace.id == id);
+        if mine {
+            state.last = None;
+        }
+        mine
+    }
+
     /// Undo: the workspace forgotten last, back at once.
     pub fn undo(self: &Rc<Self>) -> BoxedLocal<()> {
         let Some(last) = self.state.borrow_mut().last.take() else {

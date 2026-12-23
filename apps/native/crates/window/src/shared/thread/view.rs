@@ -14,8 +14,8 @@ use althar_client::{Workspace, reads::keys};
 use althar_contract::{
     ArrivalItemContentKind, ArrivalItemContentVerdict, BoardTask, CanvasItemContentAction,
     CanvasSummary, CheckLogShown, ClientIdentity, CountTableRowsSuccess, DocumentText, FieldAnswer,
-    NoticeItemContentSeverity, OutputText, QuestionItemContent, QuestionItemContentState,
-    SessionSummary, TablePage, TaskCard, ToolCallItemContentWeb,
+    NoticeItemContentOffer, NoticeItemContentSeverity, OutputText, QuestionItemContent,
+    QuestionItemContentState, SessionSummary, TablePage, TaskCard, ToolCallItemContentWeb,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
@@ -59,7 +59,10 @@ use althar_words::args::{
     AppConversationThreadBlocksSetupFailedSetup, SetupShown, WorkerCantFetchItem,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, FocusHandle, IntoElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, Role, SharedString,
+    StatefulInteractiveElement as _, Window, div,
+};
 use indexmap::IndexMap;
 
 use super::blocks::{ArrivalBlock, Block, Delivery, TurnBlock, YouBlock};
@@ -362,11 +365,16 @@ pub fn id_of(kind: &str, id: &str) -> SharedString {
     SharedString::from(format!("{kind}:{id}"))
 }
 
-/// A link that opens in the person's browser, among words.
-fn external(id: SharedString, label: &str, url: &str, on: &OnAct) -> LinkButton {
+/// A link that opens in the person's browser, among words: an `<a>`, as the line it is in draws its links.
+fn external(id: SharedString, label: &str, url: &str, on: &OnAct) -> El {
     let (on, url) = (on.clone(), url.to_owned());
-    LinkButton::new(id, label.to_owned())
-        .on_click(move |_, window, cx| on(ThreadAct::OpenUrl(url.clone()), window, cx))
+    let host = div()
+        .id(id)
+        .role(Role::Link)
+        .aria_label(label.to_owned())
+        .tab_index(0)
+        .on_click(move |_, window, cx| on(ThreadAct::OpenUrl(url.clone()), window, cx));
+    (El::new().tag("a").on(host).observed()).text(label.to_owned())
 }
 
 /// One piece of a line: its words, or a link among them.
@@ -619,7 +627,7 @@ impl Draws {
                 .enumerate()
                 .fold(line, |line, (at, piece)| match piece {
                     LinkedPiece::Words(words) => line.text(words),
-                    LinkedPiece::Link { label, url } => line.inline(external(
+                    LinkedPiece::Link { label, url } => line.child(external(
                         SharedString::from(format!("{id}:link:{at}")),
                         &label,
                         &url,
@@ -948,6 +956,25 @@ impl Draws {
                 cx,
             )],
             Part::Notice(notice) => {
+                // A review a lead offered asks with its buttons, and what didn't come in from other tools has Try again,
+                // as each does standing on its own.
+                match &notice.offer {
+                    Some(NoticeItemContentOffer::Review(offer)) => {
+                        let (id, ask) = (&notice.id, &notice.text);
+                        return cards_view::review_offer(id, ask, offer, &self.cards, &self.names)
+                            .into_iter()
+                            .collect();
+                    }
+                    Some(NoticeItemContentOffer::BringIn(offer)) => {
+                        return vec![cards_view::missed(
+                            &notice.id,
+                            &notice.text,
+                            offer,
+                            &self.cards,
+                        )];
+                    }
+                    None => {}
+                }
                 if notice.tone == NoticeItemContentSeverity::Error {
                     return vec![self.failed_turn(notice, None, false)];
                 }
@@ -1884,22 +1911,17 @@ impl Draws {
             Block::Offer(super::blocks::OfferBlock {
                 id,
                 text,
-                offer: althar_contract::NoticeItemContentOffer::Review(offer),
+                offer: NoticeItemContentOffer::Review(offer),
                 ..
             }) => cards_view::review_offer(id, text, offer, &self.cards, &self.names)
                 .into_iter()
                 .collect(),
-            // What other tools have: until its card stands, its question in Althar's words.
-            Block::Offer(offer) => vec![self.notice_line(
-                &offer.id,
-                &offer.text,
-                NoticeItemContentSeverity::Info,
-                None,
-                offer.detail.as_deref(),
-                None,
-                window,
-                cx,
-            )],
+            Block::Offer(super::blocks::OfferBlock {
+                id,
+                text,
+                offer: NoticeItemContentOffer::BringIn(offer),
+                ..
+            }) => vec![cards_view::missed(id, text, offer, &self.cards)],
             Block::Card { id, card } => self
                 .card
                 .as_ref()
@@ -1931,7 +1953,6 @@ impl Draws {
                 (self.automation.as_ref()).map_or_else(Vec::new, |draw| draw(id, automation))
             }
             // A step's report is a task's, and its thread draws it in its rounds.
-            // kit: coordinator/PresetOffer once ported
             Block::Step(_) => Vec::new(),
             Block::Artifact { id, artifact } => vec![Held::any(self.artifact(id, artifact))],
         }

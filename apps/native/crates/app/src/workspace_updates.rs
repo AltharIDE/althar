@@ -49,7 +49,7 @@ impl AppUpdates {
         let releases = source.clone();
         let latest = Box::leak(Box::new(move |arch: &str, cancel: &Cancel, _: Duration| {
             releases
-                .with(|source| find_newest_release(arch, source, cancel))
+                .soon(|source| find_newest_release(arch, source, cancel))
                 .map_err(|problem| problem.message())
         }));
         let claim = claims(ssh.clone(), owners, name, services.clone());
@@ -96,7 +96,7 @@ impl AppUpdates {
             // A failed look isn't kept: the next asks again.
             *news = None;
             let found = source
-                .with(|source| newest_host_version(source, &cancel))
+                .soon(|source| newest_host_version(source, &cancel))
                 .map_err(|problem| {
                     let why = problem.message();
                     let line = format!("The newest host release couldn’t be found: {why}");

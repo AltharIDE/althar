@@ -15,6 +15,8 @@ use super::connect::name_from;
 pub trait EditHost {
     /// Checks the host `target` names, as Connect a workspace does.
     fn inspect(&self, target: &SshTarget) -> BoxedLocal<Result<CheckedWorkspace, String>>;
+    /// Calls off the check under way.
+    fn cancel_check(&self) {}
     /// Keeps the saved workspace `id` reached as the check `check_id` found it.
     fn change(&self, id: &str, check_id: &str) -> Result<(), String>;
     /// Saves what the check `check_id` found as a workspace of its own, named `name`, without opening it.
@@ -81,6 +83,8 @@ struct State {
     problem: Option<String>,
     /// How many times its fields were put back, which names them afresh.
     resets: u32,
+    /// Which check the fields wait on: one begun before they changed is another's.
+    checks: u32,
 }
 
 /// Edit connection's model, for the saved workspace it was opened on.
@@ -104,6 +108,7 @@ impl Edit {
             saved_new: None,
             problem: None,
             resets: 0,
+            checks: 0,
         };
         Some(Rc::new(Edit {
             host,
@@ -173,6 +178,18 @@ impl Edit {
         }
     }
 
+    /// The fields change, or are put back: the check under way isn't of them any more.
+    fn changes(&self) {
+        let checking = {
+            let mut state = self.state.borrow_mut();
+            state.checks += 1;
+            state.phase == Phase::Checking
+        };
+        if checking {
+            self.host.cancel_check();
+        }
+    }
+
     fn touched(state: &mut State) {
         state.same = false;
         state.saved_new = None;
@@ -180,6 +197,7 @@ impl Edit {
     }
 
     pub fn set_target(&self, typed: &str) {
+        self.changes();
         let mut state = self.state.borrow_mut();
         Self::touched(&mut state);
         state.target = typed.to_owned();
@@ -187,6 +205,7 @@ impl Edit {
     }
 
     pub fn set_option(&self, which: OptionField, typed: &str) {
+        self.changes();
         let mut state = self.state.borrow_mut();
         Self::touched(&mut state);
         let field = match which {
@@ -201,16 +220,21 @@ impl Edit {
 
     /// Checks the host the fields say, and keeps it at once where it has the same workspace.
     pub fn save(self: &Rc<Self>) -> BoxedLocal<()> {
-        let next = {
+        let (next, mine) = {
             let mut state = self.state.borrow_mut();
             Self::touched(&mut state);
             state.phase = Phase::Checking;
-            target_of(&state.target, &state.options)
+            state.checks += 1;
+            (target_of(&state.target, &state.options), state.checks)
         };
         let checking = self.host.inspect(&next);
         let this = self.clone();
         Box::pin(async move {
-            let checked = match checking.await {
+            let checked = checking.await;
+            if this.state.borrow().checks != mine {
+                return;
+            }
+            let checked = match checked {
                 Ok(checked) => checked,
                 Err(why) => {
                     this.state.borrow_mut().phase = Phase::Refused(why);
@@ -254,6 +278,7 @@ impl Edit {
 
     /// Puts the fields back to what's kept.
     pub fn reset(&self) {
+        self.changes();
         let mut state = self.state.borrow_mut();
         Self::touched(&mut state);
         state.target = state.kept.target.clone();
