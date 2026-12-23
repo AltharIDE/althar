@@ -6,37 +6,32 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_client::testing::FakeCalls;
-use althar_client::{CallPort, Calls, Failed};
-use althar_contract::Lane;
+use althar_contract::ConnectionInfo;
 use althar_window::features::tabs::looks::Looks;
 use althar_window::features::tabs::presence::{AFTER_FRAME, PRESENCE_LASTS, Presence};
 use althar_window::navigation::kept::{Kept, key_of};
 use althar_window::navigation::place::Place;
-use futures_lite::future::BoxedLocal;
 use serde_json::{Value, json};
 
 use support::opened;
 
-/// A home from before presence: it can't be asked `SayPresence`.
-struct Old(FakeCalls);
-
-impl CallPort for Old {
-    fn client(&self) -> Option<althar_contract::Client> {
-        None
-    }
-
-    fn request(
-        &self,
-        tag: &'static str,
-        payload: Value,
-        lane: Lane,
-    ) -> BoxedLocal<Result<Value, Failed>> {
-        self.0.request(tag, payload, lane)
-    }
-
-    fn can_call(&self, tag: &str) -> bool {
-        tag != "SayPresence"
-    }
+/// What a home from before presence said as the window connected: it lists `SayPresence` nowhere.
+fn older() -> ConnectionInfo {
+    serde_json::from_value(json!({
+        "apiVersion": 2,
+        "appVersion": "1.0.0",
+        "calls": ["ListProjects"],
+        "has": ["ListProjects"],
+        "hostDeviceId": format!("dev_{}", "2".repeat(32)),
+        "identity": {
+            "actorId": "person_1",
+            "deviceId": format!("dev_{}", "3".repeat(32)),
+            "role": "socket",
+            "workspaceId": format!("home_{}", "1".repeat(32)),
+        },
+        "positions": { "logs": [], "workspaceId": format!("home_{}", "1".repeat(32)) },
+    }))
+    .expect("a connection's information")
 }
 
 fn said(calls: &FakeCalls) -> Vec<Value> {
@@ -106,8 +101,8 @@ fn says_nothing_to_a_home_from_before_presence() {
     opened.calls.accept("SayPresence");
     let kept = Rc::new(RefCell::new(Kept::default()));
     kept.borrow_mut().show(&Place::home());
-    let calls = Calls::new(Old(opened.calls.clone()));
-    drop(Presence::new(&opened.scope, &calls, kept));
+    opened.calls.connected(older());
+    drop(Presence::new(&opened.scope, &opened.calls.calls(), kept));
     opened.runtime.adjust(PRESENCE_LASTS);
     assert!(said(&opened.calls).is_empty());
 }
