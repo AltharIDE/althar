@@ -245,6 +245,10 @@ pub fn drawing(
         id: story.id.as_str().into(),
         file: story.file.clone(),
         args,
+        taken: (story.args.entries().unwrap_or_default().iter())
+            .filter(|(_, value)| value.get("$undefined").is_some())
+            .map(|(key, _)| key.clone())
+            .collect(),
         content,
         decorators,
         frame,

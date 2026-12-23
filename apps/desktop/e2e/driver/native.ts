@@ -133,10 +133,18 @@ const socketOn = async (path: string, child: ChildProcess, log: string): Promise
     if (performance.now() > by) throw new Error(`The native app serves no driver: build it with --features test-hooks; ${await wrote(log)}`)
     await sleep(50)
   }
-  const socket: Socket = await new Promise((resolve, reject) => {
-    const one = createConnection(path, () => resolve(one))
-    one.once('error', reject)
-  })
+  const connected = () =>
+    new Promise<Socket>((resolve, reject) => {
+      const one = createConnection(path, () => resolve(one))
+      one.once('error', reject)
+    })
+  // It is there a moment before the app listens on it, and refuses until then.
+  const refused = async (error: NodeJS.ErrnoException): Promise<Socket> => {
+    if (error.code !== 'ECONNREFUSED' || performance.now() > by) throw error
+    await sleep(50)
+    return connected().catch(refused)
+  }
+  const socket = await connected().catch(refused)
   return { answers: socket, asks: socket, close: () => socket.destroy() }
 }
 
@@ -258,6 +266,9 @@ export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<strin
 
 /** Each app's window on the X display, by its process, as xdotool names it (frame.ts). */
 export const X_WINDOW = new WeakMap<App, () => string>()
+
+/** Each app's process, for what asks the system about it (systemReads.ts). */
+export const PROCESS = new WeakMap<App, () => number>()
 
 /** Each app's environment besides the specs' own, which its next start is given (hooks.ts, `setClock`). */
 export const ENV = new WeakMap<App, Record<string, string>>()
@@ -1120,6 +1131,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   X_WINDOW.set(made, () => {
     if (child.pid === undefined) throw new Error('The native app doesn’t run')
     return xWindow(child.pid)
+  })
+  PROCESS.set(made, () => {
+    if (child.pid === undefined) throw new Error('The native app doesn’t run')
+    return child.pid
   })
   ENV.set(made, kept)
   return made

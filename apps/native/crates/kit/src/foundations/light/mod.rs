@@ -634,10 +634,9 @@ impl Drift {
         let began = now.checked_sub(span(moment.drifted))?;
         // It fills much of the window, soft pictures over each other: where the processor draws them, it drifts in ten steps a
         // second.
-        let every = match loops::software(window) {
-            true => Duration::from_millis(90),
-            false => loops::pace(window),
-        };
+        // And what moves beside it steps as it does, for as long as this state is asked for, each time it is drawn drifting.
+        window.use_keyed_state((id.clone(), "lit"), cx, |window, _| loops::lit(window));
+        let every = loops::pace(window);
         let sways = Moving::since(
             (id.clone(), "sways"),
             began + span(sway::AFTER),

@@ -9,15 +9,15 @@
 
 use althar_kit::{
     ActiveTheme as _,
-    css::{El, Module, el},
+    css::{El, Module, el, el::snapped},
     foundations::{Brand, BrandMark, Icon, IconName, Logo, picture::Picture},
     primitives::LiveDot,
     theme::colour,
 };
 use althar_words::{Part, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, IntoElement as _, Styled as _, canvas, fill, point, px,
-    size,
+    AnyElement, App, Bounds, ElementId, IntoElement as _, Styled as _, Window, canvas, fill, point,
+    px, size,
 };
 use serde::Deserialize;
 
@@ -307,15 +307,17 @@ fn knowledge() -> El {
 }
 
 /// Teams, in the cloud: a project shared, its people and a hosted agent at work on it.
-fn team(id: &ElementId, near: f32) -> El {
+fn team(id: &ElementId, near: f32, scale: f32) -> El {
     let t = &words().kit.screens.roadmap_picture.team;
     let face = |i| nth(span("face"), i, 0., 0.35);
     let people = ["AK", "MR", "JS"].into_iter().enumerate();
     let task = |i, owner: El, says| {
         let mut one = nth(El::new().tag("li"), i, 1.2, 0.3);
-        // Under a `zoom` a hairline stays a pixel wide.
+        // Under a `zoom` a hairline keeps a whole pixel of the screen's: its own is one before it is drawn smaller, and
+        // what is between them is the row's padding.
         if near < 1. && i < 2 {
-            one = one.style("border-bottom-width", format!("{}px", 1. / near));
+            let rest = snapped(near, scale) / near - 1.;
+            one = one.style("padding-bottom", format!("{}px", 7. + rest));
         }
         one.child(owner).child(span("teamTask").text(says))
     };
@@ -379,7 +381,13 @@ fn nearer(scene: El, near: f32) -> El {
 }
 
 /// A coming thing's picture, `near` times as large, filling the frame it's given.
-pub(crate) fn drawn(picture: RoadmapPicture, id: &ElementId, near: f32, cx: &App) -> El {
+pub(crate) fn drawn(
+    picture: RoadmapPicture,
+    id: &ElementId,
+    near: f32,
+    window: &Window,
+    cx: &App,
+) -> El {
     let nearer = |scene: El| nearer(scene, near);
     let (name, scene) = match picture {
         RoadmapPicture::Installer => ("installer", nearer(installer())),
@@ -387,7 +395,7 @@ pub(crate) fn drawn(picture: RoadmapPicture, id: &ElementId, near: f32, cx: &App
         RoadmapPicture::Phone => ("phone", phone(id, near)),
         RoadmapPicture::Simulator => ("simulator", nearer(simulator())),
         RoadmapPicture::Knowledge => ("knowledge", nearer(knowledge())),
-        RoadmapPicture::Team => ("team", nearer(team(id, near))),
+        RoadmapPicture::Team => ("team", nearer(team(id, near, window.scale_factor()))),
     };
     part("frame")
         .id(id.clone())
