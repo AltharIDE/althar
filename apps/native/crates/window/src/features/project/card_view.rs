@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use althar_contract::{
     AgentModels, AgentStatus, BoardTaskPlan, ChangeSummaryState, Draft, DraftStep, PlanStepKey,
-    TaskCard, TaskEnd, TaskPhase, ThreadItem, WorksIn,
+    TaskCard, TaskEnd, TaskPhase, WorksIn,
 };
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
@@ -709,16 +709,6 @@ pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
         }
     }
     Held::any(launch)
-}
-
-/// The thread of the newest task card waiting for a free agent, if any.
-pub fn newest_waiting(items: &[ThreadItem]) -> Option<String> {
-    items.iter().rev().find_map(|item| match item {
-        ThreadItem::TaskItem(task) if task.content.queued.is_some() => {
-            Some(task.content.thread_id.clone())
-        }
-        _ => None,
-    })
 }
 
 /// A task's card, with, while it waits for a free agent and is the newest to, the servers that keep a place.
