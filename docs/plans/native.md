@@ -499,6 +499,20 @@ the gates and the slice come first so the rest isn't built on a guess.
 9. **Our own GPUI**: patches kept as a fork with an owner, offered upstream,
    and a pin that moves only when they still apply.
 
+## What comes after
+
+Found while porting, and a change to the product apart from the port: each is proposed on its own.
+
+- **Home waits for git after a launch, in both apps.** Its cards are read in one `GetCollections`, and none is kept from the
+  launch before, so the runtime asks git of every open task again: about 190 commands for ten finished tasks, 19 a task. On
+  Linux that is 0.3 s; on Windows, where a process starts slowly, CI's Home has its cards 3 to 4 s after the window. With
+  each command made 50 ms slower on Linux, the read takes 4.5 s in Electron and 4.8 s natively, and both show their bars
+  and an empty Home meanwhile. Asked twice for each task: `diff --name-only HEAD` (four times), `ls-files --others` in two
+  forms, `diff --raw --numstat`, `rev-parse HEAD^{commit}` and `merge-base --is-ancestor`. They are asked in
+  `packages/runtime/src/read/queries/worktrees.ts` (`gitOf`, `changedIn`, `forkOf`, `landedIn`) and
+  `packages/runtime/src/workspace/worktrees/diffs.ts` (`trackedFiles`); who asks the second time isn't traced. To see it: a
+  `git` first on the PATH that sleeps and writes down what it is asked, and `bun run budget ten-tasks`.
+
 ## Where it stands
 
 Proposed on 20 December 2026. Wave 0 has started: the native workspace
