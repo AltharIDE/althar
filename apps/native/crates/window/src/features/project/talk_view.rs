@@ -36,8 +36,8 @@ use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement,
-    ListOffset, ListScrollEvent, ParentElement, Render, SharedString, Styled, Subscription, Task,
-    WeakEntity, Window, div, px,
+    ListScrollEvent, ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity,
+    Window, div,
 };
 use jiff::Timestamp;
 
@@ -72,11 +72,13 @@ use crate::features::team::ChangesTeam;
 use crate::model::moved;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
+use crate::shared::cards::run_of::RanAt;
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::EditorKept;
-use crate::shared::code::view::{CodeBeside, editors_elsewhere};
+use crate::shared::code::view::{CodeBeside, Steps, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
-use crate::shared::composer::chips_view::comment_chips;
+use crate::shared::composer::chips_view::{Reopens, comment_chips};
+use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, aside_command_of, commands_of, compact_command_of, coordinator_goal_of,
     interrupt_command_of, model_command_of, press_of,
@@ -315,6 +317,12 @@ impl TalkScreen {
                     repositories,
                     compacting: Rc::new(Compacting::new(&own)),
                     browsing: Browsing::new(&workspace, &saved, &own),
+                    shows: {
+                        let me = me.clone();
+                        Rc::new(move |open, cx| {
+                            let _ = me.update(cx, |this, cx| this.open_canvas(open, cx));
+                        })
+                    },
                     opens: {
                         let me = me.clone();
                         Rc::new(move |url, cx| {
@@ -856,25 +864,43 @@ impl TalkScreen {
         .detach();
     }
 
+    /// The conversation's items, in the order they read.
+    fn said(&self) -> Vec<String> {
+        let blocks = self.made.iter().flat_map(|made| made.blocks.iter());
+        blocks
+            .flat_map(|block| match block {
+                Block::Turn(turn) => (turn.parts.iter().map(|part| part.id().to_owned())).collect(),
+                block => vec![block.id().to_owned()],
+            })
+            .collect()
+    }
+
+    /// Opens the code the conversation names next, or last, beside it, and brings where it is named into view: an aside's,
+    /// where one is in its place.
+    pub fn step(&mut self, forward: bool, cx: &mut Context<TalkScreen>) {
+        if let Some((_, aside)) = &self.aside {
+            aside.update(cx, |aside, cx| aside.step(forward, cx));
+        } else if let Some(item) = self.opened.code().step(&self.said(), forward) {
+            self.reveal(&item, cx);
+            // Only brought into view: the keys stay where they are.
+            (self.found, self.focuses_found) = (None, false);
+            cx.notify();
+        }
+    }
+
     /// Scrolls to an item's block, where the conversation holds it.
     fn reveal(&mut self, item: &str, cx: &mut Context<TalkScreen>) -> bool {
-        let Some((at, id)) = self.made.as_ref().and_then(|made| {
-            let at = (made.blocks.iter()).position(|block| holds_item(block, item))?;
-            Some((at, made.blocks[at].id().to_owned()))
+        let Some(id) = self.made.as_ref().and_then(|made| {
+            let block = (made.blocks.iter()).find(|block| holds_item(block, item))?;
+            Some(block.id().to_owned())
         }) else {
             return false;
         };
-        self.found = Some((id, cx.focus_handle()));
+        self.found = Some((id.clone(), cx.focus_handle()));
         self.focuses_found = true;
         // Made anew, as what it draws the block with changed.
         self.made_of = None;
-        let list = self.blocks.list();
-        list.pause_following_tail();
-        // Its first row is what opens the conversation.
-        list.scroll_to(ListOffset {
-            item_ix: at + 1,
-            offset_in_item: px(0.),
-        });
+        self.blocks.bring_to_middle(&id);
         true
     }
 
@@ -947,7 +973,11 @@ impl TalkScreen {
     fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
         let model = self.model.clone();
         let again = Box::new(move |run: PageRun, _: &mut App| {
-            model.run_project(run.opened.runnable_id.as_deref());
+            model.run_again(&RanAt {
+                task_id: run.opened.task_id.clone(),
+                runnable_id: run.opened.runnable_id.clone(),
+                ..RanAt::default()
+            });
         });
         self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, again, cx));
     }
@@ -1036,7 +1066,7 @@ impl TalkScreen {
                 })
                 .detach();
             }
-            ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
+            ThreadAct::RunAgain(ran) => model.run_again(&ran),
             ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
             ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             // A review's findings and comments on lines are a task's.
@@ -1458,6 +1488,15 @@ impl Render for TalkScreen {
         let opened = self.opened.clone();
         let beside = self.beside.clone().filter(|_| !opened.is_open());
         let page = beside.is_some() || opened.is_page();
+        opened.code().set_steps(opened.code().is_open().then(|| {
+            let steps = cx.entity().downgrade();
+            Steps {
+                items: self.said().into(),
+                go: Rc::new(move |by, _, cx| {
+                    let _ = steps.update(cx, |this, cx| this.step(by > 0, cx));
+                }),
+            }
+        }));
         let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
             Some(beside) => Some(div().size_full().child(beside).into_any_element()),
             None => opened.panel(
@@ -1643,6 +1682,7 @@ fn over(opened: impl IntoElement) -> impl IntoElement {
 
 /// What opens a run's address.
 type OnAddress = Rc<dyn Fn(&str, &mut App)>;
+type OnCanvas = Rc<dyn Fn(OpenCanvas, &mut App)>;
 
 /// What is done with a message or an attachment of the composer's, by its id.
 type OnMessage = Rc<dyn Fn(&TalkModel, &str)>;
@@ -1670,12 +1710,32 @@ pub struct TalkComposer {
     browsing: Browsing,
     /// Opens a run's address beside the conversation.
     opens: OnAddress,
+    /// Shows a canvas beside the conversation.
+    shows: OnCanvas,
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
     _hears: Hears,
 }
 
 impl TalkComposer {
+    /// What a comment's chip opens: the canvas it is on, on its version, or the page, where it was pointed at.
+    fn reopens(&self) -> Reopens {
+        let head = self.model.head();
+        let page = reopens(head.map(|head| head.project.id.clone()).unwrap_or_default());
+        let shows = self.shows.clone();
+        Rc::new(move |comment, window, cx| {
+            let CommentOn::Canvas(spot) = &comment.on else {
+                return page(comment, window, cx);
+            };
+            let open = OpenCanvas {
+                canvas_id: spot.canvas_id.clone(),
+                version: Some(spot.version as u32),
+                follow: false,
+            };
+            shows(open, cx);
+        })
+    }
+
     /// Puts a prompt about a failed run in it, unsent, with the end of what it printed.
     pub fn help(&self, run: &Fix, output: Option<String>) {
         let busy = (self.model.head())
@@ -2142,12 +2202,7 @@ impl Render for TalkComposer {
             .comments(comment_chips(
                 &model.composing().comments,
                 &draft,
-                &reopens(
-                    model
-                        .head()
-                        .map(|head| head.project.id.clone())
-                        .unwrap_or_default(),
-                ),
+                &self.reopens(),
             ))
             .commands(match new {
                 true => Vec::new(),

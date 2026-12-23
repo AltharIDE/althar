@@ -71,7 +71,7 @@ test('the keys scroll the conversation, Settings and a dialog, and what is typed
     await expect(composer).toHaveText('two words')
     expect(await top(words)).toBeCloseTo(start, 0)
 
-    await window.setSize(1100, 460)
+    await window.setSize(1100, 460, { below: true })
     await projectSettings(window, 'Tasks')
     const heading = window.getByRole('heading', { name: 'Tasks' }).first()
     await heading.click()

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 
 import { test } from '@playwright/test'
 
@@ -62,7 +62,8 @@ test('a merged task with a commit after its pull request needs the person, and a
         .split('\n\n')
         .find((entry) => entry.includes(`branch refs/heads/${branch}`))
         ?.match(/^worktree (.+)$/m)?.[1] ?? ''
-    expect(worktree).toContain(home)
+    // Git says a folder with `/`, on Windows too.
+    expect(normalize(worktree)).toContain(home)
     git(worktree, 'merge', '-q', '--no-edit', 'main')
     appendFileSync(join(worktree, 'slider.txt'), 'The notched slider.\n')
     git(worktree, 'add', '-A')

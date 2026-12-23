@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 15:45:47 +0000
+Subject: [PATCH] What an input method gives up is taken away
+
+On X11, Escape while composing left the letters in the field, and in a terminal the keys after went to them, the next Enter
+too. An input method says it by ending its composing ("preedit done"), which wasn't heard. ibus 1.5.29 says nothing at all:
+it takes the key, and the key's release comes back after whatever there was to hear. An Escape taken while composing with
+nothing heard by then gave the letters up.
+---
+ gpui_platform_linux/src/linux/x11/client.rs   | 28 +++++++++++++++++++
+ .../src/linux/x11/xim_handler.rs              | 12 ++++++++
+ 2 files changed, 40 insertions(+)
+
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index c4c3612..0c8c553 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -228,6 +228,8 @@ pub struct X11ClientState {
+     pub(crate) compose_state: Option<xkbc::compose::State>,
+     pub(crate) pre_edit_text: Option<String>,
+     pub(crate) composing: bool,
++    /// Whether Escape went to the input method while composing, and nothing has been heard of it since.
++    pub(crate) escape_unheard: bool,
+     pub(crate) pre_key_char_down: Option<Keystroke>,
+     pub(crate) cursor_handle: cursor::Handle,
+     pub(crate) cursor_styles: FxHashMap<xproto::Window, CursorStyle>,
+@@ -544,6 +546,7 @@ impl X11Connection {
+                 pre_edit_text: None,
+                 pre_key_char_down: None,
+                 composing: false,
++                escape_unheard: false,
+ 
+                 cursor_handle,
+                 cursor_styles: FxHashMap::default(),
+@@ -1523,6 +1526,16 @@ impl X11Client {
+     fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
+         match event {
+             XimCallbackEvent::XimXEvent(event) => {
++                // ibus takes an Escape that gives up what was composed, and tells its X11 clients nothing of it. The key's
++                // release comes back after whatever there was to hear.
++                if let Event::KeyRelease(release) = &event {
++                    let mut state = self.0.borrow_mut();
++                    let unheard = std::mem::take(&mut state.escape_unheard) && state.composing;
++                    drop(state);
++                    if unheard {
++                        self.xim_handle_preedit(release.event, String::new());
++                    }
++                }
+                 self.handle_event(event);
+             }
+             XimCallbackEvent::XimCommitEvent(window, text) => {
+@@ -1531,10 +1544,18 @@ impl X11Client {
+             XimCallbackEvent::XimPreeditEvent(window, text) => {
+                 self.xim_handle_preedit(window, text);
+             }
++            // An input method may say that it is done with what was composed, and not that nothing is left of it.
++            XimCallbackEvent::XimPreeditDoneEvent(window) => {
++                let composing = self.0.borrow().composing;
++                if composing {
++                    self.xim_handle_preedit(window, String::new());
++                }
++            }
+         };
+     }
+ 
+     fn xim_handle_event(&self, event: Event) -> Option<()> {
++        let pressed = matches!(event, Event::KeyPress(_));
+         match event {
+             Event::KeyPress(event) | Event::KeyRelease(event) => {
+                 let mut state = self.0.borrow_mut();
+@@ -1543,6 +1564,11 @@ impl X11Client {
+                     state.modifiers,
+                     event.detail.into(),
+                 ));
++                if pressed {
++                    let escape = state.pre_key_char_down.as_ref();
++                    let escape = escape.is_some_and(|keystroke| keystroke.key == "escape");
++                    state.escape_unheard = state.composing && escape;
++                }
+                 let (mut ximc, mut xim_handler) = state.take_xim()?;
+                 drop(state);
+                 xim_handler.window = event.event;
+@@ -1572,6 +1598,7 @@ impl X11Client {
+         };
+         let mut state = self.0.borrow_mut();
+         state.composing = false;
++        state.escape_unheard = false;
+         drop(state);
+         window.handle_ime_commit(text);
+         Some(())
+@@ -1586,6 +1613,7 @@ impl X11Client {
+         let mut state = self.0.borrow_mut();
+         let (mut ximc, xim_handler) = state.take_xim()?;
+         state.composing = !text.is_empty();
++        state.escape_unheard = false;
+         drop(state);
+         window.handle_ime_preedit(text);
+ 
+diff --git a/gpui_platform_linux/src/linux/x11/xim_handler.rs b/gpui_platform_linux/src/linux/x11/xim_handler.rs
+index 82b7c96..6bb837c 100644
+--- a/gpui_platform_linux/src/linux/x11/xim_handler.rs
++++ b/gpui_platform_linux/src/linux/x11/xim_handler.rs
+@@ -5,6 +5,8 @@ use xim::{AHashMap, AttributeName, Client, ClientError, ClientHandler, InputStyl
+ 
+ pub enum XimCallbackEvent {
+     XimXEvent(x11rb::protocol::Event),
++    /// The composing ended, its letters taken or given up.
++    XimPreeditDoneEvent(xproto::Window),
+     XimPreeditEvent(xproto::Window, String),
+     XimCommitEvent(xproto::Window, String),
+ }
+@@ -101,6 +103,16 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler
+         Ok(())
+     }
+ 
++    fn handle_preedit_done(
++        &mut self,
++        _client: &mut C,
++        _input_method_id: u16,
++        _input_context_id: u16,
++    ) -> Result<(), ClientError> {
++        self.last_callback_event = Some(XimCallbackEvent::XimPreeditDoneEvent(self.window));
++        Ok(())
++    }
++
+     fn handle_close(&mut self, client: &mut C, _input_method_id: u16) -> Result<(), ClientError> {
+         client.disconnect()
+     }

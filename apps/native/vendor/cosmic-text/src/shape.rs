@@ -116,6 +116,16 @@ impl fmt::Debug for ShapeBuffer {
     }
 }
 
+/// The script a cluster is shaped by: none for what any script has, a space or a full stop, which
+/// goes with what is before it. Chinese and Japanese are written in several at once.
+fn script_shaped_as(cluster: &str) -> Option<Script> {
+    match cluster.chars().next()?.script() {
+        Script::Common | Script::Inherited | Script::Unknown => None,
+        Script::Hiragana | Script::Katakana | Script::Bopomofo => Some(Script::Han),
+        script => Some(script),
+    }
+}
+
 fn shape_fallback(
     scratch: &mut ShapeBuffer,
     glyphs: &mut Vec<ShapeGlyph>,
@@ -842,10 +852,16 @@ impl ShapeWord {
             // Complex text path: Full grapheme iteration and attribute processing
             let mut start_run = word_range.start;
             let mut attrs = attrs_list.defaults();
-            for (egc_i, _egc) in word.grapheme_indices(true) {
+            // Words of two scripts are shaped apart, as a browser shapes them: a run is shaped by
+            // the rules of one, and Devanagari after a Latin word got none of its own.
+            let mut script = None;
+            for (egc_i, egc) in word.grapheme_indices(true) {
                 let start_egc = word_range.start + egc_i;
                 let attrs_egc = attrs_list.get_span(start_egc);
-                if !attrs.compatible(&attrs_egc) {
+                let script_egc = script_shaped_as(egc);
+                let another = script_egc.is_some() && script.is_some() && script_egc != script;
+                script = script_egc.or(script);
+                if (another && start_egc > start_run) || !attrs.compatible(&attrs_egc) {
                     shaping.run(
                         &mut glyphs,
                         font_system,

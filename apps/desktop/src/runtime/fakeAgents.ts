@@ -43,7 +43,8 @@ const connection =
       }
 const serviceUrl = process.env.ALTHAR_FAKE_SERVICE
 
-const definition = ({ service, ...real }: AgentDefinition): AgentDefinition => ({
+// Its commands run in no sandbox, as a scripted agent starts none: what the real one's holds on a Mac still meets the rules.
+const definition = ({ service, holds: _holds, ...real }: AgentDefinition): AgentDefinition => ({
   ...real,
   ...(service === undefined || serviceUrl === undefined ? {} : { service: { name: service.name, url: serviceUrl } }),
   modes: { ask: 'ask', readOnly: 'read-only', reader: 'read-only' },
@@ -51,7 +52,7 @@ const definition = ({ service, ...real }: AgentDefinition): AgentDefinition => (
   signIn: {
     status: () => {
       if (unchecked.has(real.id)) throw new Error(`${real.name}’s status command isn’t there`)
-      return { command: 'true', args: [] }
+      return process.platform === 'win32' ? { command: 'cmd', args: ['/c', 'exit 0'] } : { command: 'true', args: [] }
     },
     read: () => !signedOut.has(real.id),
     paidBy: () => 'plan',

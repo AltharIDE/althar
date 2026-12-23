@@ -12,18 +12,13 @@
 //! [`Selection::page`] is the document as far as it has been drawn, each stretch of words with what of it is selected:
 //! what reads a selection as something richer than text (an agent's words, quoted as Markdown) reads it there.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashSet,
-    ops::Range,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Element, ElementId, Entity,
     FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, SharedString, Window, point, px,
+    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Notes,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, SharedString, Window, point, px,
 };
 
 use super::inline::InlineLayout;
@@ -182,6 +177,8 @@ pub struct Selection {
     next: Vec<Run>,
     /// Whether a frame is being drawn of all of it: else what is drawn is a part of it, drawn alone.
     drawing: bool,
+    /// Emptied as a frame of all of it begins, for the words of what is copied to be told again.
+    notes: Notes,
     /// What was first pressed, as far as it selects alone (a letter's edge, a word, a paragraph).
     anchor: Option<(Place, Place)>,
     /// Where the pointer has it now.
@@ -283,7 +280,8 @@ impl Selection {
         root
     }
 
-    /// The words selected, plain, as they are copied: a line for each paragraph.
+    /// The words selected, plain, as a browser copies them: a line for each block, and a blank one after a paragraph or
+    /// a heading.
     pub fn text(&self) -> String {
         let mut text = String::new();
         let mut last: Option<usize> = None;
@@ -298,7 +296,12 @@ impl Selection {
             let apart =
                 last.is_some_and(|last| last != leaf.run && !self.in_line(last, leaf.run, &holds));
             if apart {
-                text.push('\n');
+                let left = last.is_some_and(|last| {
+                    let of = &self.runs[last].pick.of;
+                    let tag = of.tree.node(of.node).tag.as_ref();
+                    matches!(tag, "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+                });
+                text.push_str(if left { "\n\n" } else { "\n" });
             }
             let words = self.runs[leaf.run].layout.text();
             text.push_str(words.get(leaf.range.clone()).unwrap_or_default());
@@ -692,7 +695,13 @@ pub(crate) fn within() -> Option<Entity<Selection>> {
 }
 
 /// Notes a run as it is placed.
-pub(crate) fn placed(pick: &Pick, layout: &InlineLayout, bounds: Bounds<Pixels>, cx: &mut App) {
+pub(crate) fn placed(
+    pick: &Pick,
+    layout: &InlineLayout,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(selection) = within() else { return };
     let run = Run {
         pick: pick.clone(),
@@ -700,6 +709,12 @@ pub(crate) fn placed(pick: &Pick, layout: &InlineLayout, bounds: Bounds<Pixels>,
         bounds,
         drawn: true,
     };
+    place(&selection, run.clone(), cx);
+    let notes = selection.read(cx).notes.clone();
+    window.note(&notes, move |cx| place(&selection, run.clone(), cx));
+}
+
+fn place(selection: &Entity<Selection>, run: Run, cx: &mut App) {
     let strange = selection.update(cx, |selection, _| {
         if selection.drawing {
             selection.next.push(run);
@@ -715,101 +730,8 @@ pub(crate) fn placed(pick: &Pick, layout: &InlineLayout, bounds: Bounds<Pixels>,
     });
     if strange {
         // Words that weren't there: where they go among the rest is known as all of it is drawn.
+        let selection = selection.clone();
         cx.defer(move |cx| selection.update(cx, |_, cx| cx.notify()));
-    }
-}
-
-/// `part`, a kept part of what is drawn in a [`selectable`] ([`crate::css::kept`]), whose words go on being selected with
-/// those around it while it is copied from the last frame. `drawn` is set each time the part is drawn anew.
-pub fn kept_words(
-    id: impl Into<ElementId>,
-    drawn: Rc<Cell<bool>>,
-    part: impl IntoElement,
-) -> KeptWords {
-    KeptWords {
-        id: id.into(),
-        drawn,
-        part: part.into_any_element(),
-    }
-}
-
-/// See [`kept_words`]. It is laid out as the part is, with no box of its own.
-pub struct KeptWords {
-    id: ElementId,
-    drawn: Rc<Cell<bool>>,
-    part: AnyElement,
-}
-
-impl Element for KeptWords {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        self.drawn.set(false);
-        (self.part.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let selection = within().filter(|selection| selection.read(cx).drawing);
-        let before = (selection.as_ref()).map_or(0, |selection| selection.read(cx).next.len());
-        self.part.prepaint(window, cx);
-        let (Some(selection), Some(id)) = (selection, id) else {
-            return;
-        };
-        let drawn = self.drawn.get();
-        window.with_element_state(id, |keys: Option<Rc<[ElementId]>>, _| {
-            let keys = match keys {
-                Some(keys) if !drawn => {
-                    selection.update(cx, |selection, _| {
-                        let was = (selection.runs.iter())
-                            .filter(|run| keys.contains(&run.pick.key))
-                            .cloned()
-                            .collect::<Vec<_>>();
-                        selection.next.extend(was);
-                    });
-                    keys
-                }
-                _ => (selection.read(cx).next[before..].iter())
-                    .map(|run| run.pick.key.clone())
-                    .collect(),
-            };
-            ((), keys)
-        });
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.part.paint(window, cx);
     }
 }
 
@@ -957,6 +879,7 @@ impl Element for Selectable {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.selection.update(cx, |selection, _| {
             selection.next.clear();
+            selection.notes.empty();
             selection.drawing = true;
         });
         self.within(|child| {

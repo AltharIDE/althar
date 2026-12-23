@@ -21,7 +21,7 @@ pub use gpui_kit::kept;
 
 use super::el::Seat;
 use crate::{
-    primitives::{overlay, provide},
+    primitives::{overlay, provide, retheme},
     text::selection::{self, Selection},
     theme::Theme,
 };
@@ -42,6 +42,8 @@ struct Around {
     read: provide::Read,
     /// The theme, which a part can set anew for what it holds.
     theme: &'static althar_tokens::Theme,
+    /// The page's, where that is one a part set anew: what opens over the window is drawn in it.
+    page: Option<&'static althar_tokens::Theme>,
     layers: overlay::Within,
     selected_in: Vec<Entity<Selection>>,
 }
@@ -61,11 +63,18 @@ impl Around {
 
 impl Surroundings for Kit {
     fn now(&self, cx: &App) -> Rc<dyn Any> {
+        // What these are told as something is laid out isn't told again by a copy, and changes what is beside it.
+        #[cfg(any(test, feature = "test-support"))]
+        assert!(
+            !crate::text::clamp::counts() && !crate::text::inline::asked(),
+            "a kept part is no block of a clamp, nor a box of a line: keep what holds it"
+        );
         Rc::new(Around {
             seat: Seat::now(),
             provided: RefCell::new(provide::all()),
             read: provide::Read::default(),
             theme: cx.global::<Theme>().tokens,
+            page: retheme::around(),
             layers: overlay::Within::now(),
             selected_in: selection::around(),
         })
@@ -78,6 +87,7 @@ impl Surroundings for Kit {
         };
         let same = was.seat == now.seat
             && std::ptr::eq(was.theme, now.theme)
+            && was.page.map(std::ptr::from_ref) == now.page.map(std::ptr::from_ref)
             && was.layers == now.layers
             && was.selected_in == now.selected_in
             && was.gives_the_same(&was.provided.borrow(), &now.provided.borrow());
@@ -125,7 +135,11 @@ impl Surroundings for Kit {
         around.seat.within(|| {
             let given = around.provided.borrow().clone();
             provide::providing_all(given, around.read.clone(), || {
-                (around.layers).run(|| selection::within_all(&around.selected_in, || draw(cx)))
+                (around.layers).run(|| {
+                    selection::within_all(&around.selected_in, || {
+                        retheme::within_page(around.page, || draw(cx))
+                    })
+                })
             })
         });
         if !std::ptr::eq(theme, around.theme) {
@@ -495,10 +509,8 @@ mod tests {
     impl Render for Rows {
         fn render(&mut self, _: &mut Window, _: &mut Context<Rows>) -> impl IntoElement {
             let rows = self.said.iter().enumerate().map(|(at, said)| {
-                let (told, word) = (Rc::new(Cell::new(false)), self.word.clone());
-                let (drawn, said, all) = (told.clone(), *said, self.drawn.clone());
+                let (word, said, all) = (self.word.clone(), *said, self.drawn.clone());
                 let row = kept(("row", at), said, move |_, cx| {
-                    drawn.set(true);
                     all.borrow_mut().push(at);
                     let last = if at == 2 { *word.read(cx) } else { "" };
                     let words = format!("{said}{last}");
@@ -507,7 +519,7 @@ mod tests {
                         .style("height", "20px")
                         .text(words)
                 });
-                El::new().element(selection::kept_words(("words", at), told, row))
+                El::new().element(row)
             });
             let page = El::new().id("page").style("width", "300px").children(rows);
             selection::selectable(&self.selection, page)
@@ -577,6 +589,67 @@ mod tests {
         draw(cx);
         assert_eq!(text(cx), "deux");
         nothing_is_stale(cx);
+    }
+
+    /// Paragraphs each a part, in words selected as one: the first press on them selects them though both were copied as what
+    /// holds them was drawn.
+    #[test]
+    fn text_of_copied_parts_is_selected_by_the_first_press() {
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let selected = selection.clone();
+        let (view, cx) = beside(&mut app, |_, _| El::new());
+        let _ = view;
+        struct Page(Entity<Selection>);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let line = |words: &'static str| {
+                    El::new().element(kept(words, (), move |_, _| {
+                        El::new().style("height", "20px").text(words)
+                    }))
+                };
+                let lines = El::new().id("page").child(line("one")).child(line("two"));
+                El::new().element(selection::selectable(&self.0, lines))
+            }
+        }
+        let page = cx.update(|window, cx| window.replace_root(cx, |_, _| Page(selected)));
+        draw(cx);
+        page.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        let (from, to) = (point(px(1.), px(10.)), point(px(300.), px(30.)));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(selection.read_with(cx, |it, _| it.text()), "one\ntwo");
+    }
+
+    /// A part in a theme made from the page's, drawn alone, opens what it opens over the window in the page's.
+    #[test]
+    fn a_part_drawn_alone_knows_the_page_s_theme() {
+        let mut app = app();
+        let (word, pages) = (app.new(|_| 0), Rc::new(RefCell::new(Vec::new())));
+        let (read, told) = (word.clone(), pages.clone());
+        let (_, cx) = beside(&mut app, move |_, _| {
+            let (read, told) = (read.clone(), told.clone());
+            let part = kept("inside", (), move |_, cx| {
+                read.read(cx);
+                let (page, theme) = (retheme::page(cx), cx.global::<Theme>().tokens);
+                told.borrow_mut().push(std::ptr::eq(page, theme));
+                El::new()
+            });
+            El::new().element(retheme::Retheme::new(|theme| *theme, part))
+        });
+        pages.borrow_mut().clear();
+        word.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        let pages = pages.borrow();
+        assert!(
+            !pages.is_empty() && pages.iter().all(|same| !same),
+            "{pages:?}"
+        );
     }
 
     /// A tip opens in a part pointed at, stays as the part is copied, and goes with the pointer.

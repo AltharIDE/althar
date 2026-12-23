@@ -100,6 +100,30 @@ impl Benches {
         self.board = Some(board);
     }
 
+    /// Both are told the window's width, whichever shows: one opened later starts as wide as the window it was made in says,
+    /// as the web's.
+    fn resized(&self, window: &Window) {
+        let width = f64::from(f32::from(window.viewport_size().width));
+        self.page.resized(width);
+        self.document.resized(width);
+    }
+
+    /// `panel` on a workbench beside what isn't the conversation, as a task's outputs, and how wide it is.
+    pub fn beside(
+        &self,
+        page: bool,
+        window: &mut Window,
+        cx: &mut App,
+        panel: impl FnOnce(f32, &mut Window, &mut App) -> Option<AnyElement>,
+    ) -> Option<(f32, Workbench)> {
+        let bench = if page { &self.page } else { &self.document };
+        self.resized(window);
+        let width = bench.width(None) as f32;
+        let (min, max) = (bench.min() as f32, bench.max(None) as f32);
+        let panel = panel(width, window, cx)?;
+        Some((width, workbench(bench, width, min, max, panel)))
+    }
+
     /// Lays `panel`, drawn at the width it has, beside `face`'s conversation or over the board; `page`, one as wide as a
     /// page is.
     pub fn lay(
@@ -111,21 +135,14 @@ impl Benches {
         panel: impl FnOnce(f32, &mut Window, &mut App) -> Option<AnyElement>,
     ) -> TaskFace {
         let bench = if page { &self.page } else { &self.document };
-        bench.resized(f64::from(f32::from(window.viewport_size().width)));
+        self.resized(window);
         let over = (self.board.as_ref()).and_then(|board| Some((board, board.0.over.get()?)));
         if let Some(board) = &self.board {
             board.0.left.set(false);
         }
         let Some((board, over)) = over else {
-            let width = bench.width(None) as f32;
-            return match panel(width, window, cx) {
-                Some(panel) => face.panel_width(width).panel(workbench(
-                    bench,
-                    width,
-                    bench.min() as f32,
-                    bench.max(None) as f32,
-                    panel,
-                )),
+            return match self.beside(page, window, cx, panel) {
+                Some((width, bench)) => face.panel_width(width).panel(bench),
                 None => face,
             };
         };

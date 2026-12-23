@@ -234,6 +234,13 @@ mod tests {
         hover(on, cx);
         after(Duration::from_millis(400), cx);
         assert!(!peeks(cx), "open beside, it shows none");
+        // Left while it was open beside, it shows none once another is open there.
+        hover(off, cx);
+        after(Duration::from_millis(400), cx);
+        *opened.borrow_mut() = None;
+        cx.update(|window, _| window.refresh());
+        after(Duration::from_millis(400), cx);
+        assert!(!peeks(cx), "left, it isn't wanted any more");
     }
 
     const FILE: &str = r#"{ "kind": "file", "name": "src/a.ts:22-33", "path": "src/a.ts", "byName": false,
@@ -283,6 +290,10 @@ impl gpui_kit::RenderOnce for CodeRef {
             |_, _| false,
         );
         let open = shell.opened.as_ref() == Some(&code_key(&found));
+        // A press can open it before the pointer has rested long enough for its peek: that isn't wanted any more.
+        if open && *peek.read(cx) {
+            peek.update(cx, |peek, _| *peek = false);
+        }
         let peeking = *peek.read(cx) && !open;
         let place = where_of(&found);
         let chip = {
