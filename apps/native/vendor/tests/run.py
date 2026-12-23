@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Runs the own tests of the vendored GPUI and Taffy, patches and all.
+"""Runs the own tests of the vendored GPUI and Taffy, patches and all, and on a Mac those of its platform there.
 
-  python3 apps/native/vendor/tests/run.py                  both
+  python3 apps/native/vendor/tests/run.py                  GPUI's and Taffy's
   python3 apps/native/vendor/tests/run.py gpui <filter>    one of them, and what follows as `cargo test` takes it
+  python3 apps/native/vendor/tests/run.py gpui_platform_macos pasteboard
 
 Neither is a member of the app's workspace, whose lints and lock they don't keep, so a test of theirs runs nowhere else.
-They are copied into a workspace of their own, in Cargo's target folder, with the app's lock and the other vendored
+Each is copied into a workspace of their own, in Cargo's target folder, with the app's lock and the other vendored
 crates, and with Zed's two fonts where GPUI's tests read them: fonts/ here, for these tests alone, each with its licence.
 """
 
@@ -19,7 +20,13 @@ from pathlib import Path
 VENDOR = Path(__file__).resolve().parent.parent
 NATIVE = VENDOR.parent
 SCRATCH = Path(os.environ.get("CARGO_TARGET_DIR", NATIVE / "target")).resolve() / "vendor-tests"
-CRATES = {"gpui": ["--features", "test-support"], "taffy": []}
+CRATES = {
+    "gpui": ["--features", "test-support"],
+    "taffy": [],
+    "gpui_platform_macos": ["--features", "runtime_shaders,test-support"],
+}
+# Those run where none is named: the platform's own needs its system, and is asked for by name there.
+USUAL = ["gpui", "taffy"]
 
 
 def copied(source: Path, to: Path) -> None:
@@ -61,7 +68,7 @@ def main() -> int:
     # The repository's own, where the scratch folder is outside it.
     toolchain = tomllib.loads((NATIVE.parent.parent / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
     failed = 0
-    for crate in asked or CRATES:
+    for crate in asked or USUAL:
         command = ["cargo", "test", "--release", "-p", crate, *CRATES[crate], "--lib", "--no-fail-fast", *rest]
         # A target folder of its own: the app's keeps the same crates built otherwise.
         env = {**os.environ, "CARGO_TARGET_DIR": str(SCRATCH / "target"), "RUSTUP_TOOLCHAIN": toolchain}
