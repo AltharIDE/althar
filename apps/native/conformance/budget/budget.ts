@@ -1,8 +1,9 @@
 /*
  * C4's memory budget (docs/plans/native.md, "C4. Budgets"; budget/README.md). For each scenario named (scenarios.ts):
  * its profile, seeded as the desktop's end-to-end specs seed theirs (seed.ts); the app under test launched on it once
- * to warm V8's compile cache, as a person's launches are after the first of a version, the profile put back with that
- * cache kept; then launched again and brought to the scenario's screen (electron.ts, native.ts); and the window side's
+ * to warm V8's compile cache and, on Linux, Mesa's shaders, as a person's launches are after the first of a version, and
+ * brought to the scenario's screen, its memory there said beside the rest and held to nothing (`first`); the profile put
+ * back with those caches kept; then launched again and brought to the scenario's screen (electron.ts, native.ts); and the window side's
  * memory sampled once the screen has settled, and again after the scenario's interaction where it has one (memory.ts):
  * on Linux each page its processes map counted once among them and divided with none outside (`alone`, which the budget
  * holds to), beside PSS and its parts and USS, each process's share by its role, the runtime left out, and the window
@@ -22,7 +23,7 @@
  * executable (another agent's end-to-end run, from the same build) makes it read low: a phase waits up to --wait
  * seconds for there to be none, and the result says where there was one all the same. --reseed seeds the profiles again rather than putting back the kept ones; --build builds
  * the desktop app first, as `bun run test:e2e` does; --shots saves what the window shows after each phase beside the
- * result. --cold skips the warm launch and launches with no compile cache at all, as the first launch of a version.
+ * result. --cold skips the warm launch and launches with neither cache, as the first launch of a version.
  * The native app's command is, unless given, `althar-native` in Cargo's folder of what ships, `dist` (CARGO_TARGET_DIR, or
  * apps/native/target); --runtime picks its runtime by its command line, and --node gives it the Node to run its runtime
  * on (`ALTHAR_NODE`). --undriven measures the native app's window as it opens where its driver can't take the
@@ -33,7 +34,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { cpus, release, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -109,6 +110,7 @@ if (values.compare) {
   )
   const rows = verdicts.flatMap((one) => one.rows)
   if (rows.length > 0) say(columns([VERDICT_HEAD, ...rows], VERDICT_WORDS).join('\n'))
+  for (const beside of verdicts.flatMap((one) => one.beside)) say(beside)
   for (const problem of verdicts.flatMap((one) => one.problems)) say(`FAIL ${problem}`)
   process.exit(verdicts.every((one) => one.passed) ? 0 : 1)
 }
@@ -211,6 +213,10 @@ const { nativeDriver } = await import('./native')
 /** Where V8 keeps its compiled code in a profile: the runtime's, and Electron's main process's (startup/compileCache.ts). */
 const compiledIn = (home: string) => join(home, 'profile', 'window', 'compile-cache')
 
+/** Whether Mesa kept a shader in its folder: more than the index and the marker it makes as it starts. */
+const keptIn = (shaders: string) =>
+  readdirSync(shaders, { recursive: true, withFileTypes: true }).some((one) => one.isFile() && !['index', 'marker'].includes(one.name))
+
 /** How long a warm launch stays open once ready: the runtime writes its compiled code 5 s after it opens (runtime.ts). */
 const WARM_FOR = 8_000
 
@@ -218,8 +224,8 @@ const WARM_FOR = 8_000
  * A phase: the screen left to settle, and until no program outside the app runs its executable (memory.ts), or for
  * --wait seconds at most; then its samples, each with what the app says its processes are as it is taken.
  */
-const phase = async (name: string, on: Driver): Promise<Phase> => {
-  await Bun.sleep(settle * 1000)
+const phase = async (name: string, on: Driver, taken = count, settling = settle * 1000): Promise<Phase> => {
+  await Bun.sleep(settling)
   const others = foreign(on.root())
   if (others > 0) {
     warn(`Waiting up to ${wait} s for ${others} processes outside the app running its executable to end…`)
@@ -227,7 +233,7 @@ const phase = async (name: string, on: Driver): Promise<Phase> => {
   }
   const samples: Sample[] = []
   const first = performance.now()
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < taken; i++) {
     if (i > 0) await Bun.sleep(every * 1000)
     const roles = await on.roles()
     samples.push(sample(on.root(), on.runtime, roles, (performance.now() - first) / 1000))
@@ -251,29 +257,11 @@ const run = async (scenario: Scenario) => {
           log: join(folder, log),
           ...(values.node === undefined ? {} : { node: values.node }),
         })
+  // Mesa's, which is in the home otherwise and would go back with it: a folder of the run's own for both launches.
+  const shaders = process.platform === 'linux' ? mkdtempSync(join(tmpdir(), 'althar-shaders-')) : undefined
+  if (shaders !== undefined) process.env.MESA_SHADER_CACHE_DIR = shaders
   // The seed's own compile cache is Electron's, from when it was seeded: none is kept, and each app makes its own.
   rmSync(compiledIn(facts.home), { recursive: true, force: true })
-  if (!values.cold) {
-    say('Launching once to warm the compile cache…')
-    const warming = driverOf('native-warm.log')
-    driver = warming
-    try {
-      await warming.launch()
-      await Bun.sleep(WARM_FOR)
-    } finally {
-      driver = undefined
-      await warming.close()
-    }
-    const compiled = mkdtempSync(join(tmpdir(), 'althar-compiled-'))
-    try {
-      if (existsSync(compiledIn(facts.home))) cpSync(compiledIn(facts.home), compiled, { recursive: true })
-      await seeded(scenario, out, false)
-      rmSync(compiledIn(facts.home), { recursive: true, force: true })
-      cpSync(compiled, compiledIn(facts.home), { recursive: true })
-    } finally {
-      rmSync(compiled, { recursive: true, force: true })
-    }
-  }
   const notes: string[] =
     app === 'electron'
       ? ['Launched as the end-to-end specs launch it, through Playwright: its main process carries Playwright’s loader and an inspector.']
@@ -291,6 +279,31 @@ const run = async (scenario: Scenario) => {
       driven = false
       notes.push(`${error.message}: measured as it was.`)
       return undefined
+    }
+  }
+  let first: Phase | undefined
+  if (!values.cold) {
+    say('Launching once to warm the caches…')
+    const warming = driverOf('native-warm.log')
+    driver = warming
+    try {
+      await warming.launch()
+      await taking(warming, scenario.screen)
+      first = await phase('first', warming, 1, Math.max(settle * 1000, WARM_FOR))
+    } finally {
+      driver = undefined
+      await warming.close()
+    }
+    if (app === 'native' && shaders !== undefined && !keptIn(shaders))
+      throw new Error(`Mesa kept no shaders in ${shaders} from the first launch, so the next would be measured compiling them again`)
+    const compiled = mkdtempSync(join(tmpdir(), 'althar-compiled-'))
+    try {
+      if (existsSync(compiledIn(facts.home))) cpSync(compiledIn(facts.home), compiled, { recursive: true })
+      await seeded(scenario, out, false)
+      rmSync(compiledIn(facts.home), { recursive: true, force: true })
+      cpSync(compiled, compiledIn(facts.home), { recursive: true })
+    } finally {
+      rmSync(compiled, { recursive: true, force: true })
     }
   }
   const on = driverOf('native.log')
@@ -321,6 +334,7 @@ const run = async (scenario: Scenario) => {
   } finally {
     driver = undefined
     await on.close()
+    if (shaders !== undefined) rmSync(shaders, { recursive: true, force: true })
   }
   const sharing = Math.max(0, ...phases.map((one) => one.foreign))
   if (sharing > 0)
@@ -355,6 +369,7 @@ const run = async (scenario: Scenario) => {
     },
     timings: Object.fromEntries(Object.entries(timings).map(([name, ms]) => [name, Math.round(ms)])),
     phases,
+    ...(first === undefined ? {} : { first }),
     startedAt,
     driven,
     notes,
