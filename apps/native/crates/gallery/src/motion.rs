@@ -818,7 +818,14 @@ fn file(
             },
             // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where the kit
             // says it (an overlay's panel).
-            Key::Node(id) => match alias(key).filter(|_| !index.contains_key(id)) {
+            Key::Node(id) => match alias(key) {
+                Some(name) if index.contains_key(id) => {
+                    // One of the case's goes by its index, and is one of its class's all the same.
+                    if moves_itself(recorder, key) {
+                        *counted.entry(name.to_owned()).or_default() += 1;
+                    }
+                    continue;
+                }
                 Some(name) => name.to_owned(),
                 None => continue,
             },
