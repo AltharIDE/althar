@@ -1114,7 +1114,8 @@ mod tests {
     #[test]
     fn an_areas_rows_run_to_its_edge() {
         // Kerned, it is narrower than its letters add up to.
-        const WORDS: &str = "How you like agents to work and talk with you: the language to write in";
+        const WORDS: &str =
+            "How you like agents to work and talk with you: the language to write in";
         let mut app = app();
         let held = Rc::new(RefCell::new(SharedString::default()));
         let given = held.clone();

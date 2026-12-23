@@ -20,7 +20,9 @@ use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName as Glyph};
 use althar_kit::motion::{Transform, moved};
 use althar_kit::observe::Observe as _;
-use althar_kit::primitives::{Button, ButtonSize, ButtonVariant, Field, Kbd, Tabbing as _};
+use althar_kit::primitives::{
+    Button, ButtonSize, ButtonVariant, Field, Kbd, Reveal, Revealed, Tabbing as _,
+};
 use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_kit_chrome::finder::Layered;
 use althar_words::words;
@@ -211,6 +213,7 @@ fn stand(stand: &super::model::Stand) -> El {
 /// One row: its icon, its name with what matched darker, quieter facts, where it stands and its key.
 fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
     let (pressed, hovered, selected) = (on.clone(), on.clone(), row.selected);
+    let reveal = morph.reveal.clone();
     let end = row.end.iter().map(|end| match end {
         End::Key(key) => El::new().element(Kbd::new(SharedString::from(key.clone()))),
         // Said on the chosen row, its room kept on every one.
@@ -255,12 +258,13 @@ fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
             })
             .on_click(move |_, window, cx| pressed(FinderIntent::Pick(index), window, cx)))
         .finish(move |row| {
-            row.aria(Aria {
-                active: selected,
-                ..Aria::default()
-            })
-            .observe()
-            .into_any_element()
+            let row = row
+                .aria(Aria {
+                    active: selected,
+                    ..Aria::default()
+                })
+                .observe();
+            Revealed::new(row, selected, &reveal).into_any_element()
         })
         .when(selected, |one| {
             one.element(placed(&morph.places, Part::Selected))
@@ -462,7 +466,8 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
             .id("finder-results")
             .role(Role::ListBox)
             .aria_label(shown.results_label)
-            .overflow_y_scroll())
+            .overflow_y_scroll()
+            .track_scroll(morph.reveal.scroll()))
         .observed()
         .child(
             el(&ONE, "within")
@@ -527,7 +532,7 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
         .role(Role::Dialog)
         .aria_label(shown.label)
         .occlude()
-        .capture_key_down(keys_of(shown.field.is_empty(), on))
+        .capture_key_down(keys_of(shown.field.is_empty(), on, &morph.reveal))
         // Tab asks the coordinator with the words, and Tab again goes back to searching.
         .on_tab(
             move |back, window, cx| {
@@ -610,8 +615,12 @@ impl RenderOnce for Typing {
 }
 
 /// The box's keys, before its field has them; `empty` with nothing in it.
-fn keys_of(empty: bool, on: &On) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
-    let on = on.clone();
+fn keys_of(
+    empty: bool,
+    on: &On,
+    reveal: &Reveal,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    let (on, reveal) = (on.clone(), reveal.clone());
     move |event, window, cx| {
         let key = &event.keystroke;
         let command =
@@ -636,6 +645,12 @@ fn keys_of(empty: bool, on: &On) -> impl Fn(&KeyDownEvent, &mut Window, &mut App
             "left" if empty => FinderIntent::Left { empty },
             _ => return,
         };
+        if matches!(
+            intent,
+            FinderIntent::Move(_) | FinderIntent::First | FinderIntent::Last
+        ) {
+            reveal.ask();
+        }
         on(intent, window, cx);
         window.prevent_default();
         cx.stop_propagation();

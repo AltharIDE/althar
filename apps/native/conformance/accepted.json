@@ -147,6 +147,34 @@
     "by": "native-window-rooms"
   },
   {
+    "case": "thread-docpanel--with-diagrams/*@2",
+    "component": "DocPanel",
+    "rules": ["boxes", "pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
+  },
+  {
+    "case": "thread-markdown--diagram-dark/*@2",
+    "component": "Markdown",
+    "rules": ["boxes", "pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
+  },
+  {
+    "case": "thread-markdown--flowchart/*@2",
+    "component": "Markdown",
+    "rules": ["boxes", "pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
+  },
+  {
+    "case": "thread-markdown--wide-diagram/*@2",
+    "component": "Markdown",
+    "rules": ["pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
+  },
+  {
     "case": "thread-canvas--a-page/*@*",
     "component": "CanvasPanel",
     "threshold": 1,

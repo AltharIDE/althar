@@ -747,10 +747,11 @@ impl RenderOnce for SmallChange {
             .children(team)
             .child(list)
             .children(foot)
-            .child(feel);
-        el(&STYLES, "card")
+            .child(feel.clone());
+        let card = el(&STYLES, "card")
             .attr("data-rhythm", Rhythm::Card.name())
-            .styling(card)
+            .styling(card);
+        feel.felt("card", card, window, cx)
     }
 }
 

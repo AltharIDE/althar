@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Runs the own tests of the vendored GPUI, gpui-base and Taffy, patches and all, and on a Mac those of its platform.
+"""Runs the own tests of the vendored GPUI, gpui-base and Taffy, patches and all, and on a Mac or Windows its platform's.
 
   python3 apps/native/vendor/tests/run.py                  all three's, and on Linux its text system's
   python3 apps/native/vendor/tests/run.py gpui <filter>    one of them, and what follows as `cargo test` takes it
   python3 apps/native/vendor/tests/run.py gpui_platform_macos pasteboard
+  python3 apps/native/vendor/tests/run.py gpui_platform_windows direct_write
 
 Neither is a member of the app's workspace, whose lints and lock they don't keep, so a test of theirs runs nowhere else.
 Each is copied into a workspace of their own, in Cargo's target folder, with the app's lock and the other vendored
@@ -28,6 +29,7 @@ CRATES = {
     # What the app's fields, lists and overlays stand on.
     "gpui-base": ["--features", "test-support"],
     "gpui_platform_macos": ["--features", "runtime_shaders,test-support"],
+    "gpui_platform_windows": ["--features", "test-support"],
 }
 # Whose tests find what they drew by `debug_bounds`, which a release build leaves out but with its assertions on.
 ASSERTS = {"gpui-base"}

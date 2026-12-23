@@ -811,6 +811,14 @@ impl TextMeasure {
         let cut_alone = text_style.line_clamp.is_none() && matches!(runs, Cow::Owned(_));
         let len = text.len();
 
+        // Its min-content width breaks no word where only a word too wide for its line breaks.
+        let least = known_dimensions.width.is_none()
+            && available_space.width == crate::AvailableSpace::MinContent;
+        let overflow_wrap = match text_style.overflow_wrap {
+            crate::OverflowWrap::BreakWord if least => crate::OverflowWrap::Normal,
+            overflow_wrap => overflow_wrap,
+        };
+
         // Text that fails to shape is measured as empty.
         let (mut lines, len) = window
             .text_system()
@@ -819,7 +827,7 @@ impl TextMeasure {
                 font_size,
                 &runs,
                 wrap_width, // Wrap if we know the width.
-                text_style.overflow_wrap,
+                overflow_wrap,
                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
             )
             .log_err()
@@ -1664,9 +1672,11 @@ mod tests {
                 size.width
             };
             // Its widest run between break opportunities, "tastemakers-", 12 letters of 6px;
-            // where it may break anywhere, a letter.
+            // where it may break anywhere, a letter. A word that breaks only where it is too wide for
+            // its line counts whole.
             assert_eq!(measure_with(crate::OverflowWrap::Normal), crate::px(72.));
             assert_eq!(measure_with(crate::OverflowWrap::Anywhere), crate::px(6.));
+            assert_eq!(measure_with(crate::OverflowWrap::BreakWord), crate::px(72.));
         });
     }
 
