@@ -1797,6 +1797,15 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus_next_in(container, false, cx);
 }
 
+/// [`focus_first`] as a dialog or a popover opens, which shows its top whatever has the focus in it (Radix's
+/// `preventScroll`).
+pub fn focus_first_opened(container: &FocusHandle, window: &mut Window, cx: &mut App) {
+    container.focus(window, cx);
+    if let Some(first) = window.next_tab_stop_in(container, false) {
+        first.focus(window, cx);
+    }
+}
+
 thread_local! {
     /// The content of each popover and menu drawn, and what opens it.
     static OPENERS: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
@@ -1908,7 +1917,12 @@ impl Element for Layered {
         window.set_focus_handle(&within, cx);
         let overlays = &mut cx.default_global::<Overlays>().0;
         let past = overlays.len().saturating_sub(OVERLAYS_KEPT);
-        overlays.drain(..past);
+        let mut at = 0;
+        // One open for long may be copied from frame to frame, and stands in each all the same.
+        overlays.retain(|overlay| {
+            at += 1;
+            at > past || overlay.is_rendered(window)
+        });
         overlays.push(within);
         crate::observe::in_layer(|| self.0.prepaint(window, cx));
     }
