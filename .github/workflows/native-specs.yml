@@ -204,11 +204,16 @@ jobs:
           security list-keychains -d user -s "$keychain"
           security default-keychain -d user -s "$keychain"
           echo "ALTHAR_E2E_ISOLATED_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
-          # Both apps may read it without asking, as desktop.yml's native pairing has it for Electron.
+          # The item both apps read, made before either is there to make its own, which the other would have to ask for: under
+          # the name both give it, open to both, each named by what it is as neither is signed by anyone (moves/sealing.ts).
           electron="$(node -p 'require("electron")')"
+          cdhash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+          both="cdhash:$(cdhash "$electron"),cdhash:$(cdhash "$ALTHAR_NATIVE_APP")"
+          # The unpackaged Electron may ask under its own name before Althar's is said.
           for application in Electron Althar; do
-            security add-generic-password -a "$application" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" \
+            security add-generic-password -a "$application Key" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" \
               -T "$electron" -T "$ALTHAR_NATIVE_APP" "$keychain"
+            security set-generic-password-partition-list -S "$both" -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null
           done
       - name: Pairing, on the system's keyring
         if: ${{ !cancelled() && inputs.electron && matrix.part == 1 }}
