@@ -552,6 +552,8 @@ impl WindowView {
         let now = self.now(cx);
         self.keep_tab(&place, cx);
         self.navigator.go(place, now, ready);
+        // One removed keeps its tab only while the window is on it.
+        self.seed_tabs(cx);
         if self.navigator.opening() {
             self.shows = Shows::Before;
             self.look(cx);
@@ -972,7 +974,11 @@ impl WindowView {
         };
         let known: BTreeSet<String> = projects.iter().map(|project| project.id.clone()).collect();
         let before = self.tabs.kept();
-        self.tabs.seed(tabs::first_open(&projects), &known);
+        let current = Some(self.navigator.asked())
+            .filter(|asked| asked.workspace == self.on)
+            .and_then(|_| self.current_tab());
+        self.tabs
+            .seed(tabs::first_open(&projects), &known, current.as_deref());
         if self.tabs.kept() != before {
             self.tabs_kept();
         }
