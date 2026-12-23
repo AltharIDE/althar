@@ -291,6 +291,49 @@ jobs:
           cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
           --test-threads=1
 
+  # What moves with a person from the Electron app: the shipped Electron and the native app open each other's sealed sign-ins,
+  # with either's key, against each system's own keyring; and opening at login, turned on, read back from the system and
+  # turned off, on Windows the same switch Electron's is.
+  moves:
+    name: Moving from Electron (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools xvfb xauth
+          libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+      - run: rustup show
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: ./.github/actions/electron
+      - run: cargo build --locked --release -p althar-shell --examples
+      - if: runner.os != 'Linux'
+        timeout-minutes: 8
+        run: node scripts/moves/sealing.ts
+      - if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: >-
+          xvfb-run -a dbus-run-session -- sh -c
+          'printf pw | gnome-keyring-daemon --unlock --components=secrets && node scripts/moves/sealing.ts'
+      - if: ${{ !cancelled() && runner.os != 'Linux' }}
+        timeout-minutes: 5
+        run: node scripts/moves/login.ts
+
   # The end-to-end specs both apps share, on the native app as a person starts it: what stands for trying it by hand on
   # each system. A slice of them, grown as each passes on all three.
   specs:

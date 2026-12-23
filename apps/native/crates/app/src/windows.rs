@@ -288,13 +288,12 @@ impl Shell {
             move |cx| !asks.quitting.get() && asks.view_of(HERE, cx).is_some(),
             cx,
         );
-        let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
+        let elsewhere = self.elsewhere.clone();
         let async_cx = cx.to_async();
         let editors = move |id: &str| {
             let one = elsewhere.saved_of(id)?;
             Some(Rc::new(editors_elsewhere::AppEditorsElsewhere {
                 reach: one.reach,
-                workspaces: workspaces.clone(),
                 cx: async_cx.clone(),
             }) as Rc<dyn WorkspaceEditors>)
         };
