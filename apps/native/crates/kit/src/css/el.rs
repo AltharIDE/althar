@@ -1244,6 +1244,16 @@ impl Look {
         self.moves() != crate::observe::Moves::default()
     }
 
+    /// Whether it is a stacking context for how it is drawn. A transition of its colours alone, running or just
+    /// ended, makes none, as it makes none in CSS.
+    fn stacks_apart(&self) -> bool {
+        let moves = self.moves();
+        crate::observe::Moves {
+            ran: false,
+            ..moves
+        } != crate::observe::Moves::default()
+    }
+
     fn mix(&self, to: &Look, progress: f32) -> Look {
         let none = Shadows(Vec::new());
         Look {
@@ -3769,7 +3779,7 @@ impl Build {
                 .fade
                 .as_ref()
                 .is_some_and(|fades| !fades.is_empty())
-            || look.drawn_apart();
+            || look.stacks_apart();
         Some(match level.or(holds_in.then_some(0)) {
             Some(level) => Stacked {
                 child: element,
@@ -5273,6 +5283,21 @@ mod tests {
             let red = last.is_some_and(|colour| colour.to_rgb().r > 0.5);
             assert_eq!(red, over, "{last:?}");
         }
+    }
+
+    #[test]
+    fn a_colour_transition_makes_no_stacking_context() {
+        let still = || Look::of(&Css::default(), 16.);
+        let eased = Look {
+            ran: true,
+            ..still()
+        };
+        assert!(eased.drawn_apart() && !eased.stacks_apart());
+        let faded = Look {
+            opacity: 0.5,
+            ..still()
+        };
+        assert!(faded.stacks_apart());
     }
 
     /// A button's `:active` is followed where its component doesn't say it, and its `transform` eased as its
