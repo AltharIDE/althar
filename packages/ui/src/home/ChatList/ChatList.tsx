@@ -137,7 +137,7 @@ function Row({ chat, current, t, ways }: { chat: ChatListItem; current: boolean;
       <span className={s.glyph}>
         <Icon name={pinned ? 'pin' : 'chat'} size={14} />
       </span>
-      <span className={s.name} title={chat.title}>
+      <span dir="auto" className={s.name} title={chat.title}>
         {chat.title}
       </span>
       {state !== '' && <VisuallyHidden>{t.after(state)}</VisuallyHidden>}

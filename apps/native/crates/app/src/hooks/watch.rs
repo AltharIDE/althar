@@ -175,7 +175,10 @@ pub async fn moving(
     let area = [at(x), at(y), at(x + width), at(y + height)];
     let mut watched = Watched::default();
     let by = Instant::now() + Duration::from_millis(ms);
-    while Instant::now() < by {
+    // A slow computer takes fewer, and is given as long again for as many as tell what moves.
+    let enough = (ms / 150 + 1) as u32;
+    let latest = by + Duration::from_millis(ms);
+    while Instant::now() < by || (watched.captures < enough && Instant::now() < latest) {
         let picture = crate::picture::on_screen(window, cx)
             .await
             .ok_or("the window's pixels can't be read")?;

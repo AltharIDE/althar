@@ -1744,7 +1744,7 @@ impl Element for List {
 
         // Its own content scrolls down whatever its style says, and has the room of a scrollbar taken from it here.
         style.overflow = point(Overflow::Hidden, Overflow::Scroll);
-        let gutter = scrollbars::gutter(&style, cx);
+        let gutter = scrollbars::gutter(&style, window.page_zoom(), cx);
         let insets = content_insets(&style, bounds.size, window.rem_size());
 
         let mut autoscroll = true;

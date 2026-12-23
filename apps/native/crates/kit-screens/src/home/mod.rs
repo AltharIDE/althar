@@ -369,26 +369,25 @@ impl RenderOnce for Home {
                     window,
                     cx,
                 );
-                let mut page = el(&STYLES, "page")
-                    // As tall as what it is laid in, which `.middle`'s share of it is worked out of: GPUI's layout takes no
-                    // height from a part's insets for what is inside it.
-                    .style("height", "100%")
-                    .on(div().id((id.clone(), "page")).overflow_y_scroll())
-                    .children(
-                        self.elsewhere
-                            .map(|elsewhere| el(&STYLES, "elsewhere").element(elsewhere)),
-                    )
-                    // `min-height: calc(46% + 38px)`: the engine takes a share or px, so the px stand over it.
-                    .child(El::new().style("height", "38px").style("flex-shrink", "0"))
-                    .child(el(&STYLES, "middle").style("min-height", "46%").children(
-                        self.ask.into_iter().enumerate().map(|(at, one)| {
-                            let key = SharedString::from(format!("ask-{at}"));
-                            El::new().element(match arrives.any() {
-                                true => arrives.piece(key, div().child(one)),
-                                false => one.into_any_element(),
-                            })
-                        }),
-                    ));
+                let mut page =
+                    el(&STYLES, "page")
+                        // As tall as what it is laid in, which `.middle`'s share of it is worked out of: GPUI's layout takes no
+                        // height from a part's insets for what is inside it.
+                        .style("height", "100%")
+                        .on(div().id((id.clone(), "page")).overflow_y_scroll())
+                        .children(
+                            self.elsewhere
+                                .map(|elsewhere| el(&STYLES, "elsewhere").element(elsewhere)),
+                        )
+                        .child(el(&STYLES, "middle").children(
+                            self.ask.into_iter().enumerate().map(|(at, one)| {
+                                let key = SharedString::from(format!("ask-{at}"));
+                                El::new().element(match arrives.any() {
+                                    true => arrives.piece(key, div().child(one)),
+                                    false => one.into_any_element(),
+                                })
+                            }),
+                        ));
                 if waits {
                     let needs =
                         el(&STYLES, "needs")
