@@ -82,12 +82,12 @@ fn a_consumers_class_stands_on_the_text() {
     let mut app = app();
     let cx = open(&mut app, |_, _| {
         Markdown::new("said", "Two words.")
-            .class(&super::STYLES, "panel")
+            .class(&super::STYLES, "oneLine")
             .into_any_element()
     });
     let dom = cx.update(|window, _| althar_kit::observe::dom(window));
     let root = (dom.iter()).find(|one| one.classes.iter().any(|class| &**class == "md"));
-    assert!(root.is_some_and(|root| root.classes.iter().any(|class| &**class == "panel")));
+    assert!(root.is_some_and(|root| root.classes.iter().any(|class| &**class == "oneLine")));
 }
 
 #[test]
