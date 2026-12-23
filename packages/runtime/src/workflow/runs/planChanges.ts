@@ -115,14 +115,17 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
   /**
    * A review round held for a usage limit given to the reviewer now named, by the held card's own Hand over: `handed`. `kept`,
    * held still, on that very agent and model, whose reset it waits for; `gone`, not held any more, as where the reset or the
-   * person's Hand over came first: the round is that reviewer's, and nothing starts twice.
+   * person's Hand over came first: the round is that reviewer's, and nothing starts twice. The hold names the model it ran on,
+   * where a plan may name none, for the agent's own default: `was`, the reviewer planned until now, says that one is the same.
    */
-  const handHeldReview = (taskId: string, reviewer: PlanStep, actorId: ActorId) =>
+  const handHeldReview = (taskId: string, reviewer: PlanStep, was: PlanStep | undefined, actorId: ActorId) =>
     Effect.gen(function* () {
       const held = yield* heldReview(taskId)
       if (held === undefined) return 'gone' as const
       const hold = yield* decodeHold(held.output ?? '').pipe(Effect.orElseSucceed(() => undefined))
-      if (hold?.heldFor === reviewer.agentId && (hold.model ?? null) === (reviewer.model ?? null)) return 'kept' as const
+      const model = reviewer.model ?? null
+      const asPlanned = was?.agentId === reviewer.agentId && (was.model ?? null) === model
+      if (hold?.heldFor === reviewer.agentId && ((hold.model ?? null) === model || asPlanned)) return 'kept' as const
       const answer = {
         kind: 'retry' as const,
         agentId: reviewer.agentId,
@@ -596,7 +599,8 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
             : ('now' as const)
           : ('now' as const)
       // Its plan names the reviewer by now, so whichever way the held round starts again, it is one review.
-      const held = wasHeld && wantedReview !== undefined ? yield* handHeldReview(input.taskId, wantedReview, input.actorId) : undefined
+      const held =
+        wasHeld && wantedReview !== undefined ? yield* handHeldReview(input.taskId, wantedReview, review, input.actorId) : undefined
       yield* touchCard(input.taskId)
       // A review added where its run is over, or at its ending, has no round to come in it: where its work is up in an open
       // pull request, it reads the head now; where it isn't, Ship reviews it before sending it up.

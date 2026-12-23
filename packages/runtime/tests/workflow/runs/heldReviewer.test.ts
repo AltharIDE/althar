@@ -18,7 +18,20 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { atReset, callTool, fakeConnectors, HOST, hosted, items, later, onTestClock, runtime, until, withWork } from '../../support/support'
+import {
+  atReset,
+  callTool,
+  fakeConnectors,
+  HOST,
+  hosted,
+  items,
+  later,
+  notices,
+  onTestClock,
+  runtime,
+  until,
+  withWork,
+} from '../../support/support'
 
 /*
  * A review round held for its reviewer's usage limit has no reviewer at it: changing the reviewer, by any way in, gives the
@@ -158,11 +171,12 @@ const ways: ReadonlyArray<{
     name: 'answer_stuck_step’s hand_on',
     change: (task) =>
       Effect.gen(function* () {
-        // Nothing asks the person, so its other answers have nothing to answer: it says which one does.
-        assert.match(
-          yield* callTool(task.access, 'answer_stuck_step', { task: task.slug, answer: 'again', why: 'the person asked' }),
-          /held for a usage limit, not stuck: hand_on/,
-        )
+        // Nothing asks the person, so its other answers have nothing to answer: it says which one does, and which tool skips it.
+        for (const answer of ['again', 'skip_review'])
+          assert.match(
+            yield* callTool(task.access, 'answer_stuck_step', { task: task.slug, answer, why: 'the person asked' }),
+            /held for a usage limit, not stuck: answer it with hand_on, .* or call the skip_review tool/,
+          )
         const said = yield* callTool(task.access, 'answer_stuck_step', {
           task: task.slug,
           answer: 'hand_on',
@@ -171,6 +185,9 @@ const ways: ReadonlyArray<{
           why: 'the person asked',
         })
         assert.match(said, /held for a usage limit, goes to .* now\./)
+        // Its line, in the task's thread and the coordinator's, says what it handed on.
+        assert.isTrue((yield* notices(task.threadId)).some((line) => line.title?.includes('handed the held step on') === true))
+        assert.isTrue((yield* notices(task.access.threadId)).some((line) => line.title?.startsWith('Handed on the held step of') === true))
       }),
   },
 ]
@@ -200,10 +217,30 @@ describe('a review held for a usage limit, its reviewer changed', () => {
       const sql = yield* SqlClient.SqlClient
       const [held] = yield* sql<{ output: string }>`SELECT output FROM node_attempts WHERE state = 'held'`
       const { heldFor, model } = JSON.parse(held?.output ?? '{}') as { heldFor: string; model: string | null }
-      const changed = yield* changeReviewer(task.taskId, { ...step('review', heldFor, model), effort: 'high' })
-      assert.isUndefined(changed.review?.handed)
-      assert.deepStrictEqual(yield* rounds(task.taskId), [{ state: 'held', holdReason: 'usage_limit' }])
+      // Planned on the agent's default, which the hold names: the effort alone changed, and then the same model by its name.
+      assert.isNotNull(model)
+      for (const same of [
+        { ...step('review', heldFor), effort: 'high' },
+        { ...step('review', heldFor, model), effort: 'low' },
+      ]) {
+        const changed = yield* changeReviewer(task.taskId, same)
+        assert.isDefined(changed.review)
+        assert.isUndefined(changed.review?.handed)
+        assert.deepStrictEqual(yield* rounds(task.taskId), [{ state: 'held', holdReason: 'usage_limit' }])
+      }
       assert.lengthOf(github.changes, 0)
+      // Another model of the same agent is another reviewer: handed over.
+      assert.isTrue((yield* changeReviewer(task.taskId, step('review', heldFor, 'large'))).review?.handed)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('goes on without a review through the skip_review tool, as the refusal says', () => {
+    const { working, layer } = onGitHub({ codex: { outOfUsage: { until: Date.now() + HOUR } } })
+    return Effect.gen(function* () {
+      const task = yield* heldReview(working)
+      yield* callTool(task.access, 'skip_review', { task: task.slug, why: 'the person asked' })
+      yield* readyWithItsPullRequest(task.projectId)
+      assert.deepStrictEqual(yield* reviewers(task.threadId), [])
     }).pipe(Effect.provide(layer))
   })
 

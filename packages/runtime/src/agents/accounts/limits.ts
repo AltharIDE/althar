@@ -105,6 +105,10 @@ export interface Short extends Room {
   readonly rule: UsageLimit
 }
 
+/** Whether two resets are one: an agent's error gives its reset to the second, a reading to the millisecond, a moment apart. */
+const sameReset = (one: string | null, other: string | null): boolean =>
+  one !== null && other !== null && Math.abs(Date.parse(one) - Date.parse(other)) < 60_000
+
 /** A window as a sentence names it: "five-hour limit", "weekly Opus limit". */
 export const windowWords = (room: Pick<Room, 'kind' | 'label'>): string => {
   const length = { five_hour: 'five-hour', weekly: 'weekly', monthly: 'monthly', other: '' }[room.kind]
@@ -897,20 +901,30 @@ export class Limits extends Context.Service<
           for (const account of yield* allowed(agentId, projectId))
             if ((yield* signIns.cached(account))?.status !== 'signed_out') open.push(account)
           const lacking = model === undefined ? [] : yield* models.lacking(agentId, model)
-          const found: Array<Room> = []
+          const found: Array<{ readonly room: Room; readonly until: string }> = []
           // As `runnable`: where the project doesn't rotate, only the first can take the work.
           for (const account of (yield* rotating(projectId)) ? open : open.slice(0, 1)) {
             if (lacking.includes(account.id)) continue
             const out = Option.getOrUndefined(yield* outOf(account))
             const room = Option.getOrUndefined(yield* roomOf(account, model))
-            // Out with nothing read of it, it is no way to more room, and there is no figure to say.
-            if (out !== undefined && room === undefined) continue
-            if (room === undefined || (out === undefined && room.leftPercent >= SHORT)) return Option.none<Short>()
-            found.push(out === undefined ? room : { ...room, leftPercent: 0, resetsAt: out.resetsAt })
+            if (out !== undefined) {
+              // Nothing is left whatever was read last, if anything was. The limit it ran out of is named only where the reading
+              // is of that very window, by its reset: the tightest one read may be another.
+              const { kind, label } =
+                room !== undefined && sameReset(room.resetsAt, out.resetsAt) ? room : { kind: 'other' as const, label: null }
+              found.push({
+                room: { agentId, accountId: account.id, leftPercent: 0, resetsAt: out.resetsAt, kind, label },
+                until: out.until,
+              })
+              continue
+            }
+            if (room === undefined || room.leftPercent >= SHORT) return Option.none<Short>()
+            found.push({ room, until: '' })
           }
-          const [most] = found.toSorted((a, b) => b.leftPercent - a.leftPercent)
+          // The most room, or, with every one out, the first back, as `out` picks it.
+          const [most] = found.toSorted((a, b) => b.room.leftPercent - a.room.leftPercent || a.until.localeCompare(b.until))
           if (most === undefined) return Option.none<Short>()
-          return Option.some<Short>({ ...most, rule: usageLimitOf((yield* policies.current(projectId as ProjectId)).rules) })
+          return Option.some<Short>({ ...most.room, rule: usageLimitOf((yield* policies.current(projectId as ProjectId)).rules) })
         })
 
       const choices = (input: {

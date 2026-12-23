@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { Ids, newId } from '@althar/domain'
 import type { UsageWindow } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
@@ -32,6 +33,18 @@ const reading = (accountId: string, agentId: string, windows: ReadonlyArray<Usag
     yield* sql`
       INSERT INTO plan_usage_readings ${sql.insert({ accountId, agentId, source: 'agent', plan: null, windows: JSON.stringify(windows), observedAt: new Date().toISOString() })}
       ON CONFLICT (account_id) DO UPDATE SET windows = excluded.windows`
+  })
+
+/** The account's agent said it ran out of usage, until `resetsAt` where it said one. */
+const ranOut = (accountId: string, agentId: string, resetsAt?: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const { deviceId } = yield* Instance
+    const principalId = yield* newId(Ids.principal)
+    const observedAt = new Date().toISOString()
+    yield* sql`INSERT INTO principals ${sql.insert({ id: principalId, agentId, accountId, deviceId, subjectHint: 'Fake sign-in', authMode: 'vendor_cli', observedAt })}`
+    const windows = JSON.stringify([{ kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }) }])
+    yield* sql`INSERT INTO account_statuses ${sql.insert({ id: yield* newId(Ids.accountStatus), principalId, state: 'limited', windows, source: 'error', observedAt })}`
   })
 
 /** This much of the five hours left, until then, and plenty of the week. */
@@ -134,6 +147,77 @@ describe('a plan on a model short of usage', () => {
       // Kept to its first account, the other's room is no use to it.
       yield* (yield* Policies).setAccounts(projectId, { rotate: false }, instance.personId)
       assert.strictEqual((yield* plan('codex', 'claude-code')).short?.[0]?.leftPercent, 2)
+    }).pipe(Effect.provide(layer)),
+  )
+
+  it.live('says an agent that ran out has nothing left until it is back, though nothing was read of it', () =>
+    Effect.gen(function* () {
+      const { plan } = yield* drafted('wait')
+      const resetsAt = new Date(Date.now() + HOUR).toISOString()
+      yield* ranOut(yield* first('codex'), 'codex', resetsAt)
+      const { told, short } = yield* plan('claude-code', 'codex')
+      assert.deepStrictEqual(short, [
+        {
+          step: 'review',
+          agentId: 'codex',
+          model: 'large',
+          leftPercent: 0,
+          resetsAt,
+          kind: 'other',
+          label: null,
+          rule: 'wait',
+          atStart: true,
+        },
+      ] as never)
+      assert.match(told, /Fake codex has 0% of its limit left, until .*\. Started before then, the review waits for the reset/)
+    }).pipe(Effect.provide(layer)),
+  )
+
+  it.live('names the limit an agent ran out of only where the one read is that one, by its reset', () =>
+    Effect.gen(function* () {
+      const { plan } = yield* drafted('wait')
+      const codex = yield* first('codex')
+      const back = Date.now() + HOUR
+      const week = new Date(back + 100 * HOUR).toISOString()
+      // The week was the tightest read, and it is the five hours that ran out since.
+      yield* reading(codex, 'codex', [{ kind: 'weekly', usedPercent: 85, resetsAt: week }])
+      yield* ranOut(codex, 'codex', new Date(back).toISOString())
+      const other = (yield* plan('codex', 'claude-code')).short?.[0]
+      assert.deepStrictEqual([other?.leftPercent, other?.kind, other?.resetsAt], [0, 'other', new Date(back).toISOString()])
+      // Read as the tightest, a moment off the error's own reset: it is that one.
+      yield* reading(codex, 'codex', left(12, new Date(back - 400).toISOString()))
+      const same = (yield* plan('codex', 'claude-code')).short?.[0]
+      assert.deepStrictEqual([same?.leftPercent, same?.kind], [0, 'five_hour'])
+    }).pipe(Effect.provide(layer)),
+  )
+
+  it.live('asks the person rather than waits for a reset nobody knows', () =>
+    Effect.gen(function* () {
+      const { plan } = yield* drafted('wait')
+      yield* ranOut(yield* first('codex'), 'codex')
+      const { told, short } = yield* plan('codex', 'claude-code')
+      assert.deepStrictEqual(
+        short?.map((one) => [one.leftPercent, one.resetsAt, one.rule]),
+        [[0, null, 'ask']],
+      )
+      assert.match(told, /has 0% of its limit left\. As it starts, the person is asked/)
+    }).pipe(Effect.provide(layer)),
+  )
+
+  it.live('says the work goes to another model where the project moves it on, and goes by the account back first', () =>
+    Effect.gen(function* () {
+      const { projectId, plan } = yield* drafted('move')
+      const soon = new Date(Date.now() + HOUR).toISOString()
+      const work = yield* (yield* Accounts).add({ agentId: 'codex', name: 'work', folder: mkdtempSync(join(tmpdir(), 'althar-short-')) })
+      yield* (yield* Policies).setAccounts(projectId, { rotate: true }, (yield* Instance).personId)
+      yield* ranOut(yield* first('codex'), 'codex', new Date(Date.now() + 5 * HOUR).toISOString())
+      yield* ranOut(work.id, 'codex', soon)
+      const { told, short } = yield* plan('codex', 'claude-code')
+      assert.deepStrictEqual(
+        short?.map((one) => [one.leftPercent, one.resetsAt, one.rule]),
+        [[0, soon, 'move']],
+      )
+      assert.match(told, /goes to another model with room, where there is one, as this project's rule says\./)
     }).pipe(Effect.provide(layer)),
   )
 
