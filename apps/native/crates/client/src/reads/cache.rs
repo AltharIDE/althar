@@ -267,11 +267,12 @@ impl Entry {
             .collect()
     }
 
-    /// Those that show whether it is being read.
+    /// Those that show whether it is being read: the ones that said so, and, where it failed, all of them, whose Try again
+    /// is busy while it is read again.
     fn following(&self) -> Vec<Rc<dyn Fn()>> {
         self.watchers
             .iter()
-            .filter(|watcher| watcher.follows)
+            .filter(|watcher| watcher.follows || self.failed.is_some())
             .map(|watcher| watcher.told.clone())
             .collect()
     }
