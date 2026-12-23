@@ -149,7 +149,7 @@ test('clones a repository from GitHub, and puts a new one on GitHub as it is mad
     await expect(page.getByText('On GitHub, at kestrel/api. Tasks open pull requests there.')).toBeVisible()
     await shoot(page, '08-clone-chosen')
     // Into where the person keeps code, ~/code here, said under the list, and changed there.
-    await expect(page.getByText('Into ~/code')).toBeVisible()
+    await expect(page.getByText(`Into ${join('~', 'code')}`)).toBeVisible()
     await page.getByRole('button', { name: /^Create Api/ }).click()
     await expect(page.getByRole('heading', { name: 'Api', level: 1 })).toBeVisible()
     expect(existsSync(join(home, 'code', 'api', 'README.md'))).toBe(true)
@@ -233,7 +233,8 @@ test('a task finished in a project only on this computer merges here, or puts th
   const remote = join(home, 'remotes', 'kestrel.git')
   git(home, 'init', '--quiet', '--bare', remote)
   const address = 'https://github.test/you/kestrel.git'
-  writeFileSync(join(home, '.gitconfig'), `[url "${remote}"]\n\tpushInsteadOf = ${address}\n`, { flag: 'a' })
+  // In git’s config a backslash escapes what follows it.
+  writeFileSync(join(home, '.gitconfig'), `[url "${remote.replaceAll('\\', '/')}"]\n\tpushInsteadOf = ${address}\n`, { flag: 'a' })
   const app = await launch(home, { ALTHAR_FAKE_REMOTE_KESTREL: address })
   const page = app.window
   try {
@@ -379,7 +380,7 @@ test('the first run clones an empty repository from GitHub, gives it a first com
     await page.getByRole('button', { name: 'Done' }).click()
     await page.getByRole('button', { name: 'Clone kestrel/api' }).click()
     await expect(page.getByRole('button', { name: 'Chosen kestrel/api' })).toBeVisible()
-    await expect(page.getByText('Into ~/code')).toBeVisible()
+    await expect(page.getByText(`Into ${join('~', 'code')}`)).toBeVisible()
     await shoot(page, '16-first-run-clone-chosen')
     await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '16-first-run-clone-chosen-dark')
