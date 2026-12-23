@@ -59,8 +59,8 @@ none of the cookies the Electron app kept for pages.
 | `preferences` | 8 | 1 | 0 | 0 |
 | `report` | 12 | 0 | 0 | 0 |
 | `system` | 14 | 1 | 0 | 2 |
-| `updates` | 7 | 1 | 0 | 0 |
-| all | 486 | 8 | 1 | 33 |
+| `updates` | 8 | 0 | 0 | 0 |
+| all | 487 | 7 | 1 | 33 |
 
 ## boot.ts
 
@@ -1323,6 +1323,6 @@ none of the cookies the Electron app kept for pages.
 | mac: signed as the running app, put in place; installs on quit or restart (mac) | yes | Own codesign/ditto rather than Squirrel; refuses under AppTranslocation or an unwritable folder; swapped at quit | shell/updates/install.rs:202,239,263 | ut:install.rs | its unit tests: Linux, macOS, Windows |
 | Windows: NSIS run silently at quit, reopened after a restart (win) | yes | Checks SHA-512 only; once builds carry a publisherName (unsigned now) Electron would check it, native doesn't | shell/updates/install.rs:119,138 | ut:install.rs | its unit tests: Linux, macOS, Windows |
 | Linux: AppImage only (APPIMAGE); deb/rpm none (linux) | yes |  | shell/updates/install.rs:28,336 | ut:install.rs, updater.rs | its unit tests: Linux, macOS, Windows |
-| Downloads by difference (blockmaps, electron-updater's own) | partly | Whole file each time | shell/updates/updater.rs:180 | ut:updater.rs | its unit tests: Linux, macOS, Windows |
+| Downloads by difference (blockmaps, electron-updater's own) | yes | each part is one request, not several in one; anything that doesn't fit brings the whole down. A release has to carry Windows' and the Mac's .blockmap | shell/updates/updater.rs:180 | updates_difference.rs (6); difference.rs (3); package smoke | Linux, against a server of the test's own |
 | Check for Updates… in the mac menu and About; dialog says what it found; Restart/Later (mac mostly) | yes |  | app/updating.rs:29,46; shell/updates/mod.rs:400 | updates/mod.rs, windows/menu.rs; its window as e2e runtimeStops opens one | its unit tests: Linux, macOS, Windows |
 | Every window told as it changes; quit question names a ready update | yes |  | app/window_host.rs:204; shell/services.rs:276 | none (update.spec is about the store's move, not the updater) | nowhere |
