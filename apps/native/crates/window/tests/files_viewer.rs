@@ -101,9 +101,9 @@ fn opens_beside_the_thread_by_althars_copy_of_it_which_no_app_opens() {
 #[test]
 fn opens_from_a_worker_too_with_no_app_here_to_open_it_in() {
     let opened = opened();
-    let app = OwnApp::new(opened.workspace.clone(), Some("th1"), true, &opened.scope);
+    let app = OwnApp::new(opened.workspace.clone(), Some("th1"), true, &opened.scope).map(Rc::new);
     assert!(app.is_none());
-    assert_eq!(viewed_in(app.as_ref(), "/w/kestrel/art/logo.avif"), None);
+    assert!(viewed_in(app.as_ref(), "/w/kestrel/art/logo.avif").is_none());
 }
 
 #[test]
@@ -129,8 +129,10 @@ fn says_where_its_own_app_didnt_open_until_it_is_asked_for_again() {
     opened
         .calls
         .answer_with::<althar_contract::calls::OpenCode>(false);
-    let app = OwnApp::new(opened.workspace.clone(), Some("th1"), false, &opened.scope).unwrap();
-    app.open(path);
+    let app = OwnApp::new(opened.workspace.clone(), Some("th1"), false, &opened.scope).map(Rc::new);
+    let app = app.unwrap();
+    // As its viewer asks, where it can't show it.
+    (viewed_in(Some(&app), path).unwrap().opens)();
     opened.runtime.run();
     assert!(app.unopened(path), "No app on this computer opened it.");
     assert_eq!(

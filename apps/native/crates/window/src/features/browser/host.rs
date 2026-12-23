@@ -61,8 +61,14 @@ pub trait PageHost {
         None
     }
     /// Shows a file in the viewer, `drawn` told once it is there to be looked at; none where this computer can draw no
-    /// page.
-    fn viewer(&self, _: FileAt, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<AnyView> {
+    /// page. One it can't show is offered in its own app, by `opens_app`, where its kind has one.
+    fn viewer(
+        &self,
+        _: FileAt,
+        _opens_app: Option<OpensApp>,
+        _drawn: Rc<dyn Fn(&mut App)>,
+        _: &mut App,
+    ) -> Option<AnyView> {
         None
     }
     /// Clears what a deleted canvas's pages kept, by its project's id and its own.
@@ -104,6 +110,9 @@ pub struct FilePieces {
 
 /// Reads so many bytes of a file from a place in it.
 pub type ReadPiece = Arc<dyn Fn(u64, u64) -> std::io::Result<Vec<u8>> + Send + Sync>;
+
+/// Opens a file in the app its kind has.
+pub type OpensApp = Rc<dyn Fn(&mut App)>;
 
 /// A file for the viewer.
 #[derive(Clone)]

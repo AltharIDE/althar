@@ -65,6 +65,7 @@ type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct AgentInstall {
     id: ElementId,
     props: AgentInstallProps,
+    missing: Option<SharedString>,
     on_install: Option<Press>,
     on_help: Option<Press>,
     on_check: Option<Press>,
@@ -76,11 +77,18 @@ impl AgentInstall {
         AgentInstall {
             id: id.into(),
             props,
+            missing: None,
             on_install: None,
             on_help: None,
             on_check: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// That it isn't there, where the workspace is another computer's: this device's name is said otherwise.
+    pub fn missing(mut self, said: impl Into<SharedString>) -> AgentInstall {
+        self.missing = Some(said.into());
+        self
     }
 
     /// Downloads it. Without it, there is no button.
@@ -130,7 +138,7 @@ impl RenderOnce for AgentInstall {
         let page = in_settings_page();
         let here = device().this;
         let can = size.is_some() && self.on_install.is_some();
-        let title = t.missing(&name, here);
+        let title = (self.missing.clone()).unwrap_or_else(|| t.missing(&name, here).into());
         let check = || {
             self.on_check.as_ref().map(|on| {
                 Button::new((id.clone(), "check"), t.check)

@@ -5,7 +5,6 @@
 //! started as a picture of its own, saying so; the earlier fold to a line that points on.
 //!
 //! Not yet as the web's:
-//! - the title's `title` (its whole name as a tooltip, where it is cut) is not shown;
 //! - the well's height is worked out here from the picture's width, measured as it is drawn (so from the frame after
 //!   the first): Taffy takes a box with a ratio and a `max-height` as narrow as that height allows, where CSS keeps
 //!   its `width: 100%` and lets the ratio go; and the engine doesn't read `aspect-ratio: auto`, which the well with
@@ -34,7 +33,7 @@ use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ObjectFit, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
-    div, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -98,6 +97,16 @@ impl Default for ArtifactPictureProps {
             folded: None,
         }
     }
+}
+
+/// The space round a picture in its well (`.well`'s padding).
+const ROUND: f32 = 12.;
+
+/// How large a picture of `own` size stands in a well `room` wide and tall: never larger than it is, at its shape.
+fn fitted(own: (f32, f32), room: (f32, f32)) -> (f32, f32) {
+    let part = ((room.0 - 2. * ROUND) / own.0).min((room.1 - 2. * ROUND) / own.1);
+    let part = part.clamp(0., 1.);
+    (own.0 * part, own.1 * part)
 }
 
 /// What stands in the picture's well.
@@ -172,45 +181,6 @@ fn view_box(svg: &str) -> Option<(f32, f32)> {
         parts.next()?.ok()?,
     );
     (width > 0. && height > 0.).then_some((width, height))
-}
-
-/// The well's padding, on every side.
-const PADDING: f32 = 12.;
-
-/// How large a picture shows in a well `width` by `height`: its own size, or the most of it that fits, at its shape
-/// (`.image`'s `max-width`, `max-height` and `object-fit: contain`).
-fn fitted((wide, tall): (f32, f32), width: f32, height: f32) -> (f32, f32) {
-    let (most, highest) = (width - 2. * PADDING, height - 2. * PADDING);
-    let by = 1f32.min(most / wide).min(highest / tall);
-    (wide * by, tall * by)
-}
-
-/// The picture at an address of Althar's own, in its well: nothing until it is read, as an `<img>` has no size till then.
-fn shot(image: El, src: &str, width: Option<f32>, height: Option<f32>, cx: &App) -> El {
-    let Some(shown) = addressed(src) else {
-        return image;
-    };
-    let own = read(src, cx).map(|read| {
-        let size = read.size(0);
-        (size.width.0 as f32, size.height.0 as f32)
-    });
-    let sized = (own.filter(|(wide, tall)| *wide > 0. && *tall > 0.))
-        .zip(width.zip(height))
-        .map(|(own, (width, height))| fitted(own, width, height));
-    match sized {
-        Some((wide, tall)) => image
-            .style("width", format!("{wide}px"))
-            .style("height", format!("{tall}px"))
-            .element(
-                shown
-                    .size_full()
-                    .rounded(px(6.))
-                    .object_fit(ObjectFit::Fill),
-            ),
-        None => image
-            .style("box-shadow", "none")
-            .element(shown.size(px(1.))),
-    }
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -338,8 +308,8 @@ impl RenderOnce for ArtifactPicture {
             .use_keyed_state((id.clone(), "wide"), cx, |_, _| Rc::new(Cell::new(None)))
             .read(cx)
             .clone();
+        let height = wide.get().and_then(|width| props.well_height(width));
         let wide_now = wide.get();
-        let height = wide_now.and_then(|width| props.well_height(width));
         let measure = canvas(
             move |bounds, window, _| {
                 let width = f32::from(bounds.size.width);
@@ -376,7 +346,8 @@ impl RenderOnce for ArtifactPicture {
             ),
             Well::Picture => {
                 let image = el(&STYLES, "image").tag("img");
-                frame.child(match props.picture.as_deref().and_then(svg_of) {
+                let src = props.picture.as_deref();
+                frame.child(match src.and_then(svg_of) {
                     Some(svg) => {
                         // With no size of its own, as wide as the well lets it, at its shape.
                         let shape = match natural_size(&svg) {
@@ -392,8 +363,18 @@ impl RenderOnce for ArtifactPicture {
                             })
                             .element(Picture::new(svg))
                     }
-                    None => match props.picture.as_deref() {
-                        Some(src) => shot(image, src, wide_now, height, cx),
+                    None => match src.and_then(|src| Some((addressed(src)?, read(src, cx)))) {
+                        // At its own size once it is read, or as much of the well as its shape lets it have.
+                        Some((picture, image_of)) => image
+                            .when_some(image_of.zip(wide_now.zip(height)), |image, (of, room)| {
+                                let own = of.size(0);
+                                let (width, height) =
+                                    fitted((own.width.0 as f32, own.height.0 as f32), room);
+                                image
+                                    .style("width", format!("{width}px"))
+                                    .style("height", format!("{height}px"))
+                            })
+                            .element(picture.size_full().object_fit(ObjectFit::Contain)),
                         None => image,
                     },
                 })
@@ -467,14 +448,6 @@ impl RenderOnce for ArtifactPicture {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A picture smaller than its well keeps its size; a larger one takes the most of it that fits, at its shape.
-    #[test]
-    fn a_picture_fits_its_well_at_its_shape() {
-        assert_eq!(fitted((200., 100.), 624., 340.), (200., 100.));
-        assert_eq!(fitted((1200., 600.), 624., 340.), (600., 300.));
-        assert_eq!(fitted((632., 1264.), 624., 340.), (158., 316.));
-    }
 
     const TITLE: &str = "App Store and Play screenshots";
 
@@ -584,6 +557,15 @@ mod tests {
             None
         );
         assert_eq!(view_box(r#"<svg viewBox="0 0 0 9">"#), None);
+    }
+
+    #[test]
+    fn a_kept_still_is_drawn_as_large_as_its_well_lets_it_be() {
+        // A page's still, 1280×800, in a well of the thread's width: as tall as the well, at its shape.
+        let (wide, tall) = fitted((1280., 800.), (626., 340.));
+        assert!((wide - 505.6).abs() < 0.01 && (tall - 316.).abs() < 0.01);
+        assert_eq!(fitted((1200., 100.), (624., 340.)), (600., 50.));
+        assert_eq!(fitted((40., 30.), (626., 340.)), (40., 30.));
     }
 
     #[test]

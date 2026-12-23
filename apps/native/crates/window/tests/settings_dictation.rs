@@ -20,7 +20,7 @@ use support::opened;
 
 struct Host {
     standing: RefCell<Standing>,
-    there: Vec<Microphone>,
+    there: RefCell<Vec<Microphone>>,
     refuses: Cell<bool>,
     going: RefCell<Vec<async_channel::Sender<Going>>>,
     opened: RefCell<Vec<SettingsPane>>,
@@ -44,7 +44,7 @@ impl Host {
                 downloading: false,
                 settings: true,
             }),
-            there: vec![named("one", "Built-in"), named("two", "Desk")],
+            there: RefCell::new(vec![named("one", "Built-in"), named("two", "Desk")]),
             refuses: Cell::new(false),
             going: RefCell::default(),
             opened: RefCell::default(),
@@ -67,7 +67,7 @@ impl Dictates for Host {
         async { false }.boxed_local()
     }
     fn microphones(&self) -> BoxedLocal<Vec<Microphone>> {
-        let there = self.there.clone();
+        let there = self.there.borrow().clone();
         async { there }.boxed_local()
     }
     fn download(&self) -> BoxedLocal<Result<(), String>> {
@@ -182,4 +182,27 @@ fn shows_a_download_that_starts_while_it_is_open_and_how_far_it_is() {
     });
     on.runtime.run();
     assert_eq!(model.standing().unwrap().model.got, 300);
+}
+
+#[test]
+fn lists_a_microphone_plugged_in_while_it_shows() {
+    let on = opened();
+    let host = Host::new(670);
+    let model = DictationSettingsModel::new(host.clone(), Saved::in_memory(), &on.scope);
+    model.set_shown(true);
+    on.runtime.run();
+    let before = model.microphones().0.len();
+    host.there.borrow_mut().push(Microphone {
+        id: "three".into(),
+        label: "Headset".into(),
+    });
+    on.runtime.adjust(3_100);
+    on.runtime.run();
+    assert_eq!(model.microphones().0.len(), before + 1);
+    // Hidden, it looks no more.
+    model.set_shown(false);
+    host.there.borrow_mut().pop();
+    on.runtime.adjust(10_000);
+    on.runtime.run();
+    assert_eq!(model.microphones().0.len(), before + 1);
 }

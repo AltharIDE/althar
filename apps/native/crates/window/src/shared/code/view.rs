@@ -658,7 +658,9 @@ impl CodeBeside {
                 before,
                 unopened,
             };
-            drawn = drawn.viewer(file_viewer(id, &self.0.workspace, versions, window, cx));
+            let opens = panel.in_app().map(|app| app.opens);
+            let viewer = file_viewer(id, &self.0.workspace, versions, opens, window, cx);
+            drawn = drawn.viewer(viewer);
         }
         if panel.action(f64::from(width)) == PanelAction::OwnApp {
             let (opens, label) = (panel.clone(), words().kit.files.file_viewer.open_app);

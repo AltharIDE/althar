@@ -524,6 +524,7 @@ impl Agents<'_> {
                     self.accounts,
                     again.unwrap_or(shown.len()) + 1,
                     again.map(|at| shown[at].name.clone()),
+                    &self.place,
                 );
                 if let Some(sheet) = sheet {
                     accounts = accounts.sign_in(AccountsSignIn {
@@ -563,9 +564,16 @@ impl Agents<'_> {
                     Some(why) => AgentInstallState::Failed { why: why.into() },
                     None => AgentInstallState::Idle,
                 },
-                checking: false,
+                checking: self.start.checking(),
                 no_build: agent.no_build == Some(true),
             },
+        );
+        install = install.missing(
+            words()
+                .app
+                .settings
+                .setting
+                .agent_here(&agent.name, &self.place),
         );
         // Downloaded where the workspace lets this window: another computer's workspace is told its guide instead.
         if self.offers::<calls::InstallAgent>() {
@@ -578,7 +586,7 @@ impl Agents<'_> {
         }
         let start = self.start.clone();
         install
-            .on_check(move |_, _| start.recheck())
+            .on_check(move |_, _| start.check_again())
             .into_any_element()
     }
 

@@ -334,6 +334,9 @@ impl<H: Host> Driver<'_, H> {
         // Scrolled back where it was, unless the press itself scrolled it, or gave focus to what it is on: a browser
         // scrolls to what takes focus.
         let focuses = !shown.is_empty() && !focused && targets::focused(self.page()?, element);
+        if focuses {
+            self.unscroll_sideways(element, &shown)?;
+        }
         for Scrolled { scroller, was, set } in shown.into_iter().filter(|_| !focuses) {
             let page = self.page()?;
             // What took the focus stays in view, as a browser scrolls to what it focuses.
@@ -343,6 +346,29 @@ impl<H: Host> Driver<'_, H> {
             let now = targets::scroll_of(page, scroller).map(|(far, _)| far);
             if now == Some(set) {
                 self.op(Op::ScrollTo(Held::Dom(scroller), was))?;
+                self.settle_input()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Scrolls back sideways what was moved to show an element that has taken the focus: Chromium scrolls to one sideways
+    /// only where none of it shows, though down or up to the nearest edge of one that shows in part.
+    fn unscroll_sideways(&mut self, element: &Element, shown: &[Scrolled]) -> Run<()> {
+        for Scrolled { scroller, was, set } in shown {
+            let page = self.page()?;
+            let (Some(now), Some((far, _))) = (
+                targets::bounds(page, element),
+                targets::scroll_of(page, *scroller),
+            ) else {
+                continue;
+            };
+            let room = page.dom[*scroller].bounds;
+            let left = now.left() + far.x - was.x;
+            let showed = left < room.right() && left + now.size.width > room.left();
+            if showed && far.x == set.x && far.x != was.x {
+                let to = point(was.x, far.y);
+                self.op(Op::ScrollTo(Held::Dom(*scroller), to))?;
                 self.settle_input()?;
             }
         }
