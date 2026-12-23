@@ -246,6 +246,8 @@ pub struct ListPrepaintState {
     scrollbars: Option<DrawnScrollbars>,
     hitbox: Hitbox,
     layout: LayoutItemsResponse,
+    /// What it keeps clear at its edges of what is scrolled into view (`scroll-padding`).
+    clear: Edges<Pixels>,
 }
 
 #[derive(Clone)]
@@ -1823,6 +1825,7 @@ impl Element for List {
             hitbox,
             layout,
             scrollbars,
+            clear: style.scroll_padding.to_pixels(window.rem_size()),
         }
     }
 
@@ -1881,7 +1884,7 @@ impl Element for List {
                 area = Some(drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window));
             });
             if let Some(area) = area {
-                window.next_frame.tab_stops.begin_area(area.area(bounds));
+                window.next_frame.tab_stops.begin_area(area.area(bounds, prepaint.clear));
                 scrolled = true;
             }
         }
