@@ -22,6 +22,7 @@ use althar_kit_setup::project_setup::{
     SetupPicks, SetupRepositories, SetupSection, SetupSource, SetupStatus, SetupWay, SetupWays,
     SetupZone, project_setup_text,
 };
+use althar_kit_setup::repository_clone::under;
 use althar_kit_setup::repository_pick::{
     RepositoryChoice, RepositoryPick, RepositoryPickProps, RepositoryPickSaid,
 };
@@ -242,7 +243,7 @@ impl Side<'_> {
                 let place = match (cloned, &clone.here, into) {
                     (Some(cloned), _, _) => cloned.place.clone(),
                     (None, Some(here), _) => here.r#where.clone(),
-                    (None, None, Some(into)) => format!("{into}/{folder}"),
+                    (None, None, Some(into)) => under(into, folder),
                     (None, None, None) => clone.host_name.clone(),
                 };
                 let mark = match clone.product {

@@ -10,6 +10,7 @@ import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '..
 import { SplitButton } from '../../primitives/SplitButton/SplitButton'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { type HostedRepository, type ProjectSetupText, type SetupHost, SetupRepositories } from '../ProjectSetup/ProjectSetup'
+import { under } from './under'
 import s from './RepositoryClone.module.css'
 
 /*
@@ -84,7 +85,7 @@ export function RepositoryClone({
   const picked = chosen === null ? undefined : pasted?.id === chosen ? pasted : (repositories ?? []).find((one) => one.id === chosen)
   const here = picked?.here ?? null
   // Where the one chosen lands: in the place shown, under its name.
-  const landing = picked === undefined || here !== null || where === null ? null : `${where}/${picked.name}`
+  const landing = picked === undefined || here !== null || where === null ? null : under(where, picked.name)
   return (
     <section className={cx(s.clone, className)} aria-label={t.title} {...rest}>
       <VisuallyHidden>

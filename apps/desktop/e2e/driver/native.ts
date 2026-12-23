@@ -392,6 +392,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const answered = (command: string) =>
       ask(command).catch((error: unknown) => {
         if (!(error instanceof Gone && error.what === 'app')) throw error
+        return undefined
       })
 
     const tree = async () => (await ask('tree')) as unknown as Tree
@@ -422,6 +423,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       // All of it beside the shots, for who looks into the failure.
       mkdirSync('test-results', { recursive: true })
       writeFileSync(join('test-results', `native-tree-${child.pid}.json`), JSON.stringify(now, null, 1))
+      // And the end of what its runtime wrote down, which says why something wasn't done.
+      const runtime = join(home, 'profile', 'logs', 'runtime.log')
+      if (existsSync(runtime))
+        writeFileSync(join('test-results', `native-runtime-${child.pid}.log`), readFileSync(runtime, 'utf8').slice(-100_000))
       const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
       const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
       return `the window shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
@@ -597,7 +602,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         }
         const seen = async () => {
           const { found, tree: now } = await one(steps, true, timeout)
-          return { box: boundsOf(found), shows: middleShows(now, found) && !covered(now, found) }
+          return {
+            box: boundsOf(found),
+            on: 'element' in found ? found.element.bounds : null,
+            shows: middleShows(now, found) && !covered(now, found),
+          }
         }
         for (let tries = 1; ; tries++) {
           await shown()
@@ -611,14 +620,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
             at = next
           }
           // What it is in may have moved it under something as it came to rest, as a thread still settling does: again.
-          if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2 }
+          if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2, on: at.on }
         }
       }
       const click = async (options?: { readonly timeout?: number; readonly trial?: boolean }) => {
-        const at = await middle(options?.timeout)
-        if (options?.trial === true) return
-        pointer = at
-        await answered(`click ${pointer.x} ${pointer.y}`)
+        for (let tries = 1; ; tries++) {
+          const { on, ...at } = await middle(options?.timeout)
+          if (options?.trial === true) return
+          pointer = at
+          // Looked for again as the pointer is on it: what came in since, a line of the thread, may have moved it from there.
+          const held = on === null || tries === TRIES ? '' : ` on ${on.x} ${on.y} ${on.width} ${on.height}`
+          const said = await answered(`click ${at.x} ${at.y}${held}`)
+          if (said?.moved !== true) return
+        }
       }
       // Focus asks only that the part is there, as Playwright's does: a button clipped away until it is focused takes it.
       /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
