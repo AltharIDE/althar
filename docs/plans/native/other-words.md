@@ -40,16 +40,16 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | The composer's rows broke after "/" and "\|", where a browser's don't | patch 130 |
 | Linux: Escape while composing left the words behind, and the terminal lost the next Enter | patch 131 |
 | Linux: Arabic at a title's weight in a monospaced face; bold and slanted words in a fallback's font upright and regular; flags and keycaps as boxed letters; Hindi misshapen after a word of another script | patch 132 |
+| Linux: Hebrew in another font than Chrome's, which asks fontconfig for one | patch 143 |
+| The finder, and any field, looked for what was being composed only once it was picked | the kit's `Field` |
 
 ## Native still differs
 
 | What | Where |
 | --- | --- |
-| The finder draws what is being composed but looks for nothing until it is picked; Chrome looks as it is composed | |
 | Ctrl+Backspace takes a word of Chinese or Japanese in Chrome (だけ), one character natively, which has no dictionary | |
-| Thai breaks only at spaces, as nothing here knows its words | |
+| Thai (Lao, Khmer and Burmese too) breaks only at spaces, as nothing here knows its words: [what it would cost](../native.md#what-comes-after) | |
 | The candidates stand a character behind the caret in a one-line field | Linux |
-| Which font a fallback is can differ from Chrome's, which asks fontconfig: the two stories above differ by it where both Noto's Hebrew and DejaVu are installed | Linux |
 
 ## How it was walked
 

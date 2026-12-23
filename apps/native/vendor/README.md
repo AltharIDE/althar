@@ -624,6 +624,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
     whole disc. It is posed by the app's clock, as for the screen.
+143. **A character no font of the words' has is drawn in Chromium's** (`cosmic-text`, `gpui_renderer_wgpu`). On Linux it was
+    looked for in a list of families by its script, Noto's first, so Hebrew stood in another font than the web's wherever
+    both were installed. Chromium takes the generic family the stack ends in (`sans-serif`, `monospace`), then its standard
+    font, then the first font fontconfig has for the page's language, and so does this, read on a thread of its own.
 
 ### What the patches don't do yet
 
