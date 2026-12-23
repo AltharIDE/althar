@@ -38,7 +38,7 @@ use crate::places::Places;
 use crate::slow_frames;
 use crate::{
     ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
-    freed, pages, quiet, window_host, window_icon, window_size, workspace_updates, zoom,
+    freed, pages, quiet, window_host, window_icon, window_size, workspace_updates,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_shell::runtime::ToRuntime;
@@ -228,7 +228,8 @@ impl Shell {
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
             // stays alive in it, as GPUI can't hide or move an OS window once open.
             let activated = shell.clone();
-            let zoom = shell.zoom.clone();
+            // Zoomed as the person chose (zoom.rs).
+            window.set_page_zoom(shell.zoom.get(), cx);
             let frame = cx.new(|cx| {
                 cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
@@ -256,8 +257,7 @@ impl Shell {
                 .detach();
                 Frame::new(shows.0, shows.1)
             });
-            // Drawn at the zoom the person chose (zoom.rs).
-            cx.new(|_| zoom::Zoomed::new(frame, zoom, framed))
+            cx.new(|_| chrome::Edged::new(frame, framed))
         });
         let (shell, id) = (self.clone(), id.to_owned());
         cx.spawn(async move |cx: &mut AsyncApp| {

@@ -350,7 +350,7 @@ impl LineWrapper {
             .sum();
         let mut cut = 0;
         for (ix, _) in line.grapheme_indices(true) {
-            if shaped.x_for_index(ix) + affix_width <= truncate_width {
+            if shaped.advance_before(ix) + affix_width <= truncate_width {
                 cut = ix;
             } else {
                 break;

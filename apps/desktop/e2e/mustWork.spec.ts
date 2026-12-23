@@ -74,11 +74,11 @@ test('zooms its text by the keys, and opens again zoomed as it was left', async 
   test.skip(appKind() === 'electron', 'the View menu’s own keys, which are Electron’s to hear')
   test.skip(process.platform !== 'linux', 'by the X display’s own keyboard')
   const { app, home } = await opened()
-  /** The bar is 44 tall unzoomed, and says where it shows, so its height says how far it is zoomed. */
+  /** The bar is as wide as the window, in px that are larger the further it is zoomed. */
   const zoom = async (one: App) => {
     const close = one.window.getByRole('button', { name: 'Close the window' })
     const bar = await one.window.getByRole('banner').filter({ has: close }).boundingBox()
-    return (bar?.height ?? 0) / 44
+    return 1280 / (bar?.width ?? 0)
   }
   await closing(app, async () => {
     await openFirstProject(app, repository(home))

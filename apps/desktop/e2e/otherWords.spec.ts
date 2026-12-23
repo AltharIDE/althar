@@ -18,6 +18,9 @@ import { openFirstProject, say, startTask } from './driver/flows'
 const FAMILY = '👨‍👩‍👧‍👦'
 const CODER = '👩🏽‍💻'
 
+// The keys that go to a row's ends: a Mac's Home and End scroll, and never move the caret.
+const [START, END] = process.platform === 'darwin' ? ['Meta+ArrowLeft', 'Meta+ArrowRight'] : ['Home', 'End']
+
 test('writes, sends, names and finds in Chinese, Japanese, Korean, Arabic, Hebrew and emoji, by whole characters', async () => {
   mkdirSync('test-results', { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -81,6 +84,69 @@ test('writes, sends, names and finds in Chinese, Japanese, Korean, Arabic, Hebre
     await page.keyboard.type('支付')
     await expect(finder.getByText('إعادة الدفع').first()).toBeVisible()
     await page.screenshot({ path: 'test-results/other-words-finder.png' })
+  } finally {
+    await app.close()
+  }
+})
+
+test('writes over several rows, from either side, with marks a key each', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repository(home))
+    const box = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
+
+    // Home and End go to the ends of the row the caret is on, not of the paragraph, and pressed again stay there.
+    const words = Array.from({ length: 60 }, (_, at) => `w${at}`)
+    await box.click()
+    await box.fill(words.join(' '))
+    await page.keyboard.press(START)
+    await page.keyboard.press(START)
+    await page.keyboard.type('|')
+    // The last row starts with a word of its own, not the first.
+    await expect(box).toHaveValue(/^w0 .* \|w\d+ .*w59$/)
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press(END)
+    await page.keyboard.press(END)
+    await page.keyboard.type('#')
+    await expect(box).toHaveValue(/^w0 [^|]*w\d+ ?# ?.*\|w\d+ .*w59$/)
+
+    // So they do in a paragraph that starts at its right, where Left goes on through the words and Right back.
+    const arabic = Array.from({ length: 40 }, () => 'كلمة').join(' ')
+    await box.fill(arabic)
+    await page.keyboard.press(START)
+    await page.keyboard.type('|')
+    await expect(box).toHaveValue(/^كلمة .* \|كلمة/)
+    await box.fill('אבגד')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.type('|')
+    await expect(box).toHaveValue('אבג|ד')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.type('#')
+    await expect(box).toHaveValue('אבג|ד#')
+
+    // A mark is typed by itself, and Backspace takes it by itself: an accent, a Thai tone, a Hindi vowel, a Hebrew point.
+    for (const [whole, left] of [
+      ['e\u0301', 'e'],
+      ['ที\u0e48', 'ที'],
+      ['ह\u093f', 'ह'],
+      ['ש\u05c1', 'ש'],
+    ] as const) {
+      await box.fill(whole)
+      await page.keyboard.press('Backspace')
+      await expect(box).toHaveValue(left)
+    }
+    await box.fill('')
+
+    // A long name in Arabic wraps on its card, within it.
+    const name = 'إعادة محاولة الدفع مرة واحدة عند الفشل وشرح السبب للعميل'
+    await startTask(page, name, '[lead:wait]')
+    const card = page.getByRole('region', { name: 'The project’s work' }).getByRole('button', { name, exact: true })
+    const [title, english] = [await card.boundingBox(), await page.getByRole('heading', { name: 'Needs you' }).boundingBox()]
+    expect(title!.height).toBeGreaterThan(english!.height * 1.5)
+    await page.screenshot({ path: 'test-results/other-words-rows.png' })
   } finally {
     await app.close()
   }

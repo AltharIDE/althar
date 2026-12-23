@@ -16,7 +16,7 @@ mod time;
 mod workspace_name;
 
 pub use device::{Platform, device, device_words, platform};
-pub use folders::short_folder;
+pub use folders::{short_folder, under};
 pub use inks::ink_for;
 pub use presets::{parts_about, preset_about, preset_name, preset_name_of};
 pub use products::{
