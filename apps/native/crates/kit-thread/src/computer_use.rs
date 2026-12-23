@@ -331,7 +331,7 @@ fn session(
         if this.phase == ComputerPhase::Paused {
             if let Some(on) = this.on_resume.clone() {
                 acts = acts.element(
-                    Button::new((id.clone(), "resume"), t.resume)
+                    Button::new((id.clone(), "hand"), t.resume)
                         .size(ButtonSize::Small)
                         .disabled(busy)
                         .on_click(move |_, window, cx| on(window, cx)),
@@ -339,7 +339,7 @@ fn session(
             }
         } else if let Some(on) = this.on_take_over.clone() {
             acts = acts.element(
-                Button::new((id.clone(), "take-over"), t.take_over)
+                Button::new((id.clone(), "hand"), t.take_over)
                     .size(ButtonSize::Small)
                     .variant(ButtonVariant::Quiet)
                     .disabled(busy)
@@ -380,7 +380,11 @@ fn shot(image: ImageRef) -> El {
         .and_then(svg_of)
         .and_then(|svg| natural_size(&svg))
         .or(image.width.zip(image.height));
-    let shown = ImageView::new(image).class(&STYLES, "shot").el();
+    // `.picture .shot` has a `transition` of its own, which leaves out the opacity a picture fades in by.
+    let shown = ImageView::new(image)
+        .loaded(true)
+        .class(&STYLES, "shot")
+        .el();
     match natural {
         Some((width, height)) if height > TALL => shown
             .style("width", format!("{}px", width * TALL / height))

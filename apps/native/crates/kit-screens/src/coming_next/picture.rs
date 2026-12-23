@@ -194,14 +194,15 @@ fn phone(id: &ElementId, near: f32) -> El {
         Part::Item(command) => line.child(El::new().tag("code").text(command)),
     });
     let sized = |length: f32| format!("{}px", length * near);
+    // The picture's `zoom` is given what is in it, and its room the size that is drawn at.
     part("phoneScene")
+        .style("zoom", "1")
         .style("width", sized(184.))
         .style("height", sized(300.))
         .style("margin-bottom", sized(-70.))
         .child(
             part("phone")
-                .style("transform-origin", "0 0")
-                .style("transform", format!("scale({near})"))
+                .style("zoom", near.to_string())
                 .child(
                     part("phoneTop")
                         .child(said("14:02"))
@@ -363,6 +364,8 @@ pub(crate) fn framed(scene: El, id: &ElementId, near: f32) -> El {
 }
 
 fn nearer(scene: El, near: f32) -> El {
+    // Half of it, as large as it is drawn.
+    let by = -50. * near;
     match near == 1. {
         true => scene,
         // About the frame's middle, whatever room it would take as it is.
@@ -370,7 +373,8 @@ fn nearer(scene: El, near: f32) -> El {
             .style("position", "absolute")
             .style("left", "50%")
             .style("top", "50%")
-            .style("transform", format!("translate(-50%, -50%) scale({near})")),
+            .style("zoom", near.to_string())
+            .style("transform", format!("translate({by}%, {by}%)")),
     }
 }
 

@@ -47,6 +47,7 @@ use crate::features::project::talk_view::TalkScreen;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::models::agents::can_pick;
+use crate::shared::models::browser::Browsing;
 use crate::shared::window::pending_view::part_pending;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{Platform, device, platform};
@@ -75,6 +76,8 @@ pub struct AutomationsScreen {
     project: String,
     goes: Goes,
     saved: Saved,
+    /// Every model, behind the pickers of the automation that is open.
+    browsing: Browsing,
     /// Kept by the room, not its tab: one deleted from its page is gone from the tab it goes back to, and a failure is said
     /// there.
     model: Rc<AutomationsModel>,
@@ -123,6 +126,7 @@ impl AutomationsScreen {
             opened: 0,
             shown: false,
             goes,
+            browsing: Browsing::new(&workspace, &saved, &scope),
             saved,
             scope,
             workspace,
@@ -356,6 +360,7 @@ impl AutomationsScreen {
                 known: known_models.as_deref().map_or(&[], Vec::as_slice),
                 agents: &agents,
                 saved: &self.saved,
+                browsing: &self.browsing,
             },
             stage: AutomationStage::Kept,
             holds: false,
@@ -481,6 +486,7 @@ impl AutomationsScreen {
                 known: known_models.as_deref().map_or(&[], Vec::as_slice),
                 agents: &agents,
                 saved: &self.saved,
+                browsing: &self.browsing,
             },
             stage: AutomationStage::Kept,
             holds: false,
@@ -555,9 +561,13 @@ impl Render for AutomationsScreen {
             Some(Open::New(model, missing)) => self.new_page(&model, &missing, cx),
             Some(Open::One(model)) => self.page(&model, &now, cx),
         };
-        el(&STYLES, "room")
+        let shown = el(&STYLES, "room")
             .on(div().id("automations-room").flex().flex_col())
-            .element(room)
+            .element(room);
+        match self.browsing.over("automations-models") {
+            Some(every) => shown.element(every),
+            None => shown,
+        }
     }
 }
 

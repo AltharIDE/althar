@@ -1788,6 +1788,15 @@ impl Element for List {
     ) {
         let current_view = window.current_view();
 
+        // Whoever holds its state can scroll it, or change its items, without a word.
+        let (state, top) = (self.state.clone(), self.state.logical_scroll_top());
+        let count = self.state.item_count();
+        window.drawn_by(move || {
+            state.logical_scroll_top() == top
+                && state.item_count() == count
+                && !state.0.borrow().reset
+        });
+
         // Register the scroll listener before painting children so that, in
         // the bubble phase (which runs in reverse registration order),
         // children's scroll-wheel handlers run first and can stop propagation

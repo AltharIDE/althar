@@ -26,6 +26,9 @@ pub const INTERVAL: Duration = Duration::from_millis(50);
 /// How long Storybook waits after a story's play (or its first render) before it looks whether animations still
 /// run, and then, with none running, calls `afterEach` and says the story is rendered (`waitForAnimations`).
 pub const COMPLETING: Duration = Duration::from_millis(100);
+/// How long after the play it waits for them at most, one that goes on for ever by a component's own hand among them
+/// (the light's drift).
+const COMPLETED: Duration = Duration::from_millis(5000);
 
 /// Why a run stopped: the play failed at a step, or the capture itself broke.
 pub enum Stop {
@@ -71,6 +74,8 @@ pub struct Driver<'a, H: Host> {
     viewport: Bounds<Pixels>,
     /// How long the play has run, on the clock it steps.
     pub(super) elapsed: Duration,
+    /// When a story that never settles is read: its play is done by then, whatever still draws itself.
+    read_at: Option<Duration>,
     pub(super) modifiers: Modifiers,
     /// Keys held down (`{ArrowDown>}`), not modifiers, until let go or the play's end.
     pub(super) held: Vec<String>,
@@ -107,6 +112,7 @@ impl<'a, H: Host> Driver<'a, H> {
             root,
             viewport,
             elapsed: Duration::ZERO,
+            read_at: None,
             modifiers: Modifiers::default(),
             held: Vec::new(),
             moved: false,
@@ -116,6 +122,14 @@ impl<'a, H: Host> Driver<'a, H> {
             scrolled: HashMap::new(),
             patience: PATIENCE,
             played: Played::default(),
+        }
+    }
+
+    /// The story is read `at` after its first frame, if it never settles.
+    pub fn read_at(self, at: Option<Duration>) -> Self {
+        Driver {
+            read_at: at,
+            ..self
         }
     }
 
@@ -159,23 +173,35 @@ impl<'a, H: Host> Driver<'a, H> {
             }
             // Storybook lets a story complete before `afterEach` (its `completing` phase): 100 ms pass, then every
             // finite animation still running finishes.
+            let until = self.elapsed + COMPLETED;
             self.advance(COMPLETING)?;
-            let until = self.elapsed + PATIENCE;
             // Storybook puts focus down the moment the last animation it waited for finishes, before that
             // animation's own end is heard: focus an exit gives back as it ends (a popover's, to its trigger) is
             // given after, and stays. So where focus moved as the last animation finished, it isn't put down.
             // What it goes to may start more of its own (a button's tooltip), which nothing waits for either.
-            let held = self.page()?.focus;
+            let mut held = self.page()?.focus;
             let given_back = loop {
                 // Drawn once for where everything is now, and again for what still asks to go on from there: what has
                 // just ended is done with at its last frame, and what follows shows at the next.
                 self.frame()?;
-                let asked = self.frame()?;
+                let animating = self.op(Op::Frame)?.animating;
                 let now = self.page()?.focus;
                 if now.is_some() && now != held {
-                    break true;
+                    // The last one only where nothing it waited for goes on: a menu gives focus back as it goes, while
+                    // the rows its choice moved still slide.
+                    let before = self.boxes()?;
+                    self.op(Op::Tick(self.window.next_frame()))?;
+                    self.frame()?;
+                    let after = self.boxes()?;
+                    if !(after.iter()).any(|(id, at)| before.get(id).is_some_and(|was| was != at)) {
+                        break true;
+                    }
+                    held = now;
+                    continue;
                 }
-                if asked == 0 || self.elapsed >= until {
+                let next = self.elapsed + self.window.next_frame();
+                let read = self.read_at.is_some_and(|at| next > at);
+                if !animating || self.elapsed >= until || read {
                     break false;
                 }
                 self.op(Op::Tick(self.window.next_frame()))?;
@@ -190,6 +216,12 @@ impl<'a, H: Host> Driver<'a, H> {
             Ok(()) | Err(Stop::Play(_)) => Ok((self.played, self.window.tape)),
             Err(Stop::Capture(error)) => Err(error),
         }
+    }
+
+    /// Where each node is drawn now.
+    fn boxes(&mut self) -> Run<HashMap<u64, Bounds<Pixels>>> {
+        let nodes = &self.page()?.nodes;
+        Ok(nodes.iter().map(|node| (node.id, node.bounds)).collect())
     }
 
     fn step(&mut self, step: &Step, patient: bool) -> Run<()> {
@@ -453,8 +485,21 @@ impl<'a, H: Host> Driver<'a, H> {
     }
 
     /// Time passing until a check is tried again: 50 ms on, or as soon as what the page shows changes, as Testing
-    /// Library watches the page for it (a tip that opens 180 ms after it is pointed at is found then).
+    /// Library watches the page for it (a tip that opens 180 ms after it is pointed at is found then, and what a
+    /// menu covered as soon as the menu is gone).
     fn wait_for_change(&mut self) -> Run<()> {
+        let holds = |driver: &Self| {
+            let nodes = &driver.window.published().nodes;
+            let holds = nodes.iter().map(|node| {
+                (
+                    node.id,
+                    node.node.role(),
+                    node.node.label().map(str::to_owned),
+                )
+            });
+            holds.collect::<Vec<_>>()
+        };
+        let before = holds(self);
         let mut left = INTERVAL;
         while !left.is_zero() {
             let mut step = left.min(self.window.next_frame());
@@ -472,6 +517,9 @@ impl<'a, H: Host> Driver<'a, H> {
                 }
             }
             self.frame()?;
+            if holds(self) != before {
+                return Ok(());
+            }
         }
         Ok(())
     }

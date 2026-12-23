@@ -21,7 +21,7 @@ use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce, Role,
     SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
-    div, prelude::FluentBuilder as _, px,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -376,6 +376,9 @@ impl RenderOnce for Menu {
         let trigger_focus =
             focus_handle(&(id.clone(), "trigger").into(), window, cx).tab_stop(true);
         let content = focus_handle(&(id.clone(), "content").into(), window, cx);
+        if shown {
+            super::overlay::opens(&trigger_focus, &content);
+        }
 
         let on_escape = {
             let changer = changer.clone();
@@ -413,6 +416,9 @@ impl RenderOnce for Menu {
             Change::Shut => {
                 // A press outside keeps focus where it went; otherwise it is given back once the menu has gone.
                 let restore = (!kept.read(cx).interacted_outside).then(|| window.focused(cx));
+                if restore.is_some() {
+                    super::overlay::gives_back(Some(&trigger_focus), window);
+                }
                 menu_kept.update(cx, |kept, _| {
                     kept.restore = restore;
                     kept.search.clear();
@@ -425,6 +431,7 @@ impl RenderOnce for Menu {
         if !pop.shown
             && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
         {
+            super::overlay::gives_back(None, window);
             // Gone: focus goes back to its button, unless it was put somewhere since, as into another menu.
             let now = window.focused(cx);
             let since = now.is_some() && now != was;
@@ -1346,6 +1353,13 @@ impl RenderOnce for MenuSeparator {
             .flex_shrink_1()
             .min_h_0()
             .bg(colour(cx.theme().tokens.line))
+            .child(
+                canvas(
+                    |bounds, window, _| window.accessible_separator(bounds),
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
     }
 }
 

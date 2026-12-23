@@ -45,6 +45,7 @@ use crate::shared::words::ago;
 use crate::state::Saved;
 use crate::views::Goes;
 use crate::views::live::{Live, scope};
+use crate::views::parts;
 
 static STYLES: Module = Module::new("renderer/features/canvases/ArtifactRoom.module.css");
 
@@ -501,7 +502,7 @@ impl ArtifactsScreen {
         let screen = room.canvas.as_ref().map(|canvas| canvas.screen.clone());
         let chat = match (&room.first, &room.chat) {
             (Some(first), _) => Some(first.clone().into_any_element()),
-            (None, chat) => (chat.as_ref()).map(|(_, chat)| chat.clone().into_any_element()),
+            (None, chat) => (chat.as_ref()).map(|(_, chat)| parts::view(chat).into_any_element()),
         };
         let (actions, panel) = match screen {
             Some(screen) => {

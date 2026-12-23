@@ -9,7 +9,8 @@ use althar_contract::{Product, SignIn};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{IconName, mod_key};
 use althar_kit_setup::{
-    SettingsGroup, SettingsLayout, SettingsNav, SettingsNavProps, SettingsNavText, SettingsSection,
+    NavFocuses, SettingsGroup, SettingsLayout, SettingsNav, SettingsNavProps, SettingsNavText,
+    SettingsSection,
 };
 use althar_words::words;
 use gpui_kit::{
@@ -60,6 +61,7 @@ use crate::features::workspaces::updating::{
 };
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
+use crate::model::moved;
 use crate::model::{Scope, State};
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
 use crate::shared::code::open_in::{EditorKept, EditorList};
@@ -74,6 +76,8 @@ use crate::shared::window::update::UpdateModel;
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
+use crate::views::parts::part;
+use crate::views::settling::once_at_rest;
 use crate::views::{Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
@@ -111,6 +115,8 @@ pub struct SettingsState {
     to_open: RefCell<Option<String>>,
     /// How far the page has scrolled, its sections one page.
     scroll: ScrollHandle,
+    /// The side's focus, which goes on from one section's page to the next's.
+    focuses: NavFocuses,
     _telling: Task<()>,
 }
 
@@ -173,6 +179,7 @@ impl SettingsState {
             asked: RefCell::default(),
             to_open: RefCell::default(),
             scroll: ScrollHandle::new(),
+            focuses: NavFocuses::default(),
             _telling,
         }
     }
@@ -345,6 +352,8 @@ impl Looks {
 pub struct SettingsScreen {
     /// Every model, behind the presets' pickers.
     browsing: Browsing,
+    /// The page drawn again behind them, once no model has changed for a moment: since when ([`moved`]).
+    behind: Option<(u64, Task<()>)>,
     section: String,
     state: Entity<SettingsState>,
     goes: Goes,
@@ -467,6 +476,7 @@ impl SettingsScreen {
         };
         SettingsScreen {
             browsing,
+            behind: None,
             account: OnceCell::new(),
             computers,
             changed: Rc::new(changed),
@@ -712,6 +722,7 @@ impl SettingsScreen {
                     text: SettingsNavText::default(),
                 },
             )
+            .focuses(state.focuses.clone())
             .on_change(move |section, _, cx| {
                 goes.tell(Going::OpenSettings(Some(section.to_string())), cx);
             }),
@@ -945,8 +956,9 @@ impl Drop for SettingsScreen {
     }
 }
 
-impl Render for SettingsScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<SettingsScreen>) -> impl IntoElement {
+impl SettingsScreen {
+    /// The page: its side, and the section open.
+    fn page(&mut self, cx: &mut Context<SettingsScreen>) -> SettingsLayout {
         let side = self.side(cx);
         // As the page's `.body` sets its sections apart.
         let state = self.state.read(cx);
@@ -979,9 +991,30 @@ impl Render for SettingsScreen {
         if let Some(banner) = banner {
             layout = layout.banner(banner);
         }
+        layout
+    }
+}
+
+impl Render for SettingsScreen {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<SettingsScreen>,
+    ) -> impl IntoElement {
+        // The models open over the page are drawn apart from it. Behind them the page stays as it is until the person's
+        // hand rests: a model switched off is off in the dialog at once, and in the page behind it a moment after.
+        let open = self.browsing.is_open();
+        let as_of = open.then(moved);
+        if self.behind.as_ref().map(|(at, _)| *at) != as_of {
+            self.behind = as_of.map(|at| (at, once_at_rest(window, cx)));
+        }
+        let page = part("page", cx, |this, _, cx| this.page(cx)).stays(open);
+        let models = part("models", cx, |this, _, _| {
+            div().children(this.browsing.over("settings-models"))
+        });
         div()
             .size_full()
-            .child(layout)
-            .children(self.browsing.over("settings-models"))
+            .child(page)
+            .children(open.then_some(models))
     }
 }

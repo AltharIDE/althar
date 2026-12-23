@@ -20,7 +20,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::BoardLane},
     motion::{
-        Timing,
+        Timing, heard,
         list_motion::{Options as MotionOptions, Version, list_motion},
         mix, now, reduced_motion,
     },
@@ -33,8 +33,8 @@ use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -186,15 +186,16 @@ fn tracks(lanes: &[LaneCount], rails: &[BoardLane], narrowest: f32) -> Vec<Track
         .collect()
 }
 
-/// What the columns are now, where they are still easing to `to`: asks for the frames until they are there. As a
+/// What the columns are at `at`, where they are still easing to `to` then: asks for the frames until they are there. As a
 /// transition of `grid-template-columns` does, each track's least and most ease, and the grid is laid out by them.
 fn easing_columns(
     ease: &ColumnsEase,
     to: &[Track],
+    at: Instant,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Vec<Track>> {
-    let elapsed = now(cx).saturating_duration_since(ease.since);
+    let elapsed = at.saturating_duration_since(ease.since);
     if reduced_motion(cx) || elapsed >= COLUMNS.duration {
         return None;
     }
@@ -320,7 +321,8 @@ impl RenderOnce for Board {
         if let Some(before) = before.filter(|before| *before != rails && width > 0.) {
             let was = tracks(&self.lanes, &before, narrowest);
             let from = match kept.read(cx).ease.clone() {
-                Some(ease) => easing_columns(&ease, &was, window, cx).unwrap_or(was),
+                // From where they stood as the change was heard.
+                Some(ease) => easing_columns(&ease, &was, heard(cx), window, cx).unwrap_or(was),
                 None => was,
             };
             let since = now(cx);
@@ -331,7 +333,7 @@ impl RenderOnce for Board {
         kept.update(cx, |kept, _| kept.rails = Some(rails.clone()));
         let ease = kept.read(cx).ease.clone();
         let eased = (ease.filter(|ease| ease.from.len() == self.lanes.len()))
-            .and_then(|ease| easing_columns(&ease, &to, window, cx));
+            .and_then(|ease| easing_columns(&ease, &to, now(cx), window, cx));
         // `safe center`: columns wider than the board start at its left edge (the engine centres what overflows).
         let least = |tracks: &[Track]| tracks.iter().map(|track| track[0]).sum::<f32>();
         let overflows = width > 0. && least(eased.as_ref().unwrap_or(&to)) > width + 0.5;
@@ -432,6 +434,8 @@ impl RenderOnce for Board {
                 .id(self.id.clone())
                 .role(Role::Region)
                 .aria_label(self.label)
+                // Not among the lanes.
+                .child(measure)
                 .when_some(out, |host, out| {
                     host.on_hover(move |inside, window, cx| {
                         if !inside {
@@ -439,16 +443,15 @@ impl RenderOnce for Board {
                         }
                     })
                 }))
-            .observed()
-            .children(self.children.into_iter().map(|child| {
-                let child = Provide::new(folding.clone(), child).into_any_element();
-                let child = match &lists {
-                    Some(lists) => Provide::new(lists.clone(), child).into_any_element(),
-                    None => child,
-                };
-                El::new().style("display", "contents").element(child)
-            }))
-            .element(measure);
+            .observed();
+        // Each lane is the board's own child, as its first and its last draw the board's outer rules.
+        let board = self.children.into_iter().fold(board, |board, child| {
+            let child = Provide::new(folding.clone(), child).into_any_element();
+            board.element(match &lists {
+                Some(lists) => Provide::new(lists.clone(), child).into_any_element(),
+                None => child,
+            })
+        });
         match lists {
             Some(lists) => lists.root(board).into_any_element(),
             None => board.into_any_element(),
@@ -519,6 +522,7 @@ pub struct BoardColumn {
     empty: Option<AnyElement>,
     empty_parts: Vec<El>,
     heading_level: usize,
+    scroller: Option<ScrollHandle>,
 }
 
 impl BoardColumn {
@@ -535,7 +539,14 @@ impl BoardColumn {
             empty: None,
             empty_parts: Vec::new(),
             heading_level: 2,
+            scroller: None,
         }
+    }
+
+    /// How far its cards are scrolled, kept by who shows it: a box not drawn for a while forgets its own.
+    pub fn scroller(mut self, scroller: ScrollHandle) -> BoardColumn {
+        self.scroller = Some(scroller);
+        self
     }
 
     /// Whether it has anything to show, where that is more than its count says.
@@ -641,6 +652,7 @@ impl RenderOnce for BoardColumn {
                 .maybe_class(&BOARD, lane_class(lane))
                 .when(!classes.is_empty(), |column| column.class(&BOARD, classes))
                 .tag("section")
+                .among(lane as usize, 4)
                 .attr("data-lane", lane.as_str())
                 .on(div()
                     .id(id.clone())
@@ -843,6 +855,9 @@ impl RenderOnce for BoardColumn {
             BoardLane::Settled => text.empty.settled,
         };
         let body = el(&BOARD, "body")
+            .when_some(self.scroller, |body, scroller| {
+                body.on(div().id("body").track_scroll(&scroller))
+            })
             .when_some(self.lead, |body, lead| body.element(lead))
             .map(|body| match filled {
                 true => self

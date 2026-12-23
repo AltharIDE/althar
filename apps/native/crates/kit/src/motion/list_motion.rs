@@ -609,10 +609,12 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
             opacity if opacity < 1. => self.child.opacity(opacity.max(0.)).into_any_element(),
             _ => self.child.into_any_element(),
         };
+        let standing = crate::observe::Standing::default();
         ItemElement {
             state: lists.state,
             key: self.key,
-            child: Some(child),
+            child: Some(standing.of(child)),
+            standing,
             enter,
             seen: self.seen,
             held: self.held,
@@ -626,6 +628,8 @@ pub struct ItemElement {
     state: Entity<State>,
     key: SharedString,
     child: Option<AnyElement>,
+    /// Where it stands, for when it is drawn above the page.
+    standing: crate::observe::Standing,
     enter: Transform,
     seen: bool,
     held: bool,
@@ -706,6 +710,18 @@ impl Element for ItemElement {
         let mut child = self.child.take().expect("drawn once");
         if journey.is_some_and(|it| it.travel) {
             // Above the page, which no list's edge cuts off; its place waits empty.
+            // See-through, it is filled with what was behind it, as its own transition brings that in.
+            let since = journey.map_or(now, |it| it.since);
+            let filled = now.saturating_duration_since(since).as_secs_f32()
+                / althar_tokens::FAST.as_secs_f32();
+            let filled = althar_tokens::EASE.sample(filled.min(1.));
+            let behind = (self.backdrop).map(|behind| behind.opacity(filled));
+            if let Some(behind) = behind {
+                let mut ground = gpui_kit::div().size_full().bg(behind).into_any_element();
+                ground.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
+                window.defer_draw(ground, bounds.origin + offset, 0, None);
+            }
+            self.standing.here(offset, behind);
             window.defer_draw(child, window.element_offset() + offset, 0, None);
             return Drawn {
                 scale,

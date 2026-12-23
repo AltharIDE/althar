@@ -29,6 +29,7 @@ mod editors_elsewhere;
 mod elsewhere;
 mod elsewhere_host;
 mod executor;
+mod freed;
 mod heard;
 mod here;
 #[cfg(feature = "test-hooks")]
@@ -119,26 +120,9 @@ use updating::UpdateAsk;
 /// How long after the last word typed a field's caret stops blinking.
 const CARET_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// From how many bytes an allocation is a mapping of its own, given back to the system as it is freed.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-const MAPPED_FROM: libc::c_int = 256 * 1024;
-
-/// Has glibc's malloc give back the large things the window frees. Left to itself, it raises what it maps on its own to
-/// the largest it has seen freed, up to 32 MB, and the next picture decoded or file read stays in a thread's heap for
-/// good, under whatever small thing came after it: this repository's README in a task's changes left 120 MB so.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn give_back_what_is_freed() {
-    // SAFETY: mallopt takes two integers, and nothing else runs yet.
-    unsafe {
-        libc::mallopt(libc::M_MMAP_THRESHOLD, MAPPED_FROM);
-        libc::mallopt(libc::M_TRIM_THRESHOLD, MAPPED_FROM);
-    }
-}
-
 fn main() {
     let started = Instant::now();
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    give_back_what_is_freed();
+    freed::large_things();
     // SAFETY: nothing else runs yet.
     #[cfg(target_os = "linux")]
     unsafe {
@@ -322,6 +306,12 @@ fn main() {
         prompts::set_up(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
+        // The first launch over the Electron app's profile, which kept its zoom apart from the rest.
+        if opened.moved
+            && let Some(was) = state::electron::zoom(&window_folder)
+        {
+            zoom::moved(&opened.saved, was);
+        }
         althar_window::shared::composer::crops::keep_in(&opened.saved, &window_folder);
         let stores = executor::runtime(
             cx.background_executor().clone(),
@@ -514,6 +504,7 @@ fn main() {
             })
             .detach();
         }
+        shell.here.unserved(cx);
         {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {

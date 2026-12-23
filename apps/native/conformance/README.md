@@ -9,6 +9,7 @@ conformance/
   web/        captures the React kit's stories in Chromium (Bun + Playwright)
   compare/    compares a web capture with a native one, and writes the report
   budget/     C4's memory budget: each app's window side on the same seeded scenarios
+  held.json   stories that never settle, and when each is read
   accepted.json   differences accepted, each with its reason; it may only shrink
   out/        captures, reports and budget results (not kept in git)
 ```
@@ -58,7 +59,10 @@ Storybook does it: 100 ms after the play's last step (after the story's first
 frame where it has none), then once no finite animation still runs
 (Storybook's `waitForAnimations`, before `afterEach`), focus is put down. What
 a play leaves open that closes without focus (a composer's picks) so shows for
-those 100 ms on both sides. States forced on a story (`parameters.pseudo`, a
+those 100 ms on both sides. A dialog
+whose focus was put down doesn't take it back (a web dialog's focus scope
+would, as code took its colours or a diagram was drawn, or not, by which came
+first): the story rests unfocused, as natively. States forced on a story (`parameters.pseudo`, a
 `States` cell) land at the same moment, since storybook-addon-pseudo-states
 rewrites the stylesheets when Storybook says the story is rendered: at the
 frame after 100 ms, or after the animations running then (an open popover's
@@ -228,6 +232,13 @@ runs on its own clock, is made instant. (Chromium's virtual time,
 neither frames nor animations without begin-frame control, which Playwright's
 pages don't have.) The native side advances its executor's clock to each frame
 and sample.
+
+**Held.** A story that never settles (a light that sways, lines drawn over and
+over) has no still of its own: `held.json` says when it is read, in ms after
+its first frame, at one of the samples' times. Both sides then take its still
+on this clock, stopped there for good, its loops wherever they have got to,
+and its motion's window ends there too, against where each thing stands then.
+A play it has is done by then, or the capture fails.
 
 **What moves.** A thing moves when its own opacity or transforms (`transform`,
 `translate`, `scale`, `rotate`) change, or its size, offsets (`margin-left`,

@@ -147,10 +147,17 @@ pub(crate) struct A11y {
     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
     /// determine whether we should actually send the finished [`TreeUpdate`].
     active_this_frame: bool,
+    /// Whether the last frame was read, and its tree sent: what [`Self::replay`] takes from.
+    was_sent: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    /// The last frame's, for what is drawn from it.
+    last_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    /// The nodes that were given listeners this frame, in the order they were, and the last frame's.
+    actions: Vec<NodeId>,
+    last_actions: Vec<NodeId>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
     window_title: Option<SharedString>,
@@ -175,10 +182,14 @@ impl A11y {
             force_disabled,
             active_flag,
             active_this_frame: false,
+            was_sent: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
+            last_action_listeners: FxHashMap::default(),
+            actions: Vec::new(),
+            last_actions: Vec::new(),
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
@@ -215,6 +226,76 @@ impl A11y {
         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
     }
 
+    /// Whether this frame's tree has to be read whole: nothing the last frame's tree said can stand for a part of it.
+    pub(crate) fn starts_over(&self) -> bool {
+        self.active_this_frame && !self.was_sent
+    }
+
+    /// Whether the frame's tree, read, was sent.
+    pub(crate) fn sent(&mut self, sent: bool) {
+        self.was_sent = sent;
+    }
+
+    /// Has the nodes logged in `range` of the last frame in this one's tree, where they are now: the platform has them, so
+    /// they aren't sent again.
+    /// `focused` is where the focus is now.
+    pub(crate) fn replay(&mut self, range: std::ops::Range<usize>, focused: Option<FocusId>) {
+        for at in range {
+            let logged = self.nodes.last_log[at];
+            match logged {
+                Logged::Push(id, bounds) => {
+                    self.node_bounds.insert(id, bounds);
+                    self.nodes.replay_push(id, bounds);
+                }
+                Logged::Leaf(id) => self.nodes.replay_leaf(id),
+                Logged::Pop => self.nodes.replay_pop(),
+                Logged::Focusable(id, focus) => {
+                    self.set_focusable(id, focus);
+                    if focused == Some(focus) && self.nodes.has_node(id) {
+                        self.nodes.set_focus(id);
+                    }
+                }
+                // Said again as the part of the tree that takes the focus is, wherever it is now.
+                Logged::Focus(_) => {}
+                Logged::ActiveDescendant(id) => self.nodes.set_active_descendant(id),
+            }
+        }
+    }
+
+    pub(crate) fn actions_logged(&self) -> usize {
+        self.actions.len()
+    }
+
+    /// Has the listeners the last frame gave nodes in `range` hear them in this one.
+    pub(crate) fn replay_actions(&mut self, range: std::ops::Range<usize>) {
+        for at in range {
+            let id = self.last_actions[at];
+            self.actions.push(id);
+            if let Some(listeners) = self.last_action_listeners.remove(&id) {
+                self.action_listeners.insert(id, listeners);
+            }
+        }
+    }
+
+    pub(crate) fn add_action(&mut self, id: NodeId, action: Action, listener: A11yActionListener) {
+        self.actions.push(id);
+        self.action_listeners
+            .entry(id)
+            .or_default()
+            .push((action, listener));
+    }
+
+    /// The node `id` is laid out in `bounds`: whether it is in the tree, and was opened there.
+    pub(crate) fn push(
+        &mut self,
+        id: NodeId,
+        node: accesskit::Node,
+        bounds: Bounds<Pixels>,
+    ) -> bool {
+        self.node_bounds.insert(id, bounds);
+        self.nodes.push_at(id, node, bounds)
+    }
+
     pub(crate) fn is_enabled(&self) -> bool {
         !self.force_disabled
     }
@@ -225,6 +306,7 @@ impl A11y {
 
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
         self.focus_ids.insert(node_id, focus_id);
+        self.nodes.log.push(Logged::Focusable(node_id, focus_id));
     }
 
     /// Report `node_id` as the currently-focused node, if it is present in the
@@ -277,7 +359,10 @@ impl A11y {
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
         self.node_bounds.clear();
-        self.action_listeners.clear();
+        self.last_action_listeners.clear();
+        std::mem::swap(&mut self.action_listeners, &mut self.last_action_listeners);
+        self.last_actions.clear();
+        std::mem::swap(&mut self.actions, &mut self.last_actions);
         self.nodes.begin_frame(self.window_title.as_ref());
     }
 
@@ -286,6 +371,7 @@ impl A11y {
         let update = self.nodes.finalize();
         self.debug.capture(
             &update,
+            &self.nodes.seen_ids,
             self.nodes.focus,
             self.nodes.active_descendant,
             self.window_title.as_ref(),
@@ -294,6 +380,12 @@ impl A11y {
         #[cfg(debug_assertions)]
         self.debug.capture_node_info(&self.nodes.node_info);
         update
+    }
+
+    /// What the last tree says of each node, in the order of their ids: for a test to compare with another's.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn said(&self) -> Vec<String> {
+        self.debug.said()
     }
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
@@ -370,7 +462,26 @@ impl<'a> A11ySubtreeBuilder<'a> {
     }
 }
 
+/// What was said of the tree as a frame was drawn, in order.
+#[derive(Clone, Copy, Debug)]
+enum Logged {
+    /// A node opened, and where it is.
+    Push(NodeId, Bounds<Pixels>),
+    Leaf(NodeId),
+    Pop,
+    Focusable(NodeId, FocusId),
+    Focus(NodeId),
+    ActiveDescendant(NodeId),
+}
+
 pub(crate) struct A11yNodeBuilder {
+    /// What was said of the tree this frame, and the last.
+    log: Vec<Logged>,
+    last_log: Vec<Logged>,
+    /// Which of the nodes open now are the last frame's, which the platform has.
+    replayed: SmallVec<[NodeId; 16]>,
+    /// Those open around a part drawn anew in them ([`Self::begin_alone`]).
+    around: SmallVec<[NodeId; 16]>,
     ids_stack: SmallVec<[NodeId; 16]>,
     nodes_stack: SmallVec<[accesskit::Node; 16]>,
     /// This is the exact type required by accesskit, so we can't just make it a
@@ -385,6 +496,14 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
+    /// How many texts and other parts with no id each node on the stack holds, which their ids are made of.
+    texts: SmallVec<[usize; 16]>,
+    /// How many of what is being drawn say they are hidden from assistive technology.
+    hidden: usize,
+    /// The option the field that has the focus is on, of a list it stands apart from.
+    option: Option<NodeId>,
+    /// The modal dialogs drawn, in order: what came before the last is out of reach.
+    modals: SmallVec<[NodeId; 2]>,
     #[cfg(debug_assertions)]
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
@@ -392,12 +511,20 @@ pub(crate) struct A11yNodeBuilder {
 impl A11yNodeBuilder {
     fn new() -> Self {
         Self {
+            log: Vec::new(),
+            last_log: Vec::new(),
+            replayed: SmallVec::new(),
+            around: SmallVec::new(),
             ids_stack: SmallVec::new(),
             nodes_stack: SmallVec::new(),
             all_nodes: Vec::new(),
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
+            texts: SmallVec::new(),
+            hidden: 0,
+            option: None,
+            modals: SmallVec::new(),
             #[cfg(debug_assertions)]
             node_info: FxHashMap::default(),
         }
@@ -424,20 +551,27 @@ impl A11yNodeBuilder {
         true
     }
 
+    #[cfg(test)]
+    fn push(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+        self.push_at(id, node, Bounds::default())
+    }
+
     /// Push a new node onto the stack. It becomes a child of the current
     /// top-of-stack node.
     ///
     /// Returns `true` if the node was successfully pushed.
-    pub(crate) fn push(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+    fn push_at(&mut self, id: NodeId, node: accesskit::Node, bounds: Bounds<Pixels>) -> bool {
         if !self.can_push(id) {
             return false;
         }
+        self.log.push(Logged::Push(id, bounds));
 
         if let Some(parent) = self.nodes_stack.last_mut() {
             parent.push_child(id);
         }
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
+        self.texts.push(0);
         true
     }
 
@@ -455,7 +589,122 @@ impl A11yNodeBuilder {
             parent.push_child(id);
         }
         self.all_nodes.push((id, node));
+        self.log.push(Logged::Leaf(id));
         true
+    }
+
+    /// How much was said of the tree so far this frame.
+    pub(crate) fn logged(&self) -> usize {
+        self.log.len()
+    }
+
+    /// Forgets what was said since `len`, all of it closed: the nodes are said again.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        let mut depth = 0usize;
+        let mut gone = FxHashSet::default();
+        for logged in self.log.drain(len..) {
+            match logged {
+                Logged::Push(id, _) | Logged::Leaf(id) => {
+                    self.seen_ids.remove(&id);
+                    if depth == 0 {
+                        gone.insert(id);
+                    }
+                    depth += usize::from(matches!(logged, Logged::Push(..)));
+                }
+                Logged::Pop => depth = depth.saturating_sub(1),
+                Logged::Focus(id) if self.focus == Some(id) => self.focus = None,
+                Logged::ActiveDescendant(id) if self.active_descendant == Some(id) => {
+                    self.active_descendant = None;
+                }
+                Logged::Focusable(..) | Logged::Focus(_) | Logged::ActiveDescendant(_) => {}
+            }
+        }
+        if gone.is_empty() {
+            return;
+        }
+        let seen = &self.seen_ids;
+        self.all_nodes.retain(|(id, _)| seen.contains(id));
+        if let Some(parent) = self.nodes_stack.last_mut() {
+            let left: Vec<NodeId> = (parent.children().iter().copied())
+                .filter(|child| !gone.contains(child))
+                .collect();
+            parent.set_children(left);
+        }
+    }
+
+    /// Whether `id` can stand in this frame's tree: said to the node it is in, unless that is the last frame's too, which
+    /// has it already.
+    fn replay_child(&mut self, id: NodeId) {
+        if !self.can_push(id) {
+            return;
+        }
+        if self.replayed.is_empty()
+            && let Some(parent) = self.nodes_stack.last_mut()
+        {
+            parent.push_child(id);
+        }
+    }
+
+    fn replay_push(&mut self, id: NodeId, bounds: Bounds<Pixels>) {
+        self.log.push(Logged::Push(id, bounds));
+        self.replay_child(id);
+        self.replayed.push(id);
+    }
+
+    fn replay_leaf(&mut self, id: NodeId) {
+        self.log.push(Logged::Leaf(id));
+        self.replay_child(id);
+    }
+
+    fn replay_pop(&mut self) {
+        self.log.push(Logged::Pop);
+        self.replayed.pop();
+    }
+
+    /// Something is drawn anew among nodes of the last frame's, until [`Self::end_alone`].
+    pub(crate) fn begin_alone(&mut self) -> (SmallVec<[NodeId; 16]>, usize) {
+        // Hears the nodes it has: the one it is in is the last frame's.
+        self.nodes_stack
+            .push(accesskit::Node::new(accesskit::Role::Unknown));
+        let around = self.around.len();
+        self.around.extend(self.replayed.iter().copied());
+        (std::mem::take(&mut self.replayed), around)
+    }
+
+    /// What was drawn anew is over: whether the node it is in has the nodes it had, as said of them in `was` of the last
+    /// frame. If not that node, which the platform has, isn't true.
+    pub(crate) fn end_alone(
+        &mut self,
+        (replayed, around): (SmallVec<[NodeId; 16]>, usize),
+        was: std::ops::Range<usize>,
+    ) -> bool {
+        self.replayed = replayed;
+        self.around.truncate(around);
+        let Some(heard) = self.nodes_stack.pop() else {
+            return true;
+        };
+        if self.replayed.is_empty() {
+            if let Some(parent) = self.nodes_stack.last_mut() {
+                for child in heard.children() {
+                    parent.push_child(*child);
+                }
+            }
+            return true;
+        }
+        let mut depth = 0usize;
+        let mut had = Vec::new();
+        for logged in &self.last_log[was] {
+            match logged {
+                Logged::Push(id, _) => {
+                    had.extend((depth == 0).then_some(*id));
+                    depth += 1;
+                }
+                Logged::Leaf(id) => had.extend((depth == 0).then_some(*id)),
+                Logged::Pop => depth = depth.saturating_sub(1),
+                Logged::Focusable(..) | Logged::Focus(_) | Logged::ActiveDescendant(_) => {}
+            }
+        }
+        heard.children() == had
     }
 
     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
@@ -467,13 +716,129 @@ impl A11yNodeBuilder {
     pub(crate) fn pop(&mut self) {
         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
 
+        self.texts.pop();
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
             self.all_nodes.push((id, node));
+            self.log.push(Logged::Pop);
+        }
+    }
+
+    /// Words drawn in the current node, as a node of their own: nothing where they have no letter or digit, where what
+    /// is drawn is hidden from assistive technology, or in what is read by its name, or its value, alone.
+    pub(crate) fn push_text(&mut self, text: &str, bounds: accesskit::Rect) {
+        if self.hidden > 0 || !text.contains(char::is_alphanumeric) {
+            return;
+        }
+        // Words its name doesn't say are read in it, as a shortcut at a menu item's end is.
+        let plain = |words: &str| {
+            let mut plain: String = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            plain.make_ascii_lowercase();
+            plain
+        };
+        let said = |node: &accesskit::Node| match node.role() {
+            role if named_by_what_it_holds(role) => {
+                (node.label()).is_some_and(|name| plain(name).contains(&plain(text)))
+            }
+            role => holds_no_words(role),
+        };
+        if self.nodes_stack.iter().any(said) {
+            return;
+        }
+        let mut node = accesskit::Node::new(accesskit::Role::Label);
+        node.set_value(text);
+        node.set_bounds(bounds);
+        self.push_part(node);
+    }
+
+    /// A node of what has no id, in the current one: known from frame to frame by how many such came before it there.
+    pub(crate) fn push_part(&mut self, node: accesskit::Node) {
+        let (Some(parent), Some(at)) = (self.ids_stack.last(), self.texts.last_mut()) else {
+            return;
+        };
+        if self.hidden > 0 {
+            return;
+        }
+        let mut hasher = std::hash::DefaultHasher::default();
+        (parent.0, "part", *at).hash(&mut hasher);
+        *at += 1;
+        self.push_leaf(NodeId(hasher.finish()), node);
+    }
+
+    /// Whether what is drawn from now on is hidden from assistive technology, until as many say it isn't.
+    pub(crate) fn hide(&mut self, hidden: bool) {
+        self.hidden = match hidden {
+            true => self.hidden + 1,
+            false => self.hidden.saturating_sub(1),
+        };
+    }
+
+    /// The node being drawn, where it isn't the window.
+    pub(crate) fn current(&self) -> Option<NodeId> {
+        self.ids_stack
+            .last()
+            .copied()
+            .filter(|id| *id != ROOT_NODE_ID)
+    }
+
+    /// The current node is the option a field elsewhere is on, which its keys move and Enter takes.
+    pub(crate) fn set_option(&mut self) {
+        self.option = self.current();
+    }
+
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.hidden > 0
+    }
+
+    /// The current node is a modal dialog.
+    pub(crate) fn set_modal(&mut self) {
+        if let Some(id) = self.current() {
+            self.modals.push(id);
+        }
+    }
+
+    /// Takes from the tree what stands before the last modal dialog, as a page's is hidden while one is open: all but
+    /// the live regions, which still speak. What comes after it, as a menu opened in it, stays.
+    fn leave_the_modal(&self, nodes: &mut Vec<(NodeId, accesskit::Node)>) {
+        let Some(modal) = self.modals.last().copied() else {
+            return;
+        };
+        let mut all: FxHashMap<NodeId, accesskit::Node> = nodes.drain(..).collect();
+        let parents: FxHashMap<NodeId, NodeId> = (all.iter())
+            .flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id)))
+            .collect();
+        if let Some(node) = all.get_mut(&modal) {
+            node.set_modal();
+        }
+        let mut within = modal;
+        while let Some(around) = parents.get(&within).copied() {
+            let children =
+                (all.get(&around)).map_or_else(Vec::new, |node| node.children().to_vec());
+            let before = children.iter().position(|child| *child == within);
+            let mut at = 0..;
+            let left = (children.into_iter())
+                .filter(|child| at.next() >= before || keeps_what_is_live(*child, &mut all))
+                .collect::<Vec<_>>();
+            if let Some(node) = all.get_mut(&around) {
+                node.set_children(left);
+            }
+            within = around;
+        }
+        // Only what can still be reached goes to the platform, which refuses what nothing holds.
+        let mut reached = vec![ROOT_NODE_ID];
+        while let Some(id) = reached.pop() {
+            if let Some(node) = all.remove(&id) {
+                reached.extend(node.children());
+                nodes.push((id, node));
+            }
         }
     }
 
     /// Push the root node to start a new frame.
     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
+        self.last_log.clear();
+        std::mem::swap(&mut self.log, &mut self.last_log);
+        self.replayed.clear();
+        self.around.clear();
         self.all_nodes.clear();
         self.ids_stack.clear();
         self.nodes_stack.clear();
@@ -487,6 +852,11 @@ impl A11yNodeBuilder {
 
         self.ids_stack.push(ROOT_NODE_ID);
         self.nodes_stack.push(root_node);
+        self.texts.clear();
+        self.texts.push(0);
+        self.hidden = 0;
+        self.option = None;
+        self.modals.clear();
         self.focus = None;
         self.active_descendant = None;
     }
@@ -509,7 +879,7 @@ impl A11yNodeBuilder {
         // The current node is on top of the stack; everything below it is an
         // ancestor.
         let ancestor_count = self.ids_stack.len().saturating_sub(1);
-        self.ids_stack[..ancestor_count].contains(&focus)
+        self.ids_stack[..ancestor_count].contains(&focus) || self.around.contains(&focus)
     }
 
     pub(crate) fn set_active_descendant(&mut self, id: NodeId) {
@@ -527,6 +897,7 @@ impl A11yNodeBuilder {
             }
         }
         self.active_descendant = Some(id);
+        self.log.push(Logged::ActiveDescendant(id));
     }
 
     pub(crate) fn set_focus(&mut self, id: NodeId) {
@@ -541,6 +912,7 @@ impl A11yNodeBuilder {
             }
         }
         self.focus = Some(id);
+        self.log.push(Logged::Focus(id));
     }
 
     fn finalize(&mut self) -> TreeUpdate {
@@ -563,6 +935,13 @@ impl A11yNodeBuilder {
             }
         }
 
+        // Read as the focus while a field has it, as `aria-activedescendant` has it.
+        if let (Some(option), Some(focus), None) = (self.option, self.focus, self.active_descendant)
+            && (self.all_nodes.iter()).any(|(id, node)| *id == focus && is_a_field(node.role()))
+        {
+            self.active_descendant = Some(option);
+        }
+
         let focus = match self.active_descendant {
             Some(id) if self.has_node(id) => id,
             Some(id) => {
@@ -577,7 +956,13 @@ impl A11yNodeBuilder {
             _ => self.focus.unwrap_or(ROOT_NODE_ID),
         };
 
-        let nodes = std::mem::take(&mut self.all_nodes);
+        let mut nodes = std::mem::take(&mut self.all_nodes);
+        self.leave_the_modal(&mut nodes);
+        // Left behind what the dialog covers, focus is on the dialog.
+        let focus = match self.modals.last() {
+            Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
+            _ => focus,
+        };
         let update = TreeUpdate {
             nodes,
             tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
@@ -585,14 +970,14 @@ impl A11yNodeBuilder {
             focus,
         };
 
-        Self::repair_tree_update(update)
+        self.seen_ids.insert(ROOT_NODE_ID);
+        Self::repair_tree_update(update, &self.seen_ids)
     }
 
     /// Accesskit panics on invalid [`TreeUpdate`]s. This function defensively
     /// checks invariants that accesskit panics on, and tries to fix them.
-    fn repair_tree_update(mut update: TreeUpdate) -> TreeUpdate {
-        let node_ids: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
-
+    /// `node_ids` are the tree's: those sent, and those the platform has from before.
+    fn repair_tree_update(mut update: TreeUpdate, node_ids: &FxHashSet<NodeId>) -> TreeUpdate {
         // Focus must point to a node in the tree.
         if !node_ids.contains(&update.focus) {
             log::error!(
@@ -604,7 +989,7 @@ impl A11yNodeBuilder {
             update.focus = ROOT_NODE_ID;
         }
 
-        // Every child reference must point to a node in the update.
+        // Every child reference must point to a node in the tree.
         for (id, node) in &mut update.nodes {
             let has_invalid_child = node
                 .children()
@@ -633,6 +1018,80 @@ impl A11yNodeBuilder {
 
         update
     }
+}
+
+/// Roles read by their name, which what they hold gives them: a button's words aren't read again in it.
+fn named_by_what_it_holds(role: accesskit::Role) -> bool {
+    use accesskit::Role::*;
+    matches!(
+        role,
+        Button
+            | DefaultButton
+            | CheckBox
+            | RadioButton
+            | Switch
+            | Link
+            | Heading
+            | MenuItem
+            | MenuItemCheckBox
+            | MenuItemRadio
+            | ListBoxOption
+            | Tab
+            | TreeItem
+            | Tooltip
+            | Image
+            | DisclosureTriangle
+    )
+}
+
+/// Roles read by their value, or that are words themselves: what is drawn in them says nothing more.
+fn holds_no_words(role: accesskit::Role) -> bool {
+    use accesskit::Role::*;
+    matches!(
+        role,
+        Label
+            | TextRun
+            | TextInput
+            | MultilineTextInput
+            | SearchInput
+            | PasswordInput
+            | EmailInput
+            | NumberInput
+            | UrlInput
+            | EditableComboBox
+            | Slider
+            | SpinButton
+            | ProgressIndicator
+            | Meter
+            | Splitter
+    )
+}
+
+/// Roles typed in.
+fn is_a_field(role: accesskit::Role) -> bool {
+    use accesskit::Role::*;
+    matches!(
+        role,
+        TextInput | MultilineTextInput | SearchInput | ComboBox | EditableComboBox
+    )
+}
+
+/// Leaves only what is live in `id`, and what holds it: whether anything is.
+fn keeps_what_is_live(id: NodeId, all: &mut FxHashMap<NodeId, accesskit::Node>) -> bool {
+    let Some(node) = all.get(&id) else {
+        return false;
+    };
+    if node.live().is_some_and(|live| live != accesskit::Live::Off) {
+        return true;
+    }
+    let left: Vec<NodeId> = (node.children().to_vec().into_iter())
+        .filter(|child| keeps_what_is_live(*child, all))
+        .collect();
+    let any = !left.is_empty();
+    if let Some(node) = all.get_mut(&id) {
+        node.set_children(left);
+    }
+    any
 }
 
 #[cfg(test)]

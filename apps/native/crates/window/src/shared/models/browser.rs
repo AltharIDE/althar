@@ -17,7 +17,7 @@ use super::catalog::{
     toggle_pin, without_model,
 };
 use super::choice::{Choice, choice_of, key_of};
-use super::view::{OnChoice, choice_picked};
+use super::view::{OnChoice, choice_picked, current_key};
 use crate::data::models::Models;
 use crate::model::{Scope, State};
 use crate::shared::thread::kit;
@@ -229,18 +229,23 @@ impl Browsing {
         let open = self.open.clone();
         let picker = picker.on_browse(move |_, _| open.set(Some(opened.clone())));
         // An agent's own default, whose model isn't known, has no effort of its own to keep.
-        if value.model.is_none() {
+        let key = current_key(known, agents, value);
+        if choice_of(&key).1.is_none() {
             return picker;
         }
-        let key = key_of(&value.agent_id, value.model.as_deref());
         let browser = self.browser.clone();
         picker.on_make_default(move |effort, _, _| browser.make_default(&key, &effort))
+    }
+
+    /// Whether one is open ([`Browsing::over`]).
+    pub fn is_open(&self) -> bool {
+        self.open.read(Option::is_some)
     }
 
     /// The browser, while one is open, over the screen.
     pub fn over(&self, id: impl Into<ElementId>) -> Option<ModelBrowser> {
         let opened = self.open.cloned()?;
-        let key = key_of(&opened.value.agent_id, opened.value.model.as_deref());
+        let key = current_key(&opened.known, &opened.agents, &opened.value);
         let browse = Browse {
             agents: &opened.agents.clone(),
             without: None,

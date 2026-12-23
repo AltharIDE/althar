@@ -469,6 +469,45 @@ thread_local! {
     static BOUNDARIES: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The boxes and the layer what is drawn now is in, for a part drawn again with nothing around it drawn (`css::kept`).
+#[derive(Clone)]
+pub(crate) struct Within {
+    boundaries: Vec<Drawn>,
+    /// Where the innermost box was: read as an overlay renders, it says nothing as it changes.
+    boundary: Option<Bounds<Pixels>>,
+    layers: Vec<u64>,
+}
+
+impl PartialEq for Within {
+    fn eq(&self, other: &Within) -> bool {
+        self.boundary == other.boundary
+            && self.layers == other.layers
+            && self.boundaries.len() == other.boundaries.len()
+            && (self.boundaries.iter().zip(&other.boundaries))
+                .all(|(one, other)| Rc::ptr_eq(one, other))
+    }
+}
+
+impl Within {
+    pub(crate) fn now() -> Within {
+        let boundaries = BOUNDARIES.with_borrow(Vec::clone);
+        Within {
+            boundary: boundaries.last().and_then(|kept| kept.get()),
+            boundaries,
+            layers: CURRENT.with_borrow(Vec::clone),
+        }
+    }
+
+    pub(crate) fn run<R>(&self, f: impl FnOnce() -> R) -> R {
+        let boundaries = BOUNDARIES.replace(self.boundaries.clone());
+        let layers = CURRENT.replace(self.layers.clone());
+        let made = f();
+        BOUNDARIES.set(boundaries);
+        CURRENT.set(layers);
+        made
+    }
+}
+
 /// The box an overlay rendered now is kept in, where a part round it keeps one ([`OverlayBoundary`]).
 pub(crate) fn boundary() -> Option<Bounds<Pixels>> {
     let kept = BOUNDARIES.with(|kept| kept.borrow().last().and_then(|kept| kept.get()))?;
@@ -651,7 +690,9 @@ impl Element for Anchored {
         let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
-            window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
+            window.with_paint_corner(placed.rect.bounds().origin, |window| {
+                window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
+            })
         });
     }
 }
@@ -1722,24 +1763,7 @@ pub fn loop_tab(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let from = window.focused(cx);
-    // At most once round the window's stops, to the next one inside.
-    for _ in 0..512 {
-        match backward {
-            true => window.focus_prev(cx),
-            false => window.focus_next(cx),
-        }
-        let now = window.focused(cx);
-        if now.as_ref() == from.as_ref() {
-            break;
-        }
-        if container.contains_focused(window, cx) && !container.is_focused(window) {
-            return true;
-        }
-    }
-    if let Some(from) = from {
-        window.focus(&from, cx);
-    }
+    window.focus_next_in(container, backward, cx);
     true
 }
 
@@ -1747,10 +1771,55 @@ pub fn loop_tab(
 /// auto focus on mounting).
 pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     container.focus(window, cx);
-    window.focus_next(cx);
-    if !container.contains_focused(window, cx) {
-        container.focus(window, cx);
-    }
+    window.focus_next_in(container, false, cx);
+}
+
+thread_local! {
+    /// The content of each popover and menu drawn, and what opens it.
+    static OPENERS: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `opener` opens the popover or the menu `content` is of.
+pub(super) fn opens(opener: &FocusHandle, content: &FocusHandle) {
+    OPENERS.with_borrow_mut(|openers| {
+        openers.retain(|(kept, _)| kept.upgrade().is_some_and(|kept| kept != *content));
+        openers.push((content.downgrade(), opener.downgrade()));
+    });
+}
+
+/// What opened the popover or the menu that `focus` is in, which may be gone by the time what it opens closes.
+pub(super) fn opener_of(focus: &FocusHandle, window: &Window) -> Option<WeakFocusHandle> {
+    OPENERS.with_borrow(|openers| {
+        (openers.iter().rev())
+            .filter(|(content, _)| {
+                (content.upgrade()).is_some_and(|content| {
+                    content.is_rendered(window) && content.contains(focus, window)
+                })
+            })
+            .map(|(_, opener)| opener.clone())
+            .next()
+    })
+}
+
+thread_local! {
+    /// What a popover or a menu that has shut gives the focus back to, until it has gone and does.
+    static GIVES_BACK: RefCell<Option<(WindowId, WeakFocusHandle)>> = const { RefCell::new(None) };
+}
+
+/// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).
+pub(super) fn gives_back(opener: Option<&FocusHandle>, window: &Window) {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.set(opener.map(|opener| (id, opener.downgrade())));
+}
+
+/// Where the focus is on its way back to, as something else opens before it is there.
+pub(super) fn given_back(window: &Window) -> Option<WeakFocusHandle> {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.with_borrow(|gives| {
+        (gives.as_ref())
+            .filter(|(on, _)| *on == id)
+            .map(|(_, opener)| opener.clone())
+    })
 }
 
 thread_local! {

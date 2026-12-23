@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Bounds, Pixels, Point, point, px};
+use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
 
 use super::{
     page::{Block, Line, Page},
@@ -70,13 +70,27 @@ pub fn drawn_as(page: &Page, element: &Element) -> Option<usize> {
 pub fn scroll_of(page: &Page, at: usize) -> Option<(Point<Pixels>, Point<Pixels>)> {
     let kept = page.dom[at].interactive.as_ref()?;
     let far = *kept.scroll.as_ref()?.borrow();
+    let content = content_of(page, at)?;
     let room = |content: Pixels, own: Pixels| (content - own).max(px(0.));
     Some((
         point(-far.x, -far.y),
         point(
-            room(kept.content.width, kept.bounds.size.width),
-            room(kept.content.height, kept.bounds.size.height),
+            room(content.width, kept.bounds.size.width),
+            room(content.height, kept.bounds.size.height),
         ),
+    ))
+}
+
+/// How large what a scroller holds is, as `scrollWidth` and `scrollHeight` count it: less what stands over its top or
+/// its left (a list pulled up by its margin), which no scroll reaches.
+pub fn content_of(page: &Page, at: usize) -> Option<Size<Pixels>> {
+    let kept = page.dom[at].interactive.as_ref()?;
+    let start = kept.bounds.origin + *kept.scroll.as_ref()?.borrow();
+    let held = page.dom.iter().filter(|dom| dom.parent == Some(at));
+    let first = held.fold(start, |first, dom| first.min(&dom.bounds.origin));
+    Some(size(
+        kept.content.width - (start.x - first.x),
+        kept.content.height - (start.y - first.y),
     ))
 }
 
@@ -222,11 +236,19 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
 
 /// Where an element of the CSS engine's is in the page now.
 pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
-    // Two may be kept by one name: which of them it is, its classes say.
-    let kept = at.kept.and_then(|kept| {
-        let mut all = (page.dom.iter().enumerate()).filter(|(_, one)| one.kept == Some(kept));
-        let (only, _) = all.next()?;
+    // Two may be kept by one name: which of them it is, its tag says, as its classes may change; and else its classes.
+    let tag = at.key.split('.').next();
+    let only = |all: &mut dyn Iterator<Item = usize>| {
+        let only = all.next()?;
         all.next().is_none().then_some(only)
+    };
+    let kept = at.kept.and_then(|kept| {
+        let all: Vec<usize> = (0..page.dom.len())
+            .filter(|&one| page.dom[one].kept == Some(kept))
+            .collect();
+        let tagged = |&one: &usize| Some(page.dom[one].tag.as_ref()) == tag;
+        only(&mut all.iter().copied())
+            .or_else(|| only(&mut all.iter().copied().filter(|one| tagged(one))))
     });
     kept.or_else(|| {
         page.dom
@@ -758,6 +780,11 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
         Within::Dom(_) | Within::Nothing => false,
     };
     let mut owned = vec![false; page.dom.len()];
+    // What a node holds may be drawn after it, above the page, as a card on its way to its lane is.
+    let around = match *within {
+        Within::Node(outer) => page.dom.iter().position(|dom| dom.node == Some(outer)),
+        _ => None,
+    };
     for (at, element) in page.dom.iter().enumerate() {
         let own = super::script::collapse(&element.text);
         if own.is_empty() {
@@ -766,7 +793,7 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
         owned[at] = true;
         let inside = match *within {
             Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
-            _ => held(element),
+            _ => held(element) || around.is_some_and(|outer| page.dom_holds(outer, at)),
         };
         if inside && text.matches(&own) {
             found.push(Element::Dom(dom_at(page, at)));
@@ -1193,6 +1220,11 @@ mod tests {
         page.dom = vec![row(1, "item"), row(2, "item")];
         let first = super::dom_at(&page, 0);
         page.dom = vec![row(1, "lifted"), row(2, "item")];
+        assert_eq!(super::dom_index(&page, &first), Some(0));
+        // What it holds may be kept by its name too: it is still the row.
+        let mut held = row(1, "body");
+        held.tag = "div".into();
+        page.dom = vec![row(1, "lifted"), held, row(2, "item")];
         assert_eq!(super::dom_index(&page, &first), Some(0));
     }
 

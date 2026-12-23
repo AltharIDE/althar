@@ -446,8 +446,10 @@ impl Tabs {
     }
 
     /// What opens before anything was kept, or when none of what was kept is a project any more: projects removed since
-    /// are forgotten.
-    pub fn seed(&self, open: Vec<String>, known: &BTreeSet<String>) {
+    /// are forgotten. The one with the window, `current`, stays though the list doesn't have it: one read before it was made,
+    /// or brought back, doesn't yet.
+    pub fn seed(&self, open: Vec<String>, known: &BTreeSet<String>, current: Option<&str>) {
+        let known = |id: &String| known.contains(id) || current == Some(id.as_str());
         let (kept, pending) = {
             let state = self.inner.state.borrow();
             (state.kept.clone(), state.pending.clone())
@@ -459,19 +461,14 @@ impl Tabs {
                 ..Kept::default()
             });
         };
-        let left: Vec<String> = kept
-            .open
-            .iter()
-            .filter(|id| known.contains(*id))
-            .cloned()
-            .collect();
+        let left: Vec<String> = kept.open.iter().filter(|id| known(id)).cloned().collect();
         if left.len() == kept.open.len() {
             return;
         }
         let rooms = kept
             .rooms
             .iter()
-            .filter(|(id, _)| known.contains(*id))
+            .filter(|(id, _)| known(id))
             .map(|(id, room)| (id.clone(), room.clone()))
             .collect();
         let next = if left.is_empty() {
@@ -486,7 +483,7 @@ impl Tabs {
                 places: kept
                     .places
                     .iter()
-                    .filter(|(id, _)| known.contains(*id))
+                    .filter(|(id, _)| known(id))
                     .map(|(id, place)| (id.clone(), place.clone()))
                     .collect(),
                 open: left,
@@ -746,15 +743,30 @@ mod tests {
         );
         let tabs = Tabs::new(saved.clone());
         let known = BTreeSet::from(["p1".to_owned(), "p2".to_owned()]);
-        tabs.seed(ids(&["p2"]), &known);
+        tabs.seed(ids(&["p2"]), &known, None);
         assert_eq!(tabs.kept().unwrap().open, ids(&["p1"]));
         assert!(tabs.kept().unwrap().rooms.is_empty());
-        tabs.seed(ids(&["p2"]), &BTreeSet::from(["p2".to_owned()]));
+        tabs.seed(ids(&["p2"]), &BTreeSet::from(["p2".to_owned()]), None);
         assert_eq!(tabs.kept().unwrap().open, ids(&["p2"]));
         assert_eq!(
             saved.get(STORED).as_deref(),
             Some(r#"{"open":["p2"],"places":{}}"#)
         );
+    }
+
+    #[test]
+    fn keeps_the_tab_the_window_is_on_though_the_list_was_read_before_its_project_came_back() {
+        let tabs = Tabs::new(Saved::in_memory());
+        let before = BTreeSet::from(["ops".to_owned()]);
+        tabs.seed(ids(&["ops"]), &before, None);
+        tabs.change(|kept| arrived(kept, "kestrel", TabPlace::Project));
+        tabs.seed(ids(&["ops"]), &before, Some("kestrel"));
+        let kept = tabs.kept().unwrap();
+        assert_eq!(kept.open, ids(&["ops", "kestrel"]));
+        assert_eq!(kept.places.get("kestrel"), Some(&TabPlace::Project));
+        // Removed, it goes once the window is elsewhere.
+        tabs.seed(ids(&["ops"]), &before, Some("ops"));
+        assert_eq!(tabs.kept().unwrap().open, ids(&["ops"]));
     }
 
     #[test]
@@ -770,7 +782,7 @@ mod tests {
             Some("board")
         );
         assert_eq!(saved.get(STORED), None);
-        tabs.seed(ids(&["p1"]), &BTreeSet::from(["p1".to_owned()]));
+        tabs.seed(ids(&["p1"]), &BTreeSet::from(["p1".to_owned()]), None);
         assert_eq!(
             tabs.kept().unwrap().rooms.get("p1").map(String::as_str),
             Some("board")

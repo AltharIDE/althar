@@ -40,6 +40,7 @@ use crate::{
             Align, Anchored, Change, Changer, EscapeKey, Kept, OnOpenChange, OpenWith, Opening,
             Placement, Placing, Trigger, WithOverlay, after_frame, follow, give_focus_back,
         },
+        provided,
     },
     text::Typed,
     theme::colour,
@@ -580,7 +581,11 @@ impl RenderOnce for Select {
                         modal: true,
                         ..Default::default()
                     });
-                    content.observe()
+                    let covers = crate::aria::Aria {
+                        covers: shown,
+                        ..Default::default()
+                    };
+                    crate::aria::AriaExt::aria(content, covers).observe()
                 },
             )
             .scale(pop.scale)
@@ -792,6 +797,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 })
                 .aria(Aria {
                     disabled: option.disabled,
+                    active: place == at,
                     ..Aria::default()
                 })
                 .observe();
@@ -901,6 +907,10 @@ impl RenderOnce for SearchTrigger {
     }
 }
 
+/// Given to the control a settings row holds: a select there is never wider than what it stands in
+/// (`.rowControl > [style*='width']`), which a row can't say of an element made already.
+pub struct GivesWidthUp;
+
 /// `.trigger` with its variant: what both fields are, before what they hold.
 fn trigger_el(props: &SelectProps, open: bool) -> El {
     el(&STYLES, "trigger")
@@ -913,11 +923,11 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
             },
         )
         .attr("data-state", if open { "open" } else { "closed" })
-        // Never wider than what it stands in, as a settings row says of the control it holds (`.rowControl > [style*='width']`),
-        // which a row here can't say of an element made already.
         .when_some(props.width, |el, width| {
             el.style("width", format!("{width}px"))
-                .style("max-width", "100%")
+                .when(provided::<GivesWidthUp>().is_some(), |el| {
+                    el.style("max-width", "100%")
+                })
         })
 }
 
@@ -1190,9 +1200,11 @@ impl Item {
 mod tests {
     use std::time::Duration;
 
-    use gpui_kit::{IntoElement, SharedString, VisualTestContext, accesskit};
+    use gpui_kit::{
+        IntoElement, ParentElement, SharedString, Styled, VisualTestContext, accesskit, div, px,
+    };
 
-    use super::{Select, SelectOption};
+    use super::{Select, SelectOption, SelectVariant};
     use crate::primitives::harness::{Count, after, app, click, keys, nodes, open};
 
     fn options(count: usize) -> Vec<SelectOption> {
@@ -1214,6 +1226,33 @@ mod tests {
             .into_iter()
             .find(|node| node.node.role() == role && node.node.label() == Some(name))
             .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    /// One given a width keeps it in a row that is as wide as what is in it, and gives it up in one that is shorter.
+    #[test]
+    fn a_width_is_kept_where_there_is_room_and_given_up_where_there_is_not() {
+        for variant in [SelectVariant::Quiet, SelectVariant::Filled] {
+            for (room, most) in [(600., 190.), (100., 107.)] {
+                let app = Box::leak(Box::new(app()));
+                let cx = open(app, move |_, _| {
+                    let select = Select::new("choice", options(5), Some("1".into()))
+                        .label("Choice")
+                        .variant(variant)
+                        .width(190.);
+                    div()
+                        .w(px(room))
+                        .flex()
+                        .child(div().flex().min_w(px(0.)).child(select))
+                        .into_any_element()
+                });
+                let field = named(accesskit::Role::ComboBox, "Choice", cx).bounds;
+                let wide = f32::from(field.size.width);
+                match room > 190. {
+                    true => assert_eq!(wide, most),
+                    false => assert!(wide <= most, "{wide}"),
+                }
+            }
+        }
     }
 
     /// A press opens it; a press on another option chooses it; a press on the one chosen closes it unchanged.

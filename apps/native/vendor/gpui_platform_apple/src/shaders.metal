@@ -20,6 +20,7 @@ float4 to_device_position_transformed(float2 unit_vertex, Bounds_ScaledPixels bo
 
 float2 to_tile_position(float2 unit_vertex, AtlasTile tile,
                         constant Size_DevicePixels *atlas_size);
+float4 tile_middles(AtlasTile tile, constant Size_DevicePixels *atlas_size);
 float4 distance_from_clip_rect_transformed(float2 unit_vertex, Bounds_ScaledPixels bounds,
                                Bounds_ScaledPixels clip_bounds, TransformationMatrix transformation);
 
@@ -590,6 +591,10 @@ struct MonochromeSpriteFragmentInput {
   float4 clip_distance;
   // The sprite whose round clip cuts it, and one more; 0 for none.
   uint rounded [[flat]];
+  float4 tile_middles [[flat]];
+  // The atlas's size where the sprite fades out past its picture; 0 where it's
+  // drawn as large as that.
+  float2 fades [[flat]];
 };
 
 vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
@@ -601,6 +606,15 @@ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
     [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
   MonochromeSprite sprite = sprites[sprite_id];
+  // One that leans or turns is drawn a pixel larger all round, for what of its
+  // edges falls past its picture.
+  float2 fades = float2(0.0);
+  if (abs(sprite.transformation.rotation_scale[0][1]) > 0.0001 ||
+      abs(sprite.transformation.rotation_scale[1][0]) > 0.0001) {
+    unit_vertex += (2.0 * unit_vertex - 1.0) /
+                   max(float2(sprite.bounds.size.width, sprite.bounds.size.height), 1.0);
+    fades = float2((float)atlas_size->width, (float)atlas_size->height);
+  }
   float4 device_position =
       to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation, viewport_size);
   float4 clip_distance = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds,
@@ -612,7 +626,9 @@ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
       tile_position,
       color,
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
-      is_rounded(sprite.rounding) ? sprite_id + 1u : 0u};
+      is_rounded(sprite.rounding) ? sprite_id + 1u : 0u,
+      tile_middles(sprite.tile, atlas_size),
+      fades};
 }
 
 fragment float4 monochrome_sprite_fragment(
@@ -626,9 +642,15 @@ fragment float4 monochrome_sprite_fragment(
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
   float4 sample =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+      atlas_texture.sample(atlas_texture_sampler,
+                           clamp(input.tile_position, input.tile_middles.xy,
+                                 input.tile_middles.zw));
   float4 color = input.color;
-  color.a *= sample.a;
+  // How much of it is left this far past its picture's outer texels.
+  float2 past = max(input.tile_middles.xy - input.tile_position,
+                    input.tile_position - input.tile_middles.zw);
+  float2 left = saturate(1.0 - max(past, 0.0) * input.fades);
+  color.a *= sample.a * left.x * left.y;
   if (input.rounded != 0u) {
     color.a *= rounding_alpha(input.position.xy,
                               sprites[input.rounded - 1u].rounding);
@@ -641,6 +663,7 @@ struct PolychromeSpriteFragmentInput {
   float2 tile_position;
   uint sprite_id [[flat]];
   float opacity [[flat]];
+  float4 tile_middles [[flat]];
 };
 
 vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
@@ -665,7 +688,8 @@ vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
       device_position,
       tile_position,
       sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u),
-      sprite.opacity};
+      sprite.opacity,
+      tile_middles(sprite.tile, atlas_size)};
 }
 
 fragment float4 polychrome_sprite_fragment(
@@ -675,7 +699,9 @@ fragment float4 polychrome_sprite_fragment(
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
   float4 color =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+      atlas_texture.sample(atlas_texture_sampler,
+                           clamp(input.tile_position, input.tile_middles.xy,
+                                 input.tile_middles.zw));
   if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
     return float4(color.rgb, color.a * input.opacity);
   }
@@ -1082,6 +1108,16 @@ float2 to_tile_position(float2 unit_vertex, AtlasTile tile,
   float2 tile_size = float2(tile.bounds.size.width, tile.bounds.size.height);
   return (tile_origin + unit_vertex * tile_size) /
          float2((float)atlas_size->width, (float)atlas_size->height);
+}
+
+// The middles of a tile's first and last texels: a picture drawn larger than it
+// is, and a glyph that leans or turns, read no further, past which is what is
+// round them in the atlas.
+float4 tile_middles(AtlasTile tile, constant Size_DevicePixels *atlas_size) {
+  float2 atlas = float2((float)atlas_size->width, (float)atlas_size->height);
+  float2 first = float2(tile.bounds.origin.x, tile.bounds.origin.y) + 0.5;
+  float2 last = first + float2(tile.bounds.size.width, tile.bounds.size.height) - 1.0;
+  return float4(first / atlas, last / atlas);
 }
 
 // Selects corner radius based on quadrant.

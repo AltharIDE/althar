@@ -22,6 +22,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
     control::{eased, eased_number},
+    fonts::{Family, input_width},
     forced::{self, Forced, Kind},
     observe::Observe as _,
     primitives::{
@@ -42,9 +43,6 @@ const LARGE: f32 = 16.;
 /// The root's `line-height: 1.45`, which a field inherits (`font: inherit`), and an area's own 1.5.
 const LINE: f32 = 1.45;
 const AREA_LINE: f32 = 1.5;
-/// How wide a field is, in its font's size: Chromium's `<input>` is twenty of the font's average letters wide, and
-/// Inter's at 12.5px makes 187px.
-const LETTERS: f32 = 187. / 12.5;
 /// `.area { padding: 7px 10px }`.
 const AREA_PAD_Y: f32 = 7.;
 
@@ -105,6 +103,8 @@ pub struct Field {
     search: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
+    /// Enter in an area sends rather than breaking the line.
+    enter_sends: bool,
     on_secondary_enter: Option<Then>,
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
@@ -148,6 +148,7 @@ impl Field {
             description: None,
             on_change: None,
             on_secondary_enter: None,
+            enter_sends: false,
             focus_when: None,
             attrs: Vec::new(),
             given_on: None,
@@ -287,6 +288,14 @@ impl Field {
     /// line, as a consumer's `onKeyDown` does on the web.
     pub fn on_secondary_enter(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Field {
         self.on_secondary_enter = Some(Rc::new(on));
+        self
+    }
+
+    /// Enter in an area sends, as a consumer's `onKeyDown` takes it on the web, and Shift+Enter starts a line. Said as
+    /// the field is first drawn.
+    pub fn on_enter(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Field {
+        self.on_secondary_enter = Some(Rc::new(on));
+        self.enter_sends = true;
         self
     }
 
@@ -458,11 +467,12 @@ impl RenderOnce for Field {
             window.request_animation_frame();
         }
         let kept = if self.area {
-            let first = default.clone();
+            let (first, sends) = (default.clone(), self.enter_sends);
             let area = window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
                 let mut area = TextareaState::new(window, cx)
                     .rows(rows)
-                    .placeholder(placeholder.clone());
+                    .placeholder(placeholder.clone())
+                    .submit_on_enter(sends);
                 if let Some(value) = first {
                     area = area.default_value(value);
                 }
@@ -543,6 +553,7 @@ impl RenderOnce for Field {
                 }
             };
             let handler = listening.downgrade();
+            let sends = self.enter_sends;
             let subscription = match &kept {
                 // Enter in a line submits the form it is in, as an `<input>`'s does.
                 Kept::Line(state) => {
@@ -585,8 +596,8 @@ impl RenderOnce for Field {
                             on_change(value, window, cx)
                         }
                         InputEvent::PressEnter {
-                            secondary: true, ..
-                        } => {
+                            secondary, shift, ..
+                        } if *secondary || (sends && !*shift) => {
                             let secondary = handler
                                 .upgrade()
                                 .and_then(|listening| listening.read(cx).secondary.clone());
@@ -618,6 +629,17 @@ impl RenderOnce for Field {
                     window.dispatch_action(Box::new(SelectAll), cx);
                 });
             }
+        }
+        // Tab into one line chooses what it holds, as a browser's does; not into several.
+        super::tabbing::hear(cx);
+        let had = window.use_keyed_state((self.id.clone(), "had"), cx, |_, _| false);
+        let has = kept.focused(window, cx);
+        if had.update(cx, |had, _| std::mem::replace(had, has)) != has
+            && has
+            && !self.area
+            && super::tabbing::tabbed()
+        {
+            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(SelectAll), cx));
         }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
@@ -703,7 +725,12 @@ impl RenderOnce for Field {
             // In a row, whose control column is a block, a field is as wide as its letters, as an `inline-block` is:
             // GPUI lays a block's children out as blocks, which would fill it.
             .when(row.is_some() && !self.area, |field| {
-                field.w(px(LETTERS * font + if large { 24. } else { 20. }))
+                field.w(px(input_width(
+                    Family::Sans,
+                    20,
+                    font,
+                    window.scale_factor(),
+                ) + if large { 24. } else { 20. }))
             })
             .rounded(px(7.))
             .bg(colour(if disabled { theme.n_2 } else { theme.paper }))
@@ -757,7 +784,12 @@ impl RenderOnce for Field {
                     .min_w(px(0.))
                     .h_full()
                     .when(!self.area, |words| {
-                        words.items_center().w(px(LETTERS * font))
+                        words.items_center().w(px(input_width(
+                            Family::Sans,
+                            20,
+                            font,
+                            window.scale_factor(),
+                        )))
                     })
                     .child(match self.area {
                         true => words,
@@ -770,7 +802,8 @@ impl RenderOnce for Field {
                 invalid,
                 has_popup: self.combobox.then_some(crate::aria::HasPopup::Listbox),
                 ..Aria::default()
-            });
+            })
+            .focused_by(&kept.focus(cx));
         // Its ring eases, so the web's motion capture lists it where its background changes meanwhile (a name that is
         // paper only while it is typed in).
         let background = match crate::observe::READS {

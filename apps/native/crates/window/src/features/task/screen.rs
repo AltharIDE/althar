@@ -41,7 +41,7 @@ use althar_kit_chrome::task_waits::{TaskWaitedBy, WaitedByTask, WaitsForTask};
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
 use althar_kit_composer::model_browser::ModelBrowser;
 use althar_kit_outputs::{NoOutputs, NoOutputsProps};
-use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
+use althar_kit_reads::shell::{CanvasRef, ThreadShell, ThreadShellProvider};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
@@ -89,7 +89,7 @@ use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
-use crate::features::browser::host::{hide, open_run, opens, reopen, toggle};
+use crate::features::browser::host::{hide, open_run, opens, opens_links, reopen, toggle};
 use crate::features::browser::opener::{ConversationRuns, PageRun, is_local_address, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
@@ -127,7 +127,8 @@ use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
 use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
-use crate::shared::models::browser::{Browse, ModelsBrowser};
+use crate::shared::dictation::Voice;
+use crate::shared::models::browser::{Browse, Browsing as TeamModels, ModelsBrowser};
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
 use crate::shared::models::view::worker_choice;
 use crate::shared::tasks::TaskStatus;
@@ -142,10 +143,12 @@ use crate::shared::thread::view::{
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
+use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
-use crate::views::live::{Holds, Live, scope};
+use crate::views::live::{Holds, Live, Streams, scope};
+use crate::views::parts;
 use crate::views::{Goes, Going, taken};
 
 pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
@@ -194,7 +197,7 @@ struct MadeOf {
     head: *const ThreadSnapshot,
     items: *const Vec<ThreadItem>,
     /// Counts each word streamed or line printed, and each press shown.
-    heard: u64,
+    heard: (u64, u64),
     pending: bool,
     tick: i64,
 }
@@ -247,6 +250,10 @@ pub struct TaskScreen {
     made_of: Option<MadeOf>,
     /// Told how often anything it hears moved.
     heard: u64,
+    /// What streams on it, which it draws alone.
+    streams: Entity<Streams>,
+    /// Its composer's dictation: read there, each letter written would draw the thread too.
+    voice: Option<Voice>,
     parts: PartReads,
     /// The code its lead names, and the file open beside its thread.
     opened: ThreadHost,
@@ -269,6 +276,8 @@ pub struct TaskScreen {
     graph_open: Option<String>,
     /// Its team, while its dialog is open.
     team: Option<ChangeTeam>,
+    /// Every model, behind the team dialog's pickers.
+    team_models: TeamModels,
     attaching: Option<Attaching>,
     helpers: HelperWork,
     outcomes: ReviewOutcomes,
@@ -299,6 +308,8 @@ pub struct TaskScreen {
     /// Hears of a message found by a search, for one of its own while it shows.
     _wanted: Hears,
     reads_files: ReadsFiles,
+    /// Its window is parked behind another: hidden, though nothing in it changed place.
+    parked: bool,
     earlier: Earlier,
     at_top: bool,
     beside: Option<AnyView>,
@@ -371,6 +382,7 @@ impl TaskScreen {
     ) -> TaskScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        let (scope, streams) = Streams::of(scope, cx);
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
@@ -471,7 +483,10 @@ impl TaskScreen {
                 })
             });
         }
-        let model = composer.read(cx).model().clone();
+        let (model, voice) = {
+            let composer = composer.read(cx);
+            (composer.model().clone(), composer.voice().cloned())
+        };
         let blocks = Blocks::new();
         let me = cx.entity().downgrade();
         blocks
@@ -508,6 +523,7 @@ impl TaskScreen {
                 .watch(&keys::connections(), false, move || told.changed())
         };
         let browser = ModelsBrowser::new(&workspace, &saved, &own_scope);
+        let team_models = TeamModels::new(&workspace, &saved, &own_scope);
         let wanted = {
             let told = own_scope.clone();
             on_wanted(move || told.changed())
@@ -522,6 +538,7 @@ impl TaskScreen {
             saved,
             model,
             composer,
+            voice,
             thread: None,
             task: None,
             project: None,
@@ -534,6 +551,7 @@ impl TaskScreen {
             rounds: None,
             made_of: None,
             heard: 0,
+            streams,
             parts,
             opened,
             benches,
@@ -548,6 +566,7 @@ impl TaskScreen {
             abandoning: None,
             graph_open: None,
             team: None,
+            team_models,
             attaching: None,
             helpers,
             outcomes,
@@ -570,6 +589,7 @@ impl TaskScreen {
             origin: None,
             _wanted: wanted,
             reads_files: ReadsFiles::default(),
+            parked: false,
             earlier: Earlier::default(),
             at_top: false,
             beside: None,
@@ -619,7 +639,7 @@ impl TaskScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.connections.set_shown(shown);
-        if !shown {
+        if !shown && !self.parked {
             // Shown again, what it changed is read again: a commit made meanwhile with nothing to say so shows.
             self.reads_files = ReadsFiles::default();
         }
@@ -630,6 +650,12 @@ impl TaskScreen {
         self.hold();
         self.refresh(cx);
         cx.notify();
+    }
+
+    /// Its window is parked, or back. Said before what it shows is: back from there isn't shown again, as Electron's
+    /// hidden window keeps its page, so nothing is read, nor said to have failed, that the person didn't come for.
+    pub fn set_parked(&mut self, parked: bool) {
+        self.parked = parked;
     }
 
     /// What the screen holds while it shows: its thread, and, once it says whose it is, its project's open board, which
@@ -652,6 +678,15 @@ impl TaskScreen {
             model.run_project(run.opened.runnable_id.as_deref());
         });
         self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, again, cx));
+    }
+
+    /// Has what `shell` is given open its links as the task's conversation does.
+    fn links_of(&self, shell: &mut ThreadShell, task_id: &str, cx: &Context<TaskScreen>) {
+        let me = cx.weak_entity();
+        let open = move |url: SharedString, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.opens_address(&url, None, cx));
+        };
+        opens_links(shell, Some(task_id), open, cx);
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -1259,7 +1294,7 @@ impl TaskScreen {
         let made_of = MadeOf {
             head: Rc::as_ptr(head),
             items: Rc::as_ptr(items),
-            heard: self.heard,
+            heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.conversation().pending(),
             tick: now.as_millisecond() / pace,
         };
@@ -1745,13 +1780,11 @@ impl TaskScreen {
             .blocks(&self.blocks, list)
             .selecting({
                 let model = self.model.clone();
-                quote_selected(
-                    &self.selection,
-                    self.composer.read(cx).voice(),
-                    move |words| model.composer().quote(words),
-                )
+                quote_selected(&self.selection, self.voice.as_ref(), move |words| {
+                    model.composer().quote(words)
+                })
             })
-            .composer(self.composer.clone());
+            .composer(parts::view(&self.composer));
         // Code opened since takes a canvas's place, as a canvas opened takes its.
         if self.canvas.is_some() && self.opened.is_open() {
             self.canvas = None;
@@ -1791,6 +1824,7 @@ impl TaskScreen {
             None => self.canvas.clone(),
         };
         shell.opened_canvas = opened.map(Into::into);
+        self.links_of(&mut shell, &head.task.id, cx);
         shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
             let open = OpenCanvas {
                 canvas_id: canvas.canvas_id.to_string(),
@@ -3104,6 +3138,9 @@ impl TaskScreen {
             );
             self.editors = Some((task.clone(), editors));
         }
+        if self.parked {
+            return;
+        }
         let now = ReadsFiles {
             task: self.shown,
             outputs: self.shown && self.face() == Face::Out,
@@ -3186,12 +3223,11 @@ impl Render for TaskScreen {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
                     ThreadSkeleton::new("task-reading", words().app.shared.pending.thread),
                 )),
-                Some(error) => {
-                    el(&STYLES, "loading").element(althar_kit::primitives::Problem::new(
-                        "task-read-failed",
-                        SharedString::from(error),
-                    ))
-                }
+                Some(error) => el(&STYLES, "loading").element(read_failed(
+                    "task-read-failed",
+                    error,
+                    self.model.workspace().reads(),
+                )),
             };
             return window_of(
                 reading.into_any_element(),
@@ -3240,10 +3276,24 @@ impl Render for TaskScreen {
             self.outputs_words.update(cx, Selection::clear);
         }
         let face = match shown {
-            Face::Talk => self.conversation_face(&head, &items, now, window, cx),
+            // Apart from the bar, the foot and what is open over it, which what streams on the thread doesn't draw; but where a
+            // panel of its own goes over the board, drawn with it by what holds both.
+            Face::Talk if self.benches.over_a_board() => {
+                self.conversation_face(&head, &items, now, window, cx)
+            }
+            Face::Talk => parts::part("conversation", cx, |this, window, cx| {
+                let Some(head) = this.model.head() else {
+                    return div().into_any_element();
+                };
+                let items = this.model.items();
+                this.conversation_face(&head, &items, Timestamp::now(), window, cx)
+            })
+            .into_any_element(),
             Face::Out => {
                 let face = self.outputs_face(&head, &items, window, cx);
-                ThreadShellProvider::new(self.opened.shell(false), face).into_any_element()
+                let mut shell = self.opened.shell(false);
+                self.links_of(&mut shell, &head.task.id, cx);
+                ThreadShellProvider::new(shell, face).into_any_element()
             }
             Face::Graph => self.graph_face(&head, &items, now, cx),
         };
@@ -3296,6 +3346,7 @@ impl Render for TaskScreen {
                 &self.model.agents().unwrap_or_default(),
                 models.as_deref().map_or(&[], Vec::as_slice),
                 &self.saved,
+                &self.team_models,
             );
             over.push(dialog.into_any_element());
         }
