@@ -1960,6 +1960,9 @@ pub struct PaintScale {
     pub scale: f32,
     /// Where the element space's origin is drawn.
     pub offset: Point<Pixels>,
+    /// Whether all of it is CSS's `zoom` ([`Window::with_paint_zoom`]), whose boxes are laid out at the size they are
+    /// drawn, and so go on whole pixels there; what a transform draws doesn't.
+    pub zoomed: bool,
 }
 
 impl Default for PaintScale {
@@ -1967,6 +1970,7 @@ impl Default for PaintScale {
         Self {
             scale: 1.,
             offset: Point::default(),
+            zoomed: false,
         }
     }
 }
@@ -1977,6 +1981,7 @@ impl PaintScale {
         Self {
             scale,
             offset: origin - origin.map(|c| c * scale),
+            zoomed: false,
         }
     }
 
@@ -1990,6 +1995,11 @@ impl PaintScale {
         PaintScale {
             scale: self.scale * inner.scale,
             offset: self.offset + inner.offset.map(|c| c * self.scale),
+            zoomed: match (self.is_identity(), inner.is_identity()) {
+                (true, _) => inner.zoomed,
+                (_, true) => self.zoomed,
+                _ => self.zoomed && inner.zoomed,
+            },
         }
     }
 
@@ -4795,7 +4805,7 @@ impl Window {
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
         let bounds = self.content_mask().bounds;
         ContentMask {
-            bounds: if self.paint_scale.is_identity() {
+            bounds: if self.paint_scale.is_identity() || self.paint_scale.zoomed {
                 self.snap_bounds(bounds)
             } else {
                 self.cover_bounds(bounds)
@@ -6013,7 +6023,8 @@ impl Window {
     }
 
     /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
-    /// on a whole pixel before it is scaled, whatever is transformed round it.
+    /// on a whole pixel before it is scaled, whatever is transformed round it, and each is where it is drawn, its
+    /// borders whole too, but in what a transform draws.
     pub fn with_paint_zoom<R>(
         &mut self,
         zoom: f32,
@@ -6023,7 +6034,11 @@ impl Window {
         let shift = self.painted_shift();
         let (previous, scale) = (self.paint_shift.take(), self.paint_scale);
         self.paint_scale.offset += shift;
-        let result = self.with_paint_scale(zoom, origin, f);
+        self.paint_scale = self.paint_scale.then(PaintScale {
+            zoomed: true,
+            ..PaintScale::about(zoom, origin)
+        });
+        let result = f(self);
         (self.paint_shift, self.paint_scale) = (previous, scale);
         result
     }
@@ -6242,6 +6257,9 @@ impl Window {
             self.snap_bounds(bounds)
         } else {
             let whole = 1. / self.scale_factor();
+            if self.paint_scale.zoomed {
+                return self.snap_bounds(self.paint_scale.map_bounds(bounds));
+            }
             let Some(shift) = self.paint_shift else {
                 return (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor());
             };
@@ -6282,6 +6300,9 @@ impl Window {
     fn painted_border_width(&self, width: Pixels) -> ScaledPixels {
         if self.paint_scale.is_identity() {
             ScaledPixels(border_width_to_device_pixel(width.0, self.scale_factor()))
+        } else if self.paint_scale.zoomed {
+            let width = width.0 * self.paint_scale.scale;
+            ScaledPixels(border_width_to_device_pixel(width, self.scale_factor()))
         } else {
             ScaledPixels(width.0 * self.paint_scale.scale * self.scale_factor())
         }
@@ -14005,6 +14026,49 @@ mod tests {
             assert_eq!(drawn.left().0, shape.left().0.floor());
             assert_eq!(drawn.top().0, shape.top().0.floor());
         });
+    }
+
+    /// A box under a `zoom` is on whole pixels where it is drawn, its border too; one a transform draws in it isn't.
+    #[gpui::test]
+    fn test_a_zoomed_box_is_drawn_on_whole_pixels(cx: &mut TestAppContext) {
+        let ran = Rc::new(Cell::new(false));
+        let window = cx.add_window(|_, _| {
+            let ran = ran.clone();
+            PaintTestView(Rc::new(move |window| {
+                if window.scale_factor() != 1. {
+                    return;
+                }
+                ran.set(true);
+                let bounds = Bounds::new(point(px(20.), px(11.)), size(px(52.), px(14.)));
+                let (origin, zoom) = (Point::default(), 0.64);
+                window.with_paint_zoom(zoom, origin, |window| {
+                    // 12.8 to 46.08, and 7.04 to 16.
+                    let drawn = window.drawn_bounds(bounds);
+                    assert_eq!((drawn.left().0, drawn.right().0), (13., 46.));
+                    assert_eq!((drawn.top().0, drawn.bottom().0), (7., 16.));
+                    assert_eq!(window.painted_border_width(px(1.)).0, 1.);
+                    // A zoom in a zoom is one.
+                    window.with_paint_zoom(0.5, origin, |window| {
+                        assert_eq!(window.drawn_bounds(bounds).left().0, 6.);
+                    });
+                    window.with_paint_scale(0.5, origin, |window| {
+                        assert!((window.drawn_bounds(bounds).left().0 - 6.4).abs() < 0.001);
+                    });
+                    window.with_paint_scale(1., origin, |window| {
+                        assert_eq!(window.drawn_bounds(bounds).left().0, 13.);
+                    });
+                });
+                window.with_paint_scale(0.5, origin, |window| {
+                    window.with_paint_zoom(zoom, origin, |window| {
+                        assert!((window.drawn_bounds(bounds).left().0 - 6.4).abs() < 0.001);
+                    });
+                });
+            }))
+        });
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        assert!(ran.get());
     }
 
     /// A box with a `transform: scale()` is put on the whole pixel nearest its corner, snapped there, and scaled from
