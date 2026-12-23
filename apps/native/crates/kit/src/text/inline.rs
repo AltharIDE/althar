@@ -3388,6 +3388,9 @@ fn words_in_parts(
 /// printed letter to its last, as tall as the tallest of its fonts.
 #[cfg(any(test, feature = "test-support"))]
 fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
+    // A font's metrics are whole device pixels, as Chromium rounds them.
+    let scale = window.scale_factor();
+    let whole = |metric: Pixels| (metric * scale).round() / scale;
     let Some(painted) = window.painted_text_mut() else {
         return;
     };
@@ -3416,11 +3419,11 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
     joined.bounds.origin.x = left;
     joined.bounds.size.width = right - left;
     joined.ascent = (pieces.iter())
-        .map(|piece| piece.ascent.round() - (baseline(piece) - baseline(first)))
-        .fold(first.ascent.round(), Pixels::max);
+        .map(|piece| whole(piece.ascent) - (baseline(piece) - baseline(first)))
+        .fold(whole(first.ascent), Pixels::max);
     joined.descent = (pieces.iter())
-        .map(|piece| piece.descent.round() + (baseline(piece) - baseline(first)))
-        .fold(first.descent.round(), Pixels::max);
+        .map(|piece| whole(piece.descent) + (baseline(piece) - baseline(first)))
+        .fold(whole(first.descent), Pixels::max);
     joined.text = words.into();
     joined.whole = line.ellipsis.is_some().then(|| {
         let start = (line.frags.iter()).find_map(|frag| match &frag.part {
