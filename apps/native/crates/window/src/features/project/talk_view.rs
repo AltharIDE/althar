@@ -1440,6 +1440,11 @@ impl Render for TalkScreen {
             self.tick(&head, now),
         );
         let (rows_made, rows_held) = (made.clone(), held.clone());
+        let opens = (
+            earlier.clone(),
+            first.is_some(),
+            (cleared.as_ref()).map(|(_, open)| *open),
+        );
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
                 let me = me.clone();
@@ -1474,6 +1479,9 @@ impl Render for TalkScreen {
         })
         // Its blocks; what opens the conversation and what closes it are drawn with it.
         .drawn_from(move |at| {
+            if at == 0 {
+                return Some(DrawnOf::new(opens.clone()).every_frame());
+            }
             // What the person said moves between the thread and the queue, by the frame.
             let moves = |at: usize| matches!(rows_made.blocks.get(at), Some(Block::You(_)));
             ((1..=count).contains(&at) && !moves(at - 1)).then(|| {

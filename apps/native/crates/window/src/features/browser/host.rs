@@ -130,8 +130,10 @@ pub struct CanvasAt {
     pub canvas_id: String,
     pub version: u32,
     pub manifest: String,
-    /// A canvas of boards, laid out on Althar's ground, with what its chip there says.
-    pub boards: Option<Chip>,
+    /// A canvas of boards, laid out on Althar's ground.
+    pub boards: bool,
+    /// What its chip on that ground says: none in the artifact's own room, whose head says it.
+    pub chip: Option<Chip>,
 }
 
 /// How a canvas of boards last showed, for its ground to start by: empty where it never did.
