@@ -10,6 +10,7 @@ import { repository } from '../tests/repository'
 import { type App, appKind, expect, launch } from './driver/driver'
 import { copyPicture } from './driver/clipboard'
 import { terminalKeys } from './driver/edges'
+import { launchWithFiles } from './driver/files'
 import { openFirstProject, pastTheTour, say, shown, startTask, toConversation } from './driver/flows'
 import { doubleClickByPointer, frameOf, pressByKeyboard } from './driver/frame'
 import { settingsPortal } from './driver/settingsPortal'
@@ -73,11 +74,11 @@ test('zooms its text by the keys, and opens again zoomed as it was left', async 
   test.skip(appKind() === 'electron', 'the View menu’s own keys, which are Electron’s to hear')
   test.skip(process.platform !== 'linux', 'by the X display’s own keyboard')
   const { app, home } = await opened()
-  /** The bar is 44 tall unzoomed, and says where it shows, so its height says how far it is zoomed. */
+  /** The bar is as wide as the window, in px that are larger the further it is zoomed. */
   const zoom = async (one: App) => {
     const close = one.window.getByRole('button', { name: 'Close the window' })
     const bar = await one.window.getByRole('banner').filter({ has: close }).boundingBox()
-    return (bar?.height ?? 0) / 44
+    return 1280 / (bar?.width ?? 0)
   }
   await closing(app, async () => {
     await openFirstProject(app, repository(home))
@@ -275,22 +276,24 @@ const openedFromMessage = async (app: App, path: string) => {
 }
 
 test('a file just sent opens from its message', async () => {
-  const { app, home } = await opened()
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const { app, files } = await launchWithFiles(home)
   await closing(app, async () => {
     await openFirstProject(app, repository(home))
     const table = join(home, 'refunds.csv')
     writeFileSync(table, 'day,refunds\nMonday,4\n')
     const shown = await openedFromMessage(app, table)
-    await app.window.still()
-    // Drawn by the viewer, in the native app a page of its own: what is seen here is that it didn't fail.
+    await expect((await files.shownIn(shown)).getByText('Monday')).toBeVisible()
     await expect(shown.getByRole('button', { name: 'Try again' })).toHaveCount(0)
     await app.window.screenshot({ path: 'test-results/must-work-sent-file.png' })
+    await files.close()
   })
 })
 
 test('an iPhone’s photo opens as a picture, from what was sent', async () => {
   test.skip(process.platform !== 'darwin', 'only a Mac’s own sips reads HEIC')
-  const { app, home } = await opened()
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const { app, files } = await launchWithFiles(home)
   await closing(app, async () => {
     const page = app.window
     await openFirstProject(app, repository(home))
@@ -298,9 +301,13 @@ test('an iPhone’s photo opens as a picture, from what was sent', async () => {
     await page.screenshot({ path: picture })
     execFileSync('sips', ['-s', 'format', 'heic', picture, '--out', photo])
     const shown = await openedFromMessage(app, photo)
-    await expect(shown.getByRole('img', { name: 'IMG_0001.HEIC' })).toBeVisible()
+    const drawn = (await files.shownIn(shown)).getByRole('img', { name: 'IMG_0001.HEIC' })
+    await expect(drawn).toBeVisible()
+    // Read as a picture, and not only a place for one.
+    await expect.poll(() => drawn.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     await expect(shown.getByRole('button', { name: 'Try again' })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/must-work-heic.png' })
+    await files.close()
   })
 })
 

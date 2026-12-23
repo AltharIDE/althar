@@ -183,3 +183,33 @@ fn says_why_an_agents_download_didnt_finish() {
         "each agent asked again after"
     );
 }
+
+#[test]
+fn an_agent_shows_it_downloads_from_the_press_whatever_a_read_sent_with_it_says() {
+    let opened = opened();
+    opened.calls.answer("Status", |_| {
+        let mut away = agent("opencode", Vec::new());
+        away["installed"] = json!(false);
+        away["download"] = json!({ "installing": false, "pinned": null, "size": "45 MB" });
+        Ok(json!({ "agents": [away], "apiVersion": 1, "appVersion": "0.0.0" }))
+    });
+    opened.calls.answer("ListProjects", |_| {
+        Ok(json!({ "cursor": 0, "projects": [] }))
+    });
+    opened.calls.accept("InstallAgent");
+    let model = StartModel::new(opened.workspace.clone(), &opened.scope, true, false);
+    opened.runtime.run();
+    let downloading = || {
+        model
+            .agent("opencode")
+            .unwrap()
+            .download
+            .unwrap()
+            .installing
+    };
+    assert!(!downloading());
+    model.install("opencode");
+    assert!(downloading());
+    opened.runtime.run();
+    assert!(!downloading(), "answered, it stands as the runtime says");
+}

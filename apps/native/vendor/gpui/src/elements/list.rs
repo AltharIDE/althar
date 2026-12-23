@@ -246,6 +246,8 @@ pub struct ListPrepaintState {
     scrollbars: Option<DrawnScrollbars>,
     hitbox: Hitbox,
     layout: LayoutItemsResponse,
+    /// What it keeps clear at its edges of what is scrolled into view (`scroll-padding`).
+    clear: Edges<Pixels>,
 }
 
 #[derive(Clone)]
@@ -1223,6 +1225,7 @@ impl StateInner {
                 && visible_height >= available_height
                 && let Some(size) = item.size()
             {
+                window.measured_rows = true;
                 self.keep_states(item_index, &mut used_states, window);
                 (size, self.is_item_ready(item_index, cx))
             } else {
@@ -1252,6 +1255,8 @@ impl StateInner {
                     if item.contains_focused(window, cx) {
                         rendered_focused_item = true;
                     }
+                } else {
+                    window.measured_rows = true;
                 }
                 (element_size, ready)
             };
@@ -1339,6 +1344,7 @@ impl StateInner {
             while leading_overdraw < self.overdraw {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
+                    window.measured_rows |= !whole;
                     let size = match item {
                         ListItem::Measured { size, .. } if !whole => {
                             self.keep_states(cursor.start().0, &mut used_states, window);
@@ -1738,7 +1744,7 @@ impl Element for List {
 
         // Its own content scrolls down whatever its style says, and has the room of a scrollbar taken from it here.
         style.overflow = point(Overflow::Hidden, Overflow::Scroll);
-        let gutter = scrollbars::gutter(&style, cx);
+        let gutter = scrollbars::gutter(&style, window.page_zoom(), cx);
         let insets = content_insets(&style, bounds.size, window.rem_size());
 
         let mut autoscroll = true;
@@ -1819,6 +1825,7 @@ impl Element for List {
             hitbox,
             layout,
             scrollbars,
+            clear: style.scroll_padding.to_pixels(window.rem_size()),
         }
     }
 
@@ -1877,7 +1884,10 @@ impl Element for List {
                 area = Some(drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window));
             });
             if let Some(area) = area {
-                window.next_frame.tab_stops.begin_area(area.area(bounds));
+                window
+                    .next_frame
+                    .tab_stops
+                    .begin_area(area.area(bounds, prepaint.clear));
                 scrolled = true;
             }
         }
@@ -2117,6 +2127,120 @@ mod test {
         // Past the overdraw it goes, as a page's does that is no longer drawn.
         assert_eq!((draw(10, 1), draw(10, 1)), (None, None));
         assert_eq!(draw(0, 1), Some(1));
+    }
+
+    /// Tab reaches the rows of the overdraw, which are only measured until the person moves by it, and brings them into view:
+    /// from before the list the first of them, and back from the first in view the one before it. Another key ends it.
+    #[gpui::test]
+    fn test_tab_reaches_the_rows_of_the_overdraw(cx: &mut TestAppContext) {
+        use crate::{FocusHandle, StatefulInteractiveElement as _};
+        struct Rows {
+            state: ListState,
+            before: FocusHandle,
+            rows: Vec<FocusHandle>,
+            drawn: Rc<RefCell<Vec<usize>>>,
+        }
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (rows, drawn) = (self.rows.clone(), self.drawn.clone());
+                let list = list(self.state.clone(), move |ix, _, _| {
+                    let drawn = drawn.clone();
+                    let mark = canvas(|_, _, _| {}, move |_, _, _, _| drawn.borrow_mut().push(ix));
+                    let row = div().id(ix).track_focus(&rows[ix]).child(mark);
+                    row.h(px(50.)).w_full().into_any_element()
+                });
+                div()
+                    .size(px(100.))
+                    .child(div().id("before").track_focus(&self.before))
+                    .child(list.size_full())
+            }
+        }
+        let state = ListState::new(20, crate::ListAlignment::Top, px(100.));
+        // What Tab reaches is scrolled to by what scrolls it, which an app's scrollbars are.
+        cx.update(|cx| {
+            cx.set_scrollbars(Some(crate::Scrollbars {
+                look: Some(crate::ScrollbarLook::Overlay),
+                size: crate::ScrollbarSize::Thin,
+                color: crate::ScrollbarColor {
+                    thumb: crate::hsla(0., 0., 0., 1.),
+                    track: crate::hsla(0., 0., 0., 0.),
+                },
+            }));
+        });
+        let drawn = Rc::new(RefCell::new(Vec::new()));
+        let (view, cx) = cx.add_window_view(|_, cx| Rows {
+            state: state.clone(),
+            before: cx.focus_handle().tab_stop(true),
+            rows: (0..20).map(|_| cx.focus_handle().tab_stop(true)).collect(),
+            drawn: drawn.clone(),
+        });
+        let at = |top: usize, cx: &mut VisualTestContext| {
+            state.scroll_to(gpui::ListOffset {
+                item_ix: top,
+                offset_in_item: px(0.),
+            });
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        let focused = |cx: &mut VisualTestContext| {
+            view.update_in(cx, |view, window, _| {
+                view.rows.iter().position(|row| row.is_focused(window))
+            })
+        };
+        let tab = |backward: bool, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(if backward { "shift-tab" } else { "tab" });
+            cx.update(|window, cx| match backward {
+                true => window.focus_prev(cx),
+                false => window.focus_next(cx),
+            });
+            cx.run_until_parked();
+        };
+
+        // Only what is in view is drawn, and Tab goes to the first row before it all the same, which then shows.
+        at(10, cx);
+        view.update_in(cx, |view, window, cx| window.focus(&view.before, cx));
+        cx.run_until_parked();
+        drawn.borrow_mut().clear();
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(*drawn.borrow(), [10, 11]);
+        tab(false, cx);
+        assert_eq!(focused(cx), Some(8));
+        assert!(state.logical_scroll_top().item_ix <= 8);
+        tab(false, cx);
+        assert_eq!(focused(cx), Some(9));
+
+        // Back over the edge of the view.
+        cx.simulate_keystrokes("a");
+        at(10, cx);
+        view.update_in(cx, |view, window, cx| window.focus(&view.rows[10], cx));
+        cx.run_until_parked();
+        tab(true, cx);
+        assert_eq!(focused(cx), Some(9));
+        assert!(state.logical_scroll_top().item_ix <= 9);
+
+        // Pressed one after another before a frame has drawn them, they are made in turn.
+        cx.simulate_keystrokes("a");
+        at(10, cx);
+        view.update_in(cx, |view, window, cx| {
+            window.focus(&view.rows[10], cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.focus_prev(cx);
+            window.focus_prev(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(focused(cx), Some(8));
+
+        // Another key, and they are only measured again.
+        cx.simulate_keystrokes("a");
+        view.update_in(cx, |view, window, cx| window.focus(&view.before, cx));
+        at(10, cx);
+        drawn.borrow_mut().clear();
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(*drawn.borrow(), [10, 11]);
     }
 
     #[gpui::test]

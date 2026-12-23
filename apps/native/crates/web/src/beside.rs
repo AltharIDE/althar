@@ -216,6 +216,8 @@ pub struct Beside {
     tabbed: Arc<Mutex<HashSet<String>>>,
     /// How many times each owner's page was opened: what a page kept is thrown away only where none was opened since.
     opens: Arc<Mutex<HashMap<String, u64>>>,
+    /// How many times each owner's page was closed: one asked for before its engine was here isn't opened once closed.
+    closes: Arc<Mutex<HashMap<String, u64>>>,
     /// Althar is quitting: agents drive no page any more.
     quitting: Arc<AtomicBool>,
 }
@@ -240,6 +242,7 @@ impl Beside {
             keep: Arc::default(),
             tabbed: Arc::default(),
             opens: Arc::default(),
+            closes: Arc::default(),
             quitting: Arc::default(),
         }
     }
@@ -894,6 +897,21 @@ impl Beside {
         Ok(true)
     }
 
+    /// [`Beside::person_open`] for an address asked for as the owner's page had been closed `closes` times
+    /// ([`Beside::closes`]), its engine fetched since: not opened where it was closed meanwhile, as no one would see it
+    /// and it would keep the helper running.
+    pub fn person_open_after(
+        &self,
+        owner: &str,
+        address: &str,
+        closes: u64,
+    ) -> Result<bool, String> {
+        if self.closes(owner) != closes {
+            return Ok(false);
+        }
+        self.person_open(owner, address)
+    }
+
     /// The sign-in the person's browser opens instead, where what they typed is one.
     pub fn sign_in(address: &str) -> Option<String> {
         let typed = typed_address(address)?;
@@ -979,8 +997,14 @@ impl Beside {
         address.filter(|address| refusal_of(address, FrameKind::Top).is_none())
     }
 
+    /// How many times an owner's page was closed, one that was still to open among them.
+    pub fn closes(&self, owner: &str) -> u64 {
+        locked(&self.closes).get(owner).copied().unwrap_or_default()
+    }
+
     /// Closes an owner's page at the person's word: it isn't kept asleep, and its watchers hear it gone.
     pub fn close(&self, owner: &str) {
+        *locked(&self.closes).entry(owner.to_owned()).or_default() += 1;
         locked(&self.asleep).remove(owner);
         let held = locked(&self.pages).remove(owner);
         if let Some(held) = held {
@@ -1480,6 +1504,21 @@ mod tests {
         assert_eq!(said("http://localhost/", Value::Null), " (localhost)");
         assert_eq!(said("about:blank", json!(3)), "");
         assert_eq!(said("", json!(3)), "");
+    }
+
+    /// A page closed while its engine was still coming doesn't open once it is here; another owner's does.
+    #[test]
+    fn leaves_a_page_closed_that_was_closed_before_it_opened() {
+        let cache = std::env::temp_dir().join(format!("althar-closes-{}", std::process::id()));
+        let beside = Beside::new(Web::new("x".into(), cache.clone(), "t"), String::new());
+        let [one, two] = ["a", "b"].map(|id| format!("task_{}", id.repeat(32)));
+        let asked = beside.closes(&one);
+        beside.close(&one);
+        let opens = |owner: &str| beside.person_open_after(owner, "http://localhost:9/", asked);
+        assert_eq!(opens(&one), Ok(false));
+        // No helper is there to open it, so trying says why.
+        assert!(opens(&two).is_err());
+        let _ = std::fs::remove_dir_all(cache);
     }
 
     /// Settings' Clear all: what every page kept goes, those of a launch before this one among them, and nothing else.

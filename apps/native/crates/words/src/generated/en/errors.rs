@@ -374,8 +374,15 @@ pub(crate) const ERRORS: Errors = Errors {
         clone_refused: ErrorsProjectCloneRefused {
             sso: crate::generated::en::errors::project::project_clone_refused_sso,
             not_found: crate::generated::en::errors::project::project_clone_refused_not_found,
+            unreachable: crate::generated::en::errors::project::project_clone_refused_unreachable,
             failed: crate::generated::en::errors::project::project_clone_refused_failed,
             unknown: crate::generated::en::errors::project::project_clone_refused_unknown,
+        },
+        git_missing: ErrorsProjectGitMissing {
+            macos: "Althar needs git, which isn’t installed. Run xcode-select --install in a terminal, then try again.",
+            windows: "Althar needs git, which isn’t installed. Get it from git-scm.com/downloads/win, then start Althar again.",
+            linux: "Althar needs git, which isn’t installed. Install it as git-scm.com/downloads/linux says for your system, then try again.",
+            unknown: None,
         },
         publish_refused: ErrorsProjectPublishRefused {
             has_remote: crate::generated::en::errors::project::project_publish_refused_has_remote,
@@ -1430,6 +1437,13 @@ pub(crate) mod project {
     /// `errors.project.cloneRefused.unknown`
     pub(crate) fn project_clone_refused_unknown() -> Option<String> {
         None
+    }
+
+    /// `errors.project.cloneRefused.unreachable`
+    pub(crate) fn project_clone_refused_unreachable(arg0: &Remote<'_>) -> String {
+        let remote = arg0.remote;
+        let host = arg0.host;
+        if host == "" { format!("Althar couldn’t connect to clone {}. Check your connection, then try again.", remote) } else { format!("Althar couldn’t reach {} to clone {}. Check your connection, then try again.", host, remote) }
     }
 
     /// `errors.project.fileRefused.gone`
