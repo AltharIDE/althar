@@ -1349,9 +1349,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 }
 
                 // Stop auto-scroll when mouse up, and also stop selecting.
-                state.update(cx, |state, _| {
+                state.update(cx, |state, cx| {
                     state.auto_scroll.stop();
-                    state.selecting = false;
+                    if std::mem::take(&mut state.selecting) {
+                        state.keep_as_primary(cx);
+                    }
                     state.column_select_start = None;
                 });
             }
@@ -5305,6 +5307,24 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 for cursor_info in prepaint.cursor_infos_with_scroll() {
                     window.paint_quad(fill(
                         snap_caret_to_device_pixels(cursor_info.bounds, window.scale_factor()),
+                        editor_style.caret,
+                    ));
+                }
+            }
+
+            // Where words dragged in from another app would land.
+            if !disabled
+                && cx.active_drag_of::<gpui::ExternalText>().is_some()
+                && prepaint.hitbox.is_hovered(window)
+            {
+                let state = self.state.read(cx);
+                let (offset, _) = state.index_for_mouse_position(window.mouse_position());
+                if state.is_editable()
+                    && let Some(at) = state.range_to_bounds(&(offset..offset))
+                {
+                    let caret = Bounds::new(at.origin, size(CURSOR_WIDTH, at.size.height));
+                    window.paint_quad(fill(
+                        snap_caret_to_device_pixels(caret, window.scale_factor()),
                         editor_style.caret,
                     ));
                 }

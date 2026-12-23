@@ -3,13 +3,13 @@
 //! could, said under way at once; the runtime says in a new line what still didn't come in, and twice is once, so a
 //! second press brings nothing twice.
 //!
-//! Not ported: the kit's `NotBroughtIn` it draws on. The offer is what the runtime's line carries (`Offer` of
-//! `shared/thread`, its `bring_in` kind), given here as it is read from it.
+//! Drawn with the kit's `NotBroughtIn` (`shared/thread/cards_view`). The offer is what the runtime's line carries (`Offer`
+//! of `shared/thread`, its `bring_in` kind), given here as it is read from it.
 
 use std::rc::Rc;
 
 use althar_client::{Workspace, command_id};
-use althar_contract::{BringInPayload, calls};
+use althar_contract::{BringInPayload, NoticeItemContentOfferBringIn, calls};
 
 use crate::model::{Scope, State};
 
@@ -28,6 +28,23 @@ pub struct BringInOffer {
     pub worktrees: Vec<String>,
     pub setups: Vec<String>,
     pub conversations: Vec<String>,
+}
+
+impl From<&NoticeItemContentOfferBringIn> for BringInOffer {
+    fn from(offer: &NoticeItemContentOfferBringIn) -> BringInOffer {
+        BringInOffer {
+            project_id: offer.project_id.clone(),
+            missed: (offer.missed.iter())
+                .map(|one| Missed {
+                    name: one.name.clone(),
+                    why: one.why.clone(),
+                })
+                .collect(),
+            worktrees: offer.worktrees.clone(),
+            setups: offer.setups.clone(),
+            conversations: offer.conversations.clone(),
+        }
+    }
 }
 
 /// How trying again stands.

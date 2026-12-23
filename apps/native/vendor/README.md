@@ -650,6 +650,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     text alone, so what was copied lost its bold, links, lists and tables where it was pasted. It may have HTML too, written
     as each system has it: `text/html` on X11 and Wayland, `public.html` on a Mac, and Windows' "HTML Format" with its head
     of offsets. It is only written: a paste into the app reads the text.
+146. **Words are dragged in from another app, and Linux has its primary selection** (`gpui`, `gpui-base`, and each
+     `gpui_platform_*`). Only files could be: X11 took a drag of words as one of no files, Wayland and Windows refused it,
+     and macOS never asked to hear of it. `FileDropEvent::TextEntered` brings an `ExternalText`, a drag like any of GPUI's,
+     in `on_drop` and `drag_over`: a link's address where it is a link. Of what is offered, files are taken before links, and
+     links before words, whatever the order they are named in. A field of gpui-base's takes them where they are let go, a caret
+     showing where (`App::active_drag_of`), as a paste does. On Linux and FreeBSD what is selected in a field, by the pointer
+     or the keys, is the primary selection, but never a password's, and the middle button pastes it where it is pressed.
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
     room is taken back from what follows, and the mark takes no letter spacing.

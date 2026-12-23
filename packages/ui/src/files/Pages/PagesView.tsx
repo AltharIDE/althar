@@ -385,6 +385,8 @@ function PageNumber({
         aria-label={t.page}
         onFocus={(event) => event.target.select()}
         onChange={(event) => setTyped(event.target.value)}
+        // Typed over by the number it was, it is typed too, which is no change to React: a move that lands then would else take it.
+        onInput={(event) => setTyped(event.currentTarget.value)}
         onBlur={() => setTyped(null)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {

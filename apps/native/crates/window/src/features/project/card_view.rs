@@ -7,20 +7,22 @@ use althar_contract::{
     AgentModels, AgentStatus, BoardTaskPlan, ChangeSummaryState, Draft, DraftStep, PlanStepKey,
     TaskCard, TaskEnd, TaskPhase, WorksIn,
 };
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::{
     BlockerStands as KitStands, TaskEnd as KitEnd, WorksIn as KitWorksIn,
 };
 use althar_kit::primitives::{LinkButton, ModelInfo};
+use althar_kit_composer::running::{Running, RunningProps};
 use althar_kit_coordinator::{
     AsideCard, AsideCardProps, AsideState as KitAside, BlockerActs, IssueRefProps, LaunchBlocker,
     LaunchDrafting, LaunchEnded, LaunchPhase, LaunchPick, LaunchPlace as KitPlace, LaunchPreset,
-    LaunchRunsOn, LaunchStep as KitStep, PlaceKind as KitPlaceKind, TaskCard as KitCard,
-    TaskCardProps, TaskCardWords, TaskLaunch, TaskLaunchProps,
+    LaunchRunsOn, LaunchStep as KitStep, Near, PlaceKind as KitPlaceKind, PresetOffer,
+    TaskCard as KitCard, TaskCardProps, TaskCardWords, TaskLaunch, TaskLaunchProps,
 };
 use althar_kit_thread::part::Held;
 use althar_words::words;
-use gpui_kit::{App, IntoElement, Window, div};
+use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, div};
 use jiff::Timestamp;
 
 use super::card::{
@@ -30,6 +32,7 @@ use super::card::{
 use super::drafting_card::{Drafting, Ended, Placed, ended_of, phase_of};
 use super::plan_card::{Plans, counting};
 use super::runs_on::{LaunchPlace, PlaceKind};
+use crate::shared::cards::holders::{left_of, stop_of, url_of};
 use crate::shared::models::Choice;
 use crate::shared::models::agents::{
     external_wait_words, holders_words, queued_words, reconnects_words, waits_words,
@@ -37,6 +40,7 @@ use crate::shared::models::agents::{
 use crate::shared::models::browser::Browsing;
 use crate::shared::models::model_names::{ModelNames, StepEfforts};
 use crate::shared::models::view::{OnChoice, model_choice};
+use crate::shared::tasks::running::held_by;
 use crate::shared::tasks::standing::{facts_of, standing_of};
 use crate::shared::tasks::waiting::{
     ReadyKind, ReadyTask, Reviewing, ready_kind_of, ready_kind_word,
@@ -46,6 +50,9 @@ use crate::shared::thread::kit;
 use crate::shared::thread::view::id_of;
 use crate::shared::words::{ago, clock, preset_about, preset_name, preset_name_of};
 use crate::state::Saved;
+
+static STYLES: Module = Module::new("renderer/features/project/Card.module.css");
+static HOLDERS: Module = Module::new("renderer/shared/cards/Holders.module.css");
 
 /// The preset whose task starts at once, its lead changed from its card.
 const SMALL_CHANGE: &str = "Small change";
@@ -59,6 +66,8 @@ pub enum CardAct {
     Open(String),
     /// An aside, over the coordinator's conversation where it is still one.
     OpenAside { task: String, thread: String },
+    /// Where a command a task left running answers.
+    OpenUrl(String),
     /// Asks the coordinator for the plan of a draft whose plan didn't come.
     PlanDraft {
         task: String,
@@ -227,6 +236,8 @@ pub struct Cards {
     pub placed: Rc<Placed>,
     /// The drafts whose plan was asked for and is still on its way: it isn't offered again until it isn't.
     pub asked: Rc<dyn Fn(&str) -> bool>,
+    /// The one waiting task that shows who holds the places, the newest, by its thread: the others only wait.
+    pub holders_on: Option<String>,
     pub now: Timestamp,
     pub on: OnCard,
 }
@@ -533,6 +544,9 @@ fn plan_card(
                 launch.on_create_branch(move |branch, _, _| plans.create_branch(&plan, &branch));
         }
     }
+    if let Some(offer) = preset_offer(&task, &cards.plans) {
+        launch = launch.foot_note(offer);
+    }
     for one in waits_for {
         let (open, on) = (
             cards.does(CardAct::Open(one.thread_id.clone())),
@@ -554,6 +568,41 @@ fn plan_card(
         );
     }
     Held::any(launch)
+}
+
+/// Its parts, offered to keep as a preset, quiet in its card's foot: Keep saves them from the task as a new preset by the
+/// name given (a name another preset has is refused, and the form says so), Undo removes what was kept, and the person can
+/// say not to offer them again. The card says what came of it once the runtime reads it again.
+fn preset_offer(card: &TaskCard, plans: &Plans) -> Option<PresetOffer> {
+    let offer = card.preset_offer.as_ref()?;
+    let (keeps, declines, undoes) = (plans.clone(), plans.clone(), plans.clone());
+    let (parts, task, declined) = (
+        offer.parts.clone(),
+        card.task_id.clone(),
+        card.task_id.clone(),
+    );
+    let mut shown = PresetOffer::new(
+        id_of("preset-offer", &card.task_id),
+        offer.name.clone(),
+        move |name, _, cx| {
+            let kept = keeps.keep_preset(name, &parts, &task);
+            Some(cx.spawn(async move |_| kept.await.map_err(SharedString::from)))
+        },
+        move |_, _| declines.decline_preset(&declined),
+    );
+    if let Some(near) = &offer.near {
+        shown = shown.near(Near {
+            preset: near.preset.clone().into(),
+            differs: near.differs.clone().into(),
+        });
+    }
+    if let Some(kept) = &offer.kept {
+        let id = kept.id.clone();
+        shown = shown
+            .kept(kept.name.clone())
+            .on_undo(move |_, _| undoes.remove_preset(&id));
+    }
+    Some(shown)
 }
 
 /// A task that never began, as its card stays: drafted with no plan, which it says plainly, offering to plan it or discard
@@ -699,7 +748,41 @@ pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
 }
 
 /// The card, as its phase has it.
+/// A task's card, with, while it waits for a free agent and is the newest to, the servers that keep a place.
 pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
+    let face = shown(id, card, cards);
+    let left = left_of((card.queued.as_ref()).and_then(|queued| queued.holders.as_deref()));
+    if left.is_empty() || cards.holders_on.as_ref() != Some(&card.thread_id) {
+        return face;
+    }
+    let (plans, opens) = (cards.plans.clone(), cards.on.clone());
+    let (stops, urls) = (Rc::new(left), words().app.conversation.holders);
+    let answers = stops.clone();
+    let running = Running::new(
+        id_of("holders", id),
+        RunningProps {
+            processes: held_by(&stops, cards.now),
+            ..RunningProps::default()
+        },
+    )
+    .title(urls.holding)
+    .on_stop(move |id, _, _| {
+        if let Some((thread, command)) = stop_of(&stops, id) {
+            plans.stop_background(thread, command);
+        }
+    })
+    .on_open_url(move |id, window, cx| {
+        if let Some(url) = url_of(&answers, id) {
+            opens(CardAct::OpenUrl(url.to_owned()), window, cx);
+        }
+    });
+    Held::El(
+        face.into(el(&STYLES, "stack"))
+            .child(el(&HOLDERS, "holders").element(running)),
+    )
+}
+
+fn shown(id: &str, card: &TaskCard, cards: &Cards) -> Held {
     // Still being drafted: the live draft fills its card's place, until its plan is in.
     if let Some(draft) = cards.placed.in_place(card) {
         return drafting(&draft, cards);
@@ -834,16 +917,23 @@ pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
         let opens = cards.does(CardAct::Open(card.thread_id.clone()));
         move |_, window, cx| opens(window, cx)
     });
+    let mut foot: Vec<AnyElement> = Vec::new();
     // A small change has no countdown to change its team in: at work its card still offers it, until it is settled.
     if next.is_some() && !matches!(card.phase, TaskPhase::Drafting | TaskPhase::Settled) {
         let changes = cards.does(CardAct::ChangeTeam(card.task_id.clone()));
-        shown = shown.foot_note(
-            LinkButton::new(
-                id_of("change-team", id),
-                words().app.projects.card.change_team,
-            )
-            .on_click(move |_, window, cx| changes(window, cx)),
-        );
+        let link = LinkButton::new(
+            id_of("change-team", id),
+            words().app.projects.card.change_team,
+        )
+        .on_click(move |_, window, cx| changes(window, cx));
+        foot.push(link.into_any_element());
+    }
+    foot.extend(preset_offer(card, &cards.plans).map(IntoElement::into_any_element));
+    if !foot.is_empty() {
+        let foot = (foot.into_iter()).fold(El::new().style("display", "contents"), |all, one| {
+            all.element(one)
+        });
+        shown = shown.foot_note(foot);
     }
     Held::any(crate::views::opens(&card.thread_id, shown))
 }
