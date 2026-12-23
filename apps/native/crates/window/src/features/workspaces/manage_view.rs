@@ -125,6 +125,8 @@ pub struct ManageWorkspaces {
     pairing: Option<String>,
     /// The workspace whose identity was copied a moment ago.
     copied: Option<(String, Task<()>)>,
+    /// Takes Undo away once it has stood long enough.
+    undoing: Option<Task<()>>,
     /// A security key's setup, by the workspace it is for.
     key: Option<(String, KeySetup)>,
     /// Whose ⋯ menu is open.
@@ -143,6 +145,9 @@ enum KeySetup {
 }
 
 /// How long a copy says it was, in milliseconds.
+/// How long Undo stands after a Forget.
+const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(8);
+
 const COPIED: std::time::Duration = std::time::Duration::from_millis(1_600);
 
 impl ManageWorkspaces {
@@ -166,6 +171,7 @@ impl ManageWorkspaces {
             edit_host: None,
             experimental: Experimental::default(),
             editing: Rc::default(),
+            undoing: None,
             pairing: None,
             copied: None,
             key: None,
@@ -290,6 +296,7 @@ fn shelf(
                     .child(
                         el(&STYLES, "projectName")
                             .tag("span")
+                            .attr("title", project.name.clone())
                             .text(project.name.clone()),
                     )
                     .when(alive, |button| {
@@ -467,6 +474,16 @@ impl ManageWorkspaces {
                 if let Some(shown) = entity.upgrade() {
                     shown.update(cx, |_, cx| cx.notify());
                 }
+                let (undone, id) = (model.clone(), workspace.id.clone());
+                let _ = entity.update(cx, |this, cx| {
+                    // Forgotten again meanwhile, or another, Undo is that one's from then.
+                    this.undoing = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(UNDO_FOR).await;
+                        if undone.settled(&id) {
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        }
+                    }));
+                });
                 let entity = entity.clone();
                 cx.spawn(async move |cx| {
                     going.await;
@@ -527,6 +544,7 @@ impl ManageWorkspaces {
                                     words.child(
                                         el(&STYLES, "name")
                                             .tag("span")
+                                            .attr("title", workspace.name.clone())
                                             .text(workspace.name.clone()),
                                     )
                                 }
@@ -538,6 +556,7 @@ impl ManageWorkspaces {
                                     .text(text.identity_copied),
                                 _ => el(&STYLES, "host")
                                     .tag("span")
+                                    .attr("title", row.place.clone())
                                     .when(workspace.wsl().is_some(), |host| {
                                         host.attr("data-words", "true")
                                     })
@@ -857,7 +876,7 @@ impl Render for ManageWorkspaces {
             .borrow()
             .clone()
             .filter(|edit| edit.dirty() && !edit.checking());
-        let keeping_connection = connecting.clone().map(|edit| {
+        let keeping_connection = connecting.map(|edit| {
             let entity = cx.entity().downgrade();
             move |_: &mut Window, cx: &mut App| {
                 let going = edit.save();
@@ -870,12 +889,25 @@ impl Render for ManageWorkspaces {
                 .detach();
             }
         });
-        let resetting_connection = connecting.map(|edit| {
+        // Escape puts back what was typed, and goes back to the row where nothing was: only then is it the dialog's.
+        let open = self.editing.borrow().is_some() || self.pairing.is_some();
+        let resetting_connection = open.then(|| {
             let entity = cx.entity().downgrade();
             move |key: &mut EscapeKey, _: &mut Window, cx: &mut App| {
                 key.prevent_default();
-                edit.reset();
-                let _ = entity.update(cx, |_, cx| cx.notify());
+                let _ = entity.update(cx, |this, cx| {
+                    let edit = this.editing.borrow().clone();
+                    match edit.filter(|edit| edit.dirty()) {
+                        Some(edit) => edit.reset(),
+                        None => {
+                            if let Some(edit) = this.editing.borrow_mut().take() {
+                                edit.reset();
+                            }
+                            this.pairing = None;
+                        }
+                    }
+                    cx.notify();
+                });
             }
         });
         let keeping = model.editing().is_some().then(|| {
