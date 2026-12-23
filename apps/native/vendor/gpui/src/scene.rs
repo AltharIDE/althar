@@ -2491,6 +2491,14 @@ impl TransformationMatrix {
         })
     }
 
+    /// Leaning along the horizontal by `angle` around the origin, as CSS's `skewX()`.
+    pub fn skew_x(self, angle: Radians) -> Self {
+        self.compose(Self {
+            rotation_scale: [[1.0, angle.0.tan()], [0.0, 1.0]],
+            translation: [0.0, 0.0],
+        })
+    }
+
     /// Scale around the origin
     pub fn scale(self, size: Size<f32>) -> Self {
         self.compose(Self {

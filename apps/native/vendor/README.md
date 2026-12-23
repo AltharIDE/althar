@@ -492,6 +492,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     compiled of it for good.
 108. **A box a scale leaves between pixels hides what is under it** (`gpui`), on the pixels all its own: they are drawn as a
     plain rectangle, and only those its edges cross are cut to it (patch 101).
+109. **Words and icons lean** (`gpui`), as CSS's `skewX()` leans them (`Window::with_paint_skew`); a box stays upright.
+    And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
+    read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
+    neighbours in the atlas; and is drawn a pixel larger all round, fading out there, where its own picture cut it off.
 
 ### What the patches don't do yet
 
