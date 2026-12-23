@@ -808,8 +808,10 @@ const open = async (context: BrowserContext, variants: readonly string[], clock 
 
 try {
   for (const part of parts) {
-    const browser = await chromium.launch(part.launch)
     for (const scale of options.scales) {
+      // The scale is the screen's, said as the browser starts, as a Retina Mac's is: only told the page, as emulated,
+      // Chromium lays it out in whole CSS px, so a 1.5px outline comes out 1px wide where the app's is 1.5.
+      const browser = await chromium.launch({ ...part.launch, args: [`--force-device-scale-factor=${scale}`] })
       for (const variants of options.variants) {
         // One context for each scale and variant: the pixel ratio, the width and reduced motion are the context's.
         const context = await browser.newContext({
@@ -861,8 +863,8 @@ try {
         await Promise.all(Array.from({ length: Math.min(options.pages, queue.length) }, worker))
         await context.close()
       }
+      await browser.close()
     }
-    await browser.close()
   }
 } finally {
   await server.stop(true)
