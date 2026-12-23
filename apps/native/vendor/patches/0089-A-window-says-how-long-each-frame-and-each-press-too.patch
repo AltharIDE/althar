@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 23:29:50 +0000
-Subject: [PATCH 86/87] A window says how long each frame and each press took
+Subject: [PATCH] A window says how long each frame and each press took
 
 Window::on_took hears how long each frame took, from when it was asked for until it was handed to the system, and each
 press until the frame it changed was, so the app logs its slow ones without the profiler built in.
@@ -10,7 +10,7 @@ press until the frame it changed was, so the app logs its slow ones without the 
  1 file changed, 160 insertions(+)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index dd557f2..9f51538 100644
+index 9e1743b..52184aa 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1651,6 +1651,12 @@ pub struct Window {
@@ -133,7 +133,7 @@ index dd557f2..9f51538 100644
      /// How many frames it has shown since it was opened, whether its views were drawn for them or the scene alone moved.
      pub fn frames_presented(&self) -> usize {
          self.presented
-@@ -4790,6 +4868,7 @@ impl Window {
+@@ -4796,6 +4874,7 @@ impl Window {
          #[cfg(feature = "profiler")]
          let present_start = Instant::now();
          self.platform_window.draw(&self.rendered_frame.scene);
@@ -141,7 +141,7 @@ index dd557f2..9f51538 100644
          #[cfg(feature = "profiler")]
          self.window_profiler.record_present(
              present_start,
-@@ -7558,6 +7637,7 @@ impl Window {
+@@ -7564,6 +7643,7 @@ impl Window {
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
          #[cfg(feature = "profiler")]
          self.window_profiler.begin_input(event.kind_name());
@@ -149,7 +149,7 @@ index dd557f2..9f51538 100644
          let update_count_before = self.invalidator.update_count();
          // Track input modality for focus-visible styling and hover suppression.
          // Hover is suppressed during keyboard modality so that keyboard navigation
-@@ -9943,6 +10023,7 @@ mod tests {
+@@ -9949,6 +10029,7 @@ mod tests {
  
      use smallvec::SmallVec;
  
@@ -157,7 +157,7 @@ index dd557f2..9f51538 100644
      use crate::executor::TaskExt as _;
      use crate::{
          AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
-@@ -11286,6 +11367,85 @@ mod tests {
+@@ -11292,6 +11373,85 @@ mod tests {
          );
      }
  

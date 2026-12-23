@@ -8,6 +8,7 @@
 //! The web hears the strip's end from its `transitionend`; here a timer of the same length says it, and the strip
 //! settles then.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{rc::Rc, time::Duration};
 
 use althar_kit::{
@@ -140,13 +141,24 @@ fn later(strip: &Entity<Strip>, after: Duration, window: &mut Window, cx: &mut A
         .detach();
 }
 
+/// Set where a roll must come out the same each time, as the suite's captures must.
+static PINNED: AtomicBool = AtomicBool::new(false);
+
+/// Every roll from here on lands on the first ink but the one it has: the web's capture pins `Math.random` to the same.
+pub fn pin_rolls() {
+    PINNED.store(true, Ordering::Relaxed);
+}
+
 /// A random ink other than `not`: the clock's nanoseconds say which, as nothing here needs better.
 fn another(not: ProjectInk) -> ProjectInk {
     let others: Vec<ProjectInk> = INK_WHEEL.into_iter().filter(|one| *one != not).collect();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos() as usize);
-    others[nanos % others.len()]
+    match PINNED.load(Ordering::Relaxed) {
+        true => others[0],
+        false => others[nanos % others.len()],
+    }
 }
 
 /// What a dot is made from once the tooltip round it has said what it needs to.

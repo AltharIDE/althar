@@ -30,7 +30,7 @@ const PLACED_WITHIN: Duration = Duration::from_secs(2);
 struct Placed {
     layout: Layout,
     displays: usize,
-    /// A window is open for the person to answer in.
+    /// A window is open on this computer's workspace, for the person to answer in, and Althar isn't quitting.
     open: bool,
 }
 
@@ -145,13 +145,25 @@ fn rectangle(bounds: Bounds<Pixels>) -> Rectangle {
     }
 }
 
+/// How many displays there are.
+fn displays(cx: &App) -> usize {
+    #[cfg(target_os = "linux")]
+    if let Some(lit) = crate::screens::lit() {
+        return lit;
+    }
+    cx.displays().len()
+}
+
 /// Where Althar's windows and the display are now.
-fn placed(cx: &mut App) -> Placed {
+fn placed(open: bool, cx: &mut App) -> Placed {
     let ours = (cx.windows().into_iter())
         .filter_map(|window| {
+            // One put away covers nothing.
             window
-                .update(cx, |_, window, _| rectangle(window.bounds()))
-                .ok()
+                .update(cx, |_, window, _| {
+                    (!window.is_minimized()).then(|| rectangle(window.bounds()))
+                })
+                .ok()?
         })
         .collect::<Vec<_>>();
     let primary = cx.primary_display();
@@ -170,8 +182,8 @@ fn placed(cx: &mut App) -> Placed {
         ..display
     });
     Placed {
-        open: !ours.is_empty(),
-        displays: cx.displays().len(),
+        open,
+        displays: displays(cx),
         layout: Layout {
             display,
             ours,
@@ -182,8 +194,12 @@ fn placed(cx: &mut App) -> Placed {
 }
 
 /// Sets computer use up, once: no driver starts until the person has a task's ask to answer. `open_thread` brings the
-/// window forward on the conversation that asks.
-pub fn set_up(open_thread: impl Fn(&str, &mut App) + 'static, cx: &mut App) {
+/// window forward on the conversation that asks; `can_ask` says whether a window is there to ask in.
+pub fn set_up(
+    open_thread: impl Fn(&str, &mut App) + 'static,
+    can_ask: impl Fn(&App) -> bool + 'static,
+    cx: &mut App,
+) {
     if CORE.get().is_some() {
         return;
     }
@@ -204,7 +220,7 @@ pub fn set_up(open_thread: impl Fn(&str, &mut App) + 'static, cx: &mut App) {
         while let Ok(told) = tellings.recv().await {
             cx.update(|cx| match told {
                 Told::Place(say) => {
-                    let _ = say.try_send(placed(cx));
+                    let _ = say.try_send(placed(can_ask(cx), cx));
                 }
                 Told::Changed(state) => {
                     let asks = (state.phase == Phase::Asking).then(|| state.thread_id.clone());
@@ -226,6 +242,11 @@ pub fn set_up(open_thread: impl Fn(&str, &mut App) + 'static, cx: &mut App) {
         stop(said.layout_changed);
     })
     .detach();
+    // On X11 GPUI hears of none.
+    #[cfg(target_os = "linux")]
+    crate::screens::follow(|| {
+        stop(said.layout_changed);
+    });
 }
 
 /// Hears what the runtime says of the computer; anything else it leaves.

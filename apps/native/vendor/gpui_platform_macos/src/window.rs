@@ -1354,6 +1354,7 @@ impl MacWindow {
                         setAnimationBehavior: NSWindowAnimationBehavior::UtilityWindow
                     ];
                     let _: () = msg_send![native_window, setCollectionBehavior: NSWindowCollectionBehavior::CanJoinAllSpaces
+                            | NSWindowCollectionBehavior::Transient
                             | NSWindowCollectionBehavior::FullScreenAuxiliary];
                 }
                 WindowKind::Dialog => {
@@ -2099,6 +2100,11 @@ impl PlatformWindow for MacWindow {
                 }
             })
             .detach();
+    }
+
+    fn is_minimized(&self) -> bool {
+        let window = self.0.lock().native_window;
+        unsafe { (&*window.cast::<NSWindow>()).isMiniaturized() }
     }
 
     fn minimize(&self) {

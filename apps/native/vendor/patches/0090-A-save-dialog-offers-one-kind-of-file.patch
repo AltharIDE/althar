@@ -1,19 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 23:42:18 +0000
-Subject: [PATCH 87/87] A file dialog says its title and message, opens at a
- folder, and offers one kind of file
+Subject: [PATCH] A save dialog offers one kind of file
 
-PathPromptOptions gains a title, a Mac's message, the folder the dialog opens at and whether hidden files show, and
-App::prompt_for_new_file asks where a file of one kind goes, which the dialog says and offers alone.
+App::prompt_for_new_file asks where a file of one kind goes, by the kind's name and extension, as Electron's
+showSaveDialog does with its filters.
 ---
  gpui/src/app.rs                           |  25 ++-
- gpui/src/app/test_context.rs              |   4 +-
- gpui/src/platform.rs                      |  28 +++-
- gpui_platform_linux/src/linux/platform.rs | 168 +++++++++++--------
- gpui_platform_macos/src/platform.rs       | 193 +++++++++++++---------
- gpui_platform_windows/src/platform.rs     |  82 +++++++--
- 6 files changed, 331 insertions(+), 169 deletions(-)
+ gpui/src/app/test_context.rs              |   2 -
+ gpui/src/platform.rs                      |  18 +++
+ gpui_platform_linux/src/linux/platform.rs | 153 ++++++++++--------
+ gpui_platform_macos/src/platform.rs       | 186 +++++++++++++---------
+ gpui_platform_windows/src/platform.rs     |  60 +++++--
+ 6 files changed, 280 insertions(+), 164 deletions(-)
 
 diff --git a/gpui/src/app.rs b/gpui/src/app.rs
 index 413ee0f..1c0082e 100644
@@ -59,29 +58,27 @@ index 413ee0f..1c0082e 100644
      pub fn reveal_path(&self, path: &Path) {
          self.platform.reveal_path(path)
 diff --git a/gpui/src/app/test_context.rs b/gpui/src/app/test_context.rs
-index 2a48c82..7cbec55 100644
+index bf59f98..7cbec55 100644
 --- a/gpui/src/app/test_context.rs
 +++ b/gpui/src/app/test_context.rs
-@@ -1560,7 +1560,7 @@ mod tests {
+@@ -1560,7 +1560,6 @@ mod tests {
                  files: false,
                  directories: true,
                  multiple: true,
 -                prompt: None,
-+                ..Default::default()
+                 ..Default::default()
              })
          });
-         assert!(cx.did_prompt_for_paths());
-@@ -1586,7 +1586,7 @@ mod tests {
+@@ -1587,7 +1586,6 @@ mod tests {
                  files: true,
                  directories: false,
                  multiple: false,
 -                prompt: None,
-+                ..Default::default()
+                 ..Default::default()
              })
          });
- 
 diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
-index 8b7598a..4ff32c1 100644
+index fb178ac..8f3c78f 100644
 --- a/gpui/src/platform.rs
 +++ b/gpui/src/platform.rs
 @@ -498,6 +498,15 @@ pub trait Platform: 'static {
@@ -100,29 +97,10 @@ index 8b7598a..4ff32c1 100644
      fn can_select_mixed_files_and_dirs(&self) -> bool;
      fn reveal_path(&self, path: &Path);
      fn open_with_system(&self, path: &Path);
-@@ -3196,7 +3205,7 @@ pub enum TextRenderingMode {
+@@ -3220,6 +3229,15 @@ pub struct PathPromptOptions {
+     pub hidden: bool,
  }
  
- /// The options that can be configured for a file dialog prompt
--#[derive(Clone, Debug)]
-+#[derive(Clone, Debug, Default)]
- pub struct PathPromptOptions {
-     /// Should the prompt allow files to be selected?
-     pub files: bool,
-@@ -3206,6 +3215,23 @@ pub struct PathPromptOptions {
-     pub multiple: bool,
-     /// The prompt to show to a user when selecting a path
-     pub prompt: Option<SharedString>,
-+    /// The dialog's title, where the system's has one (a Mac's shows none)
-+    pub title: Option<SharedString>,
-+    /// What the dialog says above the files, on a Mac
-+    pub message: Option<SharedString>,
-+    /// The folder the dialog opens at; else where the system last had it
-+    pub directory: Option<PathBuf>,
-+    /// Should hidden files show, where the system lets an app say so (a Mac)?
-+    pub hidden: bool,
-+}
-+
 +/// The one kind of file a save dialog offers
 +#[derive(Clone, Debug, PartialEq, Eq)]
 +pub struct PathKind {
@@ -130,11 +108,13 @@ index 8b7598a..4ff32c1 100644
 +    pub name: SharedString,
 +    /// Its extension, without the point
 +    pub extension: SharedString,
- }
- 
++}
++
  /// What kind of prompt styling to show
+ #[derive(Copy, Clone, Debug, PartialEq)]
+ pub enum PromptLevel {
 diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
-index d5e283f..864df67 100644
+index 2c1cef0..9a0d4d1 100644
 --- a/gpui_platform_linux/src/linux/platform.rs
 +++ b/gpui_platform_linux/src/linux/platform.rs
 @@ -33,10 +33,10 @@ use crate::linux::{
@@ -230,7 +210,7 @@ index d5e283f..864df67 100644
  }
  
  impl Drop for LinuxPlatform {
-@@ -830,22 +901,29 @@ impl Platform for LinuxPlatform {
+@@ -830,16 +901,16 @@ impl Platform for LinuxPlatform {
          #[cfg(any(feature = "wayland", feature = "x11"))]
          self.foreground_executor()
              .spawn(async move {
@@ -244,32 +224,15 @@ index d5e283f..864df67 100644
 +                    None => "Open File",
                  };
  
--                let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
-+                let mut asking = ashpd::desktop::file_chooser::OpenFileRequest::default()
+                 let request = ashpd::desktop::file_chooser::OpenFileRequest::default()
                      .identifier(identifier.await)
                      .modal(true)
-                     .title(title)
+-                    .title(options.title.as_ref().map_or(title, gpui::SharedString::as_str))
++                    .title(title)
                      .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
                      .multiple(options.multiple)
--                    .directory(options.directories)
--                    .send()
--                    .await
--                {
-+                    .directory(options.directories);
-+                if let Some(folder) = &options.directory {
-+                    asking = match asking.current_folder(folder) {
-+                        Ok(asking) => asking,
-+                        Err(err) => {
-+                            let _ = done_tx.send(Err(err.into()));
-+                            return;
-+                        }
-+                    };
-+                }
-+                let request = match asking.send().await {
-                     Ok(request) => request,
-                     Err(err) => {
-                         let result = match err {
-@@ -880,62 +958,16 @@ impl Platform for LinuxPlatform {
+                     .directory(options.directories);
+@@ -885,62 +956,16 @@ impl Platform for LinuxPlatform {
          directory: &Path,
          suggested_name: Option<&str>,
      ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
@@ -342,7 +305,7 @@ index d5e283f..864df67 100644
  
      fn can_select_mixed_files_and_dirs(&self) -> bool {
 diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
-index 65caa75..942d120 100644
+index 1c18488..1b81a47 100644
 --- a/gpui_platform_macos/src/platform.rs
 +++ b/gpui_platform_macos/src/platform.rs
 @@ -13,10 +13,10 @@ use futures::channel::oneshot;
@@ -360,7 +323,7 @@ index 65caa75..942d120 100644
  };
  use gpui_platform_apple::{
      keychain,
-@@ -519,6 +519,99 @@ impl MacPlatform {
+@@ -534,6 +534,99 @@ impl MacPlatform {
      }
  }
  
@@ -460,21 +423,7 @@ index 65caa75..942d120 100644
  impl Platform for MacPlatform {
      fn platform_info(&self) -> gpui::PlatformInfo {
          gpui::PlatformInfo {
-@@ -948,6 +1041,13 @@ impl Platform for MacPlatform {
-                 if let Some(prompt) = options.prompt {
-                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
-                 }
-+                if let Some(message) = options.message {
-+                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
-+                }
-+                if let Some(folder) = options.directory {
-+                    panel.setDirectoryURL(NSURL::from_directory_path(&folder).as_deref());
-+                }
-+                panel.setShowsHiddenFiles(options.hidden);
- 
-                 panel.beginWithCompletionHandler(&handler);
-             })
-@@ -960,80 +1060,16 @@ impl Platform for MacPlatform {
+@@ -986,80 +1079,16 @@ impl Platform for MacPlatform {
          directory: &Path,
          suggested_name: Option<&str>,
      ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
@@ -564,7 +513,7 @@ index 65caa75..942d120 100644
      }
  
      fn can_select_mixed_files_and_dirs(&self) -> bool {
-@@ -1513,7 +1549,8 @@ fn answer_end(ends: bool) {
+@@ -1539,7 +1568,8 @@ fn answer_end(ends: bool) {
      extern "C" fn answer(ends: *mut c_void) {
          unsafe {
              let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -575,7 +524,7 @@ index 65caa75..942d120 100644
      }
      let ends = if ends {
 diff --git a/gpui_platform_windows/src/platform.rs b/gpui_platform_windows/src/platform.rs
-index ea2d025..20eeef3 100644
+index 5c3db4b..2d72b4c 100644
 --- a/gpui_platform_windows/src/platform.rs
 +++ b/gpui_platform_windows/src/platform.rs
 @@ -560,6 +560,26 @@ fn encode_restart_arguments(arguments: &[OsString]) -> OsString {
@@ -631,39 +580,7 @@ index ea2d025..20eeef3 100644
      }
  
      fn can_select_mixed_files_and_dirs(&self) -> bool {
-@@ -1694,6 +1715,16 @@ fn file_open_dialog(
-             let prompt: &str = &prompt;
-             folder_dialog.SetOkButtonLabel(&HSTRING::from(prompt))?;
-         }
-+        if let Some(title) = options.title {
-+            let title: &str = &title;
-+            folder_dialog.SetTitle(&HSTRING::from(title))?;
-+        }
-+        if let Some(folder) = options.directory.and_then(folder_item) {
-+            folder_dialog
-+                .SetFolder(&folder)
-+                .context("failed to set dialog folder")
-+                .log_err();
-+        }
- 
-         if let Err(error) = folder_dialog.Show(window) {
-             if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
-@@ -1719,9 +1750,22 @@ fn file_open_dialog(
-     Ok(Some(paths))
- }
- 
-+/// A folder as a dialog opens at it; none where it isn't there.
-+fn folder_item(directory: PathBuf) -> Option<IShellItem> {
-+    let full_path = directory
-+        .canonicalize()
-+        .context("failed to canonicalize directory")
-+        .log_err()?;
-+    let full_path = dunce::simplified(&full_path).display().to_string();
-+    unsafe { SHCreateItemFromParsingName(&HSTRING::from(full_path), None) }
-+        .context("failed to find dialog folder")
-+        .log_err()
-+}
-+
+@@ -1740,6 +1761,7 @@ fn file_open_dialog(
  fn file_save_dialog(
      directory: PathBuf,
      suggested_name: Option<String>,
@@ -671,7 +588,7 @@ index ea2d025..20eeef3 100644
      window: Option<HWND>,
  ) -> Result<Option<PathBuf>> {
      let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)? };
-@@ -1753,10 +1797,22 @@ fn file_save_dialog(
+@@ -1771,10 +1793,22 @@ fn file_save_dialog(
      }
  
      unsafe {

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -90,6 +90,8 @@ struct Page {
     devtools: Arc<DevtoolsState>,
     /// Bumped with each new mapping, so a stale one is never left on disk.
     generation: u32,
+    /// The size it was last given, in points, and the dots to each.
+    size: (u32, u32, f32),
 }
 
 struct Inner {
@@ -340,6 +342,7 @@ impl Web {
                 hear: Arc::new(hear),
                 devtools: Arc::default(),
                 generation: 0,
+                size: (opening.width, opening.height, opening.scale),
             },
         );
         let act = locked(&self.inner.life).opened();
@@ -554,11 +557,30 @@ impl Web {
                     && event["method"] == "Page.fileChooserOpened"
                     && let Some(input) = event["params"]["backendNodeId"].as_i64()
                 {
-                    *locked(&devtools.choosing) = Some(input);
-                    let mode = match event["params"]["mode"].as_str() {
-                        Some("selectMultiple") => "openMultiple",
-                        _ => "open",
-                    };
+                    let many = event["params"]["mode"] == "selectMultiple";
+                    *locked(&devtools.choosing) = Some(Chooser {
+                        input,
+                        many,
+                        folder: false,
+                    });
+                    // Whether it takes a folder isn't said: its element is asked, and the window as that is answered.
+                    self.send(ToHelper::Devtools {
+                        page: page_id,
+                        message: json!({
+                            "id": CHOOSER,
+                            "method": "DOM.describeNode",
+                            "params": { "backendNodeId": input },
+                        })
+                        .to_string(),
+                    });
+                }
+                if message.contains(&CHOOSER.to_string())
+                    && let Ok(answer) = serde_json::from_str::<Value>(&message)
+                    && answer["id"].as_u64() == Some(CHOOSER)
+                    && let Some(chooser) = locked(&devtools.choosing).as_mut()
+                {
+                    let mode = chooses(&answer["result"]["node"], chooser.many);
+                    chooser.folder = mode == "folder";
                     hear(PageEvent::Said(FromHelper::Choose {
                         page: page_id,
                         mode: mode.into(),
@@ -588,7 +610,15 @@ impl Web {
             let input = locked(&self.inner.pages)
                 .get(page)
                 .and_then(|found| locked(&found.devtools.choosing).take());
-            if let Some(input) = input {
+            if let Some(Chooser { input, folder, .. }) = input {
+                if folder {
+                    // Its calls are waited for, and the window's thread isn't theirs.
+                    if let (Some(devtools), Some(chosen)) = (self.devtools(*page), paths.first()) {
+                        let chosen = PathBuf::from(chosen);
+                        std::thread::spawn(move || gives_folder(&devtools, input, &chosen));
+                    }
+                    return;
+                }
                 if !paths.is_empty() {
                     self.send(ToHelper::Devtools {
                         page: *page,
@@ -620,6 +650,7 @@ impl Web {
             let Some(found) = pages.get_mut(&page) else {
                 return;
             };
+            found.size = (width, height, scale);
             if needed > found.frames.capacity() {
                 let generation = found.generation + 1;
                 let path = self.frames_path(page, generation);
@@ -638,6 +669,11 @@ impl Web {
             scale,
             frames: grown,
         });
+    }
+
+    /// The size a page was last given.
+    pub(crate) fn size_of(&self, page: PageId) -> Option<(u32, u32, f32)> {
+        locked(&self.inner.pages).get(&page).map(|found| found.size)
     }
 
     /// Closes a page; its opener hears [`FromHelper::Closed`].
@@ -673,13 +709,99 @@ struct DevtoolsState {
     waiting: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
     listeners: Mutex<Vec<Sender<Value>>>,
     /// The file input a press on was said (`Page.fileChooserOpened`), until the window answers what was chosen.
-    choosing: Mutex<Option<i64>>,
+    choosing: Mutex<Option<Chooser>>,
+}
+
+/// A file input pressed: its element, and whether it takes several files or a folder's.
+#[derive(Clone, Copy)]
+struct Chooser {
+    input: i64,
+    many: bool,
+    folder: bool,
+}
+
+/// The files of a folder and of those in it, in order, each with where it is from the folder's own name on
+/// (`album/one.txt`), as a page reads it (`webkitRelativePath`). A link to a folder isn't followed.
+fn files_of(folder: &Path) -> Vec<(String, String)> {
+    let under = folder.parent().unwrap_or(folder);
+    let (mut files, mut folders) = (Vec::new(), vec![folder.to_path_buf()]);
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(path);
+            } else if path.is_file() {
+                let from = path.strip_prefix(under).unwrap_or(&path);
+                let from = from.to_string_lossy().replace('\\', "/");
+                files.push((path.to_string_lossy().into_owned(), from));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Gives a file input that takes a folder the files of one. CEF lists no folder for a windowless page, so the input
+/// takes them as files, and each says where it is in the folder before the page hears of any.
+fn gives_folder(devtools: &Devtools, input: i64, folder: &Path) {
+    const WITHIN: Duration = Duration::from_secs(10);
+    let (files, from): (Vec<_>, Vec<_>) = files_of(folder).into_iter().unzip();
+    let given = (|| -> Result<(), String> {
+        let node = json!({ "backendNodeId": input });
+        let element = devtools.call("DOM.resolveNode", node, WITHIN)?;
+        let on = element["object"]["objectId"].clone();
+        let says = |script: &str, given: Value| {
+            let params = json!({ "objectId": on, "functionDeclaration": script, "arguments": [{ "value": given }] });
+            devtools.call("Runtime.callFunctionOn", params, WITHIN)
+        };
+        says(
+            "function (from) {
+                const [folder, many] = [this.getAttribute('webkitdirectory'), this.multiple]
+                this.takesFolder = () => {
+                    delete this.takesFolder
+                    this.multiple = many
+                    this.setAttribute('webkitdirectory', folder ?? '')
+                }
+                this.multiple = true
+                this.removeAttribute('webkitdirectory')
+                window.addEventListener('input', (event) => {
+                    if (event.target !== this) return
+                    Array.from(this.files, (file, at) => Object.defineProperty(file, 'webkitRelativePath', { value: from[at] }))
+                    this.takesFolder?.()
+                }, { capture: true, once: true })
+            }",
+            json!(from),
+        )?;
+        let params = json!({ "files": files, "backendNodeId": input });
+        let set = devtools.call("DOM.setFileInputFiles", params, WITHIN);
+        says("function () { this.takesFolder?.() }", Value::Null)?;
+        set.map(|_| ())
+    })();
+    if let Err(why) = given {
+        eprintln!("althar-web: a page wasn't given its folder: {why}");
+    }
 }
 
 /// How often a call still waited for is asked whether to stop.
 const LOOKS: Duration = Duration::from_millis(25);
 /// The id of a DevTools call nothing waits on: its answer is dropped.
 const UNHEARD: u64 = i32::MAX as u64;
+/// The id of the call that asks what a pressed file input takes.
+const CHOOSER: u64 = UNHEARD - 1;
+
+/// What a file input takes, by its element and whether it takes several: a folder where it says `webkitdirectory`.
+fn chooses(input: &Value, many: bool) -> &'static str {
+    // Each attribute's name, then its value.
+    let named = (input["attributes"].as_array().into_iter().flatten()).step_by(2);
+    match named
+        .into_iter()
+        .any(|name| name.as_str() == Some("webkitdirectory"))
+    {
+        true => "folder",
+        false if many => "openMultiple",
+        false => "open",
+    }
+}
 
 impl DevtoolsState {
     fn heard(&self, message: &str) {
@@ -772,6 +894,27 @@ impl Devtools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_s_files_say_where_they_are_from_its_name_on() {
+        let folder = std::env::temp_dir().join(format!("althar-folder-{}", std::process::id()));
+        let album = folder.join("album");
+        std::fs::create_dir_all(album.join("sea")).unwrap();
+        std::fs::write(album.join("one.txt"), "1").unwrap();
+        std::fs::write(album.join("sea").join("two.txt"), "2").unwrap();
+        let from: Vec<String> = files_of(&album).into_iter().map(|(_, from)| from).collect();
+        assert_eq!(from, ["album/one.txt", "album/sea/two.txt"]);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_file_input_takes_a_folder_where_it_says_so() {
+        let folder = json!({ "attributes": ["type", "file", "webkitdirectory", ""] });
+        assert_eq!(chooses(&folder, true), "folder");
+        let named = json!({ "attributes": ["name", "webkitdirectory"] });
+        assert_eq!(chooses(&named, true), "openMultiple");
+        assert_eq!(chooses(&Value::Null, false), "open");
+    }
 
     #[test]
     fn a_call_is_answered_by_its_id_and_an_event_reaches_every_listener() {
