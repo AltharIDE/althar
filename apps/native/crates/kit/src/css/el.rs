@@ -547,6 +547,15 @@ impl Seat {
         Seat { above, told }
     }
 
+    /// What was drawn there last is put back as it `was`: what is beside it reads what it is all the same.
+    pub(crate) fn wears(&self, was: &Seat) {
+        if let (Some(now), Some(was)) = (&self.above, &was.above)
+            && let Some(worn) = was.tree.node(was.slot).worn.get()
+        {
+            (now.tree.node(now.slot).worn).get_or_init(|| worn.clone());
+        }
+    }
+
     /// Runs `draw` there, whatever is above it now.
     pub(crate) fn within<R>(&self, draw: impl FnOnce() -> R) -> R {
         if let Some(above) = &self.above {

@@ -66,7 +66,7 @@ pub struct Node {
     /// How many siblings stand before it and after it that aren't in its tree ([`super::El::among`]).
     pub unseen: (u16, u16),
     /// What a component drew in its place, a foreign element's: what those after it read of it.
-    pub worn: OnceCell<Worn>,
+    pub worn: OnceCell<Rc<Worn>>,
 }
 
 /// What the first element of a component is, as it is drawn in a foreign element's place ([`Tree::stand`]).
@@ -267,10 +267,12 @@ impl Tree {
         }
         // Its siblings before it are drawn, and those after it are yet to be: they read it here.
         if place.next.is_some() {
-            place.worn.get_or_init(|| Worn {
-                tag: node.tag.clone(),
-                classes: node.classes.clone(),
-                attrs: node.attrs.clone(),
+            place.worn.get_or_init(|| {
+                Rc::new(Worn {
+                    tag: node.tag.clone(),
+                    classes: node.classes.clone(),
+                    attrs: node.attrs.clone(),
+                })
             });
         }
         self.nodes.push(node);
