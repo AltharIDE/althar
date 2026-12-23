@@ -18,8 +18,7 @@ use althar_kit::{
     primitives::{
         Button, ButtonSize, ButtonVariant, Caret, ChangeCheck, ChangedFile, Checks, Delta,
         Disclosure, DisclosureTrigger, FileChanges, Fold, LinkButton, LiveDot, MergeFeel,
-        MergeFeelStage, ModelInfo, ModelList, ModelListPart, OpenWith, Opening, Pressable, Problem,
-        ProblemSize,
+        MergeFeelStage, ModelInfo, ModelList, OpenWith, Opening, Pressable, Problem, ProblemSize,
     },
     slot::Slotted,
 };
@@ -628,19 +627,13 @@ pub fn review_line(id: &ElementId, review: &ChangeReview) -> El {
         .tag("p")
         .child(el(&SET, "mark").tag("span").child(mark))
         .child(
-            // `{said} <ModelList className={s.model} />`: its models and the words between them in the line's own
-            // words, each model with the set's weight and colour on its own root.
-            ModelList::new((id.clone(), "reviewers"), review.by.clone())
-                .parts()
-                .into_iter()
-                .fold(
-                    el(&SET, "said reviewSaid")
-                        .tag("span")
-                        .text(format!("{said} ")),
-                    |line, part| match part {
-                        ModelListPart::Words(words) => line.text(words),
-                        ModelListPart::Model(model) => line.child(model.class(&SET, "model").el()),
-                    },
+            // `{said} <ModelList className={s.model} />`: its models among the line's own words.
+            el(&SET, "said reviewSaid")
+                .tag("span")
+                .text(format!("{said} "))
+                .child(
+                    ModelList::new((id.clone(), "reviewers"), review.by.clone())
+                        .among(&SET, "model"),
                 ),
         )
 }
