@@ -207,6 +207,37 @@ fn download_dir_in(dirs: &str, home: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// A link goes whole to the app Windows has for it, with its query: a scheme of the test's own, whose app writes down what
+    /// it is given.
+    #[cfg(windows)]
+    #[test]
+    fn opens_a_link_with_a_query_in_the_app_windows_has_for_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (script, heard) = (folder.path().join("take.cmd"), folder.path().join("heard"));
+        let takes = format!("@echo off\r\n>\"{}\" echo \"%~1\"\r\n", heard.display());
+        std::fs::write(&script, takes).unwrap();
+        let scheme = format!("althar-test-{}", std::process::id());
+        let class = format!(r"Software\Classes\{scheme}");
+        let user = windows_registry::CURRENT_USER;
+        let key = user.create(&class).unwrap();
+        key.set_string("URL Protocol", "").unwrap();
+        let command = user.create(format!(r"{class}\shell\open\command")).unwrap();
+        let runs = format!("cmd.exe /d /c \"\"{}\" \"%1\"\"", script.display());
+        command.set_string("", &runs).unwrap();
+        let link = format!("{scheme}://open?of=kestrel");
+        open_external(&link).unwrap();
+        let mut said = String::new();
+        for _ in 0..200 {
+            said = std::fs::read_to_string(&heard).unwrap_or_default();
+            if said.contains('?') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = user.remove_tree(&class);
+        assert!(said.contains(&link), "{said:?}");
+    }
+
     #[test]
     fn says_a_folder_that_isnt_there_doesnt_open() {
         let folder = tempfile::tempdir().unwrap();

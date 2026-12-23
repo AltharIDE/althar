@@ -872,6 +872,13 @@ impl RenderOnce for SetupSource {
                     .child(
                         el(&STYLES, "cardName")
                             .tag("span")
+                            .attr(
+                                "title",
+                                match &self.owner {
+                                    Some(owner) => format!("{owner}/{}", self.name),
+                                    None => self.name.to_string(),
+                                },
+                            )
                             .when_some(self.owner, |name, owner| {
                                 name.child(
                                     el(&STYLES, "owner").tag("span").text(format!("{owner}/")),
@@ -882,7 +889,12 @@ impl RenderOnce for SetupSource {
                     .child(
                         el(&STYLES, "cardFacts")
                             .tag("span")
-                            .child(el(&STYLES, "mono").tag("span").text(self.place))
+                            .child(
+                                el(&STYLES, "mono")
+                                    .tag("span")
+                                    .attr("title", self.place.clone())
+                                    .text(self.place),
+                            )
                             .when_some(self.facts, |facts, said| {
                                 facts.child(El::new().tag("span").text(said))
                             }),
@@ -1235,6 +1247,37 @@ mod tests {
                 }
                 None => assert!(filling, "its way to change it"),
             }
+        }
+    }
+
+    /// Its name and place, cut short, are whole in their titles.
+    #[test]
+    fn a_source_says_its_name_and_place_on_hover() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SetupSource::new("source", div(), "atlas", "~/code/atlas")
+                .owner("ada")
+                .into_any_element()
+        });
+        for (words, title) in [("atlas", "ada/atlas"), ("~/code/atlas", "~/code/atlas")] {
+            cx.update(|window, _| window.keep_painted_text(true));
+            frame(cx);
+            let at = cx.update(|window, _| {
+                (althar_kit::observe::painted_text(window).into_iter())
+                    .find(|line| line.text.ends_with(words))
+                    .expect("drawn")
+                    .bounds
+                    .center()
+            });
+            cx.update(|window, _| window.keep_painted_text(false));
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            frame(cx);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(700));
+            cx.run_until_parked();
+            frame(cx);
+            let said = cx.update(|window, cx| althar_kit::css::titled::said(window, cx));
+            assert_eq!(said.as_deref(), Some(title));
         }
     }
 }

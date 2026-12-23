@@ -26,6 +26,7 @@ use althar_web::beside::{Beside, Line, PageMove, PageState};
 use althar_web::commenting::{PagePin, Pinned, Pointed, Pointing};
 use althar_web::cookies::{CookieKeep, OwnerKind};
 use althar_web::devices::{Rect, VIEWPORTS, Viewport, device_of, placed};
+use althar_web::picked::{BoxRect, Picked};
 use althar_words::words;
 use gpui_kit::{
     App, AppContext, Bounds, Context, Entity, Focusable as _, IntoElement, Keystroke,
@@ -74,9 +75,13 @@ pub struct PageComment {
     pub id: String,
     pub note: String,
     pub pin: PagePin,
-    /// What it is on as it was pointed at, for where the page no longer has it.
-    pub on: Pointed,
+    /// The element it is on, as the page had it, and what the page was laid out as.
+    pub picked: Picked,
+    pub viewport: Viewport,
 }
+
+/// How far from the page's top left a comment opens whose element the page no longer has.
+const GONE_AT: f64 = 16.;
 
 /// The comments the person makes on the page, as they wait to be sent.
 pub trait PageComments {
@@ -395,38 +400,40 @@ impl PagePane {
         .detach();
     }
 
-    /// Opens a comment made before again, on its element, or over the page's top where it no longer has it.
+    /// Opens a comment made before again, on its element, the page laid out as it was then; at the page's top where that no
+    /// longer has it, to change or remove.
     pub fn reopen(&mut self, id: &str, cx: &mut Context<Self>) {
         let all = self.comments.as_ref().map(|comments| comments.all());
         let Some(comment) = all.into_iter().flatten().find(|one| one.id == id) else {
             return;
         };
         let (beside, owner, pin) = (self.beside.clone(), self.owner.clone(), comment.pin.clone());
-        // Laid out as it was made: an element may show at one size alone.
-        let viewport = comment.on.viewport;
-        if self.state().is_some_and(|state| state.viewport != viewport) {
-            let scale = self
-                .room
-                .and_then(|room| device_box(room, viewport))
-                .map_or(1.0, |(_, scale)| scale);
-            self.tell(viewport, scale, cx);
+        let viewport = comment.viewport;
+        let laid = (self.beside.state(&self.owner)).map(|state| state.viewport);
+        let scale = (laid != Some(viewport)).then(|| self.scale_of(viewport));
+        if let Some(scale) = scale {
+            self.told = Some((viewport, scale));
         }
-        let finding = cx
-            .background_executor()
-            .spawn(async move { beside.person_find(&owner, &pin.selector, &pin.address) });
+        let finding = cx.background_executor().spawn(async move {
+            if let Some(scale) = scale {
+                beside.set_viewport(&owner, viewport, scale);
+            }
+            beside.person_find(&owner, &pin.selector, &pin.address)
+        });
         cx.spawn(async move |this, cx| {
             let found = finding.await;
             let _ = this.update(cx, |this, cx| {
-                // Gone from the page: it opens over the page as it is, at its top, to change or remove.
                 let pointed = found.unwrap_or_else(|| Pointed {
-                    at: althar_web::picked::BoxRect {
-                        x: 16.0,
-                        y: 16.0,
-                        width: 0.0,
-                        height: 0.0,
+                    picked: comment.picked.clone(),
+                    at: BoxRect {
+                        x: GONE_AT,
+                        y: GONE_AT,
+                        width: 0.,
+                        height: 0.,
                     },
                     crop: None,
-                    ..comment.on.clone()
+                    address: comment.pin.address.clone(),
+                    viewport: comment.viewport,
                 });
                 this.writing = Some(Writing {
                     n: comment.pin.n,
@@ -612,6 +619,13 @@ impl PagePane {
         let Some(state) = self.state() else { return };
         let scale = device_box(room, state.viewport).map_or(1.0, |(_, scale)| scale);
         self.tell(state.viewport, scale, cx);
+    }
+
+    /// How much smaller a page laid out at `viewport` is drawn, to fit its room.
+    fn scale_of(&self, viewport: Viewport) -> f64 {
+        self.room
+            .and_then(|room| device_box(room, viewport))
+            .map_or(1.0, |(_, scale)| scale)
     }
 
     /// Lays the page out at `viewport`, drawn `scale` smaller, off the window's thread: it asks the page's DevTools.
@@ -857,10 +871,7 @@ impl Render for PagePane {
             else {
                 return;
             };
-            let scale = this
-                .room
-                .and_then(|room| device_box(room, viewport))
-                .map_or(1.0, |(_, scale)| scale);
+            let scale = this.scale_of(viewport);
             this.tell(viewport, scale, cx);
             cx.notify();
         }))

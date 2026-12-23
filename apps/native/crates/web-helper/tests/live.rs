@@ -2196,6 +2196,7 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         let viewed = Viewed {
             name: name.into(),
             bytes: Bytes::At(at),
+            own_app: false,
             made: None,
         };
         let look = Look {
@@ -2291,6 +2292,7 @@ fn a_long_sound_plays_from_where_the_person_is_with_no_more_read_than_that_takes
     let read = Arc::new(Mutex::new(Vec::<u64>::new()));
     let viewed = Viewed {
         name: "long.wav".into(),
+        own_app: false,
         made: None,
         bytes: Bytes::Pieces {
             size: size as u64,
