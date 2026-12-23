@@ -69,8 +69,16 @@ fn place_of(draw: f64, size: usize) -> usize {
     (size - 1).min((draw * size as f64).floor() as usize)
 }
 
-/// A number from 0 up to, not including, 1, at random.
+/// A number from 0 up to, not including, 1, at random; the one `ALTHAR_FAKE_DRAW` says, for a test that holds two
+/// windows to the same idea.
 fn random() -> f64 {
+    #[cfg(feature = "test-hooks")]
+    if let Some(draw) = std::env::var("ALTHAR_FAKE_DRAW")
+        .ok()
+        .and_then(|draw| draw.parse().ok())
+    {
+        return draw;
+    }
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u8(0);
     (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64
@@ -83,13 +91,18 @@ fn next_after(draw: f64, size: usize) -> f64 {
     draw_of(if other >= now { other + 1 } else { other }, size)
 }
 
-/// What the ideas keep across frames: the draw, and the timer that turns it.
+/// What the ideas keep across frames: the draw, and where its words stand.
 struct Kept {
     draw: f64,
+    morph: Rc<RefCell<Morph>>,
+}
+
+/// The timer that turns the draw, for as long as the ideas are drawn: hidden, they rest.
+#[derive(Default)]
+struct Turning {
     /// What the timer was set for: whether it rests, the pool's size and how long each stands.
     timer_for: Option<(usize, u32)>,
     timer: Option<Task<()>>,
-    morph: Rc<RefCell<Morph>>,
 }
 
 /// A word's glide to where it stands now: long, settling as a spring does, once what goes has mostly gone.
@@ -405,13 +418,13 @@ impl RenderOnce for Ideas {
                 Some(start) if size > 0 => draw_of(start, size),
                 _ => random(),
             },
-            timer_for: None,
-            timer: None,
             morph: Rc::default(),
         });
+        let turns =
+            window.use_passing_state((self.id.clone(), "turning"), cx, |_, _| Turning::default());
         // The next, while nothing is written, the window is in front and no field of several lines is in use.
         let turning = (resting && size >= 2).then_some((size, every));
-        if kept.read(cx).timer_for != turning {
+        if turns.read(cx).timer_for != turning {
             let timer = turning.map(|(size, every)| {
                 let kept = kept.clone();
                 window.spawn(cx, async move |cx| {
@@ -433,9 +446,9 @@ impl RenderOnce for Ideas {
                     }
                 })
             });
-            kept.update(cx, |kept, _| {
-                kept.timer_for = turning;
-                kept.timer = timer;
+            turns.update(cx, |turns, _| {
+                turns.timer_for = turning;
+                turns.timer = timer;
             });
         }
         let ideas_el = el(&STYLES, "ideas").refine(&self.style);

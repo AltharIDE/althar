@@ -27,6 +27,7 @@ import {
   Edit,
   EditPencil,
   Expand,
+  FilterList,
   Flask,
   Folder,
   Frame,
@@ -238,6 +239,8 @@ export const ICONS = {
   conflict: GitCompare,
   /** A tracker's issues, moving through its statuses as their tasks go. */
   issues: KanbanBoard,
+  /** What narrows something to some of what it would take. */
+  filter: FilterList,
   /** The order a list is in, and choosing another. */
   sort: Sort,
   /** Loads a page again. */

@@ -49,7 +49,7 @@ release on the person's own folders, updated into the native package by its own 
 - Projects, tasks, conversations, and sign-ins to code hosts: the same store. Spec, with GitHub; package, on the store 0.12.1 made.
 - Tabs, unsent drafts, folds, widths, the tour seen. Spec and package.
 - Settings, light or dark. Spec and package.
-- Text zoom, to the nearest step: 120% becomes 125%. It was lost until 23 December. Spec.
+- Text zoom, as it was left. It was lost until 23 December. Spec.
 - Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
   `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
   in the native app as the same device, on Linux and Windows with their own keyrings, on CI.
@@ -224,7 +224,7 @@ none of the cookies the Electron app kept for pages.
 | Mac inset title bar, lights at 16,14 (mac) | yes |  | app/src/chrome.rs:36,143-158 | e2e fullScreen | its spec has run on Linux alone |
 | Frameless off a Mac; a frame only where the X11 window manager can't move it (win/linux) | yes | also asks _MOTIF_WM_HINTS with no compositor; its own resize edges, 5 px and 16 px corners | app/src/chrome.rs:143-194 | chrome.rs tests; e2e window | Linux, in the app |
 | Trimmed menu's shortcuts: Computers Ctrl+Shift+H, Quit, edit, zoom, F11, reload/devtools in dev (win/linux) | yes | Reload and DevTools do nothing (no page) | shell/src/windows/menu.rs:259-309; app/src/menus.rs:144-187 | menu.rs; e2e language, inTray | Linux, in the app |
-| Text zoom | yes | Chromium's steps, kept for the next launch; Electron's read once, from its Preferences | app/src/zoom.rs | zoom.rs; e2e mustWork "zooms its text by the keys…", by the X keyboard | Linux, in the app |
+| Text zoom | yes | half a level a press, as Electron's, each workspace's kept for the next launch; Electron's read once, from its Preferences | app/src/zoom.rs | zoom.rs; e2e mustWork "zooms its text by the keys…", by the X keyboard | Linux, in the app |
 
 ### windows/windowPlaces.ts
 

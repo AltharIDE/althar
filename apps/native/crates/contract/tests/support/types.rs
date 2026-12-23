@@ -160,6 +160,7 @@ pub static TYPES: &[(&str, Round)] = &[
     ("def:ElsewhereSetup", round::<ElsewhereSetup>),
     ("def:ElsewhereWorktree", round::<ElsewhereWorktree>),
     ("def:ErrorCode", round::<ErrorCode>),
+    ("def:EventFilter", round::<EventFilter>),
     ("def:Evidence", round::<Evidence>),
     ("def:EvidenceGallery", round::<EvidenceGallery>),
     ("def:FeedCheckpoint", round::<FeedCheckpoint>),

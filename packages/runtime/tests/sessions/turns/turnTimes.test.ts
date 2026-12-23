@@ -137,12 +137,15 @@ describe('Where a turn’s time goes', () => {
       assert.isBelow(firstTurn?.timings?.place ?? Infinity, 30_000)
       assert.strictEqual(firstTurn?.timings?.starting, 'start')
 
-      // Its thread's page carries the turn its items came in, .
+      // Its thread's page carries the turn its items came in, and so does its head read alone, whose items the client holds.
       const queries = yield* Queries
       const snapshot = yield* Effect.orDie(queries.thread(second.threadId))
       const read = snapshot.turns?.find((one) => one.id === turn?.id)
       assert.isDefined(read)
       assert.isTrue(snapshot.items.some((item) => item.turn === turn?.id))
+      const head = yield* Effect.orDie(queries.thread(second.threadId, { limit: 0 }))
+      assert.deepStrictEqual(head.items, [])
+      assert.deepStrictEqual(head.turns, snapshot.turns)
     }).pipe(Effect.provide(oneAtOnce()), onTestClock),
   )
 

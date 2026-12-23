@@ -195,6 +195,7 @@ impl WindowView {
         self.navigator.close_new(on);
         if let Some(key) = key_of(&Place::on(on.to_owned(), At::New)) {
             self.screens.remove(&key);
+            self.held.remove(&key);
             self.shown.remove(&key);
             self.observing.remove(&key);
         }

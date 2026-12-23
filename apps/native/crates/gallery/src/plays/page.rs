@@ -14,7 +14,7 @@ use super::{
     host::{Published, tree_of},
     script::collapse,
 };
-use crate::roles;
+use althar_case::roles;
 
 /// A node of the tree, as a play reads it.
 #[derive(Clone, Debug, Default)]

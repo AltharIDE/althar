@@ -10,6 +10,7 @@ license.workspace = true
 # as the web side writes it, so the two can be compared.
 [dependencies]
 althar-kit = { path = "../kit", features = ["test-support"] }
+althar-case = { path = "../case" }
 althar-tokens = { path = "../tokens" }
 # The areas, each behind its feature, so a port builds the gallery with its own area alone while another's is broken.
 althar-kit-reads = { path = "../kit-reads", optional = true }

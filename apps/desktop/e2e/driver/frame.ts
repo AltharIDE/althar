@@ -46,3 +46,11 @@ export const doubleClickByPointer = (app: App, x: number, y: number): void => {
 export const pressByKeyboard = (app: App, chord: string): void => {
   execFileSync('xdotool', ['windowfocus', '--sync', xWindow(app), 'key', chord])
 }
+
+/**
+ * Puts the person in the app's window, as they are when they type in it: a page in Chromium's driver always is, and a window
+ * on a display with no window manager isn't until it is told. Only then is leaving a field heard.
+ */
+export const inFront = (app: App): void => {
+  if (X_WINDOW.has(app) && process.platform === 'linux') execFileSync('xdotool', ['windowfocus', '--sync', xWindow(app)])
+}
