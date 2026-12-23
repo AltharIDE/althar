@@ -41,7 +41,7 @@ use althar_kit_chrome::task_waits::{TaskWaitedBy, WaitedByTask, WaitsForTask};
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
 use althar_kit_composer::model_browser::ModelBrowser;
 use althar_kit_outputs::{NoOutputs, NoOutputsProps};
-use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
+use althar_kit_reads::shell::{CanvasRef, ThreadShell, ThreadShellProvider};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
@@ -302,6 +302,8 @@ pub struct TaskScreen {
     /// Hears of a message found by a search, for one of its own while it shows.
     _wanted: Hears,
     reads_files: ReadsFiles,
+    /// Its window is parked behind another: hidden, though nothing in it changed place.
+    parked: bool,
     earlier: Earlier,
     at_top: bool,
     beside: Option<AnyView>,
@@ -575,6 +577,7 @@ impl TaskScreen {
             origin: None,
             _wanted: wanted,
             reads_files: ReadsFiles::default(),
+            parked: false,
             earlier: Earlier::default(),
             at_top: false,
             beside: None,
@@ -624,7 +627,7 @@ impl TaskScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.connections.set_shown(shown);
-        if !shown {
+        if !shown && !self.parked {
             // Shown again, what it changed is read again: a commit made meanwhile with nothing to say so shows.
             self.reads_files = ReadsFiles::default();
         }
@@ -635,6 +638,12 @@ impl TaskScreen {
         self.hold();
         self.refresh(cx);
         cx.notify();
+    }
+
+    /// Its window is parked, or back. Said before what it shows is: back from there isn't shown again, as Electron's
+    /// hidden window keeps its page, so nothing is read, nor said to have failed, that the person didn't come for.
+    pub fn set_parked(&mut self, parked: bool) {
+        self.parked = parked;
     }
 
     /// What the screen holds while it shows: its thread, and, once it says whose it is, its project's open board, which
@@ -657,6 +666,15 @@ impl TaskScreen {
             model.run_project(run.opened.runnable_id.as_deref());
         });
         self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, again, cx));
+    }
+
+    /// Has what `shell` is given open its links as the task's conversation does.
+    fn links_of(&self, shell: &mut ThreadShell, task_id: &str, cx: &Context<TaskScreen>) {
+        let me = cx.weak_entity();
+        let open = move |url: SharedString, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.opens_address(&url, None, cx));
+        };
+        opens_links(shell, Some(task_id), open, cx);
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -1796,12 +1814,7 @@ impl TaskScreen {
             None => self.canvas.clone(),
         };
         shell.opened_canvas = opened.map(Into::into);
-        let links = cx.weak_entity();
-        let opens_link = move |url: SharedString, cx: &mut App| {
-            let act = ThreadAct::OpenUrl(url.to_string());
-            let _ = links.update(cx, |this, cx| this.act(act, cx));
-        };
-        opens_links(&mut shell, Some(&head.task.id), opens_link, cx);
+        self.links_of(&mut shell, &head.task.id, cx);
         shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
             let open = OpenCanvas {
                 canvas_id: canvas.canvas_id.to_string(),
@@ -3115,6 +3128,9 @@ impl TaskScreen {
             );
             self.editors = Some((task.clone(), editors));
         }
+        if self.parked {
+            return;
+        }
         let now = ReadsFiles {
             task: self.shown,
             outputs: self.shown && self.face() == Face::Out,
@@ -3253,7 +3269,9 @@ impl Render for TaskScreen {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
             Face::Out => {
                 let face = self.outputs_face(&head, &items, window, cx);
-                ThreadShellProvider::new(self.opened.shell(false), face).into_any_element()
+                let mut shell = self.opened.shell(false);
+                self.links_of(&mut shell, &head.task.id, cx);
+                ThreadShellProvider::new(shell, face).into_any_element()
             }
             Face::Graph => self.graph_face(&head, &items, now, cx),
         };

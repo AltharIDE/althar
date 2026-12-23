@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Bounds, Pixels, Point, point, px};
+use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
 
 use super::{
     page::{Block, Line, Page},
@@ -70,13 +70,27 @@ pub fn drawn_as(page: &Page, element: &Element) -> Option<usize> {
 pub fn scroll_of(page: &Page, at: usize) -> Option<(Point<Pixels>, Point<Pixels>)> {
     let kept = page.dom[at].interactive.as_ref()?;
     let far = *kept.scroll.as_ref()?.borrow();
+    let content = content_of(page, at)?;
     let room = |content: Pixels, own: Pixels| (content - own).max(px(0.));
     Some((
         point(-far.x, -far.y),
         point(
-            room(kept.content.width, kept.bounds.size.width),
-            room(kept.content.height, kept.bounds.size.height),
+            room(content.width, kept.bounds.size.width),
+            room(content.height, kept.bounds.size.height),
         ),
+    ))
+}
+
+/// How large what a scroller holds is, as `scrollWidth` and `scrollHeight` count it: less what stands over its top or
+/// its left (a list pulled up by its margin), which no scroll reaches.
+pub fn content_of(page: &Page, at: usize) -> Option<Size<Pixels>> {
+    let kept = page.dom[at].interactive.as_ref()?;
+    let start = kept.bounds.origin + *kept.scroll.as_ref()?.borrow();
+    let held = page.dom.iter().filter(|dom| dom.parent == Some(at));
+    let first = held.fold(start, |first, dom| first.min(&dom.bounds.origin));
+    Some(size(
+        kept.content.width - (start.x - first.x),
+        kept.content.height - (start.y - first.y),
     ))
 }
 
@@ -766,6 +780,11 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
         Within::Dom(_) | Within::Nothing => false,
     };
     let mut owned = vec![false; page.dom.len()];
+    // What a node holds may be drawn after it, above the page, as a card on its way to its lane is.
+    let around = match *within {
+        Within::Node(outer) => page.dom.iter().position(|dom| dom.node == Some(outer)),
+        _ => None,
+    };
     for (at, element) in page.dom.iter().enumerate() {
         let own = super::script::collapse(&element.text);
         if own.is_empty() {
@@ -774,7 +793,7 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
         owned[at] = true;
         let inside = match *within {
             Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
-            _ => held(element),
+            _ => held(element) || around.is_some_and(|outer| page.dom_holds(outer, at)),
         };
         if inside && text.matches(&own) {
             found.push(Element::Dom(dom_at(page, at)));

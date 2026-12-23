@@ -134,6 +134,31 @@ describe('what a conversation scrolled past', () => {
       { by: 'filter', visible: true },
     ])
     expect(visible).toHaveLength(3)
+    // And one behind the edge of the list that scrolls it, though inside the window.
+    const clip = { x: 0, y: 90, width: 400, height: 400 }
+    const behind = { ...tree, texts: [{ ...line('It has no retry', 20, 60, 200), visible: false, clip }] }
+    const step = { by: 'text', text: 'It has no retry', options: {} } as const
+    expect(resolve(behind, [step, { by: 'filter', visible: true }])).toHaveLength(1)
+  })
+
+  it('has a sentence whole, though the list’s edge falls between two of its lines', () => {
+    const clip = { x: 0, y: 90, width: 400, height: 400 }
+    const at = (text: string, y: number, visible: boolean) => ({ ...line(text, 20, y, 200), visible, clip })
+    const lines = [at('saw files: a PDF', 60, false), at('about refunds', 80, true)]
+    const tree: Tree = {
+      width: 800,
+      height: 600,
+      scale: 1,
+      appearance: 'light',
+      reducedMotion: false,
+      elements: [],
+      texts: lines,
+    }
+    const step = { by: 'text', text: 'a PDF about refunds', options: {} } as const
+    expect(resolve(tree, [step])).toHaveLength(1)
+    // Words kept for a screen reader alone are seen through nothing: no line of what stands above them.
+    const kept = { ...lines[0]!, clip: { x: 20, y: 60, width: 0, height: 0 } }
+    expect(resolve({ ...tree, texts: [kept, lines[1]!] }, [step])).toHaveLength(0)
   })
 })
 

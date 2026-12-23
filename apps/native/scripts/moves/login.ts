@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 /*
  * Whether the switch that opens Althar at login (crates/shell/src/preferences/login.rs) is one with the system: turned on,
@@ -65,11 +65,37 @@ const registry = (key: string) =>
     .filter((line) => /althar/i.test(line))
     .map((line) => line.trim())
 
-/** The shipped Electron, asked to turn it on or off as Althar's does (main/diagnostics/launch.ts). */
-const electron = (on: boolean) => {
-  const path: unknown = createRequire(join(root, '../desktop/package.json'))('electron')
-  if (typeof path !== 'string') throw new Error('Electron has no program')
-  const ran = spawnSync(path, [join(import.meta.dirname, 'loginElectron.cjs'), String(on)], { encoding: 'utf8', timeout: 90_000 })
+const desktop = createRequire(join(root, '../desktop/package.json'))
+
+interface Resources {
+  readonly editWindowsResources: (edit: {
+    readonly file: string
+    readonly versionStrings: Readonly<Record<string, string>>
+    readonly fileVersion: string
+    readonly productVersion: string
+  }) => Promise<void>
+}
+
+/**
+ * The shipped Electron as Althar's own program: Electron names its switch after the product its program says it is
+ * (`electron.app.<ProductName>`), which electron-builder writes into Althar's, and so does this, by the same means.
+ */
+const althar = async () => {
+  const electron: unknown = desktop('electron')
+  if (typeof electron !== 'string') throw new Error('Electron has no program')
+  const { productName, version } = desktop('./package.json') as { readonly productName: string; readonly version: string }
+  const builder = createRequire(createRequire(desktop.resolve('electron-builder')).resolve('app-builder-lib'))
+  const { editWindowsResources } = builder('./util/resEdit.js') as Resources
+  // Beside Electron's, whose libraries it needs.
+  const own = join(dirname(electron), `${productName}.exe`)
+  cpSync(electron, own)
+  await editWindowsResources({ file: own, versionStrings: { ProductName: productName }, fileVersion: version, productVersion: version })
+  return own
+}
+
+/** That program, asked to turn it on as Althar's does (main/diagnostics/launch.ts). */
+const turnedOnBy = (program: string) => {
+  const ran = spawnSync(program, [join(import.meta.dirname, 'loginElectron.cjs'), 'true'], { encoding: 'utf8', timeout: 90_000 })
   return ran.status === 0 ? '' : `(${ran.status}) ${ran.stderr.slice(-800)}`
 }
 
@@ -93,7 +119,9 @@ try {
   check('turned off, the system says it is', off === 'off' && native('says') === 'off', off)
   if (windows) {
     check('and nothing of it is left', [...registry(RUN), ...registry(APPROVED)].length === 0, registry(RUN).join('; '))
-    const told = electron(true)
+    const own = await althar()
+    const told = turnedOnBy(own)
+    rmSync(own, { force: true })
     const run = registry(RUN)
     check('Electron turns on the same one', told === '' && run.length === 1 && native('says') === 'on', `${told}${run.join('; ')}`)
     check('which this turns off', native('off') === 'off' && registry(RUN).length === 0, registry(RUN).join('; '))

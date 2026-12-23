@@ -306,6 +306,12 @@ fn main() {
         prompts::set_up(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
+        // The first launch over the Electron app's profile, which kept its zoom apart from the rest.
+        if opened.moved
+            && let Some(was) = state::electron::zoom(&window_folder)
+        {
+            zoom::moved(&opened.saved, was);
+        }
         althar_window::shared::composer::crops::keep_in(&opened.saved, &window_folder);
         let stores = executor::runtime(
             cx.background_executor().clone(),
@@ -498,6 +504,7 @@ fn main() {
             })
             .detach();
         }
+        shell.here.unserved(cx);
         {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
