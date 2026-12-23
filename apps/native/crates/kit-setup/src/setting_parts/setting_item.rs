@@ -29,6 +29,8 @@ pub struct SettingItems {
     items: Vec<AnyElement>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
+    /// Classes a consumer's module gives the list, as a `className` does.
+    classes: Vec<(&'static althar_kit::css::Module, &'static str)>,
 }
 
 impl SettingItems {
@@ -38,7 +40,18 @@ impl SettingItems {
             label: None,
             items: Vec::new(),
             style: StyleRefinement::default(),
+            classes: Vec::new(),
         }
+    }
+
+    /// A class of the consumer's module, as a `className` does.
+    pub fn class(
+        mut self,
+        module: &'static althar_kit::css::Module,
+        class: &'static str,
+    ) -> SettingItems {
+        self.classes.push((module, class));
+        self
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> SettingItems {
@@ -66,7 +79,13 @@ impl Styled for SettingItems {
 
 impl RenderOnce for SettingItems {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut list = el(&PARTS, "list")
+        let classes = self.classes;
+        let list = classes
+            .into_iter()
+            .fold(el(&PARTS, "list"), |list, (module, class)| {
+                list.class(module, class)
+            });
+        let mut list = list
             .tag("ul")
             .on(div()
                 .id(self.id)

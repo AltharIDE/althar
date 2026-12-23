@@ -1727,6 +1727,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    /// Whether a key was pressed since the last press of a pointer.
+    keyed_since_press: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -3141,6 +3143,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            keyed_since_press: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3523,6 +3526,43 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.prev(from.as_ref()) {
             self.focus(&handle, cx);
             self.reveal(handle.id, cx);
+        }
+    }
+
+    /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
+    /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
+    pub fn focus_next_in(
+        &mut self,
+        container: &FocusHandle,
+        backward: bool,
+        cx: &mut App,
+    ) -> bool {
+        if !self.focus_enabled {
+            return false;
+        }
+        let from = match backward {
+            true => self.tabs_from(|place| &place.after),
+            false => self.tabs_from(|place| &place.before),
+        };
+        let (mut at, mut first) = (from, None);
+        loop {
+            let stops = &mut self.rendered_frame.tab_stops;
+            let Some(handle) = (match backward {
+                true => stops.prev(at.as_ref()),
+                false => stops.next(at.as_ref()),
+            }) else {
+                return false;
+            };
+            if first == Some(handle.id) {
+                return false;
+            }
+            first = first.or(Some(handle.id));
+            if handle.id != container.id && container.contains(&handle, self) {
+                self.focus(&handle, cx);
+                self.reveal(handle.id, cx);
+                return true;
+            }
+            at = Some(handle.id);
         }
     }
 
@@ -4776,6 +4816,12 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
+    /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
+    pub fn focus_is_visible(&self) -> bool {
+        self.keyed_since_press
     }
 
     /// Returns whether the last input event came from a touch screen.
@@ -6688,11 +6734,59 @@ impl Window {
             border_style: quad.border_style,
             rounding: Rounding::default(),
         };
-        let quad = match self.cut_to_a_fraction(&quad) {
-            Some(cut) => cut,
-            None => quad,
+        match self.cut_to_a_fraction(&quad) {
+            Some(cut) => self.insert_cut(quad, cut),
+            None => self.insert_quad(quad),
+        }
+    }
+
+    /// `quad` as `cut` draws it ([`Self::cut_to_a_fraction`]): the pixels all its own as a plain rectangle, which hides
+    /// what is under it and costs what one does, and those round it, that it covers part of or that are at its corners,
+    /// cut.
+    fn insert_cut(&mut self, quad: Quad, cut: Quad) {
+        /// Less than this, in pixels, is drawn as quickly cut whole.
+        const WORTH_IT: f32 = 16. * 16.;
+        let inside = match quad.corner_radii == Corners::default() {
+            true => quad.bounds,
+            false => Self::largest_border_interior(&quad),
         };
-        self.insert_quad(quad);
+        let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
+        let inside = Bounds::from_corners(
+            inside.origin.map(|edge| whole(edge, f32::ceil)),
+            inside.bottom_right().map(|edge| whole(edge, f32::floor)),
+        );
+        let (wide, tall) = (inside.size.width.0, inside.size.height.0);
+        if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
+            self.next_frame.scene.insert_primitive(cut);
+            return;
+        }
+        let part = |bounds: Bounds<ScaledPixels>| ContentMask {
+            bounds: cut.content_mask.bounds.intersect(&bounds),
+        };
+        self.next_frame.scene.insert_primitive(Quad {
+            bounds: inside,
+            corner_radii: Corners::default(),
+            ..quad
+        });
+        for round in Self::round_about(cut.bounds, inside) {
+            self.next_frame.scene.insert_primitive(Quad {
+                content_mask: part(round),
+                ..cut
+            });
+        }
+    }
+
+    /// What of `outer` is round `inner`, in it: over it, under it, and at its left and its right.
+    fn round_about(
+        outer: Bounds<ScaledPixels>,
+        inner: Bounds<ScaledPixels>,
+    ) -> [Bounds<ScaledPixels>; 4] {
+        [
+            Bounds::from_corners(outer.origin, point(outer.right(), inner.top())),
+            Bounds::from_corners(point(outer.left(), inner.bottom()), outer.bottom_right()),
+            Bounds::from_corners(point(outer.left(), inner.top()), inner.bottom_left()),
+            Bounds::from_corners(inner.top_right(), point(outer.right(), inner.bottom())),
+        ]
     }
 
     /// A box of one colour and no border whose edges are between pixels, as a scale leaves them, drawn over every
@@ -6782,30 +6876,7 @@ impl Window {
             });
         }
 
-        let strips = [
-            // Top
-            Bounds::from_corners(
-                outer_bounds.origin,
-                point(outer_bounds.right(), inner_bounds.top()),
-            ),
-            // Bottom
-            Bounds::from_corners(
-                point(outer_bounds.left(), inner_bounds.bottom()),
-                outer_bounds.bottom_right(),
-            ),
-            // Left
-            Bounds::from_corners(
-                point(outer_bounds.left(), inner_bounds.top()),
-                inner_bounds.bottom_left(),
-            ),
-            // Right
-            Bounds::from_corners(
-                inner_bounds.top_right(),
-                point(outer_bounds.right(), inner_bounds.bottom()),
-            ),
-        ];
-
-        for strip in strips {
+        for strip in Self::round_about(outer_bounds, inner_bounds) {
             self.next_frame.scene.insert_primitive(Quad {
                 content_mask: ContentMask {
                     bounds: quad.content_mask.bounds.intersect(&strip),
@@ -7959,7 +8030,13 @@ impl Window {
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
-        if self.last_input_modality != old_modality {
+        let was_keyed = self.keyed_since_press;
+        match &event {
+            PlatformInput::KeyDown(_) => self.keyed_since_press = true,
+            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
+            _ => {}
+        }
+        if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
             self.refresh();
         }
 
@@ -12049,6 +12126,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn tab_inside_a_box_scrolls_nothing_it_passes(cx: &mut TestAppContext) {
+        let (window, handles, scroll) = rows(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.focus(&handles[0], cx);
+            // A box of one: round the window's others, and back to none but its own.
+            assert!(!window.focus_next_in(&handles[0], false, cx));
+            assert!(!window.focus_next_in(&handles[0], true, cx));
+            assert!(handles[0].is_focused(window));
+        })
+        .unwrap();
+        assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    #[gpui::test]
     fn tab_scrolls_what_it_reaches_into_view(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.set_scrollbars(Some(crate::Scrollbars {
@@ -13392,7 +13483,19 @@ mod tests {
                         })
                     });
                     // Drawn over every pixel it touches, and cut to where it is.
-                    let quad = &window.next_frame.scene.quads[0];
+                    let quads = &window.next_frame.scene.quads;
+                    let quad = (quads.iter())
+                        .find(|quad| quad.rounding != crate::Rounding::default())
+                        .expect("its edges");
+                    // The pixels all its own are a plain rectangle, which hides what is under it.
+                    let plain = quads
+                        .iter()
+                        .find(|quad| quad.rounding == crate::Rounding::default());
+                    let inside = plain.map(|quad| quad.bounds.size);
+                    let expected =
+                        (scale == 0.97).then(|| size(ScaledPixels(38.), ScaledPixels(38.)));
+                    assert_eq!(inside, expected);
+                    assert_eq!(quads.len(), if plain.is_some() { 5 } else { 1 });
                     let drawn = quad.rounding.bounds;
                     assert_eq!(quad.bounds.left().0, drawn.left().0.floor());
                     assert_eq!(quad.bounds.bottom().0, drawn.bottom().0.ceil());

@@ -4,9 +4,10 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{AnyView, App, Global, Task, Window};
+use althar_kit_reads::shell::{LinkNote, ThreadShell};
+use gpui_kit::{AnyView, App, Global, SharedString, Task, Window};
 
-use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes};
+use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, link_note, run_goes};
 use crate::features::canvases::actions::DownloadFormat;
 use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
@@ -189,6 +190,23 @@ pub fn links(owner: Option<&str>, cx: &App) -> Links {
     match (owner, host(cx)) {
         (Some(_), Some(host)) => host.links(),
         _ => Links::Outside,
+    }
+}
+
+/// Has the web links a conversation's thread holds go through `opens`, each saying where it goes: beside the conversation
+/// or to the person's browser, as they have links open. Without it, every link goes to their browser.
+pub fn opens_links(
+    shell: &mut ThreadShell,
+    owner: Option<&str>,
+    opens: impl Fn(SharedString, &mut App) + 'static,
+    cx: &App,
+) {
+    let links = links(owner, cx);
+    shell.open_link = Some(Rc::new(move |url, _, cx| opens(url, cx)));
+    if links != Links::Outside {
+        shell.link_note = Some(LinkNote::By(Rc::new(move |address| {
+            link_note(links, address).unwrap_or_default().into()
+        })));
     }
 }
 
