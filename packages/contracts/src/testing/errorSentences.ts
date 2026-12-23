@@ -191,7 +191,23 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
   },
   { code: { _tag: 'CloneRefused', why: 'not_found', remote: 'x', host: '' }, said: 'x isn’t a repository’s address.' },
   { code: { _tag: 'CloneRefused', why: 'not_found', remote: 'x', host: 'GitHub' }, said: 'GitHub has no x that Althar can see.' },
+  {
+    code: { _tag: 'CloneRefused', why: 'unreachable', remote: 'x', host: 'GitHub' },
+    said: 'Althar couldn’t reach GitHub to clone x. Check your connection, then try again.',
+  },
   { code: { _tag: 'CloneRefused', why: 'failed', remote: 'x', host: 'GitHub' }, said: 'x couldn’t be cloned from GitHub.' },
+  {
+    code: { _tag: 'GitMissing', on: 'macos' },
+    said: 'Althar needs git, which isn’t installed. Run xcode-select --install in a terminal, then try again.',
+  },
+  {
+    code: { _tag: 'GitMissing', on: 'windows' },
+    said: 'Althar needs git, which isn’t installed. Get it from git-scm.com/downloads/win, then start Althar again.',
+  },
+  {
+    code: { _tag: 'GitMissing', on: 'linux' },
+    said: 'Althar needs git, which isn’t installed. Install it as git-scm.com/downloads/linux says for your system, then try again.',
+  },
   { code: { _tag: 'PublishRefused', why: 'has_remote', remote: 'x' }, said: 'Its repository is on x already.' },
   {
     code: { _tag: 'PublishRefused', why: 'taken', remote: 'x', host: 'GitLab' },

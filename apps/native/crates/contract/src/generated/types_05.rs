@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, ListAgentCommandsPayload to PresetPartsShelf.
+//! The wire's types, LineOldestFirstPayload to PresetPartsChecked.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,32 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// What `LineOldestFirst` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct LineOldestFirstPayload {
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `LinkedTask`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct LinkedTask {
+    pub slug: String,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub title: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// What `ListAgentCommands` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -1985,22 +2011,5 @@ literals! {
         Before = "before",
         After = "after",
         None = "none",
-    }
-}
-
-literals! {
-    /// Part of `Preset`, as the wire has it.
-    pub enum PresetPartsFolder {
-        Copy = "copy",
-        Worktree = "worktree",
-        Local = "local",
-    }
-}
-
-literals! {
-    /// Part of `Preset`, as the wire has it.
-    pub enum PresetPartsShelf {
-        Scratch = "scratch",
-        Board = "board",
     }
 }

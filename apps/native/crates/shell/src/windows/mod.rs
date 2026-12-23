@@ -12,6 +12,7 @@ pub mod desktop;
 pub mod external;
 pub mod forward;
 pub mod menu;
+pub mod motion;
 pub mod places;
 pub mod portal;
 pub mod scheme;

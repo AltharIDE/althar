@@ -34,7 +34,7 @@ export function PickedWords({ value, ranges, className, ref }: PickedWordsProps)
   }
   parts.push(value.slice(at))
   return (
-    <div ref={ref} className={cx(s.words, className)} aria-hidden="true">
+    <div ref={ref} dir="auto" className={cx(s.words, className)} aria-hidden="true">
       {parts}
       {/* a last empty line, as the field keeps one after a line break, is as tall here */}
       {value.endsWith('\n') ? ' ' : null}

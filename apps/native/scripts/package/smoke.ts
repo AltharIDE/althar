@@ -20,7 +20,7 @@ import { basename, join } from 'node:path'
 
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { agentProgramsIn } from '../../../desktop/scripts/binaries.ts'
-import { signApp } from './mac.ts'
+import { signApp, signer } from './mac.ts'
 import { productName, version } from './stage.ts'
 
 /*
@@ -35,7 +35,8 @@ import { productName, version } from './stage.ts'
  * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
  * - uninstalled, on Windows, it leaves nothing it put there.
  *
- * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task, or what dictation writes down. `--no-update` leaves out the update.
+ * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task, or what dictation writes down. `--no-update` leaves out the update, and
+ * `--arch=x64` tries a Mac's Intel build on Apple silicon, under Rosetta.
  */
 
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
@@ -44,6 +45,8 @@ const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', '
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 const updating = !process.argv.includes('--no-update')
+/** A Mac's build for the other processor runs too, Intel's under Rosetta. */
+const arch = process.argv.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.length) ?? process.arch
 /** A feed with nobody there: a launch left open long enough would else bring down the last release, and install it as it quits. */
 const NOWHERE = 'http://127.0.0.1:47999/'
 /** A version newer than any. */
@@ -119,7 +122,7 @@ const installWindows = async (): Promise<Installed> => {
 const installMac = (): Installed => {
   const applications = join(home, 'Applications')
   mkdirSync(applications)
-  execFileSync('ditto', ['-x', '-k', join(dist, macBuild(productName, version, process.arch).zip), applications])
+  execFileSync('ditto', ['-x', '-k', join(dist, macBuild(productName, version, arch).zip), applications])
   const app = join(applications, 'Althar.app')
   tries('its signature holds, every program in it', () => {
     execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'pipe' })
@@ -213,8 +216,9 @@ const newer = () => {
     const app = join(folder, 'Althar.app')
     execFileSync('ditto', [join(home, 'Applications', 'Althar.app'), app])
     execFileSync('plutil', ['-replace', 'CFBundleShortVersionString', '-string', NEWER, join(app, 'Contents', 'Info.plist')])
-    signApp(app, '-', process.arch)
-    const zip = join(home, `Althar-${NEWER}-${process.arch}-mac.zip`)
+    // By whoever signed the one it replaces, as the updater asks.
+    signApp(app, signer(), arch)
+    const zip = join(home, `Althar-${NEWER}-${arch}-mac.zip`)
     execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
     return { file: zip, feed: 'latest-mac.yml' }
   }
@@ -224,7 +228,7 @@ const newer = () => {
 /** Serves the newer version as a release's feed does, on this computer. */
 const serve = async () => {
   const { file, feed } = newer()
-  const name = `Althar-${NEWER}-${process.arch}${basename(file).slice(basename(file).lastIndexOf(windows ? '-setup' : mac ? '-mac' : '.'))}`
+  const name = `Althar-${NEWER}-${arch}${basename(file).slice(basename(file).lastIndexOf(windows ? '-setup' : mac ? '-mac' : '.'))}`
   const said = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${digest(file)}\n    size: ${statSync(file).size}\n`
   const server = createServer((asked, answer) => {
     if (asked.url?.endsWith('.yml') === true) return void answer.writeHead(asked.url.endsWith(feed) ? 200 : 404).end(said)

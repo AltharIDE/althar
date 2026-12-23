@@ -19,12 +19,7 @@
 //! (`althar_kit::dom::virtual_thread`, which draws its block first), and its blocks' heights for the thread opened
 //! again ([`Blocks::remembered`]).
 
-use std::{
-    any::Any,
-    cell::{Cell, RefCell},
-    collections::VecDeque,
-    rc::Rc,
-};
+use std::{any::Any, cell::RefCell, collections::VecDeque, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el, kept},
@@ -33,7 +28,7 @@ use althar_kit::{
         virtual_thread::{VirtualStop, VirtualThread},
     },
     observe::Observe as _,
-    text::selection::{kept_words, whole},
+    text::selection::whole,
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
@@ -81,6 +76,8 @@ struct Inner {
     blocks: RefCell<Vec<Block>>,
     /// Where the thread was as last laid out, for its navigator.
     place: RefCell<Option<Place>>,
+    /// The block to stand in the middle of the view, once it is laid out and so has a height ([`Blocks::bring_to_middle`]).
+    middle: RefCell<Option<SharedString>>,
 }
 
 /// Where a thread is, as its navigator says it: the message being read, and whether there is any other place to go.
@@ -111,6 +108,7 @@ impl Blocks {
             list,
             blocks: RefCell::new(Vec::new()),
             place: RefCell::default(),
+            middle: RefCell::default(),
         }))
     }
 
@@ -148,7 +146,25 @@ impl Blocks {
             .take_while(|(old, new)| old.key == new.key)
             .count();
         if head + tail < was || head + tail < now {
-            self.0.list.splice(head..was - tail, now - head - tail);
+            // Earlier ones come in under what always opens the thread, which holds nothing said: where that is what is at the
+            // view's top, the first block under it is what the person reads, and it stays where it was.
+            let list = &self.0.list;
+            let reading = (head + tail == was && tail > 0 && !list.is_following_tail())
+                .then(|| list.logical_scroll_top().item_ix)
+                .filter(|&top| {
+                    top < head && kept[top..head].iter().all(|block| block.items.is_empty())
+                })
+                .and_then(|_| {
+                    let block = list.bounds_for_item(head)?;
+                    Some(block.top() - list.viewport_bounds().top())
+                });
+            list.splice(head..was - tail, now - head - tail);
+            if let Some(top) = reading {
+                list.scroll_to(ListOffset {
+                    item_ix: now - tail,
+                    offset_in_item: -top,
+                });
+            }
         }
         *kept = blocks;
     }
@@ -185,6 +201,44 @@ impl Blocks {
             self.0.list.pause_following_tail();
         }
         self.0.list.scroll_by(px(distance));
+    }
+
+    /// Brings a block into the middle of the view, as `scrollIntoView({ block: 'center' })` does, wherever it is: near
+    /// it at once, and in the middle by its own height once it is laid out.
+    pub fn bring_to_middle(&self, key: &str) {
+        let Some(at) = self.index_of(key) else {
+            return;
+        };
+        self.0.list.pause_following_tail();
+        self.0.list.scroll_to(ListOffset {
+            item_ix: at,
+            offset_in_item: self.0.list.viewport_bounds().size.height / -3.,
+        });
+        *self.0.middle.borrow_mut() = Some(key.to_owned().into());
+    }
+
+    /// Puts what was brought to the middle there, now that it is laid out.
+    fn settle_middle(&self, window: &mut Window) {
+        let Some(key) = self.0.middle.take() else {
+            return;
+        };
+        let list = &self.0.list;
+        let Some((at, block)) =
+            (self.index_of(&key)).and_then(|at| Some((at, list.bounds_for_item(at)?)))
+        else {
+            return;
+        };
+        // The space over a message of the person's isn't the message.
+        let lead = match self.0.blocks.borrow()[at].stop {
+            Some(_) => px(self.lead(&key)).min(block.size.height),
+            None => px(0.),
+        };
+        let over = (list.viewport_bounds().size.height - (block.size.height - lead)) / 2.;
+        list.scroll_to(ListOffset {
+            item_ix: at,
+            offset_in_item: lead - over,
+        });
+        window.on_next_frame(|window, _| window.refresh());
     }
 
     /// The list's own state, for a scrollbar.
@@ -488,6 +542,7 @@ type RenderAt = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 /// Every block of the thread, drawn where it isn't seen as all of it is copied, so the copy has those the list doesn't draw
 /// (the web draws each a selection spans).
 struct Whole {
+    blocks: Blocks,
     count: usize,
     make: RenderAt,
 }
@@ -528,6 +583,8 @@ impl Element for Whole {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // The list before it is laid out by now.
+        self.blocks.settle_middle(window);
         let (count, make) = (self.count, self.make.clone());
         whole(window, cx, |window, cx| {
             let room = size(
@@ -576,6 +633,7 @@ impl RenderOnce for VirtualBlocks {
             block(&set, render(at, window, cx), wide)
         });
         let whole = Whole {
+            blocks: self.blocks.clone(),
             count: self.blocks.len(),
             make: make.clone(),
         };
@@ -584,19 +642,13 @@ impl RenderOnce for VirtualBlocks {
                 return make(at, window, cx);
             };
             let set = kept_set(at);
-            let (id, make, drawn) = (set.key.clone(), make.clone(), Rc::new(Cell::new(false)));
-            let told = drawn.clone();
-            let part = kept(
+            let (id, make) = (set.key.clone(), make.clone());
+            kept(
                 SharedString::from(format!("kept-{id}")),
                 (from, set, wide),
-                {
-                    move |window, cx| {
-                        told.set(true);
-                        make(at, window, cx)
-                    }
-                },
-            );
-            kept_words(SharedString::from(format!("words-{id}")), drawn, part).into_any_element()
+                move |window, cx| make(at, window, cx),
+            )
+            .into_any_element()
         })
         .size_full();
         drawn.style().scrollbar_gutter = Some(self.gutter);
@@ -1016,7 +1068,11 @@ mod tests {
         fn set(&self, list: Vec<(String, f32)>) {
             let blocks = list.iter().map(|(key, _)| Block {
                 key: key.clone().into(),
-                items: vec![format!("item-{key}").into()],
+                // What always opens a thread holds nothing said.
+                items: (key != "opening")
+                    .then(|| format!("item-{key}").into())
+                    .into_iter()
+                    .collect(),
                 ..Block::default()
             });
             self.thread.set(blocks.collect());
@@ -1158,6 +1214,47 @@ mod tests {
         column.set(all);
         frame(cx);
         assert_eq!(column.top("b150", cx), 40.);
+    }
+
+    /// At its very start, under what always opens it, the first message read stays where it was as earlier ones come in.
+    #[test]
+    fn it_keeps_its_first_message_where_it_was_as_earlier_ones_come_in_at_its_start() {
+        let mut app = app();
+        let column = Column::new(0, 0);
+        let opening = |from: usize| {
+            let mut all = vec![("opening".to_owned(), 60.)];
+            all.extend((from..200).map(|at| (format!("b{at}"), 100.)));
+            all
+        };
+        column.set(opening(100));
+        let cx = column.show(&mut app);
+        column.thread.scroll_by(-1_000_000.);
+        frame(cx);
+        assert_eq!(column.top("b100", cx), 60.);
+        column.set(opening(50));
+        frame(cx);
+        assert_eq!(column.top("b100", cx), 60.);
+    }
+
+    /// One far off, never laid out, comes to the middle by its own height, which the blocks round it don't have.
+    #[test]
+    fn it_brings_a_block_to_the_middle_of_the_view() {
+        let mut app = app();
+        let column = Column::new(0, 300);
+        column.grow("b40", 260.);
+        let cx = column.show(&mut app);
+        column.thread.bring_to_middle("b40");
+        for _ in 0..3 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            frame(cx);
+        }
+        let middle = |cx: &mut gpui_kit::VisualTestContext| column.top("b40", cx) + 130.;
+        assert!((middle(cx) - 400.).abs() < 0.5, "{}", middle(cx));
+        assert!(!column.thread.follows());
+        // The person's own scroll moves it from there, once and for all.
+        column.thread.scroll_by(120.);
+        frame(cx);
+        assert!((middle(cx) - 280.).abs() < 0.5, "{}", middle(cx));
     }
 
     /// A message far from the view, never laid out, is gone to as one near it is; those over the view are known to be.

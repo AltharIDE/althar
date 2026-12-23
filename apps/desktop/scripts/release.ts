@@ -19,13 +19,21 @@ import { mismatches } from './feed.ts'
  *                     and checks them: the feed against the packages, and
  *                     each app inside its zip.
  *
+ * `--native` makes the native app's release so (apps/native), and `--unsigned`
+ * a check's, signed ad hoc.
+ *
  * On a Mac it is for trying a release before tagging it. In CI (CI=true) it
  * is strict: anything but an app signed with a Developer ID, notarized, with
  * its dmg stapled and both accepted by Gatekeeper, fails the run.
  */
 
 const desktop = join(import.meta.dirname, '..')
-const dist = join(desktop, 'out', 'dist')
+/** The native app's release instead (apps/native), made to the same names by its own `bun run package`. */
+const native = process.argv.includes('--native')
+/** A check's packages, of nobody's signing: made and compared as a release's are, and not held to a signature. */
+const unsigned = process.argv.includes('--unsigned')
+const app = native ? join(desktop, '..', 'native') : desktop
+const dist = join(app, 'out', 'dist')
 const { productName, version } = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')) as {
   readonly productName: string
   readonly version: string
@@ -109,10 +117,13 @@ const check = () => {
 const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
 const dirty = git('status', '--porcelain') !== ''
 if (!ci && (branch !== 'main' || dirty)) say(`Packaging ${version} from ${branch}${dirty ? ', with changes not committed' : ''}, to try.`)
-const packaged = spawnSync('bun', ['run', 'package', `--arch=${ARCHES.join(',')}`], { cwd: desktop, stdio: 'inherit' })
+const packaged = spawnSync('bun', ['run', 'package', `--arch=${ARCHES.join(',')}`, ...(unsigned ? ['--unsigned'] : [])], {
+  cwd: app,
+  stdio: 'inherit',
+})
 if (packaged.status !== 0) fail('Packaging failed; see above.')
 check()
-if (ci) {
+if (ci && !unsigned) {
   for (const { arch, app, dmg } of builds) {
     const signedBy = signer(app)
     if (!signedBy.startsWith('Developer ID Application:')) fail(`The ${arch} app is signed by ${signedBy}, not a Developer ID.`)

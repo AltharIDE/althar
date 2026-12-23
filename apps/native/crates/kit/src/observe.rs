@@ -63,6 +63,8 @@ pub struct Moves {
     pub shift: [f32; 4],
     /// In quarter turns.
     pub turns: f32,
+    /// Its `left` while a transition eases it, and nothing while none does: a move made by where it is placed.
+    pub left: f32,
     /// Whether an animation or a transition of its own runs, or has just ended: its size and its colours moved only
     /// where one did.
     pub ran: bool,
@@ -79,6 +81,7 @@ impl Default for Moves {
             scale: 1.,
             shift: [0.; 4],
             turns: 0.,
+            left: 0.,
             ran: false,
             sized: false,
             plays: false,
@@ -156,11 +159,33 @@ thread_local! {
     static SAID_X: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static MADE_UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether what the pointer is on is under a person's. A press Testing Library makes on the web leaves nothing hovered
+/// (`:hover`), so what waits for the pointer to leave doesn't wait there: nor does it in the gallery's plays, once one
+/// has pressed ([`say_press_x`]).
+pub fn pointer_is_real() -> bool {
+    #[cfg(feature = "test-support")]
+    {
+        !MADE_UP.get()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        true
+    }
+}
+
 /// Where a press the gallery's play makes says it is across the window (`clientX`), until said `None`: Testing
 /// Library's `userEvent.click` presses the element but says 0, and a part that reads where it was pressed reads that.
 pub fn say_press_x(x: Option<f32>) {
     #[cfg(feature = "test-support")]
-    SAID_X.set(x);
+    {
+        SAID_X.set(x);
+        MADE_UP.set(MADE_UP.get() || x.is_some());
+    }
     #[cfg(not(feature = "test-support"))]
     let _ = x;
 }

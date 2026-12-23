@@ -271,6 +271,15 @@ chooses to; it is written with no GPUI in it so it can be.
   screenshot; copying rich text (HTML on the clipboard) and pasting it;
   dropping text and links, not only files; input methods, dead keys and the
   emoji picker; screen readers' text navigation; find in page.
+- **How the person set their system up for their eyes** reaches a page by
+  itself. Althar's zoom is a page zoom on GPUI's window, so layouts, popovers
+  and the pointer all go by the zoomed page (`e2e/zoom.spec.ts`). Less motion
+  is read where Chromium reads it: a Mac's Reduce motion, Windows' Animation
+  effects, a Linux desktop's animations through its Settings portal
+  (`e2e/lessMotion.spec.ts`). **A known difference:** Windows' contrast themes.
+  Chromium puts a page in the theme's own colours by itself (forced colours);
+  Althar asks for nothing there and has no style for it, and the native app
+  keeps its own colours.
 - **And what main does that no screen shows:** telemetry and crash reports;
   the lag and frame logs; Linux's window chrome per desktop; file pickers
   through portals; the login item; the seasonal icons and the dock badge;
@@ -544,12 +553,44 @@ What must be true before a native release is cut, apart from its specs and budge
   `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
   the end of going back: the owner's to decide then.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
-  Packaging keeps that build's own symbols in `out/symbols`, in no package; the release's job keeps them as files beside the
-  release, since a workflow's artifacts go after 90 days. `node scripts/package/symbols.ts <symbols> < report.txt` names a
-  report's stack from them.
-- **release.yml packages it.** No job there does yet. Its `check` job runs `storeKnown.ts` too, so nobody is asked to approve
-  a release that would be refused.
+  Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
+  `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
+  `node scripts/package/symbols.ts <symbols> < report.txt` names a report's stack from them.
 - **A Mac's update from Electron to it is tried once with the real signature**, which Squirrel wants and no check's package has.
+
+### How the release is turned on
+
+`release.yml` packages either app, by one switch: `firstNative` in [`apps/native/release.json`](../../apps/native/release.json).
+It is `null`, so every release is Electron's, as before. Named a version, such as `"0.14.0"`, that version and every later one
+go out as the native app on all three systems at once. An older line's patch, such as 0.13.1, stays Electron's. The change is an
+ordinary pull request, and taking it back is another.
+
+A native release then, on a tag or by hand as any release is:
+
+1. **Is refused before anyone is asked to approve it** unless the last Electron release has every migration of its store
+   (`storeKnown.ts`; today it names nine that 0.12.1 lacks, so an Electron 0.13 comes first), the web engine's archives it pins
+   are on CEF's CDN with the pinned length and SHA-256 (`webEngine.ts`: they are fetched on first use, and are in no package),
+   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`. Nothing starts those two on main: run
+   them by hand on the commit (`gh workflow run native.yml`, and `native-package.yml`) before its tag.
+2. **Is built in the jobs Electron's is built in**, in the same `release` environment, with the same secrets and variables and
+   no other. A Mac's two builds are signed by the Developer ID in the job's keychain, notarized, stapled and held to Gatekeeper
+   by the script that holds Electron's (`apps/desktop/scripts/release.ts --native`). Windows' is unsigned, as Electron's is. The
+   Mac job runs on macOS 15, where the native package is checked, and Electron's on macOS 26.
+3. **Is tried in each job**: installed, opened, updated from a feed there, and moved to from the last Electron release; a Mac's
+   Intel build opens under Rosetta.
+4. **Carries the files an Electron release does, by the same names**, and the symbols: `releaseFiles.ts` gathers them, wants
+   each and no other, compares each feed's digests with what is beside it, and has electron-updater's own code pick its package
+   out of the feed. The draft is made only once every system's are together.
+
+`native-package.yml` runs all of that without secrets, a Mac's two builds and their one feed included, less the signing.
+
+What only the owner can settle, none of it needing a new secret:
+
+- **The version** `firstNative` names.
+- **Where the web engine comes from in years to come.** An installed app fetches it from CEF's CDN, which Althar doesn't run: a
+  build taken down there leaves whoever hasn't opened a page yet without pages, until an update pins another. A copy of Althar's
+  own would end that, and is some 800 MB a version to host.
+- **Approving the first draft only after an Electron app updated itself to it** on a Mac, by the item above.
 
 ## What comes after
 
@@ -620,9 +661,28 @@ microphone on macOS or Windows, or let a task use a real screen. With ten
 tasks open the window side holds 27% of Electron's memory on macOS and on
 Windows; on Linux
 it is over the budget, where about two thirds is the software graphics driver
-a machine without a graphics card needs. Not yet:
+a machine without a graphics card needs. The budget leaves out only that
+driver's files: in an hour's use of both apps it also held about 60 MB of
+the window's heap and 78 MB it keeps as a graphics card's memory, which a
+real card's driver keeps off the window's figure. The budget stays as it is.
+Not yet:
 the artifact's room (saving and downloading a whole version), and a comment on
 part of a canvas's document.
+
+An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
+in both apps. With a page open, native holds about 335 MB and its helper
+420, Electron 555 in all; closed, the helper goes 30 seconds after and native
+holds 340, Electron 450. While a page shows, native is then the heavier, by a
+Chromium of its own. A page that moves is shown by putting its next frame in
+the last one's place: the window's thread takes 7% of a core for a canvas
+drawn twenty times a second, where it took 69% as each frame had the whole
+window drawn. The software driver still draws each frame whole, so on Linux
+without a graphics card about 22 of a page's 60 frames a second are shown.
+
+**Wants a look on a clean computer:** a first run on an empty home says Claude
+Code is signed in, in both apps, where it was tried only on a computer that
+already runs an agent. Whether one that never signed in is asked to is to be
+seen on a computer with nothing of an agent's on it.
 
 **Left for after the port: two faults of the runtime,** the same in both apps,
 found with a worker on a real machine over SSH (22 December). The runtime

@@ -18,8 +18,9 @@
 //! ```
 //!
 //! `card` puts the layer the marks are drawn on last in it, over it and of its size, keeps the card as tall as it was
-//! while the pointer is on it (`holdHeight`), and gives it its thump. Where GPUI differs: the marks are drawn by
-//! the layer rather than made as elements, so a ring's and the gathering Merge's stretch is drawn as their boxes
+//! while the pointer is on it (`holdHeight`), and gives it its thump; `felt` does so for a card of the kit's sheets that
+//! holds the layer itself. Merge is found where a [`crate::primitives::MergeButton`] in the card was drawn, unless the
+//! card says it (`merge`). Where GPUI differs: a ring's and the gathering Merge's stretch is drawn as their boxes
 //! rather than scaled (the ring's 1.5px border stays 1.5px); a landing's burst leaves the middle of what it lands
 //! in, where the web's leaves a words target's icon; the check inside the target draws in as the target draws it, not
 //! here; and a board card that travels between lanes rings where it is drawn, as the native ListMotion draws the
@@ -33,15 +34,21 @@ use std::{
 
 use althar_tokens::{self as tokens, motion::spring_easing};
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Bounds, ElementId, Entity, Global, Hsla, IntoElement,
-    ParentElement, Pixels, Point, RenderOnce, Styled, Window, canvas, div, point, px, quad, size,
+    AnyElement, App, AvailableSpace, BorderStyle, Bounds, ElementId, Entity, Global, Hsla,
+    IntoElement, ParentElement, Pixels, Point, RenderOnce, Styled, Window, canvas, div, point, px,
+    quad, size,
 };
 use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
-    motion::{self, Transform, moved},
-    primitives::{merge_button::paint_check, ring, take_press},
+    css::El,
+    motion::{self, Moved, Transform, moved},
+    observe::{self, ObservePart as _},
+    primitives::{
+        merge_button::{GIVES, merge_in, paint_check},
+        ring, take_press,
+    },
     theme::colour,
 };
 
@@ -181,6 +188,8 @@ struct Kept {
     merge: Option<(Bounds<Pixels>, Option<MergeLook>)>,
     target: Option<(Bounds<Pixels>, MergeTarget)>,
     card: Option<Bounds<Pixels>>,
+    /// Whether the pointer is on the card.
+    pointed: bool,
     /// The window's room, for whether the card is in view.
     viewport: gpui_kit::Size<Pixels>,
     /// The height the card is kept at while the pointer is on it.
@@ -231,8 +240,12 @@ impl Kept {
                 let merge = self.merge;
                 let pressed = stage == Some(MergeFeelStage::Merging);
                 self.seen = Some(Seen {
+                    // Pressed, it is read as the press has it: given, before it springs back.
                     from: merge
-                        .map(|(at, _)| at)
+                        .map(|(at, _)| match pressed {
+                            true => given(at),
+                            false => at,
+                        })
                         .or(before.and_then(|seen| seen.from)),
                     look: before
                         .and_then(|seen| seen.look)
@@ -282,7 +295,7 @@ impl Kept {
     /// Keeps the card as tall as it was while the pointer is on it, so what went from it doesn't pull the rest up
     /// under the pointer; it lets go as the pointer leaves (the layer watches).
     fn hold(&mut self, height: Pixels) {
-        if self.card.is_some_and(|card| card.size.height < height) {
+        if self.pointed {
             self.held = Some(height);
         }
     }
@@ -367,7 +380,8 @@ impl Kept {
                 && now.saturating_duration_since(*start) >= arrives_after(reduce)
             {
                 *done = true;
-                arrived.push((*start + arrives_after(reduce), *then));
+                // From the frame that sees it there, as the web's own animations start.
+                arrived.push((now, *then));
             }
         }
         for (at, then) in arrived {
@@ -463,6 +477,11 @@ impl Kept {
     }
 }
 
+/// Merge as a press gives it, about its middle.
+fn given(merge: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::centered_at(merge.center(), merge.size.map(|side| side * GIVES))
+}
+
 /// Whether a card is where the person can see it: some of it inside the window.
 fn in_view(card: Bounds<Pixels>, viewport: gpui_kit::Size<Pixels>) -> bool {
     card.bottom() > Pixels::ZERO
@@ -506,9 +525,11 @@ impl MergeFeel {
             })
             .clone();
         let (stage, rings, now) = (self.stage, self.ring_card, motion::now(cx));
-        let viewport = window.viewport_size();
+        let (viewport, pointer) = (window.viewport_size(), window.mouse_position());
         kept.update(cx, |kept, _| {
             kept.viewport = viewport;
+            kept.pointed =
+                observe::pointer_is_real() && kept.card.is_some_and(|card| card.contains(&pointer));
             kept.observe(stage, rings, now);
         });
         kept
@@ -571,6 +592,42 @@ impl MergeFeel {
         moved(measured, transform).into_any_element()
     }
 
+    /// A card of the kit's own sheets, which holds the layer itself (`self`, its last child), by its class `name`: kept
+    /// as tall as it was while the pointer is on it, and giving under a loud landing.
+    pub fn felt(
+        &self,
+        name: &'static str,
+        card: El,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let kept = self.kept(window, cx);
+        let kept = kept.read(cx);
+        let (held, dy, plays) = (
+            kept.held,
+            kept.thump(motion::now(cx)),
+            !kept.plays.is_empty(),
+        );
+        let card = match held {
+            Some(held) => card.style("min-height", format!("{}px", f32::from(held))),
+            None => card,
+        };
+        // On the web a merge's feel sets the card's own style as it goes: what sizes it then is the card's own.
+        let feels = held.is_some() || plays || self.stage == Some(MergeFeelStage::Merging);
+        observe::say(observe::Said {
+            moves: Some(observe::Moves {
+                shift: [0., dy, 0., 0.],
+                ran: feels,
+                sized: feels,
+                ..observe::Moves::default()
+            }),
+            ..observe::Said::default()
+        });
+        let card = card.into_any_element().part(name);
+        observe::unsay();
+        Moved::new(card.into_any_element(), point(px(0.), px(dy)), 1.).into_any_element()
+    }
+
     /// The card, with the layer its merge is felt on put last in it: kept as tall as it was while the pointer is on
     /// it, and giving under a loud landing.
     pub fn card<E>(self, card: E, window: &mut Window, cx: &mut App) -> AnyElement
@@ -603,55 +660,66 @@ impl RenderOnce for MergeFeel {
         ];
         let ring_ink = colour(theme.signal);
         canvas(
-            {
-                let kept = kept.clone();
-                move |bounds, _, cx| kept.update(cx, |kept, _| kept.card = Some(bounds))
-            },
-            move |bounds, _, window, cx| {
+            move |bounds, window, cx| {
                 let (reduce, now) = (motion::reduced_motion(cx), motion::now(cx));
+                let merge = merge_in(bounds, cx);
                 // No target drawn this frame: what changed plays without one.
-                kept.update(cx, |kept, cx| {
+                let (plays, target) = kept.update(cx, |kept, cx| {
+                    kept.card = Some(bounds);
+                    if let Some(merge) = merge {
+                        kept.merge = Some((merge, kept.merge.and_then(|(_, look)| look)));
+                    }
                     kept.play(None, reduce, now, cx);
                     kept.tick(reduce, now, cx);
                     if kept.held.is_some() && !bounds.contains(&window.mouse_position()) {
                         kept.held = None;
                         window.refresh();
                     }
-                });
-                let (plays, target) = {
-                    let kept = kept.read(cx);
                     (kept.plays.clone(), kept.target)
-                };
-                if plays.is_empty() {
-                    return;
+                });
+                if !plays.is_empty() {
+                    window.request_animation_frame();
                 }
-                window.request_animation_frame();
-                for (start, play) in plays {
-                    let since = now.saturating_duration_since(start);
-                    match play {
-                        Play::Ring if !reduce => paint_ring(bounds, since, ring_ink, window),
-                        Play::Flight { from, look, .. } => {
-                            paint_flight(from, look, target, since, reduce, window)
-                        }
-                        Play::Burst { delay, seed } => {
-                            if let Some((target, kind)) = target {
+                let marks: Vec<AnyElement> = (plays.iter())
+                    .filter_map(|(start, play)| {
+                        let since = now.saturating_duration_since(*start);
+                        match play {
+                            Play::Ring if !reduce => {
+                                Some(ring_mark(bounds, since, ring_ink, window, cx))
+                            }
+                            Play::Flight { from, look, .. } if !reduce => {
+                                dot_mark(*from, *look, target, since, window, cx)
+                            }
+                            Play::Burst { delay, seed } => {
+                                let (target, kind) = target?;
+                                let (delay, seed, at) = (*delay, *seed, target.center());
                                 let reach = match kind {
                                     MergeTarget::Words => 20.,
                                     MergeTarget::Knot => 22.,
                                 };
-                                paint_burst(
-                                    target.center(),
-                                    reach,
-                                    since,
-                                    delay,
-                                    seed,
-                                    &ink,
-                                    window,
+                                let marks = canvas(
+                                    |_, _, _| {},
+                                    move |_, _, window, _| {
+                                        paint_burst(at, reach, since, delay, seed, &ink, window)
+                                    },
                                 );
+                                Some(mark(marks.size_full().part("spark"), target, window, cx))
                             }
+                            _ => None,
                         }
-                        _ => {}
+                    })
+                    .collect();
+                (marks, plays, target, reduce, now)
+            },
+            move |_, (marks, plays, target, reduce, now), window, cx| {
+                for (start, play) in plays {
+                    let since = now.saturating_duration_since(start);
+                    if let Play::Flight { from, look, .. } = play {
+                        paint_gathering(from, look, target, since, reduce, window);
                     }
+                }
+                for mut mark in marks {
+                    mark.paint(window, cx);
                 }
             },
         )
@@ -662,31 +730,71 @@ impl RenderOnce for MergeFeel {
     }
 }
 
-/// A ring round the card, from its edge outward to `SPREAD_CARD` past it, fading as it goes.
-fn paint_ring(card: Bounds<Pixels>, since: Duration, ink: Hsla, window: &mut Window) {
-    let at = eased(since, SPREAD);
-    let grow = SPREAD_CARD * at;
-    let bounds = Bounds::new(
-        card.origin - point(px(grow), px(grow)),
-        size(
-            card.size.width + px(2. * grow),
-            card.size.height + px(2. * grow),
-        ),
-    );
-    let ink = ink.opacity(0.85 * (1. - at));
-    window.paint_quad(quad(
-        bounds,
-        px(tokens::R_LG + grow),
-        gpui_kit::transparent_black(),
-        px(1.5),
-        ink,
-        BorderStyle::Solid,
-    ));
+/// A mark over the card, where it is in the window.
+fn mark(
+    mark: impl IntoElement,
+    at: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let mut mark = mark.into_any_element();
+    mark.prepaint_as_root(at.origin, at.size.map(AvailableSpace::Definite), window, cx);
+    mark
 }
 
-/// The pressed Merge, where it was, gathering into a dot that goes up into where the merge stands, and gone; with
-/// less motion, it only fades where it was.
-fn paint_flight(
+/// A ring round the card, from its edge outward to `SPREAD_CARD` past it, fading as it goes.
+fn ring_mark(
+    card: Bounds<Pixels>,
+    since: Duration,
+    ink: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let at = eased(since, SPREAD);
+    let bounds = card.dilate(px(SPREAD_CARD * at));
+    let ring = div()
+        .w(bounds.size.width)
+        .h(bounds.size.height)
+        .rounded(px(tokens::R_LG + SPREAD_CARD * at))
+        .border(px(1.5))
+        .border_color(ink)
+        .opacity(0.85 * (1. - at));
+    mark(ring.part("ring"), bounds, window, cx)
+}
+
+/// Where a flight goes: what it aims at, and where in the pressed Merge it gathers, across it.
+struct Way {
+    aim: Option<(f32, f32, f32)>,
+    /// How big across the dot is as it gathers.
+    dot: f32,
+    at: f32,
+}
+
+fn way(from: Bounds<Pixels>, target: Option<(Bounds<Pixels>, MergeTarget)>) -> Way {
+    let (w, h) = (f32::from(from.size.width), f32::from(from.size.height));
+    let dot = (h - 4.).clamp(8., 22.);
+    let aim = target.map(|(b, kind)| {
+        let middle = f32::from(b.center().y);
+        match kind {
+            MergeTarget::Words => (f32::from(b.origin.x) + 4., middle, 8.),
+            MergeTarget::Knot => (
+                f32::from(b.center().x),
+                middle,
+                f32::from(b.size.width.min(b.size.height)).max(6.),
+            ),
+        }
+    });
+    // Under its place, where the button reaches there; else its middle.
+    let at = aim.map_or(w / 2., |(to_x, _, _)| {
+        let within = (to_x - f32::from(from.origin.x)).max(dot / 2. + 2.);
+        within.min(w - dot / 2. - 2.)
+    });
+    Way { aim, dot, at }
+}
+
+/// The pressed Merge, where it was, gathering about a point of it to the dot's size, and gone; with less motion, it only
+/// fades where it was.
+fn paint_gathering(
     from: Bounds<Pixels>,
     look: MergeLook,
     target: Option<(Bounds<Pixels>, MergeTarget)>,
@@ -694,76 +802,80 @@ fn paint_flight(
     reduce: bool,
     window: &mut Window,
 ) {
-    let (w, h) = (f32::from(from.size.width), f32::from(from.size.height));
     if reduce {
-        let opacity = 1. - eased(since, FADE_OUT);
-        paint_ghost(from, look, opacity, window);
+        paint_ghost(from, look, 1. - eased(since, FADE_OUT), window);
         return;
     }
-    let d = (h - 4.).clamp(8., 22.);
-    let aim = target.map(|(b, kind)| {
-        let middle = f32::from(b.origin.y) + f32::from(b.size.height) / 2.;
-        match kind {
-            MergeTarget::Words => (f32::from(b.origin.x) + 4., middle, 8.),
-            MergeTarget::Knot => (
-                f32::from(b.origin.x) + f32::from(b.size.width) / 2.,
-                middle,
-                f32::from(b.size.width.min(b.size.height)).max(6.),
-            ),
-        }
-    });
-    let (x, y) = (f32::from(from.origin.x), f32::from(from.origin.y));
-    // Under its place, where the button reaches there; else its middle.
-    let at = aim
-        .map(|(to_x, _, _)| (to_x - x).max(d / 2. + 2.).min(w - d / 2. - 2.))
-        .unwrap_or(w / 2.);
-    // The pressed Merge gathers about that point to the dot's size, fading.
-    if since < GATHER {
-        let g = eased(since, GATHER);
-        let (sx, sy) = (motion::mix(1., d / w, g), motion::mix(1., d / h, g));
-        let origin = (x + at, y + h / 2.);
-        let ghost = Bounds::new(
-            point(px(origin.0 - at * sx), px(origin.1 - h / 2. * sy)),
-            size(px(w * sx), px(h * sy)),
-        );
-        paint_ghost(
-            ghost,
-            MergeLook {
-                radius: look.radius * sx.min(sy),
-                ..look
-            },
-            1. - g,
-            window,
-        );
+    if since >= GATHER {
+        return;
     }
-    // The dot it gathers into grows in, goes up, and fades as it gets there.
+    let (w, h) = (f32::from(from.size.width), f32::from(from.size.height));
+    let (x, y) = (f32::from(from.origin.x), f32::from(from.origin.y));
+    let Way { dot, at, .. } = way(from, target);
+    let g = eased(since, GATHER);
+    let (sx, sy) = (motion::mix(1., dot / w, g), motion::mix(1., dot / h, g));
+    let ghost = Bounds::new(
+        point(px(x + at - at * sx), px(y + h / 2. * (1. - sy))),
+        size(px(w * sx), px(h * sy)),
+    );
+    let look = MergeLook {
+        radius: look.radius * sx.min(sy),
+        ..look
+    };
+    paint_ghost(ghost, look, 1. - g, window);
+}
+
+/// The dot the pressed Merge gathers into: it grows in, goes up into where the merge stands, and fades as it gets there.
+fn dot_mark(
+    from: Bounds<Pixels>,
+    look: MergeLook,
+    target: Option<(Bounds<Pixels>, MergeTarget)>,
+    since: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let Way { aim, dot, at } = way(from, target);
     let fly = fly();
     let appear = eased(since, GATHER);
     let flying = since.saturating_sub(GATHER);
-    let (mut dx, mut dy, mut scale) = (0., 0., motion::mix(0.6, 1., appear));
+    let mut centre = from.center();
+    centre.x = from.origin.x + px(at);
+    let mut scale = motion::mix(0.6, 1., appear);
     if let Some((to_x, to_y, to_size)) = aim
         && since >= GATHER
     {
         let p = fly.sample((flying.as_secs_f32() / fly.duration.as_secs_f32()).min(1.));
-        dx = (to_x - (x + at)) * p;
-        dy = (to_y - (y + h / 2.)) * p;
-        scale = motion::mix(1., to_size / d, p);
+        centre.x += (px(to_x) - centre.x) * p;
+        centre.y += (px(to_y) - centre.y) * p;
+        scale = motion::mix(1., to_size / dot, p);
     }
     let fade_from = fly.duration.mul_f32(0.42);
-    let fade = match flying > fade_from {
-        true => eased(flying - fade_from, FADE_OUT),
-        false => 0.,
-    };
-    let opacity = appear * (1. - fade);
+    let opacity = appear * (1. - eased(flying.saturating_sub(fade_from), FADE_OUT));
     if opacity <= 0. {
-        return;
+        return None;
     }
-    let centre = point(px(x + at + dx), px(y + h / 2. + dy));
-    ring::fill(
-        &ring::disc(centre, d / 2. * scale),
-        look.background.opacity(look.background.a * opacity),
-        window,
-    );
+    let start = point(from.origin.x + px(at), from.center().y);
+    let by = centre - start;
+    let made = div()
+        .size(px(dot))
+        .rounded_full()
+        .bg(look.background)
+        .opacity(opacity);
+    observe::say(observe::Said {
+        moves: Some(observe::Moves {
+            opacity,
+            scale,
+            shift: [f32::from(by.x), f32::from(by.y), 0., 0.],
+            ran: true,
+            ..observe::Moves::default()
+        }),
+        ..observe::Said::default()
+    });
+    let made = made.part("dot");
+    observe::unsay();
+    let made = Moved::new(made.into_any_element(), by, scale);
+    let bounds = Bounds::centered_at(start, size(px(dot), px(dot)));
+    Some(mark(made, bounds, window, cx))
 }
 
 /// The pressed Merge drawn where it was: its fill, its corners, its check.

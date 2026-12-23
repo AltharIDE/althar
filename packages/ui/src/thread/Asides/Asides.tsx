@@ -150,7 +150,9 @@ export function AsidePill({
               {...(open === null ? {} : { onKeyDown: clearKey(open.id) })}
             >
               {open === null ? mark : open.running === true ? <LiveDot pulse /> : null}
-              <span className={s.name}>{open === null || open.title === '' ? name : <Titled title={name} byAgent={open.byAgent} />}</span>
+              <span dir="auto" className={s.name}>
+                {open === null || open.title === '' ? name : <Titled title={name} byAgent={open.byAgent} />}
+              </span>
               <Icon name="chevronD" size={12} className={s.chev} />
               {count > 0 && (
                 <span className={s.count} title={t.count(count)} aria-hidden>
@@ -427,7 +429,7 @@ function Search({
                 {row.id === null ? mark : row.id === 'new' ? <Icon name="plus" size={13} /> : row.running ? <LiveDot pulse /> : null}
               </span>
               <span className={s.text}>
-                <span className={s.rowName} data-new={row.untitled || undefined}>
+                <span dir="auto" className={s.rowName} data-new={row.untitled || undefined}>
                   <Parts parts={row.name} />
                 </span>
                 {row.said !== null && (

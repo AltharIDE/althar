@@ -1666,14 +1666,20 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         bounds: &Bounds<Pixels>,
     ) -> Option<Path> {
         let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
         let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(origin + *points.first()?);
-        for point in points.iter().skip(1) {
-            builder.line_to(origin + *point);
+        // Stretches of one row that words of the other direction stand between have an outline each.
+        let apart = corners
+            .windows(2)
+            .any(|pair| pair[0].top_left.y == pair[1].top_left.y);
+        for corners in corners.chunks(if apart { 1 } else { corners.len() }) {
+            let points = frame_outline_points(corners);
+            builder.move_to(origin + *points.first()?);
+            for point in points.iter().skip(1) {
+                builder.line_to(origin + *point);
+            }
+            builder.close();
         }
-        builder.close();
         builder.build().ok()
     }
 
@@ -1711,19 +1717,31 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let newline = is_last && range.start <= end && range.end > end;
                 if start_ix < end_ix || newline {
                     let row_x = line.row_x(row, last_layout.content_width);
-                    let left = row_x + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = row_x
-                        + if newline {
-                            shaped.width + last_layout.space_width
-                        } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, y + last_layout.line_height),
-                        bottom_right: point(right, y + last_layout.line_height),
-                    });
+                    let mut spans =
+                        shaped.spans_of(start_ix.min(end) - offset..end_ix.max(offset) - offset);
+                    if newline && shaped.starts_at_right() {
+                        match spans.first_mut() {
+                            Some(first) if first.start <= px(0.) => {
+                                first.start = -last_layout.space_width
+                            }
+                            _ => spans.insert(0, -last_layout.space_width..px(0.)),
+                        }
+                    } else if newline {
+                        let right = shaped.width + last_layout.space_width;
+                        match spans.last_mut() {
+                            Some(last) if last.end >= shaped.width => last.end = right,
+                            _ => spans.push(shaped.width..right),
+                        }
+                    }
+                    for span in spans {
+                        let (left, right) = (row_x + span.start, row_x + span.end);
+                        corners.push(Corners {
+                            top_left: point(left, y),
+                            top_right: point(right, y),
+                            bottom_left: point(left, y + last_layout.line_height),
+                            bottom_right: point(right, y + last_layout.line_height),
+                        });
+                    }
                 }
                 offset = end;
                 y += last_layout.line_height;
@@ -2120,10 +2138,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         state: &mut InputBaseState<M>,
         text_width: Pixels,
         fits: f64,
-        measures: bool,
+        (measures, taken): (bool, Pixels),
         cx: &mut gpui::Context<InputBaseState<M>>,
     ) -> Pixels {
-        let taken = cx.scrollbar_room();
         for _ in 0..2 {
             let room = if state.beside_scrollbar { taken } else { px(0.) };
             let wrap_width = Self::wrap_width(state, text_width - room);
@@ -3528,6 +3545,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 shaped_line
             };
             let line_start = display_text.line_start_offset(buffer_line);
+            // A row reads as its paragraph does, whatever its own first word is.
+            let from_right = (line_item.wrapped_lines.len() > 1
+                && gpui::has_right_to_left(&line_text))
+            .then(|| gpui::starts_at_right(&line_text));
 
             for (row, range) in line_item.wrapped_lines.iter().enumerate() {
                 let near_viewport = row == 0
@@ -3544,7 +3565,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let from = inlays.partition_point(|inlay| inlay.offset < line_start + range.start);
                 let to = inlays.partition_point(|inlay| inlay.offset < row_end);
                 if from == to {
-                    wrapped_lines.push(InputLine::from(shape(range, window)));
+                    let mut shaped = shape(range, window);
+                    if let Some(from_right) = from_right {
+                        shaped.read_from(from_right);
+                    }
+                    wrapped_lines.push(InputLine::from(shaped));
                     continue;
                 }
 
@@ -4144,6 +4169,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         // its full height in the first frame it is drawn.
         let field = self.state.clone();
         let scale_factor = window.scale_factor();
+        let taken = cx.scrollbar_room() / window.page_zoom();
         let layout_id = window.request_measured_layout(
             style,
             move |known_dimensions, available_space, _, cx| {
@@ -4158,7 +4184,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
                         let fits = state.mode.max_rows() as f64;
-                        Self::wrap_beside_scrollbar(state, width - reserved, fits, true, cx);
+                        Self::wrap_beside_scrollbar(state, width - reserved, fits, (true, taken), cx);
                         state.mode.update_auto_grow(&state.display_map);
                     }
                     state.mode.max_rows().min(state.mode.rows())
@@ -4247,11 +4273,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let (text_origin_x, gutter_origin_x, reserved_width) =
             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
         // A scrollbar beside the text has its room off the text's width once the rows overflow.
-        let room = if cx.scrollbar_room() > px(0.) && state.is_multi_line() && state.soft_wrap {
+        let taken = cx.scrollbar_room() / window.page_zoom();
+        let room = if taken > px(0.) && state.is_multi_line() && state.soft_wrap {
             let width = bounds.size.width - reserved_width;
             let fits = f64::from(bounds.size.height / window.line_height());
             self.state.update(cx, |state, cx| {
-                Self::wrap_beside_scrollbar(state, width, fits, false, cx)
+                Self::wrap_beside_scrollbar(state, width, fits, (false, taken), cx)
             })
         } else {
             px(0.)
