@@ -57,6 +57,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/observe.rs", "LAST", Observed),
     ("kit/src/observe.rs", "LAYER", Observed),
     ("kit/src/observe.rs", "LEFT", Observed),
+    ("kit/src/observe.rs", "MADE_UP", Observed),
     ("kit/src/observe.rs", "NAMES", Cache),
     ("kit/src/observe.rs", "RECORDS", Observed),
     ("kit/src/observe.rs", "SAID_X", Observed),
@@ -141,6 +142,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/primitives/filtered.rs", "Kept", Cache),
     ("kit/src/primitives/hover_card.rs", "PressedFocus", Event),
     ("kit/src/primitives/hover_card.rs", "Showing", Event),
+    // A card takes where its Merge is and keeps it itself: a Merge copied stands where it stood, and one moved is drawn anew.
+    ("kit/src/primitives/merge_button.rs", "Drawn", Stays),
     ("kit/src/primitives/merge_feel.rs", "Spell", Event),
     ("kit/src/primitives/overlay.rs", "Layers", Stays),
     ("kit/src/primitives/overlay.rs", "Overlays", Stays),
