@@ -545,8 +545,19 @@ fn page(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                                     .into_any_element()
                             }
                         })
-                        .note(Code::new().child("~/Althar/althar").into_any_element())
-                        .mark(Icon::new(IconName::Folder).size(15.)),
+                        // The web's `<Code>` is inline, as wide as its words.
+                        .note(
+                            div()
+                                .flex()
+                                .child(Code::new().child("~/Althar/althar"))
+                                .into_any_element(),
+                        )
+                        // `style={{ color: 'var(--t-3)' }}`.
+                        .mark(
+                            Icon::new(IconName::Folder)
+                                .size(15.)
+                                .text_color(althar_kit::theme::colour(props.theme().t_3)),
+                        ),
                     ),
                 );
             // The page's `.body` sets the groups' 30px gap on its children; `SettingsLayout` takes one body.
