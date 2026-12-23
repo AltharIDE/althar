@@ -9,6 +9,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 import { NotFound } from '../../kit/errors/errors'
 import { artifactPath } from '../../kit/files/artifactFiles'
 import { ATTACHMENTS } from '../../kit/files/attachments'
+import { asHere } from '../../kit/files/separators'
 import { commitsOf } from '../../kit/git/git'
 import { taskWorker } from '../../store/plans/workerExecution'
 import { KEPT } from '../../workspace/worktrees/bringBack'
@@ -32,8 +33,9 @@ export const fileReads = (
   const gone = (path: string) => new NotFound({ kind: 'file', id: path })
 
   /** A task's worktree a path is in, and its path there: by its whole path, or as the window names a file of several repositories, under its repository's name. */
-  const placeIn = (taskId: string, path: string) =>
+  const placeIn = (taskId: string, named: string) =>
     Effect.gen(function* () {
+      const path = asHere(named)
       const worktrees = yield* worktreesOf(taskId)
       if (isAbsolute(path)) {
         const owner = worktrees.find((one) => path.startsWith(`${one.path}${sep}`))

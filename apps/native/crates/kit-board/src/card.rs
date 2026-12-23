@@ -25,7 +25,7 @@ use althar_kit::{
     primitives::{Pressable, provided},
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -108,6 +108,10 @@ pub(crate) fn moving_card(
             None => host.into_any_element(),
             Some((lists, moves)) => {
                 let item = lists.item(moves.key, div().child(host));
+                let item = match moves.behind {
+                    Some(behind) => item.backdrop(behind),
+                    None => item,
+                };
                 match moves.copy {
                     Some(copy) => item.copy(move |window, cx| copy(window, cx)),
                     None => item,
@@ -124,6 +128,8 @@ pub(crate) type StillCopy = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// A card's key among the board's, and its still copy for when it goes.
 pub(crate) struct Moves {
     pub key: SharedString,
+    /// What is behind it, where it is see-through: it is filled with that as it goes over the others.
+    pub behind: Option<Hsla>,
     pub copy: Option<StillCopy>,
 }
 

@@ -85,12 +85,13 @@ use super::{
     sheet::Module,
     titled::{self, Titled},
     tree::{Node, Tree},
-    turned::{Rotated, Turned},
+    turned::{Leaning, Rotated, Turned},
     value::{self, Animation, TextWrap, Transition, WhiteSpace, WordBreak},
 };
 use crate::{
     ActiveTheme,
     control::{Pointer, Premultiplied, outline},
+    dom::Unsaid,
     foundations::{
         ByScene, MovedByScene,
         loops::{seen, seen_over},
@@ -1212,6 +1213,7 @@ impl Look {
             turns: self.turns,
             ran: self.ran,
             sized: false,
+            plays: false,
         }
     }
 
@@ -2710,6 +2712,7 @@ impl Build {
             span = span.host(self.titled(at, div().size_full().into_any_element()));
         }
         span.standing = self.stands(at, picks);
+        span.unsaid = self.unsaid(at);
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
         if let Some(css) = before {
@@ -2820,8 +2823,31 @@ impl Build {
             .map_or(size / 2., f32::from)
     }
 
+    /// Whether the part `at` says `aria-hidden`: it is drawn, and a screen reader hears nothing of it.
+    fn unsaid(&self, at: usize) -> bool {
+        let node = self.tree.node(self.parts[at].node);
+        node.attr("aria-hidden")
+            .is_some_and(|hidden| hidden == "true")
+    }
+
     /// Makes GPUI's element of the part `at` and everything under it; `None` where it is `display: none`.
     fn emit(
+        &mut self,
+        at: usize,
+        inherited: Type,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let unsaid = self.unsaid(at);
+        let drawn = self.drawn(at, inherited, window, cx)?;
+        Some(match unsaid {
+            true => Unsaid::new(drawn).into_any_element(),
+            false => drawn,
+        })
+    }
+
+    /// [`Build::emit`], said or not.
+    fn drawn(
         &mut self,
         at: usize,
         inherited: Type,
@@ -3739,6 +3765,10 @@ fn placed_still(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
     let element = match look.turns.rem_euclid(4.) == 0. {
         true => element,
         false => Rotated::new(element, look.turns, point(x, y)).into_any_element(),
+    };
+    let element = match css.extra.transform.map_or(0., |transform| transform.lean) {
+        0. => element,
+        lean => Leaning::new(element, lean, point(x, y)).into_any_element(),
     };
     // `zoom`, from its top left: only what it draws. The room it takes is its own size's, so what holds it gives it
     // the zoomed one.

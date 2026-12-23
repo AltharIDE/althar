@@ -5,10 +5,8 @@
 //! aside is open, the way back to the coordinator beside it; an open aside's ×, and + to start one. [`AsideMoves`] is an
 //! open aside's move to the board, over its composer.
 //!
-//! The pill's chevron turns half over as the search opens and a new aside's name leans (`skewX`) on the web; the engine
-//! draws no transform that rotates or skews, so here the chevron stays and the name stands upright. The search
-//! keeps the row the keys are on in sight as they move on the web (`scrollIntoView`); here the list scrolls by the
-//! wheel alone.
+//! The search keeps the row the keys are on in sight as they move on the web (`scrollIntoView`); here the list scrolls by
+//! the wheel alone.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1012,7 +1010,14 @@ impl RenderOnce for Search {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_move(move |_, window, cx| on_move(window, cx))
                     .on_click(move |_, window, cx| choose(window, cx)))
-                .observed();
+                .finish(move |row| {
+                    row.aria(Aria {
+                        active: index == at,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+                });
             if is_current {
                 one = one.attr("data-current", "true");
             }

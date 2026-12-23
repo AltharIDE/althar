@@ -1,6 +1,6 @@
 //! `setup/SettingsNav`: the sections of a page of settings, down its side.
 
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
@@ -12,8 +12,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -92,10 +92,25 @@ type Select = Rc<dyn Fn(&mut Window, &mut App)>;
 /// the person. Pressing one opens it; which is open is the consumer's to keep. Under them, apart and under a rule,
 /// can go one thing to do rather than a section to open, in red where it takes something away. A group can carry a
 /// heading, where the sections are of different things.
+/// The focus of each section's button, kept by who draws the nav where each section is a page of its own: the button
+/// pressed goes with its page, and the next page's has its focus.
+#[derive(Clone, Default)]
+pub struct NavFocuses(Rc<RefCell<HashMap<SharedString, FocusHandle>>>);
+
+impl NavFocuses {
+    fn of(&self, section: &SharedString, cx: &App) -> FocusHandle {
+        let mut kept = self.0.borrow_mut();
+        kept.entry(section.clone())
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+}
+
 #[derive(IntoElement)]
 pub struct SettingsNav {
     id: ElementId,
     props: SettingsNavProps,
+    focuses: Option<NavFocuses>,
     on_change: Option<Change>,
     on_select: Option<Select>,
     /// What the consumer sets on the root, as a `className` does.
@@ -107,10 +122,17 @@ impl SettingsNav {
         SettingsNav {
             id: id.into(),
             props,
+            focuses: None,
             on_change: None,
             on_select: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Its buttons take their focus from `focuses`, which outlives it.
+    pub fn focuses(mut self, focuses: NavFocuses) -> SettingsNav {
+        self.focuses = Some(focuses);
+        self
     }
 
     /// Hears the section the person opens, by its id.
@@ -198,6 +220,7 @@ impl RenderOnce for SettingsNav {
                 let on_change = self.on_change.clone();
                 let section_id = section.id.clone();
                 let (root, pointer) = Pressable {
+                    focus: (self.focuses.as_ref()).map(|focuses| focuses.of(&section.id, cx)),
                     on_click: on_change.map(|on_change| {
                         Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                             on_change(&section_id, window, cx)
@@ -399,6 +422,30 @@ mod tests {
             .center();
         click(about, cx);
         assert_eq!(*heard.borrow(), ["about"]);
+    }
+
+    /// Each section a page of its own, as in the app's settings, the button pressed has the focus on the next's.
+    #[test]
+    fn the_button_pressed_keeps_the_focus_as_its_page_goes() {
+        let opened = Rc::new(RefCell::new("hosts".to_owned()));
+        let focuses = super::NavFocuses::default();
+        let mut app = app();
+        let now = opened.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (page, opens) = (now.borrow().clone(), now.clone());
+            SettingsNav::new(format!("nav-{page}"), props(groups(), &page))
+                .focuses(focuses.clone())
+                .on_change(move |id, window, _| {
+                    *opens.borrow_mut() = id.to_string();
+                    window.refresh();
+                })
+                .into_any_element()
+        });
+        let about = named(&nodes(cx), Role::Button, "About Althar").bounds;
+        click(about.center(), cx);
+        nodes(cx);
+        assert_eq!(*opened.borrow(), "about");
+        assert!(cx.update(|window, cx| window.focused(cx).is_some() && window.focus_stands()));
     }
 
     #[test]

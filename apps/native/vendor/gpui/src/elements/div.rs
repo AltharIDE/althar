@@ -3945,7 +3945,20 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() {
+        // What opens something by the pointer going down on it, or by its own keys, is pressed too.
+        let pressed = (self.tracked_focus_handle.is_some() || self.focusable)
+            && matches!(
+                node.role(),
+                accesskit::Role::Button
+                    | accesskit::Role::DefaultButton
+                    | accesskit::Role::Link
+                    | accesskit::Role::ComboBox
+                    | accesskit::Role::MenuItem
+                    | accesskit::Role::MenuItemCheckBox
+                    | accesskit::Role::MenuItemRadio
+                    | accesskit::Role::Tab
+            );
+        if !self.click_listeners.is_empty() || pressed {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
