@@ -16,6 +16,7 @@ use super::entries::{Borrowed, settings_sections};
 use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
 use super::reveal_search::reveal_search;
 use super::view::{FinderIntent, FinderShown, On, finder};
+use super::worker::Ranker;
 use crate::host::Hosted;
 use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
@@ -71,7 +72,6 @@ impl FinderOverlay {
             from: from(at, &live, cx),
             placing,
             remote: workspace.id != HERE,
-            https_answers: false,
             dictation: dictation(cx).is_some(),
             borrowed: Borrowed {
                 sections: settings_sections(),
@@ -81,6 +81,7 @@ impl FinderOverlay {
                 dictate_key: shortcut(),
             },
             now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
+            ranker: Ranker::Apart,
             drafts: Drafts::of(&saved, &scope),
         };
         let dictations = Dictations::of(&saved, &scope);

@@ -349,6 +349,10 @@ impl UpdaterPort for Updater {
         Ok(())
     }
 
+    fn stays(&self) {
+        self.opens_after.store(false, Ordering::SeqCst);
+    }
+
     fn settle(&self) {
         std::thread::sleep(SETTLE);
     }

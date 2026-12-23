@@ -345,7 +345,10 @@ impl RenderOnce for RunCard {
         };
         if let Some(why) = why {
             sub = sub.child(match props.output {
-                None => el(&STYLES, "why").tag("code").text(why),
+                None => el(&STYLES, "why")
+                    .tag("code")
+                    .attr("title", why.clone())
+                    .text(why),
                 // Pressed, the console.
                 Some(_) => {
                     let set_open = set_open.clone();
@@ -360,6 +363,7 @@ impl RenderOnce for RunCard {
                     .build(window, cx);
                     el(&STYLES, "why press")
                         .tag("button")
+                        .attr("title", why.clone())
                         .attr("type", "button")
                         .id(child("why"))
                         .pointer(pointer)
@@ -378,7 +382,12 @@ impl RenderOnce for RunCard {
             });
         }
         if !props.own_thread {
-            sub = sub.child(el(&STYLES, "where").tag("span").text(props.r#where.clone()));
+            sub = sub.child(
+                el(&STYLES, "where")
+                    .tag("span")
+                    .attr("title", props.r#where.clone())
+                    .text(props.r#where.clone()),
+            );
         }
 
         let main = el(&STYLES, "main")
@@ -387,6 +396,7 @@ impl RenderOnce for RunCard {
                 el(&STYLES, "name")
                     .tag("span")
                     .when(props.name.is_none(), |name| name.class(&STYLES, "mono"))
+                    .attr("title", called.clone())
                     .text(called.clone()),
             )
             .child(sub);

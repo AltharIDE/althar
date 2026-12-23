@@ -16,7 +16,7 @@ use althar_client::reads::Watch;
 use althar_client::reads::{Again, ReadKey, keys};
 use althar_contract::{Lane, Machine, RemoveProjectPayload, Status, calls};
 use althar_kit::code::command_glance::command_glance;
-use althar_kit::css::{Module, el};
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{IconName, TaskStatus as KitStatus};
 use althar_kit::primitives::{
     Button, ButtonSize, ButtonVariant, LinkButton, MergeButton, MergeStanding, Problem,
@@ -37,7 +37,7 @@ use althar_kit_thread::permission_answers::{PermissionAnswers, PermissionAnswers
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
+    IntoElement, ParentElement as _, Render, Role, SharedString, Styled as _, Subscription, Task,
     WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use jiff::Timestamp;
@@ -79,6 +79,8 @@ use crate::views::live::{Live, scope};
 use crate::views::parts;
 use crate::views::window::MenuOf;
 use crate::views::{Bar, Goes, Going};
+use althar_kit_board::{Fact, FactTone};
+use althar_kit_home::Brief;
 
 static STYLES: Module = styles::module("renderer/features/home/Home.module.css");
 
@@ -149,6 +151,8 @@ pub struct HomeScreen {
     /// The chat open in the middle, by its task: the address's `chat`; and its conversation, by its thread.
     chat: Option<String>,
     conversation: Option<(String, Entity<TaskScreen>)>,
+    /// A chat was opened, and its conversation hasn't been told.
+    opening: bool,
     starting: Option<(String, Entity<StartingChat>)>,
     removing: State<Removing>,
     models: Models,
@@ -230,6 +234,7 @@ impl HomeScreen {
             opens,
             chat: None,
             conversation: None,
+            opening: false,
             starting: None,
             removing: State::new(Removing::default(), &scope),
             models: Models::of(&workspace),
@@ -295,6 +300,7 @@ impl HomeScreen {
         if self.chat == chat {
             return;
         }
+        self.opening = chat.is_some();
         self.chat = chat;
         if let Some((_, chats)) = &self.chats {
             chats.set_open(self.chat.as_deref());
@@ -574,13 +580,21 @@ impl HomeScreen {
                     NextThing::Ship { .. } => standing.next_failed.ship(why),
                     _ => standing.next_failed.fix_after_merge(why),
                 };
-                // kit: board/Fact once it is drawn in a line's brief: the failure in words, then the brief.
-                Some(match &need.brief {
-                    Some(brief) => format!("{failed} · {brief}"),
-                    None => failed,
-                })
+                let failed = Fact::new(SharedString::from(format!("failed-{}", need.id)), failed)
+                    .icon(IconName::Close)
+                    .tone(FactTone::Danger)
+                    .role(Role::Alert);
+                Some(Brief::Element(
+                    El::new()
+                        .tag("span")
+                        .element(failed)
+                        .when_some(need.brief.as_ref(), |said, brief| {
+                            said.child(El::new().tag("span").text(format!(" · {brief}")))
+                        })
+                        .into_any_element(),
+                ))
             }
-            _ => need.brief.clone(),
+            _ => need.brief.clone().map(|brief| Brief::Words(brief.into())),
         };
         let button = |name: &str, words: String| {
             Button::new(SharedString::from(format!("{name}-{}", need.id)), words)
@@ -699,7 +713,7 @@ impl HomeScreen {
             .actions(actions)
             .on_open(move |_, cx| open(cx));
         if let Some(brief) = brief {
-            line = line.brief(althar_kit_home::Brief::Words(brief.into()));
+            line = line.brief(brief);
         }
         Some(line.into_any_element())
     }
@@ -1099,12 +1113,15 @@ impl HomeScreen {
                     let chat = cx.new(|cx| {
                         let mut chat = TaskScreen::aside(id, live, goes, saved, &preferences, cx);
                         chat.set_shown(shows, cx);
-                        chat.take_keys(cx);
+                        chat.opened(cx);
                         chat
                     });
                     self.conversation = Some((thread_id, chat));
                 }
                 let (_, chat) = self.conversation.as_ref()?;
+                if std::mem::take(&mut self.opening) {
+                    chat.update(cx, |chat, cx| chat.opened(cx));
+                }
                 let mut drawn = div().size_full().flex().flex_col();
                 if let Some(failed) = failed {
                     drawn = drawn
@@ -1267,6 +1284,7 @@ impl Render for HomeScreen {
         let error = self
             .removing
             .read(|removing| removing.failed.clone())
+            .or_else(|| self.status.failed().map(|failed| failed.words()))
             .or_else(|| self.model.error());
         let page = page.when_some(error, |page, error| {
             page.child(
@@ -1296,7 +1314,10 @@ impl Render for HomeScreen {
                     Some(HomeNeed {
                         key: need.id.clone().into(),
                         project: kit_project(&need.project)?,
-                        line: self.need_line(need, &failed, &me)?,
+                        line: crate::views::opens(
+                            &need.thread_id,
+                            self.need_line(need, &failed, &me)?,
+                        ),
                     })
                 });
                 let threads: HashMap<String, String> = shown

@@ -936,7 +936,7 @@ impl RenderOnce for Line {
                     Some(url) => {
                         // `<LinkButton className={s.url}>`, then where it runs on a worker, which gives way first.
                         let mut state = vec![
-                            el(&STYLES, "url").styling(
+                            el(&STYLES, "url").attr("title", t.open(url)).styling(
                                 LinkButton::new((id.clone(), "url"), url.clone())
                                     .trailing(Icon::new(IconName::External).size(10.))
                                     .description(t.open(url))
@@ -944,7 +944,12 @@ impl RenderOnce for Line {
                             ),
                         ];
                         if let Some(on) = &run.on {
-                            state.push(el(&STYLES, "on").tag("span").text(t.on(on)));
+                            state.push(
+                                el(&STYLES, "on")
+                                    .tag("span")
+                                    .attr("title", t.on(on))
+                                    .text(t.on(on)),
+                            );
                         }
                         state
                     }
@@ -1052,7 +1057,12 @@ impl RenderOnce for Line {
                     }),
             )
             .when_some(parts.why, |row, why| {
-                row.child(el(&STYLES, "why").tag("span").text(why))
+                row.child(
+                    el(&STYLES, "why")
+                        .tag("span")
+                        .attr("title", why.clone())
+                        .text(why),
+                )
             })
     }
 }

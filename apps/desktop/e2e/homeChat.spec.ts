@@ -57,6 +57,8 @@ test('a chat with no project: asked from the home, open there at once, answered 
 
     // Opened again from the side: its options, closed by Escape, which leaves it open; then back by the way over it.
     await chats.getByRole('button', { name: /^Hi\b/ }).click()
+    // Its composer has the keys again, as the first time.
+    await expect(middle.getByRole('textbox').last()).toBeFocused()
     await middle.getByRole('button', { name: 'Chat options' }).click()
     await expect(page.getByRole('menuitem', { name: 'Archive' })).toBeVisible()
     await page.still()

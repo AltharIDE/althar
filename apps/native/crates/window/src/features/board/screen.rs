@@ -14,7 +14,7 @@ use althar_contract::{
 use althar_kit::css::{Module, el};
 use althar_kit::motion::typed_title::typed_title;
 use althar_kit::primitives::Problem;
-use althar_kit_board::{MoveAnswer, Reach};
+use althar_kit_board::MoveAnswer;
 use althar_kit_chrome::abandon_task::{AbandonTask, AbandonTaskProps};
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
@@ -182,10 +182,7 @@ impl BoardScreen {
 
     /// Another of the project's views took its place: its lanes start from their tops when it is back.
     pub fn left(&mut self) {
-        self.scrolls = LaneScrolls {
-            width: self.scrolls.width.clone(),
-            ..LaneScrolls::default()
-        };
+        self.scrolls = LaneScrolls::default();
     }
 
     /// Its rows start a plan, hold it, and change its team.
@@ -286,15 +283,6 @@ impl BoardScreen {
                 Place::thread(thread_id).in_workspace(self.workspace.clone()),
                 cx,
             ),
-            BoardIntent::Reach { thread_id, reach } => {
-                let place = Place::thread(thread_id).in_workspace(self.workspace.clone());
-                let going = match reach {
-                    Reach::On => Going::Rests(Some(place)),
-                    Reach::Off => Going::Rests(None),
-                    Reach::Down => Going::Pressed(place),
-                };
-                self.goes.tell(going, cx)
-            }
             BoardIntent::Card { press, .. } => match press {
                 Press::Merge {
                     task_id,

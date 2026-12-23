@@ -13,8 +13,8 @@ use std::thread;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{
-    ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification, ToastNotificationManager,
-    ToastNotifier,
+    ToastDismissalReason, ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification,
+    ToastNotificationManager, ToastNotifier,
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::core::{HSTRING, IInspectable, h};
@@ -133,8 +133,13 @@ fn toast(id: u64, notice: &Notice, heard: &Heard) -> windows::core::Result<Toast
     toast.Dismissed(&TypedEventHandler::<
         ToastNotification,
         ToastDismissedEventArgs,
-    >::new(move |_, _| {
-        closed(NoticeEvent::Closed(id));
+    >::new(move |_, why| {
+        let waits = (why.as_ref())
+            .and_then(|why| why.Reason().ok())
+            .is_some_and(waits);
+        if !waits {
+            closed(NoticeEvent::Closed(id));
+        }
         Ok(())
     }))?;
     let failed = heard.clone();
@@ -149,6 +154,12 @@ fn toast(id: u64, notice: &Notice, heard: &Heard) -> windows::core::Result<Toast
         }),
     )?;
     Ok(toast)
+}
+
+/// Whether a toast gone for `why` still waits in the notification centre, where a press opens what it is of: its banner went
+/// by itself, not by the person or the app.
+fn waits(why: ToastDismissalReason) -> bool {
+    why == ToastDismissalReason::TimedOut
 }
 
 /// The toast's XML, built by its nodes, so what an agent wrote is text and never markup.
@@ -186,6 +197,13 @@ mod tests {
             body: "Claude & Codex".into(),
             sound,
         }
+    }
+
+    #[test]
+    fn a_toast_waits_in_the_notification_centre_only_once_its_banner_went_by_itself() {
+        assert!(waits(ToastDismissalReason::TimedOut));
+        assert!(!waits(ToastDismissalReason::UserCanceled));
+        assert!(!waits(ToastDismissalReason::ApplicationHidden));
     }
 
     #[test]

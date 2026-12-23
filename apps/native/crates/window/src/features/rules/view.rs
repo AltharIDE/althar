@@ -41,6 +41,7 @@ use super::model::{Change, RulesModel, one};
 use super::sandbox_groups::SandboxKind;
 use super::sandbox_list::{SandboxList, count_of};
 use crate::model::State;
+use crate::shared::window::pending_view::part_pending;
 
 static STYLES: Module = Module::new("renderer/features/rules/Rules.module.css");
 
@@ -209,6 +210,10 @@ impl Rules<'_> {
             .into_iter()
             .collect();
         let Some(rules) = self.model.rules() else {
+            if drawn.is_empty() {
+                let reading = words().app.shared.pending.page;
+                drawn.push(part_pending("rules-reading", reading).into_any_element());
+            }
             return drawn;
         };
         match self.look.read(|look| look.open) {

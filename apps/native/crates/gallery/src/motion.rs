@@ -773,7 +773,8 @@ pub fn capture(
         };
         recorder.tick(due, &mut tree)?;
         recorder.now += due;
-        if tree.apply(&Op::Frame)?.asked > 0 {
+        // What a script moves, frame after frame, is read where it is, as nothing there finishes it.
+        if tree.apply(&Op::Frame)?.ending > 0 {
             let until = recorder.now - due + Duration::from_millis(CAP + 980);
             let frame = frame_time(1);
             recorder.ran_on = true;

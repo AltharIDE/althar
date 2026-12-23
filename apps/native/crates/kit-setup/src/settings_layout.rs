@@ -1,17 +1,16 @@
 //! `setup/SettingsLayout`: a page of settings, laid out alike wherever there is one.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{Module, el, el::media},
+    css::{Module, el},
     primitives::{Heading, HeadingLevel, Provide},
 };
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
-    canvas, div, prelude::FluentBuilder as _,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -20,47 +19,6 @@ use crate::{
 };
 
 static STYLES: Module = Module::new("setup/SettingsLayout/SettingsLayout.module.css");
-
-/// How far the page has scrolled, and how tall its side and its page were last laid out: where the side stands.
-#[derive(Default)]
-struct Sticks {
-    scroll: ScrollHandle,
-    side: Cell<f32>,
-    main: Cell<f32>,
-}
-
-impl Sticks {
-    /// How far down the side stands from where it falls: as far as the page has scrolled, and no further than its end.
-    fn top(&self) -> f32 {
-        stuck(
-            -f32::from(self.scroll.offset().y),
-            self.side.get(),
-            self.main.get(),
-        )
-    }
-}
-
-fn stuck(scrolled: f32, side: f32, main: f32) -> f32 {
-    scrolled.min(main - side).max(0.)
-}
-
-/// What tells how tall the part it is put in is, filling it unseen. The side is laid by what was told the frame before, so
-/// another height draws one more: a section opened where a longer or a shorter one stood has the side where it belongs.
-fn measuring(kept: Rc<Sticks>, which: fn(&Sticks) -> &Cell<f32>) -> impl IntoElement {
-    canvas(
-        move |bounds, window, _| {
-            let tall = f32::from(bounds.size.height);
-            if which(&kept).replace(tall) != tall {
-                window.on_next_frame(|window, _| window.refresh());
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
 
 /// A page of settings, laid out alike wherever there is one (Althar's own, a project's): down the side, the way to
 /// each page, a `SettingsNav` and what goes with it; beside it, the page open, on the canvas. A page is its title,
@@ -150,18 +108,12 @@ impl Styled for SettingsLayout {
 impl RenderOnce for SettingsLayout {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
-        let kept = window
-            .use_keyed_state((id.clone(), "sticks"), cx, |_, _| {
-                Rc::new(Sticks {
-                    scroll: self.scroll.unwrap_or_default(),
-                    ..Sticks::default()
-                })
+        let scroll = window
+            .use_keyed_state((id.clone(), "scroll"), cx, |_, _| {
+                self.scroll.unwrap_or_default()
             })
             .read(cx)
             .clone();
-        // Narrow, the side goes over the page and scrolls away with it (`@media (width < 820px)`).
-        let narrow = media(window, cx).viewport.0 < 820.;
-        let top = if narrow { 0. } else { kept.top() };
         // The sheet is keyed by its section, as the web's `key={section}`: what it keeps goes with it.
         let sheet: ElementId = (id.clone(), self.section.clone()).into();
         let about = words().kit.setup.settings_layout.about(&self.title);
@@ -170,22 +122,17 @@ impl RenderOnce for SettingsLayout {
             .on(div()
                 .id(id.clone())
                 .overflow_y_scroll()
-                .track_scroll(&kept.scroll))
+                .track_scroll(&scroll))
             .refine(&self.style)
             .when_some(self.banner, |page, banner| page.element(banner))
             .child(
                 el(&STYLES, "columns")
                     .child(
-                        // `position: sticky; top: 28px` keeps the side in sight while a long page scrolls. The kit's
-                        // CSS lays a sticky element out as a relative one, so its `top` is how far it has gone down
-                        // with the page, never past the page's own end.
                         el(&STYLES, "side")
                             .tag("aside")
-                            .style("top", format!("{top}px"))
                             .on(div().id((id.clone(), "side")).role(Role::Complementary))
                             .observed()
-                            .element(self.side)
-                            .element(measuring(kept.clone(), |kept| &kept.side)),
+                            .element(self.side),
                     )
                     .child(
                         el(&STYLES, "main")
@@ -226,28 +173,50 @@ impl RenderOnce for SettingsLayout {
                                             }),
                                     )
                                     .child(el(&STYLES, "body").element(self.body)),
-                            )
-                            .element(measuring(kept.clone(), |kept| &kept.main)),
+                            ),
                     ),
             );
-        InSettingsPage::scrolled(kept.scroll.clone(), Provide::new(Rc::new(InSection), page))
+        InSettingsPage::scrolled(scroll, Provide::new(Rc::new(InSection), page))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{ParentElement as _, Role, div};
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui_kit::{ParentElement as _, Role, div, point, px};
 
     use super::*;
     use crate::harness::{app, frame, named, open, painted};
 
+    /// Down a long page the side stays where it stood, 28px under its top, and at the page's end goes with it.
     #[test]
     fn the_side_goes_down_with_the_page_and_stops_at_its_end() {
-        assert_eq!(stuck(0., 400., 1000.), 0.);
-        assert_eq!(stuck(250., 400., 1000.), 250.);
-        assert_eq!(stuck(900., 400., 1000.), 600.);
-        // Taller than the page: it scrolls with it.
-        assert_eq!(stuck(250., 700., 300.), 0.);
+        let mut app = app();
+        let scroll = ScrollHandle::new();
+        let held = scroll.clone();
+        let cx = open(&mut app, move |_, _| {
+            let side = div().h(px(200.)).child("The side");
+            let body = div().h(px(2000.)).child("The page");
+            SettingsLayout::new("settings", "general", "General", side, body)
+                .scroll(held.clone())
+                .size_full()
+                .into_any_element()
+        });
+        frame(cx);
+        let mut stands = |down: f32| {
+            scroll.set_offset(point(px(0.), px(-down)));
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            let nodes = crate::harness::nodes(cx);
+            let side = (nodes.iter()).find(|node| node.node.role() == Role::Complementary);
+            side.expect("the side").bounds.top() - scroll.bounds().top()
+        };
+        let [first, further] = [stands(0.), stands(700.)];
+        assert_eq!(first, px(28.));
+        assert_eq!(further, px(28.));
+        let end = f32::from(scroll.max_offset().y);
+        assert!(stands(end) <= px(28.));
     }
 
     #[test]

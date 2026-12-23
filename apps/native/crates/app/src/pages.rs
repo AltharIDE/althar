@@ -27,7 +27,9 @@ use althar_shell::services::{Services, packaged};
 use althar_tokens::Rgba;
 use althar_web::addresses::shown_address;
 use althar_web::beside::Beside;
-use althar_web::canvases::boards::{GroundDownload, GroundPart, GroundPin, boards_at};
+use althar_web::canvases::boards::{
+    GroundChange, GroundDownload, GroundPart, GroundPin, GroundTool, GroundZoom, boards_at,
+};
 use althar_web::canvases::drawn::{Download, DownloadFormat, Saves};
 use althar_web::canvases::ground::{self, Laid};
 use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
@@ -46,12 +48,12 @@ use althar_web::web::Web;
 use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
-    HearsCanvas, PageHost, set_page_host,
+    HearsCanvas, OpensApp, PageHost, ShownBefore, set_page_host,
 };
 use althar_window::features::browser::opener::{Links, PageRun};
 use althar_window::features::browser::pages::{Origin, Pages as ShownPages, Where};
 use althar_window::features::canvases::actions::DownloadFormat as Format;
-use althar_window::features::canvases::model::{BoardPart, Pin};
+use althar_window::features::canvases::model::{BoardPart, BoardsKey, Pin};
 use althar_window::navigation::{At, Place};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
@@ -1063,7 +1065,13 @@ impl PageHost for Opening {
         althar_window::views::host(cx).open_thread_link(address);
     }
 
-    fn canvas(&self, at: CanvasAt, hears: HearsCanvas, cx: &mut App) -> Option<CanvasPlace> {
+    fn canvas(
+        &self,
+        at: CanvasAt,
+        before: ShownBefore,
+        hears: HearsCanvas,
+        cx: &mut App,
+    ) -> Option<CanvasPlace> {
         let core = CORE.get()?;
         if !core.web.has_cef() && this_pin().is_none() {
             return None;
@@ -1078,6 +1086,7 @@ impl PageHost for Opening {
                     title: chip.title.clone(),
                     comment: chip.comment,
                 }),
+                wanted: before,
             }),
             None => None,
         };
@@ -1138,13 +1147,20 @@ impl PageHost for Opening {
         })
     }
 
-    fn viewer(&self, at: FileAt, drawn: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<AnyView> {
+    fn viewer(
+        &self,
+        at: FileAt,
+        opens_app: Option<OpensApp>,
+        drawn: Rc<dyn Fn(&mut App)>,
+        cx: &mut App,
+    ) -> Option<AnyView> {
         let core = CORE.get()?;
         let bundle = or_built("viewer");
         if !core.web.has_cef() && this_pin().is_none() || !bundle.join("index.html").is_file() {
             return None;
         }
         let store = core.data.join("artifacts");
+        let own_app = opens_app.is_some();
         let asks = move |cx: &mut App| {
             let (store, at) = (store.clone(), at.clone());
             let found = cx.background_executor().spawn(async move {
@@ -1173,7 +1189,12 @@ impl PageHost for Opening {
                     at: jpeg.path(),
                     kept: Arc::new(jpeg),
                 });
-                Some(Viewed { name, bytes, made })
+                Some(Viewed {
+                    name,
+                    bytes,
+                    own_app,
+                    made,
+                })
             });
             let ready = cx
                 .background_executor()
@@ -1182,7 +1203,7 @@ impl PageHost for Opening {
         };
         let web = core.web.clone();
         Some(
-            cx.new(|cx| FilePage::new(web, bundle, asks, drawn, cx))
+            cx.new(|cx| FilePage::new(web, bundle, asks, opens_app, drawn, cx))
                 .into(),
         )
     }
@@ -1380,7 +1401,8 @@ fn said_of(news: ground::News) -> Option<CanvasNews> {
         ground::News::Pin(n) => CanvasNews::Pin(n),
         ground::News::Key(key) => CanvasNews::Key(key),
         ground::News::Pointed(pointed) => CanvasNews::Pointed(Box::new(pointed_of(*pointed))),
-        ground::News::State(_) | ground::News::Download(_) => return None,
+        ground::News::State(state) => CanvasNews::Shown(state),
+        ground::News::Download(_) => return None,
     })
 }
 
@@ -1411,6 +1433,26 @@ pub(crate) fn picked_as(picked: althar_web::picked::Picked) -> Picked {
         colour: picked.colour,
         background: picked.background,
         page: (picked.page.width, picked.page.height),
+    }
+}
+
+/// A comment's element, as the page it is on has one pointed at.
+pub(crate) fn as_picked(picked: &Picked) -> althar_web::picked::Picked {
+    let (width, height) = picked.page;
+    althar_web::picked::Picked {
+        selector: picked.selector.clone(),
+        label: picked.label.clone(),
+        text: picked.text.clone(),
+        rect: althar_web::picked::BoxRect {
+            x: picked.rect.x,
+            y: picked.rect.y,
+            width: picked.rect.width,
+            height: picked.rect.height,
+        },
+        font: picked.font.clone(),
+        colour: picked.colour.clone(),
+        background: picked.background.clone(),
+        page: althar_web::picked::PageSize { width, height },
     }
 }
 
@@ -1513,6 +1555,29 @@ impl CanvasHand for Hand {
         if let Some(ground) = self.0.read(cx).ground() {
             ground.clear();
         }
+    }
+
+    fn asked(&self, asked: BoardsKey, cx: &mut App) {
+        let Some(ground) = self.0.read(cx).ground() else {
+            return;
+        };
+        let tool = |tool| GroundChange {
+            tool: Some(tool),
+            ..GroundChange::default()
+        };
+        let zoom = |zoom| GroundChange {
+            zoom: Some(zoom),
+            ..GroundChange::default()
+        };
+        ground.change(&match asked {
+            BoardsKey::Point => tool(GroundTool::Point),
+            BoardsKey::Hand => tool(GroundTool::Hand),
+            BoardsKey::Use => tool(GroundTool::Use),
+            BoardsKey::Fit => zoom(GroundZoom::Fit),
+            BoardsKey::Actual => zoom(GroundZoom::Scale(1.0)),
+            BoardsKey::In => zoom(GroundZoom::In),
+            BoardsKey::Out => zoom(GroundZoom::Out),
+        });
     }
 }
 

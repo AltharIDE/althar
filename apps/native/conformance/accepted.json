@@ -23,37 +23,65 @@
   {
     "case": "screens-whatsnew-yourworkers--playing/*@*",
     "component": "YourWorkers",
-    "rules": ["boxes", "texts", "pixels", "motion"],
+    "rules": ["boxes", "texts", "pixels"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
   },
   {
     "case": "screens-whatsnew-yourworkers--dark/*@*",
     "component": "YourWorkers",
-    "rules": ["boxes", "texts", "pixels", "motion"],
+    "rules": ["boxes", "texts", "pixels"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
   },
   {
     "case": "screens-whatsnew--dark/*@*",
     "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels", "motion"],
+    "rules": ["boxes", "texts", "pixels"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
   },
   {
     "case": "screens-whatsnew--from-two-before/*@*",
     "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels", "motion"],
+    "rules": ["boxes", "texts", "pixels"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
   },
   {
     "case": "screens-whatsnew--narrow/*@*",
     "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels", "motion"],
+    "rules": ["boxes", "texts", "pixels"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
+  },
+  {
+    "case": "screens-whatsnew*",
+    "component": "YourWorkers",
+    "rules": ["motion"],
+    "saying": ["at * ms*part \"state\"*", "at * ms*part \"log#2\"*", "at * ms*part \"fade#2\"*"],
+    "reason": "Chromium lays a picture's words out for the zoom they were last laid out at, not the one they are drawn at, so the box of two short ones is up to 0.34 px wider or narrower than their letters from one zoom to another, and takes in the tail of a g (fade#2, Running) a pixel under the line; native's is their letters' and the line's. Where they are and how they come and go is the web's",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-whatsnew--from-the-release-before/*@*",
+    "component": "WhatsNew",
+    "rules": ["motion"],
+    "saying": [
+      "at * ms*part \"scene\"*",
+      "at * ms*part \"spoke*\"*",
+      "at * ms*part \"node*\"*",
+      "at * ms*part \"machine*\"*",
+      "at * ms*part \"ping*\"*",
+      "at * ms*part \"travel*\"*",
+      "at * ms*part \"fade*\"*",
+      "at * ms*part \"state*\"*",
+      "at * ms*part \"log*\"*",
+      "at * ms*part \"status*\"*",
+      "at * ms*part \"card\"*"
+    ],
+    "reason": "The play presses, and scrolls the picture away, in the page's first frame, before the web's picture has begun its loop; native's has begun it by then, as the web's has where nothing is pressed (dark, from-two-before), so in that one frame it is at its start where the web's is at rest",
+    "by": "native-window-rooms"
   },
   {
     "case": "chrome-attachpullrequest--start-from-head/*@*",
@@ -226,5 +254,12 @@
     "rules": ["motion"],
     "reason": "The web's own captures of it differ from run to run (three in a row on a quiet machine gave three pictures, and one of them its play stopped before its second press)",
     "by": "native-window-rooms"
+  },
+  {
+    "case": "primitives-select--searchable/*@*",
+    "component": "Select",
+    "rules": ["tree", "pixels"],
+    "reason": "The play picks and opens it again as it leaves: Chromium's popover then loses the focus with nothing to give it back to, where the native one gives it back to its trigger, as a person needs it",
+    "by": "native-p3-engine-paint"
   }
 ]

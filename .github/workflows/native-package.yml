@@ -5,8 +5,12 @@ name: native-package
 # has a Mac or a Windows machine at hand, so this is what shows that a package works there. Signed ad hoc on macOS and
 # not at all on Windows: a release's signing and notarizing are laid out in the same script and want only their secrets.
 #
-# Run by hand, or from the branch the native port is checked from, until the app ships: then a release makes it.
+# Every night on main, so the commit a native release is tagged on has its packages tried without anyone starting it
+# (release.yml asks for a run of this on that very commit); by hand; and from the branch the native port is checked from.
 on:
+  schedule:
+    # 04:00 UTC, once the nightly suites have the runners behind them (nightly.yml).
+    - cron: '0 4 * * *'
   workflow_dispatch:
   push:
     branches: [claude/native-ci]

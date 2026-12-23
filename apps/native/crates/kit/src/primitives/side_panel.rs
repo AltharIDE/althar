@@ -6,13 +6,14 @@
 //! It comes in from 8px to the right as it fades in, over `--enter` on `--ease-out`; with reduced motion it is simply
 //! there. Its look is its module's (`SidePanel.module.css`), so a consumer's rules reach it.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, WeakFocusHandle, Window, div, px,
+    AnyElement, AnyView, App, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Refineable, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, WeakFocusHandle, Window, div, px,
 };
 
 use crate::{
@@ -29,6 +30,11 @@ static STYLES: Module = Module::new("primitives/SidePanel/SidePanel.module.css")
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type KeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
+
+thread_local! {
+    /// The panel that opened last, by its focus.
+    static OPENED: RefCell<Option<WeakFocusHandle>> = const { RefCell::new(None) };
+}
 
 /// What it keeps while it is open: where focus was as it opened, to give it back as it closes, and that it opened.
 struct Kept {
@@ -134,15 +140,22 @@ impl RenderOnce for SidePanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let text = &words().kit.primitives.side_panel;
-        let kept = window.use_keyed_state((id.clone(), "panel"), cx, |window, cx| {
+        let kept = window.use_passing_state((id.clone(), "panel"), cx, |window, cx| {
             let handle = window.window_handle();
             // Gone, it gives focus back to where it was as it opened.
             cx.on_release(move |kept: &mut Kept, cx| {
                 if let Some(back) = kept.back.as_ref().and_then(WeakFocusHandle::upgrade) {
+                    let gone = kept.focus.clone();
                     cx.defer(move |cx| {
-                        handle
-                            .update(cx, |_, window, cx| back.focus(window, cx))
-                            .ok();
+                        let give = |_: AnyView, window: &mut Window, cx: &mut App| {
+                            // Another has opened in its place, and has it.
+                            let next = OPENED.with_borrow(|opened| opened.clone());
+                            let next = next.and_then(|next| next.upgrade());
+                            if !next.is_some_and(|next| next != gone && next.is_focused(window)) {
+                                back.focus(window, cx);
+                            }
+                        };
+                        handle.update(cx, give).ok();
                     });
                 }
             })
@@ -162,7 +175,10 @@ impl RenderOnce for SidePanel {
                 kept.opened = true;
             });
             let focus = focus.clone();
-            after_frame(window, cx, move |window, cx| focus.focus(window, cx));
+            after_frame(window, cx, move |window, cx| {
+                OPENED.set(Some(focus.downgrade()));
+                focus.focus(window, cx);
+            });
         }
         let close = self.on_close.clone();
         let mut head = el(&STYLES, "head").id((id.clone(), "head"));
@@ -311,5 +327,39 @@ impl RenderOnce for SidePanelTitle {
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(colour(cx.theme().tokens.t_1))
             .whitespace_nowrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::primitives::harness::{app, frame, open};
+
+    /// A panel gone, the focus is back where it was; gone as another takes its place, that one has it.
+    #[test]
+    fn gives_the_focus_back_as_it_goes_but_not_from_one_that_takes_its_place() {
+        let shown = Rc::new(Cell::new(None::<&'static str>));
+        let mut app = app();
+        let card = app.update(|cx| cx.focus_handle());
+        let (now, on) = (shown.clone(), card.clone());
+        let cx = open(&mut app, move |_, _| {
+            let panel = now.get().map(|id| SidePanel::new(id, id, |_, _| ()));
+            div()
+                .child(div().id("card").track_focus(&on))
+                .children(panel)
+                .into_any_element()
+        });
+        cx.update(|window, cx| card.focus(window, cx));
+        let mut on_card = |to: Option<&'static str>| {
+            shown.set(to);
+            (0..3).for_each(|_| frame(cx));
+            cx.update(|window, _| card.is_focused(window))
+        };
+        assert!(!on_card(Some("first")), "the panel has it");
+        assert!(on_card(None), "back where it was");
+        assert!(!on_card(Some("first")));
+        assert!(!on_card(Some("second")), "the second has it");
     }
 }

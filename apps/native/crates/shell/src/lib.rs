@@ -17,6 +17,17 @@ pub const VERSION: &str = match option_env!("ALTHAR_APP_VERSION") {
 /// Windows names Althar's notifications and its place in the taskbar by.
 pub const APP_ID: &str = "dev.althar.app";
 
+/// What a Linux desktop knows Althar's windows, notifications and count by: its entry's name, which in a Flatpak is the
+/// app's id, as Flatpak has every app's.
+pub fn desktop_id() -> &'static str {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        APP_ID
+    } else {
+        "althar"
+    }
+}
+
+pub mod activation;
 pub mod attention;
 #[cfg(feature = "test-hooks")]
 pub mod caught;

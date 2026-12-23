@@ -7,14 +7,16 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use althar_contract::{ApiError, Call, ErrorCode, Lane};
+use althar_contract::{ApiError, Call, ConnectionInfo, ErrorCode, Lane};
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{CallPort, Calls};
+use crate::connected::Answers;
 use crate::errors::Failed;
 
 /// A call the fake was made, as it was given.
@@ -34,6 +36,8 @@ struct Inner {
     held: HashMap<String, VecDeque<Rc<Slot>>>,
     holding: HashMap<String, bool>,
     made: Vec<Made>,
+    info: Option<Arc<ConnectionInfo>>,
+    by_key: Option<Answers>,
 }
 
 /// A workspace's calls, as a test answers them. Clones are the same.
@@ -45,6 +49,16 @@ pub struct FakeCalls {
 impl FakeCalls {
     pub fn new() -> FakeCalls {
         FakeCalls::default()
+    }
+
+    /// It is another computer's workspace, which said `info` as this window connected.
+    pub fn connected(&self, info: ConnectionInfo) {
+        self.inner.borrow_mut().info = Some(Arc::new(info));
+    }
+
+    /// It takes a permission's answer another way than by its call, as one paired over HTTPS does.
+    pub fn answered_by(&self, answers: Answers) {
+        self.inner.borrow_mut().by_key = Some(answers);
     }
 
     /// The calls a view model is given.
@@ -161,6 +175,14 @@ impl FakeCalls {
 impl CallPort for FakeCalls {
     fn client(&self) -> Option<althar_contract::Client> {
         None
+    }
+
+    fn info(&self) -> Option<Arc<ConnectionInfo>> {
+        self.inner.borrow().info.clone()
+    }
+
+    fn answers(&self) -> Option<Answers> {
+        self.inner.borrow().by_key.clone()
     }
 
     fn request(

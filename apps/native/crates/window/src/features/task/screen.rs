@@ -63,7 +63,7 @@ use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, Take, calls};
 use super::changes::ran_last;
-use super::changes_view::{OpenPath, changes, editor_line};
+use super::changes_view::{OpenPath, OpensIn, changes, editor_line};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane, Ways, lead_name};
 use super::computer_view::ComputerHere;
@@ -96,6 +96,7 @@ use crate::features::browser::opener::{
     ConversationRuns, Links, PageRun, is_local_address, run_cards_of,
 };
 use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::draft_versions::DraftVersions;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -155,7 +156,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, Streams, scope};
 use crate::views::parts;
-use crate::views::{Goes, Going, taken};
+use crate::views::{Goes, Going, taken, typed};
 
 pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
@@ -284,6 +285,7 @@ pub struct TaskScreen {
     benches: Benches,
     /// The canvases it was known to hold, for one its lead opens as it arrives.
     arrivals: Arrivals,
+    draft_versions: DraftVersions,
     /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
     face: Option<Face>,
     asking: Option<String>,
@@ -553,7 +555,14 @@ impl TaskScreen {
             let told = own_scope.clone();
             on_wanted(move || told.changed())
         };
+        let draft_versions = DraftVersions::new(
+            workspace.clone(),
+            &model.composing().comments,
+            model.draft(),
+            &own_scope,
+        );
         let mut screen = TaskScreen {
+            draft_versions,
             copying: None,
             runs: None,
             workspace: workspace.id.clone(),
@@ -1000,6 +1009,12 @@ impl TaskScreen {
         self.composer.update(cx, |composer, cx| composer.focus(cx));
     }
 
+    /// Opened, the first time or again: at its end, its composer with the keys.
+    pub fn opened(&self, cx: &mut App) {
+        self.blocks.to_bottom();
+        self.take_keys(cx);
+    }
+
     fn set_face(&mut self, face: Face, cx: &mut Context<TaskScreen>) {
         if let Some(head) = self.model.head() {
             // The conversation left for another face is back at its end when it shows again.
@@ -1112,7 +1127,7 @@ impl TaskScreen {
                 })
                 .detach();
             }
-            ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
+            ThreadAct::RunAgain(ran) => model.run_project(ran.runnable_id.as_deref()),
             ThreadAct::Push { head, url } => model.push(&head, &url),
             ThreadAct::JoinChange(change) => model.join_changes(&change),
             ThreadAct::DropChange(change) => model.drop_change(&change),
@@ -3148,7 +3163,7 @@ impl TaskScreen {
         if !self.within
             && let Some(forward) = steps(keystroke)
             && self.face() == Face::Talk
-            && !taken(window, cx)
+            && !typed(window)
         {
             self.step(forward, cx);
             return true;
@@ -3321,7 +3336,7 @@ impl TaskScreen {
         });
         let composer = self.composer.downgrade();
         let help: OnHelp = Rc::new(move |fix, printed, cx| {
-            let _ = composer.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+            let _ = composer.update(cx, |composer, _| composer.help(&fix, printed));
         });
         let foot =
             cx.new(|cx| FootView::new(&workspace, &project, at, &saved, Some(help), again, cx));
@@ -3369,6 +3384,9 @@ impl Render for TaskScreen {
             self.show_item(&item, cx);
         }
         self.ticks.shown(self.shown, self.model.moves(&head));
+        if self.shown {
+            self.draft_versions.check();
+        }
         let items = self.model.items();
         // A canvas its lead publishes or opens beside the conversation opens as it arrives.
         if self.shown
@@ -3443,8 +3461,15 @@ impl Render for TaskScreen {
             )
         });
         over.extend(
-            changes(&head, &self.model, &refused, now, open.0, open.1, image)
-                .map(IntoElement::into_any_element),
+            {
+                let opens_in = OpensIn {
+                    actions: open.0,
+                    open: open.1,
+                    own_app: self.opened.own_app(),
+                };
+                changes(&head, &self.model, &refused, now, opens_in, image)
+            }
+            .map(IntoElement::into_any_element),
         );
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()

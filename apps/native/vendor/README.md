@@ -627,12 +627,53 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
     whole disc. It is posed by the app's clock, as for the screen.
+138. **gpui-base's own tests hold on the patched crates** (`gpui-base`): they ran nowhere. A row's fill covers whole device
+    pixels, a length is laid out in 64ths of one, a press on nothing that takes the focus lets go of it, a toast on its way
+    stands between two pixels, and the text a menu's Delete is tried on ends with a line of its own.
+139. **What is painted can have less of its colour** (`gpui`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`,
+    `gpui_platform_apple`), as CSS's `filter: saturate()` and `grayscale()` (`Window::with_paint_saturation`). Fills,
+    borders, glyphs and shadows are mixed with their grey as they are painted and pictures in the renderers, where
+    `PolychromeSprite::grayscale` says how much. The mix is linear, so draining each thing drains the whole.
 140. **Words that start from the right are set from there on Windows** (`gpui_platform_windows`). DirectWrite set every
     line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
     and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
     from the right is set from there.
 141. **A field shows its start again once it is left** (`gpui-base`). What was typed past a one-line field's end left it
     scrolled there after focus moved on, where Chromium puts it back at its start.
+142. **A field's placeholder wraps by its words as drawn** (`gpui-base`), as the text typed over it does. It was wrapped by
+    what its letters add up to, so a kerned one that fits its row broke a word early.
+143. **A character no font of the words' has is drawn in Chromium's** (`cosmic-text`, `gpui_renderer_wgpu`). On Linux it was
+    looked for in a list of families by its script, Noto's first, so Hebrew stood in another font than the web's wherever
+    both were installed. Chromium takes the generic family the stack ends in (`sans-serif`, `monospace`), then its standard
+    font, then the first font fontconfig has for the page's language, and so does this, read on a thread of its own.
+145. **Words go on the clipboard as HTML beside their text** (`gpui`, and each `gpui_platform_*`). `ClipboardString` had
+    text alone, so what was copied lost its bold, links, lists and tables where it was pasted. It may have HTML too, written
+    as each system has it: `text/html` on X11 and Wayland, `public.html` on a Mac, and Windows' "HTML Format" with its head
+    of offsets. It is only written: a paste into the app reads the text.
+147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
+    U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
+    room is taken back from what follows, and the mark takes no letter spacing.
+148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
+    so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
+    view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
+    it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
+    and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+149. **The Dock is heard whatever is open, and a window comes forward by a token given for it** (`gpui`,
+    `gpui_platform_macos`, `gpui_platform_linux`). A press on the Dock's icon was passed on only with no window open, and
+    AppKit counts a panel round the notch as one, so it opened nothing. And a notification's daemon or a launcher on Wayland
+    gives a token with the click, by which alone another program's window may come forward: `Window::activate_window_with`
+    takes it.
+150. **Rich text is laid out as plain text is** (`gpui-base`). Its flow of text, code and pictures (`InlineFlow`) kept its own
+    copy of a line's height and of where the letters stand in it, and counted the space at a line's end. It asks the text
+    system for the height, stands its letters on whole device pixels, and lets that space hang past the width.
+151. **What goes by a size only known as it is drawn is right in the frame that shows** (`gpui`). Patch 91 draws it by that
+    size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
+    every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
+    anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
+156. **The system's box for a question is made apart from being shown** (`gpui_platform_macos`, `gpui_platform_windows`).
+    What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
+    a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
+    on the main thread alone.
 
 ### What the patches don't do yet
 

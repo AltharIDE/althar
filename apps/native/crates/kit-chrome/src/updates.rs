@@ -312,7 +312,11 @@ impl RenderOnce for Glyph {
             focus: Some(self.opening.focus.clone()),
             expanded: self.opening.expanded,
             description: Some(self.label.clone()),
-            ..althar_kit::primitives::Pressable::new(self.id.clone(), self.label, Forced::default())
+            ..althar_kit::primitives::Pressable::new(
+                self.id.clone(),
+                self.label.clone(),
+                Forced::default(),
+            )
         }
         .build(window, cx);
         let marked = matches!(self.tone, UpdateTone::Offer | UpdateTone::Quiet);
@@ -322,6 +326,7 @@ impl RenderOnce for Glyph {
             .tag("button")
             .when(marked, |glyph| glyph.class(&STYLES, "marked"))
             .attr("data-tone", self.tone.name())
+            .attr("title", self.label.clone())
             .when(expanded, |glyph| glyph.attr("aria-expanded", "true"))
             .id(self.id.clone())
             .pointer(pointer)
@@ -483,7 +488,12 @@ impl Updates {
             })
             .child(el(&STYLES, "title").tag("span").text(row.title.clone()));
         if let Some(line) = row.line.as_ref().filter(|line| !line.is_empty()) {
-            words_el = words_el.child(el(&STYLES, "line").tag("span").text(line.clone()));
+            words_el = words_el.child(
+                el(&STYLES, "line")
+                    .tag("span")
+                    .attr("title", line.clone())
+                    .text(line.clone()),
+            );
         }
         let end = self.end(&id, row.end.as_ref(), el(&STYLES, "end").tag("span"));
         let hide = el(&STYLES, "hide").tag("span").when_some(

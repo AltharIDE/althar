@@ -8,13 +8,17 @@ mod support;
 
 use std::rc::Rc;
 
+use althar_client::CallPort as _;
 use althar_client::Failed;
+use althar_client::reads::Heard;
+use althar_client::reads::touches::Touching;
 use althar_contract::{ErrorCode, ErrorCodeNotFound};
 use althar_window::features::finder::entries::Borrowed;
 use althar_window::features::finder::finder::{
     FinderFrom, FinderModel, FinderOpen, Opens, Row, Shown,
 };
 use althar_window::features::finder::reveal_search::{reveal_search, take_for};
+use althar_window::features::finder::worker::Ranker;
 use althar_window::navigation::{At, Place};
 use althar_window::shared::composer::drafts::{Drafts, draft_key};
 use althar_window::state::Saved;
@@ -133,11 +137,11 @@ fn open_with(
         FinderOpen {
             from: from(project_id, thread_id),
             placing: false,
-            remote: false,
-            https_answers: false,
+            remote: opened.calls.info().is_some(),
             dictation: false,
             borrowed: Borrowed::default(),
             now: Rc::new(|| 1_790_000_000_000.0),
+            ranker: Ranker::Here,
             drafts: drafts.clone(),
         },
         &opened.scope,
@@ -368,7 +372,13 @@ fn keeps_results_visible_and_ignores_late_replies_to_older_words() {
 
 /// The palette in a thread, its row `retry checkout` chosen, and its actions listed.
 fn actions() -> Open {
+    actions_with(|_| {})
+}
+
+/// [`actions`], on a workspace `setup` says more of.
+fn actions_with(setup: impl FnOnce(&Opened)) -> Open {
     let finder = open_with(Some("p1"), Some("th1"), |opened| {
+        setup(opened);
         opened.calls.accept("Answer");
         opened.calls.accept("Merge");
         opened.calls.accept("StopTask");
@@ -393,6 +403,57 @@ fn offers_the_task_actions_of_the_selected_task() {
     ] {
         assert!(finder.row(name).is_some(), "{name}");
     }
+}
+
+/// A paired window's connection to a workspace that has every call and lets it make `calls`.
+fn paired(calls: &[&str]) -> althar_contract::ConnectionInfo {
+    let every: Vec<&str> = (althar_contract::generated::calls::CALLS.iter())
+        .map(|rules| rules.tag)
+        .collect();
+    serde_json::from_value(json!({
+        "apiVersion": 2,
+        "appVersion": "1.0.0",
+        "calls": calls,
+        "has": every,
+        "hostDeviceId": format!("dev_{}", "2".repeat(32)),
+        "identity": {
+            "actorId": "person_1",
+            "deviceId": format!("dev_{}", "3".repeat(32)),
+            "role": "paired_device",
+            "workspaceId": format!("home_{}", "1".repeat(32)),
+        },
+        "positions": { "logs": [], "workspaceId": format!("home_{}", "1".repeat(32)) },
+    }))
+    .expect("a connection's information")
+}
+
+#[test]
+fn offers_a_paired_window_only_what_its_connection_may_do_and_allow_by_a_security_key() {
+    let calls = [
+        "ListProjects",
+        "GetSearchDocuments",
+        "GetSearchFiles",
+        "GetThread",
+        "StopTask",
+    ];
+    let offered = |finder: &Open| {
+        [
+            "Allow Read project logs",
+            "Merge #12",
+            "Stop task",
+            "Resume task",
+        ]
+        .map(|name| finder.row(name).is_some())
+    };
+    let less = actions_with(|opened| opened.calls.connected(paired(&calls)));
+    // Stop and Resume are offered whatever it may do, as in Electron's.
+    assert_eq!(offered(&less), [false, false, true, true]);
+    // One paired over HTTPS takes a permission's answer once the person confirms it, though its calls don't list it.
+    let keyed = actions_with(|opened| {
+        opened.calls.connected(paired(&calls));
+        (opened.calls).answered_by(Rc::new(|_| Box::pin(async { Ok(()) })));
+    });
+    assert_eq!(offered(&keyed), [true, false, true, true]);
 }
 
 #[test]
@@ -645,4 +706,32 @@ fn a_page_opens_on_the_room_and_section_it_names_and_shows_the_item_found() {
     assert_eq!(take_for("th2"), None);
     assert_eq!(take_for("th1").as_deref(), Some("i3"));
     assert_eq!(take_for("th1"), None);
+}
+
+#[test]
+fn reads_what_it_finds_again_a_second_after_the_work_changes_while_it_is_open() {
+    let finder = open_with(Some("p1"), None, |_| {});
+    finder.settle();
+    let asked = || finder.opened.calls.made_of("GetSearchDocuments").len();
+    let heard = |kind: &str| {
+        let touching = Touching::new(kind, "t1", Some("th1"), Some("p1"));
+        (finder.opened.workspace.feed()).heard(&Heard::changed(touching));
+    };
+    let first = asked();
+    // Several at once are one read, a second after the first; what nothing is found by, none.
+    heard("node");
+    heard("task");
+    heard("thread_item");
+    finder.opened.runtime.adjust(900);
+    finder.settle();
+    assert_eq!(asked(), first);
+    finder.opened.runtime.adjust(200);
+    finder.settle();
+    assert_eq!(asked(), first + 1);
+    // Closed, it reads nothing.
+    finder.model.escape();
+    heard("task");
+    finder.opened.runtime.adjust(1_500);
+    finder.settle();
+    assert_eq!(asked(), first + 1);
 }

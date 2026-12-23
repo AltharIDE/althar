@@ -79,6 +79,7 @@ use std::time::Instant;
 
 use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{HERE, Workspaces};
+use althar_shell::activation;
 use althar_shell::links::{
     DRAFT_LINK_TEXT, DraftLink, HeldLinks, LinkApp, LinkDoes, Refusal, link_among,
 };
@@ -136,7 +137,10 @@ fn main() {
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
         &places.window,
-        &std::env::args().skip(1).collect::<Vec<_>>(),
+        &activation::handing(
+            &std::env::args().skip(1).collect::<Vec<_>>(),
+            activation::of_this_launch().as_deref(),
+        ),
     ) {
         Ok(instance::Claimed::First(launches)) => Some(launches),
         Ok(instance::Claimed::Second) => return,
@@ -294,7 +298,9 @@ fn main() {
     });
     application.run(move |cx: &mut App| {
         // Asked before anything else, as a Mac says it in the event being heard now.
-        let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
+        let at_login = althar_shell::preferences::login::opened_at_login(&argv);
+        services.usage().opened(at_login);
+        let background = packaged() && at_login;
         watch_lag(services.log().clone(), cx);
         quiet::start(cx);
         gpui_kit::base::init(cx);
@@ -419,7 +425,6 @@ fn main() {
             app_quit,
             quit_testing,
             waiting_ask: RefCell::new(None),
-            zoom: Rc::new(Cell::new(zoom::kept(&opened.saved))),
             stores,
             reported: RefCell::default(),
             connecting: Cell::new(false),
@@ -534,8 +539,14 @@ fn main() {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(asked) = stopping.recv().await {
-                    if asked == signals::Asked::SessionEnds {
-                        shell.services.updates().session_ends();
+                    match asked {
+                        // Again while it asks, that is a yes, as Quit's is.
+                        signals::Asked::ToQuit => {
+                            cx.update(|cx| shell.ask_quit(cx));
+                            continue;
+                        }
+                        signals::Asked::SessionEnds => shell.services.updates().session_ends(),
+                        signals::Asked::ToStop => {}
                     }
                     cx.update(|cx| shell.quit(cx));
                 }
@@ -587,8 +598,6 @@ pub(crate) struct Shell {
     quit_state: Quitting,
     app_quit: Arc<AppQuit>,
     quit_testing: QuitTesting,
-    /// The zoom every window is drawn at, 1 being 100%.
-    zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
     /// What each window last told of its workspace's projects.
@@ -672,13 +681,13 @@ impl MenuDoes for Act {
         self.0.show_workspaces(cx);
     }
     fn zoom(&self, change: zoom::Zoom, cx: &mut App) {
-        let shell = &self.0;
-        shell.zoom.set(zoom::zoomed(shell.zoom.get(), change));
-        zoom::keep(&shell.saved, shell.zoom.get());
-        for window in shell.os_windows() {
-            let zoom = shell.zoom.get();
-            let _ = (window.handle).update(cx, |_, window, cx| window.set_page_zoom(zoom, cx));
-        }
+        let Some(front) = self.0.front(cx) else {
+            return;
+        };
+        let saved = front.frame.read(cx).shown().read(cx).saved().clone();
+        let zoom = zoom::zoomed(zoom::kept(&saved), change);
+        zoom::keep(&saved, zoom);
+        let _ = (front.handle).update(cx, |_, window, cx| window.set_page_zoom(zoom, cx));
     }
     fn in_front(&self, cx: &App) -> Option<AnyWindowHandle> {
         cx.active_window()
@@ -749,7 +758,10 @@ impl Shell {
             QuitTold::Quit => self.quit(cx),
             // As Quit is asked; quitting already, it is answered as the app goes.
             QuitTold::EndAsked => self.ask_quit(cx),
-            QuitTold::Stays => cx.stay(),
+            QuitTold::Stays => {
+                self.services.updates().stays();
+                cx.stay();
+            }
         }
     }
 
@@ -1051,6 +1063,7 @@ impl Shell {
     /// Althar was opened again while open, as Electron's `second-instance`: a link among its arguments goes where it
     /// names, and with none the window comes forward.
     fn launched_again(self: &Rc<Shell>, arguments: Vec<String>, cx: &mut App) {
+        activation::handed(&arguments);
         self.linked(link_among(&arguments), cx);
     }
 

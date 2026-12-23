@@ -8,6 +8,7 @@
 //! - [`resolve`]: the cascade, custom properties, `@media` and `@container`, and the styles it has worked out, kept.
 //! - [`el`]: what a component's `render` is made of: elements with a module's classes ([`el()`]), drawn as GPUI's.
 //! - [`kept`]: a part drawn again only when what it is drawn from isn't the same.
+//! - `sticky`: a box kept in sight as what scrolls it scrolls (`position: sticky`).
 //! - [`value`]: what declarations come to ([`Css`]): each property an element sets, its values read through the
 //!   theme's tokens and the custom properties set above it.
 
@@ -18,13 +19,14 @@ mod marker;
 pub mod resolve;
 pub mod select;
 pub mod sheet;
+mod sticky;
 pub mod titled;
 pub mod tree;
 mod turned;
 pub mod value;
 
 pub(crate) use el::at_the_root;
-pub use el::{El, Environment, colour_here, el};
+pub use el::{El, Environment, colour_here, el, is_a_step};
 pub use kept::{Latest, kept};
 pub use marker::Marker;
 pub use resolve::{Media, Vars};

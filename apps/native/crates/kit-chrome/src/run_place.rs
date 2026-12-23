@@ -16,6 +16,8 @@
 
 use std::rc::Rc;
 
+use althar_kit::primitives::{Reveal, Revealed};
+
 use althar_kit::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
@@ -510,6 +512,8 @@ struct Finding {
     opening: usize,
     /// The row the keys are on.
     active: usize,
+    /// Brings the row the keys moved to into sight.
+    reveal: Reveal,
     /// What its field's changes are told to.
     on_query: Option<On<SharedString>>,
     subscription: Option<(usize, Subscription)>,
@@ -595,6 +599,7 @@ impl RenderOnce for RunPlacePicker {
             open: props.default_open,
             opening: 0,
             active: 0,
+            reveal: Reveal::default(),
             on_query: None,
             subscription: None,
             focused: None,
@@ -649,9 +654,11 @@ impl RenderOnce for RunPlacePicker {
             });
         // Given whether it is open or not: the popover draws it while it is open and as it leaves, so the panel keeps
         // what it held as it closes, and the focus it gives back was still inside it.
+        let reveal = finding.read(cx).reveal.clone();
         popover.child(Places {
             id: (id.clone(), "places").into(),
             finding: finding.clone(),
+            reveal,
             props,
             creates_with: self.on_create.is_some(),
             on_pick: self.on_pick.clone(),
@@ -669,6 +676,7 @@ impl RenderOnce for RunPlacePicker {
 struct Places {
     id: ElementId,
     finding: Entity<Finding>,
+    reveal: Reveal,
     props: RunPlaceProps,
     creates_with: bool,
     on_pick: Option<On<RunPlace>>,
@@ -834,6 +842,9 @@ impl RenderOnce for Places {
                             }
                             let last = listed.len().saturating_sub(1);
                             let at = keys.read(cx).active.min(last);
+                            if matches!(key.key.as_str(), "down" | "up") {
+                                keys.read(cx).reveal.ask();
+                            }
                             match key.key.as_str() {
                                 "down" => keys
                                     .update(cx, |finding, _| finding.active = (at + 1).min(last)),
@@ -1020,7 +1031,10 @@ impl RenderOnce for Places {
         };
         // `.results`: GPUI's scroll host (`overflow-y: auto` is its wheel), under an id to keep its offset by.
         let results = el(&STYLES, "results")
-            .on(div().id((id.clone(), "results")).overflow_y_scroll())
+            .on(div()
+                .id((id.clone(), "results"))
+                .overflow_y_scroll()
+                .track_scroll(self.reveal.scroll()))
             .when(!rows.is_empty(), |results| {
                 results.child(
                     El::new()
@@ -1090,6 +1104,7 @@ impl Places {
     ) -> El {
         let t = &self.text;
         let props = &self.props;
+        let reveal = self.reveal.clone();
         let made = made_of(place).is_some();
         let choice = place.choice.as_ref();
         let several = props
@@ -1247,12 +1262,13 @@ impl Places {
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, window, cx| press(index, window, cx)))
             .finish(move |row| {
-                row.aria(Aria {
-                    active: selected,
-                    ..Aria::default()
-                })
-                .observe()
-                .into_any_element()
+                let row = row
+                    .aria(Aria {
+                        active: selected,
+                        ..Aria::default()
+                    })
+                    .observe();
+                Revealed::new(row, selected, &reveal).into_any_element()
             })
             .child(el(&STYLES, "check").tag("span").when(current, |check| {
                 check.glyph(Icon::new(IconName::Check).size(12.))

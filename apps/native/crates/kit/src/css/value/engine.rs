@@ -153,6 +153,8 @@ pub struct Extra {
     pub translate: Option<(Len, Len)>,
     /// `filter: brightness()`, darker than it is.
     pub brightness: Option<f32>,
+    /// `filter: saturate()` and `grayscale()`: how much of its colour is left.
+    pub saturation: Option<f32>,
     /// `border-radius: inherit`.
     pub radius_inherited: bool,
     /// `font-family: inherit`: its parent's fonts, over those a browser's own sheet gives code.
@@ -186,6 +188,8 @@ pub struct Extra {
     pub isolated: Option<bool>,
     /// Whether `position` is other than `static`, so it can lie over what is around it.
     pub positioned: Option<bool>,
+    /// `position: sticky`: laid out where it is, and moved as what scrolls it scrolls, by its insets ([`super::super::sticky`]).
+    pub sticky: Option<bool>,
     /// `pointer-events`: whether the pointer reaches it.
     pub pointer_events: Option<bool>,
     /// `user-select`: whether its words can be selected ([`crate::text::selection`]).
