@@ -4881,3 +4881,61 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
     assert_eq!(pinned.unwrap().found, [1]);
     beside.close(owner);
 }
+
+/// A page that doesn't answer says so from its first load on, and holds nothing of Chrome's own page for it; loaded again
+/// once it answers, it is itself.
+#[test]
+fn a_page_that_does_not_answer_says_so_and_is_empty_until_it_does() {
+    use althar_web::beside::{Beside, Line, PageMove};
+    use std::io::{Read as _, Write as _};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("unanswered", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (server, port) = listener();
+    drop(server);
+    let beside = Beside::new(web.clone(), String::new());
+    let owner = "task_0000000000000000000000000000dead";
+    beside
+        .person_open(owner, &format!("http://127.0.0.1:{port}/shop"))
+        .unwrap();
+    let failed = Some(Line::Failed {
+        host: format!("127.0.0.1:{port}"),
+    });
+    let until = |what: &str, holds: &dyn Fn() -> bool| {
+        let by = Instant::now() + WAIT;
+        while !holds() {
+            assert!(Instant::now() < by, "no {what}: {:?}", beside.state(owner));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let line = || beside.state(owner).and_then(|state| state.line);
+    until("line", &|| line() == failed);
+    // Chrome's page for it loads after it is said, which is no new page.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(line(), failed);
+    let page = beside.page_of(owner).unwrap();
+    let said = web.devtools(page).unwrap().call(
+        "Runtime.evaluate",
+        json!({ "expression": "document.documentElement.children.length", "returnByValue": true }),
+        WAIT,
+    );
+    assert_eq!(said.unwrap()["result"]["value"], 0);
+
+    let server = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let _ = stream.read(&mut [0u8; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<title>Shop</title>");
+        }
+    });
+    beside.person_move(owner, PageMove::Reload);
+    until("page", &|| {
+        beside
+            .state(owner)
+            .is_some_and(|state| state.title == "Shop" && !state.loading)
+    });
+    assert_eq!(line(), None);
+    web.stop();
+}

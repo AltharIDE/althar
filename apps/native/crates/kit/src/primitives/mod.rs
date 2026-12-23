@@ -116,7 +116,9 @@ pub use overlay::{
 };
 pub use panel::Panel;
 pub use path::{Path, spoken_path, visible_path};
-pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
+pub use popover::{
+    HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps, PopoverRoom,
+};
 pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize, ProblemWords};
 pub use provide::{Provide, provided, providing};

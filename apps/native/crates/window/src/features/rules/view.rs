@@ -27,7 +27,9 @@ use althar_kit_setup::{
 use althar_store::screens::locale_compare;
 use althar_words::types::{KindWords, ProjectRulesText};
 use althar_words::words;
-use gpui_kit::{AnyElement, App, IntoElement as _, ParentElement as _, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, FocusHandle, IntoElement as _, ParentElement as _, SharedString, Window,
+};
 use serde_json::json;
 
 use super::command_composer::{CommandAdded, CommandComposer};
@@ -58,6 +60,29 @@ pub struct RulesLook {
     open: Option<Opened>,
     /// The command just added, lit a moment where it landed.
     fresh: Option<String>,
+    /// The buttons that opened something, by what they open: back on the page, the focus goes to the one that did.
+    openers: Vec<(Opened, FocusHandle)>,
+}
+
+impl RulesLook {
+    fn opener(&self, what: Opened) -> Option<FocusHandle> {
+        let found = self.openers.iter().find(|(one, _)| *one == what);
+        found.map(|(_, focus)| focus.clone())
+    }
+}
+
+/// Back on the page, `fresh` lit there, with the focus on what opened what was open.
+fn closing(look: &State<RulesLook>, fresh: Option<String>, window: &mut Window, cx: &mut App) {
+    let opener = look.read(|look| look.open.and_then(|open| look.opener(open)));
+    look.update(|look| {
+        look.open = None;
+        if fresh.is_some() {
+            look.fresh = fresh;
+        }
+    });
+    if let Some(opener) = opener {
+        window.focus(&opener, cx);
+    }
 }
 
 fn option(value: &'static str, label: &'static str) -> SelectOption {
@@ -205,7 +230,7 @@ impl Rules<'_> {
 
     fn close(&self) -> impl Fn(&mut Window, &mut App) + Clone + 'static {
         let look = self.look.clone();
-        move |_, _| look.update(|look| look.open = None)
+        move |window, cx| closing(&look, None, window, cx)
     }
 
     /// Opens something in place of the page. What was lit has been seen: back on the page, it stays as it is.
@@ -214,10 +239,14 @@ impl Rules<'_> {
         what: Opened,
     ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
         let look = self.look.clone();
-        move |_, _, _| {
-            look.set(RulesLook {
-                open: Some(what),
-                fresh: None,
+        move |_, _, cx| {
+            let focus = cx.focus_handle();
+            look.update(|look| {
+                look.open = Some(what);
+                look.fresh = None;
+                if look.opener(what).is_none() {
+                    look.openers.push((what, focus));
+                }
             });
         }
     }
@@ -229,7 +258,7 @@ impl Rules<'_> {
         let (model, look, shown) = (self.model.clone(), self.look.clone(), rules.clone());
         let composer = CommandComposer::new(
             rules.clone(),
-            move |command: CommandAdded, _, _| {
+            move |command: CommandAdded, window, cx| {
                 let CommandAdded {
                     decision,
                     typed,
@@ -238,7 +267,7 @@ impl Rules<'_> {
                 // Said at once against the rules shown; kept against the rules as they are when it is saved.
                 let Added::Commands(commands) = with_command(&shown, decision, &typed, exact)
                 else {
-                    look.update(|look| look.open = None);
+                    closing(&look, None, window, cx);
                     return;
                 };
                 model.change(
@@ -247,10 +276,7 @@ impl Rules<'_> {
                         _ => None,
                     },
                 );
-                look.set(RulesLook {
-                    open: None,
-                    fresh: commands.last().map(command_id),
-                });
+                closing(&look, commands.last().map(command_id), window, cx);
             },
             self.close(),
         );
@@ -438,12 +464,15 @@ impl Rules<'_> {
 
     fn commands(&self, rules: &ProjectRulesView) -> SettingGroup {
         let t = &words().app.settings.rules;
+        let mut add = Button::new("command-open", t.commands.add);
+        if let Some(focus) = self.look.read(|look| look.opener(Opened::Add)) {
+            add = add.track_focus(&focus);
+        }
         let group = SettingGroup::new("rules-commands", t.commands.title)
             .note(t.commands.more)
             .heading_level(HeadingLevel::H3)
             .action(
-                Button::new("command-open", t.commands.add)
-                    .variant(ButtonVariant::Quiet)
+                add.variant(ButtonVariant::Quiet)
                     .size(ButtonSize::Small)
                     .icon(IconName::Plus)
                     .on_click(self.opening(Opened::Add)),
@@ -540,12 +569,16 @@ impl Rules<'_> {
             !rules.allow_everything && rules.permissions != ProjectRulesViewPermissions::Rules;
         let row = |id: &'static str, list, name: &'static str, more: &'static str, note: String| {
             let open = self.opening(Opened::Sandbox(list));
+            let opener = self.look.read(|look| look.opener(Opened::Sandbox(list)));
             SettingRow::new(id, name, move |ids, _, _| {
                 let mut show = Button::new((gpui_kit::ElementId::from(id), "show"), t.show)
                     .variant(ButtonVariant::Quiet)
                     .size(ButtonSize::Small)
                     .aria_label(t.show_named(name))
                     .on_click(open);
+                if let Some(focus) = &opener {
+                    show = show.track_focus(focus);
+                }
                 if let Some(described_by) = ids.described_by {
                     show = show.description(described_by);
                 }
