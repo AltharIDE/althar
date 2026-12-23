@@ -1530,8 +1530,8 @@ literals! {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct CodeFileSince {
     pub commit: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub now: Option<CodeFileSinceNow>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::wire::tri")]
+    pub now: Option<Option<CodeFileSinceNow>>,
     pub said: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]

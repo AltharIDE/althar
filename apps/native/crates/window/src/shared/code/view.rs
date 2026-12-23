@@ -11,7 +11,9 @@ use althar_contract::{CodeFound, CodeText};
 use althar_kit::primitives::{Align, Button, ButtonSize, Menu, MenuItem, SplitButton, provided};
 use althar_kit_reads::code as kit;
 use althar_kit_reads::diff::DiffLine;
-use althar_kit_reads::shell::{CodeShell, FoundNames, ThreadShell};
+use althar_kit_reads::shell::{
+    CodeShell, FoundNames, ThreadShell, ThreadShellProvider, thread_shell,
+};
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
@@ -196,6 +198,21 @@ fn open_code_in(panel: &Rc<CodePanel>, main: &Editor, label: String) -> AnyEleme
         .into_any_element()
 }
 
+/// What is beside the thread, given all the thread's parts are but what opens code.
+#[derive(IntoElement)]
+struct OnTop {
+    code: Rc<CodeShell>,
+    child: AnyElement,
+}
+
+impl RenderOnce for OnTop {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut shell = (*thread_shell()).clone();
+        shell.code = Some(self.code);
+        ThreadShellProvider::new(Rc::new(shell), self.child)
+    }
+}
+
 /// The editors here that open a workspace elsewhere's files, by the workspace's id here; none for one they can't.
 type EditorsOf = Rc<dyn Fn(&str) -> Option<Rc<dyn WorkspaceEditors>>>;
 
@@ -226,6 +243,8 @@ struct Beside {
     /// The names as the wire has them, by the kit's key for each: what a press on a chip opens.
     wire: RefCell<HashMap<SharedString, CodeFound>>,
     open: RefCell<Option<Rc<CodePanel>>>,
+    /// What is under it beside the thread, which goes as another file is opened from the thread, or all is closed.
+    clear_under: RefCell<Option<Rc<dyn Fn()>>>,
     /// The item the one open was pressed in, where it was pressed in the thread.
     from: RefCell<Option<String>>,
     steps: RefCell<Option<Steps>>,
@@ -264,6 +283,7 @@ impl CodeBeside {
             asked: RefCell::default(),
             wire: RefCell::default(),
             open: RefCell::default(),
+            clear_under: RefCell::default(),
             from: RefCell::default(),
             steps: RefCell::default(),
             peeked: RefCell::default(),
@@ -298,19 +318,37 @@ impl CodeBeside {
         was
     }
 
-    fn open(&self, found: CodeFound) {
-        let panel = self.reads(found);
+    /// What opens under it, as the screen's documents do, goes by this.
+    pub fn set_clear_under(&self, clear: impl Fn() + 'static) {
+        *self.0.clear_under.borrow_mut() = Some(Rc::new(clear));
+    }
+
+    /// Whether the one open is on top of what it was opened from, which is there again once it goes back.
+    pub fn is_on_top(&self) -> bool {
+        (self.0.open.borrow().as_ref()).is_some_and(|panel| panel.on_top())
+    }
+
+    fn clears_under(&self) {
+        let clear = self.0.clear_under.borrow().clone();
+        if let Some(clear) = clear {
+            clear();
+        }
+    }
+
+    /// `on_top`: opened from what is beside the thread, over it; from the thread, in its place.
+    fn open(&self, found: CodeFound, on_top: bool) {
+        let panel = self.reads(found, on_top);
+        if !on_top {
+            self.clears_under();
+        }
         self.0.from.take();
         *self.0.open.borrow_mut() = Some(Rc::new(panel));
         self.0.scope.changed();
     }
 
-    fn reads(&self, found: CodeFound) -> CodePanel {
+    fn reads(&self, found: CodeFound, on_top: bool) -> CodePanel {
         self.0.host.panel(
-            CodeOpen {
-                found,
-                on_top: false,
-            },
+            CodeOpen { found, on_top },
             self.0.task_id.borrow().as_deref(),
             self.0.choice.clone(),
             self.0.editors.clone(),
@@ -318,9 +356,9 @@ impl CodeBeside {
     }
 
     /// Opens a name that wasn't a chip, as one of several of a name, once it is found.
-    fn open_by_name(&self, name: &str) {
+    fn open_by_name(&self, name: &str, on_top: bool) {
         let me = self.clone();
-        self.0.host.open_by_name(name, move |found| me.open(found));
+        (self.0.host).open_by_name(name, move |found| me.open(found, on_top));
     }
 
     /// What a text's `names` name: none while they are looked for.
@@ -362,8 +400,25 @@ impl CodeBeside {
         Some(given)
     }
 
+    /// `child`, beside the thread: the code its words name opens over it, with the way back to it.
+    pub fn over(&self, child: impl IntoElement) -> AnyElement {
+        OnTop {
+            code: Rc::new(self.code_shell(true)),
+            child: child.into_any_element(),
+        }
+        .into_any_element()
+    }
+
     /// What the thread's parts are given of its code.
     pub fn shell(&self) -> ThreadShell {
+        ThreadShell {
+            code: Some(Rc::new(self.code_shell(false))),
+            ..ThreadShell::default()
+        }
+    }
+
+    /// `on_top`: for the parts beside the thread, whose files open over them.
+    pub fn code_shell(&self, on_top: bool) -> CodeShell {
         let (finds, opens, names, edits, closes, peeks) = (
             self.clone(),
             self.clone(),
@@ -380,28 +435,27 @@ impl CodeBeside {
             .and_then(|panel| as_kit::<kit::FoundCode>(panel.found()))
             .map(|found| kit::code_key(&found));
         let main = self.0.host.editors().list().main();
-        ThreadShell {
-            code: Some(Rc::new(CodeShell {
-                found: Rc::new(move |names, _, _| finds.found(names)),
-                peek: Rc::new(move |found, _, _, _| peeks.peek(found)),
-                open: Rc::new(move |found, chip, _, _| {
-                    opens.press(found);
-                    *opens.0.from.borrow_mut() = chip.and_then(|chip| opens.said_in(chip));
-                }),
-                open_by_name: Some(Rc::new(move |name, _, _, _| names.open_by_name(name))),
-                open_in_editor: main.map(|main| {
-                    Rc::new(move |found: &kit::FoundCode, _: &mut Window, _: &mut App| {
-                        if let Some(found) = edits.wire_of(found) {
-                            edits.0.host.editors().open(&main.id, &found);
-                        }
-                    }) as _
-                }),
-                opened,
-                close: Some(Rc::new(move |_, _| {
-                    closes.close();
-                })),
+        CodeShell {
+            found: Rc::new(move |names, _, _| finds.found(names)),
+            peek: Rc::new(move |found, _, _, _| peeks.peek(found, on_top)),
+            open: Rc::new(move |found, chip, _, _| {
+                opens.press(found, on_top);
+                *opens.0.from.borrow_mut() = chip.and_then(|chip| opens.said_in(chip));
+            }),
+            open_by_name: Some(Rc::new(move |name, _, _, _| {
+                names.open_by_name(name, on_top)
             })),
-            ..ThreadShell::default()
+            open_in_editor: main.map(|main| {
+                Rc::new(move |found: &kit::FoundCode, _: &mut Window, _: &mut App| {
+                    if let Some(found) = edits.wire_of(found) {
+                        edits.0.host.editors().open(&main.id, &found);
+                    }
+                }) as _
+            }),
+            opened,
+            close: Some(Rc::new(move |_, _| {
+                closes.close();
+            })),
         }
     }
 
@@ -409,9 +463,9 @@ impl CodeBeside {
         self.0.wire.borrow().get(&kit::code_key(found)).cloned()
     }
 
-    fn press(&self, found: &kit::FoundCode) {
+    fn press(&self, found: &kit::FoundCode, on_top: bool) {
         if let Some(found) = self.wire_of(found) {
-            self.open(found);
+            self.open(found, on_top);
         }
     }
 
@@ -479,13 +533,13 @@ impl CodeBeside {
         let open = key.as_ref().map(|key| (from.as_deref(), key.as_ref()));
         let named = names[step_among(&names, open, forward)?].clone();
         let found = self.0.wire.borrow().get(named.key.as_str()).cloned()?;
-        self.open(found);
+        self.open(found, false);
         *self.0.from.borrow_mut() = Some(named.said_in.clone());
         Some(named.said_in)
     }
 
     /// The peek over a name: its lines as it first shows, where they were read from, and the ways on (`CodePeekOf`).
-    fn peek(&self, found: &kit::FoundCode) -> AnyElement {
+    fn peek(&self, found: &kit::FoundCode, on_top: bool) -> AnyElement {
         let Some(wire) = self.wire_of(found) else {
             return div().into_any_element();
         };
@@ -495,7 +549,7 @@ impl CodeBeside {
             Some((_, panel)) => panel,
             None => {
                 let mode = first_mode(&wire);
-                let panel = Rc::new(self.reads(wire));
+                let panel = Rc::new(self.reads(wire, on_top));
                 panel.choose_mode(mode);
                 *self.0.peeked.borrow_mut() = Some((key.clone(), panel.clone()));
                 panel
@@ -505,7 +559,7 @@ impl CodeBeside {
         let mut peek = kit::CodePeek::new(
             SharedString::from(format!("peek:{key}")),
             found.clone(),
-            move |name, _, _| goes.open_by_name(name),
+            move |name, _, _| goes.open_by_name(name, false),
         )
         .place(panel.where_from(Timestamp::now()).map(place_of));
         peek = match panel.read() {
@@ -516,7 +570,7 @@ impl CodeBeside {
         // Not from the coordinator's, which has no task: there a press on the name is the one way beside.
         if self.0.task_id.borrow().is_some() {
             let (opens, found) = (self.clone(), found.clone());
-            peek = peek.on_beside(move |_, _| opens.press(&found));
+            peek = peek.on_beside(move |_, _| opens.press(&found, on_top));
         }
         if let Some(main) = self.0.host.editors().list().main()
             && matches!(found, kit::FoundCode::File(_))
@@ -551,21 +605,28 @@ impl CodeBeside {
         let panel = self.0.open.borrow().clone()?;
         let shown: kit::FoundCode = as_kit(panel.found())?;
         let (modes, goes, closes) = (panel.clone(), self.clone(), self.clone());
+        let (on_top, backs) = (panel.on_top(), self.clone());
         let on_key = panel_keys(&panel, &shown);
         let mut drawn = kit::CodePanel::new(
             SharedString::from(format!("code:{}", kit::code_key(&shown))),
             shown,
             kit_mode(panel.mode()),
             move |mode, _, _| modes.choose_mode(own_mode(mode)),
-            move |name, _, _| goes.open_by_name(name),
+            move |name, _, _| goes.open_by_name(name, on_top),
             move |_, _| {
                 closes.close();
+                closes.clears_under();
             },
         )
         .compact(width < 540.)
         .nav(self.nav())
         .place(panel.where_from(now).map(place_of))
         .on_key_down(on_key);
+        if on_top {
+            drawn = drawn.on_back(move |_, _| {
+                backs.close();
+            });
+        }
         drawn = drawn.image(pictures(
             "code-pictures",
             &self.0.workspace,
@@ -616,6 +677,6 @@ impl CodeBeside {
             };
             drawn = drawn.actions([open_code_in(&panel, &main, label)]);
         }
-        Some(drawn.into_any_element())
+        Some(self.over(drawn))
     }
 }

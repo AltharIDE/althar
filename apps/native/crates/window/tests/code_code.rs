@@ -453,6 +453,34 @@ fn says_the_branch_of_the_repository_its_path_is_in_and_when_it_was_said() {
     assert_eq!(where_of(None, &found(retry()), now), None);
 }
 
+/// The lines a message named: followed to where they are now, and where they were rewritten since, shown as they were.
+#[test]
+fn opens_lines_rewritten_since_as_they_were_when_said() {
+    let since = |now: Value| {
+        let mut file = retry();
+        file["line"] = json!(2);
+        file["since"] = json!({ "commit": "abc1234", "said": "2026-10-18T16:40:00.000Z" });
+        if now != json!("nothing said") {
+            file["since"]["now"] = now;
+        }
+        match found(file) {
+            CodeFound::CodeFile(file) => file,
+            other => panic!("{other:?}"),
+        }
+    };
+    let opens = |file: &CodeFile| first_mode(&CodeFound::CodeFile(file.clone()));
+    let rewritten = since(Value::Null);
+    assert_eq!(opens(&rewritten), CodeMode::Then);
+    assert_eq!(mark_of(&rewritten, CodeMode::Then), Some((2, 2)));
+    assert_eq!(mark_of(&rewritten, CodeMode::Now), None);
+    let moved = since(json!({ "line": 3 }));
+    assert_eq!(opens(&moved), CodeMode::Now);
+    assert_eq!(mark_of(&moved, CodeMode::Now), Some((3, 3)));
+    let still = since(json!("nothing said"));
+    assert_eq!(opens(&still), CodeMode::Now);
+    assert_eq!(mark_of(&still, CodeMode::Now), Some((2, 2)));
+}
+
 /// Nothing kept, a panel starts by the window it is first drawn in, and stays as the window is made wider.
 #[test]
 fn a_bench_starts_by_the_window_it_is_first_drawn_in() {
