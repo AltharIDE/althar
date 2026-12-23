@@ -506,7 +506,7 @@ impl RenderOnce for Menu {
             });
 
         let panel = pop.shown.then(|| {
-            let theme = cx.theme().tokens;
+            let theme = super::retheme::page(cx);
             let viewport = window.viewport_size();
             let available = placed.get().map(|placed| placed.available);
             let max_width =
