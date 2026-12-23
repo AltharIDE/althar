@@ -778,8 +778,9 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 .when(!option.disabled, |item| item.cursor_pointer())
                 .when(checked, |item| item.font_weight(gpui_kit::FontWeight(550.)))
                 .when(place == at, |item| item.bg(colour(theme.hover_paper)))
-                .on_hover(move |hovered, window, cx| {
-                    if *hovered {
+                // Heard only of the pointer's own moves: a row the keys bring under a resting one doesn't take their place.
+                .on_mouse_move(move |_, window, cx| {
+                    if hover.read(cx).active != place {
                         hover.update(cx, |search, _| search.active = place);
                         window.refresh();
                     }

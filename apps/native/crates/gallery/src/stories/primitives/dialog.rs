@@ -9,6 +9,7 @@ pub fn register(registry: &mut Registry) {
     registry.component("src/primitives/Dialog/Dialog.tsx", "Dialog", dialog);
     registry.story("primitives-dialog--handing-on", handing_on);
     registry.story("primitives-dialog--stepping-back", stepping_back);
+    registry.story("primitives-dialog--giving-focus-back", giving_focus_back);
 }
 
 /// `SteppingBack`: two pages of one dialog, its render's `useState` keeping which; on the second, Back and Escape
@@ -53,6 +54,44 @@ fn stepping_back(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement
         );
     }
     dialog.into_any_element()
+}
+
+/// `GivingFocusBack`: a button opens the dialog, which goes once closed, as its render's `useState` keeps.
+fn giving_focus_back(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let shown = window.use_keyed_state((id.clone(), "shown"), cx, |_, _| false);
+    let show = |to: bool| {
+        let shown = shown.clone();
+        move |window: &mut Window, cx: &mut App| {
+            shown.update(cx, |shown, _| *shown = to);
+            window.refresh();
+        }
+    };
+    let (open, close) = (show(true), show(false));
+    let on_close = props.handler("onClose");
+    let dialog = shown.read(cx).then(|| {
+        Dialog::new(
+            (id.clone(), "dialog"),
+            props.text("title"),
+            move |window, cx| {
+                if let Some(on) = &on_close {
+                    on.call(());
+                }
+                close(window, cx);
+            },
+        )
+        .props(props.de::<DialogProps>())
+        .actions((props.nodes("actions").into_iter()).map(IntoElement::into_any_element))
+    });
+    div()
+        .flex()
+        .items_start()
+        .child(
+            Button::new((id, "open"), "Hand it over")
+                .on_click(move |_, window, cx| open(window, cx)),
+        )
+        .children(dialog)
+        .into_any_element()
 }
 
 /// Which of `HandingOn`'s dialogs shows.
