@@ -454,6 +454,16 @@ impl Controller {
         self.options.store.list()
     }
 
+    /// A workspace by its id, as saved; one forgotten while a window is still open on it, as that window has it, so the
+    /// window never passes for this computer's.
+    pub fn saved_or_open(&self, id: &str, window: Option<Owner>) -> Option<RemoteWorkspace> {
+        let saved = (self.list().ok()).and_then(|all| all.into_iter().find(|one| one.id == id));
+        saved.or_else(|| {
+            let on = self.state(window?).current.workspace().cloned();
+            on.filter(|one| one.id == id)
+        })
+    }
+
     /// A paired workspace's relay names, as its connection said them: only names a relay would read.
     pub fn relayed(&self, id: &str, relays: &[String]) -> Result<(), String> {
         if !are_relay_names(relays) {

@@ -174,18 +174,6 @@ pub fn gone_badly(reason: &str) -> bool {
     .contains(&reason)
 }
 
-/// Why a process stopped, as Electron would say it, from how it exited: none for a clean exit or one Althar killed.
-pub fn gone_reason(code: Option<i32>, signal: Option<i32>) -> Option<&'static str> {
-    match (code, signal) {
-        // SIGTERM and SIGKILL are Althar's own.
-        (_, Some(15 | 9)) => Some("killed"),
-        (_, Some(_)) => Some("crashed"),
-        (Some(0), None) => None,
-        (Some(_), None) => Some("abnormal-exit"),
-        (None, None) => None,
-    }
-}
-
 /// A frame of a V8 stack, as posthog-node's parser reads one: `at fn (file:line:col)` or `at file:line:col`.
 fn frame_of_line(line: &str) -> Option<Value> {
     let line = line.trim();
@@ -1045,9 +1033,6 @@ mod tests {
         );
         assert!(runtime_thrown(&Value::Null).is_none());
         assert!(gone_badly("crashed") && !gone_badly("clean-exit") && !gone_badly("killed"));
-        assert_eq!(gone_reason(Some(1), None), Some("abnormal-exit"));
-        assert_eq!(gone_reason(None, Some(11)), Some("crashed"));
-        assert_eq!(gone_reason(Some(0), None), None);
     }
 
     fn dump(kind: Option<&str>) -> Vec<u8> {

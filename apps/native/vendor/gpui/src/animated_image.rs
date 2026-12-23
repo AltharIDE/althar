@@ -116,9 +116,9 @@ impl AnimatedImage {
         let shown = first.frame.context("no frame could be decoded")?;
         // A round that ends after one frame has nothing to move.
         let second = decode(&bytes, format, Some(1), first.frames, first.place);
-        let Some(next) = second.frame else {
+        if second.frame.is_none() {
             return Ok(None);
-        };
+        }
         let (width, height) = shown.buffer().dimensions();
         Ok(Some(Arc::new(Self {
             bytes,
@@ -130,9 +130,10 @@ impl AnimatedImage {
                 count: 0,
                 since: None,
                 seen: None,
-                next: Next::Ready(next, second.from),
-                place: second.place,
-                frames: second.frames,
+                // Not in sight yet, as one far down a page may never be: it keeps the frame it stands at alone.
+                next: Next::Unread,
+                place: second.from,
+                frames: None,
                 wakes: HashMap::default(),
             }),
         })))
@@ -526,6 +527,8 @@ mod tests {
         let full = full(&bytes);
         assert_eq!(full.len(), 100);
         let animation = picture(&bytes, AnimatedFormat::Gif);
+        // Until it is in sight, the one it stands at.
+        assert_eq!(animation.held(), (1, false));
         let (window, image) = open(&animation, 0., cx);
         for step in 0..230 {
             let (shown, count) = animation.shown();

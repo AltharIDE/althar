@@ -14,6 +14,8 @@ use futures_lite::AsyncReadExt as _;
 use gpui_kit::AsyncApp;
 use gpui_kit::http_client::HttpClient;
 
+use crate::pages::{kind_of, save_as};
+
 fn extension_of(kind: Kind) -> &'static str {
     match kind {
         Kind::Png => "png",
@@ -67,14 +69,15 @@ pub(crate) async fn original(address: &str, client: Arc<dyn HttpClient>) -> Opti
 }
 
 /// Where the person has it go; none where they call it off.
-async fn chosen(name: &str, cx: &AsyncApp) -> Option<PathBuf> {
+async fn chosen(name: &str, kind: Kind, cx: &AsyncApp) -> Option<PathBuf> {
+    let extension = extension_of(kind);
+    let called = words()
+        .main
+        .app
+        .save_picture
+        .kind(&extension.to_uppercase());
     let folder = althar_shell::system::open::downloads();
-    #[cfg(feature = "test-hooks")]
-    if let Some(into) = crate::hooks::saved_into(&folder.join(name)) {
-        return Some(into.join(name));
-    }
-    let asked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(name)));
-    asked.await.ok()?.ok()?
+    save_as(&folder, name, kind_of(called, extension), cx).await
 }
 
 /// Written aside in the same folder, then moved into place whole: the name chosen never holds half a picture, and a failed
@@ -113,7 +116,7 @@ pub async fn save(
     let Some((kind, bytes)) = read.and_then(|bytes| Some((Kind::of(&bytes)?, bytes))) else {
         return PictureKept::Failed(said.not_found.to_owned());
     };
-    let Some(to) = chosen(&file_name(&name, kind), &cx).await else {
+    let Some(to) = chosen(&file_name(&name, kind), kind, &cx).await else {
         return PictureKept::Cancelled;
     };
     let writing = cx
