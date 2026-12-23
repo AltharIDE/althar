@@ -154,10 +154,12 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/primitives/tabbing.rs", "AreaBound", Stays),
     ("kit/src/primitives/tabbing.rs", "Bound", Stays),
     ("kit/src/primitives/tabbing.rs", "Heard", Stays),
+    ("kit/src/primitives/side_panel.rs", "OPENED", Event),
     ("kit/src/theme.rs", "Over", Event),
     ("kit/src/theme.rs", "Shown", Event),
     ("kit/src/theme.rs", "Theme", Event),
     ("window/src/features/browser/host.rs", "Host", Event),
+    ("window/src/features/canvases/model.rs", "SHOWN", Event),
     ("window/src/features/foot/view.rs", "Feet", Stays),
     (
         "window/src/features/workspaces/behind_view.rs",
