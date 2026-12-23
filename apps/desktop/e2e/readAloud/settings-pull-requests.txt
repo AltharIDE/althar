@@ -1,0 +1,92 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "settings"
+button "close settings"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+switch "keep awake" on=true
+button "keep awake while work runs"
+switch "notifications" on=true
+button "notifications when you’re away"
+switch "sound" on=false
+button "sound silent"
+switch "cpu and memory" on=true
+button "cpu and memory in the bar"
+navigation "settings"
+list
+listitem
+button "agents"
+listitem
+button "mcp servers"
+listitem
+button "skills"
+listitem
+button "instructions"
+listitem
+button "code hosts and trackers"
+list
+listitem
+button "tasks"
+listitem
+button "pull requests" focused
+listitem
+button "computers"
+listitem
+button "work on this computer"
+listitem
+button "notifications"
+listitem
+button "appearance"
+listitem
+button "editor and browser"
+list
+listitem
+button "about althar"
+region "pull requests"
+heading "pull requests" level=1
+region "from your team"
+heading "from your team" level=2
+text "post reviews of my team s pull requests without asking pull requests from outside the team still wait for you"
+switch "post reviews of my team’s pull requests without asking" on=false
+text "when i say run it on code from outside the team it still runs only once you say run it"
+radiogroup "when i say run it on code from outside the team"
+radio "ask each time" on=true
+radio "run safely" on=false
+radio "trust fully" on=false
+region "commits"
+heading "commits" level=2
+text "althar as co author"
+switch "althar as co-author" on=true
+text "on your commits and pull requests you stay the author"
+figure "a commit as github shows it"
+text "retry the checkout call with backoff wraps the upstream call in a jittered retry three tries at most and only for 0 0 and timeouts co authored by althar 0 altharai users noreply github com you and althar committed 0 minutes ago 0e0c0a pull requests end with opened by"
+link "althar"
+region "reviews"
+heading "reviews" level=2
+text "review seal on pull requests"
+button "more about review seal on pull requests"
+switch "review seal on pull requests" on=true
+figure "a pull request as github shows it"
+text "retry the checkout call with backoff 0"
+image "reviewed by gpt-0 sol in 0 passes, at 0e0c0a"
+text "the checkout call failed the whole order on one dropped connection it now retries with jittered backoff three tries at most and only for 0 0 and timeouts reviewed by gpt 0 sol in 0 passes at 0e0c0a"
+radiogroup "seal"
+radio "ring" on=true
+radio "wax" on=false
+radio "colophon" on=false

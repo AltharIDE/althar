@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -205,11 +205,12 @@ const aged = windows ? undefined : agedWords()
 if (aged !== undefined) console.warn(`${process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : ''}${aged}`)
 buildBundles()
 const macFeeds: Array<string> = []
+const named: Array<{ readonly symbols: string; readonly program: string }> = []
 for (const arch of arches) {
   const programs = buildPrograms(arch)
   // What names a crash of this very build, beside the packages and in none of them.
   const symbols = keepSymbols(programs, join(out, 'symbols'), `${productName}-${version}-${process.platform}-${arch}`)
-  assertNames(symbols, join(programs, windows ? 'althar-native.exe' : 'althar-native'))
+  named.push({ symbols, program: join(programs, windows ? 'althar-native.exe' : 'althar-native') })
   if (mac) {
     const made = macBuild(productName, version, arch)
     const app = join(dist, made.folder, `${productName}.app`)
@@ -273,3 +274,6 @@ if (mac && !folderOnly) {
   if (!existsSync(feed)) throw new Error('The packages are missing latest-mac.yml')
   process.stdout.write(`${feed}\n`)
 }
+// Said before the symbols are read, so that a runner tries the packages even where those name nothing (native-package.yml).
+if (process.env.GITHUB_OUTPUT !== undefined) appendFileSync(process.env.GITHUB_OUTPUT, 'made=true\n')
+for (const { symbols, program } of named) assertNames(symbols, program)

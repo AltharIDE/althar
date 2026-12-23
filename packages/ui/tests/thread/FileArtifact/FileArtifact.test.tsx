@@ -1,4 +1,6 @@
 import { render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -95,5 +97,10 @@ describe('FileArtifact', () => {
     const wide = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
     rerender(<FileArtifact path="wide.csv" kind="CSV" table={{ head: wide, rows: [wide] }} counting={false} />)
     expect(screen.getByText('1 more column')).toBeInTheDocument()
+  })
+
+  it('cuts its preview without letting focus scroll it: its button stands past the foot of what shows', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/thread/FileArtifact/FileArtifact.module.css'), 'utf8')
+    expect(/^\.preview \{[^}]*\}/m.exec(css)?.[0]).toMatch(/overflow: clip;/)
   })
 })

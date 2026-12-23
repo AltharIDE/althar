@@ -451,6 +451,10 @@ impl<E: Element> Drawable<E> {
                             self.element.write_a11y_info(&mut node);
                             let shown = window.paint_scale().map_bounds(bounds);
                             pushed_a11y_node = window.a11y.push(node_id, node, shown);
+                            if pushed_a11y_node {
+                                let view = window.rendered_entity_stack.last().copied();
+                                window.a11y.nodes.opened_by(view);
+                            }
                             #[cfg(debug_assertions)]
                             if pushed_a11y_node {
                                 let view = window

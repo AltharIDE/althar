@@ -178,12 +178,15 @@ impl RenderOnce for TitleBar {
         } else if let Some(start) = buttons(Side::Start) {
             bar = bar.element(start);
         }
+        // Over what is at the end where the bar is too narrow for both: CSS paints what is positioned, as the tabs in it
+        // are, after what comes later and isn't, where the engine paints in the tree's order.
         let start = self
             .children
             .into_iter()
             .fold(el(&STYLES, "start").tag("div"), |start, child| {
                 start.element(child)
-            });
+            })
+            .style("z-index", "1");
         bar = bar.child(start);
         if !self.end.is_empty() {
             let end = self

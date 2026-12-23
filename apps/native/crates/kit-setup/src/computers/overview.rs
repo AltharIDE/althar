@@ -10,6 +10,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Brand, Icon, IconName},
@@ -41,6 +42,7 @@ use super::{
 use crate::{
     SettingGroup,
     cloud::{CloudLine, CloudUse},
+    control_center::focus_where_lost,
     preferences::AtOnceMachine,
 };
 
@@ -545,12 +547,22 @@ fn add_tile(
 /// A module's page in the panel: the way back (named `back`), its title, and what it holds.
 pub(super) fn detail(
     id: &ElementId,
-    title: &str,
+    // Its title, and what it says beside it.
+    (title, aside): (&str, &'static str),
     back: &'static str,
-    aside: &'static str,
     on_back: Option<Then>,
     children: Vec<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> El {
+    // Opened out from a module, which went with the focus: it lands on the title, so a screen reader says where it is.
+    // Once, as it is first drawn, and only where focus is on nothing.
+    let title_focus = focus_handle(&sub(id, "title-focus"), window, cx);
+    let opened = window.use_keyed_state(sub(id, "title-shown"), cx, |_, _| false);
+    if !*opened.read(cx) {
+        opened.update(cx, |opened, _| *opened = true);
+        focus_where_lost(&title_focus, window, cx);
+    }
     let mut button =
         IconButton::new(sub(id, "back"), IconName::ChevronL, back).size(IconButtonSize::Small);
     if let Some(on_back) = on_back {
@@ -568,11 +580,12 @@ pub(super) fn detail(
                 .on(div().id(sub(id, "head")).role(Role::Banner))
                 .observed()
                 .child(el(&CONTROL, "back").styling(button))
-                .child(el(&CONTROL, "detailTitle").styling(Heading::new(
-                    sub(id, "title"),
-                    HeadingLevel::H2,
-                    title.to_string(),
-                )))
+                .child(
+                    el(&CONTROL, "detailTitle").styling(
+                        Heading::new(sub(id, "title"), HeadingLevel::H2, title.to_string())
+                            .focus(&title_focus),
+                    ),
+                )
                 .child(el(&CONTROL, "detailAside").tag("span").text(aside)),
         );
     for child in children {

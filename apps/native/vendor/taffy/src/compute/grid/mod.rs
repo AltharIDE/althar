@@ -123,6 +123,11 @@ fn compute_container_constants<Tree: LayoutGridContainer>(
         .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
+    // Its flex base size isn't clamped by its own least and largest widths, even where they are one.
+    let (min_size, max_size) = match inputs.measures_base_size() {
+        true => (Size { width: None, ..min_size }, Size { width: None, ..max_size }),
+        false => (min_size, max_size),
+    };
     let preferred_size = if inputs.sizing_mode == SizingMode::InherentSize {
         style
             .size()

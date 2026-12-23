@@ -45,6 +45,10 @@ const LINE: f32 = 1.45;
 const AREA_LINE: f32 = 1.5;
 /// `.area { padding: 7px 10px }`.
 const AREA_PAD_Y: f32 = 7.;
+/// How wide an area is where nothing says: a browser's twenty columns of the kit's words at their size, and its padding.
+const AREA_WIDE: f32 = 190.;
+/// What the line an area stands on has under its baseline, in the kit's words at their size.
+const AREA_UNDER: f32 = 4.5;
 
 /// A field's size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -724,14 +728,17 @@ impl RenderOnce for Field {
             .min_w(px(0.))
             // In a row, whose control column is a block, a field is as wide as its letters, as an `inline-block` is:
             // GPUI lays a block's children out as blocks, which would fill it.
-            .when(row.is_some() && !self.area, |field| {
-                field.w(px(input_width(
-                    Family::Sans,
-                    20,
-                    font,
-                    window.scale_factor(),
-                ) + if large { 24. } else { 20. }))
+            .when(row.is_some(), |field| {
+                field.w(px(match self.area {
+                    true => AREA_WIDE,
+                    false => {
+                        let words = input_width(Family::Sans, 20, font, window.scale_factor());
+                        words + if large { 24. } else { 20. }
+                    }
+                }))
             })
+            // An area stands on its line's baseline there, what the line has under it left below.
+            .when(row.is_some() && self.area, |field| field.mb(px(AREA_UNDER)))
             .rounded(px(7.))
             .bg(colour(if disabled { theme.n_2 } else { theme.paper }))
             .shadow(vec![BoxShadow {
