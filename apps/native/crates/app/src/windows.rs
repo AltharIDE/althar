@@ -141,7 +141,7 @@ impl Shell {
         }
     }
 
-    /// Althar's icon clicked on the Dock: with no window open, one opens.
+    /// Althar's icon clicked on the Dock: with no window open, one opens, whatever panel round the notch is.
     pub(crate) fn reopened(self: &Rc<Shell>, cx: &mut App) {
         if self.windows.open.borrow().is_empty() && !self.quitting.get() {
             self.open_here(cx);
@@ -464,6 +464,11 @@ impl Shell {
         self.services.usage().window_opened();
         self.count_windows();
         self.refocus(cx);
+        if let Some(token) = althar_shell::activation::take()
+            && !quiet::on()
+        {
+            let _ = (window.handle).update(cx, |_, window, _| window.activate_window_with(token));
+        }
         let view = window.frame.read(cx).shown().clone();
         if id == HERE {
             pages::show_beside(view.clone(), cx);
@@ -602,7 +607,12 @@ impl Shell {
         #[cfg(feature = "test-hooks")]
         hooks::came_forward();
         if !quiet::on() {
-            let _ = (window.handle).update(cx, |_, window, _| window.activate_window());
+            // By the click it comes forward for, where that was on something of the desktop's.
+            let token = althar_shell::activation::take();
+            let _ = (window.handle).update(cx, |_, window, _| match token {
+                Some(token) => window.activate_window_with(token),
+                None => window.activate_window(),
+            });
         }
         quiet::activate(cx);
     }

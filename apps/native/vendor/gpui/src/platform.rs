@@ -1362,6 +1362,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
     fn activate(&self);
+    /// Activates the window by a token another program was given for it (`XDG_ACTIVATION_TOKEN`), as a
+    /// notification's daemon or a launcher hands one over with a click. Only Wayland has them.
+    fn activate_with(&self, _token: String) {
+        self.activate();
+    }
     /// Requests that the operating system draw attention to this window.
     fn request_attention(&self) {}
     fn is_active(&self) -> bool;
