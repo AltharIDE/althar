@@ -118,10 +118,13 @@ pub(crate) fn moving_card(
     })
 }
 
+/// What draws a card again, pressing nothing, to fade where it stood once it's gone.
+pub(crate) type StillCopy = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
 /// A card's key among the board's, and its still copy for when it goes.
 pub(crate) struct Moves {
     pub key: SharedString,
-    pub copy: Option<Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>>,
+    pub copy: Option<StillCopy>,
 }
 
 /// A card's or row's title: with `on_open`, the button that opens the card; without, its words. At most two lines show; the whole
