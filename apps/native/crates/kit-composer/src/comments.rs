@@ -357,6 +357,9 @@ fn card_words(comment: &ComposerComment) -> SharedString {
     parts.join(" ").into()
 }
 
+/// The corners of the card's crop, as `.crop` has them: an `<img>`'s own on the web, the picture's in it here.
+const CROP_CORNER: f32 = 6.;
+
 /// What a comment is on, as the lead gets it: the spot as cropped, what was said, and every fact of it.
 #[derive(IntoElement)]
 pub struct CommentCard {
@@ -396,6 +399,7 @@ impl RenderOnce for CommentCard {
                                 .top_0()
                                 .left_0()
                                 .size_full()
+                                .rounded(px(CROP_CORNER))
                                 .object_fit(ObjectFit::Fill)
                                 .into_any_element(),
                             None => El::new().into_any_element(),

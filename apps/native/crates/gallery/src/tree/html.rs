@@ -664,6 +664,17 @@ fn definite(len: Len, em: f32) -> DefiniteLength {
     }
 }
 
+/// Whether a node is a kit component over all of what holds it (`Registry::over`).
+fn is_over(node: &Node) -> bool {
+    let element = match &node.what {
+        super::props::What::Value(value) => value.element(),
+        super::props::What::Story => None,
+    };
+    element.is_some_and(|element| {
+        (element.module()).is_some_and(|module| registry().is_over(module, &element.name))
+    })
+}
+
 /// Whether a node is only white space, which a flex or grid container drops.
 fn blank(node: &Node) -> bool {
     node.text().is_some_and(|text| text.trim().is_empty())
@@ -727,6 +738,8 @@ fn grid(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
             .apply_container(part, em)
             .children(nodes.into_iter().map(IntoElement::into_any_element));
     }
+    // What is over the grid is laid by its own insets, and takes no cell.
+    let (over, nodes): (Vec<Node>, Vec<Node>) = nodes.into_iter().partition(is_over);
     let across = css.justify_items.unwrap_or(Align::Stretch);
     let down = css.align_items.unwrap_or(Align::Stretch);
     // Rows share what room the grid has beyond them, as `align-content: normal` stretches auto rows.
@@ -763,7 +776,7 @@ fn grid(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
         }
         part = part.child(row);
     }
-    part
+    part.children(over.into_iter().map(IntoElement::into_any_element))
 }
 
 /// A grid cell holding `child`, placed across and down in it.
