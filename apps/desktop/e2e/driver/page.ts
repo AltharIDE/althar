@@ -179,7 +179,10 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
       return window
     },
   }
-  return { app: { ...app, close: () => app.close().finally(() => rmSync(folder, { recursive: true, force: true })) }, inside }
+  const cleared: App = { ...app, close: () => app.close().finally(() => rmSync(folder, { recursive: true, force: true })) }
+  // The same app to all that asks it by itself.
+  NATIVE.set(cleared, asks)
+  return { app: cleared, inside }
 }
 
 const electronInside = async (app: App): Promise<Inside> => {

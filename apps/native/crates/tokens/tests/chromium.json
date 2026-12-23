@@ -3,7 +3,7 @@
   "sources": {
     "packages/ui/src/styles/tokens.css": "a92266dbce084205",
     "packages/ui/src/styles/dark.css": "e4b993ff5151fc0c",
-    "packages/ui/src/styles/base.css": "1967695dbbae06db",
+    "packages/ui/src/styles/base.css": "3124b8b8a580cb4e",
     "packages/ui/src/home/EdgeSheet/EdgeSheet.module.css": "2cfb981afd435c4e"
   },
   "light": {

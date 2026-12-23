@@ -79,7 +79,7 @@ export function AsideCard({ task, title, state, result, onOpen, ref, text }: Asi
           {t.state[state]}
         </span>
       </div>
-      <p className={s.title} id={titleId} title={title}>
+      <p dir="auto" className={s.title} id={titleId} title={title}>
         {title}
       </p>
       {said !== undefined && <p className={s.result}>{said}</p>}

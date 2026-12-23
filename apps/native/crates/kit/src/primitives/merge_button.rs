@@ -23,7 +23,7 @@ use crate::{
     css::{El, Module, el},
     foundations::{Icon, IconName},
     motion::{self, Transform, moved},
-    observe::Observe as _,
+    observe::{self, Observe as _, ObservePart as _},
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, Menu, MenuItem, NextStep, Opener, SplitButton,
         VisuallyHidden, handlers::Then, ring,
@@ -48,6 +48,39 @@ pub const ANSWERS_WITHIN: Duration = Duration::from_millis(1000);
 thread_local! {
     /// Merge's presses not answered yet by a card that moved as it was pressed.
     static PRESSES: RefCell<Vec<Instant>> = const { RefCell::new(Vec::new()) };
+}
+
+/// How far a press gives, before it springs back.
+pub(super) const GIVES: f32 = 0.94;
+
+/// Where each Merge was drawn since a card's feel last asked: Merge, or its answer to a press (`data-merge`).
+#[derive(Default)]
+struct Drawn(std::collections::HashMap<ElementId, Bounds<Pixels>>);
+
+impl gpui_kit::Global for Drawn {}
+
+/// Says where a Merge is drawn, over it.
+fn placed(id: &ElementId) -> impl IntoElement + use<> {
+    let id = id.clone();
+    canvas(
+        move |bounds, _, cx| {
+            cx.default_global::<Drawn>().0.insert(id, bounds);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Where Merge is in a card, for the card's own feel ([`crate::primitives::MergeFeel`]), which is drawn last in it.
+pub(super) fn merge_in(card: Bounds<Pixels>, cx: &mut App) -> Option<Bounds<Pixels>> {
+    let drawn = &mut cx.default_global::<Drawn>().0;
+    let id = (drawn.iter())
+        .find(|(_, merge)| card.contains(&merge.center()))
+        .map(|(id, _)| id.clone())?;
+    drawn.remove(&id)
 }
 
 /// Merge pressed, to be answered by the card it moves with, where it moves at once (feel.ts's `notePress`).
@@ -244,7 +277,8 @@ impl RenderOnce for MergeButton {
                     let width = match whole {
                         true => seen
                             .get()
-                            .map(|bounds| bounds.size.width)
+                            // In whole pixels, as the web's `offsetWidth` is.
+                            .map(|bounds| bounds.size.width.round())
                             .unwrap_or_default(),
                         false => Pixels::ZERO,
                     };
@@ -393,6 +427,7 @@ impl RenderOnce for MergeButton {
             return step.into_any_element();
         }
         let merge = press(true, Some(on_merge));
+        let stands = placed(&id);
         let measured = |part: AnyElement| -> AnyElement {
             let seen = seen.clone();
             // The button stands where the web's does: where its parent is a column, it stretches across it, and a
@@ -408,6 +443,7 @@ impl RenderOnce for MergeButton {
                         .absolute()
                         .size_full(),
                 )
+                .element(stands)
                 .into_any_element()
         };
         match self.on_bypass_queue {
@@ -624,7 +660,7 @@ impl RenderOnce for Answer {
                         let spread_at = tokens::EASE_OUT
                             .sample((since.as_secs_f32() / spread.as_secs_f32()).min(1.));
                         (
-                            0.94 + 0.06 * given,
+                            motion::mix(GIVES, 1., given),
                             spread_at,
                             match since < spread {
                                 true => 0.85 * (1. - spread_at),
@@ -639,6 +675,7 @@ impl RenderOnce for Answer {
         let radius = if self.small { 6. } else { 7. };
         let ring_radius = if self.small { 15. } else { 16. };
         let signal = colour(theme.signal);
+        let stands = placed(&self.id);
         let pressed = div()
             .id(self.id)
             .role(Role::Status)
@@ -700,6 +737,7 @@ impl RenderOnce for Answer {
                     ),
             )
             .child(VisuallyHidden::new(self.said))
+            .child(stands)
             .when(ring_opacity > 0., |pressed| {
                 let out = px(-9. * ring_grow);
                 pressed.child(
@@ -711,11 +749,18 @@ impl RenderOnce for Answer {
                         .bottom(out)
                         .rounded(px(radius + (ring_radius - radius) * ring_grow))
                         .border(px(1.5))
-                        .border_color(signal.opacity(ring_opacity)),
+                        .border_color(signal)
+                        .opacity(ring_opacity)
+                        .part("ring"),
                 )
             });
         let mut room = div().flex().flex_grow(1.).max_w_full();
         room.style().refine(&self.style);
+        // As the web names it, where it is gone by the end: by its class.
+        observe::say(observe::Said {
+            part: Some("pressed"),
+            ..observe::Said::default()
+        });
         moved(
             room.child(pressed.flex_grow(1.).aria(polite()).observe()),
             Transform {

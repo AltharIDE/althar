@@ -106,8 +106,11 @@ const Gone = OpenLiterals(
 /** Why a folder won't be a project's repository as it is, as the runtime's FolderRefused says each. */
 const FolderRefusal = OpenLiterals(['unreadable', 'too_wide', 'too_many', 'broken_repository', 'repositories_inside', 'taken'], 'unknown')
 
-/** Why a repository couldn't be cloned: single sign-on first, not there for the sign-in, or git failed otherwise. */
-const CloneRefusal = OpenLiterals(['sso', 'not_found', 'failed'], 'unknown')
+/** Why a repository couldn't be cloned: single sign-on first, not there for the sign-in, its host not reached, or git failed otherwise. */
+const CloneRefusal = OpenLiterals(['sso', 'not_found', 'unreachable', 'failed'], 'unknown')
+
+/** The system a workspace's computer runs, by which it gets git. */
+const GitSystem = OpenLiterals(['macos', 'windows', 'linux'], 'unknown')
 
 /** Why a project's repository couldn't be put on a host: it has a remote, the name is taken there, or pushing to it failed. */
 const PublishRefusal = OpenLiterals(['has_remote', 'taken', 'push_failed'], 'unknown')
@@ -382,6 +385,8 @@ export const ErrorCode = OpenUnion(
     }),
     /** A git command that failed: what git said only the workspace has, which its message says. */
     bare('GitFailed'),
+    /** The workspace's computer has no git to run, and the system it runs (`on`), by which it gets one. */
+    Schema.Struct({ _tag: Schema.Literal('GitMissing'), on: GitSystem }),
     /**
      * An account not signed out: still there (`staying`), with the command that signs it out (`line`); or about to be
      * removed, which its workspace says, naming its computer.

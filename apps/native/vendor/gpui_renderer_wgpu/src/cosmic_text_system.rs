@@ -66,6 +66,12 @@ struct CosmicTextSystemState {
     /// An upright face asked for in italics, which its family has none of: the same font, its
     /// glyphs slanted as they're drawn.
     slanted_ids: FxHashMap<FontId, FontId>,
+    /// A face lighter than the bold it was asked for: the same font, its glyphs drawn bolder.
+    bolder_ids: FxHashMap<FontId, FontId>,
+    /// What a face cosmic-text fell back to is drawn as, for the font it stands in for.
+    stand_ins: FxHashMap<(FontId, cosmic_text::fontdb::ID), FontId>,
+    /// The family emoji are drawn in, once looked for: none where no font has them in colour.
+    emoji_family: Option<Option<SharedString>>,
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
@@ -83,6 +89,8 @@ struct LoadedFont {
     instance: Option<(Weight, SmallVec<[i16; 4]>)>,
     /// Whether its glyphs are slanted for an italic its family lacks.
     slanted: bool,
+    /// Whether its glyphs are drawn bolder, for a bold its family lacks.
+    bolder: bool,
     has_color_glyphs: bool,
     /// resolved at load time so `layout_line` shares one chain across faces.
     /// `Arc` keeps clone cheap on the per-run hot path.
@@ -179,6 +187,9 @@ impl CosmicTextSystem {
             loaded_font_ids_by_key: FxHashMap::default(),
             instance_ids: FxHashMap::default(),
             slanted_ids: FxHashMap::default(),
+            bolder_ids: FxHashMap::default(),
+            stand_ins: FxHashMap::default(),
+            emoji_family: None,
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
@@ -201,6 +212,9 @@ impl CosmicTextSystem {
             loaded_font_ids_by_key: FxHashMap::default(),
             instance_ids: FxHashMap::default(),
             slanted_ids: FxHashMap::default(),
+            bolder_ids: FxHashMap::default(),
+            stand_ins: FxHashMap::default(),
+            emoji_family: None,
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
@@ -390,6 +404,8 @@ impl CosmicTextSystemState {
     #[profiling::function]
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.font_ids_by_family_cache.clear();
+        self.stand_ins.clear();
+        self.emoji_family = None;
         let db = self.font_system.db_mut();
         for bytes in fonts {
             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
@@ -505,6 +521,7 @@ impl CosmicTextSystemState {
                 letter_spacing,
                 instance: None,
                 slanted: false,
+                bolder: false,
                 has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
                 user_fallback_chain: Arc::clone(&user_fallback_chain),
             });
@@ -558,6 +575,7 @@ impl CosmicTextSystemState {
             letter_spacing: loaded.letter_spacing,
             instance: Some((cosmic_weight, coords)),
             slanted: false,
+            bolder: false,
             has_color_glyphs: loaded.has_color_glyphs,
             user_fallback_chain: Arc::clone(&loaded.user_fallback_chain),
         };
@@ -584,6 +602,7 @@ impl CosmicTextSystemState {
             letter_spacing: loaded.letter_spacing,
             instance: loaded.instance.clone(),
             slanted: true,
+            bolder: loaded.bolder,
             has_color_glyphs: loaded.has_color_glyphs,
             user_fallback_chain: Arc::clone(&loaded.user_fallback_chain),
         };
@@ -591,6 +610,78 @@ impl CosmicTextSystemState {
         self.loaded_fonts.push(slanted);
         self.slanted_ids.insert(font_id, id);
         id
+    }
+
+    /// The font to use for `font_id` in a bold it has none of: the same face, its glyphs drawn bolder.
+    fn bolder(&mut self, font_id: FontId) -> FontId {
+        if let Some(&id) = self.bolder_ids.get(&font_id) {
+            return id;
+        }
+        let loaded = &self.loaded_fonts[font_id.0];
+        let bolder = LoadedFont {
+            font: Arc::clone(&loaded.font),
+            features: loaded.features.clone(),
+            letter_spacing: loaded.letter_spacing,
+            instance: loaded.instance.clone(),
+            slanted: loaded.slanted,
+            bolder: true,
+            has_color_glyphs: loaded.has_color_glyphs,
+            user_fallback_chain: Arc::clone(&loaded.user_fallback_chain),
+        };
+        let id = FontId(self.loaded_fonts.len());
+        self.loaded_fonts.push(bolder);
+        self.bolder_ids.insert(font_id, id);
+        id
+    }
+
+    /// The font glyphs of the face `id` are drawn with where cosmic-text fell back to it for `font_id`: at the weight
+    /// and in the slant of what they stand among, which the face may have (a variable one), or is drawn with (CSS's
+    /// `font-synthesis`).
+    fn stand_in(&mut self, font_id: FontId, id: cosmic_text::fontdb::ID) -> Result<FontId> {
+        if let Some(&found) = self.stand_ins.get(&(font_id, id)) {
+            return Ok(found);
+        }
+        let mut found = self.font_id_for_cosmic_id(id)?;
+        if !self.loaded_fonts[found.0].has_color_glyphs
+            && let Some(wanted) = self.font_match_properties(font_id)
+        {
+            let slants = wanted.style != Style::Normal || self.loaded_fonts[font_id.0].slanted;
+            let weight = gpui::FontWeight(wanted.weight.0 as f32);
+            found = self.instance_at_weight(found, weight)?;
+            let face = self.font_system.db().face(id);
+            let bold = |weight: Weight| weight >= Weight::SEMIBOLD;
+            if bold(wanted.weight)
+                && self.loaded_fonts[found.0].instance.is_none()
+                && face.is_some_and(|face| !bold(face.weight))
+            {
+                found = self.bolder(found);
+            }
+            if slants {
+                found = self.slanted(found);
+            }
+        }
+        self.stand_ins.insert((font_id, id), found);
+        Ok(found)
+    }
+
+    /// The family emoji are drawn in: one with their glyphs in colour.
+    fn emoji_family(&mut self) -> Option<SharedString> {
+        if let Some(found) = &self.emoji_family {
+            return found.clone();
+        }
+        let db = self.font_system.db();
+        let named = |face: &&cosmic_text::fontdb::FaceInfo| {
+            (face.families.iter()).any(|(name, _)| name.to_lowercase().contains("emoji"))
+        };
+        let found = db
+            .faces()
+            .filter(named)
+            .filter(|face| has_color_glyphs(db, face.id))
+            .filter_map(|face| Some(SharedString::from(face.families.first()?.0.clone())))
+            // The one most systems have, and Chromium asks for, before another.
+            .max_by_key(|name| name.as_ref() == "Noto Color Emoji");
+        self.emoji_family = Some(found.clone());
+        found
     }
 
     fn coords(&self, font_id: FontId) -> &[i16] {
@@ -710,7 +801,16 @@ impl CosmicTextSystemState {
         let mut renderer = Render::new(sources);
         if loaded_font.slanted && !params.is_emoji {
             // A quarter across for each unit up, as Skia slants a face for Chromium.
-            renderer.transform(Some(swash::zeno::Transform::new(1.0, 0.0, 0.25, 1.0, 0.0, 0.0)));
+            renderer.transform(Some(swash::zeno::Transform::new(
+                1.0, 0.0, 0.25, 1.0, 0.0, 0.0,
+            )));
+        }
+        if loaded_font.bolder && !params.is_emoji {
+            // As much as Skia thickens a face for Chromium: a 24th of its size up to 9px, a 32nd from 36px, and
+            // between them in between (`SkScalerContext::Make`, "fake bold").
+            let size = pixel_size * params.scale_factor;
+            let along = ((size - 9.) / (36. - 9.)).clamp(0., 1.);
+            renderer.embolden(size * (1. / 24. + along * (1. / 32. - 1. / 24.)));
         }
         if params.subpixel_rendering {
             // There seems to be a bug in Swash where the B and R values are swapped.
@@ -752,6 +852,7 @@ impl CosmicTextSystemState {
                 letter_spacing: Pixels::ZERO,
                 instance: None,
                 slanted: false,
+                bolder: false,
                 has_color_glyphs: has_color_glyphs(self.font_system.db(), id),
                 user_fallback_chain: Arc::from(Vec::new()),
             });
@@ -856,6 +957,11 @@ impl CosmicTextSystemState {
         font_runs: &[FontRun],
     ) -> LineLayout {
         let mut attrs_list = AttrsList::new(&Attrs::new());
+        let emoji = emoji_clusters(text);
+        let emoji_family = match emoji.is_empty() {
+            true => None,
+            false => self.emoji_family(),
+        };
         let mut offs = 0;
         for run in font_runs {
             let run_end = offs + run.len;
@@ -907,6 +1013,21 @@ impl CosmicTextSystemState {
                 };
                 attrs_list.add_span(span.start..span.end, attrs);
             }
+            // An emoji is drawn as one whatever else has its characters: a text font's black sign or boxed letters are
+            // what it says without its variation. It has one weight, and stands upright.
+            if let Some(family) = &emoji_family {
+                let attrs = properties
+                    .shaping_attributes(run.font_id, family, font_size)
+                    .weight(Weight::NORMAL)
+                    .stretch(Stretch::Normal)
+                    .style(Style::Normal);
+                let clusters = emoji
+                    .iter()
+                    .filter(|at| at.start < run_end && at.end > offs);
+                for at in clusters {
+                    attrs_list.add_span(at.start.max(offs)..at.end.min(run_end), &attrs);
+                }
+            }
             offs = run_end;
         }
 
@@ -930,7 +1051,7 @@ impl CosmicTextSystemState {
             cosmic_text::Hinting::Disabled,
         );
 
-        let Some(layout) = layout_lines.first() else {
+        let Some(layout) = layout_lines.first_mut() else {
             return LineLayout {
                 font_size,
                 width: Pixels::ZERO,
@@ -938,6 +1059,7 @@ impl CosmicTextSystemState {
                 descent: Pixels::ZERO,
                 runs: Vec::new(),
                 len: text.len(),
+                bidi: None,
             };
         };
 
@@ -953,12 +1075,32 @@ impl CosmicTextSystemState {
             )
         });
 
+        // A paragraph that starts at its right is laid out from there, where a line's glyphs go from its left. By
+        // their middles: a mark takes no room, or a hair less than none under a tight letter-spacing.
+        if gpui::has_right_to_left(text) {
+            let middle = |glyph: &cosmic_text::LayoutGlyph| glyph.x + glyph.w / 2.;
+            layout
+                .glyphs
+                .sort_by(|one, two| middle(one).total_cmp(&middle(two)));
+        }
+
         let mut runs: Vec<ShapedRun> = Vec::new();
         for glyph in &layout.glyphs {
             let mut font_id = FontId(glyph.metadata);
             let mut loaded_font = self.loaded_font(font_id);
-            if loaded_font.font.id() != glyph.font_id {
-                match self.font_id_for_cosmic_id(glyph.font_id) {
+            // Another face than was asked for, or one of the fonts asked for after the first.
+            if loaded_font.font.id() != glyph.font_id
+                || !font_runs.iter().any(|run| run.font_id == font_id)
+            {
+                // The font of the words it is among: a family of their list is known by its first face, whatever
+                // that face's weight and slant are.
+                let mut end = 0;
+                let words = font_runs.iter().find(|run| {
+                    end += run.len;
+                    glyph.start < end
+                });
+                let words = words.map_or(font_id, |run| run.font_id);
+                match self.stand_in(words, glyph.font_id) {
                     std::result::Result::Ok(resolved_id) => {
                         font_id = resolved_id;
                         loaded_font = self.loaded_font(font_id);
@@ -1021,6 +1163,7 @@ impl CosmicTextSystemState {
             descent: descent.into(),
             runs,
             len: text.len(),
+            bidi: None,
         }
     }
 
@@ -1319,6 +1462,105 @@ fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
     loaded_fonts
         .get(id.0)
         .is_some_and(|loaded| loaded.font.as_swash().charmap().map(ch) != 0)
+}
+
+/// The clusters of a text that are drawn as emoji (UTS #51): a flag, a keycap, what a variation selector asks to be one,
+/// and what is one unless it is asked not to be.
+fn emoji_clusters(text: &str) -> Vec<Range<usize>> {
+    let may =
+        |letter: char| matches!(letter, '\u{20e3}' | '\u{fe0f}') || is_emoji_by_itself(letter);
+    if text.is_ascii() || !text.chars().any(may) {
+        return Vec::new();
+    }
+    text.grapheme_indices(true)
+        .filter(|(_, cluster)| {
+            let first = cluster.chars().next();
+            !cluster.contains('\u{fe0e}')
+                && (cluster.contains(['\u{20e3}', '\u{fe0f}'])
+                    || first.is_some_and(is_emoji_by_itself))
+        })
+        .map(|(at, cluster)| at..at + cluster.len())
+        .collect()
+}
+
+/// `Emoji_Presentation`, as Unicode's `emoji-data.txt` lists it, and what it leaves for later emoji.
+fn is_emoji_by_itself(letter: char) -> bool {
+    matches!(letter as u32,
+        0x231a..=0x231b
+        | 0x23e9..=0x23ec
+        | 0x23f0
+        | 0x23f3
+        | 0x25fd..=0x25fe
+        | 0x2614..=0x2615
+        | 0x2648..=0x2653
+        | 0x267f
+        | 0x2693
+        | 0x26a1
+        | 0x26aa..=0x26ab
+        | 0x26bd..=0x26be
+        | 0x26c4..=0x26c5
+        | 0x26ce
+        | 0x26d4
+        | 0x26ea
+        | 0x26f2..=0x26f3
+        | 0x26f5
+        | 0x26fa
+        | 0x26fd
+        | 0x2705
+        | 0x270a..=0x270b
+        | 0x2728
+        | 0x274c
+        | 0x274e
+        | 0x2753..=0x2755
+        | 0x2757
+        | 0x2795..=0x2797
+        | 0x27b0
+        | 0x27bf
+        | 0x2b1b..=0x2b1c
+        | 0x2b50
+        | 0x2b55
+        | 0x1f004
+        | 0x1f0cf
+        | 0x1f18e
+        | 0x1f191..=0x1f19a
+        | 0x1f1e6..=0x1f1ff
+        | 0x1f201
+        | 0x1f21a
+        | 0x1f22f
+        | 0x1f232..=0x1f236
+        | 0x1f238..=0x1f23a
+        | 0x1f250..=0x1f251
+        | 0x1f300..=0x1f320
+        | 0x1f32d..=0x1f335
+        | 0x1f337..=0x1f37c
+        | 0x1f37e..=0x1f393
+        | 0x1f3a0..=0x1f3ca
+        | 0x1f3cf..=0x1f3d3
+        | 0x1f3e0..=0x1f3f0
+        | 0x1f3f4
+        | 0x1f3f8..=0x1f43e
+        | 0x1f440
+        | 0x1f442..=0x1f4fc
+        | 0x1f4ff..=0x1f53d
+        | 0x1f54b..=0x1f54e
+        | 0x1f550..=0x1f567
+        | 0x1f57a
+        | 0x1f595..=0x1f596
+        | 0x1f5a4
+        | 0x1f5fb..=0x1f64f
+        | 0x1f680..=0x1f6c5
+        | 0x1f6cc
+        | 0x1f6d0..=0x1f6d2
+        | 0x1f6d5..=0x1f6d8
+        | 0x1f6dc..=0x1f6df
+        | 0x1f6eb..=0x1f6ec
+        | 0x1f6f4..=0x1f6fc
+        | 0x1f7e0..=0x1f7eb
+        | 0x1f7f0
+        | 0x1f90c..=0x1f93a
+        | 0x1f93c..=0x1f945
+        | 0x1f947..=0x1f9ff
+        | 0x1fa70..=0x1faff)
 }
 
 fn cosmic_font_features(features: &FontFeatures) -> Result<CosmicFontFeatures> {
@@ -1620,6 +1862,46 @@ mod tests {
             font_id,
         }];
         Ok(text_system.layout_line(text, gpui::px(14.0), &runs))
+    }
+
+    #[test]
+    fn a_fallback_is_drawn_as_the_words_it_is_among() -> Result<()> {
+        let text_system = text_system()?;
+        text_system.add_fonts(vec![Cow::Borrowed(LILEX)])?;
+        let glyph_font = |style: gpui::FontStyle| -> Result<bool> {
+            let mut font = gpui::font("IBM Plex Sans");
+            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec!["Lilex".into()]));
+            font.style = style;
+            let font_id = text_system.font_id(&font)?;
+            // A sign only Lilex has.
+            let text = "a\u{e0b0}";
+            let runs = [FontRun {
+                len: text.len(),
+                font_id,
+            }];
+            let line = text_system.layout_line(text, gpui::px(14.), &runs);
+            let state = text_system.0.read();
+            let last = line.runs.last().context("a run")?;
+            let loaded = state.loaded_font(last.font_id);
+            assert_ne!(loaded.font.id(), state.loaded_font(font_id).font.id());
+            Ok(loaded.slanted)
+        };
+        assert!(!glyph_font(gpui::FontStyle::Normal)?);
+        assert!(glyph_font(gpui::FontStyle::Italic)?);
+        Ok(())
+    }
+
+    #[test]
+    fn emoji_are_the_clusters_drawn_as_one() {
+        let found = |text: &'static str| -> Vec<&'static str> {
+            let clusters = emoji_clusters(text).into_iter();
+            clusters.map(|at| &text[at]).collect()
+        };
+        // What is one by itself, and what a selector or a keycap makes one; a flag is two letters.
+        assert_eq!(found("a🇭🇺b 1️⃣ ❤️ 👩🏽‍💻 ✅."), ["🇭🇺", "1️⃣", "❤️", "👩🏽‍💻", "✅"]);
+        // What is a sign unless it is asked to be one, one asked not to be, and words.
+        assert!(found("❤ ☎ ✔ ™ → ✅\u{fe0e} 1 #").is_empty());
+        assert!(found("plain, “quoted” — 日本語 हिन्दी").is_empty());
     }
 
     #[test]

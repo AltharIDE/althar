@@ -30,6 +30,7 @@
     "viewer": "vp build --config vite.viewer.config.ts",
     "package": "node scripts/package/package.ts",
     "smoke": "node scripts/package/smoke.ts",
+    "release-files": "node scripts/package/releaseFiles.ts",
     "move-over": "node scripts/package/moveOver.ts",
     "order": "bun scripts/order/record.ts",
     "plays": "bun scripts/plays.ts",

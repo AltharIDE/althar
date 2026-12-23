@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Runs the own tests of the vendored GPUI and Taffy, patches and all, and on a Mac those of its platform there.
+"""Runs the own tests of the vendored GPUI and Taffy, patches and all, and on a Mac or Windows those of its platform there.
 
-  python3 apps/native/vendor/tests/run.py                  GPUI's and Taffy's
+  python3 apps/native/vendor/tests/run.py                  GPUI's and Taffy's, and on Linux its text system's
   python3 apps/native/vendor/tests/run.py gpui <filter>    one of them, and what follows as `cargo test` takes it
   python3 apps/native/vendor/tests/run.py gpui_platform_macos pasteboard
+  python3 apps/native/vendor/tests/run.py gpui_platform_windows direct_write
 
 Neither is a member of the app's workspace, whose lints and lock they don't keep, so a test of theirs runs nowhere else.
 Each is copied into a workspace of their own, in Cargo's target folder, with the app's lock and the other vendored
@@ -22,11 +23,14 @@ NATIVE = VENDOR.parent
 SCRATCH = Path(os.environ.get("CARGO_TARGET_DIR", NATIVE / "target")).resolve() / "vendor-tests"
 CRATES = {
     "gpui": ["--features", "test-support"],
+    # GPUI's text system on Linux: which font a fallback is, and its glyphs.
+    "gpui_renderer_wgpu": ["--features", "test-support"],
     "taffy": [],
     "gpui_platform_macos": ["--features", "runtime_shaders,test-support"],
+    "gpui_platform_windows": ["--features", "test-support"],
 }
 # Those run where none is named: the platform's own needs its system, and is asked for by name there.
-USUAL = ["gpui", "taffy"]
+USUAL = ["gpui", "taffy"] + (["gpui_renderer_wgpu"] if sys.platform == "linux" else [])
 
 
 def copied(source: Path, to: Path) -> None:
@@ -46,6 +50,9 @@ def workspace() -> None:
     for crate in CRATES:
         copied(VENDOR / crate, SCRATCH / "crates" / crate)
     copied(VENDOR / "tests" / "fonts", SCRATCH / "assets" / "fonts")
+    # The renderer's tests name Lilex's bold, and ask no more of it than a second face.
+    lilex = SCRATCH / "assets" / "fonts" / "lilex"
+    shutil.copyfile(lilex / "Lilex-Regular.ttf", lilex / "Lilex-Bold.ttf")
     patched = tomllib.loads((NATIVE / "Cargo.toml").read_text())["patch"]["crates-io"]
     paths = {
         name: Path("crates") / name if name in CRATES else (NATIVE / at["path"]).resolve() for name, at in patched.items()
