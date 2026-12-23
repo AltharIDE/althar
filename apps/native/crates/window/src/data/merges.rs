@@ -401,6 +401,21 @@ impl Merges {
             && !self.confirmed_queued(one, change)
     }
 
+    /// The tasks whose last merge was pressed and not answered yet, or went through and may still be landing: those a read
+    /// of them says are merging, or were a moment ago.
+    pub fn under_way(&self) -> Vec<String> {
+        let now = self.scope.now();
+        self.last(|one| Some(one.task_id.clone()))
+            .into_iter()
+            .filter(|(_, one)| match one.status {
+                Status::Pending => true,
+                Status::Success => one.lands && one.at + LANDS_WITHIN > now,
+                Status::Error => false,
+            })
+            .map(|(task_id, _)| task_id)
+            .collect()
+    }
+
     /// The pull requests, by address, whose merge is under way wherever in the window it was pressed: pressed and not
     /// answered, or gone through and not yet read back queued or merged, as `changes` read them. Kept by each pull
     /// request, not by its task, so a task's second pull request is never merged twice, whichever screen is open.
