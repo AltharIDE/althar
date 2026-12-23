@@ -31,6 +31,7 @@ pub fn register(registry: &mut Registry) {
         "BoardsControls",
         boards_controls,
     );
+    registry.over("src/thread/Canvas/BoardsControls.tsx", "BoardsControls");
     #[cfg(feature = "chrome")]
     registry.local(
         "src/thread/Canvas/Canvas.stories.tsx",

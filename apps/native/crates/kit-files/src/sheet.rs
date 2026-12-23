@@ -191,6 +191,7 @@ impl SheetView {
                 // As wide and tall as the grid is: what it draws is as large as the canvas it is drawn on.
                 let (wide, high) = *room.read(cx);
                 let (wide, high) = (wide.max(1.), high.max(1.));
+                let scale = window.scale_factor();
                 let mut svg = format!(
                     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{wide}\" height=\"{high}\">"
                 );
@@ -199,7 +200,7 @@ impl SheetView {
                         svg.push_str(&format!(
                             "<text x=\"{}\" y=\"{}\" font-family=\"Liberation Sans, Arial, sans-serif\" font-size=\"{}\" fill=\"#26231f\" dominant-baseline=\"central\">{}</text>",
                             (c as f32 * COLUMN + 8.) * zoom,
-                            (r as f32 + 0.5) * ROW * zoom - 0.4,
+                            middle(r, zoom, scale),
                             13. * zoom,
                             text.replace('&', "&amp;").replace('<', "&lt;")
                         ));
@@ -246,6 +247,8 @@ impl SheetView {
                             .style("margin", "-1px")
                             .style("overflow", "hidden")
                             .style("line-height", "16px")
+                            // Half of what the web's 18px line has over its words.
+                            .style("padding-top", "1px")
                             .child(
                                 // A block, so the cell is in its row for a screen reader: of two spans set in a line,
                                 // neither holds the other's node. It is out of sight either way.
@@ -340,18 +343,37 @@ impl SheetView {
 
 use gpui_kit::{Styled as _, canvas};
 
+/// Where the words of row `r` have their middle: their baseline on a whole pixel of the screen's, as Chromium's canvas
+/// puts it, and a hair up, as one on a pixel's edge is on the pixel above it.
+fn middle(r: usize, zoom: f32, scale: f32) -> f32 {
+    // From an em's middle to its baseline in Liberation Sans.
+    let above = 0.3465 * 13. * zoom;
+    let baseline = (r as f32 + 0.5) * ROW * zoom - 1. + above;
+    (baseline * scale).round() / scale - above - 0.02
+}
+
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
 
     use gpui_kit::{IntoElement, Role};
 
-    use super::cell_name;
+    use super::{cell_name, middle};
     use crate::{
         file_viewer::{FileViewer, FileViewerProps},
         harness::{all, app, find, open, painted, press, room, says},
         readers::{Readers, Reading, Sheet, ViewedFile, Workbook},
     };
+
+    /// A row's words stand on a whole pixel of the screen's, as the web's canvas has them: 15 px down its 22 at one pixel
+    /// a point, and 14.5 at two.
+    #[test]
+    fn a_rows_words_stand_on_a_whole_pixel() {
+        let baseline = |r, scale| middle(r, 1., scale) + 0.02 + 0.3465 * 13.;
+        for (r, scale, at) in [(0, 1., 15.), (0, 2., 14.5), (3, 1., 81.), (3, 2., 80.5)] {
+            assert!((baseline(r, scale) - at).abs() < 0.001, "{r} at {scale}");
+        }
+    }
 
     fn rows(words: &[&[&str]]) -> Vec<Vec<String>> {
         words

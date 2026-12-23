@@ -379,6 +379,8 @@ impl RenderOnce for BranchSelect {
                         item.aria_label(label)
                             .aria_selected(chosen)
                             .cursor_pointer()
+                            // Select's `.item[aria-selected]`, for what is beside its name.
+                            .when(chosen, |item| item.font_weight(FontWeight(550.)))
                             .child(name(branch, chosen))
                             .when(default, |item| item.child(hint(text.default_branch.into())))
                             .when(chosen, |item| {
