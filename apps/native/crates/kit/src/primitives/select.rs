@@ -913,16 +913,12 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
             },
         )
         .attr("data-state", if open { "open" } else { "closed" })
-        // Never wider than what it stands in, as a settings row says of the control it holds (`.rowControl > [style*='width']`),
-        // which a row here can't say of an element made already; and what is as wide as it is holds the quiet one but for
-        // the 7px it hangs out by (`margin-left: -7px`), which it keeps.
+        // Shrinks where what it stands in is narrower, as a settings row says of the control it holds
+        // (`.rowControl > [style*='width']`), which a row here can't say of an element made already. By `min-width`, not
+        // `max-width: 100%`: that leaves the row's own width, which it has from this one, short of it.
         .when_some(props.width, |el, width| {
-            let hangs = match props.variant {
-                SelectVariant::Quiet => 7,
-                SelectVariant::Filled => 0,
-            };
             el.style("width", format!("{width}px"))
-                .style("max-width", format!("calc(100% + {hangs}px)"))
+                .style("min-width", "0")
         })
 }
 

@@ -451,20 +451,39 @@ fn beneath(path: u64, kind: &str, index: usize) -> u64 {
 
 thread_local! {
     static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
+    /// What the first element of an `El` made at the page's root is found by, where it opened from inside another
+    /// ([`at_the_root`]), and how many were made there so far.
+    static ROOT: RefCell<Option<((ElementId, u64), usize)>> = const { RefCell::new(None) };
+}
+
+/// The identity of the next `El` made at the page's root.
+fn name_at_the_root() -> Option<(ElementId, u64)> {
+    ROOT.with_borrow_mut(|root| {
+        let ((id, path), made) = root.as_mut()?;
+        *made += 1;
+        Some((id.clone(), beneath(*path, "made", *made)))
+    })
 }
 
 /// Makes what `make` makes at the page's root, as a portal's content stands there on the web: under no element, so
-/// no rule reaches it and it inherits nothing.
+/// no rule reaches it and it inherits nothing. It is still found from one frame to the next by where it opened, which its
+/// hover, its focus and what it eases are kept by.
 pub(crate) fn at_the_root<R>(make: impl FnOnce() -> R) -> R {
     /// Puts what was above back however `make` ends.
-    struct Back(Vec<Rc<Above>>);
+    struct Back(Vec<Rc<Above>>, Option<((ElementId, u64), usize)>);
     impl Drop for Back {
         fn drop(&mut self) {
             let above = std::mem::take(&mut self.0);
             ABOVE.with(|kept| *kept.borrow_mut() = above);
+            ROOT.set(self.1.take());
         }
     }
-    let _back = Back(ABOVE.with(|above| std::mem::take(&mut *above.borrow_mut())));
+    let named = ABOVE.with_borrow(|above| above.last().map(|above| above.name()));
+    let named = named.unwrap_or_else(name_at_the_root);
+    let _back = Back(
+        ABOVE.with(|above| std::mem::take(&mut *above.borrow_mut())),
+        ROOT.replace(named.map(|named| (named, 0))),
+    );
     make()
 }
 
@@ -1542,7 +1561,10 @@ impl Build {
         let above = ABOVE.with_borrow(|above| above.last().cloned());
         let named = match el.id {
             Some(_) => None,
-            None => above.as_ref().and_then(|above| above.name()),
+            None => match &above {
+                Some(above) => above.name(),
+                None => name_at_the_root(),
+            },
         };
         let passed = above.as_ref().map(|above| above.inherited);
         let within = above
@@ -7429,6 +7451,61 @@ mod tests {
             }
         });
         assert_eq!(seen.get(), (1, 0));
+    }
+
+    /// It is found by where it opened all the same, from one frame to the next: a part with no id of
+    /// its own in a popover shows that the focus is in it (`:focus-within`), as the asides' search does.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_stands_at_the_root_knows_its_focus() {
+        static LIGHTS: Module = Module::new("chrome/WindowButtons/WindowButtons.module.css");
+        let mut app = app();
+        let focus = Rc::new(RefCell::new(None::<FocusHandle>));
+        let cx = open(&mut app, {
+            let focus = focus.clone();
+            move |_, cx| {
+                let handle = (focus.borrow_mut())
+                    .get_or_insert_with(|| cx.focus_handle())
+                    .clone();
+                let panel = gpui_kit::canvas(
+                    move |bounds, window, cx| {
+                        let input = div().id("input").track_focus(&handle).size_full();
+                        let mut field = el(&LIGHTS, "lights")
+                            .child(el(&LIGHTS, "close").tag("button"))
+                            .element(input)
+                            .into_any_element();
+                        super::at_the_root(|| {
+                            field.layout_as_root(
+                                bounds.size.map(gpui_kit::AvailableSpace::Definite),
+                                window,
+                                cx,
+                            )
+                        });
+                        field.prepaint_at(bounds.origin, window, cx);
+                        field
+                    },
+                    |_, mut field, window, cx| field.paint(window, cx),
+                );
+                El::new()
+                    .id("pill")
+                    .style("width", "100px")
+                    .style("height", "20px")
+                    .element(panel.size_full())
+                    .into_any_element()
+            }
+        });
+        let fills = |cx: &mut gpui_kit::VisualTestContext| {
+            crate::primitives::harness::after(Duration::from_millis(200), cx);
+            crate::primitives::harness::after(Duration::from_millis(200), cx);
+            let quads = cx.update(|window, _| window.painted_quads());
+            (quads.iter().map(|quad| quad.background)).collect::<Vec<_>>()
+        };
+        let rest = fills(cx);
+        let handle = focus.borrow().clone().expect("the input's handle");
+        cx.update(|window, cx| handle.focus(window, cx));
+        assert_ne!(fills(cx), rest);
+        cx.update(|window, cx| window.blur(cx));
+        assert_eq!(fills(cx), rest);
     }
 
     /// A part held to a least height gives its column that height and its margins, less than none here (`.dark` of the
