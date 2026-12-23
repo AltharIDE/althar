@@ -127,7 +127,7 @@ none of the cookies the Electron app kept for pages.
 | Pages hide as the window closes or reloads | yes |  | app/src/pages.rs:530; windows.rs:802 | e2e browser | Linux, in the app |
 | Usage hears a window shown or in front | yes |  | app/src/windows.rs:228,434 | e2e usage | Linux, in the app |
 | Links open in the browser: https, or http on this computer | yes | one with credentials is refused | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests | its unit tests: Linux, macOS, Windows |
-| A thread's link opens any http page in the browser | yes |  | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press) | its unit tests: Linux, macOS, Windows |
+| A thread's link opens any http page in the browser | yes | one to this computer opens beside its conversation instead, as Electron's does (window/src/features/browser/host.rs) | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader); e2e pageLink (the press) | Linux, in the app; its unit tests: Linux, macOS, Windows |
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
 | Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs | its unit tests: Linux, macOS, Windows |
@@ -701,7 +701,7 @@ none of the cookies the Electron app kept for pages.
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | single-page app routing itself to a sign-in (did-navigate-in-page): goes back, previous address opens outside | yes |  |  | none: no page of a sign-in to try it on | nowhere |
 | address, back and forward in the bar follow in-page (pushState/hash) navigations | yes |  | web-helper/src/cef_page.rs:409 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
-| failed load said with its host; aborted loads ignored | yes |  | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar…, clearing_a_page_forgets… (a 401's own answer) | engine alone: Linux |
+| failed load said with its host; aborted loads ignored | yes | Chrome's own error page is emptied, and its name isn't the page's; nothing loads it again by itself (`disable-auto-reload`) | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar…, a_page_that_does_not_answer…, clearing_a_page_forgets… (a 401's own answer) | engine alone: Linux |
 | "The page stopped" when its renderer dies, with Reload | yes |  | beside.rs:1060 handles it; nothing sends it | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | (native only) the whole helper dies | yes |  | beside.rs state, person_move | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
 | download refused, named, "Download in your browser" | yes |  | cef_page.rs on_before_download | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |

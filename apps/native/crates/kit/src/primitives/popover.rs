@@ -11,7 +11,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
     StyleRefinement, Styled, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -29,6 +29,7 @@ use crate::{
         WithOverlay, after_frame, close_layer, current_layer, focus_first, follow, give_focus_back,
         loop_tab, opener,
     },
+    primitives::provide::Provide,
     text::Typed,
     theme::colour,
 };
@@ -254,6 +255,10 @@ impl Styled for Popover {
         &mut self.style
     }
 }
+
+/// The room a popover's panel has where it stands, said to what it holds (`--radix-popover-content-available-height`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopoverRoom(pub Pixels);
 
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -534,7 +539,15 @@ impl RenderOnce for Popover {
                         }
                     })
                 })
-                .children(self.children);
+                .children(self.children.into_iter().map(|child| {
+                    match available {
+                        Some(available) => {
+                            Provide::new(Rc::new(PopoverRoom(available.height)), child)
+                                .into_any_element()
+                        }
+                        None => child,
+                    }
+                }));
             panel.style().refine(&self.style);
             if let Some(layer) = &layer {
                 let changer = changer.clone();
@@ -781,6 +794,26 @@ mod tests {
         };
         assert_ne!(shut(false), on_again);
         assert_eq!(shut(true), on_again);
+    }
+
+    /// Shut by Escape, its button shows its focus, and goes on as the pointer moves: a press hides it.
+    #[test]
+    fn a_focus_ring_outlasts_the_pointers_moves() {
+        let shows =
+            |cx: &mut VisualTestContext| cx.update(|window, _| crate::control::focus_shows(window));
+        let mut app = app();
+        let (cx, _) = page(&mut app, Given::default());
+        let at = trigger(cx);
+        click(at, cx);
+        after(SETTLE, cx);
+        assert!(!shows(cx));
+        cx.simulate_keystrokes("escape");
+        after(SETTLE, cx);
+        assert!(shows(cx));
+        leave(cx);
+        assert!(shows(cx));
+        click(at, cx);
+        assert!(!shows(cx));
     }
 
     /// It opens once the pointer rests on its button, and closes once it has gone.

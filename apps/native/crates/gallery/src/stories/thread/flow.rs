@@ -12,6 +12,12 @@ pub type MakePart = fn(&Props, &mut Window, &mut App) -> El;
 /// The parts of the flow, by module and export: what a thread, a turn or a group holds as an element of its own tree,
 /// so its spacing reads each part's class and rhythm.
 const PARTS: &[(&str, &str, MakePart)] = &[
+    #[cfg(feature = "coordinator")]
+    (
+        "src/coordinator/TaskCard/TaskCard.tsx",
+        "TaskMark",
+        crate::stories::coordinator::task_card::mark_part,
+    ),
     (
         "src/thread/Markdown/Markdown.tsx",
         "Markdown",

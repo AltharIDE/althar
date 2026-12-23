@@ -37,7 +37,7 @@ index e81be0c..64637cb 100644
                              let mut node = accesskit::Node::new(role);
                              let scale = window.scale_factor();
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 7d588f0..2014a42 100644
+index 5a8a0b7..d1b78c8 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
 @@ -3936,7 +3936,20 @@ impl Interactivity {
@@ -103,10 +103,10 @@ index c265348..c91eb03 100644
      }
  
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index cb1963c..15934e2 100644
+index f89de37..d068580 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -9454,6 +9454,59 @@ impl Window {
+@@ -9506,6 +9506,59 @@ impl Window {
          self.is_a11y_active()
      }
  
@@ -166,7 +166,7 @@ index cb1963c..15934e2 100644
      /// Debug representation of the last frame's accessibility information.
      pub fn debug_a11y_tree_json(&self) -> Option<String> {
          self.a11y.debug_tree_json()
-@@ -9500,6 +9553,25 @@ impl Window {
+@@ -9552,6 +9605,25 @@ impl Window {
  
          // Fall back to built-in action handling.
          match request.action {
@@ -192,7 +192,7 @@ index cb1963c..15934e2 100644
              accesskit::Action::Click => {
                  if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
                      let center = bounds.center();
-@@ -12212,6 +12284,109 @@ mod tests {
+@@ -12278,6 +12350,109 @@ mod tests {
          );
      }
  

@@ -49,6 +49,7 @@ use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::models::browser::Browsing;
 use crate::shared::thread::workbench_view::Over;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
@@ -84,6 +85,8 @@ pub struct ProjectScreen {
     ticks: Ticks,
     /// A team opened from a card in the conversation or a row of the board, whichever of them shows.
     team: Option<TeamOf>,
+    /// Every model, behind the team dialog's pickers.
+    team_models: Browsing,
     _changing: Vec<Subscription>,
     workspace: String,
     live: Entity<Live>,
@@ -232,6 +235,7 @@ impl ProjectScreen {
             scope: scope.clone(),
             runs: None,
             team: None,
+            team_models: Browsing::new(&workspace, &saved, &scope),
             _changing: vec![cx.subscribe(&board, |this, _, asked: &ChangesTeam, cx| {
                 this.change_team(&asked.task_id, cx)
             })],
@@ -438,6 +442,7 @@ impl ProjectScreen {
                 &agents.unwrap_or_default(),
                 models.as_deref().map_or(&[], Vec::as_slice),
                 &self.saved,
+                &self.team_models,
             );
             return Some(dialog.into_any_element());
         }
