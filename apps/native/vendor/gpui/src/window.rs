@@ -1114,6 +1114,8 @@ pub(crate) struct Frame {
     pub(crate) records: crate::kept::Records,
     /// How often the fonts it was set in had been changed.
     fonts: usize,
+    /// Whether it was read whole, and drew what is scrolled out of sight too ([`Window::is_read_whole`]).
+    read_whole: bool,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
@@ -1237,6 +1239,7 @@ impl Frame {
             window_control_hitboxes: Vec::new(),
             records: Default::default(),
             fonts: 0,
+            read_whole: false,
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
@@ -5229,12 +5232,18 @@ impl Window {
         } else {
             self.a11y.sent(false);
         }
-        // A tree not read whole before, or not sent, has nothing to be drawn from; nor has text in other fonts.
+        // A tree not read whole before, or not sent, has nothing to be drawn from; nor has text in other fonts, nor what is
+        // drawn further than the view, or no further.
         let fonts = self.text_system.font_generation();
-        if self.a11y.starts_over() || self.rendered_frame.fonts != fonts {
+        let read_whole = self.is_read_whole();
+        if self.a11y.starts_over()
+            || self.rendered_frame.fonts != fonts
+            || self.rendered_frame.read_whole != read_whole
+        {
             self.refreshing = true;
         }
         self.next_frame.fonts = fonts;
+        self.next_frame.read_whole = read_whole;
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
