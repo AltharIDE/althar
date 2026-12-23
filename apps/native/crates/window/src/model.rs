@@ -29,7 +29,7 @@ thread_local! {
     static MOVED: Cell<u64> = const { Cell::new(0) };
 }
 
-/// How many times any model said it changed ([`Scope::changed`]): a part of a view drawn at one count is as its models
+/// How many times any model said it changed ([`Scope::changed`]), but for what its own view alone draws: a part of a view drawn at one count is as its models
 /// have it for as long as the count stands (`views::parts`).
 pub fn moved() -> u64 {
     MOVED.get()
@@ -41,6 +41,8 @@ pub fn moved() -> u64 {
 pub struct Scope {
     runtime: Runtime,
     changed: Rc<dyn Fn()>,
+    /// Whether what changes on it concerns its own view alone ([`Scope::apart`]).
+    apart: bool,
 }
 
 impl Scope {
@@ -50,6 +52,16 @@ impl Scope {
         Scope {
             runtime,
             changed: Rc::new(changed),
+            apart: false,
+        }
+    }
+
+    /// The same, for what its own view alone draws, as what is written in a composer: other views aren't drawn again as it
+    /// changes ([`moved`]). A view that shows it too has to hear it for itself.
+    pub fn apart(self) -> Scope {
+        Scope {
+            apart: true,
+            ..self
         }
     }
 
@@ -82,7 +94,9 @@ impl Scope {
 
     /// Tells the view a model on it changed.
     pub fn changed(&self) {
-        MOVED.set(MOVED.get() + 1);
+        if !self.apart {
+            MOVED.set(MOVED.get() + 1);
+        }
         (self.changed)();
     }
 

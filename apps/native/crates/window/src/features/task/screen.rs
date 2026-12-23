@@ -146,6 +146,7 @@ use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
+use crate::views::parts;
 use crate::views::{Goes, Going, taken};
 
 pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
@@ -1744,7 +1745,7 @@ impl TaskScreen {
                     move |words| model.composer().quote(words),
                 )
             })
-            .composer(self.composer.clone());
+            .composer(parts::view(&self.composer));
         // Code opened since takes a canvas's place, as a canvas opened takes its.
         if self.canvas.is_some() && self.opened.is_open() {
             self.canvas = None;
