@@ -475,6 +475,8 @@ impl Picture {
             .unwrap_or(((right - left) as i32, (bottom - top) as i32));
         let bounds = match self.pixels {
             Some(_) => given,
+            // What is moved round it is put on a pixel first, and it is where that leaves it: GPUI rounds the two as one.
+            None if near && !scaled.is_identity() => given,
             None => {
                 let snapped = [(left, top), (right, bottom)].map(|(x, y)| {
                     let corner = point(px(x / scale), px(y / scale));
