@@ -1397,6 +1397,7 @@ pub(crate) const KIT: Kit = Kit {
             lead: "Lead",
             review: "Review",
             ends: "Ends in",
+            start_menu: "What starts it",
             when_menu: "When it runs",
             ends_menu: "What each run ends in",
             another: "Another time…",
@@ -1408,8 +1409,18 @@ pub(crate) const KIT: Kit = Kit {
             set: "Done",
             cancel: "Cancel",
             no_days: "Pick a day first",
+            unset: "Press Done to set this time, or Cancel",
             label: "Label",
             no_label: "Name a label first",
+            only: "Only if",
+            anything: "Any",
+            add_filter: "Add a filter",
+            and: "and",
+            field: "Filter by",
+            compared: crate::generated::en::kit::coordinator::automation_card_compared,
+            filter_text: "Text",
+            no_filter: "Type something to compare with, or remove this filter",
+            remove_filter: crate::generated::en::kit::coordinator::automation_card_remove_filter,
             next: crate::generated::en::kit::coordinator::automation_card_next,
             untimed: crate::manual::kit_coordinator_automation_card_untimed,
             was: "was",
@@ -5653,6 +5664,11 @@ pub(crate) mod coordinator {
         vec![Part::Words(Cow::Borrowed("Run ")), Part::Item(name), Part::Words(Cow::Borrowed(" now?"))]
     }
 
+    /// `kit.coordinator.automationCard.compared`
+    pub(crate) fn automation_card_compared(name: &str) -> String {
+        format!("How {} is compared", name)
+    }
+
     /// `kit.coordinator.automationCard.holds`
     pub(crate) fn automation_card_holds(next: Option<&str>) -> String {
         (if next.is_none() { String::from("Holds from its next run.") } else { format!("Holds from its next run, {}.", next.unwrap_or_default()) })
@@ -5666,6 +5682,11 @@ pub(crate) mod coordinator {
     /// `kit.coordinator.automationCard.next`
     pub(crate) fn automation_card_next(next: &str) -> String {
         format!("next {}", next)
+    }
+
+    /// `kit.coordinator.automationCard.removeFilter`
+    pub(crate) fn automation_card_remove_filter(name: &str) -> String {
+        format!("Remove the {} filter", name)
     }
 
     /// `kit.coordinator.automationNote.deleted`
