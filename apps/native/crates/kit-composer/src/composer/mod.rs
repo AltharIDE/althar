@@ -306,7 +306,7 @@ pub struct Composer {
     picker: Option<AnyElement>,
     meter: Option<AnyElement>,
     above: Vec<AnyElement>,
-    notice: Option<AnyElement>,
+    notice: Vec<AnyElement>,
     carried: Option<AnyElement>,
     field: Option<ComposerField>,
     tray: Option<AnyElement>,
@@ -331,7 +331,7 @@ impl Composer {
             picker: None,
             meter: None,
             above: Vec::new(),
-            notice: None,
+            notice: Vec::new(),
             carried: None,
             field: None,
             tray: None,
@@ -368,9 +368,9 @@ impl Composer {
         self
     }
 
-    /// A line on the same edge, nearest the field.
-    pub fn notice(mut self, notice: impl IntoElement) -> Composer {
-        self.notice = Some(notice.into_any_element());
+    /// Lines on the same edge, nearest the field, one under another.
+    pub fn notice(mut self, lines: impl IntoIterator<Item = impl IntoElement>) -> Composer {
+        (self.notice).extend(lines.into_iter().map(IntoElement::into_any_element));
         self
     }
 
@@ -1744,7 +1744,7 @@ impl RenderOnce for Composer {
             .child(field_el)
             .child(bar);
 
-        let floats = (self.carried.is_some() || !self.above.is_empty() || self.notice.is_some())
+        let floats = (self.carried.is_some() || !self.above.is_empty() || !self.notice.is_empty())
             .then(|| {
                 el(&STYLES, "floats")
                     .attr("data-composer-floats", "")
@@ -1755,8 +1755,9 @@ impl RenderOnce for Composer {
                         let above = self.above.into_iter();
                         floats.child(above.fold(el(&STYLES, "above"), El::element))
                     })
-                    .when_some(self.notice, |floats, notice| {
-                        floats.child(el(&STYLES, "notice").element(notice))
+                    .when(!self.notice.is_empty(), |floats| {
+                        let lines = self.notice.into_iter();
+                        floats.child(lines.fold(el(&STYLES, "notice"), El::element))
                     })
                     .when_some(telling_floats(), El::element)
             });

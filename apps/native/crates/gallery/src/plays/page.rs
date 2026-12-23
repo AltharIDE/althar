@@ -255,7 +255,16 @@ impl Page {
 
     /// What an element says, in the document's order, as `textContent` reads it.
     fn says(&self, at: usize, out: &mut String) {
-        for said in &self.dom[at].says {
+        let element = &self.dom[at];
+        // Recorded round a component's own part, in no tree of the engine's (a popover's panel, for its inline width):
+        // it says what is drawn in it.
+        if element.says.is_empty() && element.place == observe::Place::default() {
+            let inner: Vec<usize> = (0..self.dom.len())
+                .filter(|&one| self.dom[one].parent == Some(at) && !self.is_span(one))
+                .collect();
+            return self.slot_says(&inner, &element.lines, out);
+        }
+        for said in &element.says {
             match said {
                 observe::Says::Words(words) => out.push_str(words),
                 observe::Says::Element(place) => {
@@ -804,5 +813,35 @@ mod tests {
         };
         page.know_dom();
         assert_eq!(page.dom_text(0), "Abandoned Undo Later");
+    }
+
+    /// A popover's panel is recorded for its inline width alone, and says nothing itself: its text is what it holds,
+    /// the engine's elements and what GPUI drew beside them.
+    #[test]
+    fn a_part_recorded_for_its_style_alone_says_what_is_drawn_in_it() {
+        let mut panel = element(0, Vec::new(), None);
+        (panel.place, panel.lines) = (Default::default(), 0..3);
+        let mut why = element(0, vec![Says::Words("It stops it.".into())], Some(0));
+        (why.place, why.lines) = ((2, 0), 0..2);
+        // An element of the engine's that holds nothing has no text, whatever its pseudo-elements paint.
+        let mut mark = element(0, Vec::new(), None);
+        (mark.place, mark.lines) = ((3, 0), 3..4);
+        let block = |lines: std::ops::Range<usize>, text: &str| Block {
+            text: text.into(),
+            lines,
+            ..Default::default()
+        };
+        let mut page = Page {
+            dom: with_spans(&[panel, why, mark]),
+            blocks: vec![
+                block(0..2, "It stops it."),
+                block(2..3, "Keep"),
+                block(3..4, "•"),
+            ],
+            ..Default::default()
+        };
+        page.know_dom();
+        assert_eq!(page.dom_text(0), "It stops it. Keep");
+        assert_eq!(page.dom_text(2), "");
     }
 }

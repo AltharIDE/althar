@@ -1856,7 +1856,7 @@ impl TalkComposer {
     }
 
     /// The lines about who answers, and what went wrong, on the composer's edge.
-    fn notice(&self, head: &CoordinatorSnapshot) -> Option<AnyElement> {
+    fn notice(&self, head: &CoordinatorSnapshot) -> Vec<AnyElement> {
         let text = &words().app.projects.project_view;
         let names = self.model.names();
         let session = head.session.as_ref();
@@ -1921,7 +1921,7 @@ impl TalkComposer {
         if let Some(back) = self.pinned.back() {
             lines.push(merging_back(&back));
         }
-        (!lines.is_empty()).then(|| div().flex().flex_col().children(lines).into_any_element())
+        lines
     }
 }
 
@@ -2059,9 +2059,7 @@ impl Render for TalkComposer {
                     .collect(),
             })
             .picks(model.composer().picks().iter().map(kit::picks).collect());
-        if let Some(notice) = self.notice(&head) {
-            composer = composer.notice(notice);
-        }
+        composer = composer.notice(self.notice(&head));
         if let AsideOpen::New {
             quote: Some(quote), ..
         } = &talking
