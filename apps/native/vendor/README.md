@@ -660,6 +660,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
     every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
     anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
+153. **A line's "…" has no letter-spacing** (`gpui`). Chromium shapes the "…" of a line it cuts by the font alone; it was
+    measured and drawn with the words' own spacing, so where that is negative a line kept a letter more than the web's.
 
 ### What the patches don't do yet
 

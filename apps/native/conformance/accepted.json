@@ -233,5 +233,12 @@
     "rules": ["tree", "pixels"],
     "reason": "The play picks and opens it again as it leaves: Chromium's popover then loses the focus with nothing to give it back to, where the native one gives it back to its trigger, as a person needs it",
     "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "board-chips--pictures/*@1",
+    "component": "Chips",
+    "threshold": 0.0065,
+    "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
+    "by": "native-p3-window-home"
   }
 ]
