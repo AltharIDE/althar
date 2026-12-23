@@ -1067,6 +1067,8 @@ pub struct App {
     /// accesskit APIs will be called when this flag is set.
     pub(crate) accessibility_force_disabled: bool,
     pending_updates: usize,
+    /// What the parts kept from frame to frame are in that GPUI doesn't know of (`kept.rs`).
+    pub(crate) surroundings: Option<Rc<dyn crate::kept::Surroundings>>,
     quit_mode: QuitMode,
     quitting: bool,
 
@@ -1118,6 +1120,7 @@ impl App {
                 mode: GpuiMode::Production,
                 actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
+                surroundings: None,
                 active_drag: None,
                 platform_owned_drag: None,
                 background_executor,
@@ -1579,6 +1582,9 @@ impl App {
     }
 
     pub(crate) fn start_update(&mut self) {
+        if self.pending_updates == 0 {
+            crate::touched::begin();
+        }
         self.pending_updates += 1;
     }
 
@@ -1605,6 +1611,7 @@ impl App {
         })
     }
 
+    /// The entities the callback accesses, which what is around it doesn't access by it.
     pub(crate) fn detect_accessed_entities<R>(
         &mut self,
         callback: impl FnOnce(&mut App) -> R,
@@ -2871,6 +2878,7 @@ impl App {
     #[track_caller]
     pub fn global_mut<G: Global>(&mut self) -> &mut G {
         let global_type = TypeId::of::<G>();
+        crate::touched::global();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         self.globals_by_type
             .get_mut(&global_type)
@@ -2882,6 +2890,7 @@ impl App {
     /// yet been assigned.
     pub fn default_global<G: Global + Default>(&mut self) -> &mut G {
         let global_type = TypeId::of::<G>();
+        crate::touched::global();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         self.globals_by_type
             .entry(global_type)
@@ -2893,6 +2902,7 @@ impl App {
     /// Sets the value of the global of the given type.
     pub fn set_global<G: Global>(&mut self, global: G) {
         let global_type = TypeId::of::<G>();
+        crate::touched::global();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         self.globals_by_type.insert(global_type, Box::new(global));
     }
@@ -2906,6 +2916,7 @@ impl App {
     /// Remove the global of the given type from the app context. Does not notify global observers.
     pub fn remove_global<G: Global>(&mut self) -> G {
         let global_type = TypeId::of::<G>();
+        crate::touched::global();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         *self
             .globals_by_type
@@ -2946,6 +2957,7 @@ impl App {
     pub(crate) fn end_global_lease<G: Global>(&mut self, lease: GlobalLease<G>) {
         let global_type = TypeId::of::<G>();
 
+        crate::touched::global();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         self.globals_by_type.insert(global_type, lease.global);
     }

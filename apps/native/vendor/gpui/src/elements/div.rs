@@ -2785,7 +2785,14 @@ impl Interactivity {
                 scrolling.max = scroll_max;
             }
 
-            *scroll_offset
+            // Whoever holds its handle can scroll it, or ask it to, without a word.
+            let (now, handle) = (*scroll_offset, self.tracked_scroll_handle.clone());
+            let held = self.scroll_offset.clone();
+            window.drawn_by(move || {
+                held.as_ref().is_none_or(|held| *held.borrow() == now)
+                    && (handle.as_ref()).is_none_or(|handle| !handle.asks_to_scroll())
+            });
+            now
         } else {
             Point::default()
         }
@@ -3085,6 +3092,8 @@ impl Interactivity {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // A press changes how this is drawn, and what is drawn with it: its view.
+        let pressed_view = window.current_view();
         let is_focused = self
             .tracked_focus_handle
             .as_ref()
@@ -3288,14 +3297,14 @@ impl Interactivity {
                     let pending_mouse_down = pending_mouse_down.clone();
                     let hitbox = hitbox.clone();
                     let has_aux_click_listeners = !aux_click_listeners.is_empty();
-                    move |event: &MouseDownEvent, phase, window, _cx| {
+                    move |event: &MouseDownEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble
                             && (event.button == MouseButton::Left || has_aux_click_listeners)
                             && hitbox.is_hovered(window)
                         {
                             window.press_is_on(role);
                             *pending_mouse_down.borrow_mut() = Some(event.clone());
-                            window.refresh();
+                            cx.notify(pressed_view);
                         }
                     }
                 });
@@ -3427,7 +3436,7 @@ impl Interactivity {
                             let mut pending_mouse_down = pending_mouse_down.borrow_mut();
                             if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
                                 captured_mouse_down = pending_mouse_down.take();
-                                window.refresh();
+                                cx.notify(pressed_view);
                             } else if pending_mouse_down.is_some() {
                                 // Clear the pending mouse down event (without firing click handlers)
                                 // if the hitbox is not being hovered.
@@ -3435,7 +3444,7 @@ impl Interactivity {
                                 // immediately after being clicked.
                                 // See https://github.com/zed-industries/zed/issues/24600 for more details
                                 pending_mouse_down.take();
-                                window.refresh();
+                                cx.notify(pressed_view);
                             }
                         }
                         // Fire click handlers during the bubble phase.
@@ -3578,10 +3587,10 @@ impl Interactivity {
 
             {
                 let active_state = active_state.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _cx| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && active_state.borrow().is_clicked() {
                         *active_state.borrow_mut() = ElementClickedState::default();
-                        window.refresh();
+                        cx.notify(pressed_view);
                     }
                 });
             }
@@ -3592,7 +3601,7 @@ impl Interactivity {
                     .as_ref()
                     .and_then(|group_active| GroupHitboxes::get(&group_active.group, cx));
                 let hitbox = hitbox.clone();
-                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _cx| {
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && !window.default_prevented() {
                         let group_hovered = active_group_hitbox
                             .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
@@ -3602,7 +3611,7 @@ impl Interactivity {
                                 group: group_hovered,
                                 element: element_hovered,
                             };
-                            window.refresh();
+                            cx.notify(pressed_view);
                         }
                     }
                 });
@@ -4613,6 +4622,12 @@ impl ScrollHandle {
     /// Get the current scroll offset.
     pub fn offset(&self) -> Point<Pixels> {
         *self.0.borrow().offset.borrow()
+    }
+
+    /// Whether it is asked to scroll as it is next drawn.
+    fn asks_to_scroll(&self) -> bool {
+        let state = self.0.borrow();
+        state.scroll_to_bottom || state.active_item.is_some()
     }
 
     /// Get the maximum scroll offset.
