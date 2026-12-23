@@ -40,7 +40,6 @@ Automations are left out, as they are being moved to main's newer ones.
 ## Pages, canvases and files
 
 - A page's comment opened from its chip does nothing where what it is on is gone from the page.
-- The pin of a canvas's comment already sent does nothing.
 - A canvas of boards forgets how it was shown as it closes, or as its version changes.
 - Its keys (V, H, U, !, ), +, −) work only with the focus in the boards.
 - A file that can't be shown offers only Try again, even one too large, never its own app.
