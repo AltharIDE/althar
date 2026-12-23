@@ -446,6 +446,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 90. **A save dialog offers one kind of file** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
     `gpui_platform_windows`). `App::prompt_for_new_file` asks where a file of one kind goes, by its name and extension,
     as Electron's `showSaveDialog` does.
+91. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
+    out or painted, which is where what goes by a measured size asks for it: after the window changed size, a container
+    query or a line cut to its room kept the last size's until something else drew. The next frame draws it now.
 
 ### What the patches don't do yet
 
