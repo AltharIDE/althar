@@ -369,6 +369,9 @@ impl ProjectScreen {
             false => BoardPlace::Alone,
         };
         self.board.update(cx, |board, cx| {
+            if !panes.board {
+                board.left();
+            }
             board.set_place(place, cx);
             board.set_shown(self.shown, cx);
         });
@@ -870,8 +873,10 @@ impl Render for ProjectScreen {
                 docked,
                 laid,
                 flying,
+                // No taller than its room: the lanes scroll, and the composer stays under them.
                 board: div()
                     .size_full()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .children(failed)

@@ -31,7 +31,9 @@ use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
 use super::runs_on::runs_on_of;
-use super::view::{BoardIntent, BoardShown, Closing, On, OnMove, Shelf, Teams, Titles, board};
+use super::view::{
+    BoardIntent, BoardShown, Closing, LaneScrolls, On, OnMove, Shelf, Teams, Titles, board,
+};
 use crate::data::merges::Merges;
 use crate::data::models::{Models, Watching};
 use crate::features::project::room::ProjectRoom;
@@ -85,6 +87,7 @@ pub struct BoardScreen {
     saved: Saved,
     /// Whether it stands alone or beside the conversation: each keeps its own folds, and beside it the lanes are narrower.
     place: BoardPlace,
+    scrolls: LaneScrolls,
     /// Which of Settled's shelves shows: what settled, or what was kept for later.
     shelf: Shelf,
     /// The project's own presses, which start and hold its plans.
@@ -141,6 +144,7 @@ impl BoardScreen {
             saved,
             shelf: Shelf::default(),
             place: BoardPlace::Alone,
+            scrolls: LaneScrolls::default(),
             room,
             models: Models::of(&workspace),
             watching: None,
@@ -173,6 +177,11 @@ impl BoardScreen {
             self.place = place;
             cx.notify();
         }
+    }
+
+    /// Another of the project's views took its place: its lanes start from their tops when it is back.
+    pub fn left(&mut self) {
+        self.scrolls = LaneScrolls::default();
     }
 
     /// Its rows start a plan, hold it, and change its team.
@@ -521,6 +530,7 @@ impl Render for BoardScreen {
                     now: &self.now(),
                     beside: self.place == BoardPlace::Beside,
                     folds: &folds(&self.saved, self.place),
+                    scrolls: &self.scrolls,
                     order: running_order(&self.saved),
                     arrived: self.model.arrived(),
                     more_settled: self.model.more_settled(),
