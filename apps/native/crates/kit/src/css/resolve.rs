@@ -36,6 +36,8 @@ use super::{
 #[derive(Clone, Copy, Debug)]
 pub struct Media {
     pub theme: &'static tokens::Theme,
+    /// Whether it is the dark one, whatever is set again in it.
+    pub dark: bool,
     /// The window's size, in px.
     pub viewport: (f32, f32),
     /// `prefers-reduced-motion: reduce`.
@@ -51,15 +53,12 @@ impl Media {
     pub fn desktop(theme: &'static tokens::Theme, viewport: (f32, f32)) -> Media {
         Media {
             theme,
+            dark: std::ptr::eq(theme, tokens::Theme::dark()),
             viewport,
             reduced_motion: false,
             hover: true,
             fine_pointer: true,
         }
-    }
-
-    fn dark(&self) -> bool {
-        std::ptr::eq(self.theme, tokens::Theme::dark())
     }
 }
 
@@ -144,7 +143,7 @@ fn holds(
         Term::ReducedMotion(reduce) => media.reduced_motion == reduce,
         Term::Hover(hover) => media.hover == hover,
         Term::FinePointer(fine) => media.fine_pointer == fine,
-        Term::Dark(dark) => media.dark() == dark,
+        Term::Dark(dark) => media.dark == dark,
         Term::Never => false,
     };
     conditions
@@ -378,7 +377,7 @@ fn agent(tree: &Tree, node: u32, media: &Media) -> &'static [(&'static str, &'st
         return &[("display", "list-item")];
     }
     if tag == "a" && tree.node(node).attr("href").is_some() {
-        return match media.dark() {
+        return match media.dark {
             true => &[("color", "#9e9eff"), ("text-decoration", "underline")],
             false => &[("color", "#0000ee"), ("text-decoration", "underline")],
         };

@@ -1714,6 +1714,26 @@ fn file_open_dialog(
     unsafe {
         folder_dialog.SetOptions(dialog_options)?;
 
+        if let Some(name) = options.kinds_name() {
+            let specs: Vec<String> = options
+                .kinds
+                .iter()
+                .map(|kind| format!("*.{}", kind.extension))
+                .collect();
+            let (name, spec) = (HSTRING::from(name), HSTRING::from(specs.join(";")));
+            let every = HSTRING::from(options.every_kind_name());
+            folder_dialog.SetFileTypes(&[
+                Common::COMDLG_FILTERSPEC {
+                    pszName: windows::core::PCWSTR(name.as_ptr()),
+                    pszSpec: windows::core::PCWSTR(spec.as_ptr()),
+                },
+                Common::COMDLG_FILTERSPEC {
+                    pszName: windows::core::PCWSTR(every.as_ptr()),
+                    pszSpec: windows::core::w!("*.*"),
+                },
+            ])?;
+        }
+
         if let Some(title) = options.title {
             let title: &str = &title;
             folder_dialog.SetTitle(&HSTRING::from(title))?;

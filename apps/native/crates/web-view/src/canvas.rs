@@ -10,8 +10,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use althar_kit::ActiveTheme as _;
-use althar_kit::theme::colour;
 use althar_web::canvases::ground::{Ground, Laid, News};
 use althar_web::canvases::shown::{Canvases, Seen};
 use althar_web::canvases::views::CanvasTarget;
@@ -20,10 +18,11 @@ use althar_web::web::Web;
 use althar_words::words;
 use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
-    Task, Window, div, px,
+    Task, Window, div,
 };
 
 use crate::PageView;
+use crate::unopened::{Opens, unopened};
 
 /// The size a canvas opens at before the window lays it out.
 const UNSHOWN: (u32, u32) = (1280, 800);
@@ -41,44 +40,54 @@ pub struct CanvasPage {
     loads: Arc<AtomicU64>,
     /// Why it couldn't be drawn, where it couldn't.
     failed: Option<SharedString>,
+    /// Opens it, asked for again by Try again.
+    opens: Opens<Self>,
     _opening: Task<()>,
 }
 
 impl CanvasPage {
     /// Opens a version in the helper once the browser engine is there (`ready`, which fetches it where it isn't) and
-    /// draws it; `laid` is what a canvas of boards is laid out with.
+    /// draws it; `laid` is what a canvas of boards is laid out with. `ready` is asked once more where the person tries
+    /// again.
     pub fn new(
         web: Web,
         canvases: Canvases,
         target: CanvasTarget,
         laid: Option<Laid>,
-        ready: Task<Result<(), String>>,
+        ready: impl Fn(&mut App) -> Task<Result<(), String>> + 'static,
         hears: Hears,
         cx: &mut Context<Self>,
     ) -> Self {
-        let opening = cx.spawn(async move |this, cx| {
-            let ready = ready.await;
-            let (say, said) = async_channel::unbounded::<News>();
-            let opened = this.update(cx, |this, cx| {
-                match ready {
-                    Ok(()) => this.open(&canvases, &target, laid, say, cx),
-                    Err(why) => this.failed = Some(why.into()),
+        let opens: Opens<Self> = Rc::new(move |cx| {
+            let ready = ready(cx);
+            let (canvases, target) = (canvases.clone(), target.clone());
+            let (laid, hears) = (laid.clone(), hears.clone());
+            cx.spawn(async move |this, cx| {
+                let ready = ready.await;
+                let (say, said) = async_channel::unbounded::<News>();
+                let opened = this.update(cx, |this, cx| {
+                    match ready {
+                        Ok(()) => this.open(&canvases, &target, laid, say, cx),
+                        Err(why) => this.failed = Some(why.into()),
+                    }
+                    cx.notify();
+                });
+                if opened.is_err() {
+                    return;
                 }
-                cx.notify();
-            });
-            if opened.is_err() {
-                return;
-            }
-            while let Ok(news) = said.recv().await {
-                cx.update(|cx| hears(news, cx));
-            }
+                while let Ok(news) = said.recv().await {
+                    cx.update(|cx| hears(news, cx));
+                }
+            })
         });
+        let opening = opens(cx);
         Self {
             web,
             page: None,
             ground: None,
             loads: Arc::default(),
             failed: None,
+            opens,
             _opening: opening,
         }
     }
@@ -129,6 +138,14 @@ impl CanvasPage {
         }
     }
 
+    /// Opens it again, where it couldn't be: what was said of it goes at once.
+    fn again(&mut self, cx: &mut Context<Self>) {
+        self.failed = None;
+        let opens = self.opens.clone();
+        self._opening = opens(cx);
+        cx.notify();
+    }
+
     /// The canvas's page, by its id in the helper, where it opened.
     pub fn id(&self) -> Option<PageId> {
         self.page.as_ref().map(|(_, page)| *page)
@@ -171,7 +188,6 @@ impl Drop for CanvasPage {
 
 impl Render for CanvasPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().tokens;
         let place = div().relative().size_full();
         if let Some((view, _)) = &self.page {
             return place.child(div().absolute().inset_0().child(view.clone()));
@@ -179,18 +195,8 @@ impl Render for CanvasPage {
         let Some(why) = self.failed.clone() else {
             return place;
         };
-        place.child(
-            div()
-                .p(px(16.))
-                .text_size(px(13.))
-                .text_color(colour(theme.t_2))
-                .child(SharedString::from(words().kit.thread.canvas_panel.failed))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(colour(theme.t_3))
-                        .child(why),
-                ),
-        )
+        let failed = words().kit.thread.canvas_panel.failed;
+        let again = cx.listener(|this, _, _, cx| this.again(cx));
+        place.child(unopened("canvas-again", Some(failed), why, again, cx))
     }
 }
