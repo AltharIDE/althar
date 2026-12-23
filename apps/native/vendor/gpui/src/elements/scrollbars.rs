@@ -745,7 +745,8 @@ pub(crate) fn prepaint(
                 Axis::Vertical => &mut kept.shown.y,
                 Axis::Horizontal => &mut kept.shown.x,
             };
-            let under = holds || bounds.contains(&window.mouse_position());
+            // Heard where it is over the bar, which then asks to be drawn: a move elsewhere draws nothing.
+            let under = holds || bounds.contains(&window.mouse_position);
             let scrolled =
                 before.is_some_and(|before| before.along(axis) != scrolling.offset.along(axis));
             if scrolled {
@@ -832,7 +833,7 @@ impl DrawnScrollbars {
     /// Paints them over the content, and hears the pointer on them.
     pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
         let view = window.current_view();
-        let pointer = window.mouse_position();
+        let pointer = window.mouse_position;
         let held = (self.state.borrow().hold.as_ref()).map(|hold| (hold.axis, hold.part));
         for (bar, hitbox) in self.bars {
             let axis = bar.axis;

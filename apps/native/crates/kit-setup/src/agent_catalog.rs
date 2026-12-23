@@ -49,6 +49,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     preferences::SettingGroup,
+    review_seal::caret,
     said::{Bit, Said},
     setting_parts::{SettingItem, SettingItems, in_settings_page},
 };
@@ -896,16 +897,7 @@ fn connection_form(form: Form, window: &mut Window, cx: &mut App) -> Option<Dial
             .pointer(pointer)
             .on(root)
             .observed()
-            .child(
-                El::new().tag("svg").styling(
-                    Icon::new(if advanced {
-                        IconName::ChevronD
-                    } else {
-                        IconName::Chevron
-                    })
-                    .size(10.),
-                ),
-            )
+            .child(caret(advanced).style("margin-right", "2px"))
             .text(said.session_options),
     );
     if advanced {
@@ -1105,8 +1097,10 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
         );
 
     let mut results = el(&PICKER, "results").id((id.clone(), "results")).child({
+        // Inline in the web, holding only what is out of flow: no line of its own.
         let output = El::new()
             .tag("output")
+            .style("position", "absolute")
             .on(div().id((id.clone(), "refreshing")).role(Role::Status))
             .finish(polite);
         if refreshing {
@@ -1767,6 +1761,30 @@ mod drawn {
         for _ in 0..3 {
             frame(cx);
         }
+    }
+
+    /// Inline in the web, the registry's live region takes no line above the list while it reads.
+    #[test]
+    fn reading_the_registry_leaves_the_list_where_it_stands() {
+        use crate::harness::{app, named, open};
+        use gpui_kit::{Role, prelude::*};
+        let top = |refreshing: bool| {
+            let mut app = app();
+            app.update(gpui_kit::base::init);
+            let cx = open(&mut app, move |_, _| {
+                let props: AgentCatalogProps = serde_json::from_value(serde_json::json!({
+                    "active": true, "connections": [], "refreshing": refreshing,
+                    "items": [{"id": "a", "name": "Cursor", "description": "Use it.", "command": "c", "args": []}],
+                }))
+                .expect("props");
+                AgentCatalog::new("more", props).into_any_element()
+            });
+            tap(cx, words().kit.setup.agent_catalog.browse);
+            cx.run_until_parked();
+            let label = words().kit.setup.catalog_picker.label;
+            named(cx, Role::List, label).expect("list").bounds.top()
+        };
+        assert_eq!(top(true), top(false));
     }
 
     fn tap(cx: &mut VisualTestContext, name: &str) {

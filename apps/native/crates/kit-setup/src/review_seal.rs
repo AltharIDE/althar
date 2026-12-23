@@ -147,25 +147,31 @@ fn folded_words(facts: &SealFacts) -> (String, String) {
     (before, sha)
 }
 
-/// A `<details>`' closed triangle. The web makes it of an empty box's borders, which GPUI doesn't cut to a corner: here
-/// it is the shape they leave, 6 by 8, in the words' colour.
-fn caret() -> El {
+/// A `<details>`' triangle. The web makes it of an empty box's borders, which GPUI doesn't cut to a corner: here
+/// it is the shape they leave, 6 by 8 closed and 8 by 6 open, in the words' colour.
+pub(crate) fn caret(open: bool) -> El {
+    let (width, height) = if open { (8., 6.) } else { (6., 8.) };
     El::new().tag("span").style("flex", "none").element(
         canvas(
             |_, _, _| {},
-            |bounds, (), window, _| {
+            move |bounds, (), window, _| {
                 let mut path = PathBuilder::fill();
                 path.move_to(bounds.origin);
-                path.line_to(point(bounds.right(), bounds.center().y));
-                path.line_to(bounds.bottom_left());
+                if open {
+                    path.line_to(bounds.top_right());
+                    path.line_to(point(bounds.center().x, bounds.bottom()));
+                } else {
+                    path.line_to(point(bounds.right(), bounds.center().y));
+                    path.line_to(bounds.bottom_left());
+                }
                 path.close();
                 if let Ok(path) = path.build() {
                     window.paint_path(path, window.text_style().color);
                 }
             },
         )
-        .w(px(6.))
-        .h(px(8.)),
+        .w(px(width))
+        .h(px(height)),
     )
 }
 
@@ -208,7 +214,7 @@ impl RenderOnce for ReviewSeal {
                             .on(div().id(sub("folded")))
                             // Named as the web's motion names it, by its class: its colour moves as it is turned.
                             .finish(|folded| folded.part("folded").into_any_element())
-                            .child(caret())
+                            .child(caret(false))
                             .text(before)
                             .child(El::new().tag("code").text(sha)),
                     ),
