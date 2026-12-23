@@ -3,9 +3,10 @@
 //! keeps focus in (a modal dialog going round, a menu's Tab that stays) binds them in a key context of its own on its
 //! content, which, deeper than Root's, is matched first. What it doesn't take goes on to Root (`cx.propagate()`).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::{App, Global, InteractiveElement, KeyBinding, Unbind, Window};
+use gpui_kit::{App, Global, InteractiveElement, KeyBinding, Subscription, Unbind, Window};
 
 /// Tab, in an overlay's content.
 #[derive(Clone, PartialEq, Default, Debug, gpui_kit::Action)]
@@ -35,6 +36,43 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("tab", TabNext, Some(CONTEXT)),
         KeyBinding::new("shift-tab", TabBack, Some(CONTEXT)),
     ]);
+}
+
+thread_local! {
+    /// Whether the keys were moved by Tab for the frame to come.
+    static TABBED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The app's Tab is listened for, once, before anything takes it.
+struct Heard(#[expect(dead_code, reason = "kept for as long as the app is")] Subscription);
+
+impl Global for Heard {}
+
+/// Hears Tab wherever the focus is, or was: kept in a modal dialog where what had it is gone, and known to what it lands
+/// on ([`tabbed`]).
+pub(super) fn hear(cx: &mut App) {
+    if cx.has_global::<Heard>() {
+        return;
+    }
+    let heard = cx.intercept_keystrokes(|event, window, cx| {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform
+        {
+            return;
+        }
+        TABBED.set(true);
+        // Through the frame that draws where it landed.
+        window.on_next_frame(|window, _| window.on_next_frame(|_, _| TABBED.set(false)));
+        if super::overlay::keep_tab(modifiers.shift, window, cx) {
+            cx.stop_propagation();
+        }
+    });
+    cx.set_global(Heard(heard));
+}
+
+/// Whether what has just taken the focus was given it by Tab.
+pub(super) fn tabbed() -> bool {
+    TABBED.get()
 }
 
 /// The key context of a field of several lines.
