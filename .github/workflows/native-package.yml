@@ -34,7 +34,11 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
     steps:
+      # With its history, by which the package says how old its functions' order is (scripts/order/age.ts).
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -85,6 +89,13 @@ jobs:
       - name: Install, open, update and take away
         timeout-minutes: 15
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24" ' || '' }}bun run smoke
+      # On the runner's own folders, as a person's are, so after the smoke has taken its own away.
+      - name: Move over from the last Electron release
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24" ' || '' }}bun run move-over
       # To install by hand on a machine of one's own: a Mac opens an app signed ad hoc only once its quarantine is
       # taken off (`xattr -dr com.apple.quarantine Althar.app`), and Windows' SmartScreen warns (More info, Run anyway).
       - if: ${{ !cancelled() && steps.package.outcome == 'success' }}

@@ -94,6 +94,8 @@ impl Theme {
         };
         cx.set_global(Theme { appearance, tokens });
         dress_scrollbars(cx);
+        // What a part kept from frame to frame is drawn in, the theme among it.
+        crate::css::kept::init(cx);
         cx.refresh_windows();
     }
 

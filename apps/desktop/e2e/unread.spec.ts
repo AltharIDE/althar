@@ -31,6 +31,10 @@ test('a project whose conversation can’t be read says why where it would be, a
     await again.click()
     await expect(again).toBeEnabled()
     await expect(page.getByText("That project isn't there any more.")).toBeVisible()
+    // The project's other rooms have nothing to say of it.
+    await page.getByText('Automations', { exact: true }).first().click()
+    await expect(page.getByRole('heading', { name: 'Automations' })).toBeVisible()
+    await expect(page.getByText("That project isn't there any more.")).toHaveCount(0)
   } finally {
     await app.close()
   }

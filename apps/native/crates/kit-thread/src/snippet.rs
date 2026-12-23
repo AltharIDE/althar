@@ -2,8 +2,7 @@
 //! paste.
 //!
 //! Whether the command overflows its line is read as the web reads it (`scrollWidth > clientWidth + 1`): its width set
-//! in the mono face, against the box it was last laid out in. The toggle's chevron turns over when it opens
-//! (`transform: rotate(180deg)`, which the engine doesn't draw): the opened one is the glyph turned, drawn as itself.
+//! in the mono face, against the box it was last laid out in.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -90,11 +89,9 @@ impl IntoEl for Snippet {
             let label = if open { t.less } else { t.show_all };
             actions = actions.element(lazy(move |_, _| {
                 ActionButton::new(toggle, label)
-                    .icon(if open {
-                        IconName::ChevronU
-                    } else {
-                        IconName::ChevronD
-                    })
+                    // `.toggle[aria-expanded='true'] svg` turns it over.
+                    .class(&STYLES, "toggle")
+                    .icon(IconName::ChevronD)
                     .expanded(open)
                     .on_click(move |_, _, cx| {
                         opened.update(cx, |open, cx| {

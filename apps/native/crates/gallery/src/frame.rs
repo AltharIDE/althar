@@ -36,7 +36,8 @@ const PSEUDO_AT_LAST: Duration = Duration::from_secs(5);
 thread_local! {
     /// How many frames the story's view itself asked for as it drew its last frame, its forced states still held.
     static HELD_ASKS: Cell<usize> = const { Cell::new(0) };
-    /// Whether anything but the view asked for the frame being drawn: an animation that still runs.
+    /// Whether anything but the view, or a script's own motion, asked for the frame being drawn: an animation that
+    /// still runs.
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
     /// How far up the page is moved under the window ([`raise`]).
     static RAISED: Cell<Pixels> = const { Cell::new(px(0.)) };
@@ -55,7 +56,8 @@ pub fn raised() -> bool {
 
 /// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`).
 pub fn frame_asked(asked: usize) {
-    ANIMATING.set(asked > HELD_ASKS.replace(0));
+    let own = HELD_ASKS.replace(0) + althar_kit::observe::asked_by_script();
+    ANIMATING.set(asked > own);
 }
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
