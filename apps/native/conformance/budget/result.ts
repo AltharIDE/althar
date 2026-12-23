@@ -75,6 +75,8 @@ export interface Result {
   /** In ms: from the launch to its window, to the screen, to it settling, and what each interaction took. */
   readonly timings: Readonly<Record<string, number>>
   readonly phases: ReadonlyArray<Phase>
+  /** The launch before, which warmed the caches, on the same screen: a version's first. Said beside the rest, held to nothing. */
+  readonly first?: Phase
   readonly startedAt: string
   /** Whether every step of the scenario was taken: a run without its driver measures only the window as it opened. */
   readonly driven: boolean
@@ -242,6 +244,9 @@ export const table = (result: Result): string => {
           ]),
       ...(result.compileCache === undefined ? [] : [`compile cache ${result.compileCache}`]),
     ].join('; '),
+    ...(result.first === undefined
+      ? []
+      : [`first launch, its caches cold (held to nothing): ${mb(held(result.first, result.first.alone !== undefined).median)}`]),
     ...result.notes.map((note) => `note: ${note}`),
   ].join('\n')
 }
@@ -250,6 +255,8 @@ export interface Verdict {
   readonly passed: boolean
   /** A row a phase: scenario, phase, Electron's median, the native app's, pass or FAIL, why, and both in full, then with their runtimes. */
   readonly rows: ReadonlyArray<ReadonlyArray<string>>
+  /** What is said beside the rows and held to nothing: the first launch's memory. */
+  readonly beside: ReadonlyArray<string>
   /** Why the two couldn't be compared, where they couldn't. */
   readonly problems: ReadonlyArray<string>
 }
@@ -289,7 +296,7 @@ const heldWhole = (phase: Phase, fair: boolean): Stat | undefined => (fair ? pha
  * native app's without its driver, aren't compared.
  */
 export const compare = (scenario: string, electron: Result | undefined, native: Result | undefined): Verdict => {
-  const refused = (problems: ReadonlyArray<string>): Verdict => ({ passed: false, rows: [], problems })
+  const refused = (problems: ReadonlyArray<string>): Verdict => ({ passed: false, rows: [], beside: [], problems })
   if (electron === undefined || native === undefined)
     return refused([`${scenario}: no ${electron === undefined ? 'electron' : 'native'} result to compare`])
   if (!native.driven || !electron.driven)
@@ -333,5 +340,11 @@ export const compare = (scenario: string, electron: Result | undefined, native: 
       ],
     }
   })
-  return { passed: rows.every((one) => one.passed), rows: rows.map((one) => one.cells), problems: [] }
+  const beside =
+    electron.first === undefined || native.first === undefined
+      ? []
+      : [
+          `${scenario}, a version’s first launch, its caches cold (held to nothing): electron ${mb(held(electron.first, fair).median)}, native ${mb(held(native.first, fair).median)}, ${Math.round((held(native.first, fair).median / held(electron.first, fair).median) * 100)}%`,
+        ]
+  return { passed: rows.every((one) => one.passed), rows: rows.map((one) => one.cells), beside, problems: [] }
 }
