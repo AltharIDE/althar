@@ -6200,14 +6200,34 @@ impl Window {
         pivot: Point<Pixels>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
+        self.with_sprites_about(pivot, |matrix| matrix.rotate(angle), f)
+    }
+
+    /// Leans the glyphs and SVGs `f` paints by `angle` about `pivot` (in the current element space), what is over it to
+    /// the right for a negative one, as CSS's `transform: skewX()` does. A box stays upright.
+    ///
+    /// Call it around an element's paint alone, as [`Self::with_paint_rotation`].
+    pub fn with_paint_skew<R>(
+        &mut self,
+        angle: Radians,
+        pivot: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_sprites_about(pivot, |matrix| matrix.skew_x(angle), f)
+    }
+
+    fn with_sprites_about<R>(
+        &mut self,
+        pivot: Point<Pixels>,
+        turn: impl FnOnce(TransformationMatrix) -> TransformationMatrix,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         self.invalidator.debug_assert_paint();
         let pivot = self
             .drawn_scale()
             .map_point(pivot)
             .scale(self.scale_factor());
-        let about = TransformationMatrix::unit()
-            .translate(pivot)
-            .rotate(angle)
+        let about = turn(TransformationMatrix::unit().translate(pivot))
             .translate(point(-pivot.x, -pivot.y));
         let outer = self.sprite_rotation;
         self.sprite_rotation = outer.compose(about);
