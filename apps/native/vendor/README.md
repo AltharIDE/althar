@@ -560,6 +560,29 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
     container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
     with the others where the web's keeps the most a tab may take.
+129. **Words that read from the right wrap, and stand where they are seen** (`gpui`, `gpui_renderer_wgpu`, `gpui-base`,
+    and a field in `gpui_platform_apple`'s and `gpui_platform_windows`'s lines). A line was wrapped by walking its glyphs
+    from the left, so one in Arabic or Hebrew never did. A line with such words now keeps its letters in the order they are
+    read (`text_system/bidi.rs`): it is wrapped over them, each row is put in the order UAX #9 has it seen, and the rows
+    stand one after another along the line as any other's do. The caret, a press, a selection (a stretch of it on each side
+    of words that read the other way), a cut's "…" and a run's colours go by the same letters. A paragraph that starts with
+    such a word starts at its right, and in a field Left goes on through it. A line with none is asked only whether it has
+    any.
+130. **Keys in a field as a browser has them** (`gpui-base`). Home and End, and what selects or deletes to a line's ends, go
+    to the ends of the row the caret is on in a text field too, not in code alone, and stay there pressed again; a Mac's
+    Control+A, E and K keep to the paragraph. Backspace takes a letter's last mark alone (an accent, a vowel sign, a
+    point), and an emoji whole. A row ends where Chromium ends one, by its table rather than by UAX #14's: "a/b" and "a|b"
+    are whole.
+131. **What an input method gives up is taken away** (`gpui_platform_linux`). On X11, Escape while composing left the letters
+    in the field, and a terminal lost the next Enter to them. An input method says it by ending its composing ("preedit
+    done"), which wasn't heard; and ibus (1.5.29) says nothing at all, so an Escape it took while composing, with nothing
+    heard from it by the key's release, is one that gave the letters up.
+132. **A fallback font as a browser chooses and draws one** (`cosmic-text`, `gpui_renderer_wgpu`). Only a face at exactly the
+    weight asked for was looked at in a script's own family, so Arabic at a title's weight fell to a monospaced font: the
+    nearest is taken. It is drawn at that weight where it varies, or bolder and slanted as Skia draws a face with no bold
+    or italic, where a fallback was drawn regular and upright. Words of two scripts are shaped apart: Hindi after a Latin
+    word was shaped by Latin's rules, its vowel signs out of place. And an emoji's cluster (a flag, a keycap, what a
+    variation selector asks for) is drawn in colour, whichever text font has its characters.
 
 ### What the patches don't do yet
 
@@ -617,7 +640,7 @@ python3 apps/native/vendor/vendor.py --check               # fails where the tre
 Moving the pin is the same, with the new versions and checksums in `vendor.py`. The first build after a change to
 GPUI rebuilds everything that uses it, several minutes.
 
-GPUI's own tests, and Taffy's, run on the vendored crates by `python3 apps/native/vendor/tests/run.py`, which puts them
+GPUI's own tests, Taffy's, and on Linux its text system's run on the vendored crates by `python3 apps/native/vendor/tests/run.py`, which puts them
 in a workspace of their own with the two fonts of Zed's that they read (`tests/fonts`, under the SIL Open Font License,
 in nothing that ships); `run.py gpui kept::` runs some of one's. CI runs both on Linux. A patch that changes what one of
 them asserts changes the test with it.

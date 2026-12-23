@@ -228,6 +228,8 @@ pub struct X11ClientState {
     pub(crate) compose_state: Option<xkbc::compose::State>,
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
+    /// Whether Escape went to the input method while composing, and nothing has been heard of it since.
+    pub(crate) escape_unheard: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: FxHashMap<xproto::Window, CursorStyle>,
@@ -544,6 +546,7 @@ impl X11Connection {
                 pre_edit_text: None,
                 pre_key_char_down: None,
                 composing: false,
+                escape_unheard: false,
 
                 cursor_handle,
                 cursor_styles: FxHashMap::default(),
@@ -1523,6 +1526,16 @@ impl X11Client {
     fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
         match event {
             XimCallbackEvent::XimXEvent(event) => {
+                // ibus takes an Escape that gives up what was composed, and tells its X11 clients nothing of it. The key's
+                // release comes back after whatever there was to hear.
+                if let Event::KeyRelease(release) = &event {
+                    let mut state = self.0.borrow_mut();
+                    let unheard = std::mem::take(&mut state.escape_unheard) && state.composing;
+                    drop(state);
+                    if unheard {
+                        self.xim_handle_preedit(release.event, String::new());
+                    }
+                }
                 self.handle_event(event);
             }
             XimCallbackEvent::XimCommitEvent(window, text) => {
@@ -1531,10 +1544,18 @@ impl X11Client {
             XimCallbackEvent::XimPreeditEvent(window, text) => {
                 self.xim_handle_preedit(window, text);
             }
+            // An input method may say that it is done with what was composed, and not that nothing is left of it.
+            XimCallbackEvent::XimPreeditDoneEvent(window) => {
+                let composing = self.0.borrow().composing;
+                if composing {
+                    self.xim_handle_preedit(window, String::new());
+                }
+            }
         };
     }
 
     fn xim_handle_event(&self, event: Event) -> Option<()> {
+        let pressed = matches!(event, Event::KeyPress(_));
         match event {
             Event::KeyPress(event) | Event::KeyRelease(event) => {
                 let mut state = self.0.borrow_mut();
@@ -1543,6 +1564,11 @@ impl X11Client {
                     state.modifiers,
                     event.detail.into(),
                 ));
+                if pressed {
+                    let escape = state.pre_key_char_down.as_ref();
+                    let escape = escape.is_some_and(|keystroke| keystroke.key == "escape");
+                    state.escape_unheard = state.composing && escape;
+                }
                 let (mut ximc, mut xim_handler) = state.take_xim()?;
                 drop(state);
                 xim_handler.window = event.event;
@@ -1572,6 +1598,7 @@ impl X11Client {
         };
         let mut state = self.0.borrow_mut();
         state.composing = false;
+        state.escape_unheard = false;
         drop(state);
         window.handle_ime_commit(text);
         Some(())
@@ -1586,6 +1613,7 @@ impl X11Client {
         let mut state = self.0.borrow_mut();
         let (mut ximc, xim_handler) = state.take_xim()?;
         state.composing = !text.is_empty();
+        state.escape_unheard = false;
         drop(state);
         window.handle_ime_preedit(text);
 

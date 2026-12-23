@@ -749,6 +749,8 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
         && !run.ellipsis
         && run.clamp.is_none()
         && !crate::text::clamp::counts()
+        // A code block's words start at its left, whichever way they read, which a formatting context knows.
+        && !gpui_kit::has_right_to_left(text)
         && place.is_none()
     {
         return collapsed(text).into_any_element();
