@@ -8,6 +8,7 @@ use std::rc::Rc;
 use althar_client::testing::FakeCalls;
 use althar_client::{CallPort, Calls, Failed};
 use althar_contract::Lane;
+use althar_window::features::tabs::looks::Looks;
 use althar_window::features::tabs::presence::{AFTER_FRAME, PRESENCE_LASTS, Presence};
 use althar_window::navigation::kept::{Kept, key_of};
 use althar_window::navigation::place::Place;
@@ -109,4 +110,28 @@ fn says_nothing_to_a_home_from_before_presence() {
     drop(Presence::new(&opened.scope, &calls, kept));
     opened.runtime.adjust(PRESENCE_LASTS);
     assert!(said(&opened.calls).is_empty());
+}
+
+#[test]
+fn a_window_tells_its_workspace_each_place_of_its_own_until_it_looks_at_none() {
+    let opened = opened();
+    opened.calls.accept("SayPresence");
+    let looks = Looks::new(opened.workspace.clone(), Some(&Place::home()));
+    assert!(looks.tells(&opened.workspace));
+    opened.runtime.adjust(AFTER_FRAME);
+    looks.at(Some(&Place::home()));
+    looks.at(Some(&Place::thread("thr_1")));
+    opened.runtime.adjust(AFTER_FRAME);
+    let told = [json!({}), json!({ "threadId": "thr_1" })];
+    assert_eq!(said(&opened.calls), told);
+    // Settings are no place of the workspace's: nothing is said of them, nor where the person was any more.
+    looks.at(Some(&Place::settings("general")));
+    opened.runtime.adjust(PRESENCE_LASTS);
+    assert_eq!(said(&opened.calls), told);
+    looks.at(Some(&Place::project("proj_1")));
+    opened.runtime.adjust(AFTER_FRAME);
+    assert_eq!(said(&opened.calls)[2], json!({ "projectId": "proj_1" }));
+    drop(looks);
+    opened.runtime.adjust(PRESENCE_LASTS);
+    assert_eq!(said(&opened.calls).len(), 3);
 }

@@ -1294,6 +1294,19 @@ fn a_screenshot_is_taken_offscreen_as_the_runtime_asks_for_it() {
         (200, 150),
         "scaled down whole"
     );
+    // One that sets off for what is no web page as it is drawn isn't what was asked for, and one that never loads says so.
+    let straying = serve(
+        "<html><body><script>onload = () => setTimeout(() => { location.href = 'althar-canvas://c1/v1/' }, 1)</script></body></html>",
+    );
+    let strayed = take(&web, &shot(json!({ "url": straying, "width": 400, "height": 300, "fullPage": true, "selector": null, "origins": [] })), &[], WITHIN).unwrap_err();
+    assert!(
+        strayed.starts_with("the page went on to althar-canvas:"),
+        "{strayed}"
+    );
+    let (_silent, port) = listener();
+    let never = format!("http://127.0.0.1:{port}/");
+    let late = take(&web, &shot(json!({ "url": never, "width": 400, "height": 300, "fullPage": false, "selector": null, "origins": [] })), &[], Duration::from_secs(1)).unwrap_err();
+    assert!(late.starts_with("the page took longer than"), "{late}");
     let missing = take(
         &web,
         &shot(
@@ -2667,15 +2680,30 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
         boards: false,
     };
     let (tell, events) = mpsc::channel();
+    let (load, loads) = mpsc::channel();
     let page = canvases
-        .open(&target, 600, 400, 1.0, move |event| {
-            let _ = tell.send(event);
-        })
+        .open(
+            &target,
+            600,
+            400,
+            1.0,
+            move |event| {
+                let _ = tell.send(event);
+            },
+            move |status| {
+                let _ = load.send(status);
+            },
+        )
         .unwrap();
     wait_for(
         &events,
         "the canvas kept from Althar",
         |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Plan, kept out"),
+    );
+    assert_eq!(
+        loads.try_iter().collect::<Vec<_>>(),
+        [200],
+        "said once a load"
     );
     let devtools = web.devtools(page).unwrap();
     let colour = devtools
@@ -3041,9 +3069,16 @@ fn a_canvas_of_boards_is_laid_out_and_pointed_at() {
     };
     let (tell, events) = mpsc::channel();
     let page = canvases
-        .open(&target, 800, 600, 1.0, move |event| {
-            let _ = tell.send(event);
-        })
+        .open(
+            &target,
+            800,
+            600,
+            1.0,
+            move |event| {
+                let _ = tell.send(event);
+            },
+            |_| {},
+        )
         .unwrap();
     let devtools = web.devtools(page).unwrap();
     let (say, news) = mpsc::channel();
@@ -3537,6 +3572,49 @@ fn a_dialog_holds_the_page_until_the_agent_answers_it() {
         "the prompt's answer",
         |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "name Ada"),
     );
+    web.stop();
+}
+
+/// A dialog the page opened before anyone came to see it is there for the view that comes, and its answer reaches the page.
+#[test]
+fn a_dialog_open_already_is_said_to_the_view_that_comes() {
+    use althar_web::beside::Beside;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("asked-before", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Asks</title></head><body><script>setTimeout(() => { document.title = 'Said ' + prompt('Whose?', 'Ana') }, 300)</script></body></html>",
+    );
+    let beside = Beside::new(web.clone(), String::new());
+    let owner = "task_0000000000000000000000000000a5ed";
+    beside.person_open(owner, &url).unwrap();
+    // Long enough for it to have asked, with no view to hear it.
+    std::thread::sleep(Duration::from_secs(2));
+    let (page, events) = beside.watch(owner).expect("the page");
+    wait_for(
+        &events,
+        "the dialog open already",
+        |event| matches!(event, PageEvent::Said(FromHelper::Dialog { kind, message, default, .. }) if kind == "prompt" && message == "Whose?" && default == "Ana"),
+    );
+    web.send(ToHelper::Answer {
+        page,
+        accept: true,
+        text: Some("Béla".into()),
+    });
+    wait_for(
+        &events,
+        "its answer",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Said Béla"),
+    );
+    // Answered, it isn't said again.
+    let (_, again) = beside.watch(owner).expect("the page");
+    std::thread::sleep(Duration::from_millis(300));
+    let said = again
+        .try_iter()
+        .any(|event| matches!(event, PageEvent::Said(FromHelper::Dialog { .. })));
+    assert!(!said, "a dialog answered was said again");
     web.stop();
 }
 
@@ -4658,6 +4736,64 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
             .is_some_and(|crop| crop.starts_with(b"\x89PNG"))
     );
     assert!(!beside.state(owner).unwrap().pointing);
+
+    // A press made in the same moment as they asked to point, before the page does, is the pointing's and not the page's.
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        let asked = json!({ "expression": script, "returnByValue": true });
+        devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
+    };
+    evaluate("window.pressed = 0; addEventListener('mousedown', () => pressed++, true); 0");
+    let press = || {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x: 100.,
+                y: 100.,
+                button: (kind != MouseKind::Move).then_some(Button::Left),
+                clicks: u32::from(kind != MouseKind::Move),
+                modifiers: 0,
+            });
+        }
+    };
+    let holding = beside.holds(owner);
+    press();
+    let at_once = beside
+        .person_points_with(owner, holding)
+        .expect("what was pressed at once");
+    assert_eq!(at_once.picked.selector, pointed.picked.selector);
+    assert_eq!(evaluate("pressed"), 0);
+    // Let go, a press is the page's again.
+    press();
+    until("the page's press", &|| evaluate("pressed") == 1);
+
+    // On a page scrolled down and wider than a crop may be, the crop is of the element all the same, made smaller.
+    evaluate(
+        "{ const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = \
+           'position:absolute;left:0;top:3000px;width:2200px;height:300px;background:#36c'; \
+           document.body.append(wide); document.body.style.height = '5000px'; 0 }",
+    );
+    web.resize(page, 2300, 600, 1.0);
+    until("the wide page", &|| evaluate("innerWidth") == 2300);
+    evaluate("scrollTo(0, 2950); 0");
+    until("scrolled", &|| evaluate("Math.round(scrollY)") == 2950);
+    let holding = beside.holds(owner);
+    press();
+    let wide = (beside.person_points_with(owner, holding)).expect("the wide one");
+    assert_eq!(wide.picked.selector, "#wide");
+    let crop = wide.crop.expect("its crop");
+    let mut read = png::Decoder::new(std::io::Cursor::new(crop))
+        .read_info()
+        .unwrap();
+    let mut dots = vec![0; read.output_buffer_size().unwrap()];
+    let drawn = read.next_frame(&mut dots).unwrap();
+    assert_eq!(drawn.width, 1600);
+    let each = drawn.color_type.samples();
+    let middle = ((drawn.height / 2 * drawn.width + drawn.width / 2) as usize) * each;
+    let colour = &dots[middle..middle + 3];
+    assert_eq!(colour, [0x33, 0x66, 0xcc]);
+    evaluate("wide.remove(); document.body.style.height = ''; scrollTo(0, 0); 0");
 
     let selector = pointed.picked.selector.as_str();
     let found = beside.person_find(owner, selector, &pointed.address);
