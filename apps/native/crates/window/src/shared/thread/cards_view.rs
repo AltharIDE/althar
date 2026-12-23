@@ -1,8 +1,9 @@
 //! The cards an agent leaves in its thread, drawn with the kit's (`cards` holds them).
 
 use althar_contract::{
-    IssueChangesCard, IssueDraftCard, ModelMoveItemContent, NoticeItemContentOfferReview, Product,
-    ReviewDraftCard, ReviewInstructions, SettingChangeCard, TaskAskItemContent,
+    IssueChangesCard, IssueDraftCard, ModelMoveItemContent, NoticeItemContentOfferBringIn,
+    NoticeItemContentOfferReview, Product, ReviewDraftCard, ReviewInstructions, SettingChangeCard,
+    TaskAskItemContent,
 };
 use althar_kit::css::El;
 use althar_kit::foundations::{Outside, ReviewDraftState, ReviewVerdict as KitVerdict};
@@ -15,6 +16,7 @@ use althar_kit_coordinator::{
 use althar_kit_reads::markdown::Markdown;
 use althar_kit_thread::althar_line::AltharLine;
 use althar_kit_thread::model_move::ModelMove;
+use althar_kit_thread::not_brought_in::{self, NotBroughtIn};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::review_draft::{
     PostedReview, ReviewDraft, ReviewDraftComment, ReviewDraftEdit, ReviewDraftProps,
@@ -30,6 +32,7 @@ use serde::de::DeserializeOwned;
 use super::cards::Cards;
 use super::kit;
 use super::view::{OnAct, ThreadAct, id_of};
+use crate::features::elsewhere::not_brought_in::Tried;
 use crate::features::team::offer::OfferStands;
 use crate::shared::cards::draft_card::DraftEdit;
 use crate::shared::models::model_names::ModelNames;
@@ -276,6 +279,30 @@ pub fn review_offer(
             })
         }
     }))
+}
+
+/// What was picked from other tools and didn't come in: each by name and why, with Try again where another try could
+/// bring it in.
+pub fn missed(id: &str, title: &str, offer: &NoticeItemContentOfferBringIn, cards: &Cards) -> Held {
+    let model = cards.missed(id, offer);
+    let missed = (model.missed().iter())
+        .map(|one| not_brought_in::Missed {
+            name: one.name.clone(),
+            why: one.why.clone(),
+        })
+        .collect();
+    let mut line = NotBroughtIn::new(id_of("missed", id), title.to_owned())
+        .missed(missed)
+        .tried(model.tried().map(|tried| match tried {
+            Tried::Trying => not_brought_in::Tried::Trying,
+            Tried::Tried => not_brought_in::Tried::Tried,
+        }))
+        .error(model.error());
+    if model.can_try_again() {
+        let again = model.clone();
+        line = line.on_try_again(move |_, _| again.try_again());
+    }
+    Held::any(line)
 }
 
 /// What a review was given of the repository's own instructions: each file, by its repository where it read several, and
