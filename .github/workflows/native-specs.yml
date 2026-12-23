@@ -18,6 +18,10 @@ on:
         description: The parts they are split into by file, as a JSON list ([1, 2]).
         type: string
         default: '[1, 2]'
+      web:
+        description: Whether a spec draws a page, a site's or a file's, which takes the app's web helper and CEF.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,8 +57,46 @@ jobs:
         working-directory: apps/desktop
       - run: cargo build --locked --release -p althar-native --features test-hooks
         working-directory: apps/native
+      # What draws a page: the helper, with the way in the specs reach a page's inside by, what the app puts in one, the
+      # viewer a file is shown in, and CEF as the app fetches it, from the cache native-web.yml keeps where it has one.
+      - if: inputs.web && runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: inputs.web && runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+      - if: inputs.web && runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends ninja-build
+      - if: inputs.web
+        run: |
+          bunx vp build --config vite.overlay.config.ts
+          bunx vp build --config vite.ground.config.ts
+        working-directory: apps/desktop
+      - if: inputs.web
+        run: bun run diagrams:script && bun run viewer
+        working-directory: apps/native
+      - if: inputs.web
+        run: cargo build --locked --release -p althar-web-helper --features test-hooks
+        working-directory: apps/native
+      - id: cef
+        if: inputs.web
+        run: echo "data=${RUNNER_TEMP//\\//}/althar-data" >> "$GITHUB_OUTPUT"
+      - if: inputs.web
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.cef.outputs.data }}/web
+          key: native-web-cef-${{ runner.os == 'Linux' && 'linux64' || runner.os == 'macOS' && 'macosarm64' || 'windows64' }}-${{ hashFiles('apps/native/crates/web/src/install.rs') }}
+      - if: inputs.web
+        run: |
+          cargo run --locked --release -p althar-web --example install_cef -- "${{ steps.cef.outputs.data }}"
+          mv "${{ steps.cef.outputs.data }}/web" "$GITHUB_WORKSPACE/native-web"
+        working-directory: apps/native
       # As one archive, which keeps that the app may be run.
-      - run: tar -czf "native-specs.tgz" apps/desktop/dist "apps/native/target/release/althar-native${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - run: |
+          files=(apps/desktop/dist "apps/native/target/release/althar-native$EXE")
+          if [ "$WEB" = true ]; then files+=("apps/native/target/release/althar-web-helper$EXE" native-web); fi
+          tar -czf native-specs.tgz "${files[@]}"
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+          WEB: ${{ inputs.web }}
       - uses: actions/upload-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}
@@ -76,6 +118,7 @@ jobs:
       ALTHAR_NATIVE_APP: ${{ github.workspace }}/apps/native/target/release/althar-native${{ startsWith(inputs.os, 'windows') && '.exe' || '' }}
       # No one is at a runner's screen, so on a Mac the app comes to the front there as it does for a person.
       ALTHAR_E2E_FOREGROUND: '1'
+      WEB: ${{ inputs.web }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -92,6 +135,13 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libfontconfig1
           libfreetype6 libwayland-client0 libx11-xcb1 mesa-vulkan-drivers xvfb xauth xdotool imagemagick dbus
+      # And what Chromium links, with its own sandbox let start, where a spec draws a page.
+      - if: inputs.web && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xclip libnss3 libgbm1 libxkbcommon0 libasound2t64 \
+            libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+            libpango-1.0-0 libcairo2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - if: runner.os == 'macOS'
         run: command -v magick || brew install imagemagick
       - if: runner.os == 'Windows'
@@ -117,6 +167,7 @@ jobs:
           SPECS: ${{ inputs.specs }}
           PART: ${{ matrix.part }}/${{ strategy.job-total }}
         run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
           files=()
           for spec in $SPECS; do
             test -f "e2e/$spec.spec.ts" || { echo "::error::No spec e2e/$spec.spec.ts"; exit 1; }
