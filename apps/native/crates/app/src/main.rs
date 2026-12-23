@@ -556,7 +556,7 @@ fn main() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(asked) = stopping.recv().await {
                     match asked {
-                        // Again while it asks, that is a yes, as Quit's is.
+                        // A second never comes here: it ends the process (signals.rs).
                         signals::Asked::ToQuit => {
                             cx.update(|cx| shell.ask_quit(cx));
                             continue;
