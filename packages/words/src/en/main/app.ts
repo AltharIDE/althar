@@ -96,6 +96,16 @@ const savePicture = {
 }
 
 /** Downloading a canvas, or one board of it. */
+/** The system's picker where a page takes only some kinds of file: what each is called, then the choice of any. */
+const kindsOfFile = {
+  pictures: 'Pictures',
+  sounds: 'Sounds',
+  videos: 'Videos',
+  /** Files of one extension, as PDF files. */
+  of: (extension: string) => `${extension} files`,
+  every: 'All files',
+}
+
 const canvases = {
   /** What a canvas without a name is saved as. */
   untitled: 'Untitled',
@@ -380,6 +390,7 @@ export const app = {
   taskFolders,
   savePicture,
   canvases,
+  kindsOfFile,
   preview,
   pagePermissions,
   elements,

@@ -3227,9 +3227,37 @@ pub struct PathPromptOptions {
     pub directory: Option<PathBuf>,
     /// Hidden files show. On Linux the picker is the desktop's, which is asked for no such thing.
     pub hidden: bool,
+    /// The kinds of file it is for, which it shows first, all as one; every file can be chosen after. Without any, every
+    /// file shows.
+    pub kinds: Vec<PathKind>,
+    /// What the choice of every file is called, beside `kinds`: "All files" without it.
+    pub every_kind: Option<SharedString>,
 }
 
-/// The one kind of file a save dialog offers
+impl PathPromptOptions {
+    /// What the kinds are called as one, each name once; none where there are none, or no files are picked.
+    pub fn kinds_name(&self) -> Option<String> {
+        if self.kinds.is_empty() || !self.files {
+            return None;
+        }
+        let mut names: Vec<&str> = Vec::new();
+        for kind in &self.kinds {
+            if !names.contains(&kind.name.as_str()) {
+                names.push(kind.name.as_str());
+            }
+        }
+        Some(names.join(", "))
+    }
+
+    /// What the choice of every file is called.
+    pub fn every_kind_name(&self) -> &str {
+        self.every_kind
+            .as_ref()
+            .map_or("All files", SharedString::as_str)
+    }
+}
+
+/// A kind of file: the one a save dialog offers, or one of those a picker is for
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PathKind {
     /// What the dialog calls it, as "PNG picture"
