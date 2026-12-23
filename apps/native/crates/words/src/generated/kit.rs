@@ -3698,10 +3698,11 @@ pub struct AutomationCardText {
     pub lead: &'static str,
     pub review: &'static str,
     pub ends: &'static str,
-    /// The menus' names.
+    /// The menus' names: what starts it, which of its times or events, and what each run ends in.
+    pub start_menu: &'static str,
     pub when_menu: &'static str,
     pub ends_menu: &'static str,
-    /// The When menu's item after its times: days and a time of the person's own.
+    /// The When menu's item after its times, and what it says while they are set: days and a time of the person's own.
     pub another: &'static str,
     pub days: &'static str,
     /// Each day's toggle, from Monday, and its whole name.
@@ -3712,9 +3713,23 @@ pub struct AutomationCardText {
     pub set: &'static str,
     pub cancel: &'static str,
     pub no_days: &'static str,
-    /// A label asked for in place under When, by a choice that asks one: its field's name, and what it lacks.
+    /// Turned on while a time was still being set.
+    pub unset: &'static str,
+    /// A label asked for beside the event that is on one: its field's name, and what it lacks.
     pub label: &'static str,
     pub no_label: &'static str,
+    /// What narrows the event it runs on: the row's name, what it says with no filter, and the way to add one.
+    pub only: &'static str,
+    pub anything: &'static str,
+    pub add_filter: &'static str,
+    /// Before each filter after the first.
+    pub and: &'static str,
+    /// A filter's parts, by name: which field, how it is compared, what with, and taking it away.
+    pub field: &'static str,
+    pub(crate) compared: fn(&str) -> String,
+    pub filter_text: &'static str,
+    pub no_filter: &'static str,
+    pub(crate) remove_filter: fn(&str) -> String,
     pub(crate) next: fn(&str) -> String,
     pub(crate) untimed: fn(&str, &str) -> String,
     /// Said before an old value, struck through, to a screen reader.
@@ -3742,6 +3757,14 @@ impl AutomationCardText {
     /// What it is, and whose: Automation · Kestrel, or Automation, changed · Kestrel.
     pub fn kicker(&self, project: &str, changed: bool) -> String {
         crate::js::Whole::whole((self.kicker)(project, changed))
+    }
+
+    pub fn compared(&self, name: &str) -> String {
+        crate::js::Whole::whole((self.compared)(name))
+    }
+
+    pub fn remove_filter(&self, name: &str) -> String {
+        crate::js::Whole::whole((self.remove_filter)(name))
     }
 
     /// When's note: when it runs next.

@@ -28,7 +28,7 @@ use althar_kit::{
 };
 use althar_words::{types::AutomationCardText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, RenderOnce, Role,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };

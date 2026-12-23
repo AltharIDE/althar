@@ -36,7 +36,7 @@ use super::card_of::{CardOf, Offers, OnDefinition, OnUnfinished};
 use super::model::{
     AutomationModel, AutomationsModel, NewAutomationModel, new_definition, usual_lead,
 };
-use super::schedule::{Subject, When, heard, known_definition};
+use super::schedule::{Left, Subject, When, heard, known_definition};
 use super::words::{
     Dot, ReviewOptions, RunMark, RunState, Stands, Tone, active_run, ends_in_pull_request,
     in_order, limit_words, mark_of, minute_choices, paused_itself, review_options, review_work,

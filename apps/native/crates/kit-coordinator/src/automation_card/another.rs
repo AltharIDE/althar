@@ -3,17 +3,17 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    aria::{Aria, AriaExt as _},
     css::{El, Module, State, el},
     forced::{self, Kind},
-    primitives::{
-        Button, ButtonSize, FieldError, LinkButton, Pressable, after_frame,
-    },
+    observe::Observe as _,
+    primitives::{Button, ButtonSize, FieldError, LinkButton, Pressable, after_frame},
 };
 use althar_words::types::AutomationCardText;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    KeyDownEvent, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 use super::{Act, ActWith, AutomationTime, STYLES, contents, named};
@@ -386,8 +386,15 @@ fn time_field(
                 .style("display", "flex")
                 .style("align-items", "center")
                 .state(State::Focus, focused)
+                .when(invalid, |field| field.class(&FIELD, "invalid"))
                 .on(host)
-                .observed()
+                .finish(move |host| {
+                    let aria = Aria {
+                        invalid,
+                        ..Aria::default()
+                    };
+                    host.aria(aria).observe().into_any_element()
+                })
                 .child(segment(0, time.hours))
                 .child(El::new().tag("span").text(":"))
                 .child(segment(1, time.minutes)),

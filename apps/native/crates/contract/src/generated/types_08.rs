@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, StartTaskPayload to WorkerCapacityPlatform.
+//! The wire's types, StageSkillPayload to UserMessageItemInput.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,123 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// What `StageSkill` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StageSkillPayload {
+    pub r#ref: String,
+    pub repo: String,
+    pub subpath: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartAccountSignIn` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartAccountSignInPayload {
+    #[serde(rename = "accountId")]
+    pub account_id: String,
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    pub way: AgentStatusWay,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartAccountSignIn` answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartAccountSignInSuccess {
+    #[serde(rename = "flowId")]
+    pub flow_id: String,
+    pub state: AccountSignInState,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartAnyway` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StartAnywayPayload {
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartCloudSignIn` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StartCloudSignInPayload {
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartCloudSignIn` answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartCloudSignInSuccess {
+    #[serde(rename = "flowId")]
+    pub flow_id: String,
+    pub state: CloudSignInState,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartPlan` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StartPlanPayload {
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(rename = "planId")]
+    pub plan_id: String,
+    #[serde(rename = "workerId", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::wire::tri")]
+    pub worker_id: Option<Option<WorkerSelection>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartSession` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StartSessionPayload {
+    #[serde(rename = "agentId")]
+    pub agent_id: String,
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `StartSignIn` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartSignInPayload {
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(rename = "connectionId", default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
+    pub product: Product,
+    #[serde(rename = "webUrl", default, skip_serializing_if = "Option::is_none")]
+    pub web_url: Option<String>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// What `StartTask` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -2240,106 +2357,4 @@ pub struct UserMessageItemInput {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-}
-
-literals! {
-    /// Part of `UserMessageItem`, as the wire has it.
-    pub enum UserMessageItemInputState {
-        Queued = "queued",
-        Delivered = "delivered",
-        Superseded = "superseded",
-        Withdrawn = "withdrawn",
-    }
-}
-
-/// What `WatchFrom` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct WatchFromPayload {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deltas: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub live: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub objects: Option<ObjectsWanted>,
-    pub positions: FeedPositions,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `WatchLive` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct WatchLivePayload {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deltas: Option<bool>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `Watch` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct WatchPayload {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deltas: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub live: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub objects: Option<ObjectsWanted>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `Weekday`.
-pub type Weekday = i64;
-
-/// What `WorkToward` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct WorkTowardPayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    #[serde(rename = "taskId")]
-    pub task_id: String,
-    pub toward: Option<String>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `WorkerCapacity`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorkerCapacity {
-    pub architecture: WorkerCapacityArchitecture,
-    #[serde(rename = "cpuCores")]
-    pub cpu_cores: i64,
-    #[serde(rename = "cpuPercent", default, skip_serializing_if = "Option::is_none")]
-    pub cpu_percent: Option<i64>,
-    #[serde(rename = "freeDiskMib")]
-    pub free_disk_mib: i64,
-    #[serde(rename = "freeMemoryMib")]
-    pub free_memory_mib: i64,
-    pub platform: WorkerCapacityPlatform,
-    #[serde(rename = "totalMemoryMib", default, skip_serializing_if = "Option::is_none")]
-    pub total_memory_mib: Option<i64>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-literals! {
-    /// Part of `WorkerCapacity`, as the wire has it.
-    pub enum WorkerCapacityArchitecture {
-        X64 = "x64",
-        Arm64 = "arm64",
-    }
-}
-
-literals! {
-    /// Part of `WorkerCapacity`, as the wire has it.
-    pub enum WorkerCapacityPlatform {
-        Linux = "linux",
-        Macos = "macos",
-        Windows = "windows",
-    }
 }

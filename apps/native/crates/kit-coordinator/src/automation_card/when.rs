@@ -21,8 +21,9 @@ use althar_kit::{
 };
 use althar_words::types::AutomationCardText;
 use gpui_kit::{
-    App, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, Role, SharedString, Styled as _, Subscription, Window, div, px,
+    App, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement as _,
+    KeyDownEvent, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px,
 };
 use serde::Deserialize;
 
@@ -101,14 +102,6 @@ impl AutomationFilter {
         AutomationLabel {
             compare: self.compare.clone(),
             value: self.value.clone(),
-        }
-    }
-
-    fn with(&self, compared: AutomationLabel) -> AutomationFilter {
-        AutomationFilter {
-            field: self.field.clone(),
-            compare: compared.compare,
-            value: compared.value,
         }
     }
 }
@@ -331,19 +324,18 @@ impl Compared {
             cx.focus_handle()
         });
         let line = line.read(cx).clone();
-        let input = Field::state(field_id.clone(), window, cx);
+        let within = field_focus(id, &key, window, cx);
         if !state.read(cx).heard.contains_key(&key) {
-            let (keep, within) = (state.downgrade(), line.clone());
-            let handle = input.focus_handle(cx);
+            let (keep, whole) = (state.downgrade(), line.clone());
             // What is kept as it goes is what is written then: the handlers are the last drawn's.
             let latest = window.use_keyed_state(named(id, format!("{key}-kept")), cx, |_, _| {
                 None::<ActWith<bool>>
             });
-            let subscription = window.on_focus_out(&handle, cx, move |_, window, cx| {
+            let subscription = window.on_focus_out(&within, cx, move |_, window, cx| {
                 if keep.upgrade().is_none() {
                     return;
                 }
-                let gone = !within.contains_focused(window, cx);
+                let gone = !whole.contains_focused(window, cx);
                 if let Some(on_keep) = latest.read(cx).clone() {
                     on_keep(gone, window, cx);
                 }
@@ -379,7 +371,7 @@ impl Compared {
         .flex_none()
         .h(px(26.))
         .font_weight(FontWeight::NORMAL)
-        .bg(colour(theme.paper));
+        .bg(colour(theme.tokens.paper));
 
         let focus = state.update(cx, |kept, _| {
             kept.focus.entry(key.clone()).or_default().clone()
@@ -414,12 +406,24 @@ impl Compared {
         let enter: Act = Rc::new(move |window, cx| on_keep(true, window, cx));
         el(&STYLES, "compared")
             .tag("span")
-            .on(div().id(named(id, format!("{key}-compared"))).track_focus(&line))
+            .on(div()
+                .id(named(id, format!("{key}-compared")))
+                .track_focus(&line))
             .element(compare)
-            .element(Provide::new(
-                Rc::new(Form::new(enter)),
-                field.into_any_element(),
-            ))
+            .child(
+                El::new()
+                    .tag("span")
+                    .style("display", "flex")
+                    .style("flex", "1 1 0")
+                    .style("min-width", "90px")
+                    .on(div()
+                        .id(named(id, format!("{key}-field")))
+                        .track_focus(&within))
+                    .element(Provide::new(
+                        Rc::new(Form::new(enter)),
+                        field.into_any_element(),
+                    )),
+            )
     }
 }
 
@@ -494,9 +498,7 @@ impl When {
             (true, true) => Some(SharedString::from(t.no_label)),
             (true, false) => self.wrong.as_ref().and_then(|wrong| wrong(&draft.draft)),
         };
-        let label_error = label_lacks
-            .clone()
-            .filter(|_| self.asked || draft.left);
+        let label_error = label_lacks.clone().filter(|_| self.asked || draft.left);
 
         let unfinished = setting
             || label_lacks.is_some()
@@ -580,7 +582,11 @@ impl When {
             pick::Pick {
                 id: named(&id, "when"),
                 label: t.when_menu.into(),
-                value: if setting { SharedString::default() } else { on.clone() },
+                value: if setting {
+                    SharedString::default()
+                } else {
+                    on.clone()
+                },
                 shown: setting.then(|| t.another.into()),
                 options: start.choices.clone(),
                 on_change: Some({
@@ -588,7 +594,8 @@ impl When {
                     let choices = start.choices.clone();
                     Rc::new(move |picked: SharedString, window, cx| {
                         let asking = picked != value
-                            && (choices.iter()).any(|one| one.value == picked && one.asks.is_some());
+                            && (choices.iter())
+                                .any(|one| one.value == picked && one.asks.is_some());
                         pend(asking.then(|| Pending::Asks(picked.clone())), window, cx);
                         if !asking && picked != value {
                             on_change(picked, window, cx);
@@ -617,17 +624,16 @@ impl When {
         if let Some(note) = note.filter(|_| asks.is_none() && !setting) {
             why = why.child(note);
         }
-        let mut line = el(&STYLES, "row")
-            .class(&STYLES, "whenRow")
-            .tag("li");
+        let mut line = el(&STYLES, "row").class(&STYLES, "whenRow").tag("li");
         let mut host = div().id(named(&id, "row-when")).role(Role::ListItem);
         if asks.is_some() {
             // Its Escape, not a panel's round it: what was picked is dropped.
             line = line.attr("data-own-escape", "");
-            let field = Field::state(self.label_id(&state, cx), window, cx).focus_handle(cx);
+            let key = label_key(state.read(cx).asking);
+            let field = field_focus(&id, &key, window, cx);
             let pend = pend.clone();
-            host = host.on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && field.is_focused(window) {
+            host = host.capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && field.contains_focused(window, cx) {
                     cx.stop_propagation();
                     pend(None, window, cx);
                 }
@@ -641,10 +647,9 @@ impl When {
             .child(who)
             .child(why);
         if let Some(error) = label_error {
-            line = line.child(cell("filterError").element(FieldError::new(
-                named(&id, "label-error"),
-                error,
-            )));
+            line = line.child(
+                cell("filterError").element(FieldError::new(named(&id, "label-error"), error)),
+            );
         }
         let mut rows = vec![line];
 
@@ -675,11 +680,6 @@ impl When {
     }
 
     /// The label's field: one of its own for each choice that asks as it is picked.
-    fn label_id(&self, state: &Entity<Kept>, cx: &App) -> ElementId {
-        let key = label_key(state.read(cx).asking);
-        named(&self.id, format!("{key}-value"))
-    }
-
     fn label_field(
         &self,
         state: &Entity<Kept>,
@@ -708,6 +708,7 @@ impl When {
         };
         let (typing, matching, leaving) = (state.clone(), state.clone(), state.clone());
         let kept_on_match = keep.clone();
+        let said = state.read(cx).label.said.clone();
         Compared {
             key: label_key(state.read(cx).asking),
             compared: draft,
@@ -729,10 +730,16 @@ impl When {
                 window.refresh();
             }),
             on_keep: Rc::new(move |gone, window, cx| {
+                // Dropped, its field goes and focus with it: what the card holds then isn't what was written here.
                 let draft = leaving.update(cx, |kept, _| {
-                    kept.label.left |= gone;
-                    kept.label.draft.clone()
+                    (kept.label.said == said).then(|| {
+                        kept.label.left |= gone;
+                        kept.label.draft.clone()
+                    })
                 });
+                let Some(draft) = draft else {
+                    return;
+                };
                 keep(draft, window, cx);
                 window.refresh();
             }),
@@ -769,24 +776,34 @@ impl When {
                 .or(only.fields.first())
                 .map(|one| one.value.clone());
             let compare = only.matches.first().map(|one| one.value.clone());
-            contents(LinkButton::new(named(id, "add-filter"), t.add_filter).on_click(
-                move |_, window, cx| {
-                    let (Some(field), Some(compare)) = (field.clone(), compare.clone()) else {
-                        return;
-                    };
-                    state.update(cx, |kept, cx| {
-                        kept.lines.add(field, compare);
-                        let key = line_key(kept.lines.ids);
-                        kept.asks_focus(&key);
-                        cx.notify();
-                    });
-                    window.refresh();
-                },
-            ))
+            contents(
+                LinkButton::new(named(id, "add-filter"), t.add_filter).on_click(
+                    move |_, window, cx| {
+                        let (Some(field), Some(compare)) = (field.clone(), compare.clone()) else {
+                            return;
+                        };
+                        state.update(cx, |kept, cx| {
+                            kept.lines.add(field, compare);
+                            let key = line_key(kept.lines.ids);
+                            kept.asks_focus(&key);
+                            cx.notify();
+                        });
+                        window.refresh();
+                    },
+                ),
+            )
         });
         if lines.is_empty() {
             let none = el(&STYLES, "none").tag("span").text(t.anything);
-            return vec![row(id, "only", IconName::Filter, t.only, none, None, addition)];
+            return vec![row(
+                id,
+                "only",
+                IconName::Filter,
+                t.only,
+                none,
+                None,
+                addition,
+            )];
         }
         let theme = *cx.theme();
         let cell = |class| el(&STYLES, class).tag("span");
@@ -830,7 +847,7 @@ impl When {
             })
             .h(px(26.))
             .font_weight(FontWeight::NORMAL)
-            .bg(colour(theme.paper));
+            .bg(colour(theme.tokens.paper));
             let leaving = state.clone();
             let compared = Compared {
                 key: line_key(line_id),
@@ -888,12 +905,7 @@ impl When {
                     0 => cell("label").text(t.only),
                     _ => cell("and").text(t.and),
                 })
-                .child(
-                    cell("who")
-                        .element(field)
-                        .child(compared)
-                        .element(remove),
-                );
+                .child(cell("who").element(field).child(compared).element(remove));
             if let Some(error) = error {
                 drawn = drawn.child(cell("filterError").element(FieldError::new(
                     named(id, format!("{}-error", line_key(line_id))),
@@ -910,7 +922,10 @@ impl When {
                     .tag("li")
                     .on(div().id(named(id, "row-addition")).role(Role::ListItem))
                     .observed()
-                    .child(addition),
+                    .child(
+                        // Its own box, for the grid to place.
+                        El::new().style("display", "flex").child(addition),
+                    ),
             );
         }
         rows
@@ -919,6 +934,14 @@ impl When {
 
 fn glyph(icon: IconName) -> El {
     El::new().tag("svg").styling(Icon::new(icon).size(13.))
+}
+
+/// What holds the focus of a line's field, or the label's: round it, as the field's own line is its alone.
+fn field_focus(id: &ElementId, key: &str, window: &mut Window, cx: &mut App) -> FocusHandle {
+    let kept = window.use_keyed_state(named(id, format!("{key}-focus")), cx, |_, cx| {
+        cx.focus_handle()
+    });
+    kept.read(cx).clone()
 }
 
 fn label_key(asking: usize) -> SharedString {
@@ -959,9 +982,15 @@ mod tests {
         lines.add("author".into(), "contains".into());
         assert_eq!(values(&lines), ["fix", ""]);
         let id = lines.lines[1].id;
-        assert_eq!(lines.set(id, filter("author", " ana "), false, &lacks), None);
+        assert_eq!(
+            lines.set(id, filter("author", " ana "), false, &lacks),
+            None
+        );
         let kept = lines.set(id, filter("author", " ana "), true, &lacks);
-        assert_eq!(kept, Some(vec![filter("title", "fix"), filter("author", "ana")]));
+        assert_eq!(
+            kept,
+            Some(vec![filter("title", "fix"), filter("author", "ana")])
+        );
         // Heard back as it was kept, it stays as it is written.
         lines.hear(&on, &kept.unwrap(), &lacks);
         assert_eq!(values(&lines), ["fix", " ana "]);
@@ -971,11 +1000,18 @@ mod tests {
     fn one_emptied_over_what_was_kept_leaves_that_as_it_was_until_it_is_taken_away() {
         let on = SharedString::from("issueOpened");
         let mut lines = Lines::default();
-        lines.hear(&on, &[filter("title", "fix"), filter("label", "bug")], &lacks);
+        lines.hear(
+            &on,
+            &[filter("title", "fix"), filter("label", "bug")],
+            &lacks,
+        );
         let (first, second) = (lines.lines[0].id, lines.lines[1].id);
         assert_eq!(lines.set(first, filter("title", ""), true, &lacks), None);
         assert_eq!(lines.set(second, filter("label", "ui"), true, &lacks), None);
-        assert_eq!(lines.remove(first, &lacks), Some(vec![filter("label", "ui")]));
+        assert_eq!(
+            lines.remove(first, &lacks),
+            Some(vec![filter("label", "ui")])
+        );
     }
 
     #[test]
