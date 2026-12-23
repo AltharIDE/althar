@@ -3332,7 +3332,14 @@ impl Build {
                 ],
             }
         });
-        let element = match (host, followed, part.key()) {
+        // What scrolls under no id is found by its place among these: without one GPUI would clip it, and scroll nothing.
+        let kept_by = part.key().or_else(|| {
+            scrolls.then(|| {
+                let class = part_name(&self.tree, part.node).unwrap_or_default();
+                ElementId::from(SharedString::from(format!("css-scrolls-{at}-{class}")))
+            })
+        });
+        let element = match (host, followed, kept_by) {
             // What the component draws of its own is under this element, as far as selectors read it.
             (Host::Styled(component), ..) => Scoped {
                 above: Some(Rc::new(Above {
@@ -7230,6 +7237,29 @@ mod tests {
         let wide = [Role::Heading, Role::Image, Role::Note, Role::Article]
             .map(|role| f32::from(bounds_of(cx, role).size.width));
         assert_eq!(wide, [190., 200., 200., 180.]);
+    }
+
+    /// It scrolls with no id on it or over it too: Runnables' list of scripts.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_overflows_scrolls_under_no_id() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .style("width", "200px")
+                .style("max-height", "80px")
+                .style("overflow", "auto")
+                .element(seen("held", Role::Note, "300px"))
+                .into_any_element()
+        });
+        let held = bounds_of(cx, Role::Note);
+        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: held.origin + point(px(20.), px(20.)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..Default::default()
+        });
+        frame(cx);
+        assert_eq!(bounds_of(cx, Role::Note).origin.y, held.origin.y - px(40.));
     }
 
     /// The container units are shares of the nearest container's content box: `50cqw` of a container 400px wide
