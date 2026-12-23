@@ -2048,7 +2048,7 @@ pub fn ending_of(block: &Block) -> Ending {
     match block {
         Block::You(_) => Ending {
             rhythm: Some(Rhythm::You),
-            actions: false,
+            ..Ending::default()
         },
         // A turn that said something and is over ends in its actions.
         Block::Turn(turn) => Ending {
@@ -2058,6 +2058,7 @@ pub fn ending_of(block: &Block) -> Ending {
                     part.as_message()
                         .is_some_and(|message| !message.text.trim().is_empty())
                 }),
+            ..Ending::default()
         },
         _ => Ending::default(),
     }

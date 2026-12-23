@@ -7,13 +7,13 @@
 //!
 //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
 
+use super::scrollbars::{self, DrawnScrollbars, KeptScrollbars, Scrolling, Scrolls};
 use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
     Window, point, px, size,
 };
-use super::scrollbars::{self, DrawnScrollbars, KeptScrollbars, Scrolling, Scrolls};
 use refineable::Refineable as _;
 use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 use sum_tree::{Bias, SumTree};
@@ -860,7 +860,9 @@ impl Scrolls for ListState {
         let top = (-offset.y).clamp(px(0.), max);
         let to = state.offset_at_shown(top);
         state.scrolled_from_scrollbar(top, max, to);
-        let height = state.last_layout_bounds.map_or(px(0.), |bounds| bounds.size.height);
+        let height = state
+            .last_layout_bounds
+            .map_or(px(0.), |bounds| bounds.size.height);
         let scroll_top = state.logical_scroll_top();
         state.tell_scrolled(&scroll_top, height, window, cx);
     }
@@ -1807,6 +1809,14 @@ impl Element for List {
                 )
             }
         });
+
+        if let Some(drawn) = &prepaint.scrollbars {
+            let scrolls = Rc::new(self.state.clone());
+            // The box around it has the focus where a browser's own scroller would.
+            window.in_dispatch_parent(|window| {
+                drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window);
+            });
+        }
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for item in &mut prepaint.layout.item_layouts {

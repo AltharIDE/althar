@@ -33,6 +33,15 @@ pub fn in_settings_page() -> bool {
     provided::<InSettingsPage>().is_some()
 }
 
+/// Set round what `SettingsLayout` draws, which is in the page's `<main>` and `<section>`.
+pub(crate) struct InSection;
+
+/// Whether what is drawn is inside a page's section, where a `<header>` isn't a banner, as Chromium's tree has it: a
+/// part only told it is on a settings page (`InSettingsPage`) isn't inside one.
+pub(crate) fn in_section() -> bool {
+    provided::<InSection>().is_some()
+}
+
 /// What scrolls the settings page what is drawn is on, to bring a part into view. Read as a part renders.
 pub fn page_scroll() -> Option<ScrollHandle> {
     provided::<InSettingsPage>().and_then(|page| page.scroll.clone())
