@@ -621,6 +621,16 @@ Not yet:
 the artifact's room (saving and downloading a whole version), and a comment on
 part of a canvas's document.
 
+An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
+in both apps. With a page open, native holds about 335 MB and its helper
+420, Electron 555 in all; closed, the helper goes 30 seconds after and native
+holds 340, Electron 450. While a page shows, native is then the heavier, by a
+Chromium of its own. A page that moves is shown by putting its next frame in
+the last one's place: the window's thread takes 7% of a core for a canvas
+drawn twenty times a second, where it took 69% as each frame had the whole
+window drawn. The software driver still draws each frame whole, so on Linux
+without a graphics card about 22 of a page's 60 frames a second are shown.
+
 **Wants a look on a clean computer:** a first run on an empty home says Claude
 Code is signed in, in both apps, where it was tried only on a computer that
 already runs an agent. Whether one that never signed in is asked to is to be
