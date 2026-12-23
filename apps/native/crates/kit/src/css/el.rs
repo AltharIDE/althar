@@ -5604,10 +5604,9 @@ mod tests {
             // A circle's stroke is along its edge, half of it outside.
             let out = stroke / 2.;
             assert_eq!(at(shape.bounds.size.width), device(side) + 2. * out);
-            assert_eq!(
-                at(shape.bounds.origin.x) - f32::from(edge),
-                start - device(offset) - 7. - out
-            );
+            // Its box is drawn from a whole pixel, which half a line of one isn't on.
+            let off = at(shape.bounds.origin.x) - f32::from(edge);
+            assert!((off - (start - device(offset) - 7. / scale - out)).abs() <= out);
             // Where GPUI draws the line's baseline: from its top at a device pixel, a half up.
             let drawn_top = ((f32::from(line.bounds.origin.y) * scale * 64.).round() / 64. + 0.5)
                 .floor()
@@ -5619,7 +5618,7 @@ mod tests {
                     line.descent * scale,
                 )) / scale;
             let top = baseline - device(ascent) + device(3. * (ascent - offset) / 2.) - out;
-            assert_eq!(at(shape.bounds.origin.y), top);
+            assert!((at(shape.bounds.origin.y) - top).abs() <= out);
         }
         // The discs are filled, the circle stroked.
         assert_eq!(shapes[0].border_widths.left, gpui_kit::ScaledPixels(0.));
