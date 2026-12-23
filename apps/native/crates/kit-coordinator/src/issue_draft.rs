@@ -8,8 +8,8 @@ use althar_kit::{
     dom::{Rhythm, focus_quietly, safe_href},
     foundations::{Brand, BrandMark},
     primitives::{
-        Button, ButtonVariant, Field, FieldError, Heading, HeadingLevel, LinkButton, Problem,
-        ProblemSize, after_frame,
+        Button, ButtonVariant, Field, FieldError, Form, Heading, HeadingLevel, LinkButton, Problem,
+        ProblemSize, Provide, after_frame,
     },
 };
 use althar_words::{Part, words};
@@ -339,7 +339,9 @@ impl IssueDraft {
             .observed()
             .child(head);
         if open {
-            return card.child(self.form(kept, window, cx)).into_any_element();
+            let (form, save) = self.form(kept, window, cx);
+            // Enter in a line of it saves, as it submits a form.
+            return Provide::new(Rc::new(Form::new(save)), card.child(form)).into_any_element();
         }
         let body = (!props.body.is_empty()).then(|| {
             let toggle = kept.clone();
@@ -486,7 +488,7 @@ impl IssueDraft {
     }
 
     /// The form that edits it, in its card's place.
-    fn form(self, kept: Entity<Kept>, window: &mut Window, cx: &mut App) -> El {
+    fn form(self, kept: Entity<Kept>, window: &mut Window, cx: &mut App) -> (El, Then) {
         let text = &words().kit.coordinator.issue_draft;
         let id = self.id;
         let now = kept.read(cx).clone();
@@ -594,7 +596,7 @@ impl IssueDraft {
                     .busy(self.props.saving)
                     .on_click(move |_, window, cx| press_save(window, cx)),
             );
-        el(&STYLES, "form")
+        let form = el(&STYLES, "form")
             .tag("form")
             .on(div()
                 .id(named(&id, "form"))
@@ -610,6 +612,7 @@ impl IssueDraft {
                 }))
             .observed()
             .child(fields)
-            .child(foot)
+            .child(foot);
+        (form, save)
     }
 }

@@ -222,6 +222,10 @@ mod tests {
         assert!(platform::reaches(0b010));
         assert!(!platform::reaches(0b110));
         assert!(!platform::reaches(0));
+        // A runner is online, as its system says it.
+        if std::env::var_os("CI").is_some() {
+            assert!(platform::is_online());
+        }
     }
 
     #[test]

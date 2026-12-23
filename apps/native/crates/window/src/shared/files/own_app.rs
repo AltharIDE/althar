@@ -12,8 +12,9 @@ use crate::model::{Scope, State};
 const OWN_APP: &str = "app";
 
 /// What a viewer is given to open its file in its own app, and to say where it didn't.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct ViewedIn {
+    pub opens: Rc<dyn Fn()>,
     /// Whether the last asked for, a file that didn't open.
     pub unopened: bool,
 }
@@ -83,9 +84,13 @@ impl OwnApp {
 }
 
 /// What a viewer is given to open its file in its own app, and to say where it didn't: none where it has no app.
-pub fn viewed_in(app: Option<&OwnApp>, path: &str) -> Option<ViewedIn> {
+pub fn viewed_in(app: Option<&Rc<OwnApp>>, path: &str) -> Option<ViewedIn> {
     let app = app?;
     app.opens(path).then(|| ViewedIn {
+        opens: {
+            let (app, path) = (app.clone(), path.to_owned());
+            Rc::new(move || app.open(&path))
+        },
         unopened: app.unopened(path),
     })
 }

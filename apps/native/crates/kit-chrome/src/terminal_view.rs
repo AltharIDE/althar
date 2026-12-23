@@ -8,9 +8,6 @@
 //! `session.ts`' own functions, which the status line's tests hold). The web fits the terminal to its room with a
 //! `ResizeObserver`; here the backend draws itself into the host's box ([`TerminalBackend::host`]) and fits itself
 //! as that box changes.
-//!
-//! Differences from the web: the find field takes focus as the bar opens but doesn't select what it holds (so the
-//! first key typed adds to the selection's first line, where the web's replaces it).
 
 use std::{cell::Cell, rc::Rc};
 
@@ -389,6 +386,8 @@ impl RenderOnce for FindBar {
             .placeholder(t.find)
             .default_value(first)
             .focus_when(focus.read(cx).clone())
+            // What it opens with, and what was typed as it is asked for again, is typed over.
+            .selects_on_focus()
             .on_change({
                 let typed = typed.clone();
                 move |value, window, cx| {

@@ -583,7 +583,12 @@ impl RenderOnce for SetupRepositories {
                         .when_some(
                             one.description.clone().filter(|about| !about.is_empty()),
                             |facts, about| {
-                                facts.child(el(&STYLES, "about").tag("span").text(about))
+                                facts.child(
+                                    el(&STYLES, "about")
+                                        .tag("span")
+                                        .attr("title", about.clone())
+                                        .text(about),
+                                )
                             },
                         )
                         .map(|facts| {
@@ -594,6 +599,7 @@ impl RenderOnce for SetupRepositories {
                                 facts.child(
                                     el(&STYLES, "from")
                                         .tag("span")
+                                        .attr("title", from.clone())
                                         .glyph(Icon::new(IconName::Computer).size(11.))
                                         .text(from.clone()),
                                 )
@@ -602,6 +608,7 @@ impl RenderOnce for SetupRepositories {
                                 facts.child(
                                     el(&STYLES, "mono landing")
                                         .tag("span")
+                                        .attr("title", landing.clone())
                                         .on(div()
                                             .id(sub(&id, format!("landing-{}-{landing}", one.id))))
                                         .finish(|host| host.part("mono").into_any_element())
@@ -653,6 +660,10 @@ impl RenderOnce for SetupRepositories {
                                                 .child(
                                                     el(&STYLES, "repoPath")
                                                         .tag("span")
+                                                        .attr(
+                                                            "title",
+                                                            format!("{}/{}", one.owner, one.name),
+                                                        )
                                                         .child(
                                                             el(&STYLES, "owner")
                                                                 .tag("span")
