@@ -651,7 +651,9 @@ impl Element for Anchored {
         let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
-            window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
+            window.with_paint_corner(placed.rect.bounds().origin, |window| {
+                window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
+            })
         });
     }
 }
@@ -690,6 +692,65 @@ pub type OnEvent<Event> = Rc<dyn Fn(&Event, &mut Window, &mut App)>;
 
 /// A flag kept across frames and read where it is set.
 type Flag = Rc<Cell<bool>>;
+
+/// `child`, which floats over what scrolls under it: pointed at, it alone is, and nothing under it shows itself pointed
+/// at, as in a browser. The wheel still scrolls what is under it. It goes round everything the child is made of, what
+/// opens an overlay among it, as whatever is round this isn't pointed at either.
+pub fn over_page(child: impl IntoElement) -> OverPage {
+    OverPage(child.into_any_element())
+}
+
+/// See [`over_page`]. It is laid out as its child is, with no box of its own.
+pub struct OverPage(AnyElement);
+
+impl Element for OverPage {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+        self.0.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
+    }
+}
 
 /// What opens an overlay, as drawn: its child as it is, laid out as it would be without it (no box of its own, as
 /// Radix's `asChild` puts the trigger's handlers on the child itself), its border box kept in `anchor` as it is laid
@@ -1731,6 +1792,54 @@ pub fn loop_tab(
 pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     container.focus(window, cx);
     window.focus_next_in(container, false, cx);
+}
+
+thread_local! {
+    /// The content of each popover and menu drawn, and what opens it.
+    static OPENERS: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `opener` opens the popover or the menu `content` is of.
+pub(super) fn opens(opener: &FocusHandle, content: &FocusHandle) {
+    OPENERS.with_borrow_mut(|openers| {
+        openers.retain(|(kept, _)| kept.upgrade().is_some_and(|kept| kept != *content));
+        openers.push((content.downgrade(), opener.downgrade()));
+    });
+}
+
+/// What opened the popover or the menu that `focus` is in, which may be gone by the time what it opens closes.
+pub(super) fn opener_of(focus: &FocusHandle, window: &Window) -> Option<WeakFocusHandle> {
+    OPENERS.with_borrow(|openers| {
+        (openers.iter().rev())
+            .filter(|(content, _)| {
+                (content.upgrade()).is_some_and(|content| {
+                    content.is_rendered(window) && content.contains(focus, window)
+                })
+            })
+            .map(|(_, opener)| opener.clone())
+            .next()
+    })
+}
+
+thread_local! {
+    /// What a popover or a menu that has shut gives the focus back to, until it has gone and does.
+    static GIVES_BACK: RefCell<Option<(WindowId, WeakFocusHandle)>> = const { RefCell::new(None) };
+}
+
+/// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).
+pub(super) fn gives_back(opener: Option<&FocusHandle>, window: &Window) {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.set(opener.map(|opener| (id, opener.downgrade())));
+}
+
+/// Where the focus is on its way back to, as something else opens before it is there.
+pub(super) fn given_back(window: &Window) -> Option<WeakFocusHandle> {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.with_borrow(|gives| {
+        (gives.as_ref())
+            .filter(|(on, _)| *on == id)
+            .map(|(_, opener)| opener.clone())
+    })
 }
 
 thread_local! {

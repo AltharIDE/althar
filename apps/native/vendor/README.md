@@ -469,9 +469,19 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
     as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
     panel, which nobody has seen.
-102. **What has the focus shows it until the next press** (`gpui`). Its ring went with the first move of the mouse after a
+100. **A block sets its children in columns** (`gpui`, `taffy`). CSS's `columns` had to be made up of flex columns, dealt
+    out from the heights each child was last drawn at: a frame late, and wrong until then. `Style::columns` deals them out
+    as they are laid out. It breaks no child between two columns, as if every one said `break-inside: avoid`.
+101. **What is scaled is drawn from a whole pixel** (`gpui`), as Chromium puts an element with a `transform` on one before
+    it transforms it, its boxes snapped there and then scaled; it was scaled from the fraction it was laid out at. A
+    box of one colour covers part of the pixels its edges then fall in, where the shaders drew them whole or not at all.
+102. **A box that ends where a round corner does is cut once** (`gpui`). Patch 72 split one off the corner for ever, where
+    its edge and the corner's end differed by the last bit of a float, until the stack ran out.
+103. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
+    clicks where it was: a button, a menu's item. Never its name or its id, which can hold what a person wrote.
+104. **What has the focus shows it until the next press** (`gpui`). Its ring went with the first move of the mouse after a
     key, as hover comes back; a browser's `:focus-visible` stays until a press. `Window::focus_is_visible` says so.
-103. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
+105. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
     going round the window's stops until one was inside, and since patch 97 each one passed was scrolled into view, so the
     page behind moved. `Window::focus_next_in` finds the next one inside before the focus moves.
 

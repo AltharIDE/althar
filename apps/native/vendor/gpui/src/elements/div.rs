@@ -3263,6 +3263,7 @@ impl Interactivity {
             });
         }
 
+        let role = self.override_role;
         if let Some(element_state) = element_state {
             if !click_listeners.is_empty()
                 || !aux_click_listeners.is_empty()
@@ -3292,6 +3293,7 @@ impl Interactivity {
                             && (event.button == MouseButton::Left || has_aux_click_listeners)
                             && hitbox.is_hovered(window)
                         {
+                            window.press_is_on(role);
                             *pending_mouse_down.borrow_mut() = Some(event.clone());
                             window.refresh();
                         }
@@ -3364,6 +3366,7 @@ impl Interactivity {
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
                                 if is_activation_key {
+                                    window.press_is_on(role);
                                     window.scrolls_by_key.presses();
                                 }
                             }
