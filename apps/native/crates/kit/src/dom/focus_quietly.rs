@@ -4,6 +4,10 @@
 
 use gpui_kit::{App, Bounds, FocusHandle, Pixels, ScrollHandle, Window, point, px};
 
+/// The scroller a page's parts are in, given to them ([`crate::primitives::Provide`]) by the screen that scrolls, so
+/// that one which grows can bring itself into view.
+pub struct Scroller(pub ScrollHandle);
+
 /// Where a part brought into view stands in its scroller.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Block {
