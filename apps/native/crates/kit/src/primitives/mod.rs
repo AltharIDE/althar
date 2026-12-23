@@ -85,7 +85,9 @@ pub use file_chips::{FileChips, HandedFile};
 pub use fold::{Caret, Disclosure, DisclosureTrigger, Fold, Unfold};
 pub use form_row::{FormRow, RowName, STACKS_BELOW, control_name};
 pub use heading::{Heading, HeadingLevel};
-pub use hover_card::{HoverCard, HoverCardProps, HoverCardProvider, Tipped, Tooltip};
+pub use hover_card::{
+    HoverCard, HoverCardProps, HoverCardProvider, Tipped, Tooltip, press_brings_focus,
+};
 pub use icon_button::{IconButton, IconButtonProps, IconButtonSize, IconButtonTone, TooltipAt};
 pub use ink_swatches::{InkSwatches, ink_name};
 pub use kbd::Kbd;
