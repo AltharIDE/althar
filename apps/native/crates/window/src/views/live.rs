@@ -7,6 +7,8 @@ use althar_store::store::ListenerId;
 use althar_store::sync::Runtime;
 use gpui_kit::{App, AppContext, Context, Entity, Task, WeakEntity};
 
+use althar_kit::foundations::loops;
+
 use crate::model::Scope;
 
 use althar_client::Workspace;
@@ -111,6 +113,10 @@ impl Streams {
                     });
                     if moved.is_err() {
                         break;
+                    }
+                    // What comes meanwhile is told with the next.
+                    if let Some(wait) = loops::words_wait() {
+                        cx.background_executor().timer(wait).await;
                     }
                 }
             }),

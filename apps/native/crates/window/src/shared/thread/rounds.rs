@@ -436,15 +436,14 @@ pub fn rounds_of(
         )
     };
     // In stretches that end at a report, so `blocks_of` never folds what was said after one into the turn before it.
-    let mut stretches: Vec<Vec<ThreadItem>> = vec![Vec::new()];
-    for item in items {
-        stretches.last_mut().unwrap().push(item.clone());
-        if matches!(item, ThreadItem::StepResultItem(_)) {
-            stretches.push(Vec::new());
-        }
+    let mut stretches: Vec<&[ThreadItem]> =
+        (items.split_inclusive(|item| matches!(item, ThreadItem::StepResultItem(_)))).collect();
+    // After a report as after none, the last is what follows it, though nothing has.
+    if (items.last()).is_none_or(|last| matches!(last, ThreadItem::StepResultItem(_))) {
+        stretches.push(&[]);
     }
     // When the newest of what came before the last stretch was written: what was asked in it may have waited behind that.
-    let before_last = items.len() - stretches.last().map_or(0, Vec::len);
+    let before_last = items.len() - stretches.last().map_or(0, |last| last.len());
     let earlier = items[..before_last].iter().fold(0.0_f64, |newest, item| {
         newest.max(super::blocks::common(item).map_or(0.0, |common| millis(common.created_at)))
     });
@@ -523,7 +522,7 @@ pub fn rounds_of(
                 }
                 _ => false,
             });
-    let mut out: Vec<RoundBlock> = Vec::new();
+    let mut out: Vec<RoundBlock> = Vec::with_capacity(blocks.len());
     let mut open: Option<Gathering> = None;
     // The round its lead's turn runs in now, by its id: it stays open for what follows the turn, as the report it hands in
     // before its answer.
@@ -534,16 +533,12 @@ pub fn rounds_of(
         |gathered: &Gathering, live: bool| round_of(gathered, live, &at, worktree, now, &spending);
     for (index, block) in blocks.into_iter().enumerate() {
         match block {
-            Block::Turn(turn) => {
+            Block::Turn(mut turn) => {
                 // A turn that said and did nothing a person could see (an empty message, a blank thought) opens no round and
                 // draws no fold: the reply that follows, as a turn of its own, is the round, on its own model and from its
                 // own time. The turn at work now stays, as it may be about to say something.
-                let parts: Vec<Part> = turn
-                    .parts
-                    .iter()
-                    .filter(|part| !is_empty(part))
-                    .cloned()
-                    .collect();
+                let mut parts = std::mem::take(&mut turn.parts);
+                parts.retain(|part| !is_empty(part));
                 if parts.is_empty() && !(running && index as isize == last_turn) {
                     continue;
                 }
@@ -805,7 +800,7 @@ fn with_settled(blocks: Vec<RoundBlock>) -> Vec<RoundBlock> {
         .rev()
         .find(|at| hands_over(blocks.get(*at)))
         .map_or(-1, |at| at as isize);
-    let mut out: Vec<RoundBlock> = Vec::new();
+    let mut out: Vec<RoundBlock> = Vec::with_capacity(blocks.len());
     let mut blocks = blocks.into_iter().enumerate().peekable();
     while let Some((at, block)) = blocks.next() {
         let settles = match (&block, blocks.peek()) {
