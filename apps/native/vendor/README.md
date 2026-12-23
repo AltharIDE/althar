@@ -412,6 +412,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     window: 10 MB of the ten tasks' screen on Linux for good, as the allocator keeps what a view's fade took. A frame
     with a blur is still drawn so, since a blur samples what is under it; and a pipeline is made as it is first taken.
 
+80. **A window's picture on Linux is the renderer's own** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_linux`).
+    `Window::render_to_image` is there in a release on Linux too, on X11 and Wayland: the last frame is drawn again into a
+    texture and read back, as on a Mac. Wayland gives an app no picture of its window without asking the person, and X11,
+    where nothing composites the screen, one with what lies over it.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
