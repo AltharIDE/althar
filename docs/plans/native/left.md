@@ -68,7 +68,8 @@ Automations are left out, as they are being moved to main's newer ones.
   connection may call; the finder never offers Allow on a workspace paired over HTTPS.
 - A microphone plugged in while Settings is open (to check).
 - Editing an issue draft, Enter doesn't save.
-- The welcome's scenes are there at once, not drawn; the Dock's icon in Appearance doesn't bounce.
+- The welcome's scenes are uncovered without the pencil sketch traced under them first.
+- The Dock's icon in Appearance doesn't bounce.
 
 ## Names cut short
 
