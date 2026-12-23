@@ -26,9 +26,21 @@ const NOT_ALLOWED: u8 = 2;
 const UNREACHABLE: u8 = 4;
 const UNSUPPORTED: u8 = 7;
 
-/// The proxies a request to an address goes through, tried in turn, as the person's system says them: `http://`,
+/// The proxies a request to an address goes through, tried in turn, as the person's system says them: `http://`, `https://`,
 /// `socks5://`, or `direct://` for none; an empty list is direct.
 pub type Upstream = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
+/// Speaks TLS on a connection to a proxy of this name (`https://`), as the app's own HTTPS does, trusting what the system
+/// trusts: gives the connection what goes through it is said on in the clear.
+pub type Secures = Arc<dyn Fn(TcpStream, &str) -> io::Result<TcpStream> + Send + Sync>;
+
+/// The way on from the gate.
+#[derive(Clone)]
+pub struct Onward {
+    pub upstream: Upstream,
+    /// None, and a proxy spoken to over TLS is passed over.
+    pub secures: Option<Secures>,
+}
 
 /// The ports of Althar's own listeners said so far. One is kept from canvases from then on, those open already too.
 #[derive(Clone, Default)]
@@ -47,7 +59,7 @@ impl Kept {
 }
 
 /// Opens the gate, on a port of its own that this gives, for as long as the app runs.
-pub fn open(kept: Kept, upstream: Upstream) -> io::Result<u16> {
+pub fn open(kept: Kept, onward: Onward) -> io::Result<u16> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
     kept.keep([port]);
@@ -60,21 +72,21 @@ pub fn open(kept: Kept, upstream: Upstream) -> io::Result<u16> {
                     thread::sleep(Duration::from_millis(50));
                     continue;
                 };
-                let (kept, upstream) = (kept.clone(), upstream.clone());
+                let (kept, onward) = (kept.clone(), onward.clone());
                 let _ = thread::Builder::new()
                     .name("canvas-gate-way".into())
-                    .spawn(move || joined(stream, &kept, &upstream));
+                    .spawn(move || joined(stream, &kept, &onward));
             }
         })?;
     Ok(port)
 }
 
 /// Serves one connection: where it goes, whether it may, and then what either end says, until both are done.
-fn joined(mut page: TcpStream, kept: &Kept, upstream: &Upstream) {
+fn joined(mut page: TcpStream, kept: &Kept, onward: &Onward) {
     let _ = page.set_read_timeout(Some(CONNECTS));
     let _ = page.set_nodelay(true);
     let answer = match asked(&mut page) {
-        Ok(Some((host, port))) => reach(&host, port, kept, upstream),
+        Ok(Some((host, port))) => reach(&host, port, kept, onward),
         Ok(None) => Err(UNSUPPORTED),
         Err(_) => return,
     };
@@ -154,7 +166,7 @@ fn is_here(address: IpAddr) -> bool {
 }
 
 /// Connects to `host`, unless it is one of Althar's own listeners: by its name, or by what the name resolves to.
-fn reach(host: &str, port: u16, kept: &Kept, upstream: &Upstream) -> Result<TcpStream, u8> {
+fn reach(host: &str, port: u16, kept: &Kept, onward: &Onward) -> Result<TcpStream, u8> {
     // A name written with its root's dot is the same name.
     let host = host.trim_end_matches('.');
     if kept.has(port) && is_loopback(host) {
@@ -169,7 +181,7 @@ fn reach(host: &str, port: u16, kept: &Kept, upstream: &Upstream) -> Result<TcpS
     let ways = if is_loopback(host) {
         Vec::new()
     } else {
-        upstream(&format!("{scheme}://{shown}:{port}/"))
+        (onward.upstream)(&format!("{scheme}://{shown}:{port}/"))
     };
     if ways.is_empty() {
         return directly(host, port, kept);
@@ -179,9 +191,13 @@ fn reach(host: &str, port: u16, kept: &Kept, upstream: &Upstream) -> Result<TcpS
         let Ok(proxy) = Url::parse(way) else { continue };
         let there = match proxy.scheme() {
             "direct" => directly(host, port, kept),
-            "http" => tunnelled(&proxy, &shown, port).map_err(|_| UNREACHABLE),
+            "http" => (to_proxy(&proxy, 80))
+                .and_then(|there| tunnelled(there, &proxy, &shown, port))
+                .map_err(|_| UNREACHABLE),
+            "https" => (secured(&proxy, onward.secures.as_ref()))
+                .and_then(|there| tunnelled(there, &proxy, &shown, port))
+                .map_err(|_| UNREACHABLE),
             "socks5" => socksed(&proxy, host, port).map_err(|_| UNREACHABLE),
-            // One spoken to over TLS isn't yet.
             _ => continue,
         };
         match there {
@@ -230,6 +246,18 @@ fn to_proxy(proxy: &Url, port: u16) -> io::Result<TcpStream> {
     Ok(there)
 }
 
+/// A connection to a proxy spoken to over TLS.
+fn secured(proxy: &Url, secures: Option<&Secures>) -> io::Result<TcpStream> {
+    let refused = || io::Error::other("no TLS to a proxy here");
+    let (secures, name) = (
+        secures.ok_or_else(refused)?,
+        proxy.host_str().ok_or_else(refused)?,
+    );
+    let there = secures(to_proxy(proxy, 443)?, name)?;
+    there.set_read_timeout(Some(CONNECTS))?;
+    Ok(there)
+}
+
 /// A way to `host` through the person's own SOCKS proxy, which looks its name up.
 fn socksed(proxy: &Url, host: &str, port: u16) -> io::Result<TcpStream> {
     let failed = || io::Error::other("the proxy refused it");
@@ -273,9 +301,8 @@ fn socksed(proxy: &Url, host: &str, port: u16) -> io::Result<TcpStream> {
 }
 
 /// A way to `host` through the person's own proxy.
-fn tunnelled(proxy: &Url, host: &str, port: u16) -> io::Result<TcpStream> {
+fn tunnelled(mut there: TcpStream, proxy: &Url, host: &str, port: u16) -> io::Result<TcpStream> {
     let failed = |why: &str| io::Error::other(why.to_owned());
-    let mut there = to_proxy(proxy, 80)?;
     let signed = if proxy.username().is_empty() {
         String::new()
     } else {
@@ -317,8 +344,15 @@ fn tunnelled(proxy: &Url, host: &str, port: u16) -> io::Result<TcpStream> {
 mod tests {
     use super::*;
 
-    fn direct() -> Upstream {
-        Arc::new(|_: &str| Vec::new())
+    fn by(upstream: Upstream) -> Onward {
+        Onward {
+            upstream,
+            secures: None,
+        }
+    }
+
+    fn direct() -> Onward {
+        by(Arc::new(|_: &str| Vec::new()))
     }
 
     /// Answers each connection with a word.
@@ -427,7 +461,7 @@ mod tests {
             }
             vec![format!("socks5://127.0.0.1:{socks}")]
         });
-        let gate = open(Kept::default(), ways).unwrap();
+        let gate = open(Kept::default(), by(ways)).unwrap();
         assert_eq!(ask(gate, 3, b"far.invalid", 443), (JOINED, "far".into()));
         assert_ne!(ask(gate, 3, b"inside.invalid", 443).0, JOINED);
         assert_ne!(ask(gate, 3, b"nowhere.invalid", 443).0, JOINED);
@@ -449,12 +483,13 @@ mod tests {
         let proxy: Upstream = Arc::new(move |to: &str| {
             assert_eq!(to, "https://cdn.example:443/");
             vec![
-                // Nothing listens there: the next is tried.
+                // No TLS here, and nothing listens there: the next is tried.
+                "https://127.0.0.1:9".to_owned(),
                 "http://127.0.0.1:9".to_owned(),
                 format!("http://me:p%40ss@127.0.0.1:{port}"),
             ]
         });
-        let gate = open(Kept::default(), proxy).unwrap();
+        let gate = open(Kept::default(), by(proxy)).unwrap();
         let (answer, said) = ask(gate, 3, b"cdn.example", 443);
         assert_eq!(answer, JOINED);
         assert!(

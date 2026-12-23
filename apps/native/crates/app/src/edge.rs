@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex};
 
 use althar_client::Workspace;
 use althar_shell::edge::{
-    EdgePlace, FOCUS_SETTLE, Rect, SheetInput, Size, edge_in, follow_tray, sheet_bounds, tray_items,
+    EdgePlace, FOCUS_SETTLE, Rect, SheetInput, Size, edge_in, follow_tray, sheet_at_foot,
+    sheet_bounds, tray_items,
 };
 use althar_shell::windows::portal::follow_scheme;
 use althar_shell::windows::scheme::{Scheme, dark_panel};
@@ -106,6 +107,8 @@ pub struct Edge {
     shows_tray: Cell<bool>,
     /// One of Althar's windows is in front.
     in_front: Cell<bool>,
+    /// The sheet stands on the screen's foot, over a taskbar there.
+    on_foot: Cell<bool>,
     /// How often the windows said whether they are in front: what was said before the last isn't taken.
     fronts: Cell<u64>,
 }
@@ -143,6 +146,7 @@ impl Edge {
             shows_tray: Cell::new(false),
             in_front: Cell::new(false),
             fronts: Cell::new(0),
+            on_foot: Cell::new(false),
         });
         let (sheet, places) = (edge.clone(), edge.clone());
         let island = Island::start(
@@ -390,7 +394,7 @@ impl Edge {
             return;
         };
         let area = display.visible_bounds();
-        let place = sheet_bounds(&SheetInput {
+        let input = SheetInput {
             // A StatusNotifierItem never says where it is (Electron's Linux tray gives no bounds either): without it the
             // sheet goes to the top right of the work area.
             mark,
@@ -406,7 +410,9 @@ impl Edge {
             },
             gap: SHEET.2,
             mac: cfg!(target_os = "macos"),
-        });
+        };
+        self.on_foot.set(sheet_at_foot(&input));
+        let place = sheet_bounds(&input);
         let bounds = Bounds {
             origin: point(px(place.x as f32), px(place.y as f32)),
             size: size(px(place.width as f32), px(place.height as f32)),
@@ -475,7 +481,8 @@ impl Edge {
                 });
             }),
             drawn: Rc::new(move |drawn, window, cx| {
-                sizes.height.set(fit(drawn.size.height, window, cx));
+                let foot = sizes.on_foot.get();
+                sizes.height.set(fit(drawn.size.height, foot, window, cx));
             }),
         }
     }
@@ -496,7 +503,8 @@ pub struct Sheet {
 
 /// Sizes the sheet to what it draws, as Electron's sheet is told its page's height (`althar:edge-size`): never taller
 /// than its screen's work area, less the gap at each end (`sheet_bounds`), past which it scrolls. The height it has.
-fn fit(drawn: gpui_kit::Pixels, window: &mut Window, cx: &mut App) -> f64 {
+/// One that stands `on_foot`, over a taskbar at the foot of the screen, keeps its foot there.
+fn fit(drawn: gpui_kit::Pixels, on_foot: bool, window: &mut Window, cx: &mut App) -> f64 {
     let room = window
         .display(cx)
         .map(|display| display.visible_bounds().size.height - px(SHEET.2 as f32 * 2.0))
@@ -504,9 +512,61 @@ fn fit(drawn: gpui_kit::Pixels, window: &mut Window, cx: &mut App) -> f64 {
     let height = drawn.min(room).ceil();
     let now = window.bounds().size;
     if (now.height - height).abs() > px(1.0) {
-        window.resize(size(now.width, height));
+        if on_foot {
+            keep_foot(height, window, cx);
+        } else {
+            window.resize(size(now.width, height));
+        }
     }
     f64::from(f32::from(height))
+}
+
+/// Makes a window of Windows' as tall as `height` with its foot where it is, once this frame is drawn: GPUI's own resize
+/// keeps its top.
+#[cfg(windows)]
+fn keep_foot(height: gpui_kit::Pixels, window: &Window, cx: &App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    };
+
+    let Ok(RawWindowHandle::Win32(handle)) =
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    else {
+        return;
+    };
+    let (window, tall) = (handle.hwnd.get(), f32::from(height) * window.scale_factor());
+    cx.spawn(async move |_: &mut AsyncApp| {
+        let window = window as windows_sys::Win32::Foundation::HWND;
+        let mut whole: RECT = Default::default();
+        let mut inside: RECT = Default::default();
+        // SAFETY: a window that has gone meanwhile is refused; both rectangles are this call's own.
+        unsafe {
+            if GetWindowRect(window, &mut whole) == 0 || GetClientRect(window, &mut inside) == 0 {
+                return;
+            }
+            let borders = (whole.bottom - whole.top) - inside.bottom;
+            let tall = tall.round() as i32 + borders;
+            SetWindowPos(
+                window,
+                std::ptr::null_mut(),
+                whole.left,
+                whole.bottom - tall,
+                whole.right - whole.left,
+                tall,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    })
+    .detach();
+}
+
+/// Only Windows says where its tray's icon is with a taskbar at the foot: a Mac's is at the top, and Linux's says nothing.
+#[cfg(not(windows))]
+fn keep_foot(height: gpui_kit::Pixels, window: &mut Window, _cx: &App) {
+    let width = window.bounds().size.width;
+    window.resize(size(width, height));
 }
 
 impl Drop for Sheet {
@@ -534,15 +594,21 @@ impl Render for Sheet {
         };
         let open = self.edge.clone();
         let quit = self.edge.clone();
+        let on_foot = self.edge.on_foot.get();
         div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(GAP / 2.0))
             .p(px(GAP))
-            .on_children_prepainted(|children, window, cx| {
+            .on_children_prepainted(move |children, window, cx| {
                 if let (Some(first), Some(last)) = (children.first(), children.last()) {
-                    fit(last.bottom() - first.top() + px(GAP * 2.0), window, cx);
+                    fit(
+                        last.bottom() - first.top() + px(GAP * 2.0),
+                        on_foot,
+                        window,
+                        cx,
+                    );
                 }
             })
             .bg(style::colour(theme.n_1))

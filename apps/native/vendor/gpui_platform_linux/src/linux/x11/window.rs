@@ -1,7 +1,7 @@
 use anyhow::{Context as _, anyhow};
 use x11rb::connection::RequestConnection;
 
-use crate::linux::X11ClientStatePtr;
+use crate::linux::{X11ClientStatePtr, subpixels::Subpixels};
 use gpui::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
@@ -256,6 +256,8 @@ pub struct Callbacks {
 }
 
 pub struct X11WindowState {
+    /// Which way the screen's colours lie, where text is smoothed by them.
+    subpixels: Option<Subpixels>,
     parent: Option<X11WindowStatePtr>,
     children: FxHashSet<xproto::Window>,
     client: X11ClientStatePtr,
@@ -476,7 +478,7 @@ impl X11WindowState {
         appearance: WindowAppearance,
         parent_window: Option<X11WindowStatePtr>,
         supports_xinput_gestures: bool,
-        is_bgr: bool,
+        subpixels: Option<Subpixels>,
     ) -> anyhow::Result<Self> {
         // Native popups are not implemented on X11 yet. Rejecting lets callers fall back to
         // gpui's in-window popovers.
@@ -783,7 +785,7 @@ impl X11WindowState {
                 WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
             };
 
-            renderer.set_subpixel_layout(is_bgr);
+            renderer.set_subpixel_layout(subpixels == Some(Subpixels::Bgr));
 
             // Set max window size hints based on the GPU's maximum texture dimension.
             // This prevents the window from being resized larger than what the GPU can render.
@@ -830,6 +832,7 @@ impl X11WindowState {
             let display = Rc::new(X11Display::new(xcb, scale_factor, x_screen_index)?);
 
             Ok(Self {
+                subpixels,
                 parent,
                 children: FxHashSet::default(),
                 client,
@@ -938,7 +941,7 @@ impl X11Window {
         appearance: WindowAppearance,
         parent_window: Option<X11WindowStatePtr>,
         supports_xinput_gestures: bool,
-        is_bgr: bool,
+        subpixels: Option<Subpixels>,
     ) -> anyhow::Result<Self> {
         let ptr = X11WindowStatePtr {
             state: Rc::new(RefCell::new(X11WindowState::new(
@@ -957,7 +960,7 @@ impl X11Window {
                 appearance,
                 parent_window,
                 supports_xinput_gestures,
-                is_bgr,
+                subpixels,
             )?)),
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             xcb: xcb.clone(),
@@ -1663,6 +1666,9 @@ impl PlatformWindow for X11Window {
     }
 
     fn is_subpixel_rendering_supported(&self) -> bool {
+        if self.0.state.borrow().subpixels.is_none() {
+            return false;
+        }
         self.0
             .state
             .borrow()

@@ -17,6 +17,7 @@ use althar_kit::{
     css::{Module, el},
     forced::{self, Kind},
     foundations::{Brand, BrandMark, IconName, ProjectInk, ProjectMark, Room, TaskStatus},
+    motion::named::names,
     observe::Observe as _,
     primitives::{Align, HeadingLevel, Menu, MenuGroup, MenuItem, Pressable},
 };
@@ -282,6 +283,7 @@ impl RenderOnce for ProjectHeader {
                 .aria_label(props.name.clone()))
             .attr("title", props.name.clone())
             .observed()
+            .element(names(&props.name))
             .child(home);
         let _ = HeadingLevel::H1;
 

@@ -306,7 +306,7 @@ pub struct Composer {
     picker: Option<AnyElement>,
     meter: Option<AnyElement>,
     above: Vec<AnyElement>,
-    notice: Option<AnyElement>,
+    notice: Vec<AnyElement>,
     carried: Option<AnyElement>,
     field: Option<ComposerField>,
     tray: Option<AnyElement>,
@@ -331,7 +331,7 @@ impl Composer {
             picker: None,
             meter: None,
             above: Vec::new(),
-            notice: None,
+            notice: Vec::new(),
             carried: None,
             field: None,
             tray: None,
@@ -368,9 +368,9 @@ impl Composer {
         self
     }
 
-    /// A line on the same edge, nearest the field.
+    /// A line on the same edge, nearest the field, under those given before it.
     pub fn notice(mut self, notice: impl IntoElement) -> Composer {
-        self.notice = Some(notice.into_any_element());
+        self.notice.push(notice.into_any_element());
         self
     }
 
@@ -1544,24 +1544,23 @@ impl RenderOnce for Composer {
                     .child(shown)
                     .when_some(on.on_remove_image.clone(), |li, remove| {
                         let image_id = image.id.clone();
-                        li.child(
-                            el(&STYLES, "imageRemove").styling(
-                                IconButton::new(
-                                    (item.clone(), "remove"),
-                                    IconName::Close,
-                                    t.remove_image(&image.name),
-                                )
-                                .size(IconButtonSize::Small)
-                                .on_click({
-                                    let form_focus = form_focus.clone();
-                                    move |_, window, cx| {
-                                        remove(image_id.clone(), window, cx);
-                                        if let Some(form) = &form_focus {
-                                            form.focus(window, cx);
-                                        }
+                        li.element(
+                            IconButton::new(
+                                (item.clone(), "remove"),
+                                IconName::Close,
+                                t.remove_image(&image.name),
+                            )
+                            .dressed(|button| button.class(&STYLES, "imageRemove"))
+                            .size(IconButtonSize::Small)
+                            .on_click({
+                                let form_focus = form_focus.clone();
+                                move |_, window, cx| {
+                                    remove(image_id.clone(), window, cx);
+                                    if let Some(form) = &form_focus {
+                                        form.focus(window, cx);
                                     }
-                                }),
-                            ),
+                                }
+                            }),
                         )
                     })
             }));
@@ -1745,7 +1744,7 @@ impl RenderOnce for Composer {
             .child(field_el)
             .child(bar);
 
-        let floats = (self.carried.is_some() || !self.above.is_empty() || self.notice.is_some())
+        let floats = (self.carried.is_some() || !self.above.is_empty() || !self.notice.is_empty())
             .then(|| {
                 el(&STYLES, "floats")
                     .attr("data-composer-floats", "")
@@ -1756,8 +1755,12 @@ impl RenderOnce for Composer {
                         let above = self.above.into_iter();
                         floats.child(above.fold(el(&STYLES, "above"), El::element))
                     })
-                    .when_some(self.notice, |floats, notice| {
-                        floats.child(el(&STYLES, "notice").element(notice))
+                    .when(!self.notice.is_empty(), |floats| {
+                        // Each in a box of its own, which `.notice > * + *` sets apart from the one above it.
+                        let notice = self.notice.into_iter();
+                        floats.child(notice.fold(el(&STYLES, "notice"), |box_, line| {
+                            box_.child(El::new().element(line))
+                        }))
                     })
                     .when_some(telling_floats(), El::element)
             });

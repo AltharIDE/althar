@@ -60,6 +60,8 @@ pub struct ReportsOptions {
     /// Asks the runtime for its facts about the thread, if any, waiting at most [`WAIT_RUNTIME`]; what it answers,
     /// unchecked, or none where it isn't there or didn't answer.
     pub ask_runtime: Arc<dyn Fn(Option<String>) -> Option<Value> + Send + Sync>,
+    /// The program that prints the agents where no runtime says them (store.rs); none, and a report names none then.
+    pub agents: Option<PathBuf>,
     /// The Worker's address, as the app's config gives it (`ALTHAR_REPORT_URL` at build time); none for the mail.
     pub address: Option<String>,
     /// Where the mail goes.
@@ -177,7 +179,9 @@ fn gather(
         .and_then(|asking| asking.join().ok())
         .flatten()
         .and_then(|said| facts_in(&said))
-        .or_else(|| store::store_facts(&options.preferences.profile()));
+        .or_else(|| {
+            store::facts_without(&options.preferences.profile(), options.agents.as_deref())
+        });
     let mut mask = options.mask.clone();
     if let Some(runtime) = &runtime {
         mask.names = vec![
@@ -359,6 +363,7 @@ mod tests {
             install_id: Arc::new(|| "0b6d2c64-1a3e-4f0e-9a4c-2e9c6d1f7a10".into()),
             logs,
             ask_runtime: Arc::new(move |_| facts.clone()),
+            agents: None,
             address,
             email: EMAIL.into(),
             app: ReportApp {

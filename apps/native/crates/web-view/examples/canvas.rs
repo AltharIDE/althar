@@ -106,7 +106,7 @@ fn main() {
         };
         gpui_kit::open_window(options, cx, move |_, cx| {
             cx.new(|cx| {
-                let ready = gpui_kit::Task::ready(Ok(()));
+                let ready = |_: &mut App| gpui_kit::Task::ready(Ok(()));
                 CanvasPage::new(web, canvases, target, None, ready, Rc::new(|_, _| ()), cx)
             })
         })

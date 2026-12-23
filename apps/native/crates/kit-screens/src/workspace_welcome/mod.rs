@@ -1000,7 +1000,8 @@ impl RenderOnce for WorkspaceWelcome {
                     paper.into_any_element()
                 })),
             }),
-            None if open => card,
+            // Melted, it is there still, unseen, as the web keeps it.
+            None if open => card.child(self.paper().style("opacity", "0")),
             None => card.child(self.paper()),
         };
         card = card.child(self.head(page, gliding, &turn, &t));
@@ -1136,7 +1137,7 @@ mod tests {
         let grown = part("paper", cx).expect("it grows").bounds;
         assert!(grown.size.width > card.size.width);
         after(1000, cx);
-        assert!(part("paper", cx).is_none());
+        assert_eq!(part("paper", cx).expect("kept, unseen").opacity, 0.);
         let head = part("head", cx).expect("the head").bounds;
 
         let back = text().back;
@@ -1159,6 +1160,25 @@ mod tests {
         after(1000, cx);
         assert_eq!(part("paper", cx).expect("the card's paper").bounds, card);
         assert!(part("ghost", cx).is_none());
+    }
+
+    /// A door the pointer rests on stays lit once the page has landed, with no move of it.
+    #[test]
+    fn a_door_under_the_pointer_stays_lit_as_the_page_lands() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let cx = shown(&mut app);
+        press(&text().skip_label, cx);
+        after(1000, cx);
+        let still = part("doorArrow", cx).expect("the door's arrow").bounds;
+        cx.simulate_mouse_move(still.center(), None, Modifiers::none());
+        after(500, cx);
+        let lit = part("doorArrow", cx).expect("lit").bounds.origin.x - still.origin.x;
+        assert!(lit > gpui_kit::px(3.), "{lit}");
+        for _ in 0..6 {
+            after(500, cx);
+            let now = part("doorArrow", cx).expect("lit").bounds.origin.x - still.origin.x;
+            assert_eq!(now, lit);
+        }
     }
 
     /// The page before goes with all it offered: a host to connect, whose row is there only where it can be.
