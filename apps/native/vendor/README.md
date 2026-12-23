@@ -527,6 +527,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
     where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
     row is in the overdraw; past it they go, as a page's do.
+115. **A list's wheel goes as far as it says** (`gpui`), over items never measured too: each stands as tall as the
+    scrollbar's guess (patch 74), where it stood as nothing, and one long turn up a thread stopped a screen on.
 
 ### What the patches don't do yet
 
