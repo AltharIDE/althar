@@ -144,7 +144,9 @@ impl CaughtDesktop {
 
 impl Desktop for CaughtDesktop {
     fn supported(&self) -> bool {
-        catching() || self.0.supported()
+        // The specs' quiet run on a Mac shows a person nothing.
+        let quiet = std::env::var("ALTHAR_QUIET").is_ok_and(|on| on == "1");
+        catching() || (!quiet && self.0.supported())
     }
     fn show(&self, id: u64, notice: Notice) {
         if !catching() {

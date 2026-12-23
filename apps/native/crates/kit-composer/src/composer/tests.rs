@@ -1355,6 +1355,58 @@ mod on_the_edge {
             .into_any_element()
     }
 
+    /// A chip floats over the end of the thread: pointed at, what is under it isn't, as beside the chip it is.
+    #[test]
+    fn what_floats_keeps_the_pointer_from_what_is_under_it() {
+        let log = log();
+        let mut app = app();
+        let draw = host(
+            &log,
+            |_, _| {},
+            |c, _| {
+                c.above(MergingPill::new(
+                    "pill",
+                    MergingPillProps {
+                        rows: merging(),
+                        ..MergingPillProps::default()
+                    },
+                ))
+            },
+        );
+        let under = Rc::new(std::cell::Cell::new(false));
+        let cx = open(&mut app, {
+            let under = under.clone();
+            move |window, cx| {
+                let under = under.clone();
+                let turn = div()
+                    .id("turn")
+                    .absolute()
+                    .inset_0()
+                    .on_hover(move |on, _, _| under.set(*on));
+                div()
+                    .relative()
+                    .child(turn)
+                    .child(wide(draw(window, cx)))
+                    .into_any_element()
+            }
+        });
+        frame(cx);
+        let pill = (with_role(Role::Button, cx).into_iter())
+            .find(|node| {
+                node.node
+                    .label()
+                    .is_some_and(|label| label.starts_with("Merging:"))
+            })
+            .expect("the pill")
+            .bounds;
+        let none = gpui_kit::Modifiers::none();
+        let beside = gpui_kit::point(pill.right() + px(60.), pill.center().y);
+        cx.simulate_mouse_move(beside, None, none);
+        assert!(under.get(), "beside it");
+        cx.simulate_mouse_move(pill.center(), None, none);
+        assert!(!under.get(), "on it");
+    }
+
     /// `MergingPill.test.tsx`' "folds back on Escape, but not on a field's own Escape": Escape in the composer's field
     /// is the field's, and the card over it stays open.
     #[test]

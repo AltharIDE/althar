@@ -414,3 +414,28 @@ fn files_as_people_read_them_knows_what_each_document_was_last_changed_by_a_call
     assert_eq!(version_of("/w/kestrel/c.md"), " four");
     assert_eq!(document_versions(&[], None)("/w/a.md"), " ");
 }
+
+#[test]
+fn a_windows_path_parts_at_its_backslashes() {
+    let worktree = Some(r"D:\w\fix-the-typo\kestrel");
+    assert_eq!(
+        shown_path(r"D:\w\fix-the-typo\kestrel\docs\a.md", worktree),
+        "docs/a.md"
+    );
+    assert_eq!(
+        shown_path("file:///D:/w/fix-the-typo/kestrel/a%20b.md", worktree),
+        "a b.md"
+    );
+    assert_eq!(shown_path(r"C:\else\a.md", worktree), "C:/else/a.md");
+    assert_eq!(
+        whole_path(r"docs\a.md", worktree),
+        "D:/w/fix-the-typo/kestrel/docs/a.md"
+    );
+    assert_eq!(
+        editor_path("docs/a.md", worktree).as_deref(),
+        Some("D:/w/fix-the-typo/kestrel/docs/a.md")
+    );
+    assert_eq!(editor_path(r"C:\else\a.md", worktree), None);
+    // Elsewhere a backslash is a letter of a name.
+    assert_eq!(shown_path(r"/w/a\b.md", Some("/w")), r"a\b.md");
+}

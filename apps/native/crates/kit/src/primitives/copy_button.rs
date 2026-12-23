@@ -259,7 +259,7 @@ impl RenderOnce for CopyButton {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod tests {
     use gpui_kit::accesskit;
 
