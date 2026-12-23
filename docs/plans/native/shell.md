@@ -28,7 +28,7 @@ Lines said to be ported that only a unit test proves, or nothing does, and that 
 wrong. The ten worst that Linux can show were proved in the running app on 23 December (`e2e/mustWork.spec.ts`), and one of
 them was wrong: a link in a thread, or in a task's Outputs. What is left, for a Mac or Windows unless said:
 
-- A notification as the system shows it, its sound, and Settings › Notifications' state and test.
+- A notification as the system shows it, its sound, and Settings › Notifications' state.
 - The chosen Dock icon at start; the Mac's own menu; the lights in its bar; Quit from the Dock, a logout and a shutdown
   waiting for the answer.
 - Opened at login: no window, and the work goes on.
@@ -106,11 +106,11 @@ none of the cookies the Electron app kept for pages.
 | `diagnostics` | 21 | 3 | 0 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
 | `places` | 25 | 0 | 0 | 0 |
-| `preferences` | 8 | 1 | 0 | 0 |
+| `preferences` | 9 | 0 | 0 | 0 |
 | `report` | 12 | 0 | 0 | 0 |
 | `system` | 15 | 0 | 0 | 2 |
 | `updates` | 8 | 0 | 0 | 0 |
-| all | 490 | 4 | 1 | 33 |
+| all | 491 | 3 | 1 | 33 |
 
 ## boot.ts
 
@@ -150,7 +150,7 @@ none of the cookies the Electron app kept for pages.
 | Dock click with no window open opens one (mac) | yes |  | app/src/main.rs:288; app/src/windows.rs:144 | e2e quit "reopens when activation arrives while the last window is…" | its spec has run on Linux alone |
 | window-all-closed: background work starts, computer use stops, lastClosed | yes |  | app/src/windows.rs:795-808 | e2e quit, inTray | Linux, in the app |
 | before-quit: sessions stopped, 20 s grace then kill, dictation and computer use stopped, remote connections closed, page cookies cleared (4 s at most), exit | yes | pages::quit's own 4 s limit was not checked | app/src/main.rs:1177-1217; shell/src/runtime/host.rs:31,696-726 | app/tests/launch.rs starts_its_runtime…quits_clean; e2e quit, restarts | Linux, in the app |
-| Quit with no runtime running quits at once | yes |  | shell/src/quit/mod.rs:270-275 | quit tests; e2e mustWork "quits at once with no runtime running" | Linux, in the app |
+| Quit with no runtime running quits at once | yes |  | shell/src/quit/mod.rs:270-275 | quit tests; e2e mustWork "quits at once with no runtime running" | Linux, macOS and Windows, in the app |
 | ALTHAR_QUIET (no Dock, no focus, clear windows, no notifications) | yes |  |  | none | compiled for a Mac; CI's Macs run in the foreground |
 | ALTHAR_NO_RUNTIME (failure screen for specs) | yes | said at once, not after the wait; the runtime is started and never connected to |  | e2e window | Linux, in the app |
 | ALTHAR_FAKE_SPEECH / FAKE_MICROPHONE / FAKE_POSTHOG | yes |  | shell/src/dictation; shell/src/diagnostics/posthog.rs | e2e dictation, usage | Linux, in the app |
@@ -176,8 +176,8 @@ none of the cookies the Electron app kept for pages.
 | Closing the shown window closes every one parked behind it | yes |  | app/src/windows.rs:753-784 | places.rs says_the_windows_parked… | its unit tests: Linux, macOS, Windows |
 | Pages hide as the window closes or reloads | yes |  | app/src/pages.rs:530; windows.rs:802 | e2e browser | Linux, in the app |
 | Usage hears a window shown or in front | yes |  | app/src/windows.rs:228,434 | e2e usage | Linux, in the app |
-| Links open in the browser: https, or http on this computer | yes | one with credentials is refused | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests; e2e mustWork "a link in the conversation…" | Linux, in the app |
-| A thread's link opens any http page in the browser | yes | one to this computer opens beside its conversation instead, as Electron's does (window/src/features/browser/host.rs) | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press); e2e mustWork "a link in the conversation…", pageLink | Linux, in the app |
+| Links open in the browser: https, or http on this computer | yes | one with credentials is refused | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests; e2e mustWork "a link in the conversation…" | Linux, macOS and Windows, in the app |
+| A thread's link opens any http page in the browser | yes | one to this computer opens beside its conversation instead, as Electron's does (window/src/features/browser/host.rs) | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press); e2e mustWork "a link in the conversation…", pageLink | Linux, macOS and Windows, in the app |
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
 | Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs; e2e mustWork "pastes into a terminal…" | Linux, in the app |
@@ -188,7 +188,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| outsideAddress / threadLinkAddress | yes | credentials refused | shell/src/windows/external.rs:73-81 | external.rs; e2e mustWork "a link in the conversation…" | Linux, in the app |
+| outsideAddress / threadLinkAddress | yes | credentials refused | shell/src/windows/external.rs:73-81 | external.rs; e2e mustWork "a link in the conversation…" | Linux, macOS and Windows, in the app |
 
 ### windows/bringForward.ts
 
@@ -294,7 +294,7 @@ none of the cookies the Electron app kept for pages.
 | Waiting count to the edge's mark | yes |  | app/src/main.rs:1112 | none | nowhere |
 | Work running holds updates back and keeps the computer awake; the runtime going clears both | yes |  | shell/src/attention/mod.rs:206-210,249; services.rs:155,428 | attention tests; e2e app | Linux, in the app |
 | Workspace attention heard / gone | yes |  | app/src/elsewhere.rs:109-122 | e2e workspaceWork | Linux, in the app |
-| Settings: notification state, test notification (replaces the last), system settings opened, state then forgotten (mac/win (state); all (test)) | yes |  | shell/src/attention/mod.rs:299-412; app/src/window_host.rs:802-818 | says_what_became_of_each_notification…; e2e mustWork "Settings sends a test notification…" (Mac and Windows: Linux has no such row) | its unit tests: Linux, macOS, Windows |
+| Settings: notification state, test notification (replaces the last), system settings opened, state then forgotten (mac/win (state); all (test)) | yes |  | shell/src/attention/mod.rs:299-412; app/src/window_host.rs:802-818 | says_what_became_of_each_notification…; e2e mustWork "Settings sends a test notification…" (Mac and Windows: Linux has no such row) | the test, caught before the system: macOS and Windows, in the app; the rest its unit tests |
 | Refused hold said in Settings and logged | yes |  | shell/src/attention/mod.rs:163-173; app/src/window_host.rs:798 | where_the_system_won_t_hold… | its unit tests: Linux, macOS, Windows |
 | Power source followed: on-battery/on-ac events, plus each minute on Linux (mac/win (linux too where UPower says it)) | yes |  | shell/src/attention/mod.rs:280-291 | awake.rs holds_on_battery_only…; power.rs windows_says_the_power_source… (Windows) | compiled for a Mac and Windows; runs there in native-ci |
 
@@ -1003,7 +1003,7 @@ none of the cookies the Electron app kept for pages.
 | mac Screen Recording / Accessibility grants read, named when missing (mac) | yes |  | shell/computer/away.rs:137; sessions.rs:239 | ut:the_systems_grants_it_lacks_are_said_rather_than_asking_the_person | its unit tests: Linux, macOS, Windows |
 | Protected windows = Althar's visible, unminimized windows | yes | Wayland never says a window is minimized | app/computer.rs:149-156 | ut:display.rs | nowhere |
 | An ask opens its thread in Althar's window | yes |  | app/computer.rs:209; app/windows.rs:271 | computerUse.spec | Linux, in the app |
-| Runtime gone → all stop; task settled → its session stops | yes |  | app/here.rs:101; app/computer.rs:245 | e2e mustWork "a runtime that goes leaves nothing using the computer" | Linux, in the app |
+| Runtime gone → all stop; task settled → its session stops | yes |  | app/here.rs:101; app/computer.rs:245 | e2e mustWork "a runtime that goes leaves nothing using the computer" | Linux, macOS and Windows, in the app |
 | Screen locked → all stop | yes | Polled each second while a session exists, not an event; Linux reads logind LockedHint | shell/computer/away.rs; sessions.rs:738 | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Another user's session takes the screen → stop (mac (native: all)) | yes | Also on Linux and Windows (Electron: mac only); polled | shell/computer/away.rs | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Computer sleeps → stop | yes | Windows registration comes with GPUI's own on_system_wake (vendor/gpui/src/app.rs:1258) | app/computer.rs:221 | none | nowhere |
@@ -1209,7 +1209,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Offered on mac and Windows; `--hidden` on Windows; mac's own word (mac, win) | partly | mac needs SMAppService (macOS 13+), an error below that. On and off seen with the system on both; that Electron's own switch on Windows is the same one waits for native-ci to run scripts/moves/login.ts as Althar's own program | shell/preferences/login.rs | ut:login.rs; scripts/moves/login.ts | the system's own word: macOS, Windows, on CI |
+| Offered on mac and Windows; `--hidden` on Windows; mac's own word (mac, win) | yes | mac needs SMAppService (macOS 13+), an error below that. On Windows it is the very switch Electron's Althar turns on | shell/preferences/login.rs | ut:login.rs; scripts/moves/login.ts, against the shipped Electron on Windows | the system's own word: macOS, Windows, on CI |
 
 ### preferences/crashConsent.ts
 
@@ -1252,7 +1252,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| desktop.json written whole, a key at a time; damaged file turns usage, crash reports and command line off | yes |  | shell/preferences/file.rs:235; mod.rs:320 | ut:file.rs, mod.rs; e2e mustWork "opens on a damaged file of preferences…" | Linux, in the app |
+| desktop.json written whole, a key at a time; damaged file turns usage, crash reports and command line off | yes |  | shell/preferences/file.rs:235; mod.rs:320 | ut:file.rs, mod.rs; e2e mustWork "opens on a damaged file of preferences…" | Linux, macOS and Windows, in the app |
 
 ## report
 
