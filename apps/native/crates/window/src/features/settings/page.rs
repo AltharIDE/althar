@@ -9,7 +9,8 @@ use althar_contract::{Product, SignIn};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{IconName, mod_key};
 use althar_kit_setup::{
-    SettingsGroup, SettingsLayout, SettingsNav, SettingsNavProps, SettingsNavText, SettingsSection,
+    NavFocuses, SettingsGroup, SettingsLayout, SettingsNav, SettingsNavProps, SettingsNavText,
+    SettingsSection,
 };
 use althar_words::words;
 use gpui_kit::{
@@ -111,6 +112,8 @@ pub struct SettingsState {
     to_open: RefCell<Option<String>>,
     /// How far the page has scrolled, its sections one page.
     scroll: ScrollHandle,
+    /// The side's focus, which goes on from one section's page to the next's.
+    focuses: NavFocuses,
     _telling: Task<()>,
 }
 
@@ -173,6 +176,7 @@ impl SettingsState {
             asked: RefCell::default(),
             to_open: RefCell::default(),
             scroll: ScrollHandle::new(),
+            focuses: NavFocuses::default(),
             _telling,
         }
     }
@@ -712,6 +716,7 @@ impl SettingsScreen {
                     text: SettingsNavText::default(),
                 },
             )
+            .focuses(state.focuses.clone())
             .on_change(move |section, _, cx| {
                 goes.tell(Going::OpenSettings(Some(section.to_string())), cx);
             }),

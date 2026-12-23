@@ -442,7 +442,9 @@ impl<E: Element> Drawable<E> {
                 let mut pushed_a11y_node = false;
                 if window.a11y.is_active() {
                     if let Some(global_id) = global_id.as_ref() {
-                        if let Some(role) = self.element.a11y_role() {
+                        if let Some(role) =
+                            (self.element.a11y_role()).filter(|_| !window.a11y.nodes.is_hidden())
+                        {
                             let node_id = global_id.accesskit_node_id();
                             let mut node = accesskit::Node::new(role);
                             let scale = window.scale_factor();

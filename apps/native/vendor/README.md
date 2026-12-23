@@ -469,8 +469,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
     as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
     panel, which nobody has seen.
-100. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
+102. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
     clicks where it was: a button, a menu's item. Never its name or its id, which can hold what a person wrote.
+103. **Assistive technology is given the words, what can be pressed, and a dialog alone** (`gpui`). Text without an id had
+    no node, so a screen reader heard the buttons and nothing written between them: `Window::accessible_text` gives the
+    words GPUI's text draws, and the kit's own, but in a control whose name says them. What opens by the pointer going
+    down, or by its keys, says it can be pressed, and is by its keys, wherever it is scrolled to.
+    `accessibility_modal` leaves only a dialog and what is live, `accessibility_focus` gives a field its input's focus,
+    `accessibility_option` is the option a field is on, and `accessibility_hidden` is `aria-hidden`.
 
 ### What the patches don't do yet
 

@@ -973,12 +973,13 @@ impl RenderOnce for Composer {
                 // The textarea's focus is the field's: gpui-base's input has no node of its own.
                 let focus = state.read(cx).focus_handle(cx);
                 move |host| {
-                    althar_kit::observe::say_focus(focus);
+                    althar_kit::observe::say_focus(focus.clone());
                     althar_kit::observe::say_sized();
                     host.aria(Aria {
                         read_only: dictating,
                         ..Aria::default()
                     })
+                    .focused_by(&focus)
                     .observe()
                     .into_any_element()
                 }

@@ -1015,7 +1015,14 @@ impl RenderOnce for Search {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_move(move |_, window, cx| on_move(window, cx))
                     .on_click(move |_, window, cx| choose(window, cx)))
-                .observed();
+                .finish(move |row| {
+                    row.aria(Aria {
+                        active: index == at,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+                });
             if is_current {
                 one = one.attr("data-current", "true");
             }

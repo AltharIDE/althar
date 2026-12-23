@@ -956,7 +956,15 @@ impl ChangeView {
                     focus: Some(content),
                     ..Said::default()
                 });
-                host.observe().into_any_element()
+                althar_kit::aria::AriaExt::aria(
+                    host,
+                    althar_kit::aria::Aria {
+                        covers: true,
+                        ..Default::default()
+                    },
+                )
+                .observe()
+                .into_any_element()
             }
         })
         .child(head);

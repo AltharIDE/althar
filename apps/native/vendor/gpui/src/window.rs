@@ -9345,6 +9345,59 @@ impl Window {
         self.is_a11y_active()
     }
 
+    /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls
+    /// it; what lays out text of its own does too.
+    pub fn accessible_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
+        if !self.a11y.is_active() {
+            return;
+        }
+        let scale = self.scale_factor();
+        let bounds = accesskit::Rect {
+            x0: f64::from(bounds.left().0 * scale),
+            y0: f64::from(bounds.top().0 * scale),
+            x1: f64::from(bounds.right().0 * scale),
+            y1: f64::from(bounds.bottom().0 * scale),
+        };
+        self.a11y.nodes.push_text(text, bounds);
+    }
+
+    /// What `prepaint` prepaints is hidden from assistive technology, as `aria-hidden` hides it.
+    pub fn accessibility_hidden<R>(&mut self, prepaint: impl FnOnce(&mut Self) -> R) -> R {
+        self.a11y.nodes.hide(true);
+        let drawn = prepaint(self);
+        self.a11y.nodes.hide(false);
+        drawn
+    }
+
+    /// The element being prepainted has the focus where `focus` does, for assistive technology: a field round the input
+    /// that takes the keys, which has no node of its own.
+    pub fn accessibility_focus(&mut self, focus: &FocusHandle) {
+        if !self.a11y.is_active() {
+            return;
+        }
+        if let Some(node) = self.a11y.nodes.current() {
+            self.a11y.set_focusable(node, focus.id);
+            if focus.is_focused(self) {
+                self.a11y.set_focus(node);
+            }
+        }
+    }
+
+    /// The element being prepainted is the option that a field elsewhere is on: read as the focus while a field has it.
+    pub fn accessibility_option(&mut self) {
+        if self.a11y.is_active() {
+            self.a11y.nodes.set_option();
+        }
+    }
+
+    /// The element being prepainted is a modal dialog: assistive technology is given nothing drawn before it but what is
+    /// live.
+    pub fn accessibility_modal(&mut self) {
+        if self.a11y.is_active() {
+            self.a11y.nodes.set_modal();
+        }
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
@@ -9391,6 +9444,25 @@ impl Window {
 
         // Fall back to built-in action handling.
         match request.action {
+            // By its own keys where it takes the focus, wherever it is scrolled to: where it stands, something else may.
+            accesskit::Action::Click
+                if let Some(handle) = (self.a11y.focus_ids.get(&request.target_node))
+                    .and_then(|focus| FocusHandle::for_id(*focus, &cx.focus_handles)) =>
+            {
+                self.focus(&handle, cx);
+                // The keys go to what has the focus as it is drawn.
+                self.draw(cx).clear(cx);
+                let keystroke = Keystroke::parse("enter").expect("a key");
+                self.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+                self.dispatch_event(PlatformInput::KeyUp(crate::KeyUpEvent { keystroke }), cx);
+            }
             accesskit::Action::Click => {
                 if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
                     let center = bounds.center();
@@ -12091,6 +12163,109 @@ mod tests {
         assert!(
             matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted >= Duration::from_millis(20)),
             "{said:?}"
+        );
+    }
+
+    /// Words, a button named by its own, one that opens by its keys alone, and a dialog over them where there is one.
+    struct Read {
+        dialog: bool,
+        opened: Rc<Cell<usize>>,
+        focus: crate::FocusHandle,
+    }
+
+    impl Render for Read {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let opened = self.opened.clone();
+            let button = |id: &'static str, name: &'static str| {
+                let button = div().id(id).role(accesskit::Role::Button);
+                button.aria_label(name).child(name)
+            };
+            div()
+                .child("Words on the page")
+                .child(button("save", "Save").on_click(|_, _, _| {}))
+                .child(button("open", "Open").track_focus(&self.focus).on_key_down(
+                    move |event, _, _| {
+                        if event.keystroke.key == "enter" {
+                            opened.set(opened.get() + 1);
+                        }
+                    },
+                ))
+                .children(self.dialog.then(|| {
+                    div()
+                        .id("dialog")
+                        .role(accesskit::Role::Dialog)
+                        .child(crate::canvas(
+                            |_, window, _| window.accessibility_modal(),
+                            |_, _, _, _| {},
+                        ))
+                        .child("Words in it")
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn assistive_technology_is_given_the_words_what_can_be_pressed_and_a_modal_dialog_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let opened = Rc::new(Cell::new(0));
+        let (read, cx) = cx.add_window_view(|_, cx| Read {
+            dialog: false,
+            opened: opened.clone(),
+            focus: cx.focus_handle(),
+        });
+        cx.simulate_accessibility_activation();
+        let said = |cx: &mut crate::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let tree = window.debug_a11y_tree_json().expect("a tree");
+                let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+                let nodes = tree["nodes"].as_object().unwrap().values();
+                let mut said: Vec<(String, String, bool)> = nodes
+                    .map(|node| {
+                        let aria = &node["aria"];
+                        let words = aria["label"].as_str().or(aria["value"].as_str());
+                        let presses = (aria["on_action"].as_array().into_iter().flatten())
+                            .any(|action| action == "Click");
+                        let role = aria["role"].as_str().unwrap().to_owned();
+                        (role, words.unwrap_or_default().to_owned(), presses)
+                    })
+                    .filter(|(role, ..)| role != "Window")
+                    .collect();
+                said.sort();
+                said
+            })
+        };
+        let one = |role: &str, words: &str, presses| (role.to_owned(), words.to_owned(), presses);
+        assert_eq!(
+            said(cx),
+            [
+                one("Button", "Open", true),
+                one("Button", "Save", true),
+                one("Label", "Words on the page", false)
+            ]
+        );
+        cx.update(|window, cx| {
+            let ids = &window.a11y.focus_ids;
+            let target = *ids.keys().next().expect("the button that takes the focus");
+            window.handle_a11y_action(
+                accesskit::ActionRequest {
+                    action: accesskit::Action::Click,
+                    target_tree: accesskit::TreeId::ROOT,
+                    target_node: target,
+                    data: None,
+                },
+                cx,
+            );
+        });
+        assert_eq!(opened.get(), 1);
+        read.update(cx, |read, cx| {
+            read.dialog = true;
+            cx.notify();
+        });
+        assert_eq!(
+            said(cx),
+            [one("Dialog", "", false), one("Label", "Words in it", false)]
         );
     }
 
