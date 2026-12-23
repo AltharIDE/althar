@@ -32,7 +32,8 @@ use althar_words::args::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Window, div,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1642,8 +1643,9 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
     let telling = made.tells();
     // Held in view as the page scrolls on the web, where `top` is how far under its edge: here it stays where it is laid.
     let mut side = el(&STYLES, if telling { "side" } else { "sideAlone" })
-        .id("task-outputs-side")
         .tag("aside")
+        .on(div().id("task-outputs-side").role(Role::Complementary))
+        .observed()
         .style("top", "0px");
     if let Some(change) = change {
         side = side.element(change);

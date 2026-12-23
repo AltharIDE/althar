@@ -249,6 +249,9 @@ impl IntoEl for ReviewLine {
         // Its name, as a browser makes it of what it holds: the model's "·" a flex item of its own, the others' in
         // their words' lines.
         let mut name = format!("{} · {}", t.review, props.model.name);
+        if let Some(via) = &props.model.via {
+            name.push_str(&format!(" , {via}"));
+        }
         if !said.is_empty() {
             name.push_str(&format!(" ·{said}"));
         }
