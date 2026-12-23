@@ -416,6 +416,11 @@ pub fn confined(url: String, ways: Vec<Way>, cx: &mut App) -> Option<Entity<Page
     Some(cx.new(|cx| PageView::new(web, url, None, installer, cx).confined(ways)))
 }
 
+/// Why a page [`confined`] gives none for isn't there, as its window says.
+pub fn no_engine() -> &'static str {
+    Why::Unsupported.words()
+}
+
 /// The calls under way, by the runtime's request, each with whether the runtime gave up on it.
 fn going() -> std::sync::MutexGuard<'static, HashMap<String, Arc<AtomicBool>>> {
     static GOING: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();

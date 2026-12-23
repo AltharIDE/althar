@@ -131,6 +131,9 @@ pub struct Shared {
     /// The tunnels to runs on workers the page opened, and the host Althar sent it to, while it is going there.
     pub ways: Mutex<Vec<Way>>,
     pub sent: Mutex<Option<(String, Instant)>>,
+    /// Althar moved the page itself (the bar's back, forward and reload), until the move sets out: the page's own
+    /// `history.back()` looks the same to CEF, and is nobody's but the page's.
+    pub moved: AtomicBool,
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
@@ -412,6 +415,8 @@ wrap_display_handler! {
             if frame.is_main() == 0 {
                 return;
             }
+            // A move come to with nothing asked for, as a page Chromium kept, is made.
+            self.shared.moved.store(false, Ordering::SeqCst);
             let url = string(url);
             let before = std::mem::replace(
                 &mut *self.shared.stands_at.lock().unwrap_or_else(|poison| poison.into_inner()),
@@ -661,6 +666,43 @@ wrap_download_handler! {
     }
 }
 
+/// The host of the page or frame that asked for a permission, none where it has none.
+fn host_asking(origin: Option<&CefString>) -> String {
+    althar_web::beside::host_of(&string(origin))
+}
+
+// Forgets the refusals of what an origin asked for.
+wrap_task! {
+    struct Forgets {
+        context: RequestContext,
+        origin: String,
+        asked: u32,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let origin = CefString::from(self.origin.as_str());
+            for (kind, settings) in [
+                (PermissionRequestTypes::GEOLOCATION, [ContentSettingTypes::GEOLOCATION; 2]),
+                (PermissionRequestTypes::NOTIFICATIONS, [ContentSettingTypes::NOTIFICATIONS; 2]),
+                (PermissionRequestTypes::CLIPBOARD, [ContentSettingTypes::CLIPBOARD_READ_WRITE; 2]),
+                (PermissionRequestTypes::MIDI_SYSEX, [ContentSettingTypes::MIDI_SYSEX; 2]),
+            ] {
+                if self.asked & bit(kind.get_raw()) == 0 {
+                    continue;
+                }
+                // Where Chromium keeps the location with how exact it may be, it is a value and not a plain setting.
+                if kind == PermissionRequestTypes::GEOLOCATION {
+                    self.context.set_website_setting(Some(&origin), Some(&origin), ContentSettingTypes::GEOLOCATION_WITH_OPTIONS, None);
+                }
+                for setting in settings {
+                    self.context.set_content_setting(Some(&origin), Some(&origin), setting, ContentSettingValues::DEFAULT);
+                }
+            }
+        }
+    }
+}
+
 wrap_permission_handler! {
     struct PagePermissions {
         shared: Arc<Shared>,
@@ -671,7 +713,7 @@ wrap_permission_handler! {
             &self,
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _requesting_origin: Option<&CefString>,
+            requesting_origin: Option<&CefString>,
             requested_permissions: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
@@ -686,7 +728,7 @@ wrap_permission_handler! {
             }
             let asked = if types.is_empty() { althar_web::guards::asked_of("display-capture", &[]) } else { althar_web::guards::asked_of("media", &types) };
             if let Some(asked) = asked {
-                say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into() });
+                say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into(), host: host_asking(requesting_origin) });
             }
             if let Some(callback) = callback {
                 callback.cancel();
@@ -696,9 +738,9 @@ wrap_permission_handler! {
 
         fn on_show_permission_prompt(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _prompt_id: u64,
-            _requesting_origin: Option<&CefString>,
+            requesting_origin: Option<&CefString>,
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
@@ -713,7 +755,7 @@ wrap_permission_handler! {
                 if has(kind)
                     && let Some(asked) = althar_web::guards::asked_of(permission, &[])
                 {
-                    say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into() });
+                    say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into(), host: host_asking(requesting_origin) });
                 }
             }
             // A canvas and its frames may be drawn from a page this computer serves: Chromium asks before it reaches the
@@ -726,6 +768,12 @@ wrap_permission_handler! {
                 && requested_permissions & !near == 0;
             if let Some(callback) = callback {
                 callback.cont(if near { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY });
+            }
+            // Chromium keeps a refusal, and would refuse the next without a word: forgotten once it is made, so the
+            // person hears of each.
+            if !near && let Some(context) = browser.and_then(|browser| browser.host()).and_then(|host| host.request_context()) {
+                let mut forgets = Forgets::new(context, string(requesting_origin), requested_permissions);
+                post_task(ThreadId::UI, Some(&mut forgets));
             }
             1
         }
