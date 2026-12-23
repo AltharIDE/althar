@@ -1215,9 +1215,7 @@ impl Render for ComposerPane {
             )
             .picks(model.composer().picks().iter().map(kit::picks).collect())
             .comments(self.comments());
-        for notice in self.notice(&head) {
-            composer = composer.notice(notice);
-        }
+        composer = composer.notice(self.notice(&head));
         if let Some(moves) = (self.aside.as_ref()).and_then(|aside| (aside.moves)(&head)) {
             composer = composer.above(moves);
         }

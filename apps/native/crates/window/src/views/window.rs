@@ -61,6 +61,7 @@ use crate::features::start::screen::StartScreen;
 use crate::features::start::workspace_view::WorkspaceStart;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::features::tabs::link_drafts::Links;
+use crate::features::tabs::looks::Looks;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
@@ -212,6 +213,8 @@ pub struct WindowView {
     phones: Option<Entity<PhonesDialog>>,
     /// The links that draft a task, and what is said of the last.
     links: Links,
+    /// Where the person looks, said to the workspace the window is on.
+    looks: Option<Looks>,
     /// Where each task was opened from, and whether a tab opens the place gone to next.
     origins: Origins,
     by_tab: bool,
@@ -310,6 +313,7 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            looks: None,
             origins: Origins::default(),
             by_tab: false,
             phones: None,
@@ -1372,7 +1376,25 @@ impl WindowView {
             let shows = !self.parked && *workspace == self.navigator.asked().workspace;
             end.read(cx).set_shown(shows);
         }
+        self.says_where(cx);
         self.first_screen(cx);
+    }
+
+    /// Says where the person looks to the workspace on show; to none while the window is parked, or on none open.
+    fn says_where(&mut self, cx: &App) {
+        let kept = self.navigator.kept();
+        let place = (self.navigator.shown())
+            .and_then(|shown| kept.screens().iter().find(|screen| screen.key == shown))
+            .map(|screen| &screen.place);
+        let on = place.map_or(&self.navigator.asked().workspace, |place| &place.workspace);
+        let told = (self.lives.get(on))
+            .filter(|_| !self.parked)
+            .map(|(live, _)| live.read(cx).workspace().clone());
+        match (told, &self.looks) {
+            (None, _) => self.looks = None,
+            (Some(told), Some(looks)) if looks.tells(&told) => looks.at(place),
+            (Some(told), _) => self.looks = Some(Looks::new(told, place)),
+        }
     }
 
     /// What stands at the end of the bar the window shows; none before there is a project, when there is no bar.

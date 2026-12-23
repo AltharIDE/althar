@@ -1129,8 +1129,8 @@ pub struct Kept {
     pub giving_back: bool,
     /// It shut from a press outside, which keeps where focus went.
     pub interacted_outside: bool,
-    /// What had focus as it opened.
-    pub return_to: Option<FocusHandle>,
+    /// What had focus as it shut.
+    pub left: Option<FocusHandle>,
     /// A timer under way: dropped, it is cancelled.
     pub timer: Option<Task<()>>,
     /// Opened by pointing at what opens it.
@@ -1152,7 +1152,7 @@ impl Kept {
             took_focus: false,
             giving_back: false,
             interacted_outside: false,
-            return_to: None,
+            left: None,
             timer: None,
             pointed: false,
             trigger_tracks: false,

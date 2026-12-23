@@ -88,6 +88,7 @@ export const assertResources = (resources: string, arch: string) => {
   }
   for (const name of [
     'runtime/runtime.js',
+    'runtime/agents.js',
     'speech/speech.js',
     'computer/worker.js',
     'overlay/overlay.js',

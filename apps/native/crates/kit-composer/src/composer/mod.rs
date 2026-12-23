@@ -368,9 +368,9 @@ impl Composer {
         self
     }
 
-    /// A line on the same edge, nearest the field, under those given before it.
-    pub fn notice(mut self, notice: impl IntoElement) -> Composer {
-        self.notice.push(notice.into_any_element());
+    /// Lines on the same edge, nearest the field, one under another.
+    pub fn notice(mut self, lines: impl IntoIterator<Item = impl IntoElement>) -> Composer {
+        (self.notice).extend(lines.into_iter().map(IntoElement::into_any_element));
         self
     }
 
@@ -1544,24 +1544,23 @@ impl RenderOnce for Composer {
                     .child(shown)
                     .when_some(on.on_remove_image.clone(), |li, remove| {
                         let image_id = image.id.clone();
-                        li.child(
-                            el(&STYLES, "imageRemove").styling(
-                                IconButton::new(
-                                    (item.clone(), "remove"),
-                                    IconName::Close,
-                                    t.remove_image(&image.name),
-                                )
-                                .size(IconButtonSize::Small)
-                                .on_click({
-                                    let form_focus = form_focus.clone();
-                                    move |_, window, cx| {
-                                        remove(image_id.clone(), window, cx);
-                                        if let Some(form) = &form_focus {
-                                            form.focus(window, cx);
-                                        }
+                        li.element(
+                            IconButton::new(
+                                (item.clone(), "remove"),
+                                IconName::Close,
+                                t.remove_image(&image.name),
+                            )
+                            .dressed(|button| button.class(&STYLES, "imageRemove"))
+                            .size(IconButtonSize::Small)
+                            .on_click({
+                                let form_focus = form_focus.clone();
+                                move |_, window, cx| {
+                                    remove(image_id.clone(), window, cx);
+                                    if let Some(form) = &form_focus {
+                                        form.focus(window, cx);
                                     }
-                                }),
-                            ),
+                                }
+                            }),
                         )
                     })
             }));

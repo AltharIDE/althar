@@ -33,6 +33,7 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
+use crate::linux::subpixels::Subpixels;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
 use gpui::{
@@ -663,11 +664,16 @@ impl WaylandWindowState {
 
     fn update_subpixel_layout(&mut self) {
         use wayland_client::protocol::wl_output::Subpixel;
-        let is_bgr = self
+        let output = self
             .display
             .as_ref()
-            .and_then(|(_, output)| output.subpixel)
-            .is_some_and(|s| s == Subpixel::HorizontalBgr);
+            .and_then(|(_, output)| output.subpixel);
+        // The screen's own word on which way they lie, where it says it.
+        let is_bgr = match output {
+            Some(Subpixel::HorizontalBgr) => true,
+            Some(Subpixel::HorizontalRgb) => false,
+            _ => Subpixels::of_fontconfig() == Some(Subpixels::Bgr),
+        };
         if let Some(renderer) = &mut self.renderer {
             renderer.set_subpixel_layout(is_bgr);
         }
@@ -1973,6 +1979,9 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn is_subpixel_rendering_supported(&self) -> bool {
+        if Subpixels::of_fontconfig().is_none() {
+            return false;
+        }
         let client = self.borrow().client.get_client();
         let state = client.borrow();
         state

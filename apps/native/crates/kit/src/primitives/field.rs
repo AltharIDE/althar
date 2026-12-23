@@ -487,12 +487,19 @@ impl RenderOnce for Field {
             if !*given.read(cx) {
                 given.update(cx, |given, _| *given = true);
                 line.update(cx, |input, cx| {
-                    input.set_placeholder(placeholder.clone(), window, cx);
                     input.set_masked(masked, window, cx);
                     if let Some(value) = default.filter(|_| input.value().is_empty()) {
                         input.set_value(value, window, cx);
                     }
                     input.set_readonly(read_only, cx);
+                });
+            }
+            // What it says where it holds nothing is the field's own, whenever that changes.
+            let says = window.use_keyed_state((self.id.clone(), "says"), cx, |_, _| None);
+            if says.read(cx).as_ref() != Some(&placeholder) {
+                says.update(cx, |says, _| *says = Some(placeholder.clone()));
+                line.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder.clone(), window, cx)
                 });
             }
             Kept::Line(line)
@@ -1141,6 +1148,28 @@ mod tests {
         cx.simulate_input("abcde");
         frame(cx);
         assert_eq!(held.borrow().as_ref(), "abc");
+    }
+
+    /// What it says where it holds nothing follows the field, as an attribute given anew does on the web.
+    #[test]
+    fn a_placeholder_that_changes_shows() {
+        let mut app = app();
+        let says = Rc::new(RefCell::new("Find a task"));
+        let given = says.clone();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .w(px(300.))
+                .child(Field::new("find").placeholder(*given.borrow()))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        for shown in ["Find a task", "Find an action"] {
+            *says.borrow_mut() = shown;
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            let painted = cx.update(|window, _| crate::observe::painted_text(window));
+            assert!(painted.iter().any(|line| line.text.as_ref() == shown));
+        }
     }
 
     /// The line a parent asks for is the one the field draws: what it puts there shows, first drawn or later, and the
