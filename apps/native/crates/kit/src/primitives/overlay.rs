@@ -1360,6 +1360,12 @@ impl Changer {
                 if pointed {
                     this.kept.update(cx, |kept, _| kept.pointed = true);
                 }
+                // Its owner may hold it shut and still want it open: told all the same, as the web's is.
+                if this.open == Some(next)
+                    && let Some(on) = &this.on_open_change
+                {
+                    on(next, window, cx);
+                }
                 this.change(next, window, cx);
             })
             .ok();

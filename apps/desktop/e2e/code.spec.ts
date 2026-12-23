@@ -119,6 +119,11 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await changed.click()
     const file = page.getByRole('complementary', { name: 'change.txt' })
     await expect(file).toBeVisible()
+    // Before it, the one the lead's report names.
+    await file.getByRole('button', { name: 'The reference before' }).click()
+    await expect(page.getByRole('complementary', { name: 'checkout.ts' })).toBeVisible()
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect(file).toBeVisible()
     await file.getByRole('radio', { name: /^Change/ }).click()
     await expect(file.getByRole('group', { name: 'change.txt' })).toBeVisible()
     await page.mouse.move(10, 400)
