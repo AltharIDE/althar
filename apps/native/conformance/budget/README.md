@@ -108,6 +108,14 @@ apps alike (Electron's own software driver, SwiftShader, and any of Mesa's it ma
 Only pages of the driver's files are left out. What the driver allocates as it draws is still counted, as it can't be
 told from the app's own. The table and the verdict print the full figure beside the one held to.
 
+`readme-pictures` is a README rendered with its ten moving pictures and its stills, the first on show. On 23 December, on
+Linux, the native app held 269 MB there (120 of its own, 30 shared) and Electron 469 with its own driver's files counted;
+a day before native held 310. It isn't in CI's matrix yet.
+
+A run's file pages move by up to 7 MB between two of one binary, with what of it the system has kept in memory, and a
+binary not run for a while reads less by that. Read it once (`cat <binary> > /dev/null`) before each run to compare two;
+what is its own and what is shared come out the same to a megabyte or so.
+
 ## Frames while idle
 
 `bun run budget:frames` (`frames.ts`) holds the native app to what it may draw while nothing is asked of it: on Home, a

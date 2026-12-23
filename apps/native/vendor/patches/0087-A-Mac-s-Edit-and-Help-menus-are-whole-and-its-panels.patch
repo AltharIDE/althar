@@ -1,0 +1,237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 01:10:32 +0000
+Subject: [PATCH] A Mac's Edit and Help menus are whole, and its panels keep
+ out of Mission Control
+
+OsAction gains Paste and Match Style and Delete, sent as AppKit's selectors, so
+the view with the focus hears them; a text field pastes text alone by the one
+and deletes what is selected by the other. The Help menu is AppKit's, with its
+search. A pop-up is transient: Mission Control doesn't show it.
+---
+ gpui-base/src/input/base/state.rs   | 52 +++++++++++++++++++++++++++++
+ gpui-component/src/input/mod.rs     | 34 +++++++++----------
+ gpui/src/platform/app_menu.rs       |  6 ++++
+ gpui_platform_macos/src/platform.rs | 15 +++++++++
+ gpui_platform_macos/src/window.rs   |  1 +
+ 5 files changed, 91 insertions(+), 17 deletions(-)
+
+diff --git a/gpui-base/src/input/base/state.rs b/gpui-base/src/input/base/state.rs
+index 597e535..826f97b 100644
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -91,6 +91,7 @@ actions!(
+         ActivateToken,
+         Backspace,
+         Delete,
++        DeleteSelection,
+         DeleteToBeginningOfLine,
+         DeleteToEndOfLine,
+         DeleteToPreviousWordStart,
+@@ -120,6 +121,7 @@ actions!(
+         Copy,
+         Cut,
+         Paste,
++        PasteAsText,
+         Undo,
+         Redo,
+         MoveToStartOfLine,
+@@ -2524,6 +2526,25 @@ impl<M: InputModeKind> InputBaseState<M> {
+         );
+     }
+ 
++    /// Delete what is selected, and nothing where nothing is: a menu's Delete.
++    pub(super) fn delete_selection(
++        &mut self,
++        _: &DeleteSelection,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if self.selections.iter().all(|sel| sel.is_empty()) {
++            return;
++        }
++        self.delete_selections(
++            false,
++            EditIntent::Atomic,
++            |_, offset| offset..offset,
++            window,
++            cx,
++        );
++    }
++
+     pub(super) fn delete_to_beginning_of_line(
+         &mut self,
+         _: &DeleteToBeginningOfLine,
+@@ -3763,6 +3784,16 @@ impl<M: InputModeKind> InputBaseState<M> {
+         .detach();
+     }
+ 
++    /// Paste the clipboard's text, whatever else it holds: a paste handler, which may take the whole of it, isn't asked.
++    pub(super) fn paste_as_text(
++        &mut self,
++        _: &PasteAsText,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        self.paste(&Paste, window, cx);
++    }
++
+     /// Where a paste would go right now: the document as edited so far and
+     /// the selections it would replace. Two equal targets mean an edit made
+     /// for one still applies to the other.
+@@ -6289,6 +6320,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+             .when(self.is_editable(), |this| {
+                 this.on_action(window.listener_for(&entity, InputBaseState::backspace))
+                     .on_action(window.listener_for(&entity, InputBaseState::delete))
++                    .on_action(window.listener_for(&entity, InputBaseState::delete_selection))
+                     .on_action(
+                         window.listener_for(&entity, InputBaseState::delete_to_beginning_of_line),
+                     )
+@@ -6298,6 +6330,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+                     .on_action(window.listener_for(&entity, InputBaseState::enter))
+                     .on_action(window.listener_for(&entity, InputBaseState::escape))
+                     .on_action(window.listener_for(&entity, InputBaseState::paste))
++                    .on_action(window.listener_for(&entity, InputBaseState::paste_as_text))
+                     .on_action(window.listener_for(&entity, InputBaseState::cut))
+                     .on_action(window.listener_for(&entity, InputBaseState::correct_spelling))
+                     .on_action(window.listener_for(&entity, InputBaseState::learn_spelling))
+@@ -13697,6 +13730,25 @@ mod tests {
+         });
+     }
+ 
++    #[gpui::test]
++    fn test_a_menus_delete_takes_the_selection_alone(cx: &mut TestAppContext) {
++        let view = InputView::<EditorMode>::new(cx);
++        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
++        setup_cursors(&mut cx, &view.input, "one| two");
++        cx.update(|window, cx| {
++            view.input.update(cx, |state, cx| {
++                state.delete_selection(&DeleteSelection, window, cx);
++                assert_eq!(state.value(), "one two");
++                state.set_selected_range(3..7, cx);
++                state.delete_selection(&DeleteSelection, window, cx);
++                assert_eq!(state.value(), "one");
++                cx.write_to_clipboard(ClipboardItem::new_string(" three".into()));
++                state.paste_as_text(&PasteAsText, window, cx);
++                assert_eq!(state.value(), "one three");
++            });
++        });
++    }
++
+     #[gpui::test]
+     fn test_backspace_preserves_escaped_quote_terminator(cx: &mut TestAppContext) {
+         let view = InputView::<EditorMode>::new(cx);
+diff --git a/gpui-component/src/input/mod.rs b/gpui-component/src/input/mod.rs
+index 20bf9a8..d2abeca 100644
+--- a/gpui-component/src/input/mod.rs
++++ b/gpui-component/src/input/mod.rs
+@@ -28,23 +28,23 @@ pub(crate) use gpui_base::input::InputBaseState;
+ pub use gpui_base::input::{
+     Backspace, BufferPoint, CodeActionItem, CodeActionProvider, CompletionHighlighter,
+     CompletionMenuOptions, CompletionProvider, Copy, Cut, DefinitionProvider, Delete,
+-    DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd, DeleteToPreviousWordStart,
+-    DisplayMap, DisplayPoint, DocumentColorProvider, DocumentRangeSemanticTokensProvider,
+-    EditorState, Enter, Escape, FoldRange, GoToDefinition, GutterColumn, GutterDecoration,
+-    GutterDecorationCollection, HighlightStyleResolver, HoverPopoverState, HoverProvider, Indent,
+-    IndentInline, InlayHintProvider, InputEdit, InputEditsEvent, InputEvent, InputHighlighter,
+-    InputHighlighterFactory, InputHit, InputHitArea, InputState, LineDecoration,
+-    LineDecorationCollection, LineDecorationProvider, Lsp, MaskPattern, MoveDown, MoveEnd,
+-    MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveToEnd, MoveToEndOfLine,
+-    MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveToStartOfLine, MoveUp, Outdent,
+-    OutdentInline, OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane,
+-    Paste, Point, PrepaintCaretGeometry, RangeDecoration, RangeDecorationCollection,
+-    RangeDecorationStyle, Redo, Replace, Rope, RopeExt, RopeLines, Search, SelectAll, SelectToEnd,
+-    SelectToEndOfLine, SelectToNextWordEnd, SelectToPreviousWordStart, SelectToStart,
+-    SelectToStartOfLine, Selection, ShowCharacterPalette, ShowCompletions, ShowDocumentHandler,
+-    ShowHover, Spacer, SpacerProvider, TabSize, TextDecoration, TextDecorationCollection,
+-    TextareaState, ToggleCodeActions, Undo, WrappingIndent, highlight_characters,
+-    highlight_contains, highlight_prefix,
++    DeleteSelection, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
++    DeleteToPreviousWordStart, DisplayMap, DisplayPoint, DocumentColorProvider,
++    DocumentRangeSemanticTokensProvider, EditorState, Enter, Escape, FoldRange, GoToDefinition,
++    GutterColumn, GutterDecoration, GutterDecorationCollection, HighlightStyleResolver,
++    HoverPopoverState, HoverProvider, Indent, IndentInline, InlayHintProvider, InputEdit,
++    InputEditsEvent, InputEvent, InputHighlighter, InputHighlighterFactory, InputHit, InputHitArea,
++    InputState, LineDecoration, LineDecorationCollection, LineDecorationProvider, Lsp, MaskPattern,
++    MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveToEnd,
++    MoveToEndOfLine, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveToStartOfLine, MoveUp,
++    Outdent, OutdentInline, OverviewRulerDecoration, OverviewRulerDecorationCollection,
++    OverviewRulerLane, Paste, PasteAsText, Point, PrepaintCaretGeometry, RangeDecoration,
++    RangeDecorationCollection, RangeDecorationStyle, Redo, Replace, Rope, RopeExt, RopeLines,
++    Search, SelectAll, SelectToEnd, SelectToEndOfLine, SelectToNextWordEnd,
++    SelectToPreviousWordStart, SelectToStart, SelectToStartOfLine, Selection, ShowCharacterPalette,
++    ShowCompletions, ShowDocumentHandler, ShowHover, Spacer, SpacerProvider, TabSize,
++    TextDecoration, TextDecorationCollection, TextareaState, ToggleCodeActions, Undo,
++    WrappingIndent, highlight_characters, highlight_contains, highlight_prefix,
+ };
+ pub use gpui_base::input::{CorrectSpelling, LearnSpelling, Misspelling, SpellChecker};
+ pub use gpui_base::input::{EditorMode, InputMode, InputModeKind, TextareaMode};
+diff --git a/gpui/src/platform/app_menu.rs b/gpui/src/platform/app_menu.rs
+index 27c20c0..e03fa79 100644
+--- a/gpui/src/platform/app_menu.rs
++++ b/gpui/src/platform/app_menu.rs
+@@ -318,6 +318,12 @@ pub enum OsAction {
+     /// The 'paste' action
+     Paste,
+ 
++    /// The 'paste and match style' action
++    PasteAndMatchStyle,
++
++    /// The 'delete' action, of what is selected
++    Delete,
++
+     /// The 'select all' action
+     SelectAll,
+ 
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index 44d1905..1c18488 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -115,6 +115,14 @@ unsafe fn build_classes() {
+                 sel!(paste:),
+                 handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
+             );
++            decl.add_method(
++                sel!(pasteAndMatchStyle:),
++                handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
++            );
++            decl.add_method(
++                sel!(delete:),
++                handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
++            );
+             decl.add_method(
+                 sel!(selectAll:),
+                 handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
+@@ -312,6 +320,11 @@ impl MacPlatform {
+                     let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+                     let _: () = msg_send![app, setWindowsMenu: &*menu];
+                 }
++                // AppKit puts its search of the menus in it.
++                if menu_config.name == "Help" {
++                    let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
++                    let _: () = msg_send![app, setHelpMenu: &*menu];
++                }
+             }
+ 
+             application_menu
+@@ -385,6 +398,8 @@ impl MacPlatform {
+                         Some(gpui::OsAction::Cut) => sel!(cut:),
+                         Some(gpui::OsAction::Copy) => sel!(copy:),
+                         Some(gpui::OsAction::Paste) => sel!(paste:),
++                        Some(gpui::OsAction::PasteAndMatchStyle) => sel!(pasteAndMatchStyle:),
++                        Some(gpui::OsAction::Delete) => sel!(delete:),
+                         Some(gpui::OsAction::SelectAll) => sel!(selectAll:),
+                         // "undo:" and "redo:" are always disabled in our case, as
+                         // we don't have a NSTextView/NSTextField to enable them on.
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 8e4ae17..a852335 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -1354,6 +1354,7 @@ impl MacWindow {
+                         setAnimationBehavior: NSWindowAnimationBehavior::UtilityWindow
+                     ];
+                     let _: () = msg_send![native_window, setCollectionBehavior: NSWindowCollectionBehavior::CanJoinAllSpaces
++                            | NSWindowCollectionBehavior::Transient
+                             | NSWindowCollectionBehavior::FullScreenAuxiliary];
+                 }
+                 WindowKind::Dialog => {

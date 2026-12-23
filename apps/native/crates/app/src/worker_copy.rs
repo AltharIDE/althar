@@ -17,10 +17,10 @@ use althar_shell::workspaces::worker_snapshot::install_worker_snapshot;
 use althar_window::host::WorkerCopies;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt as _, or};
-use gpui_kit::{AsyncApp, PromptButton, PromptLevel};
+use gpui_kit::{AsyncApp, PathPromptOptions, PromptButton, PromptLevel};
 
 use crate::here::show_in_folder;
-use crate::window_host::picking;
+use crate::window_host::{a_folder, picking};
 
 /// How long the workspace has to let go of what it prepared.
 const RELEASES_WITHIN: Duration = Duration::from_secs(3);
@@ -130,7 +130,18 @@ async fn copied(
 
 async fn save(calls: Calls, asks: PrepareWorkerSnapshotPayload, cx: &mut AsyncApp) {
     let said = words().main.app.worker_snapshot;
-    let Some(folder) = picking(said.copy_here, false, cx).await.into_iter().next() else {
+    let Some(folder) = picking(
+        PathPromptOptions {
+            title: Some(said.title.into()),
+            message: Some(said.message.into()),
+            prompt: Some(said.copy_here.into()),
+            ..a_folder()
+        },
+        cx,
+    )
+    .await
+    .into_iter()
+    .next() else {
         return;
     };
     let path = match prepared(&calls, asks, cx).await {

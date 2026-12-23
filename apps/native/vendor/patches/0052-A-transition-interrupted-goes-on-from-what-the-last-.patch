@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 10:50:37 +0000
-Subject: [PATCH 52/79] A transition interrupted goes on from what the last
+Subject: [PATCH] A transition interrupted goes on from what the last
  frame showed
 
 A browser makes its style changes between frames, so one that interrupts a

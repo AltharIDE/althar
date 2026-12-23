@@ -663,6 +663,16 @@ impl TaffyLayoutEngine {
     // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
     // and a story's boxes don't drift from Chromium's by a pixel every few rows.
 
+    /// How far what a box holds scrolls each way: with the padding after it, and with nothing of what stands over its
+    /// top or its left.
+    pub fn scroll_range(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
+        let range = self.taffy.scroll_range(id.into());
+        size(
+            Pixels(range.width / scale_factor),
+            Pixels(range.height / scale_factor),
+        )
+    }
+
     /// The room a box's scrollbars took beside its content: the vertical one's width and the horizontal one's height.
     pub fn scrollbar_room(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
         let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);

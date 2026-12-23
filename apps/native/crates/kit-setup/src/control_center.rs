@@ -1143,8 +1143,8 @@ impl RenderOnce for ControlDetail {
                 el(&STYLES, "detailHead")
                     .tag("header")
                     // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a settings
-                    // page it is inside the page's section, and isn't one.
-                    .when(!crate::setting_parts::in_settings_page(), |head| {
+                    // page it may be inside the page's section, and isn't one there.
+                    .when(!crate::setting_parts::in_section(), |head| {
                         head.on(
                             gpui_kit::InteractiveElement::id(gpui_kit::div(), sub(&id, "head"))
                                 .role(Role::Banner),
