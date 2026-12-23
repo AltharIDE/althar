@@ -343,10 +343,9 @@ impl RenderOnce for Segmented {
                     .style("width", format!("{width}px"))
                     .style("transition", "none")
                     .into_any_element()
-                    .map(|indicator| match sliding {
-                        true => indicator.sized_part("indicator"),
-                        false => indicator.part("indicator"),
-                    }),
+                    // Its component sizes and places it, where it slides and where it goes at once, as the web's
+                    // `width` and `transform` do.
+                    .sized_part("indicator"),
             );
         }
 

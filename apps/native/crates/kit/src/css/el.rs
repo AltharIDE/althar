@@ -946,10 +946,12 @@ impl Colour {
     }
 }
 
-/// The same where they paint the same: a colour written another way starts no transition.
+/// The same where they paint the same: a colour written another way starts no transition, nor does none where a
+/// transparent one is written.
 impl PartialEq for Colour {
     fn eq(&self, other: &Colour) -> bool {
-        self.0 == other.0
+        let painted = |colour: Option<Hsla>| colour.filter(|colour| colour.a > 0.);
+        painted(self.0) == painted(other.0)
     }
 }
 
@@ -1087,6 +1089,9 @@ const SPANS: [(&str, &[&str]); 18] = [
 ];
 
 type Spans = [Option<Reach>; SPANS.len()];
+
+/// Where `left` is among [`SPANS`].
+const LEFT: usize = 5;
 
 /// [`SPANS`] as an element's style has them: a margin or a padding it doesn't set is none, and a share of its box as a
 /// corner stays one.
@@ -1227,6 +1232,9 @@ impl Look {
             scale: self.scale,
             shift: [self.dx, self.dy, self.sx, self.sy],
             turns: self.turns,
+            left: (self.spans.as_deref())
+                .and_then(|spans| spans[LEFT])
+                .map_or(0., |left| left.px + left.share),
             ran: self.ran,
             sized: false,
             plays: false,
@@ -1252,6 +1260,7 @@ impl Look {
         let moves = self.moves();
         crate::observe::Moves {
             ran: false,
+            left: 0.,
             ..moves
         } != crate::observe::Moves::default()
     }
@@ -4592,6 +4601,16 @@ mod tests {
     static COMPOSER: Module = Module::new("composer/Composer/Composer.module.css");
     static TABS: Module = Module::new("setup/AgentTabs/AgentTabs.module.css");
     static DOT: Module = Module::new("primitives/LiveDot/LiveDot.module.css");
+
+    #[test]
+    fn no_colour_is_the_same_as_a_transparent_one() {
+        let clear = gpui_kit::transparent_black();
+        let black = gpui_kit::black();
+        assert!(Colour::legacy(None) == Colour::legacy(Some(clear)));
+        assert!(Colour::legacy(Some(clear)) == Colour::legacy(None));
+        assert!(Colour::legacy(None) != Colour::legacy(Some(black)));
+        assert!(Colour::legacy(Some(black)) != Colour::legacy(Some(clear)));
+    }
 
     /// A part observed by its role, `height` tall.
     #[cfg(feature = "test-support")]

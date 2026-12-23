@@ -32,6 +32,9 @@ use crate::shared::files::viewing::{Versions, file_viewer, shows};
 /// The item a message is, around what it says: its names are read as they were when it was said.
 pub struct SaidIn(pub String);
 
+/// The item a text of the thread's is, where its names are read as they are now: a report, a review's words.
+pub struct NamedIn(pub String);
+
 /// The thread's ways through the names in it that open code: its items in the order they read, and what goes to the next
 /// name, or the last, as the screen that shows them does.
 #[derive(Clone)]
@@ -145,7 +148,13 @@ pub(crate) fn read_of(text: &CodeText) -> kit::CodeRead {
 /// What names name, watched.
 pub type FoundWatch = Watch<HashMap<String, CodeFound>>;
 
-type Names = (Option<String>, Vec<SharedString>);
+/// A text's names, and whose text it is: the item they are read as they were for, and the one they stand in.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Names {
+    said_in: Option<String>,
+    named_in: Option<String>,
+    names: Vec<SharedString>,
+}
 type Found = (Rc<HashMap<String, CodeFound>>, Rc<FoundNames>);
 
 /// What a text's names name, as last read, and as the kit was last given it.
@@ -345,11 +354,16 @@ impl CodeBeside {
     /// What a text's `names` name: none while they are looked for.
     fn found(&self, names: &[SharedString]) -> Option<Rc<FoundNames>> {
         let said_in = provided::<SaidIn>().map(|said| said.0.clone());
-        let key: Names = (said_in, names.to_vec());
+        let named_in = (said_in.clone()).or_else(|| provided::<NamedIn>().map(|it| it.0.clone()));
+        let key = Names {
+            said_in,
+            named_in,
+            names: names.to_vec(),
+        };
         let mut asked = self.0.asked.borrow_mut();
         if !asked.contains_key(&key) {
             let all: Vec<String> = names.iter().map(ToString::to_string).collect();
-            let watch = self.0.host.use_found(key.0.as_deref(), &all);
+            let watch = self.0.host.use_found(key.said_in.as_deref(), &all);
             asked.insert(key.clone(), Asked { watch, given: None });
             if asked.len() > KEPT {
                 asked.shift_remove_index(0);
@@ -433,7 +447,7 @@ impl CodeBeside {
     fn said_in(&self, chip: &ElementId) -> Option<String> {
         let chip = chip.to_string();
         let asked = self.0.asked.borrow();
-        let mut said = asked.keys().filter_map(|(said, _)| said.as_deref());
+        let mut said = asked.keys().filter_map(|key| key.named_in.as_deref());
         said.find(|said| chip.contains(*said)).map(str::to_owned)
     }
 
@@ -446,17 +460,17 @@ impl CodeBeside {
     fn names_in(&self, items: &[String]) -> Vec<Named> {
         let asked = self.0.asked.borrow();
         let said: HashMap<&str, (&Names, &Asked)> = (asked.iter())
-            .filter_map(|(names, asked)| Some((names.0.as_deref()?, (names, asked))))
+            .filter_map(|(names, asked)| Some((names.named_in.as_deref()?, (names, asked))))
             .collect();
         let mut named = Vec::new();
         for item in items {
-            let Some(((_, names), asked)) = said.get(item.as_str()) else {
+            let Some((key, asked)) = said.get(item.as_str()) else {
                 continue;
             };
             let Some((_, found)) = &asked.given else {
                 continue;
             };
-            named.extend(names.iter().filter_map(|name| {
+            named.extend(key.names.iter().filter_map(|name| {
                 Some(Named {
                     said_in: item.clone(),
                     key: kit::code_key(found.get(name)?),
