@@ -93,6 +93,7 @@ use althar_shell::runtime::{
     AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
 };
 use althar_shell::services::{Services, ServicesOptions, packaged};
+use althar_shell::windows::caret::follow_caret_blink;
 use althar_shell::windows::motion::follow_less_motion;
 use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
@@ -350,6 +351,21 @@ fn main() {
             }
         })
         .detach();
+        // A caret that blinks as it does in the rest of their system, and rests all the same.
+        let (asked, asks) = async_channel::unbounded();
+        follow_caret_blink(move |phase| {
+            let _ = asked.send_blocking(phase);
+        });
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(phase) = asks.recv().await {
+                cx.update(|cx| {
+                    let blink = gpui_kit::base::input::CursorBlink::blinking(phase);
+                    gpui_kit::base::Theme::global_mut(cx).cursor_blink =
+                        blink.with_idle_timeout(CARET_RESTS);
+                });
+            }
+        })
+        .detach();
         // Light or dark from the first frame, as Settings › Appearance says.
         let chosen = match services.preferences().now().appearance {
             Appearance::Light => "light",
@@ -540,7 +556,7 @@ fn main() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(asked) = stopping.recv().await {
                     match asked {
-                        // Again while it asks, that is a yes, as Quit's is.
+                        // A second never comes here: it ends the process (signals.rs).
                         signals::Asked::ToQuit => {
                             cx.update(|cx| shell.ask_quit(cx));
                             continue;

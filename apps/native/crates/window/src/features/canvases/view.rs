@@ -269,7 +269,8 @@ impl CanvasScreen {
                 canvas_id: summary.id,
                 version: number_of(&version),
                 manifest: version.manifest,
-                boards: None,
+                boards: false,
+                chip: None,
             },
             name: summary.name,
             format,
@@ -556,9 +557,24 @@ impl CanvasScreen {
         .inset_0()
     }
 
+    /// Where the keys were in a view that goes, as another version's takes its place, they stay the canvas's.
+    fn keep_keys(&self, window: &mut Window, cx: &mut App) {
+        if self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// The view of a page or of boards, made as its version first shows and let go with it.
-    fn place(&mut self, at: CanvasAt, cx: &mut Context<CanvasScreen>) -> Option<CanvasPlace> {
+    fn place(
+        &mut self,
+        at: CanvasAt,
+        window: &mut Window,
+        cx: &mut Context<CanvasScreen>,
+    ) -> Option<CanvasPlace> {
         if self.placed.as_ref().is_none_or(|placed| placed.at != at) {
+            if self.placed.is_some() {
+                self.keep_keys(window, cx);
+            }
             let me: WeakEntity<CanvasScreen> = cx.weak_entity();
             let of = at.clone();
             let hears = Rc::new(move |news: CanvasNews, cx: &mut App| {
@@ -778,7 +794,7 @@ impl CanvasScreen {
             "]" => self.step(1, cx),
             key => {
                 let boards = (self.placed.as_ref())
-                    .filter(|placed| placed.at.boards.is_some())
+                    .filter(|placed| placed.at.boards)
                     .and_then(|placed| placed.place.clone());
                 let (Some(place), Some(asked)) = (boards, BoardsKey::of(key, held.shift)) else {
                     return;
@@ -843,15 +859,18 @@ impl CanvasScreen {
                     canvas_id: summary.id.clone(),
                     version: number_of(version),
                     manifest: version.manifest.clone(),
-                    boards: boards.then(|| Chip {
+                    boards,
+                    chip: (boards && self.own.is_none()).then(|| Chip {
                         title: version.title.clone(),
                         comment: commentable,
                     }),
                 };
-                self.place(at, cx)
+                self.place(at, window, cx)
             }
             _ => {
-                self.placed = None;
+                if self.placed.take().is_some() {
+                    self.keep_keys(window, cx);
+                }
                 None
             }
         };

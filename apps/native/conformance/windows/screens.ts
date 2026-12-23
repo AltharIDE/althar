@@ -186,6 +186,9 @@ export const SCREENS: ReadonlyArray<Screen> = [
       await expect(app.window.getByRole('button', { name: 'Back to Artifacts' })).toBeVisible()
       // Native fetches the engine its pages run on, the first time (windows.ts).
       await expect.poll(async () => (await app.canvas.shown()) !== null, { timeout: 300_000 }).toBe(true)
+      // What the thread shows of it is taken a moment after it is drawn, and once: here, light and wide, in both.
+      await app.window.still()
+      await Bun.sleep(3000)
     },
     close: async ({ window }) => {
       await window.getByRole('button', { name: 'Back to Artifacts' }).click()

@@ -88,6 +88,59 @@ test('a file’s numbers and a table’s head stay as what is beside or under th
   }
 })
 
+test('a comment under a wide line stays as the diff goes sideways', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const repo = repository(home)
+  write(repo, 'src/wide.ts', wide(1, 6, 'limit'))
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'Limits')
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await page.setSize(1440, 700)
+    await openFirstProject(app, repo)
+    await startTask(page, 'Widen the limits', '[lead:finish]')
+    const worktree = git(repo, 'worktree', 'list', '--porcelain')
+      .split('\n\n')
+      .find((one) => /branch refs\/heads\/althar\/widen/.test(one))
+      ?.split('\n')[0]
+      ?.slice('worktree '.length)
+    if (worktree === undefined) throw new Error('No worktree for the task')
+    write(worktree, 'src/wide.ts', wide(1, 6, 'limit') + wide(1, 60, 'wider'))
+    git(worktree, 'add', '.')
+    git(worktree, 'commit', '-q', '-m', 'Widen')
+    await page
+      .getByRole('button', { name: /Open task/ })
+      .last()
+      .click()
+    await page
+      .getByRole('radiogroup', { name: 'Face' })
+      .getByRole('radio', { name: /Outputs/ })
+      .click()
+    await page.getByRole('button', { name: 'Open the diff of src/wide.ts' }).click()
+    const diff = page.getByRole('group', { name: 'src/wide.ts' })
+    await expect(diff).toBeVisible()
+    await diff
+      .getByRole('button', { name: /^Comment on line / })
+      .nth(4)
+      .click()
+    const note = page.getByRole('textbox', { name: /^Comment on/ })
+    await expect(note).toBeVisible()
+    const words = diff.getByText(/wider1:/).first()
+    await page.still()
+    const [noteWas, wordsWere] = [await place(note), await place(words)]
+    await page.mouse.move(wordsWere.x + 200, wordsWere.y + 5)
+    await page.mouse.wheel(200, 0)
+    await expect.poll(async () => (await place(words)).x).toBeLessThan(wordsWere.x - 100)
+    await page.still()
+    // By the pane's edge, which its margin gives way to: no further than the 20px that is.
+    expect(noteWas.x - (await place(note)).x).toBeLessThan(21)
+    await page.screenshot({ path: 'test-results/sticks-note.png' })
+  } finally {
+    await app.close()
+  }
+})
+
 test('what a task changed stays beside its outputs as they scroll', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home)

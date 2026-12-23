@@ -618,9 +618,9 @@ impl RenderOnce for Welcome {
                 None => {
                     body = body.child(
                         el(&STYLES, "waiting")
+                            // A `div` with a label and no role: its name is for none to read out, as on the web.
                             .on(div()
                                 .id(sub(&id, "asking"))
-                                .role(Role::Group)
                                 .aria_label(t.agents.asking.clone()))
                             .finish(|waiting| {
                                 waiting
@@ -935,10 +935,14 @@ fn makers(id: &ElementId, runtimes: Option<&[RuntimeEntry]>, label: &str) -> El 
                 Some(brand) => mark.glyph(BrandMark::new(brand).size(18.)),
                 None => mark.child(el(&STYLES, "makerName").tag("span").text(one.name.clone())),
             };
-            El::new().tag("li").element(
-                Tooltip::new((mark_id, "tip"), mark.into_any_element(), one.name.clone())
-                    .placement(Placement::Below),
-            )
+            El::new()
+                .tag("li")
+                .on(div().id((mark_id.clone(), "item")).role(Role::ListItem))
+                .observed()
+                .element(
+                    Tooltip::new((mark_id, "tip"), mark.into_any_element(), one.name.clone())
+                        .placement(Placement::Below),
+                )
         }))
 }
 

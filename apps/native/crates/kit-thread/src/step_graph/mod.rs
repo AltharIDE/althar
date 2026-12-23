@@ -655,6 +655,20 @@ impl IntoEl for StepGraph {
                     cx.stop_propagation();
                 }
             })
+            .on_pinch({
+                let env = host_env.clone();
+                move |event, window, cx| {
+                    // About the pointer, as a page hears a pinch: ctrl and the wheel.
+                    let origin = env.kept.read(cx).bounds_origin;
+                    let point = (
+                        f64::from(f32::from(event.position.x)) - origin.0,
+                        f64::from(f32::from(event.position.y)) - origin.1,
+                    );
+                    let factor = 1. + f64::from(event.delta);
+                    env.moved(window, cx, move |view| zoom_about(view, factor, point));
+                    cx.stop_propagation();
+                }
+            })
             .on_scroll({
                 let env = host_env.clone();
                 move |event, window, cx| {
@@ -1219,6 +1233,7 @@ mod window_tests {
             id: "codex".into(),
             name: "Codex".into(),
             short: "Codex".into(),
+            via: Some("via Codex CLI".into()),
             ..Default::default()
         }
     }
@@ -1399,6 +1414,11 @@ mod window_tests {
             assert!(says(words, cx), "{words}");
         }
         assert!(says("Opus 5", cx));
+        // A step says how its agent is reached, as the agent's own name does.
+        let through = buttons
+            .iter()
+            .any(|name| name.starts_with("Review 1") && name.contains("Codex , via Codex CLI"));
+        assert!(through, "{buttons:?}");
     }
 
     #[test]

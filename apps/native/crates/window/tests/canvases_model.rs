@@ -391,5 +391,6 @@ fn the_keys_of_boards_are_their_tools_and_their_zoom_as_their_ground_takes_them(
     assert_eq!(asked("=", false), Some(BoardsKey::In));
     assert_eq!(asked("+", true), Some(BoardsKey::In));
     assert_eq!(asked("-", false), Some(BoardsKey::Out));
+    assert_eq!(asked("_", true), Some(BoardsKey::Out));
     assert_eq!((asked("1", false), asked("[", false)), (None, None));
 }

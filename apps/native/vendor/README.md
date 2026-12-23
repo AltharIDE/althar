@@ -638,6 +638,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
     and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
     from the right is set from there.
+141. **A field shows its start again once it is left** (`gpui-base`). What was typed past a one-line field's end left it
+    scrolled there after focus moved on, where Chromium puts it back at its start.
 142. **A field's placeholder wraps by its words as drawn** (`gpui-base`), as the text typed over it does. It was wrapped by
     what its letters add up to, so a kerned one that fits its row broke a word early.
 143. **A character no font of the words' has is drawn in Chromium's** (`cosmic-text`, `gpui_renderer_wgpu`). On Linux it was
@@ -648,6 +650,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     text alone, so what was copied lost its bold, links, lists and tables where it was pasted. It may have HTML too, written
     as each system has it: `text/html` on X11 and Wayland, `public.html` on a Mac, and Windows' "HTML Format" with its head
     of offsets. It is only written: a paste into the app reads the text.
+146. **Words are dragged in from another app, and Linux has its primary selection** (`gpui`, `gpui-base`, and each
+     `gpui_platform_*`). Only files could be: X11 took a drag of words as one of no files, Wayland and Windows refused it,
+     and macOS never asked to hear of it. `FileDropEvent::TextEntered` brings an `ExternalText`, a drag like any of GPUI's,
+     in `on_drop` and `drag_over`: a link's address where it is a link. Of what is offered, files are taken before links, and
+     links before words, whatever the order they are named in. A field of gpui-base's takes them where they are let go, a caret
+     showing where (`App::active_drag_of`), as a paste does. On Linux and FreeBSD what is selected in a field, by the pointer
+     or the keys, is the primary selection, but never a password's, and the middle button pastes it where it is pressed.
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
     room is taken back from what follows, and the mark takes no letter spacing.
@@ -668,6 +677,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
     every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
     anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
+152. **A list knows how tall what it doesn't show is** (`gpui`). One it doesn't show is as tall as it was last measured, for
+    its scrollbar too, and `remeasure_items` measures only what comes near the view: `ListState::measure_again` has the
+    items it names laid out at the next layout, wherever they are, once. At another width, one not laid out yet stands as
+    tall as it was at the last, not as tall as the items are on average.
+153. **A line's "…" has no letter-spacing** (`gpui`). Chromium shapes the "…" of a line it cuts by the font alone; it was
+    measured and drawn with the words' own spacing, so where that is negative a line kept a letter more than the web's.
 156. **The system's box for a question is made apart from being shown** (`gpui_platform_macos`, `gpui_platform_windows`).
     What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
