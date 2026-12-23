@@ -568,7 +568,7 @@ export const Failed: Story = {
 export const AllStates: Story = {
   render: (args) => (
     <States
-      size="wide"
+      size="thread"
       cells={[
         { state: 'on', node: <AutomationPage {...args} runs={REVIEW_RUNS} onOpenRun={() => {}} /> },
         {
