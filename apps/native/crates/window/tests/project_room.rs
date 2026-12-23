@@ -19,6 +19,7 @@ use althar_window::features::project::plan_card::{PlanNow, Plans};
 use althar_window::features::project::room::{ProjectRoom, RunRef};
 use althar_window::features::project::runs_on::{ANY, HOME};
 use althar_window::features::project::talk::TalkModel;
+use althar_window::shared::cards::run_of::{self, RanAt};
 use althar_window::shared::conversation::{Composing, Conversation, ConversationOf};
 use althar_window::shared::models::Choice;
 use althar_window::shared::models::model_names::ModelNames;
@@ -641,4 +642,29 @@ fn words_said_from_elsewhere_start_the_agent_picked_and_wait_in_the_composer_whe
         composing.drafts.text(talk.draft()),
         "Half written\n\nAnd this."
     );
+}
+
+#[test]
+fn runs_what_a_card_ran_again_where_it_ran() {
+    let view = view();
+    view.opened.calls.answer("RunProject", |_| Ok(launch()));
+    view.run(view.room.run_again(&RanAt {
+        task_id: Some("t1".to_owned()),
+        runnable_id: Some("dev".to_owned()),
+        at: Some(run_of::RunRef::Branch("release/0.8.0".to_owned())),
+    }));
+    idle(&view.opened);
+    let made = &view.sent("RunProject")[0];
+    assert_eq!(made["taskId"], "t1");
+    assert_eq!(made["runnableId"], "dev");
+    assert_eq!(made["branch"], "release/0.8.0");
+    // A pull request's the same; one of the project's own place says neither.
+    view.run(view.room.run_again(&RanAt {
+        at: Some(run_of::RunRef::PullRequest("12".to_owned())),
+        ..RanAt::default()
+    }));
+    idle(&view.opened);
+    let made = &view.sent("RunProject")[1];
+    assert_eq!(made["pullRequest"], "12");
+    assert_eq!(made["taskId"], Value::Null);
 }

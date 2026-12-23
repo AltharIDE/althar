@@ -227,6 +227,9 @@ gives a process 500 ms).
   one, and names it in `ALTHAR_GIVE_BACK` as they had it. The runtime gives back only the names its `GIVEN_BACK`
   lists (apps/desktop's `pipeParent.ts`): until `GLIBC_TUNABLES` is added there, what the runtime starts (git, agents,
   terminals) inherits the threshold, which changes only how glibc maps large blocks.
+- **The native app keeps the runtime's young generation at 4 MB** (`YOUNG`, `launch.rs`), as long as it runs on Node 24:
+  with twenty tasks changing for ten minutes the runtime took at most 390 MB, where it took 497, for 2% more of the
+  processor (23 December). Official Node 26 without it took 367, once settled, for 12% less.
 - **The budget measures both apps alike** (below), and says which Node the runtime ran on and whether V8 compressed
   pointers there (`--node` picks it for the native app).
 
