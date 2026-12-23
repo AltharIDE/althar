@@ -5,7 +5,10 @@ use std::rc::Rc;
 
 use althar_kit::{
     css::{El, Module, el},
-    primitives::{Button, ButtonVariant, ChoiceOption, Choices, FieldError, Problem, ProblemSize},
+    primitives::{
+        Button, ButtonVariant, ChoiceOption, Choices, FieldError, Problem, ProblemSize,
+        ProblemWords,
+    },
 };
 use althar_words::words;
 use gpui_kit::{
@@ -56,7 +59,7 @@ pub struct CallPeek {
     props: CallPeekProps,
     on_record: Option<Record>,
     on_choice_change: Option<Record>,
-    error: Option<AnyElement>,
+    error: Option<ProblemWords>,
 }
 
 impl CallPeek {
@@ -87,8 +90,8 @@ impl CallPeek {
     }
 
     /// Why the last answer didn't go, on a line of its own under the buttons.
-    pub fn error(mut self, error: impl IntoElement) -> CallPeek {
-        self.error = Some(error.into_any_element());
+    pub fn error(mut self, error: impl Into<ProblemWords>) -> CallPeek {
+        self.error = Some(error.into());
         self
     }
 }
