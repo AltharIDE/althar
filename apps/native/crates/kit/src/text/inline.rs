@@ -653,6 +653,15 @@ struct Laid {
     size: Size<Pixels>,
 }
 
+/// How large the context is at a width, [`Core::least`] or not, and where its first line's baseline is, its lines let go.
+#[derive(Debug)]
+struct Measured {
+    wrap: Option<Pixels>,
+    least: bool,
+    size: Size<Pixels>,
+    baseline: Option<Pixels>,
+}
+
 /// The context, read and shaped, and its lines at the widths asked of it.
 struct Core {
     text: String,
@@ -679,9 +688,8 @@ struct Core {
     /// Whether it is as narrow as it goes that is asked: its min-content width, in which a word that breaks only where it is
     /// too wide for its line (`overflow-wrap: break-word`) counts whole.
     least: bool,
-    /// How large it is at each width asked ([`Self::least`] or not), and where its first line's baseline is, where one was
-    /// only measured.
-    measured: Vec<((Option<Pixels>, bool), Size<Pixels>, Option<Pixels>)>,
+    /// How large it is at each width asked.
+    measured: Vec<Measured>,
     /// Where it was last drawn, and how wide.
     origin: Point<Pixels>,
     width: Pixels,
@@ -2532,13 +2540,18 @@ impl Core {
     /// How large it is at a width, and where its first line's baseline is. Its lines are kept only where they may be the
     /// ones drawn: at its least width each word, or each letter, is one.
     fn measure(&mut self, wrap: Option<Pixels>, window: &Window) -> (Size<Pixels>, Option<Pixels>) {
-        let asked = (wrap, self.least);
-        if let Some((_, size, baseline)) = self.measured.iter().find(|(of, ..)| *of == asked) {
-            return (*size, *baseline);
+        let known = (self.measured.iter()).find(|at| at.wrap == wrap && at.least == self.least);
+        if let Some(known) = known {
+            return (known.size, known.baseline);
         }
         let laid = self.at_width(wrap, window);
         let (size, baseline) = (laid.size, laid.lines.first().map(|line| line.baseline));
-        self.measured.push((asked, size, baseline));
+        self.measured.push(Measured {
+            wrap,
+            least: self.least,
+            size,
+            baseline,
+        });
         if wrap.is_none_or(|wrap| wrap <= px(0.)) {
             self.laid.retain(|laid| laid.wrap != wrap);
         }
