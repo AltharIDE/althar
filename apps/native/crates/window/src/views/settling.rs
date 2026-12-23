@@ -3,7 +3,8 @@
 //! Frames take what they can from the one before (`views::parts`), and a part whose change nobody said would stay as it was.
 //! None should: but a stale screen is worse than a slow one, so a moment after the last press or key, when no one waits on a
 //! frame, one is drawn with nothing taken from the last. What was missed is then late rather than wrong. The specs' build says
-//! what it was (`stale in the window: …`, in its log), for its cause to be fixed: a change to say, or a key to add.
+//! what it was where `ALTHAR_STALE` is set (`stale in the window: …`, in its log), for its cause to be fixed: a change to
+//! say, or a key to add.
 
 use std::time::Duration;
 
@@ -21,14 +22,22 @@ pub fn once_at_rest<V: 'static>(window: &Window, cx: &mut Context<V>) -> Task<()
     })
 }
 
-#[cfg(feature = "test-hooks")]
 fn whole(window: &mut Window, cx: &mut App) {
-    if let Some(stale) = window.stale_in_frame(cx) {
-        eprintln!("stale in the window: {stale}");
+    #[cfg(feature = "test-hooks")]
+    if checked() {
+        if let Some(stale) = window.stale_in_frame(cx) {
+            eprintln!("stale in the window: {stale}");
+        }
+        return;
     }
+    let _ = cx;
+    window.refresh_whole();
 }
 
-#[cfg(not(feature = "test-hooks"))]
-fn whole(window: &mut Window, _: &mut App) {
-    window.refresh_whole();
+/// Whether what was stale is said: asked for by `ALTHAR_STALE`, as looking for it takes several frames, which a press timed
+/// meanwhile would wait for.
+#[cfg(feature = "test-hooks")]
+fn checked() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var_os("ALTHAR_STALE").is_some())
 }
