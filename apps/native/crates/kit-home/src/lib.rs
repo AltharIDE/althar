@@ -19,8 +19,6 @@ mod work_ticks;
 
 pub use chat_list::*;
 pub use edge_sheet::*;
-#[cfg(feature = "test-hooks")]
-pub use ideas::always_draw;
 pub use ideas::*;
 pub use island::*;
 pub use need_line::*;

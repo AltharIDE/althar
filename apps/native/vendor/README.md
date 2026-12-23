@@ -631,6 +631,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_apple`), as CSS's `filter: saturate()` and `grayscale()` (`Window::with_paint_saturation`). Fills,
     borders, glyphs and shadows are mixed with their grey as they are painted and pictures in the renderers, where
     `PolychromeSprite::grayscale` says how much. The mix is linear, so draining each thing drains the whole.
+142. **A field's placeholder wraps by its words as drawn** (`gpui-base`), as the text typed over it does. It was wrapped by
+    what its letters add up to, so a kerned one that fits its row broke a word early.
 
 ### What the patches don't do yet
 

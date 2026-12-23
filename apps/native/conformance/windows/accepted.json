@@ -16,11 +16,88 @@
     "by": "native-p3-engine-paint"
   },
   {
-    "case": "settings--computers/*",
+    "case": "settings--computers/*+w1280",
     "component": "ComputerOverview",
     "threshold": 1,
-    "area": { "x": 90, "y": 245, "width": 530, "height": 30 },
+    "area": {
+      "x": 90,
+      "y": 245,
+      "width": 530,
+      "height": 30
+    },
     "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "dialogs--connect-a-workspace/*",
+    "component": "ConnectWorkspace",
+    "rules": ["pixels"],
+    "saying": ["a spot at 7?0, 5?5, 9?×5?, *"],
+    "reason": "The ring of the button the dialog focuses: Chromium rings what a script focuses unless a press gave the last focus, and a menu opened by a press takes the focus by script. Native shows the focus a key moved alone",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "project--new/*",
+    "component": "NewProject",
+    "rules": ["boxes"],
+    "saying": ["heading \"New project\"*", "heading \"Its folders\"*"],
+    "reason": "Two headings for a screen reader alone, a pixel wide on the web and none on native: nothing of them is drawn",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "project--new/*",
+    "component": "ProjectMark",
+    "rules": ["pixels"],
+    "threshold": 1,
+    "area": {
+      "x": 610,
+      "y": 90,
+      "width": 260,
+      "height": 130
+    },
+    "reason": "A new project's mark is made from an id each app draws at random",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--computers/*+w880",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": {
+      "x": 225,
+      "y": 270,
+      "width": 350,
+      "height": 35
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "menus--finder*",
+    "component": "Finder",
+    "rules": ["tree"],
+    "saying": ["heading \"Search\" *"],
+    "reason": "The finder's title is for a screen reader alone: native gives it the title, and draws none of it, so it has no box to be read with",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "*+w880",
+    "component": "VirtualBlocks",
+    "rules": ["tree"],
+    "saying": [
+      "article \"Add a retry to the checkout call\" *",
+      "list \"Steps\" *",
+      "listitem [*is missing on native",
+      "button \"Open task\" *"
+    ],
+    "reason": "A thread draws 900 px beyond its view on both; the web still holds a part 10 px further, drawn before the window was made narrower",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "task--outputs/*+w880",
+    "component": "Outputs",
+    "rules": ["tree"],
+    "saying": ["heading \"WHAT CHANGED\" *", "native has a heading \"WHAT CHANGED\" *"],
+    "reason": "Narrow, what it changed is shown first (`order: -1`): the web still reads it last, native in the order it is seen",
     "by": "native-p3-engine-paint"
   }
 ]

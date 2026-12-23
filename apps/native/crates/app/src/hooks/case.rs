@@ -31,13 +31,19 @@ pub fn read(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String>
         })
         .map_err(|_| "the window has closed".to_owned())?;
     let tree = tree.ok_or("no accessibility tree was given")?;
-    let nodes =
-        althar_case::nodes(&tree, &recorded, viewport).map_err(|error| format!("{error:#}"))?;
+    // A heading for a screen reader alone, in a box of no size, is clipped away whole and not painted: said apart.
+    let unplaced = std::cell::RefCell::new(Vec::new());
+    let nodes = althar_case::nodes_with(&tree, &recorded, viewport, |role, name| {
+        unplaced.borrow_mut().push(format!("{role} \"{name}\""));
+        Ok(())
+    })
+    .map_err(|error| format!("{error:#}"))?;
     Ok(json!({
         "theme": facts["appearance"],
         "scale": facts["scale"],
         "viewport": { "width": facts["width"], "height": facts["height"] },
         "nodes": nodes,
+        "unplaced": unplaced.into_inner(),
         "texts": althar_case::texts(&lines, viewport),
     }))
 }

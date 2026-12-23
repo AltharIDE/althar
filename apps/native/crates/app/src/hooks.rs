@@ -51,7 +51,6 @@
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
 //! - `case`: the window as the conformance suite reads a story, its nodes and its lines of text (case.rs);
-//! - `draw <number>`: what Home's ideas draw at random from now on, from 0 to 1;
 //! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
 //! - `hand …`: the person's hand, one movement at a time: a key held, the pointer pulled past the window's edge (hand.rs);
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
@@ -435,16 +434,6 @@ fn on_window(
         "tree" => said(tree(window, cx)),
         "aloud" => said(aloud::read(window, cx)),
         "case" => said(case::read(window, cx)),
-        _ if line.starts_with("draw ") => said(
-            line["draw ".len()..]
-                .trim()
-                .parse()
-                .map(|draw| {
-                    althar_kit_home::always_draw(draw);
-                    json!({})
-                })
-                .map_err(|_| "draw which number, from 0 to 1".to_owned()),
-        ),
         _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
         _ if line.starts_with("insert ") => said(insert(&line["insert ".len()..], window, cx)),

@@ -87,14 +87,29 @@ fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The meaningful nodes of the tree, in its order, each with its box from the kit's record.
+/// The meaningful nodes of the tree, in its order, each with its box from the kit's record: one with none is an error.
 pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Result<Vec<Node>> {
+    nodes_with(tree, recorded, root, |role, name| {
+        bail!(
+            "the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)"
+        )
+    })
+}
+
+/// [`nodes`], where `unplaced` says whether one the kit has no box of is left out: what a window clips away whole isn't
+/// painted, and so not recorded.
+pub fn nodes_with(
+    tree: &str,
+    recorded: &[observe::Node],
+    root: Bounds<Pixels>,
+    unplaced: impl Fn(&str, &str) -> Result<()>,
+) -> Result<Vec<Node>> {
     let tree: Value = serde_json::from_str(tree).context("the accessibility tree is JSON")?;
     let all = tree["nodes"].as_object().context("the tree has nodes")?;
     let top = tree["root"].as_str().context("the tree has a root")?;
     let focus = tree["gpui_focus"].as_str();
-    // What is under a modal dialog is hidden from the tree, as the web's `aria-hidden` hides it: but a live region there,
-    // what holds it and what is in it, which Radix leaves (its `hideOthers`).
+    // What is under a modal dialog is hidden from the tree, as the web's `aria-hidden` hides it: but a live region there
+    // and what holds it, which Radix leaves (its `hideOthers`).
     let modal = observe::modal_layer(recorded);
     let live: Vec<&observe::Node> = match modal {
         Some(_) => (recorded.iter())
@@ -102,10 +117,8 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
             .collect(),
         None => Vec::new(),
     };
-    let by_live = |node: &observe::Node| {
-        live.iter()
-            .any(|live| live.path.starts_with(&node.path) || node.path.starts_with(&live.path))
-    };
+    let holds_live =
+        |node: &observe::Node| live.iter().any(|live| live.path.starts_with(&node.path));
     let recorded: HashMap<u64, &observe::Node> =
         recorded.iter().map(|node| (node.id, node)).collect();
 
@@ -129,12 +142,16 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
             if line && !recorded.contains_key(&id) {
                 continue;
             }
-            let record = recorded.get(&id).with_context(|| {
-                format!("the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)")
-            })?;
-            let focusable = record.node.supports_action(accesskit::Action::Focus);
-            let hidden = modal.is_some_and(|modal| record.layer < modal) && !by_live(record);
-            if !hidden && roles::kept(aria_role, !name.is_empty(), focusable) {
+            let record = recorded.get(&id);
+            if record.is_none() {
+                unplaced(role, &name)?;
+            }
+            let shown = |record: &observe::Node| {
+                let focusable = record.node.supports_action(accesskit::Action::Focus);
+                let hidden = modal.is_some_and(|modal| record.layer < modal) && !holds_live(record);
+                !hidden && roles::kept(aria_role, !name.is_empty(), focusable)
+            };
+            if let Some(record) = record.filter(|record| shown(record)) {
                 kept.push(node_of(
                     aria_role,
                     role,

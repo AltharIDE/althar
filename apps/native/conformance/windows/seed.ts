@@ -20,7 +20,7 @@ import { connectGitHub, openFirstProject, say, showPanes, startTask, toConversat
 import { author, repository } from '../../../desktop/tests/repository'
 
 /** Raised when what is seeded changes, so a kept home is seeded again. */
-const SEED_VERSION = 1
+const SEED_VERSION = 2
 
 export const PROJECT = 'kestrel'
 /** Reviewed, a finding fixed, reviewed again, its draft pull request open. */
@@ -35,8 +35,8 @@ const HOME = join(tmpdir(), 'althar-windows', 'home')
 const EMPTY = join(tmpdir(), 'althar-windows', 'empty')
 const REMOTE = join(HOME, 'api.git')
 
-/** What each app is started with, besides what every spec's app has: the fake GitHub's repository, and a computer always as busy. */
-export const ENV = { ALTHAR_FAKE_REMOTE: REMOTE, ALTHAR_FAKE_LOAD: '0.3' }
+/** What each app is started with, besides what every spec's app has: the fake GitHub's repository, a computer always as busy, and the idea Home draws. */
+export const ENV = { ALTHAR_FAKE_REMOTE: REMOTE, ALTHAR_FAKE_LOAD: '0.3', ALTHAR_FAKE_DRAW: '0.5' }
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...author } })
@@ -107,6 +107,8 @@ const seed = async () => {
     git(worktree, 'commit', '-q', '-m', 'Limit refunds per partner')
 
     await showPanes(window, { conversation: true, board: true })
+    // Its card kept as it is, not as it was before the commit.
+    await expect(window.getByText('1 commit not shipped').first()).toBeVisible({ timeout: 120_000 })
   } finally {
     await app.close()
   }

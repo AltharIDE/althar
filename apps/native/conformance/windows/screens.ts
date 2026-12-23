@@ -254,6 +254,8 @@ export const SCREENS: ReadonlyArray<Screen> = [
           .or(window.getByRole('button', { name: /^Use Althar on this / }))
           .first(),
       ).toBeVisible()
+      // On the web its button takes the focus only where the launch has played over it by then.
+      await window.blur()
     },
   },
   { name: 'welcome--agents', what: 'The welcome’s agents', on: 'empty', open: ({ window }) => pastTheTour(window) },
