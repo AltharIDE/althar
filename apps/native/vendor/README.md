@@ -572,6 +572,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
     container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
     with the others where the web's keeps the most a tab may take.
+134. **What is zoomed is drawn on whole pixels** (`gpui`). A box under CSS's `zoom` is laid out at the size it is drawn, so
+    Chromium puts its edges and its borders on whole pixels there; it was drawn between them, as what a transform scales
+    is, its edges blurred. `PaintScale::zoomed` says which a scale is; what a transform draws in a zoom, or round one,
+    is as it was.
 
 ### What the patches don't do yet
 
