@@ -69,7 +69,8 @@
 .preview {
   position: relative;
   max-height: 150px;
-  overflow: hidden;
+  /* cut, and never scrolled: focus on the button past its foot would bring that into view and take the top of the file away */
+  overflow: clip;
   padding: 12px 16px 0;
 }
 .opens:has(.more:focus-visible) {
