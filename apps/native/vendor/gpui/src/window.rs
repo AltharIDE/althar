@@ -7049,12 +7049,12 @@ impl Window {
         )
     }
 
-    /// How much content a box out of the flow makes of what holds it, once it is laid out; `None` for one in it.
-    pub(crate) fn reach_out_of_flow(&self, id: LayoutId) -> Option<Size<Pixels>> {
+    /// How far what a box holds scrolls each way, once it is laid out.
+    pub(crate) fn scroll_range(&self, id: LayoutId) -> Size<Pixels> {
         let scale_factor = self.scale_factor();
-        self.layout_engine
-            .as_ref()
-            .and_then(|engine| engine.reach_out_of_flow(id, scale_factor))
+        (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
+            engine.scroll_range(id, scale_factor)
+        })
     }
 
     /// The room a box's scrollbars took beside its content, once it is laid out.
