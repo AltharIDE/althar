@@ -268,7 +268,13 @@ impl RenderOnce for EdgeMini {
                 };
                 span("bar")
                     .child(span("word"))
-                    .child(span("clockMiddle"))
+                    .child(match scale {
+                        None => span("clockMiddle"),
+                        // Its middle by its place, not a transform: under a `zoom` it is on whole pixels, as all of it is.
+                        Some(_) => {
+                            (span("clockMiddle").style("translate", "none")).style("left", "24.5px")
+                        }
+                    })
                     .child(end.child(span("glyph light")))
             }
         };
@@ -279,7 +285,8 @@ impl RenderOnce for EdgeMini {
         let Some(scale) = scale else {
             return mini.into_any_element();
         };
-        // `zoom` lays the slice out larger and draws it so; the room it takes is for what holds it to give.
+        // `zoom`: drawn that much bigger from its corner, in a box of the size it comes to, so what is around it makes that
+        // room.
         div()
             .flex_none()
             .w(px(58. * scale))
