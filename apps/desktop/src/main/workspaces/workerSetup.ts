@@ -20,6 +20,7 @@ import type {
 } from '../../workspaces/workers'
 import { ReleaseProblem, type HostRelease, type WorkerRelease } from './release'
 import { loggedInWith, type SetupSystem } from './setup'
+import { signInRelay, type SaidByWorker } from './signInRelay'
 
 /*
  * Adding a worker over SSH (apps/desktop/src/workspaces/workers.ts says the steps): ssh.sh's worker operations, piped to the
@@ -603,8 +604,8 @@ export const workerSetups = (
     }
   }
 
-  // One sign-in at a time, over its own SSH connection: its input carries a pasted code.
-  let signingIn: { readonly controller: AbortController; readonly write: (line: string) => void } | undefined
+  // One sign-in at a time, over its own SSH connection: its input carries a pasted code, or the browser's way back.
+  let signingIn: { readonly relay: ReturnType<typeof signInRelay>; readonly stop: () => void; readonly kill: () => void } | undefined
 
   return {
     current: () => setup,
@@ -757,7 +758,7 @@ export const workerSetups = (
     reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) =>
       reachOver(sshTargetOf(ssh), new AbortController().signal, workerId, addresses),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => {
-      signingIn?.controller.abort()
+      signingIn?.kill()
       const controller = new AbortController()
       // The script goes as the command, so the connection's input stays open for a code pasted back.
       const child = interactive([
@@ -766,6 +767,19 @@ export const workerSetups = (
       ])
       controller.signal.addEventListener('abort', () => child.kill(), { once: true })
       log.info('Worker sign-in started', { target: ssh, agent, way })
+      const write = (message: unknown) => void child.stdin.write(`${JSON.stringify(message)}\n`)
+      const kill = () => {
+        relay.close()
+        controller.abort()
+      }
+      const stop = () => {
+        relay.close()
+        write({ cancel: true })
+        // Its moment to say it stopped, then the connection goes.
+        setTimeout(() => controller.abort(), 2_000).unref()
+        if (signingIn?.relay === relay) signingIn = undefined
+      }
+      const relay = signInRelay({ say: said, send: write, stop })
       let partial = ''
       let stderr = ''
       child.stdout.setEncoding('utf8')
@@ -781,12 +795,12 @@ export const workerSetups = (
             else log.info('Worker sign-in', { target: ssh, agent, kind: one.kind })
             // Its own command, to run on the worker: given as the line that reaches it over this SSH address.
             if (one.kind === 'terminal' && typeof one.command === 'string')
-              said({ kind: 'terminal', command: terminalLine(ssh, one.command) })
-            else said(one as unknown as WorkerSignInEvent)
-          } else if (one.step === 'agents' && one.state === 'done') said({ kind: 'agents', agents: agentsOf(one.agents) })
+              relay.hear({ kind: 'terminal', command: terminalLine(ssh, one.command) })
+            else relay.hear(one as unknown as SaidByWorker)
+          } else if (one.step === 'agents' && one.state === 'done') relay.hear({ kind: 'agents', agents: agentsOf(one.agents) })
           else if (one.step === 'check' && one.state === 'done') {
             const check = checkOf(one)
-            if (check !== undefined) said({ kind: 'checked', check })
+            if (check !== undefined) relay.hear({ kind: 'checked', check })
           } else if (one.state === 'failed') {
             log.warn('Worker sign-in failed', {
               target: ssh,
@@ -794,7 +808,10 @@ export const workerSetups = (
               code: textOf(one.code),
               message: forTheLog(textOf(one.message), 3),
             })
-            said({ kind: 'failed', message: typeof one.message === 'string' ? one.message : words.main.app.workerSetup.signInStopped })
+            relay.hear({
+              kind: 'failed',
+              message: typeof one.message === 'string' ? one.message : words.main.app.workerSetup.signInStopped,
+            })
           }
         }
       })
@@ -805,29 +822,24 @@ export const workerSetups = (
       })
       child.stdin.on('error', () => undefined)
       child.on('exit', (code) => {
-        if (signingIn?.controller === controller) signingIn = undefined
+        if (signingIn?.relay === relay) signingIn = undefined
         if (code === 255 && !controller.signal.aborted)
           log.warn('Worker sign-in couldn’t reach the worker', { target: ssh, agent, exit: code, stderr: forTheLog(stderr) })
-        if (code === 255 && !controller.signal.aborted) said({ kind: 'failed', message: words.main.app.workerSetup.signInUnreachable })
+        if (code === 255 && !controller.signal.aborted)
+          relay.hear({ kind: 'failed', message: words.main.app.workerSetup.signInUnreachable })
+        relay.end()
       })
-      signingIn = { controller, write: (line) => child.stdin.write(`${line}\n`) }
+      signingIn = { relay, stop, kill }
       return Promise.resolve()
     },
     signInAct: (action: { readonly paste: string } | { readonly cancel: true }) => {
-      if ('cancel' in action) {
-        signingIn?.write(JSON.stringify({ cancel: true }))
-        const ending = signingIn?.controller
-        // Its moment to say it stopped, then the connection goes.
-        setTimeout(() => ending?.abort(), 2_000).unref()
-        signingIn = undefined
-        return Promise.resolve()
-      }
-      signingIn?.write(JSON.stringify({ paste: action.paste }))
+      if ('cancel' in action) signingIn?.stop()
+      else signingIn?.relay.paste(action.paste)
       return Promise.resolve()
     },
     stop: () => {
       running?.abort()
-      signingIn?.controller.abort()
+      signingIn?.kill()
     },
   }
 }

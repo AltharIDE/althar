@@ -709,7 +709,10 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
             case 'device':
               return { ...was, step: { kind: 'code', code: event.code, page: event.page } }
             case 'browser':
-              return { ...was, step: { kind: 'browser', link: event.link, paste: event.paste } }
+              return {
+                ...was,
+                step: { kind: 'browser', link: event.link, paste: event.paste, ...(event.address === true ? { address: true } : {}) },
+              }
             case 'refused':
               return was.step.kind === 'browser' ? { ...was, step: { ...was.step, refused: event.message } } : was
             case 'failed':

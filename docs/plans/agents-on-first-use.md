@@ -85,8 +85,13 @@ All six are built in this change; what each left open is under them.
   pins: on a worker, as on a Mac, they run where the person installed them,
   and the window says where to get each. Pinning their releases (npm, uv,
   zstd archives) is its own work.
-- Antigravity's sign-in comes back to a listener on the computer it runs on,
-  which a window elsewhere can't reach: on a worker it doesn't sign in yet.
+- Antigravity's sign-in comes back to a listener on the computer it runs on.
+  On a worker, the window's computer listens in its place and passes that one
+  request to it over the SSH connection the sign-in has
+  ([Adding a worker](../decisions/foundations.md#remote-connections-and-native-workers)),
+  from the first host release after 0.6.0; an older worker is said to need its
+  update. On a workspace elsewhere, rather than a worker, it still can't come
+  back to a window.
 - A workspace updated from 0.3.0 downloads Claude Code's and Codex's programs at
   their first use, rather than adopting them from its release before, as a
   worker does.
