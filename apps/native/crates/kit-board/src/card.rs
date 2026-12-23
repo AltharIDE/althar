@@ -36,24 +36,6 @@ pub static BOARD: Module = Module::new("board/Board/Board.module.css");
 /// What opens a card: its task, beside the board.
 pub type Open = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// How the pointer reaches for a card, before the click that opens it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reach {
-    /// It is on the card.
-    On,
-    /// It left it.
-    Off,
-    /// It presses it.
-    Down,
-}
-
-/// Hears the pointer reach for the card drawn in it ([`Provide`](althar_kit::primitives::Provide)), whose task is read
-/// before the click.
-pub struct Reaching(pub Reached);
-
-/// What hears it.
-pub type Reached = Box<dyn Fn(Reach, &mut Window, &mut App)>;
-
 /// Which of the two shells a card has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -97,13 +79,6 @@ pub(crate) fn moving_card(
     let host = div()
         .id(id.clone())
         .role(Role::Article)
-        .when_some(provided::<Reaching>(), |host, reaching| {
-            let pressed = reaching.clone();
-            host.on_hover(move |on, window, cx| {
-                (reaching.0)(if *on { Reach::On } else { Reach::Off }, window, cx)
-            })
-            .capture_any_mouse_down(move |_, window, cx| (pressed.0)(Reach::Down, window, cx))
-        })
         .when_some(on_open, |host, open| {
             host.on_click(move |_, window, cx| {
                 if !OWN.with(|own| own.replace(false)) {

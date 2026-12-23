@@ -155,7 +155,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, Streams, scope};
 use crate::views::parts;
-use crate::views::{Goes, Going, taken};
+use crate::views::{Goes, Going, taken, typed};
 
 pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
@@ -1112,7 +1112,7 @@ impl TaskScreen {
                 })
                 .detach();
             }
-            ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
+            ThreadAct::RunAgain(ran) => model.run_project(ran.runnable_id.as_deref()),
             ThreadAct::Push { head, url } => model.push(&head, &url),
             ThreadAct::JoinChange(change) => model.join_changes(&change),
             ThreadAct::DropChange(change) => model.drop_change(&change),
@@ -3148,7 +3148,7 @@ impl TaskScreen {
         if !self.within
             && let Some(forward) = steps(keystroke)
             && self.face() == Face::Talk
-            && !taken(window, cx)
+            && !typed(window)
         {
             self.step(forward, cx);
             return true;
@@ -3321,7 +3321,7 @@ impl TaskScreen {
         });
         let composer = self.composer.downgrade();
         let help: OnHelp = Rc::new(move |fix, printed, cx| {
-            let _ = composer.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+            let _ = composer.update(cx, |composer, _| composer.help(&fix, printed));
         });
         let foot =
             cx.new(|cx| FootView::new(&workspace, &project, at, &saved, Some(help), again, cx));

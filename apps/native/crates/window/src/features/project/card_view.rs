@@ -845,7 +845,7 @@ pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
             .on_click(move |_, window, cx| changes(window, cx)),
         );
     }
-    Held::any(shown)
+    Held::any(crate::views::opens(&card.thread_id, shown))
 }
 
 fn kit_aside(state: AsideState) -> KitAside {

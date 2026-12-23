@@ -290,6 +290,10 @@ impl gpui_kit::RenderOnce for CodeRef {
             |_, _| false,
         );
         let open = shell.opened.as_ref() == Some(&code_key(&found));
+        // A press can open it before the pointer has rested long enough for its peek: that isn't wanted any more.
+        if open && *peek.read(cx) {
+            peek.update(cx, |peek, _| *peek = false);
+        }
         let peeking = *peek.read(cx) && !open;
         let place = where_of(&found);
         let chip = {

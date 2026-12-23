@@ -28,7 +28,7 @@ pub use artifact_tile::*;
 pub use board::*;
 pub use board_card::*;
 pub use call_card::*;
-pub use card::{BOARD, Open, Reach, Reaching, Shape, board_list, card, card_title, own_press};
+pub use card::{BOARD, Open, Shape, board_list, card, card_title, own_press};
 pub use chips::*;
 pub use folded_row::*;
 pub use kept_row::*;
