@@ -332,6 +332,7 @@ impl RenderOnce for BoardCard {
             let (gone, card) = (ElementId::from((id.clone(), "gone")), props.clone());
             Moves {
                 key,
+                behind: None,
                 copy: Some(Rc::new(move |_, _| {
                     BoardCard::new(gone.clone(), card.clone()).into_any_element()
                 })),

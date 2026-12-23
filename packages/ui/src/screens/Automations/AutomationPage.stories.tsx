@@ -568,7 +568,8 @@ export const Failed: Story = {
 export const AllStates: Story = {
   render: (args) => (
     <States
-      size="thread"
+      size="wide"
+      // A page is as wide as it is given, never as what it holds: a cell gives it its own width.
       cells={[
         { state: 'on', node: <AutomationPage {...args} runs={REVIEW_RUNS} onOpenRun={() => {}} /> },
         {
@@ -605,7 +606,7 @@ export const AllStates: Story = {
           ),
         },
         { state: 'busy', node: <AutomationPage {...args} proposed onTurnOn={() => {}} busy /> },
-      ]}
+      ].map((cell) => ({ ...cell, node: <div style={{ flex: 1 }}>{cell.node}</div> }))}
     />
   ),
 }

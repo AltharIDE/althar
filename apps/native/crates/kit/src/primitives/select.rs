@@ -40,6 +40,7 @@ use crate::{
             Align, Anchored, Change, Changer, EscapeKey, Kept, OnOpenChange, OpenWith, Opening,
             Placement, Placing, Trigger, WithOverlay, after_frame, follow, give_focus_back,
         },
+        provided,
     },
     text::Typed,
     theme::colour,
@@ -580,7 +581,11 @@ impl RenderOnce for Select {
                         modal: true,
                         ..Default::default()
                     });
-                    content.observe()
+                    let covers = crate::aria::Aria {
+                        covers: shown,
+                        ..Default::default()
+                    };
+                    crate::aria::AriaExt::aria(content, covers).observe()
                 },
             )
             .scale(pop.scale)
@@ -773,8 +778,9 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 .when(!option.disabled, |item| item.cursor_pointer())
                 .when(checked, |item| item.font_weight(gpui_kit::FontWeight(550.)))
                 .when(place == at, |item| item.bg(colour(theme.hover_paper)))
-                .on_hover(move |hovered, window, cx| {
-                    if *hovered {
+                // Heard only of the pointer's own moves: a row the keys bring under a resting one doesn't take their place.
+                .on_mouse_move(move |_, window, cx| {
+                    if hover.read(cx).active != place {
                         hover.update(cx, |search, _| search.active = place);
                         window.refresh();
                     }
@@ -792,6 +798,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 })
                 .aria(Aria {
                     disabled: option.disabled,
+                    active: place == at,
                     ..Aria::default()
                 })
                 .observe();
@@ -901,6 +908,10 @@ impl RenderOnce for SearchTrigger {
     }
 }
 
+/// Given to the control a settings row holds: a select there is never wider than what it stands in
+/// (`.rowControl > [style*='width']`), which a row can't say of an element made already.
+pub struct GivesWidthUp;
+
 /// `.trigger` with its variant: what both fields are, before what they hold.
 fn trigger_el(props: &SelectProps, open: bool) -> El {
     el(&STYLES, "trigger")
@@ -913,12 +924,11 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
             },
         )
         .attr("data-state", if open { "open" } else { "closed" })
-        // Shrinks where what it stands in is narrower, as a settings row says of the control it holds
-        // (`.rowControl > [style*='width']`), which a row here can't say of an element made already. By `min-width`, not
-        // `max-width: 100%`: that leaves the row's own width, which it has from this one, short of it.
         .when_some(props.width, |el, width| {
             el.style("width", format!("{width}px"))
-                .style("min-width", "0")
+                .when(provided::<GivesWidthUp>().is_some(), |el| {
+                    el.style("max-width", "100%")
+                })
         })
 }
 
