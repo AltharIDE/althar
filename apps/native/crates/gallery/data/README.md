@@ -140,7 +140,7 @@ A React element is written as the component it makes and its props:
 What JSON has is written as itself. Object keys keep the source's order,
 which can be the order a list renders in; `args`, `defaults`, `argTypes`,
 `parameters`, `globals`, props and a fixture file's exports are sorted.
-`undefined` in an object is left out, as React reads it. Anything else is a
+`undefined` in an object is left out, as React reads it, but in a story's `args`, where it says what the story takes away. Anything else is a
 placeholder: an object whose first key starts with `$`.
 
 | Placeholder | What it stands for |
@@ -154,7 +154,7 @@ placeholder: an object whose first key starts with `$`.
 | `{ "$element": … }` | A React element (above). |
 | `{ "$date": "2026-12-10T00:00:00.000Z" }` | A `Date`, in UTC (`null` if invalid). |
 | `{ "$set": [ … ] }`, `{ "$map": [[key, value], …] }` | A `Set`, a `Map`, in insertion order. |
-| `{ "$undefined": true }` | `undefined` in an array, or as a default. |
+| `{ "$undefined": true }` | `undefined` in an array, as a default, or as a story's arg. |
 | `{ "$number": "Infinity" }` | `Infinity`, `-Infinity` or `NaN`. |
 | `{ "$instance": "TerminalSession" }` | An instance of a class; `fields` beside it when its fields are all plain values. |
 | `{ "$code": "TaskStatus.Running" }` | A default that isn't a literal, as its source. |

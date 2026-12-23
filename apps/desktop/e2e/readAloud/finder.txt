@@ -1,0 +1,18 @@
+dialog "search"
+heading "search" level=2
+combobox "search or do anything…" expanded=true opens=listbox focused
+text "ask the coordinator tab"
+listbox "results"
+option "add a retry to the checkout call · ready"
+option "new project" selected
+text "ctrl n"
+option "plan usage"
+text "ctrl u"
+option "dictate"
+text "ctrl shift d"
+option "ask the coordinator"
+option "pull requests and issues"
+option "files"
+option "what was said"
+option "notes"
+option "actions"

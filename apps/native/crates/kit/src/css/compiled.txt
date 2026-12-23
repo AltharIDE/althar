@@ -28364,6 +28364,9 @@ D container-type inline-size
 R - .withPanel
 D grid-template-columns minmax(0, 1fr) minmax(360px, 44%)
 D min-height 520px
+D justify-items stretch
+R - .withPanel > .column
+D justify-self center
 R - .column
 D width 100%
 D max-width var(--measure)
@@ -30695,7 +30698,7 @@ D gap 2px
 R - .preview
 D position relative
 D max-height 150px
-D overflow hidden
+D overflow clip
 D padding 12px 16px 0
 R - .opens:has(.more:focus-visible)
 D outline 1.5px solid var(--signal)
