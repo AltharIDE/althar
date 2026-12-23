@@ -21,15 +21,14 @@ use althar_kit::primitives::{
 };
 use althar_kit_board::{
     ArtifactTile, Board, BoardCard, BoardCardProps, BoardChangeMark, BoardColumn,
-    BoardFolds as KitFolds, BoardRunsOn, BoardWidth, BranchChip, BranchChipProps,
-    CallCard as KitCallCard, CallCardProps, CallCardWords, ChangeMarkTone, Choice as KitChoice,
-    Fact as KitFact, FactLine, FactTone, FileChips, FindingsProps, FoldedRow, FoldedRowProps,
-    HandedFile, KeptRow, KeptRowProps, LaneChoice, LaneCount, LaneOrder, LaneShelf, MoveAnswer,
-    NextLine, NextLineProps, NextLineRow, NextLineSplit, NextRow, NextRowProps, Place, PullChip,
-    PullChipProps, Question as KitQuestion, Reach, Reaching, SaidBy, ScratchChat, ScratchShelf,
-    ScratchShelfProps, SettleWays, SettleWaysProps, SettledAction, SettledRow, SettledRowProps,
-    Thumb as KitThumb, Thumbs, ThumbsProps, Way, board_divider, board_empty, board_list,
-    started_by,
+    BoardFolds as KitFolds, BoardRunsOn, BranchChip, BranchChipProps, CallCard as KitCallCard,
+    CallCardProps, CallCardWords, ChangeMarkTone, Choice as KitChoice, Fact as KitFact, FactLine,
+    FactTone, FileChips, FindingsProps, FoldedRow, FoldedRowProps, HandedFile, KeptRow,
+    KeptRowProps, LaneChoice, LaneCount, LaneOrder, LaneShelf, MoveAnswer, NextLine, NextLineProps,
+    NextLineRow, NextLineSplit, NextRow, NextRowProps, Place, PullChip, PullChipProps,
+    Question as KitQuestion, Reach, Reaching, SaidBy, ScratchChat, ScratchShelf, ScratchShelfProps,
+    SettleWays, SettleWaysProps, SettledAction, SettledRow, SettledRowProps, Thumb as KitThumb,
+    Thumbs, ThumbsProps, Way, board_divider, board_empty, board_list, started_by,
 };
 use althar_words::words;
 use gpui_kit::{
@@ -141,10 +140,9 @@ pub struct BoardShown<'a> {
     pub team: Option<Teams>,
 }
 
-/// How wide the board was and how far each lane is scrolled, kept while it is out of sight behind a task or another tab.
+/// How far each lane is scrolled, kept while the board is out of sight behind a task or another tab.
 #[derive(Clone, Default)]
 pub struct LaneScrolls {
-    pub width: BoardWidth,
     pub next: ScrollHandle,
     pub running: ScrollHandle,
     pub yours: ScrollHandle,
@@ -2010,8 +2008,7 @@ pub fn board(
         },
     ];
     let on_folds = draw.on.clone();
-    let mut kit =
-        Board::new("board", text().label, counts, columns).kept_width(shown.scrolls.width.clone());
+    let mut kit = Board::new("board", text().label, counts, columns);
     if shown.beside {
         kit = kit.narrowest(BESIDE);
     }
