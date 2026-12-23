@@ -475,6 +475,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 101. **What is scaled is drawn from a whole pixel** (`gpui`), as Chromium puts an element with a `transform` on one before
     it transforms it, its boxes snapped there and then scaled; it was scaled from the fraction it was laid out at. A
     box of one colour covers part of the pixels its edges then fall in, where the shaders drew them whole or not at all.
+102. **A box that ends where a round corner does is cut once** (`gpui`). Patch 72 split one off the corner for ever, where
+    its edge and the corner's end differed by the last bit of a float, until the stack ran out.
 
 ### What the patches don't do yet
 

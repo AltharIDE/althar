@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 04:28:55 +0000
+Date: Wed, 23 Dec 2026 05:29:09 +0000
 Subject: [PATCH] A block sets its children in columns, as CSS's columns do
 
 `Style::columns` says how many, how wide each is at least, or both, `gap.width` apart. Taffy lays the children out one

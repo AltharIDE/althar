@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 04:28:55 +0000
+Date: Wed, 23 Dec 2026 05:29:10 +0000
 Subject: [PATCH] What is scaled is drawn from a whole pixel
 
 Chromium puts an element with a transform on the whole pixel nearest its corner, snaps the boxes in it there, and
@@ -101,10 +101,10 @@ index 32c076d..ae798c7 100644
              px(0.),
              baseline_in_line(
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 4aca3a2..db0f3aa 100644
+index ecd437d..85d376f 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -1591,6 +1591,9 @@ pub struct Window {
+@@ -1650,6 +1650,9 @@ pub struct Window {
      /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
      painted_opacity: f32,
      pub(crate) paint_scale: PaintScale,
@@ -114,15 +114,15 @@ index 4aca3a2..db0f3aa 100644
      /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
      sprite_rotation: TransformationMatrix,
      /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
-@@ -3019,6 +3022,7 @@ impl Window {
-             element_opacity: 1.0,
+@@ -3083,6 +3086,7 @@ impl Window {
+             pointer_events: true,
              painted_opacity: 1.0,
              paint_scale: PaintScale::default(),
 +            paint_shift: None,
              sprite_rotation: TransformationMatrix::unit(),
              reported_first_baseline: None,
              #[cfg(any(test, feature = "test-support"))]
-@@ -3749,11 +3753,11 @@ impl Window {
+@@ -3862,11 +3866,11 @@ impl Window {
          let painted = PaintedLoop {
              motion: motion.clone(),
              bounds: Bounds::from_corners(
@@ -137,7 +137,7 @@ index 4aca3a2..db0f3aa 100644
              scale: scale_factor * zoom,
              mask: self.snapped_content_mask().bounds,
          };
-@@ -5496,7 +5500,7 @@ impl Window {
+@@ -5623,7 +5627,7 @@ impl Window {
              // element shrinks with it. Prepaint keeps them in element space, where elements
              // cull their children and hitboxes are tested.
              if !self.paint_scale.is_identity() && self.invalidator.is_painting() {
@@ -146,7 +146,7 @@ index 4aca3a2..db0f3aa 100644
              }
              let mask = mask.intersect(&self.content_mask());
              self.content_mask_stack.push(mask);
-@@ -5550,7 +5554,7 @@ impl Window {
+@@ -5677,7 +5681,7 @@ impl Window {
          let rounding = Rounding {
              bounds: match self.paint_scale.is_identity() {
                  true => self.snap_bounds(bounds),
@@ -155,7 +155,7 @@ index 4aca3a2..db0f3aa 100644
              },
              corner_radii: radii.map(|radius| ScaledPixels(f32::from(*radius) * scale)),
          };
-@@ -5583,6 +5587,44 @@ impl Window {
+@@ -5710,6 +5714,44 @@ impl Window {
          result
      }
  
@@ -200,7 +200,7 @@ index 4aca3a2..db0f3aa 100644
      /// Turns what `f` paints a quarter turn clockwise about `pivot` (in the current element
      /// space), so what would read rightwards reads downwards, as a line of CSS's
      /// `writing-mode: vertical-rl` is its horizontal line turned: boxes with their corners,
-@@ -5600,7 +5642,7 @@ impl Window {
+@@ -5727,7 +5769,7 @@ impl Window {
      ) -> R {
          self.invalidator.debug_assert_paint();
          // Under a scale set outside it, the turn is about where the scale draws the pivot.
@@ -209,7 +209,7 @@ index 4aca3a2..db0f3aa 100644
          let turn = TransformationMatrix::quarter_turn(pivot.scale(self.scale_factor()));
          let outer = self.next_frame.scene.turn;
          self.next_frame.scene.turn = Some(outer.map_or(turn, |outer| outer.compose(turn)));
-@@ -5661,7 +5703,7 @@ impl Window {
+@@ -5788,7 +5830,7 @@ impl Window {
      ) -> R {
          self.invalidator.debug_assert_paint();
          let drawn = self
@@ -218,7 +218,7 @@ index 4aca3a2..db0f3aa 100644
              .map_bounds(bounds)
              .scale(self.scale_factor());
          let (start, length) = match down {
-@@ -5703,7 +5745,7 @@ impl Window {
+@@ -5830,7 +5872,7 @@ impl Window {
      ) -> R {
          self.invalidator.debug_assert_paint();
          let drawn = self
@@ -227,7 +227,7 @@ index 4aca3a2..db0f3aa 100644
              .map_bounds(bounds)
              .scale(self.scale_factor());
          let stops = stops
-@@ -5739,7 +5781,10 @@ impl Window {
+@@ -5866,7 +5908,10 @@ impl Window {
          f: impl FnOnce(&mut Self) -> R,
      ) -> R {
          self.invalidator.debug_assert_paint();
@@ -239,7 +239,7 @@ index 4aca3a2..db0f3aa 100644
          let about = TransformationMatrix::unit()
              .translate(pivot)
              .rotate(angle)
-@@ -5752,19 +5797,48 @@ impl Window {
+@@ -5879,19 +5924,48 @@ impl Window {
      }
  
      /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
@@ -292,7 +292,7 @@ index 4aca3a2..db0f3aa 100644
      /// A border's width as drawn: whole device pixels, rounded down and at least one, as
      /// Chromium computes it (`StyleBuilderConverter::ClampLineWidth`), unless scaled.
      #[inline]
-@@ -6303,8 +6377,9 @@ impl Window {
+@@ -6431,8 +6505,9 @@ impl Window {
              self.next_frame.scene.insert_primitive(Shadow {
                  order: 0,
                  blur_radius,
@@ -304,7 +304,7 @@ index 4aca3a2..db0f3aa 100644
                  content_mask,
                  corner_radii: element_corner_radii,
                  color: shadow.color.opacity(opacity),
-@@ -6472,9 +6547,43 @@ impl Window {
+@@ -6600,9 +6675,43 @@ impl Window {
              border_style: quad.border_style,
              rounding: Rounding::default(),
          };
@@ -348,7 +348,7 @@ index 4aca3a2..db0f3aa 100644
      fn insert_quad(&mut self, quad: Quad) {
          let has_background = !quad.background.is_transparent();
          let has_border =
-@@ -6593,7 +6702,7 @@ impl Window {
+@@ -6721,7 +6830,7 @@ impl Window {
          style: &UnderlineStyle,
      ) {
          self.invalidator.debug_assert_paint();
@@ -357,7 +357,7 @@ index 4aca3a2..db0f3aa 100644
          let style = &UnderlineStyle {
              thickness: style.thickness * scale.scale,
              ..*style
-@@ -6614,7 +6723,7 @@ impl Window {
+@@ -6742,7 +6851,7 @@ impl Window {
          self.invalidator.debug_assert_paint();
  
          let scale_factor = self.scale_factor();
@@ -366,7 +366,7 @@ index 4aca3a2..db0f3aa 100644
          let width = width * self.paint_scale.scale;
          let style = &StrikethroughStyle {
              thickness: style.thickness * self.paint_scale.scale,
-@@ -6661,7 +6770,7 @@ impl Window {
+@@ -6789,7 +6898,7 @@ impl Window {
          let scale_factor = self.scale_factor();
          // A scaled glyph is rasterized at the size the scale makes it, at the point it moves
          // to: its layout stays the unscaled line's, as Chromium keeps a transformed line's.
@@ -375,7 +375,7 @@ index 4aca3a2..db0f3aa 100644
          let font_size = self.painted_font_size(font_size);
  
          // Where Skia puts a glyph Chromium draws: to the nearest of its subpixel positions,
-@@ -6766,7 +6875,7 @@ impl Window {
+@@ -6894,7 +7003,7 @@ impl Window {
          self.invalidator.debug_assert_paint();
  
          let scale_factor = self.scale_factor();
@@ -384,7 +384,7 @@ index 4aca3a2..db0f3aa 100644
          let font_size = self.painted_font_size(font_size);
          let integer_origin = glyph_origin.map(|c| ScaledPixels((c.0 + 0.5).floor()));
          let params = RenderGlyphParams {
-@@ -10035,6 +10144,15 @@ fn spread_radius(radius: Pixels, spread: Pixels) -> Pixels {
+@@ -10208,6 +10317,15 @@ fn spread_radius(radius: Pixels, spread: Pixels) -> Pixels {
      radius + spread * (1. + short.powi(3))
  }
  
@@ -400,7 +400,7 @@ index 4aca3a2..db0f3aa 100644
  #[cfg(test)]
  mod tests {
      use std::{
-@@ -12654,6 +12772,70 @@ mod tests {
+@@ -13167,6 +13285,70 @@ mod tests {
          });
      }
  
