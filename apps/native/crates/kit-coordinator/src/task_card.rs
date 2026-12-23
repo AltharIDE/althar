@@ -233,6 +233,7 @@ impl RenderOnce for TaskCard {
                 facts.child(
                     el(&STYLES, "pr")
                         .tag("span")
+                        .attr("title", pr.clone())
                         .child(
                             El::new()
                                 .tag("svg")

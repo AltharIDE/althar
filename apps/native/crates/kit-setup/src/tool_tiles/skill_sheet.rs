@@ -7,21 +7,22 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    css::el,
+    css::{El, el},
     foundations::{Brand, BrandMark, Icon, IconName},
     primitives::{
         Button, ButtonSize, ButtonVariant, Dialog, HeadingLevel, Path, Problem, ProblemSize,
-        Tooltip, VisuallyHidden,
+        Tooltip, VisuallyHidden, provided,
     },
 };
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::{
     STYLES,
+    server_sheet::SheetGone,
     skill_tiles::escape_back,
     tool_parts::{ProjectPicks, RemoveAction, RoleSwitches},
     tools::{SkillTileModel, ToolAgentView, ToolHereState, ToolProjectView, ToolRoleId},
@@ -147,8 +148,16 @@ impl RenderOnce for SkillSheet {
             &words().kit.setup.tool_words,
         );
         let id = self.id.clone();
-        let asking = window.use_keyed_state((id.clone(), "asking"), cx, |_, _| false);
+        // Whether it asks to remove it; nothing until it has, so that there is no dialog to leave.
+        let asking = window.use_keyed_state((id.clone(), "asking"), cx, |_, _| None::<bool>);
+        let gone = provided::<SheetGone>().is_some();
+        if gone {
+            asking.update(cx, |asked, _| *asked = asked.map(|_| false));
+        }
         let asked = *asking.read(cx);
+        if gone && asked.is_none() {
+            return div().absolute().into_any_element();
+        }
         let skill = self.skill;
         let path: SharedString = match &skill.home {
             None => "SKILL.md".into(),
@@ -351,7 +360,7 @@ impl RenderOnce for SkillSheet {
             body = body.element(
                 RemoveAction::new((id.clone(), "remove"), t.remove).on_click(move |_, cx| {
                     asking.update(cx, |asking, cx| {
-                        *asking = true;
+                        *asking = Some(true);
                         cx.notify();
                     })
                 }),
@@ -374,12 +383,14 @@ impl RenderOnce for SkillSheet {
             .id((id.clone(), "opened"))
             .on_key_down(escape_back(on_back)));
         opened = opened.element(drill);
-        if asked && let Some(on_remove) = self.on_remove.clone() {
+        if let Some(open) = asked
+            && let Some(on_remove) = self.on_remove.clone()
+        {
             let close = {
                 let asking = asking.clone();
                 move |cx: &mut App| {
                     asking.update(cx, |asking, cx| {
-                        *asking = false;
+                        *asking = Some(false);
                         cx.notify();
                     })
                 }
@@ -400,6 +411,7 @@ impl RenderOnce for SkillSheet {
                 move |_, cx| close(cx),
             )
             .description(t.remove_what)
+            .open(open)
             .holding(self.removing)
             .actions([cancel.into_any_element(), confirm.into_any_element()]);
             // The dialog keeps its body's place where there is nothing to say in it, as the web's does.
@@ -407,8 +419,16 @@ impl RenderOnce for SkillSheet {
                 Some(error) => dialog.child(Problem::new((id.clone(), "remove-error"), error)),
                 None => dialog.child(div()),
             };
+            if gone {
+                // Under the ids it was drawn under, so that it is the same dialog.
+                return El::new()
+                    .style("position", "absolute")
+                    .on(div().id((id.clone(), "opened")))
+                    .element(dialog)
+                    .into_any_element();
+            }
             opened = opened.element(dialog);
         }
-        opened
+        opened.into_any_element()
     }
 }

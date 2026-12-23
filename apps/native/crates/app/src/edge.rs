@@ -426,7 +426,7 @@ impl Edge {
             is_movable: false,
             is_resizable: false,
             display_id: Some(display.id()),
-            app_id: Some("althar".into()),
+            app_id: Some(althar_shell::desktop_id().into()),
             ..Default::default()
         };
         let edge = self.clone();
