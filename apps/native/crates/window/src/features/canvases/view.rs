@@ -555,9 +555,24 @@ impl CanvasScreen {
         .inset_0()
     }
 
+    /// Where the keys were in a view that goes, as another version's takes its place, they stay the canvas's.
+    fn keep_keys(&self, window: &mut Window, cx: &mut App) {
+        if self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// The view of a page or of boards, made as its version first shows and let go with it.
-    fn place(&mut self, at: CanvasAt, cx: &mut Context<CanvasScreen>) -> Option<CanvasPlace> {
+    fn place(
+        &mut self,
+        at: CanvasAt,
+        window: &mut Window,
+        cx: &mut Context<CanvasScreen>,
+    ) -> Option<CanvasPlace> {
         if self.placed.as_ref().is_none_or(|placed| placed.at != at) {
+            if self.placed.is_some() {
+                self.keep_keys(window, cx);
+            }
             let me: WeakEntity<CanvasScreen> = cx.weak_entity();
             let of = at.clone();
             let hears = Rc::new(move |news: CanvasNews, cx: &mut App| {
@@ -846,10 +861,12 @@ impl CanvasScreen {
                         comment: commentable,
                     }),
                 };
-                self.place(at, cx)
+                self.place(at, window, cx)
             }
             _ => {
-                self.placed = None;
+                if self.placed.take().is_some() {
+                    self.keep_keys(window, cx);
+                }
                 None
             }
         };

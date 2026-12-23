@@ -231,11 +231,15 @@ impl ParentElement for ControlCenter {
 impl RenderOnce for ControlCenter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let opened = opening(&self.id, window, cx);
-        // `Fit`: the panel is as tall as what is open, to the whole pixel (`offsetHeight`), from the frame after it
-        // is measured.
-        let height = window
+        // `Fit`: the panel is as tall as what is open, to the whole pixel (`offsetHeight`). The first measure is
+        // taken up in the frame after; a change one frame later again, as the web's observer hands it to the next
+        // render.
+        let (height, shown) = window
             .use_keyed_state((self.id.clone(), "fit"), cx, |_, _| {
-                Rc::new(Cell::new(None::<f32>))
+                (
+                    Rc::new(Cell::new(None::<f32>)),
+                    Rc::new(Cell::new(None::<f32>)),
+                )
             })
             .read(cx)
             .clone();
@@ -252,7 +256,15 @@ impl RenderOnce for ControlCenter {
             inner = inner.element(child);
         }
         let width = folded(sub(&self.id, "width"), self.width, window, cx);
-        let height = height.get().map(f32::round);
+        let latest = height.get().map(f32::round);
+        let height = match shown.get() {
+            Some(was) if latest != Some(was) => {
+                window.request_animation_frame();
+                Some(was)
+            }
+            _ => latest,
+        };
+        shown.set(latest);
         // The width of the frame before this one, which its place is still for.
         let frames = window
             .use_keyed_state((self.id.clone(), "placed"), cx, |_, _| {

@@ -216,6 +216,7 @@ mod edit {
         changed: RefCell<Vec<(String, String)>>,
         saved: RefCell<Vec<(String, String)>>,
         asked: RefCell<Vec<SshTarget>>,
+        cancelled: std::cell::Cell<u32>,
     }
 
     impl EditHost for Host {
@@ -230,6 +231,9 @@ mod edit {
                 target: target.target.clone(),
             };
             Box::pin(async move { Ok(checked) })
+        }
+        fn cancel_check(&self) {
+            self.cancelled.set(self.cancelled.get() + 1);
         }
         fn change(&self, id: &str, check_id: &str) -> Result<(), String> {
             self.changed.borrow_mut().push((id.into(), check_id.into()));
@@ -248,6 +252,7 @@ mod edit {
             changed: RefCell::default(),
             saved: RefCell::default(),
             asked: RefCell::default(),
+            cancelled: std::cell::Cell::default(),
         })
     }
 
@@ -281,6 +286,21 @@ mod edit {
         assert_eq!(edit.kept().target, "kestrel.example");
         assert!(!edit.same() && edit.dirty());
         assert_eq!(edit.problem().as_deref(), Some("Couldn't save it."));
+    }
+
+    #[test]
+    fn a_host_changed_while_it_is_checked_is_not_kept_by_that_check() {
+        let workspace = saved("1", "kestrel");
+        let host = host(&workspace.workspace_id);
+        let edit = Edit::new(host.clone(), workspace).expect("over SSH");
+        edit.set_target("ops@kestrel.example");
+        let checking = edit.save();
+        assert!(edit.checking());
+        edit.set_target("ops@kestrel.example.com");
+        assert_eq!(host.cancelled.get(), 1);
+        block_on(checking);
+        assert!(host.changed.borrow().is_empty() && !edit.same() && edit.dirty());
+        assert_eq!(edit.target(), "ops@kestrel.example.com");
     }
 
     #[test]
