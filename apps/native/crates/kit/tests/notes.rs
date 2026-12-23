@@ -150,6 +150,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/primitives/tabbing.rs", "AreaBound", Stays),
     ("kit/src/primitives/tabbing.rs", "Bound", Stays),
     ("kit/src/primitives/tabbing.rs", "Heard", Stays),
+    ("kit/src/primitives/side_panel.rs", "OPENED", Event),
     ("kit/src/theme.rs", "Over", Event),
     ("kit/src/theme.rs", "Shown", Event),
     ("kit/src/theme.rs", "Theme", Event),

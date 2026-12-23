@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -234,5 +234,80 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     await files.close()
     await app.close()
     server.close()
+  }
+})
+
+test('a file beside a thread is found in by its key, and opens in its own app where it can’t be shown', async () => {
+  // Another system's opener isn't a program a spec can stand in for: it would open the file here.
+  test.skip(process.platform !== 'linux', 'What opens a file in its app is found on the path on Linux alone')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const [bin, asked] = [join(home, 'bin'), join(home, 'asked')]
+  mkdirSync(bin)
+  writeFileSync(asked, '')
+  writeFileSync(join(bin, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${asked}'\n`, { mode: 0o755 })
+  const repo = repository(home)
+  const { app, files } = await launchWithFiles(home, { PATH: `${bin}:${process.env.PATH ?? ''}` })
+  const { window: page } = app
+  await app.catchOutside()
+  /** What the system was asked to open since: by the program on the path, or the driver's own in front of it. */
+  const outside: string[] = []
+  const opened = async () => {
+    outside.push(...(await app.outside()))
+    return [...readFileSync(asked, 'utf8').split('\n'), ...outside]
+  }
+  try {
+    await openFirstProject(app, repo)
+    await page.setSize(1440, 900)
+    await startTask(page, 'Write up the refunds')
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+    const { path } = store.prepare('SELECT path FROM folders LIMIT 1').get() as { path: string }
+    store.close()
+    writeFileSync(join(path, 'broken.docx'), 'not a document')
+    writeFileSync(join(path, 'gone.pdf'), pdf([{ lines: ['Soon gone'] }]))
+    await say(page, 'points at broken.docx; gone.pdf')
+    const card = (name: string) => page.getByRole('article', { name, exact: true })
+    await expect(card('gone.pdf')).toBeVisible()
+
+    // Damaged: its page says so.
+    await card('broken.docx').getByRole('button', { name: 'View' }).click()
+    const broken = await files.shownIn(page.getByRole('complementary', { name: 'broken.docx' }))
+    await expect(broken.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await broken.locator('[class*="failed"]').getByRole('button', { name: 'Open in its app' }).click()
+    await expect.poll(async () => (await opened()).join(' ')).toContain('broken.docx')
+
+    // The find key is the file's as its panel opens and once its page is pressed, and nobody's from the composer.
+    const fine = page.getByRole('complementary', { name: 'gone.pdf' })
+    await card('gone.pdf').getByRole('button', { name: 'View' }).click()
+    const read = await files.shownIn(fine)
+    await expect(read.getByText('Soon gone')).toBeAttached()
+    const find = read.getByRole('textbox', { name: 'Find in this file' })
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(find).toBeVisible()
+    await find.press('Escape')
+    await expect(find).toHaveCount(0)
+    const box = (await fine.boundingBox())!
+    await page.mouse.click(box.x + 60, box.y + box.height - 60)
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(find).toBeVisible()
+    await find.press('Escape')
+    await expect(find).toHaveCount(0)
+    await page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ }).click()
+    await page.keyboard.press('ControlOrMeta+f')
+    await page.still()
+    await expect(find).toHaveCount(0)
+    await fine.getByRole('button', { name: 'Close the panel' }).click()
+
+    // Not there to be read: the window says so, and offers the same.
+    rmSync(join(path, 'gone.pdf'))
+    await card('gone.pdf').getByRole('button', { name: 'View' }).click()
+    const panel = page.getByRole('complementary', { name: 'gone.pdf' })
+    await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Open in its app' })).toHaveCount(2)
+  } finally {
+    await files.close()
+    await app.close()
   }
 })

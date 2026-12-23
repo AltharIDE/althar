@@ -39,14 +39,10 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Pages, canvases and files
 
-- A page's comment opened from its chip does nothing where what it is on is gone from the page.
 - A canvas's comment is never marked as on an earlier version.
 - The pin of a canvas's comment already sent does nothing.
 - A canvas of boards forgets how it was shown as it closes, or as its version changes.
 - Its keys (V, H, U, !, ), +, −) work only with the focus in the boards.
-- A file that can't be shown offers only Try again, even one too large, never its own app.
-- ⌘F with the focus beside a document's page, not in it (to check).
-- Saving and downloading a whole version of an artifact, and a comment on part of a canvas's document.
 
 ## Home, the board, the edge and the finder
 
