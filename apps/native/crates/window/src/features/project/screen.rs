@@ -732,6 +732,12 @@ impl ProjectScreen {
             ProjectIntent::DismissError => self.dismissed = self.model.error(),
         }
         self.tabs.view(self.model.project_id(), self.room.as_str());
+        if shown_of(was).talk
+            && !shown_of(self.room).talk
+            && let Some(talk) = &self.talk
+        {
+            talk.read(cx).put_away();
+        }
         self.follow(cx);
         cx.notify();
         if was == Room::Settings

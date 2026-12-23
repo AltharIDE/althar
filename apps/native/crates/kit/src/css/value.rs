@@ -629,7 +629,11 @@ impl Css {
             "transform-origin" => extra.origin = None,
             "outline" => (extra.outline, extra.outline_line) = (None, None),
             "outline-offset" => extra.outline_offset = None,
-            "scroll-padding-top" => extra.scroll_padding_top = None,
+            "scroll-padding" => extra.scroll_padding = [None; 4],
+            "scroll-padding-top" => extra.scroll_padding[0] = None,
+            "scroll-padding-inline" => {
+                (extra.scroll_padding[1], extra.scroll_padding[3]) = (None, None);
+            }
             "outline-color" => {
                 if let Some((_, colour)) = &mut extra.outline {
                     *colour = None;
@@ -1776,6 +1780,19 @@ impl Css {
         if self.scrollbar_gutter.is_some() {
             style.scrollbar_gutter = self.scrollbar_gutter;
         }
+        let clear = self
+            .extra
+            .scroll_padding
+            .map(|by| by.map(|by| px(by).into()));
+        let at = &mut style.scroll_padding;
+        for (edge, by) in [&mut at.top, &mut at.right, &mut at.bottom, &mut at.left]
+            .into_iter()
+            .zip(clear)
+        {
+            if by.is_some() {
+                *edge = by;
+            }
+        }
         if let Some(grow) = self.grow {
             style.flex_grow = Some(grow);
         }
@@ -2860,6 +2877,22 @@ mod tests {
             css.declare(name, value, &reading);
         }
         css
+    }
+
+    /// `scroll-padding` and its sides reach the engine, which keeps what Tab reaches clear of them.
+    #[test]
+    fn a_scroller_keeps_its_scroll_padding() {
+        let kept = |css: Css| {
+            css.extra
+                .scroll_padding
+                .map(|side| side.unwrap_or_default())
+        };
+        let all = read(&[("scroll-padding", "36px 0 8px")]);
+        assert_eq!(kept(all), [36., 0., 8., 0.]);
+        let across = read(&[("scroll-padding-inline", "32px")]);
+        assert_eq!(kept(across), [0., 32., 0., 32.]);
+        let top = read(&[("scroll-padding-top", "calc(30px + var(--under, 24px))")]);
+        assert_eq!(kept(top), [54., 0., 0., 0.]);
     }
 
     /// A phone's rim: the ring named first lies over the wider one named after it, so it is painted last.

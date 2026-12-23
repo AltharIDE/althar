@@ -752,6 +752,11 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// Its pane went, or another of the project's views took its place: it is back at its end when it shows again.
+    pub fn put_away(&self) {
+        self.blocks.to_bottom();
+    }
+
     /// The window came back to the front.
     pub fn came_forward(&self) {
         self.first_card.came_forward();

@@ -26,7 +26,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # A Mac's are two builds, for Apple silicon and for Intel.
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 150 || 75 }}
     defaults:
       run:
         working-directory: apps/native
@@ -48,25 +49,9 @@ jobs:
       - uses: ./.github/actions/electron
         with:
           binary: 'false'
-      - if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
-          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev ninja-build xvfb
-          mesa-vulkan-drivers rpm llvm
-      - if: runner.os == 'macOS'
-        run: command -v ninja || brew install ninja
-      - if: runner.os == 'Windows'
-        run: command -v ninja || choco install ninja -y --no-progress
-      # What names a crash's places, on Windows' path already.
-      - if: runner.os == 'macOS'
-        run: |
-          symbolizer="$(ls /opt/homebrew/opt/llvm*/bin/llvm-symbolizer 2>/dev/null | head -n 1)"
-          if [ -z "$symbolizer" ]; then
-            brew install llvm
-            symbolizer="$(brew --prefix llvm)/bin/llvm-symbolizer"
-          fi
-          echo "LLVM_SYMBOLIZER=$symbolizer" >> "$GITHUB_ENV"
-      - run: rustup show
+      - uses: ./.github/actions/native
+        with:
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
       - id: built
         uses: actions/cache/restore@v4
         with:
@@ -80,7 +65,8 @@ jobs:
           key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: native-package-built-symbols-${{ matrix.os }}-
       - id: package
-        run: bun run package --unsigned
+        # A Mac's two builds and their one feed as release.yml makes them, less who signs.
+        run: ${{ runner.os == 'macOS' && 'node ../desktop/scripts/release.ts --native --unsigned' || 'bun run package --unsigned' }}
       - if: ${{ !cancelled() && steps.package.outputs.made == 'true' && steps.built.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -108,6 +94,14 @@ jobs:
         if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
         timeout-minutes: 15
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24 -noreset" ' || '' }}bun run smoke
+      - name: Open the Intel build, under Rosetta
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' && runner.os == 'macOS' }}
+        timeout-minutes: 15
+        run: bun run smoke --arch=x64 --no-update
+      # What release.yml hands to the draft, less who signs: each file there, and read as electron-updater reads it.
+      - name: The files of a release
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
+        run: bun run release-files ${{ runner.os == 'macOS' && '--arch=arm64,x64' || '' }}
       # On the runner's own folders, as a person's are, so after the smoke has taken its own away.
       - name: Move over from the last Electron release
         if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}

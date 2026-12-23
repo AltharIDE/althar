@@ -2874,9 +2874,11 @@ impl Interactivity {
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
                                             let scrolls = Rc::new(ScrolledBox(offset));
+                                            let clear = (style.scroll_padding)
+                                                .to_pixels(window.rem_size());
                                             let area = drawn
                                                 .hear_keys(scrolls, hitbox, window)
-                                                .area(bounds);
+                                                .area(bounds, clear);
                                             window.next_frame.tab_stops.begin_area(area);
                                             scrolled = true;
                                         }
