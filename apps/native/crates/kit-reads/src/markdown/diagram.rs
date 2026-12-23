@@ -104,9 +104,13 @@ pub type DiagramResult = Result<Rc<DrawnDiagram>, SharedString>;
 pub type DrawDiagram =
     Rc<dyn Fn(SharedString, DiagramColours, &mut App) -> Task<Result<DrawnDiagram, SharedString>>>;
 
+/// Told that a diagram is coming.
+type GetReady = Rc<dyn Fn(&mut App)>;
+
 /// What draws the app's diagrams, and what it drew last. Without one, a diagram stays its source.
 pub struct Diagrams {
     draw: DrawDiagram,
+    ready: Option<GetReady>,
     kept: VecDeque<((bool, SharedString), DiagramResult)>,
 }
 
@@ -125,8 +129,22 @@ impl Diagrams {
     ) {
         cx.set_global(Diagrams {
             draw: Rc::new(draw),
+            ready: None,
             kept: VecDeque::new(),
         });
+    }
+
+    /// Has `ready` told that a diagram is coming, for what draws it to be there by then. Said after [`Diagrams::set`].
+    pub fn get_ready_by(ready: impl Fn(&mut App) + 'static, cx: &mut App) {
+        cx.global_mut::<Diagrams>().ready = Some(Rc::new(ready));
+    }
+
+    /// A diagram is coming: its block is still streaming in.
+    pub fn soon(cx: &mut App) {
+        let ready = (cx.try_global::<Diagrams>()).and_then(|diagrams| diagrams.ready.clone());
+        if let Some(ready) = ready {
+            ready(cx);
+        }
     }
 
     fn found(&self, dark: bool, source: &SharedString) -> Option<DiagramResult> {
@@ -209,6 +227,8 @@ struct Kept {
     shown: Option<(SharedString, DiagramResult)>,
     /// What was asked for last.
     asked: Option<(bool, SharedString)>,
+    /// It was said to be coming.
+    coming: bool,
     as_source: bool,
     big: bool,
 }
@@ -227,6 +247,10 @@ pub(super) struct Diagram {
 impl Diagram {
     /// Asks for the drawing where it wasn't, and takes it once it comes.
     fn ask(&self, kept: &Entity<Kept>, cx: &mut App) {
+        if !self.done && !kept.read(cx).coming {
+            kept.update(cx, |kept, _| kept.coming = true);
+            Diagrams::soon(cx);
+        }
         if !self.done || self.source.trim().is_empty() || !cx.has_global::<Diagrams>() {
             return;
         }
@@ -464,13 +488,19 @@ mod tests {
     }
 
     #[test]
-    fn a_block_still_streaming_is_its_source() {
+    fn a_block_still_streaming_is_its_source_and_is_said_to_be_coming() {
         let mut app = app();
         let asked = app.update(host);
+        let coming = Rc::new(RefCell::new(0));
+        let told = coming.clone();
+        app.update(|cx| Diagrams::get_ready_by(move |_| *told.borrow_mut() += 1, cx));
         let cx = open(&mut app, |_, _| {
             Markdown::new("md", format!("```mermaid\n{SOURCE}")).into_any_element()
         });
         after(Duration::from_millis(16), cx);
+        frame(cx);
+        // What draws it hears that it is coming, once.
+        assert_eq!(*coming.borrow(), 1);
         assert!(asked.borrow().is_empty());
         assert!(!nodes(cx).iter().any(|node| node.node.role() == Role::Image));
     }

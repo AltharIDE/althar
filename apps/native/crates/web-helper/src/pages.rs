@@ -450,6 +450,7 @@ fn handle(message: ToHelper) {
                 sent: Mutex::new(None),
                 moved: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
+                muted: AtomicBool::new(false),
                 working: AtomicBool::new(false),
                 setting_out: Mutex::default(),
                 stands_at: Mutex::default(),
@@ -698,7 +699,12 @@ fn handle(message: ToHelper) {
         }),
         ToHelper::Focus { page, focused } => host(page, |host| host.set_focus(i32::from(focused))),
         ToHelper::Shown { page, shown } => host(page, |host| host.was_hidden(i32::from(!shown))),
-        ToHelper::Muted { page } => host(page, |host| host.set_audio_muted(1)),
+        ToHelper::Muted { page } => with_page(page, |browser, shared| {
+            shared.muted.store(true, Ordering::SeqCst);
+            if let Some(host) = browser.host() {
+                host.set_audio_muted(1);
+            }
+        }),
         ToHelper::Devtools { page, message } => host(page, |host| {
             host.send_dev_tools_message(Some(message.as_bytes()));
         }),

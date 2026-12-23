@@ -11,19 +11,22 @@ use althar_kit::control::{focus_handle, focus_shows};
 use althar_kit::css::{El, Module, State, el};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
 use althar_kit::motion::list_motion::{Enter, Options as MotionOptions, list_motion};
+use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{
-    Align, Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, Field, IconButton, IconButtonSize,
+    Align, Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, IconButton, IconButtonSize,
     LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, MenuTone, Problem, ProblemSize, Spinner,
     SpinnerSize,
 };
 use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_words::{Part, words};
+use gpui_kit::Focusable as _;
 use gpui_kit::Styled as _;
+use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClipboardItem, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Task,
-    Window, div,
+    ParentElement, Render, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Subscription, Task, Window, div, px,
 };
 
 use super::connect_view::identity;
@@ -33,6 +36,76 @@ use super::experimental::Experimental;
 use super::manage::{Liveness, Manage, Row};
 
 static STYLES: Module = Module::new("renderer/features/workspaces/ManageWorkspaces.module.css");
+
+/// The longest a workspace's name is kept.
+const LONGEST: usize = 120;
+
+/// A name changed in place, bare in its own box (`NameField`): the name chosen whole as it opens, kept with Enter
+/// and as the focus leaves it. The dialog has Escape.
+#[derive(IntoElement)]
+struct NameField {
+    id: ElementId,
+    name: SharedString,
+    model: Rc<Manage>,
+    /// Says it was kept, to what shows the name.
+    kept: Rc<dyn Fn(&mut App)>,
+}
+
+impl RenderOnce for NameField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let first = self.name.clone();
+        let line = window.use_keyed_state(ElementId::from((self.id.clone(), "line")), cx, {
+            move |window, cx| InputState::new(window, cx).default_value(first)
+        });
+        let heard = window.use_keyed_state(ElementId::from((self.id.clone(), "heard")), cx, {
+            |_, _| None::<Subscription>
+        });
+        if heard.read(cx).is_none() {
+            let (model, kept) = (self.model.clone(), self.kept.clone());
+            let hearing = window.subscribe(&line, cx, move |line, event, _, cx| match event {
+                InputEvent::Change => {
+                    let typed: String = line.read(cx).value().chars().take(LONGEST).collect();
+                    model.type_name(&typed);
+                }
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    model.keep_name();
+                    kept(cx);
+                }
+                _ => {}
+            });
+            heard.update(cx, |heard, _| *heard = Some(hearing));
+            // Once it is drawn, past the menu giving the focus back to the button it was opened from.
+            let line = line.downgrade();
+            window.on_next_frame(move |window, cx| {
+                let _ = line.update(cx, |line, cx| {
+                    line.focus(window, cx);
+                    line.select_all(window, cx);
+                });
+            });
+        }
+        let theme = cx.theme().tokens;
+        line.update(cx, |line, _| {
+            line.set_editor_style(InputEditorStyle {
+                foreground: colour(theme.t_1),
+                muted_foreground: colour(theme.t_3),
+                caret: colour(theme.t_1),
+                selection: colour(theme.selection),
+                ..InputEditorStyle::default()
+            })
+        });
+        let value = line.read(cx).value();
+        div()
+            .id(self.id)
+            .track_focus(&line.read(cx).focus_handle(cx))
+            .role(Role::TextInput)
+            .aria_label(words().app.connections.manage_workspaces.name)
+            .when(!value.is_empty(), |field| field.aria_value(value))
+            .flex_1()
+            .min_w(px(0.))
+            .child(Input::new(&line))
+            .observe()
+    }
+}
 
 /// What closes the dialog.
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -437,18 +510,19 @@ impl ManageWorkspaces {
                             .map(|words| {
                                 if model.editing().as_deref() == Some(id.as_str()) {
                                     // Kept as it's left with Enter, put back with Escape (`NameField`).
-                                    let typing = model.clone();
-                                    words.child(
-                                        el(&STYLES, "nameField").element(
-                                            Field::new(format!("name-{id}"))
-                                                .default_value(workspace.name.clone())
-                                                .aria_label(text.name)
-                                                .on_change(move |typed, _, _| {
-                                                    typing.type_name(typed)
+                                    words.child(el(&STYLES, "nameField").tag("input").element(
+                                        NameField {
+                                            id: format!("name-{id}").into(),
+                                            name: workspace.name.clone().into(),
+                                            model: model.clone(),
+                                            kept: {
+                                                let entity = cx.entity().downgrade();
+                                                Rc::new(move |cx| {
+                                                    let _ = entity.update(cx, |_, cx| cx.notify());
                                                 })
-                                                .into_any_element(),
-                                        ),
-                                    )
+                                            },
+                                        },
+                                    ))
                                 } else {
                                     words.child(
                                         el(&STYLES, "name")

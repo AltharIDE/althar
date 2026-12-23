@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
+import { agedWords } from '../order/age.ts'
 import { layOut, signApp } from './mac.ts'
 import { buildProgram, PROFILE } from './program.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
@@ -194,6 +195,9 @@ const installers = async (prepackaged: string, arch: string) => {
 }
 
 rmSync(out, { recursive: true, force: true })
+// Windows' program isn't laid out by the list. On a runner, said beside the run too.
+const aged = windows ? undefined : agedWords()
+if (aged !== undefined) console.warn(`${process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : ''}${aged}`)
 buildBundles()
 const macFeeds: Array<string> = []
 for (const arch of arches) {
