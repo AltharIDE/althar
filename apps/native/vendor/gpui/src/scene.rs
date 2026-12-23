@@ -3176,6 +3176,35 @@ mod tests {
         assert_eq!(drawn(&mut again), drawn(&mut scene));
     }
 
+    /// What a group holds that stacks over the rest of it is still in it, and fades with it.
+    #[test]
+    fn what_stacks_in_a_group_fades_with_it() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid(0., 0., 100.));
+        scene.start_group(0.75, None);
+        scene.mark_stack(StackMark::Start(2));
+        scene.insert_primitive(solid(10., 10., 20.));
+        scene.mark_stack(StackMark::End);
+        scene.insert_primitive(solid(50., 10., 20.));
+        scene.end_group();
+        scene.insert_primitive(solid(80., 10., 10.));
+        scene.finish();
+        let mut opacities: Vec<_> = (scene.quads.iter())
+            .map(|quad| {
+                (
+                    quad.bounds.left().0,
+                    quad.background.as_solid().map(|one| one.a),
+                )
+            })
+            .collect();
+        opacities.sort_by(|one, other| one.0.total_cmp(&other.0));
+        let expected = [(0., 1.), (10., 0.75), (50., 0.75), (80., 1.)];
+        assert_eq!(
+            opacities,
+            expected.map(|(left, opacity)| (left, Some(opacity)))
+        );
+    }
+
     /// A group in a group is laid back in it, and one that fades along its box is laid back as much as it is faded there.
     #[test]
     fn a_group_in_a_group_and_one_faded_along_its_box() {
