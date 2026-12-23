@@ -105,7 +105,7 @@ export function SidePanelBody({ children, className }: { children: ReactNode; cl
 /** The panel's title, first in its head. */
 export function SidePanelTitle({ children, level = 2 }: { children: ReactNode; level?: HeadingLevel }) {
   return (
-    <Heading level={level} className={s.title}>
+    <Heading level={level} dir="auto" className={s.title}>
       {children}
     </Heading>
   )
