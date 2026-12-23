@@ -24,9 +24,13 @@ pub use pane::{
     line_words, viewport_options,
 };
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_kit::ActiveTheme as _;
+use althar_kit::primitives::Field;
 use althar_tokens::{Rgba as TokenRgba, Theme};
 use althar_web::accessible::{Part, Tree};
 use althar_web::canvases::pan::{self, Hold, Panning};
@@ -94,6 +98,10 @@ pub struct PageView {
     pan: Option<(Panning, Pans)>,
     /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
     dialog: Option<(String, String, String)>,
+    /// A prompt opened: its field takes the keys as it is drawn.
+    asks_for_words: Rc<Cell<bool>>,
+    /// How many it has shown: each prompt's field is its own.
+    dialogs: usize,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -168,6 +176,8 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
+            asks_for_words: Rc::default(),
+            dialogs: 0,
             standing,
             frame: None,
             stale: Vec::new(),
@@ -233,6 +243,8 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
+            asks_for_words: Rc::default(),
+            dialogs: 0,
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -380,7 +392,11 @@ impl PageView {
                         message,
                         default,
                         ..
-                    } => self.dialog = Some((kind, message, default)),
+                    } => {
+                        self.asks_for_words.set(kind == "prompt");
+                        self.dialogs += 1;
+                        self.dialog = Some((kind, message, default));
+                    }
                     FromHelper::DialogClosed { .. } => self.dialog = None,
                     // The system's own picker, as the page asked; what the person chose goes back to it.
                     FromHelper::Choose {
@@ -923,7 +939,9 @@ impl Render for PageView {
             cx.drop_image(old, Some(window));
         }
         // A dialog the page shows, over it, until the person or an agent answers it.
-        let dialog = self.dialog.as_ref().map(|(kind, message, _)| {
+        let night = cx.theme().tokens;
+        let dialog = self.dialog.as_ref().map(|(kind, message, default)| {
+            let theme = night;
             let words = &words().kit.browser.page_dialog;
             let button =
                 |id: &'static str, label: &'static str, accept: bool, cx: &mut Context<Self>| {
@@ -946,6 +964,8 @@ impl Render for PageView {
                 (kind != "alert").then(|| button("page-dialog-cancel", words.cancel, false, cx));
             div()
                 .id("page-dialog")
+                // Nothing under it is pressed through it.
+                .occlude()
                 .role(Role::AlertDialog)
                 .aria_label(SharedString::from(words.label(kind)))
                 .absolute()
@@ -964,6 +984,22 @@ impl Render for PageView {
                 .text_size(px(13.))
                 .text_color(colour(theme.t_1))
                 .child(SharedString::from(message.clone()))
+                // A prompt's answer, which starts as the page gives it and goes with OK.
+                .children((kind == "prompt").then(|| {
+                    let typing = cx.entity().downgrade();
+                    Field::new(("page-dialog-answer", self.dialogs))
+                        .aria_label(message.clone())
+                        .focus_when(self.asks_for_words.clone())
+                        .default_value(default.clone())
+                        .on_change(move |typed, _, cx| {
+                            let typed = typed.to_string();
+                            let _ = typing.update(cx, |this, _| {
+                                if let Some((_, _, answer)) = &mut this.dialog {
+                                    *answer = typed;
+                                }
+                            });
+                        })
+                }))
                 .child(
                     div()
                         .flex()
@@ -973,6 +1009,7 @@ impl Render for PageView {
                         .children(cancel)
                         .child(button("page-dialog-ok", words.ok, true, cx)),
                 )
+                .test_support()
         });
         let entity = cx.entity().downgrade();
         let input = cx.entity();
@@ -1103,9 +1140,10 @@ impl Render for PageView {
                             modifiers: keys::flags(&event.modifiers),
                         });
                     }))
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let stroke = &event.keystroke;
-                        if the_window_s(stroke) {
+                        // What is typed in a dialog over it isn't the page's.
+                        if the_window_s(stroke) || !this.focus.is_focused(window) {
                             return;
                         }
                         this.key(
@@ -1116,7 +1154,10 @@ impl Render for PageView {
                         );
                         cx.stop_propagation();
                     }))
-                    .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                    .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, _| {
+                        if !this.focus.is_focused(window) {
+                            return;
+                        }
                         let stroke = &event.keystroke;
                         this.key(
                             KeyKind::Up,

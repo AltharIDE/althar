@@ -19,6 +19,9 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 
 use althar_contract::transport::ssh::js_length;
 use serde_json::{Map, Value, json};
@@ -226,6 +229,53 @@ pub struct WorkspaceGlances {
     wanted: Wanted,
     changed: RefCell<Rc<dyn Fn()>>,
     state: RefCell<State>,
+    /// What is written, on a thread of its own: never the window's.
+    writing: RefCell<Writing>,
+}
+
+/// The cache's writes, one after another off the window's thread: what waits is only the newest.
+#[derive(Default)]
+struct Writing {
+    next: Arc<Mutex<Option<String>>>,
+    /// A write failed: what is written next is, whatever it says.
+    failed: Arc<AtomicBool>,
+    last: Option<JoinHandle<()>>,
+}
+
+impl Writing {
+    fn put(&mut self, profile: PathBuf, contents: String) {
+        let waits = {
+            let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+            next.replace(contents).is_some()
+        };
+        // One that hasn't begun writes this in its place.
+        if waits {
+            return;
+        }
+        let (before, next, failed) = (self.last.take(), self.next.clone(), self.failed.clone());
+        let writes = move || {
+            if let Some(before) = before {
+                let _ = before.join();
+            }
+            let taken = (next.lock().unwrap_or_else(PoisonError::into_inner)).take();
+            if let Some(contents) = taken {
+                failed.store(put(&profile, &contents).is_err(), Ordering::SeqCst);
+            }
+        };
+        self.last = Some(std::thread::spawn(writes));
+    }
+
+    fn done(&mut self) {
+        if let Some(last) = self.last.take() {
+            let _ = last.join();
+        }
+    }
+}
+
+impl Drop for WorkspaceGlances {
+    fn drop(&mut self) {
+        self.flush();
+    }
 }
 
 impl WorkspaceGlances {
@@ -238,6 +288,7 @@ impl WorkspaceGlances {
             wanted,
             changed: RefCell::new(Rc::new(|| {})),
             state: RefCell::new(State::default()),
+            writing: RefCell::default(),
         };
         glances.load();
         glances
@@ -325,7 +376,7 @@ impl WorkspaceGlances {
         Some((opened, projects))
     }
 
-    /// Prunes what is no longer wanted, then writes what changed, at once.
+    /// Prunes what is no longer wanted, then has what changed written.
     fn write(&self) {
         let still = (self.wanted)().ok();
         let mut state = self.state.borrow_mut();
@@ -337,7 +388,8 @@ impl WorkspaceGlances {
         }
         let contents = state.contents();
         let text = contents.to_string();
-        if text == state.written {
+        let writing = self.writing.borrow_mut();
+        if text == state.written && !writing.failed.load(Ordering::SeqCst) {
             return;
         }
         let mut file = Map::new();
@@ -345,26 +397,8 @@ impl WorkspaceGlances {
         if let Value::Object(rest) = &contents {
             file.extend(rest.clone());
         }
-        if self.put(&Value::Object(file).to_string()).is_ok() {
-            state.written = text;
-        }
-    }
-
-    fn put(&self, contents: &str) -> std::io::Result<()> {
-        let mut directory = fs::DirBuilder::new();
-        directory.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
-        directory.create(&self.profile)?;
-        let temporary = self
-            .profile
-            .join(format!("workspace-glances-{}.tmp", uuid::Uuid::new_v4()));
-        let done = write_new(&temporary, contents.as_bytes())
-            .and_then(|()| fs::rename(&temporary, self.path()));
-        if done.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        done
+        state.written = text;
+        { writing }.put(self.profile.clone(), Value::Object(file).to_string());
     }
 
     fn keep(&self, key: &str, list: &[WorkspaceProject]) {
@@ -380,6 +414,22 @@ impl WorkspaceGlances {
     }
 }
 
+/// The cache put in its file's place whole.
+fn put(profile: &Path, contents: &str) -> std::io::Result<()> {
+    let mut directory = fs::DirBuilder::new();
+    directory.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
+    directory.create(profile)?;
+    let temporary = profile.join(format!("workspace-glances-{}.tmp", uuid::Uuid::new_v4()));
+    let done = write_new(&temporary, contents.as_bytes())
+        .and_then(|()| fs::rename(&temporary, profile.join(FILE)));
+    if done.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    done
+}
+
 /// A file made new, only its owner's, its bytes on the disk before it is closed.
 fn write_new(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
@@ -392,6 +442,10 @@ fn write_new(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 }
 
 impl Glances for WorkspaceGlances {
+    fn flush(&self) {
+        self.writing.borrow_mut().done();
+    }
+
     fn opened(&self, id: &str) {
         let at = (self.now)();
         self.state.borrow_mut().opened.insert(id.to_owned(), at);

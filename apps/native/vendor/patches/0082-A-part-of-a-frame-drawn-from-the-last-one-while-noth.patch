@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Tue, 22 Dec 2026 23:25:49 +0000
+Date: Wed, 23 Dec 2026 00:52:53 +0000
 Subject: [PATCH] A part of a frame drawn from the last one while nothing it is
  drawn from changed
 
@@ -2707,10 +2707,10 @@ index 6120791..f9420a5 100644
          for node in &self.nodes[index..] {
              if let Some(focus_id) = node.focus_id {
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 98d3439..381784c 100644
+index 880346e..aafcee5 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
-@@ -100,6 +100,15 @@ pub struct Scene {
+@@ -102,6 +102,15 @@ pub struct Scene {
      pub strips: Vec<BackdropStrip>,
  }
  
@@ -2726,7 +2726,7 @@ index 98d3439..381784c 100644
  /// What fades as one, as CSS's `opacity` and `mask-image` have it: as opaque as `opacity`, and along `fade`.
  #[derive(Clone, Debug)]
  pub(crate) struct FadedGroup {
-@@ -119,7 +128,7 @@ struct Group {
+@@ -139,7 +148,7 @@ struct Drawn {
  }
  
  /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
@@ -2735,7 +2735,7 @@ index 98d3439..381784c 100644
  pub(crate) struct Ink {
      /// Where each stop is, in order, and its colour, the channels times the alpha.
      pub(crate) stops: SmallVec<[(f32, [f32; 4]); 5]>,
-@@ -174,7 +183,7 @@ impl Ink {
+@@ -194,7 +203,7 @@ impl Ink {
  }
  
  /// How opaque what is painted is along one axis of the window, in device pixels: a linear mask.
@@ -2744,7 +2744,7 @@ index 98d3439..381784c 100644
  pub(crate) struct Fade {
      /// Down the window, else across it.
      pub(crate) down: bool,
-@@ -975,6 +984,27 @@ impl Scene {
+@@ -1040,6 +1049,27 @@ impl Scene {
          }
      }
  
@@ -2772,7 +2772,7 @@ index 98d3439..381784c 100644
      pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
          // What is replayed was kept as it was drawn: already turned, faded and clipped, where it was.
          let turn = self.turn.take();
-@@ -2273,7 +2303,7 @@ impl From<Backdrop> for Primitive {
+@@ -2339,7 +2369,7 @@ impl From<Backdrop> for Primitive {
  }
  
  /// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
@@ -3393,7 +3393,7 @@ index e840275..47a0692 100644
                  },
              )
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 4e3dc77..ce15498 100644
+index c467c02..3a55108 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -279,6 +279,11 @@ impl WindowInvalidator {
@@ -3783,7 +3783,7 @@ index 4e3dc77..ce15498 100644
  
          self.bounds_observers
              .clone()
-@@ -4147,7 +4256,7 @@ impl Window {
+@@ -4152,7 +4261,7 @@ impl Window {
                  layout_engine.clear_layout_cache();
              }
          }
@@ -3792,7 +3792,7 @@ index 4e3dc77..ce15498 100644
      }
  
      /// The size of an em for the base font of the application. Adjusting this value allows the
-@@ -4547,12 +4656,12 @@ impl Window {
+@@ -4552,12 +4661,12 @@ impl Window {
      /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
      /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
      pub fn last_input_was_keyboard(&self) -> bool {
@@ -3807,7 +3807,7 @@ index 4e3dc77..ce15498 100644
      }
  
      /// The current state of the keyboard's capslock
-@@ -4562,8 +4671,40 @@ impl Window {
+@@ -4567,8 +4676,40 @@ impl Window {
  
      /// Produces a new frame and assigns it to `rendered_frame`. To actually show
      /// the contents of the new [`Scene`], use [`Self::present`].
@@ -3849,7 +3849,7 @@ index 4e3dc77..ce15498 100644
          // Drain every draw in profiler builds so a previous frame's
          // first-invalidation timestamp can't be attributed to this one.
          #[cfg(feature = "profiler")]
-@@ -4576,7 +4717,7 @@ impl Window {
+@@ -4581,7 +4722,7 @@ impl Window {
          let arena_scope = ElementArenaScope::enter(&cx.element_arena);
  
          if self.platform_window.prepare_frame() {
@@ -3858,7 +3858,7 @@ index 4e3dc77..ce15498 100644
          }
          self.invalidate_entities();
          cx.entities.clear_accessed();
-@@ -4588,7 +4729,7 @@ impl Window {
+@@ -4593,7 +4734,7 @@ impl Window {
              let now = crate::ScrollbarLook::of(&scrollbars, cx);
              if now != look {
                  cx.scrollbars = Some((scrollbars, now));
@@ -3867,7 +3867,7 @@ index 4e3dc77..ce15498 100644
              }
          }
  
-@@ -4640,6 +4781,7 @@ impl Window {
+@@ -4645,6 +4786,7 @@ impl Window {
              }
          }
          self.dirty_views.clear();
@@ -3875,7 +3875,7 @@ index 4e3dc77..ce15498 100644
          self.next_frame.window_active = self.active.get();
  
          // Register requested input handler with the platform window.
-@@ -4736,7 +4878,7 @@ impl Window {
+@@ -4741,7 +4883,7 @@ impl Window {
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
          if self.focus != focus_before_listeners {
@@ -3884,7 +3884,7 @@ index 4e3dc77..ce15498 100644
          }
          self.needs_present.set(true);
  
-@@ -4771,6 +4913,7 @@ impl Window {
+@@ -4776,6 +4918,7 @@ impl Window {
          let mut views = self.invalidator.take_views();
          for entity in views.drain() {
              self.mark_view_dirty(entity);
@@ -3892,7 +3892,7 @@ index 4e3dc77..ce15498 100644
          }
          self.invalidator.replace_views(views);
      }
-@@ -4826,7 +4969,7 @@ impl Window {
+@@ -4831,7 +4974,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn set_debug_frame_overlay_mode(&mut self, mode: DebugFrameOverlayMode) {
          self.debug_frame_overlay.set_mode(mode);
@@ -3901,7 +3901,7 @@ index 4e3dc77..ce15498 100644
      }
  
      /// Advances the debug frame overlay through its hidden, frame-time-only,
-@@ -4841,7 +4984,7 @@ impl Window {
+@@ -4846,7 +4989,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn reset_debug_frame_overlay_stats(&mut self) {
          self.debug_frame_overlay.reset_stats();
@@ -3910,7 +3910,7 @@ index 4e3dc77..ce15498 100644
      }
  
      fn draw_roots(&mut self, cx: &mut App) {
-@@ -4851,7 +4994,15 @@ impl Window {
+@@ -4856,7 +4999,15 @@ impl Window {
          self.a11y.sync_active_flag();
          if self.a11y.is_active() {
              self.a11y.begin_frame();
@@ -3926,7 +3926,7 @@ index 4e3dc77..ce15498 100644
  
          let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
          let root_size = {
-@@ -4877,10 +5028,12 @@ impl Window {
+@@ -4882,10 +5033,12 @@ impl Window {
          let scale_factor = self.scale_factor();
          #[cfg(feature = "profiler")]
          let request_layout_start = Instant::now();
@@ -3939,7 +3939,7 @@ index 4e3dc77..ce15498 100644
          self.layout_engine
              .as_mut()
              .unwrap()
-@@ -4925,6 +5078,7 @@ impl Window {
+@@ -4930,6 +5083,7 @@ impl Window {
          #[cfg(feature = "profiler")]
          let paint_start = Instant::now();
          self.invalidator.set_phase(DrawPhase::Paint);
@@ -3947,7 +3947,7 @@ index 4e3dc77..ce15498 100644
          self.with_stacking(0, |window| root_element.paint(window, cx));
  
          #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -4942,6 +5096,7 @@ impl Window {
+@@ -4947,6 +5101,7 @@ impl Window {
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector_hitbox(cx);
@@ -3955,7 +3955,7 @@ index 4e3dc77..ce15498 100644
  
          #[cfg(feature = "profiler")]
          self.window_profiler
-@@ -4956,7 +5111,10 @@ impl Window {
+@@ -4961,7 +5116,10 @@ impl Window {
          self.a11y.sync_active_flag();
          let a11y_active_end_of_frame = self.a11y.is_active();
  
@@ -3967,7 +3967,7 @@ index 4e3dc77..ce15498 100644
  
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -4968,6 +5126,7 @@ impl Window {
+@@ -4973,6 +5131,7 @@ impl Window {
              };
              // clear the builder state regardless
              let tree_update = self.a11y.end_frame(frame_info);
@@ -3975,7 +3975,7 @@ index 4e3dc77..ce15498 100644
  
              if should_send_a11y_update {
                  log::debug!(
-@@ -5099,8 +5258,11 @@ impl Window {
+@@ -5104,8 +5263,11 @@ impl Window {
                  if let Some(mut element) = element {
                      let content_mask =
                          self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
@@ -3989,7 +3989,7 @@ index 4e3dc77..ce15498 100644
                              window.with_rem_size(Some(rem_size), |window| {
                                  window.with_absolute_element_offset(absolute_offset, |window| {
                                      window.with_content_mask(content_mask, |window| {
-@@ -5110,17 +5272,9 @@ impl Window {
+@@ -5115,17 +5277,9 @@ impl Window {
                              });
                          });
                      });
@@ -4008,7 +4008,7 @@ index 4e3dc77..ce15498 100644
                  }
                  let prepaint_end = self.prepaint_index();
                  self.end_stack();
-@@ -5157,8 +5311,9 @@ impl Window {
+@@ -5162,8 +5316,9 @@ impl Window {
              let paint_start = self.paint_index();
              let content_mask = deferred_draw.content_mask;
              if let Some(element) = deferred_draw.element.as_mut() {
@@ -4020,7 +4020,7 @@ index 4e3dc77..ce15498 100644
                          window.with_content_mask(content_mask, |window| {
                              window.with_rem_size(Some(deferred_draw.rem_size), |window| {
                                  element.paint(window, cx);
-@@ -5166,9 +5321,10 @@ impl Window {
+@@ -5171,9 +5326,10 @@ impl Window {
                          })
                      })
                  });
@@ -4033,7 +4033,7 @@ index 4e3dc77..ce15498 100644
              }
              let paint_end = self.paint_index();
              self.end_stack();
-@@ -5194,10 +5350,19 @@ impl Window {
+@@ -5199,10 +5355,19 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -4054,7 +4054,7 @@ index 4e3dc77..ce15498 100644
          let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
          self.next_frame.stacked_hitboxes.marks.extend(
              self.rendered_frame.stacked_hitboxes.marks
-@@ -5229,11 +5394,13 @@ impl Window {
+@@ -5234,11 +5399,13 @@ impl Window {
              range.start.dispatch_tree_index..range.end.dispatch_tree_index,
              &mut self.rendered_frame.dispatch_tree,
              self.focus,
@@ -4068,7 +4068,7 @@ index 4e3dc77..ce15498 100644
  
          self.next_frame.deferred_draws.extend(
              self.rendered_frame.deferred_draws
-@@ -5241,7 +5408,7 @@ impl Window {
+@@ -5246,7 +5413,7 @@ impl Window {
                  .iter()
                  .map(|deferred_draw| DeferredDraw {
                      current_view: deferred_draw.current_view,
@@ -4077,7 +4077,7 @@ index 4e3dc77..ce15498 100644
                      element_id_stack: deferred_draw.element_id_stack.clone(),
                      text_style_stack: deferred_draw.text_style_stack.clone(),
                      content_mask: deferred_draw.content_mask,
-@@ -5251,11 +5418,60 @@ impl Window {
+@@ -5256,11 +5423,60 @@ impl Window {
                      absolute_offset: deferred_draw.absolute_offset,
                      prepaint_range: deferred_draw.prepaint_range.clone(),
                      paint_range: deferred_draw.paint_range.clone(),
@@ -4139,7 +4139,7 @@ index 4e3dc77..ce15498 100644
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
-@@ -5268,10 +5484,22 @@ impl Window {
+@@ -5273,10 +5489,22 @@ impl Window {
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
              painted_images_index: self.next_frame.painted_images.len(),
@@ -4163,7 +4163,7 @@ index 4e3dc77..ce15498 100644
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5319,6 +5547,7 @@ impl Window {
+@@ -5324,6 +5552,7 @@ impl Window {
              &self.rendered_frame.painted_images
                  [range.start.painted_images_index..range.end.painted_images_index],
          );
@@ -4171,7 +4171,7 @@ index 4e3dc77..ce15498 100644
      }
  
      /// Push a text style onto the stack, and call a function with that style active.
-@@ -5821,6 +6050,9 @@ impl Window {
+@@ -5826,6 +6055,9 @@ impl Window {
                  .accessed_element_states
                  .truncate(index.accessed_element_states_index);
              self.text_system.truncate_layouts(index.line_layout_index);
@@ -4181,7 +4181,7 @@ index 4e3dc77..ce15498 100644
          }
          result
      }
-@@ -6092,7 +6324,7 @@ impl Window {
+@@ -6097,7 +6329,7 @@ impl Window {
              absolute_offset,
              prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
              paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -4190,7 +4190,7 @@ index 4e3dc77..ce15498 100644
          });
      }
  
-@@ -7546,7 +7778,7 @@ impl Window {
+@@ -7551,7 +7783,7 @@ impl Window {
              _ => self.last_input_modality,
          };
          if self.last_input_modality != old_modality {
@@ -4199,7 +4199,7 @@ index 4e3dc77..ce15498 100644
          }
  
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -7637,12 +7869,12 @@ impl Window {
+@@ -7642,12 +7874,12 @@ impl Window {
                      if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                          cx.active_drag.take();
                      }
@@ -4214,7 +4214,7 @@ index 4e3dc77..ce15498 100644
                      PlatformInput::FileDrop(FileDropEvent::Ended)
                  }
              },
-@@ -7731,7 +7963,7 @@ impl Window {
+@@ -7736,7 +7968,7 @@ impl Window {
          if self.platform_window.start_external_drag(&payload)
              && cx.hand_active_drag_to_platform(self.handle.window_id())
          {
@@ -4223,7 +4223,7 @@ index 4e3dc77..ce15498 100644
          }
      }
  
-@@ -7895,6 +8127,7 @@ impl Window {
+@@ -7900,6 +8132,7 @@ impl Window {
          // special purposes, such as detecting events outside of a given Bounds.
          for listener in &mut mouse_listeners {
              let listener = listener.as_mut().unwrap();
@@ -4231,7 +4231,7 @@ index 4e3dc77..ce15498 100644
              listener(event, DispatchPhase::Capture, self, cx);
              if !cx.propagate_event {
                  break;
-@@ -7905,6 +8138,7 @@ impl Window {
+@@ -7910,6 +8143,7 @@ impl Window {
          if cx.propagate_event {
              for listener in mouse_listeners.iter_mut().rev() {
                  let listener = listener.as_mut().unwrap();
@@ -4239,7 +4239,7 @@ index 4e3dc77..ce15498 100644
                  listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      break;
-@@ -7918,12 +8152,12 @@ impl Window {
+@@ -7923,12 +8157,12 @@ impl Window {
              if event.is::<MouseMoveEvent>() {
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
@@ -4254,7 +4254,7 @@ index 4e3dc77..ce15498 100644
              }
          }
  
-@@ -8232,6 +8466,7 @@ impl Window {
+@@ -8237,6 +8471,7 @@ impl Window {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
  
              for key_listener in node.key_listeners.clone() {
@@ -4262,7 +4262,7 @@ index 4e3dc77..ce15498 100644
                  key_listener(event, DispatchPhase::Capture, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8244,6 +8479,7 @@ impl Window {
+@@ -8249,6 +8484,7 @@ impl Window {
              // Handle low level key events
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for key_listener in node.key_listeners.clone() {
@@ -4270,7 +4270,7 @@ index 4e3dc77..ce15498 100644
                  key_listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8264,6 +8500,7 @@ impl Window {
+@@ -8269,6 +8505,7 @@ impl Window {
          for node_id in dispatch_path.iter().rev() {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for listener in node.modifiers_changed_listeners.clone() {
@@ -4278,7 +4278,7 @@ index 4e3dc77..ce15498 100644
                  listener(event, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8501,6 +8738,7 @@ impl Window {
+@@ -8506,6 +8743,7 @@ impl Window {
                  if action_type == any_action.type_id() {
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4286,7 +4286,7 @@ index 4e3dc77..ce15498 100644
                      listener(any_action, DispatchPhase::Capture, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -8525,6 +8763,7 @@ impl Window {
+@@ -8530,6 +8768,7 @@ impl Window {
                      cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4294,7 +4294,7 @@ index 4e3dc77..ce15498 100644
                      listener(any_action, DispatchPhase::Bubble, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9021,11 +9260,7 @@ impl Window {
+@@ -9026,11 +9265,7 @@ impl Window {
          action: accesskit::Action,
          listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
      ) {
@@ -4307,7 +4307,7 @@ index 4e3dc77..ce15498 100644
      }
  
      #[cfg(not(target_family = "wasm"))]
-@@ -9037,6 +9272,7 @@ impl Window {
+@@ -9042,6 +9277,7 @@ impl Window {
              let mut matched = false;
              for (action, listener) in &mut listeners {
                  if *action == request.action {
@@ -4315,7 +4315,7 @@ index 4e3dc77..ce15498 100644
                      listener(extra_data, self, cx);
                      matched = true;
                  }
-@@ -9104,7 +9340,7 @@ impl Window {
+@@ -9109,7 +9345,7 @@ impl Window {
                  None
              }
          };

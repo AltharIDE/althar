@@ -121,6 +121,12 @@ pub enum ToHelper {
         page: PageId,
         url: String,
     },
+    /// An agent is at work on it, or no longer: a page that asks to stay is left all the same as an agent's action leaves
+    /// it, where the person's own leaving is the page's to stop.
+    Working {
+        page: PageId,
+        working: bool,
+    },
     /// `back`, `forward`, `reload` or `stop`.
     Move {
         page: PageId,
@@ -207,6 +213,10 @@ pub enum ToHelper {
     Shown {
         page: PageId,
         shown: bool,
+    },
+    /// A page nobody looks at makes no sound.
+    Muted {
+        page: PageId,
     },
     /// A DevTools protocol message for the page (`{"id":…,"method":…,"params":…}`), as Electron's
     /// `webContents.debugger.sendCommand` sends one.

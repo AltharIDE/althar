@@ -275,8 +275,12 @@ pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
         || window
             .context_stack()
             .iter()
-            // A terminal's keys are its shell's.
-            .any(|context| context.contains("Input") || context.contains("AltharTerminal"))
+            // A terminal's keys are its shell's, and an answer's its card's: the web's is an `input` too.
+            .any(|context| {
+                context.contains("Input")
+                    || context.contains("AltharTerminal")
+                    || context.contains(althar_kit_thread::CHOICE)
+            })
 }
 
 #[cfg(test)]

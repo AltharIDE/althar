@@ -80,7 +80,7 @@ impl Connections {
                 if this.connected_https(&id).as_ref() != Some(&target) {
                     return Err(said.connection_changed.to_owned());
                 }
-                (this.options.open_page)(&page.url);
+                (this.options.open_page)(&page.url).await?;
                 match page.wait {
                     Some(wait) => wait.await.map_err(failed),
                     None => Ok(()),

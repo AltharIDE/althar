@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_web::frames::Frames;
@@ -355,6 +355,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         ToHelper::Resize { page, .. }
         | ToHelper::Navigate { page, .. }
         | ToHelper::Move { page, .. }
+        | ToHelper::Working { page, .. }
         | ToHelper::Mouse { page, .. }
         | ToHelper::Accessible { page, .. }
         | ToHelper::Ways { page, .. }
@@ -365,6 +366,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Text { page, .. }
         | ToHelper::Focus { page, .. }
         | ToHelper::Shown { page, .. }
+        | ToHelper::Muted { page }
         | ToHelper::Devtools { page, .. }
         | ToHelper::Answer { page, .. }
         | ToHelper::Chosen { page, .. }
@@ -436,6 +438,7 @@ fn handle(message: ToHelper) {
                 fell: Mutex::new(None),
                 ways: Mutex::new(ways),
                 sent: Mutex::new(None),
+                working: AtomicBool::new(false),
                 setting_out: Mutex::default(),
                 stands_at: Mutex::default(),
             });
@@ -478,6 +481,9 @@ fn handle(message: ToHelper) {
                 }
             });
         }
+        ToHelper::Working { page, working } => with_page(page, |_, shared| {
+            shared.working.store(working, Ordering::SeqCst)
+        }),
         ToHelper::Navigate { page, url } => with_page(page, |browser, _| {
             if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&text(&url)));
@@ -671,6 +677,7 @@ fn handle(message: ToHelper) {
         }),
         ToHelper::Focus { page, focused } => host(page, |host| host.set_focus(i32::from(focused))),
         ToHelper::Shown { page, shown } => host(page, |host| host.was_hidden(i32::from(!shown))),
+        ToHelper::Muted { page } => host(page, |host| host.set_audio_muted(1)),
         ToHelper::Devtools { page, message } => host(page, |host| {
             host.send_dev_tools_message(Some(message.as_bytes()));
         }),

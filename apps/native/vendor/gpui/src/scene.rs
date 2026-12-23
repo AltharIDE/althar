@@ -94,6 +94,8 @@ pub struct Scene {
     overlaps: bool,
     /// Whether it is being put together again: a group in which one thing is over another is then drawn as one.
     regrouping: bool,
+    /// What is drawn so far, as it is.
+    drawn: Vec<Drawn>,
     /// How many groups are drawn as one, and so how many copies of what is under one a renderer keeps.
     pub kept: usize,
     /// What the backdrops that lay such a copy back draw ([`BackdropKind::LayBack`]).
@@ -123,8 +125,26 @@ struct Group {
     faded: FadedGroup,
     /// Where it starts among the operations.
     at: usize,
-    /// The copy kept of what is under it, where it is drawn as one: what is in it is then drawn whole.
-    kept: Option<u32>,
+    /// What is laid back over it, where it is drawn as one: what is in it is then drawn whole.
+    under: Option<Under>,
+}
+
+/// What is under a group that fades as one.
+#[derive(Clone, Copy)]
+enum Under {
+    /// One colour, all over it.
+    Flat(Hsla),
+    /// The copy a renderer keeps of it.
+    Copy(u32),
+}
+
+/// Something drawn, as a scene is put together again.
+struct Drawn {
+    bounds: Bounds<ScaledPixels>,
+    order: DrawOrder,
+    kind: PrimitiveKind,
+    /// Where it is one opaque colour, and which.
+    plain: Option<(Bounds<ScaledPixels>, Hsla)>,
 }
 
 /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
@@ -325,7 +345,7 @@ impl Scene {
 
     /// Starts what fades as one, until [`Self::end_group`]: where nothing in it is over another, each thing is drawn as
     /// opaque as it is there. Else what is under it is kept, it is drawn whole, and what was under it is laid back over it,
-    /// as opaque as it isn't.
+    /// as opaque as it isn't; where that is one colour, by that colour, and nothing is kept.
     pub(crate) fn start_group(&mut self, opacity: f32, fade: Option<Fade>) {
         let faded = FadedGroup {
             opacity,
@@ -335,7 +355,7 @@ impl Scene {
         self.groups.push(Group {
             faded: faded.clone(),
             at: self.paint_operations.len(),
-            kept: None,
+            under: None,
         });
         self.paint_operations
             .push(PaintOperation::StartGroup(faded));
@@ -402,42 +422,72 @@ impl Scene {
 
     /// Starts a group as the scene is put together again.
     fn regroup(&mut self, faded: &FadedGroup) {
-        let kept = faded.overlap.map(|bounds| {
+        let under = faded.overlap.map(|bounds| {
+            if let Some(colour) = self.flat_under(outset_to_pixels(bounds)) {
+                return Under::Flat(colour);
+            }
             let kept = self.kept as u32;
             self.kept += 1;
             self.insert_backdrop(BackdropKind::Keep(kept), bounds);
-            kept
+            Under::Copy(kept)
         });
         self.groups.push(Group {
             faded: faded.clone(),
             at: 0,
-            kept,
+            under,
         });
     }
 
     fn end_regrouped(&mut self) {
-        let Some(Group { faded, kept, .. }) = self.groups.pop() else {
+        let Some(Group { faded, under, .. }) = self.groups.pop() else {
             return;
         };
-        let Some((group, bounds)) = kept.zip(faded.overlap) else {
+        let Some((under, bounds)) = under.zip(faded.overlap) else {
             return;
         };
         let bounds = outset_to_pixels(bounds);
-        let from = self.strips.len() as u32;
         let strips = match &faded.fade {
             None => vec![(bounds, faded.opacity)],
             Some(fade) => fade.all_strips(bounds, Fade::STEP),
         };
-        self.strips
-            .extend(strips.into_iter().filter_map(|(bounds, opacity)| {
-                let opacity = match faded.fade {
-                    None => 1. - opacity,
-                    Some(_) => 1. - opacity * faded.opacity,
-                };
-                (opacity > 0.).then_some(BackdropStrip { bounds, opacity })
-            }));
-        let to = self.strips.len() as u32;
-        self.insert_backdrop(BackdropKind::LayBack { group, from, to }, bounds);
+        let strips = strips.into_iter().filter_map(|(bounds, opacity)| {
+            let opacity = match faded.fade {
+                None => 1. - opacity,
+                Some(_) => 1. - opacity * faded.opacity,
+            };
+            (opacity > 0.).then_some(BackdropStrip { bounds, opacity })
+        });
+        match under {
+            Under::Flat(colour) => {
+                for BackdropStrip { bounds, opacity } in strips {
+                    let laid = Quad {
+                        bounds,
+                        content_mask: ContentMask { bounds },
+                        background: colour.opacity(opacity).into(),
+                        ..Quad::default()
+                    };
+                    if let Some(order) = self.order_of(bounds, PrimitiveKind::Quad) {
+                        self.push_primitive(laid.into(), order);
+                    }
+                }
+            }
+            Under::Copy(group) => {
+                let from = self.strips.len() as u32;
+                self.strips.extend(strips);
+                let to = self.strips.len() as u32;
+                self.insert_backdrop(BackdropKind::LayBack { group, from, to }, bounds);
+            }
+        }
+    }
+
+    /// The colour of all that shows in `bounds` so far, where it is one: a plain box over all else there.
+    fn flat_under(&self, bounds: Bounds<ScaledPixels>) -> Option<Hsla> {
+        // Of those with one place in the drawing order, the kind drawn last is on top, and of a kind the last painted.
+        let (whole, colour) = (self.drawn.iter())
+            .filter(|it| !it.bounds.intersect(&bounds).is_empty())
+            .max_by_key(|it| (it.order, it.kind))?
+            .plain?;
+        (whole.intersect(&bounds) == bounds).then_some(colour)
     }
 
     fn insert_backdrop(&mut self, kind: BackdropKind, bounds: Bounds<ScaledPixels>) {
@@ -457,7 +507,7 @@ impl Scene {
 
     /// The groups being painted that aren't drawn as one: how opaque all in them is, and what else fades it.
     fn fading(&self) -> Option<(f32, SmallVec<[&Fade; 2]>)> {
-        let mut each = (self.groups.iter()).filter(|group| group.kept.is_none());
+        let mut each = (self.groups.iter()).filter(|group| group.under.is_none());
         let first = each.next()?;
         let mut opacity = first.faded.opacity;
         let mut fades: SmallVec<[&Fade; 2]> = first.faded.fade.iter().collect();
@@ -944,6 +994,10 @@ impl Scene {
             | Primitive::NativeView(_) => return,
         };
         self.push_primitive(posed(&self.loops, &[], &looped), order);
+        // What a loop moves is anywhere on its way.
+        if let Some(drawn) = self.drawn.last_mut() {
+            (drawn.bounds, drawn.plain) = (covered(&self.loops, &looped, 0), None);
+        }
         let mut within = Some(looped.within);
         while let Some(one) = within {
             self.loops[one].painted += 1;
@@ -953,6 +1007,17 @@ impl Scene {
     }
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
+        if self.regrouping {
+            self.drawn.push(Drawn {
+                bounds: primitive.clipped_bounds(),
+                order,
+                kind: primitive.kind(),
+                plain: match &primitive {
+                    Primitive::Quad(quad) => quad.plain(),
+                    _ => None,
+                },
+            });
+        }
         match primitive {
             Primitive::Backdrop(backdrop) => self.backdrops.push(Backdrop { order, ..backdrop }),
             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
@@ -1079,6 +1144,7 @@ impl Scene {
             for range in order {
                 stacked.replay(range, self);
             }
+            stacked.drawn = Vec::new();
             stacked.paint_operations = std::mem::take(&mut self.paint_operations);
             *self = stacked;
         }
@@ -2324,6 +2390,25 @@ pub struct Quad {
     pub rounding: Rounding,
 }
 
+impl Quad {
+    /// Where it is one opaque colour, inside its borders and its corners, and which.
+    fn plain(&self) -> Option<(Bounds<ScaledPixels>, Hsla)> {
+        let colour = self.background.as_solid().filter(|colour| colour.a >= 1.)?;
+        let (corners, borders) = (&self.corner_radii, &self.border_widths);
+        let round = (corners.top_left.max(corners.top_right))
+            .max(corners.bottom_right.max(corners.bottom_left));
+        let edge = (borders.top.max(borders.right)).max(borders.bottom.max(borders.left));
+        // Its rows between the corners: a round box is hardly ever wider in what it holds than these.
+        let (origin, size) = (self.bounds.origin, self.bounds.size);
+        let inner = Bounds {
+            origin: point(origin.x + edge, origin.y + round.max(edge)),
+            size: crate::size(size.width - edge * 2., size.height - round.max(edge) * 2.),
+        };
+        let clip = (self.rounding == Rounding::default()).then_some(self.content_mask.bounds)?;
+        Some((inner.intersect(&clip), colour))
+    }
+}
+
 impl From<Quad> for Primitive {
     fn from(quad: Quad) -> Self {
         Primitive::Quad(quad)
@@ -2984,17 +3069,69 @@ mod tests {
         scene.end_group();
         assert_eq!(drawn(&mut scene), ["1.00", "0.75", "0.75"]);
 
+        // Over one colour, that colour is laid over it, and nothing is kept.
         let mut scene = Scene::default();
         scene.insert_primitive(solid(0., 0., 100.));
         scene.start_group(0.75, None);
         scene.insert_primitive(solid(10., 10., 20.));
         scene.insert_primitive(solid(15., 15., 5.));
         scene.end_group();
+        assert_eq!(drawn(&mut scene), ["1.00", "1.00", "1.00", "0.25"]);
+        let laid = scene.quads[3].bounds;
+        assert_eq!((laid.left().0, laid.right().0), (10., 30.));
+
+        // The last box painted there is the one that shows, though boxes share a place in the drawing order.
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid(0., 0., 100.));
+        scene.insert_primitive(Quad {
+            background: crate::blue().into(),
+            ..solid(0., 5., 90.)
+        });
+        scene.start_group(0.75, None);
+        scene.insert_primitive(solid(10., 10., 20.));
+        scene.insert_primitive(solid(15., 15., 5.));
+        scene.end_group();
+        assert_eq!(drawn(&mut scene).last().map(String::as_str), Some("0.25"));
+        let laid = scene
+            .quads
+            .last()
+            .and_then(|quad| quad.background.as_solid());
+        assert_eq!(laid, Some(crate::blue().opacity(0.25)));
+
+        // Not where something else shows there, or it is seen through, or its corner is there.
+        let seen_through = Quad {
+            background: crate::red().opacity(0.5).into(),
+            ..solid(0., 0., 100.)
+        };
+        let round = Quad {
+            corner_radii: Corners::all(ScaledPixels(15.)),
+            ..solid(0., 0., 100.)
+        };
+        for (ground, on_it) in [
+            (seen_through, solid(90., 90., 5.)),
+            (round, solid(90., 90., 5.)),
+            (solid(0., 0., 100.), solid(28., 10., 20.)),
+        ] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(ground);
+            scene.insert_primitive(on_it);
+            scene.start_group(0.75, None);
+            scene.insert_primitive(solid(10., 10., 20.));
+            scene.insert_primitive(solid(15., 15., 5.));
+            scene.end_group();
+            assert!(drawn(&mut scene).contains(&"keep 0".to_owned()));
+        }
+
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid(0., 0., 100.));
+        scene.insert_primitive(solid(28., 10., 20.));
+        scene.start_group(0.75, None);
+        scene.insert_primitive(solid(10., 10., 20.));
+        scene.insert_primitive(solid(15., 15., 5.));
+        scene.end_group();
         scene.insert_primitive(solid(0., 0., 5.));
-        assert_eq!(
-            drawn(&mut scene),
-            ["1.00", "1.00", "keep 0", "1.00", "1.00", "back 0 [0.25]"]
-        );
+        let last = drawn(&mut scene).split_off(2);
+        assert_eq!(last, ["1.00", "keep 0", "1.00", "1.00", "back 0 [0.25]"]);
         let kept = scene.backdrops[0].bounds;
         assert_eq!((kept.left().0, kept.right().0), (10., 30.));
 

@@ -6,7 +6,8 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use althar_client::elsewhere::model::{SetupAction, SetupTarget, WorkspaceSetup, WslLook};
 use althar_contract::API_VERSION;
@@ -53,8 +54,15 @@ pub fn claims(
     }
 }
 
+/// How long a look at WSL stands for the next.
+const LOOKED: Duration = Duration::from_secs(5);
+
+/// When WSL was looked at last, and what was seen.
+type Seen = Arc<Mutex<Option<(Instant, WslLook)>>>;
+
 pub struct AppSetups {
     setups: Arc<Setups>,
+    seen: Seen,
     /// The setup as last said.
     now: Rc<RefCell<Option<WorkspaceSetup>>>,
     hears: Hearers,
@@ -110,6 +118,7 @@ impl AppSetups {
             }
         });
         Rc::new(AppSetups {
+            seen: Seen::default(),
             setups: Arc::new(setups),
             now,
             hears,
@@ -139,12 +148,23 @@ impl AppSetups {
             .detach();
     }
 
-    /// WSL as it is on this PC; none where this isn't Windows.
-    pub fn wsl(&self) -> Option<BoxedLocal<Result<WslLook, String>>> {
+    /// WSL as it is on this PC, looked at a few seconds apart at most, or afresh; none where this isn't Windows.
+    pub fn wsl(&self, fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
         cfg!(windows).then(|| {
+            let seen = self.seen.clone();
             let looking = self.cx.background_executor().spawn(async move {
+                // A look asked for meanwhile is this one.
+                let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some((at, look)) = seen.as_ref()
+                    && !fresh
+                    && at.elapsed() < LOOKED
+                {
+                    return Ok(look.clone());
+                }
                 let env = std::env::vars().collect();
-                Ok(look_at_wsl(&native_run, &Cancel::new(), &env, true))
+                let look = look_at_wsl(&native_run, &Cancel::new(), &env, true);
+                *seen = Some((Instant::now(), look.clone()));
+                Ok(look)
             });
             looking.boxed_local()
         })
