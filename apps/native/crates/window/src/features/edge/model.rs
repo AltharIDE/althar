@@ -7,22 +7,25 @@
 //! Here it holds what the window's store holds, every project's open cards, while it is followed, and is current as the
 //! store is. Unlike the home, closing it isn't leaving the home: the runtime isn't told the person looked.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use althar_client::Workspace;
 use althar_client::reads::{Watch, keys};
-use althar_contract::{ProjectList, ProjectSummary, Status};
+use althar_contract::{Machine, ProjectList, ProjectSummary, Status};
 use althar_store::wire::CollectionKey;
 
 use crate::data::Holds;
 use crate::data::boards::home_board_of;
 use crate::data::merges::Merges;
+use crate::data::models::{Models, Watching};
 use crate::features::board::work_actions::WorkActions;
 use crate::features::home::glance::{HomeCards, ref_of, waits_of};
 use crate::features::home::needs::{AnsweredCall, ProjectRef, call_kind};
 use crate::model::{Scope, Task};
 use crate::shared::calls::Reply;
+use crate::shared::computers::chat_place::{chat_place, place_refs, watch_machine};
+use crate::shared::models::model_names::ModelNames;
 use crate::shared::tasks::waiting::{ReadyTask, issues_word_of, ready_word_of};
 
 /// How long a call that just came in is said beside the notch.
@@ -86,6 +89,10 @@ pub struct EdgeModel {
     scope: Scope,
     projects: Watch<ProjectList>,
     status: Watch<Status>,
+    /// This computer, for the place of the person's chats on no project; none where the workspace can't be asked.
+    machine: Option<Watch<Machine>>,
+    models: Models,
+    watching: Option<Watching>,
     holds: Holds,
     actions: WorkActions,
     /// Whether it is followed: held of the store, and read.
@@ -110,6 +117,9 @@ impl EdgeModel {
         EdgeModel {
             projects: reads.watch(&keys::projects(), false, told(scope)),
             status: reads.watch(&keys::status(), false, told(scope)),
+            machine: watch_machine(&workspace, false, told(scope)),
+            models: Models::of(&workspace),
+            watching: None,
             holds: Holds::new(workspace.clone()),
             actions: WorkActions::new(workspace.clone(), Merges::of(&workspace, scope), scope),
             workspace,
@@ -131,6 +141,11 @@ impl EdgeModel {
         self.followed = on;
         self.projects.set_shown(on);
         self.status.set_shown(on);
+        if let Some(machine) = &self.machine {
+            machine.set_shown(on);
+        }
+        let told = self.scope.clone();
+        self.watching = on.then(|| self.models.watch(move || told.changed()));
         if on {
             self.refresh();
         } else {
@@ -202,6 +217,21 @@ impl EdgeModel {
 
     pub fn answered(&self) -> &[AnsweredCall] {
         &self.answered
+    }
+
+    /// The place of the person's chats on no project, among the projects a call is listed under.
+    pub fn places(&self) -> HashMap<String, ProjectRef> {
+        let machine = self.machine.as_ref().and_then(Watch::data);
+        place_refs(chat_place(&self.workspace.id, machine.as_deref()).as_ref())
+    }
+
+    /// The models by their names, for who asks.
+    pub fn names(&self) -> ModelNames {
+        let (known, status) = (self.models.known(), self.status.data());
+        ModelNames::new(
+            known.as_ref().map(|known| known.as_slice()),
+            status.as_ref().map(|status| status.agents.as_slice()),
+        )
     }
 
     /// An agent by its name, as the workspace's status lists it; its id before that is read.

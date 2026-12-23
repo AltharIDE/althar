@@ -18,8 +18,8 @@ use althar_kit::{
     primitives::{
         Button, ButtonSize, ButtonVariant, Caret, ChangeCheck, ChangedFile, Checks, Delta,
         Disclosure, DisclosureTrigger, FileChanges, Fold, LinkButton, LiveDot, MergeFeel,
-        MergeFeelStage, ModelInfo, ModelList, OpenWith, Opening, Pressable, Problem, ProblemSize,
-        ProblemWords,
+        MergeFeelStage, MergeTarget, ModelInfo, ModelList, OpenWith, Opening, Pressable, Problem,
+        ProblemSize, ProblemWords,
     },
     slot::Slotted,
 };
@@ -235,7 +235,14 @@ fn link(id: ElementId, url: String, name: Option<String>, classes: &'static str)
 
 /// Its pull requests, each the one link to its host, with where it stands where it isn't open; work with none: its
 /// branch, what of it isn't pushed, and, where Althar can't open its pull request, the host's page for one.
-fn head(id: &ElementId, props: &ChangeSetProps, push: Option<AnyElement>) -> El {
+fn head(
+    id: &ElementId,
+    props: &ChangeSetProps,
+    push: Option<AnyElement>,
+    feel: &MergeFeel,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
     let t = &words().kit.outputs.change_set;
     let state = props.state;
     let several = props.prs.len() > 1;
@@ -285,19 +292,19 @@ fn head(id: &ElementId, props: &ChangeSetProps, push: Option<AnyElement>) -> El 
                 .tag("p")
                 .child(title)
                 .when_some(said.filter(|_| i == 0), |line, said| {
-                    line.child(
-                        el(&SET, "state")
-                            .tag("span")
-                            .attr("data-merge-target", "words")
-                            .text(said)
-                            .when(state == ChangeState::Merged, |words| {
-                                words.child(
-                                    el(&SET, "merged")
-                                        .tag("svg")
-                                        .styling(Icon::new(IconName::Check).size(11.)),
-                                )
-                            }),
-                    )
+                    // Where a merge goes once pressed, and what fills as it lands.
+                    let words = el(&SET, "state")
+                        .tag("span")
+                        .attr("data-merge-target", "words")
+                        .text(said)
+                        .when(state == ChangeState::Merged, |words| {
+                            words.child(
+                                el(&SET, "merged")
+                                    .tag("svg")
+                                    .styling(Icon::new(IconName::Check).size(11.)),
+                            )
+                        });
+                    line.element(feel.target(MergeTarget::Words, words, window, cx))
                 })
         }));
     }
@@ -1021,7 +1028,7 @@ fn feel_of(state: ChangeState) -> Option<MergeFeelStage> {
 }
 
 impl RenderOnce for ChangeSet {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.outputs.change_set;
         let id = self.id;
         let props = self.props;
@@ -1039,7 +1046,8 @@ impl RenderOnce for ChangeSet {
             .as_ref()
             .is_some_and(|needs| needs.iter().any(|need| &*need.kind == "checks"));
         let root = name_of(props.prs.first().map_or("", |pr| &pr.repo)).to_owned();
-        let head = head(&id, &props, self.push);
+        let feel = MergeFeel::new((id.clone(), "feel"), feel_of(props.state));
+        let head = head(&id, &props, self.push, &feel, window, cx);
         let needs = props
             .needs
             .clone()
@@ -1143,7 +1151,7 @@ impl RenderOnce for ChangeSet {
                 )
         });
         let label = props.label.clone().unwrap_or_else(|| t.label.into());
-        el(&SET, "change")
+        let card = el(&SET, "change")
             .tag("article")
             // Its own id: a container is measured by it, for its queries.
             .id(id.clone())
@@ -1152,7 +1160,8 @@ impl RenderOnce for ChangeSet {
             .refine(&self.style)
             .child(decide)
             .when_some(files_part, |card, files| card.child(files))
-            .element(MergeFeel::new((id, "feel"), feel_of(props.state)))
+            .element(feel.clone());
+        feel.felt("change", card, window, cx)
     }
 }
 
@@ -1163,6 +1172,59 @@ mod tests {
 
     use super::*;
     use crate::harness::{app, frame, open};
+
+    /// Pressed, its Merge goes up as a dot into the words that say where it stands, and the card dips as it lands: the
+    /// feel finds the Merge among its actions, which the card's consumer makes.
+    #[test]
+    fn its_merge_goes_into_its_words_and_the_card_dips_as_it_lands() {
+        use althar_kit::primitives::{MergeButton, MergeStanding};
+        let mut app = app();
+        let state = std::rc::Rc::new(std::cell::Cell::new("ready"));
+        let now = state.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = now.get();
+            let props: ChangeSetProps = serde_json::from_value(json!({
+                "state": if said == "merging" { "ready" } else { said },
+                "host": { "name": "GitHub", "brand": "github" },
+                "prs": [{ "repo": "kestrel/api", "number": 1, "url": "https://github.test/kestrel/api/pull/1", "files": [] }],
+            }))
+            .expect("props");
+            let mut card = ChangeSet::new("change", props);
+            if matches!(said, "ready" | "merging") {
+                let merge = MergeButton::new("merge")
+                    .standing((said == "merging").then_some(MergeStanding::Merging))
+                    .on_merge(|_, _| {});
+                card = card.actions([merge.into_any_element()]);
+            }
+            div().w(px(420.)).child(card).into_any_element()
+        });
+        let part = |name: &str, cx: &mut gpui_kit::VisualTestContext| {
+            let parts = cx.update(|window, _| althar_kit::observe::parts(window));
+            (parts.into_iter().find(|part| part.name == name)).map(|part| part.bounds)
+        };
+        frame(cx);
+        state.set("merging");
+        frame(cx);
+        state.set("queued");
+        let mut dot = Vec::new();
+        for _ in 0..60 {
+            crate::harness::after(std::time::Duration::from_millis(16), cx);
+            dot.extend(part("dot", cx).map(|at| f32::from(at.center().y)));
+        }
+        let (from, to) = (dot.first().copied(), dot.last().copied());
+        assert!(
+            from.zip(to).is_some_and(|(from, to)| to < from - 5.),
+            "{dot:?}"
+        );
+        let rests = part("change", cx).expect("the card").origin.y;
+        state.set("merged");
+        let mut lowest = rests;
+        for _ in 0..20 {
+            crate::harness::after(std::time::Duration::from_millis(16), cx);
+            lowest = lowest.max(part("change", cx).expect("the card").origin.y);
+        }
+        assert!(lowest > rests + px(0.5), "{lowest} {rests}");
+    }
 
     /// Its pull request, a link on the web, is where Tab goes first.
     #[test]

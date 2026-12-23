@@ -617,6 +617,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     Chromium puts its edges and its borders on whole pixels there; it was drawn between them, as what a transform scales
     is, its edges blurred. `PaintScale::zoomed` says which a scale is; what a transform draws in a zoom, or round one,
     is as it was.
+135. **A word that breaks where its line ends counts whole in its min-content width** (`gpui`). CSS's `overflow-wrap:
+    break-word` breaks a word too wide for its line as `anywhere` does, but what holds it is never narrower than its
+    longest word: only `anywhere` counts a letter there. `OverflowWrap` gains `BreakWord`.
 136. **What Tab reaches keeps clear of its scroller's `scroll-padding`** (`gpui`). What Tab reached was scrolled to the
     scroller's own edge, or its middle, so in a thread it stood under the fade at the top, and 15 px from where Chromium
     puts it. `Style` gains `scroll_padding`, and the box a stop is brought into view in is what that leaves, for one taller
@@ -624,6 +627,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
     whole disc. It is posed by the app's clock, as for the screen.
+140. **Words that start from the right are set from there on Windows** (`gpui_platform_windows`). DirectWrite set every
+    line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
+    and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
+    from the right is set from there.
 143. **A character no font of the words' has is drawn in Chromium's** (`cosmic-text`, `gpui_renderer_wgpu`). On Linux it was
     looked for in a list of families by its script, Noto's first, so Hebrew stood in another font than the web's wherever
     both were installed. Chromium takes the generic family the stack ends in (`sans-serif`, `monospace`), then its standard

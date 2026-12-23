@@ -279,7 +279,7 @@ chooses to; it is written with no GPUI in it so it can be.
   (`e2e/lessMotion.spec.ts`). **A known difference:** Windows' contrast themes.
   Chromium puts a page in the theme's own colours by itself (forced colours);
   Althar asks for nothing there and has no style for it, and the native app
-  keeps its own colours.
+  keeps its own colours. The others are in [what is left](native/left.md).
 - **And what main does that no screen shows:** telemetry and crash reports;
   the lag and frame logs; Linux's window chrome per desktop; file pickers
   through portals; the login item; the seasonal icons and the dock badge;
@@ -670,9 +670,9 @@ a machine without a graphics card needs. The budget leaves out only that
 driver's files: in an hour's use of both apps it also held about 60 MB of
 the window's heap and 78 MB it keeps as a graphics card's memory, which a
 real card's driver keeps off the window's figure. The budget stays as it is.
-Not yet:
-the artifact's room (saving and downloading a whole version), and a comment on
-part of a canvas's document.
+What a person
+can still meet that Electron does and the native app doesn't is
+[listed](native/left.md), line by line, each taken out as it is closed.
 
 An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
 in both apps. With a page open, native holds about 335 MB and its helper

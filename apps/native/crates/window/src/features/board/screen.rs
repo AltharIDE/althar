@@ -182,7 +182,10 @@ impl BoardScreen {
 
     /// Another of the project's views took its place: its lanes start from their tops when it is back.
     pub fn left(&mut self) {
-        self.scrolls = LaneScrolls::default();
+        self.scrolls = LaneScrolls {
+            width: self.scrolls.width.clone(),
+            ..LaneScrolls::default()
+        };
     }
 
     /// Its rows start a plan, hold it, and change its team.
