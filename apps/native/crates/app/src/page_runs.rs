@@ -117,10 +117,13 @@ impl PageRuns {
                 Over {
                     icon: IconName::Stop,
                     words: said.run_not_started.into(),
-                    actions: vec![action(
-                        said.ask_lead,
-                        Rc::new(move |_, cx| me.asks_lead(&host, cx)),
-                    )],
+                    actions: (shown.has_lead())
+                        .then(|| {
+                            let asks: Act = Rc::new(move |_, cx| me.asks_lead(&host, cx));
+                            action(said.ask_lead, asks)
+                        })
+                        .into_iter()
+                        .collect(),
                     on_dismiss: Some(Rc::new(move |_, cx| {
                         lets_be.lets_be();
                         if let Some(pane) = conversation.upgrade().and_then(|shown| shown.pane(cx))
@@ -136,9 +139,10 @@ impl PageRuns {
     /// Whether the lead may have served the page: none of the conversation's runs answered there.
     fn is_no_runs(&self, state: &PageState, cx: &App) -> bool {
         self.conversation.upgrade().is_some_and(|shown| {
-            shown.with_runs(cx, |runs| {
-                runs.is_some_and(|runs| self.again.run(shows(Some(state)), runs).is_none())
-            })
+            shown.has_lead()
+                && shown.with_runs(cx, |runs| {
+                    runs.is_some_and(|runs| self.again.run(shows(Some(state)), runs).is_none())
+                })
         })
     }
 
