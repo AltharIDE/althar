@@ -37,21 +37,21 @@
   {
     "case": "screens-whatsnew--dark/*@*",
     "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels"],
+    "rules": ["boxes", "texts", "pixels", "motion"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
   },
   {
     "case": "screens-whatsnew--from-two-before/*@*",
     "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels"],
+    "rules": ["boxes", "texts", "pixels", "motion"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
   },
   {
     "case": "screens-whatsnew--narrow/*@*",
     "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels"],
+    "rules": ["boxes", "texts", "pixels", "motion"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
   },
@@ -144,6 +144,30 @@
     "component": "Runnables",
     "rules": ["motion"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-canvas--a-page/*@*",
+    "component": "CanvasPanel",
+    "threshold": 1,
+    "area": { "x": 301, "y": 48, "width": 599, "height": 852 },
+    "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-taskface--with-a-canvas/*@*",
+    "component": "TaskFace",
+    "threshold": 1,
+    "area": { "x": 241, "y": 48, "width": 659, "height": 852 },
+    "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-taskface--with-the-browser/*@*",
+    "component": "TaskFace",
+    "threshold": 1,
+    "area": { "x": 241, "y": 82, "width": 659, "height": 818 },
+    "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/browser.spec.ts",
     "by": "native-window-rooms"
   }
 ]
