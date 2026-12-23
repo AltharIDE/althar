@@ -190,5 +190,18 @@
     },
     "reason": "The room left on this disk is read from it, and each app's run writes its own",
     "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*+w1280",
+    "component": "DiskBar",
+    "threshold": 1,
+    "area": {
+      "x": 365,
+      "y": 805,
+      "width": 905,
+      "height": 20
+    },
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
   }
 ]
