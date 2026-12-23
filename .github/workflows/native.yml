@@ -135,6 +135,9 @@ jobs:
           node-version-file: .node-version
       - if: runner.os != 'Linux'
         run: cargo test --locked --release -p althar-shell --no-fail-fast
+      # Whether this computer's connection is counted, as the system says it here: read by eye, as no test can know it.
+      - if: ${{ !cancelled() && runner.os != 'Linux' }}
+        run: cargo test --locked --release -p althar-shell --lib this_computers_connection_is_read_in_time -- --nocapture
       # A notification Windows itself takes, and what it says became of it.
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test --locked --release -p althar-shell --lib toasts -- --ignored --nocapture
