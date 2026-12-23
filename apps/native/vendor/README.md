@@ -527,6 +527,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
     where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
     row is in the overdraw; past it they go, as a page's do.
+115. **A press on X11 shows at once where the window rested** (`gpui_platform_linux`). Frames there come from a timer of
+    ours, so a press waited half a beat on average for no display's sake. A key pressed, or a button let go, brings the next
+    frame forward where the last was shown a beat ago or more, and the ones after beat from there: no two are nearer than
+    they were, and a press let go of before a frame showed it down has one. A key held, whose presses come less than 60 ms
+    apart, keeps the beat it had, and so has no more frames than it had.
 116. **A box with a border or round corners covers its share of its outermost pixels** (`gpui`, `gpui_renderer_wgpu`,
     `gpui_platform_apple`, `gpui_renderer_d3d11`), where a scale leaves it between them. It and the strips it is drawn in
     are over the whole pixels it touches; one whose middle was outside it was left out, and a border there was thinner

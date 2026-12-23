@@ -26,7 +26,9 @@ use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
-use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
+use althar_kit_thread::virtual_blocks::{
+    Block as KitBlock, Blocks, DrawnOf, Ending, VirtualBlocks,
+};
 use althar_kit_thread::you::You;
 use althar_store::screens::Thread;
 use althar_store::wire::CollectionKey;
@@ -51,8 +53,8 @@ use super::talk::TalkModel;
 use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
-use crate::features::browser::host::{opens, opens_links, reopens};
-use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::browser::host::{links, opens, opens_links, reopens};
+use crate::features::browser::opener::{ConversationRuns, Links, PageRun, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -66,6 +68,7 @@ use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, opens_artifact};
 use crate::features::team::ChangesTeam;
+use crate::model::moved;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
@@ -95,7 +98,8 @@ use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::{Block, held_by_failed};
-use crate::shared::thread::host_view::ThreadHost;
+use crate::shared::thread::host_view::{KeptShell, ThreadHost};
+use crate::shared::thread::rows::RowsOf;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
@@ -141,6 +145,24 @@ struct Made {
     draws: Rc<Draws>,
 }
 
+/// What a row of the conversation is drawn from.
+struct Row {
+    of: Rc<RowsOf<CoordinatorSnapshot, Vec<ThreadItem>>>,
+    made: Rc<Made>,
+    at: usize,
+    /// Whether it is the last turn or wait, and what the failed last one holds.
+    last: bool,
+    held: bool,
+}
+
+impl PartialEq for Row {
+    fn eq(&self, other: &Row) -> bool {
+        self.of == other.of
+            && self.made.blocks.get(self.at) == other.made.blocks.get(other.at)
+            && (self.last, self.held) == (other.last, other.held)
+    }
+}
+
 /// The person said something to the coordinator.
 pub struct Said;
 
@@ -159,6 +181,8 @@ pub struct TalkScreen {
     beside: Option<AnyView>,
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
+    /// What the conversation's parts are given, while nothing it is made of moves.
+    shell: KeptShell<(u64, String, Option<String>, Links)>,
     /// What is open beside it, and how wide, over the board where that shows.
     benches: Benches,
     board_place: OverBoard,
@@ -357,6 +381,7 @@ impl TalkScreen {
         let mut screen = TalkScreen {
             beside: None,
             canvas: None,
+            shell: KeptShell::default(),
             benches,
             board_place,
             arrivals: Arrivals::default(),
@@ -1147,6 +1172,15 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// The time the conversation says things relative to, as often as it is said again.
+    fn tick(&self, head: &CoordinatorSnapshot, now: Timestamp) -> i64 {
+        now.as_millisecond()
+            / match self.model.moves(head) {
+                true => SECOND,
+                false => MINUTE,
+            }
+    }
+
     /// Its blocks as of now: the ones it has, where nothing they are made of moved.
     fn made(
         &mut self,
@@ -1156,17 +1190,12 @@ impl TalkScreen {
         cx: &mut Context<TalkScreen>,
     ) -> Rc<Made> {
         let items = &placed.items;
-        let pace = if self.model.moves(head) {
-            SECOND
-        } else {
-            MINUTE
-        };
         let made_of = MadeOf {
             head: Rc::as_ptr(head),
             items: Rc::as_ptr(items),
             heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.model.conversation().pending(),
-            tick: now.as_millisecond() / pace,
+            tick: self.tick(head, now),
         };
         if let Some(made) = &self.made
             && self.made_of.as_ref() == Some(&made_of)
@@ -1338,6 +1367,14 @@ impl Render for TalkScreen {
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
         let roomed = placed.shown.is_empty();
         let unsent = self.unsent.clone();
+        let rows = RowsOf::new(
+            &head,
+            &placed.items,
+            self.heard,
+            self.model.conversation().pending(),
+            self.tick(&head, now),
+        );
+        let (rows_made, rows_held) = (made.clone(), held.clone());
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
                 let me = me.clone();
@@ -1369,6 +1406,20 @@ impl Render for TalkScreen {
                     closing
                 }
             }
+        })
+        // Its blocks; what opens the conversation and what closes it are drawn with it.
+        .drawn_from(move |at| {
+            // What the person said moves between the thread and the queue, by the frame.
+            let moves = |at: usize| matches!(rows_made.blocks.get(at), Some(Block::You(_)));
+            ((1..=count).contains(&at) && !moves(at - 1)).then(|| {
+                DrawnOf::new(Row {
+                    of: rows.clone(),
+                    made: rows_made.clone(),
+                    at: at - 1,
+                    last: Some(at - 1) == last,
+                    held: rows_held.contains(&(at - 1)),
+                })
+            })
         })
         .ending(move |at| {
             if at == 0 || at > count {
@@ -1411,23 +1462,34 @@ impl Render for TalkScreen {
                 cx,
             ),
         });
-        let mut shell = self.opened.shell_of_files();
-        shell.opened_canvas = self.canvas.clone().map(Into::into);
-        let links = cx.weak_entity();
-        let opens_link = move |url: SharedString, cx: &mut App| {
-            let act = ThreadAct::OpenUrl(url.to_string());
-            let _ = links.update(cx, |this, cx| this.act(act, cx));
-        };
-        opens_links(&mut shell, Some(&self.project_id), opens_link, cx);
-        let opens = cx.weak_entity();
-        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
-            let open = OpenCanvas {
-                canvas_id: canvas.canvas_id.to_string(),
-                version: canvas.version,
-                follow: false,
+        let of = (
+            moved(),
+            self.model.thread_id().to_owned(),
+            self.canvas.clone(),
+            links(Some(&self.project_id), cx),
+        );
+        let mut kept = std::mem::take(&mut self.shell);
+        let shell = kept.of(of, || {
+            let mut shell = self.opened.shell_of_files();
+            shell.opened_canvas = self.canvas.clone().map(Into::into);
+            let links = cx.weak_entity();
+            let opens_link = move |url: SharedString, cx: &mut App| {
+                let act = ThreadAct::OpenUrl(url.to_string());
+                let _ = links.update(cx, |this, cx| this.act(act, cx));
             };
-            let _ = opens.update(cx, |this, cx| this.open_canvas(open, cx));
-        }));
+            opens_links(&mut shell, Some(&self.project_id), opens_link, cx);
+            let opens = cx.weak_entity();
+            shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+                let open = OpenCanvas {
+                    canvas_id: canvas.canvas_id.to_string(),
+                    version: canvas.version,
+                    follow: false,
+                };
+                let _ = opens.update(cx, |this, cx| this.open_canvas(open, cx));
+            }));
+            shell
+        });
+        self.shell = kept;
         under(
             el(&STYLES, "coordinatorFace")
                 .element(ThreadShellProvider::new(
