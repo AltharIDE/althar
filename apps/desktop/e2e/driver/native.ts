@@ -763,10 +763,16 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       setSize: async (width, height) => {
         await ask(`resize ${width} ${height}`)
+        // macOS keeps a window no taller than its screen has room for, which a runner's small one may not: there, as Electron's
+        // driver does, the height it was given once it holds still.
+        let last = 0
         await expect
           .poll(async () => {
             const now = await ask('window')
-            return [now.width, now.height]
+            const [high, before] = [Number(now.height), last]
+            last = high
+            const fitted = process.platform === 'darwin' && high < height && high === before
+            return [now.width, fitted ? height : high]
           })
           .toEqual([width, height])
         // Grown where it stood, it may hang off a small display, and its picture leaves out what does.
