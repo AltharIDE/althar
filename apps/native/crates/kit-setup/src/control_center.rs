@@ -1482,9 +1482,7 @@ mod tests {
             let mut app = app();
             let cx = open(&mut app, move |_, _| {
                 let picture = div().size_full().bg(gpui_kit::rgb(0xff0000));
-                DockPreview::new(picture)
-                    .named(held.get())
-                    .into_any_element()
+                DockPreview::new(held.get(), picture).into_any_element()
             });
             cx.update(|_, cx| cx.set_reduce_motion(reduced));
             after(Duration::from_millis(1000), cx);
