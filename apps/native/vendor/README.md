@@ -509,9 +509,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
     read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
     neighbours in the atlas; and is drawn a pixel larger all round, fading out there, where its own picture cut it off.
-114. **A box with a border or round corners covers its share of its outermost pixels** (`gpui_renderer_wgpu`,
-    `gpui_platform_apple`, `gpui_renderer_d3d11`), where a scale leaves it between them. It is drawn over the whole pixels
-    it touches; one whose middle was outside it was left out, and a border there was thinner than Chromium's.
+114. **A box with a border or round corners covers its share of its outermost pixels** (`gpui`, `gpui_renderer_wgpu`,
+    `gpui_platform_apple`, `gpui_renderer_d3d11`), where a scale leaves it between them. It and the strips it is drawn in
+    are over the whole pixels it touches; one whose middle was outside it was left out, and a border there was thinner
+    than Chromium's.
 
 ### What the patches don't do yet
 

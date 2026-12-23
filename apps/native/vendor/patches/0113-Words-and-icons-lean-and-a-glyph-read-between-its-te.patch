@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 09:51:13 +0000
+Date: Wed, 23 Dec 2026 10:05:53 +0000
 Subject: [PATCH] Words and icons lean, and a glyph read between its texels
  shows none of its neighbours
 
