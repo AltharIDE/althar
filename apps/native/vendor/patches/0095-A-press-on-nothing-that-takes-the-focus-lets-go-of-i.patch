@@ -69,10 +69,10 @@ index 7fcc258..2722295 100644
      #[crate::test]
      fn the_end_key_takes_a_list_to_its_end(cx: &mut TestAppContext) {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 52184aa..0c23558 100644
+index 4afca5b..71d3672 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -8002,6 +8002,7 @@ impl Window {
+@@ -8128,6 +8128,7 @@ impl Window {
              return;
          }
  
@@ -80,7 +80,7 @@ index 52184aa..0c23558 100644
          if event.is::<crate::MouseDownEvent>() {
              self.scrolls_by_key.press_starts();
          }
-@@ -8030,6 +8031,18 @@ impl Window {
+@@ -8156,6 +8157,18 @@ impl Window {
  
          self.rendered_frame.mouse_listeners = mouse_listeners;
          if event.is::<crate::MouseDownEvent>() {

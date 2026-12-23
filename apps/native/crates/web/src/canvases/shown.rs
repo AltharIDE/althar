@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -79,6 +80,26 @@ impl Drop for Serves {
                 all.remove(&self.version);
             }
         }
+    }
+}
+
+/// Whether a canvas's page is there to be looked at: once it is painted, each time it loads, and never for a load that
+/// was answered with an error or failed.
+#[derive(Clone, Default)]
+pub struct Seen(Arc<AtomicBool>);
+
+impl Seen {
+    /// Its page was answered with this status, to be painted next.
+    pub fn loaded(&self, status: u16) {
+        self.0.store(status < 400, Ordering::SeqCst);
+    }
+
+    /// Whether what the page says now is that a load of it is there to be looked at: said once a load.
+    pub fn by(&self, event: &PageEvent) -> bool {
+        if matches!(event, PageEvent::Said(FromHelper::Failed { .. })) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+        matches!(event, PageEvent::Frame { .. }) && self.0.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -244,6 +265,27 @@ impl Canvases {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_seen_once_a_load_as_it_is_painted_and_not_where_the_load_failed() {
+        let painted = PageEvent::Frame {
+            width: 1,
+            height: 1,
+            pixels: Arc::default(),
+        };
+        let seen = Seen::default();
+        assert!(!seen.by(&painted), "nothing loaded yet");
+        seen.loaded(200);
+        assert!(!seen.by(&PageEvent::Changed));
+        assert!(seen.by(&painted));
+        assert!(!seen.by(&painted), "said already");
+        // Its file is missing: what is painted is an error's page.
+        seen.loaded(404);
+        assert!(!seen.by(&painted));
+        // Loaded again, as the person asks, it is there.
+        seen.loaded(200);
+        assert!(seen.by(&painted));
+    }
 
     #[test]
     fn a_version_is_served_while_a_page_shows_it_and_in_its_own_project_alone() {

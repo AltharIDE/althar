@@ -324,6 +324,7 @@ struct ViewElementState {
 struct ViewElementCacheKey {
     bounds: Bounds<Pixels>,
     content_mask: ContentMask<Pixels>,
+    pointer_events: bool,
     rounded_mask: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     text_style: TextStyle,
     opacity: f32,
@@ -547,6 +548,7 @@ fn prepaint_view(
                 if let Some(mut element_state) = element_state
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
+                    && element_state.cache_key.pointer_events == window.pointer_events
                     && element_state.cache_key.rounded_mask == window.rounded_mask
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
@@ -585,6 +587,7 @@ fn prepaint_view(
                         cache_key: ViewElementCacheKey {
                             bounds,
                             content_mask,
+                            pointer_events: window.pointer_events,
                             rounded_mask: window.rounded_mask,
                             text_style,
                             opacity,

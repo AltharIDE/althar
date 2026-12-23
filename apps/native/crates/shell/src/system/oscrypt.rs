@@ -4,6 +4,8 @@
 //! - **Linux** `v11`: AES-128-CBC, PKCS#7, an IV of sixteen spaces, with a key made by PBKDF2-HMAC-SHA1 from a password
 //!   the keyring keeps for the app (`saltysalt`, one round). `v10` is the same with Chromium's fixed password,
 //!   `peanuts`: what it seals with where there is no keyring, which Althar never accepts.
+//!   `v12`, in a Flatpak: AES-256-GCM, with a key made by HKDF-SHA256 from the secret the Secret portal keeps for the app
+//!   (`system::secret_portal`).
 //! - **macOS** `v10`: the same cipher, with the password the Keychain keeps for the app, and 1003 rounds.
 //! - **Windows** `v10`: AES-256-GCM with a key the profile's `Local State` keeps sealed by DPAPI (`system::sealing`).
 //!
@@ -135,6 +137,45 @@ pub fn open(key: &[u8; 16], sealed: &[u8]) -> Option<Vec<u8>> {
     Some(plain)
 }
 
+/// The key Chromium makes from the Secret portal's secret for the app.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn portal_key(secret: &[u8]) -> [u8; 32] {
+    use ring::hkdf::{HKDF_SHA256, Salt};
+    let mut key = [0u8; 32];
+    Salt::new(HKDF_SHA256, b"fdo_portal_secret_salt")
+        .extract(secret)
+        .expand(&[b"HKDF-SHA-256 AES-256-GCM"], HKDF_SHA256)
+        .and_then(|made| made.fill(&mut key))
+        .expect("SHA-256 gives as many bytes as the key has");
+    key
+}
+
+const NONCE: usize = 12;
+
+/// Seals `plain` with AES-256-GCM under `tag` (Windows' `v10`, a Flatpak's `v12`): a nonce made for it, then the seal.
+pub fn seal_gcm(tag: &[u8; 3], key: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut nonce = [0u8; NONCE];
+    SystemRandom::new().fill(&mut nonce).ok()?;
+    let sealing = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
+    let mut body = plain.to_vec();
+    let nonce_of = Nonce::assume_unique_for_key(nonce);
+    (sealing.seal_in_place_append_tag(nonce_of, Aad::empty(), &mut body)).ok()?;
+    Some([&tag[..], &nonce, &body].concat())
+}
+
+/// Opens what [`seal_gcm`] sealed; nothing where the key doesn't open it.
+pub fn open_gcm(key: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    let (nonce, body) = sealed.get(3..)?.split_at_checked(NONCE)?;
+    let opening = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
+    let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
+    let mut body = body.to_vec();
+    let plain = opening.open_in_place(nonce, Aad::empty(), &mut body).ok()?;
+    Some(plain.to_vec())
+}
+
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
@@ -152,6 +193,31 @@ mod tests {
         assert_eq!(open(&key, &sealed).as_deref(), Some(&b"the token"[..]));
         assert_eq!(seal(b"v11", &key, b"the token"), sealed);
         assert_eq!(open(&key_from(b"another", LINUX_ROUNDS), &sealed), None);
+    }
+
+    #[test]
+    fn makes_a_flatpaks_key_as_hkdf_does_and_seals_with_it_as_no_other_key_opens() {
+        // Python's hmac over the bytes 0 to 63, with Chromium's salt and info (RFC 5869).
+        let secret: Vec<u8> = (0..64).collect();
+        let key = portal_key(&secret);
+        let hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(
+            hex,
+            "39ba5df998f8f1c032fac27b67d7359f8feda53482637745b35e4778295d32e7"
+        );
+        // Sealed as Chromium's encryptor lays it out, by Python's cryptography: the tag, a nonce of twelve, the seal.
+        let elsewhere = STANDARD
+            .decode("djEyAAECAwQFBgcICQoLR43ZdDO/R2dX/4d1S7u4stlDrpFEAEdEnw==")
+            .unwrap();
+        assert_eq!(
+            open_gcm(&key, &elsewhere).as_deref(),
+            Some(&b"the token"[..])
+        );
+        let sealed = seal_gcm(b"v12", &key, b"the token").unwrap();
+        assert_eq!(format_of(&sealed), Format::V12);
+        assert_eq!(open_gcm(&key, &sealed).as_deref(), Some(&b"the token"[..]));
+        assert_eq!(open_gcm(&portal_key(b"another"), &sealed), None);
+        assert_eq!(open_gcm(&key, b"v12short"), None);
     }
 
     #[test]
