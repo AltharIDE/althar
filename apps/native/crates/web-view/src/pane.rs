@@ -367,9 +367,10 @@ impl PagePane {
         if let Some(page) = &self.page {
             window.focus(&page.focus_handle(cx), cx);
         }
+        let holding = beside.holds(&owner);
         let pointing = cx
             .background_executor()
-            .spawn(async move { beside.person_point(&owner) });
+            .spawn(async move { beside.person_points_with(&owner, holding) });
         cx.spawn(async move |this, cx| {
             let pointed = pointing.await;
             let _ = this.update(cx, |this, cx| {

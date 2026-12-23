@@ -1903,6 +1903,51 @@ mod tests {
         assert_eq!(at_list(&list), 320.);
     }
 
+    /// A press on nothing that takes the focus lets go of it, and the keys scroll what was pressed; one that says it leaves
+    /// the focus alone does.
+    #[crate::test]
+    fn a_press_on_nothing_lets_the_focus_go(cx: &mut TestAppContext) {
+        let list = ScrollHandle::new();
+        let field = cx.update(|cx| cx.focus_handle());
+        let shows = {
+            let (list, field) = (list.clone(), field.clone());
+            move || {
+                let field = div()
+                    .track_focus(&field)
+                    .size(px(20.))
+                    .on_key_down(|_, _, cx| cx.stop_propagation());
+                let leaves = div()
+                    .id("leaves")
+                    .size(px(20.))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+                div()
+                    .child(field)
+                    .child(leaves)
+                    .child(
+                        div()
+                            .id("list")
+                            .size(px(100.))
+                            .overflow_y_scroll()
+                            .track_scroll(&list)
+                            .child(div().h(px(400.))),
+                    )
+                    .into_any_element()
+            }
+        };
+        let cx = shown(ScrollbarLook::Classic, cx, shows);
+        let press = |cx: &mut VisualTestContext, y: f32| {
+            cx.simulate_click(at(10., y), Modifiers::default());
+            cx.update(|window, cx| window.focused(cx).is_some())
+        };
+        assert!(press(cx, 10.));
+        assert!(press(cx, 30.));
+        key(cx, "down");
+        assert_eq!(f32::from(list.offset().y), 0.);
+        assert!(!press(cx, 80.));
+        key(cx, "down");
+        assert_eq!(f32::from(list.offset().y), -40.);
+    }
+
     /// A list goes to its end though it has guessed where that is.
     #[crate::test]
     fn the_end_key_takes_a_list_to_its_end(cx: &mut TestAppContext) {

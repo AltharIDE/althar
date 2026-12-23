@@ -871,21 +871,27 @@ impl SettingsScreen {
             "editor-and-browser" => {
                 let (own, host) = (self.own.clone(), state.host.clone());
                 let clearing = self.own.read(|own| own.clearing);
-                draws::editor_and_browser(model, &state.editors, clearing, move |_, cx| {
-                    let Some(cleared) = host.clear_pages() else {
-                        return;
-                    };
-                    own.update(|own| own.clearing = draws::Clearing::Clearing);
-                    let own = own.clone();
-                    cx.spawn(async move |_| {
-                        let now = match cleared.await {
-                            true => draws::Clearing::Cleared,
-                            false => draws::Clearing::No,
+                draws::editor_and_browser(
+                    model,
+                    &state.editors,
+                    |id| state.host.editor_picture(id),
+                    clearing,
+                    move |_, cx| {
+                        let Some(cleared) = host.clear_pages() else {
+                            return;
                         };
-                        own.update(|own| own.clearing = now);
-                    })
-                    .detach();
-                })
+                        own.update(|own| own.clearing = draws::Clearing::Clearing);
+                        let own = own.clone();
+                        cx.spawn(async move |_| {
+                            let now = match cleared.await {
+                                true => draws::Clearing::Cleared,
+                                false => draws::Clearing::No,
+                            };
+                            own.update(|own| own.clearing = now);
+                        })
+                        .detach();
+                    },
+                )
             }
             "about" => {
                 let (goes, frees) = (self.goes.clone(), self.state.clone());

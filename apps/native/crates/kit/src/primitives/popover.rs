@@ -263,7 +263,8 @@ impl RenderOnce for Popover {
         let changer = Changer::new(&kept, props.open, self.on_open_change.clone());
         let shown = changer.shown(cx);
         let trigger_focus =
-            crate::control::focus_handle(&(id.clone(), "trigger").into(), window, cx);
+            crate::control::focus_handle(&(id.clone(), "trigger").into(), window, cx)
+                .tab_stop(true);
         let panel_focus = crate::control::focus_handle(&(id.clone(), "panel").into(), window, cx);
 
         // Escape: a part that takes it first keeps it, the consumer may prevent it, and otherwise it shuts.
@@ -297,10 +298,8 @@ impl RenderOnce for Popover {
         match change {
             Change::Opened => {
                 // Opened by pointing, focus stays where it was: the panel is only being looked at.
-                let return_to = window.focused(cx);
                 kept.update(cx, |kept, _| {
                     kept.took_focus = !pointed;
-                    kept.return_to = return_to;
                 });
                 if !pointed {
                     let (panel, first) = (
@@ -323,7 +322,11 @@ impl RenderOnce for Popover {
                 // it.
                 // Once it has left: Radix's focus scope gives focus back as the panel unmounts, after its exit.
                 if took_focus && !interacted && kept.read(cx).trigger_tracks {
-                    kept.update(cx, |kept, _| kept.giving_back = true);
+                    let left = window.focused(cx);
+                    kept.update(cx, |kept, _| {
+                        kept.giving_back = true;
+                        kept.left = left;
+                    });
                 }
             }
             Change::Same => {}
@@ -361,8 +364,15 @@ impl RenderOnce for Popover {
                 kept.update(cx, |kept, _| kept.giving_back = false);
             }
         } else if kept.read(cx).giving_back {
-            kept.update(cx, |kept, _| kept.giving_back = false);
-            if self.return_focus.as_ref().is_none_or(|wanted| wanted(cx)) {
+            let left = kept.update(cx, |kept, _| {
+                kept.giving_back = false;
+                kept.left.take()
+            });
+            // Unless a press put it elsewhere as the panel went, as Radix's still hears a press outside then.
+            let moved = window
+                .focused(cx)
+                .is_some_and(|now| Some(&now) != left.as_ref());
+            if !moved && self.return_focus.as_ref().is_none_or(|wanted| wanted(cx)) {
                 let trigger = trigger_focus.clone();
                 after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
             }
@@ -469,7 +479,7 @@ impl RenderOnce for Popover {
             });
 
         let panel = pop.shown.then(|| {
-            let theme = cx.theme().tokens;
+            let theme = super::retheme::page(cx);
             let viewport = window.viewport_size();
             let available = placed.get().map(|placed| placed.available);
             let max_width =
@@ -719,6 +729,47 @@ mod tests {
         assert!(panel(cx).is_some(), "it is still going");
         click(stop, cx);
         assert_eq!(stopped.get(), 1);
+    }
+
+    /// Focus goes back to what opened it once it has gone, unless another button was pressed as it went.
+    #[test]
+    fn a_press_elsewhere_as_it_goes_keeps_the_focus() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let trigger = Button::new("trigger", "Listening");
+            gpui_kit::div()
+                .child(
+                    Popover::new("listening", trigger, LABEL)
+                        .child(Button::new("stop", "Stop listening")),
+                )
+                .child(Button::new("again", "Run again"))
+                .into_any_element()
+        });
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+        let again = (nodes(cx).into_iter())
+            .find(|node| node.node.label() == Some("Run again"))
+            .expect("the button")
+            .bounds
+            .center();
+        click(again, cx);
+        let on_again = focused(cx).expect("the button pressed");
+        let at = trigger(cx);
+        // Opened and shut, then the same with the other button pressed as it goes.
+        let mut shut = |presses: bool| {
+            click(at, cx);
+            after(SETTLE, cx);
+            cx.simulate_keystrokes("escape");
+            if presses {
+                assert!(panel(cx).is_some(), "it is still going");
+                click(again, cx);
+            }
+            after(SETTLE, cx);
+            after(SETTLE, cx);
+            assert!(panel(cx).is_none());
+            focused(cx).expect("a button")
+        };
+        assert_ne!(shut(false), on_again);
+        assert_eq!(shut(true), on_again);
     }
 
     /// It opens once the pointer rests on its button, and closes once it has gone.

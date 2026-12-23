@@ -132,7 +132,7 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         // A Linux desktop's proxy script is run here, for the app's own requests too.
         let runs = web.clone();
         net::run_scripts_by(move |script, address| althar_web::pac::run(&runs, script, address));
-        web.through(net::ways_for);
+        web.through(net::ways_for, net::over_tls);
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
@@ -1026,9 +1026,10 @@ impl PageHost for Opening {
                 .unwrap_or_else(|poison| poison.into_inner())
                 .clone(),
         );
-        let ready = cx
-            .background_executor()
-            .spawn(async move { ensure_cef(core) });
+        let ready = move |cx: &mut App| {
+            cx.background_executor()
+                .spawn(async move { ensure_cef(core) })
+        };
         // The page's own, for the board whose Download is pressed in it: known once it is made.
         let drawn: Rc<RefCell<Option<WeakEntity<CanvasPage>>>> = Rc::default();
         let (pressed, downloading) = (drawn.clone(), (canvases.clone(), target.clone()));
@@ -1073,40 +1074,44 @@ impl PageHost for Opening {
             return None;
         }
         let store = core.data.join("artifacts");
-        let found = cx.background_executor().spawn(async move {
-            let (name, bytes) = match at {
-                FileAt::Pieces { name, pieces } => (
-                    name,
-                    Bytes::Pieces {
-                        size: pieces.size,
-                        read: pieces.read,
-                    },
-                ),
-                FileAt::Artifact { manifest, path } => {
-                    let manifest = manifest_at(&store, &manifest)?;
-                    let file = file_in(&manifest, &path)?;
-                    (
-                        name_of(&file.path).to_owned(),
-                        Bytes::At(artifact_path(&store, &file.sha256)),
-                    )
-                }
-            };
-            let photo = heic::is_photo(&name).then(|| match &bytes {
-                Bytes::At(at) => heic::to_jpeg(at),
-                Bytes::Pieces { size, read } => heic::to_jpeg_of(*size, &**read),
+        let asks = move |cx: &mut App| {
+            let (store, at) = (store.clone(), at.clone());
+            let found = cx.background_executor().spawn(async move {
+                let (name, bytes) = match at {
+                    FileAt::Pieces { name, pieces } => (
+                        name,
+                        Bytes::Pieces {
+                            size: pieces.size,
+                            read: pieces.read,
+                        },
+                    ),
+                    FileAt::Artifact { manifest, path } => {
+                        let manifest = manifest_at(&store, &manifest)?;
+                        let file = file_in(&manifest, &path)?;
+                        (
+                            name_of(&file.path).to_owned(),
+                            Bytes::At(artifact_path(&store, &file.sha256)),
+                        )
+                    }
+                };
+                let photo = heic::is_photo(&name).then(|| match &bytes {
+                    Bytes::At(at) => heic::to_jpeg(at),
+                    Bytes::Pieces { size, read } => heic::to_jpeg_of(*size, &**read),
+                });
+                let made = photo.flatten().map(|jpeg| Made {
+                    at: jpeg.path(),
+                    kept: Arc::new(jpeg),
+                });
+                Some(Viewed { name, bytes, made })
             });
-            let made = photo.flatten().map(|jpeg| Made {
-                at: jpeg.path(),
-                kept: Arc::new(jpeg),
-            });
-            Some(Viewed { name, bytes, made })
-        });
-        let ready = cx
-            .background_executor()
-            .spawn(async move { ensure_cef(core) });
+            let ready = cx
+                .background_executor()
+                .spawn(async move { ensure_cef(core) });
+            (found, ready)
+        };
         let web = core.web.clone();
         Some(
-            cx.new(|cx| FilePage::new(web, bundle, found, ready, drawn, cx))
+            cx.new(|cx| FilePage::new(web, bundle, asks, drawn, cx))
                 .into(),
         )
     }
@@ -1120,7 +1125,12 @@ impl PageHost for Opening {
         );
         cx.background_executor()
             .spawn(async move {
-                if let Err(why) = canvases.forget(&project, &canvas) {
+                if !canvases.keeps(&project) {
+                    return;
+                }
+                // A canvas may go before the engine drew anything this time.
+                let cleared = ensure_cef(core).and_then(|()| canvases.forget(&project, &canvas));
+                if let Err(why) = cleared {
                     eprintln!("a deleted canvas's storage wasn't cleared: {why}");
                 }
             })
@@ -1263,7 +1273,7 @@ async fn save_download(
                 words().main.app.canvases.kind(&extension.to_uppercase()),
                 extension,
             );
-            save_as(&folder, &name, kind, cx).await
+            (save_as(&folder, &name, kind, cx).await).map(|at| with_extension(at, extension))
         }
         Saves::Folder => picking(
             PathPromptOptions {
@@ -1281,6 +1291,15 @@ async fn save_download(
         .spawn(async move { canvases.save(&download, &at) })
         .await
         .map(Some)
+}
+
+/// Where a file is saved, by its kind's own extension where the person's name for it has none, as the system's dialog adds
+/// it for Electron's filters.
+fn with_extension(at: PathBuf, extension: &str) -> PathBuf {
+    if at.extension().is_some() {
+        return at;
+    }
+    at.with_extension(extension)
 }
 
 /// What a canvas's view says, as the window hears it; a board's download is the app's own ([`download_board`]).
@@ -1453,4 +1472,17 @@ pub fn clears_all() -> Option<impl FnOnce() -> bool + Send + 'static> {
 #[cfg(feature = "test-hooks")]
 pub fn beside() -> Option<Beside> {
     CORE.get().and_then(|core| core.beside.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_saved_under_a_name_with_no_extension_gets_its_kinds() {
+        let said = |name: &str| with_extension(name.into(), "png").display().to_string();
+        assert_eq!(said("Plan"), "Plan.png");
+        assert_eq!(said("Plan.png"), "Plan.png");
+        assert_eq!(said("Plan.jpeg"), "Plan.jpeg");
+    }
 }

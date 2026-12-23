@@ -305,12 +305,12 @@ impl Canvases {
             .open_at(
                 target,
                 address,
-                PAGE_WIDTH,
-                PAGE_HEIGHT,
+                (PAGE_WIDTH, PAGE_HEIGHT),
                 1.0,
                 move |event| {
                     let _ = tell.send(event);
                 },
+                |_| {},
             )
             .map_err(|_| said.draw_failed)?;
         let done = self

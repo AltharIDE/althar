@@ -394,6 +394,7 @@ pub fn media(window: &Window, cx: &App) -> Media {
     let environment = cx.try_global::<Environment>();
     Media {
         theme: cx.theme().tokens,
+        dark: cx.theme().appearance == crate::theme::Appearance::Dark,
         viewport: environment
             .and_then(|environment| environment.viewport)
             .unwrap_or((f32::from(size.width), f32::from(size.height))),
@@ -3284,7 +3285,8 @@ impl Build {
             .is_some_and(|(ground, _)| ground.is_some())
             .then(|| {
                 let mut bare = look.clone();
-                bare.background = None;
+                // None at all would leave it the rule's own, over the gradients.
+                bare.background = Some(gpui_kit::transparent_black());
                 if let Some(shadows) = &mut bare.shadows {
                     shadows.0.retain(|shadow| shadow.inset);
                 }
@@ -3384,7 +3386,15 @@ impl Build {
                 ],
             }
         });
-        let element = match (host, followed, part.key()) {
+        // A box that scrolls where nothing around it is named is known by its class and its place in the tree: with no
+        // key it couldn't scroll at all.
+        let key = part.key().or_else(|| {
+            let name = scrolls
+                .then(|| part_name(&self.tree, part.node))
+                .flatten()?;
+            Some(ElementId::from((name, part.node as usize)))
+        });
+        let element = match (host, followed, key) {
             // What the component draws of its own is under this element, as far as selectors read it.
             (Host::Styled(component), ..) => Scoped {
                 above: Some(Rc::new(Above {
@@ -4316,6 +4326,32 @@ mod tests {
         assert_eq!((f32::from(max.x), f32::from(max.y)), (0., 30.));
     }
 
+    /// A box that scrolls has its colour under its gradient, once: over it, the gradient wouldn't be seen.
+    #[test]
+    fn a_scrolling_box_paints_its_colour_once_under_its_gradient() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            (El::new().id("scroller"))
+                .style("overflow-y", "auto")
+                .style("height", "200px")
+                .style("width", "100px")
+                .style(
+                    "background",
+                    "radial-gradient(circle, #000, transparent), #fff",
+                )
+                .child(El::new().style("height", "50px"))
+                .into_any_element()
+        });
+        frame(cx);
+        let white = Some(gpui_kit::rgb(0xffffff).into());
+        let grounds = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .filter(|quad| quad.background.as_solid() == white)
+                .count()
+        });
+        assert_eq!(grounds, 1);
+    }
+
     /// A custom property set above a component is what the component reads (`--signal: var(--signal-on-ink)`), and the
     /// theme's own where nothing sets it.
     #[test]
@@ -4781,6 +4817,13 @@ mod tests {
             cx.update(|window, cx| titled::said(window, cx)).as_deref(),
             Some("The whole name")
         );
+        // On one line, whatever room GPUI lays a tooltip out in.
+        let tall = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .map(|quad| quad.bounds.size.height.as_f32() / window.scale_factor())
+                .fold(0., f32::max)
+        });
+        assert!(tall < 30., "{tall}");
         // From the name to the row around it.
         rest(cx, 40., 600);
         assert!(shown(cx));
@@ -7160,6 +7203,32 @@ mod tests {
         assert_eq!(top(cx), rest);
     }
 
+    /// A box that scrolls does so though neither it nor anything around it is named, as Runnables' scripts are.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_overflows_scrolls_with_no_name() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let list = El::new()
+                .style("max-height", "100px")
+                .style("width", "200px")
+                .style("overflow", "auto")
+                .child(seen("first", Role::Heading, "300px"));
+            El::new().child(list).into_any_element()
+        });
+        let rest = bounds_of(cx, Role::Heading).top();
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: inside(10., 10.),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
+        });
+        frame(cx);
+        frame(cx);
+        assert_eq!(bounds_of(cx, Role::Heading).top(), rest - px(60.));
+    }
+
     /// An item that nothing stretches and that is wider at its narrowest than its track (the side panel in a narrow
     /// thread) is as tall as what it holds is at its own width, not at the track's.
     #[cfg(feature = "test-support")]
@@ -7483,6 +7552,21 @@ mod tests {
         frame(cx);
         crate::primitives::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
+    }
+
+    /// What `@media` asks of the theme is answered by the window's, whatever its tokens are laid over with.
+    #[test]
+    fn media_is_dark_in_the_dark_theme() {
+        use crate::theme::{Appearance, Theme};
+        let mut app = app();
+        let cx = open(&mut app, |_, _| El::new().into_any_element());
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let dark = cx.update(|window, cx| {
+                Theme::set(appearance, cx);
+                media(window, cx).dark
+            });
+            assert_eq!(dark, appearance == Appearance::Dark);
+        }
     }
 
     /// An outline follows each corner of its box, and a square one stays square however far out the ring is.
