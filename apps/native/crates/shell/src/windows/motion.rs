@@ -68,9 +68,7 @@ mod mac {
     use std::ptr::NonNull;
 
     use block2::RcBlock;
-    use objc2_app_kit::{
-        NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
-    };
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification};
     use objc2_foundation::NSNotification;
 
     fn asked() -> bool {

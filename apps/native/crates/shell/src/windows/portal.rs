@@ -33,9 +33,13 @@ pub fn scheme_in(value: &zbus::Variant<'_>) -> Option<Scheme> {
 /// `changed` hears the first reading too (none where there is no portal).
 #[cfg(target_os = "linux")]
 pub fn follow_scheme(changed: impl Fn(Option<Scheme>) + Send + 'static) {
-    follow_settings("althar-color-scheme", &[(NAMESPACE, KEY)], move |_, value| {
-        changed(value.and_then(scheme_in));
-    });
+    follow_settings(
+        "althar-color-scheme",
+        &[(NAMESPACE, KEY)],
+        move |_, value| {
+            changed(value.and_then(scheme_in));
+        },
+    );
 }
 
 /// A setting of the portal's, by its namespace and key.
@@ -97,13 +101,7 @@ async fn read_setting(
 ) -> zbus::Result<zbus::OwnedVariant> {
     let read = |method: &'static str| async move {
         let answer = bus
-            .call_method(
-                Some(PORTAL),
-                PORTAL_PATH,
-                Some(SETTINGS),
-                method,
-                &setting,
-            )
+            .call_method(Some(PORTAL), PORTAL_PATH, Some(SETTINGS), method, &setting)
             .await?;
         answer.body().deserialize::<zbus::OwnedVariant>()
     };
