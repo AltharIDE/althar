@@ -457,7 +457,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }));
         cx.spawn(async move |cx: &mut AsyncApp| {
             while let Ok(address) = asked.recv().await {
-                cx.update(|cx| cx.open_url(&address));
+                cx.update(|cx| althar_kit::links::open_outside(&address, cx));
             }
         })
         .detach();
