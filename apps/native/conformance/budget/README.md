@@ -142,3 +142,10 @@ work running is wide there. Written to `out/budget/frames.json`.
 window side alone and its parts, the runtime's PSS, the window and runtime together, the timings, what the
 runtime ran on (its Node, its V8, whether V8 compresses pointers there), and whether the compile cache was warm.
 The table the run prints has the same, by phase, as the median and the largest of its samples.
+
+## A conversation in use
+
+`LONG_USE_MINUTES=10 ALTHAR_E2E_APP=native bun run test:e2e e2e/longUse.spec.ts` (from `apps/desktop`; `electron` for the
+other) uses a conversation of 200 turns for that long: messages sent and queued while long answers stream, reading back,
+copying, stopping, looking away. What went wrong is in `test-results/long-use-<app>.txt`. Beside it,
+`python3 conformance/budget/use.py <out> <app> 60` writes the CPU and memory of the app's processes each minute.

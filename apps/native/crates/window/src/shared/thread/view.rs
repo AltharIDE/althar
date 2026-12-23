@@ -14,8 +14,8 @@ use althar_client::{Workspace, reads::keys};
 use althar_contract::{
     ArrivalItemContentKind, ArrivalItemContentVerdict, BoardTask, CanvasItemContentAction,
     CanvasSummary, CheckLogShown, ClientIdentity, CountTableRowsSuccess, DocumentText, FieldAnswer,
-    NoticeItemContentSeverity, OutputText, QuestionItemContent, QuestionItemContentState,
-    SessionSummary, TablePage, TaskCard, ToolCallItemContentWeb,
+    NoticeItemContentOffer, NoticeItemContentSeverity, OutputText, QuestionItemContent,
+    QuestionItemContentState, SessionSummary, TablePage, TaskCard, ToolCallItemContentWeb,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
@@ -956,6 +956,25 @@ impl Draws {
                 cx,
             )],
             Part::Notice(notice) => {
+                // A review a lead offered asks with its buttons, and what didn't come in from other tools has Try again,
+                // as each does standing on its own.
+                match &notice.offer {
+                    Some(NoticeItemContentOffer::Review(offer)) => {
+                        let (id, ask) = (&notice.id, &notice.text);
+                        return cards_view::review_offer(id, ask, offer, &self.cards, &self.names)
+                            .into_iter()
+                            .collect();
+                    }
+                    Some(NoticeItemContentOffer::BringIn(offer)) => {
+                        return vec![cards_view::missed(
+                            &notice.id,
+                            &notice.text,
+                            offer,
+                            &self.cards,
+                        )];
+                    }
+                    None => {}
+                }
                 if notice.tone == NoticeItemContentSeverity::Error {
                     return vec![self.failed_turn(notice, None, false)];
                 }
@@ -1892,22 +1911,17 @@ impl Draws {
             Block::Offer(super::blocks::OfferBlock {
                 id,
                 text,
-                offer: althar_contract::NoticeItemContentOffer::Review(offer),
+                offer: NoticeItemContentOffer::Review(offer),
                 ..
             }) => cards_view::review_offer(id, text, offer, &self.cards, &self.names)
                 .into_iter()
                 .collect(),
-            // What other tools have: until its card stands, its question in Althar's words.
-            Block::Offer(offer) => vec![self.notice_line(
-                &offer.id,
-                &offer.text,
-                NoticeItemContentSeverity::Info,
-                None,
-                offer.detail.as_deref(),
-                None,
-                window,
-                cx,
-            )],
+            Block::Offer(super::blocks::OfferBlock {
+                id,
+                text,
+                offer: NoticeItemContentOffer::BringIn(offer),
+                ..
+            }) => vec![cards_view::missed(id, text, offer, &self.cards)],
             Block::Card { id, card } => self
                 .card
                 .as_ref()
@@ -1939,7 +1953,6 @@ impl Draws {
                 (self.automation.as_ref()).map_or_else(Vec::new, |draw| draw(id, automation))
             }
             // A step's report is a task's, and its thread draws it in its rounds.
-            // kit: coordinator/PresetOffer once ported
             Block::Step(_) => Vec::new(),
             Block::Artifact { id, artifact } => vec![Held::any(self.artifact(id, artifact))],
         }

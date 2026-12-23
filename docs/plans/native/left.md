@@ -16,28 +16,15 @@ Automations are left out, as they are being moved to main's newer ones.
 - Signing in is offered for an agent the person turned off, under a call to a server, a turn that failed and a stuck step.
 - Shift with a click extends nothing after a plain click, nor do the arrows with Shift; and copying a selection made across
   messages never drawn leaves those out (to check).
-- What a preset offers to keep of a plan's parts never shows; the kit's `PresetOffer` is there, unused.
-- What didn't come in from the person's other tools is one line: no list of what and why, and no Try again.
 - An artifact in the thread that started it has an empty well where its picture goes (`artifact_picture.rs`).
-- The servers other tasks left running that hold a place, under the newest waiting task's card.
 - Code named in a message opens as it is now even where its lines were rewritten since: the contract's type reads the wire's
   `null` as nothing said (`CodeFileSince.now`).
 - Code opened from a document beside the thread has no Back, and closing it leaves the document; opened from a canvas, it
   closes the canvas.
-- Show earlier, after clearing the chat, doesn't bring the line where the cleared part starts to the top.
-- After Undo from here, or clearing the chat, the composer may not get the keys (to check).
-- A trackpad's pinch on the step graph, and the arrow keys among sub-agents' rows.
 
 ## The composer
 
-- It can be typed in while dictating.
-- The arrows take the lit row of the model browser out of sight.
-- Send now and Queue don't say what each means as the pointer rests on them.
-- Pasting or cutting within a second of typing is one Undo with it.
-- A comment taken off doesn't fade, and ⌘Z may not bring it back (to check).
-- Move task to…, and an artifact's first words, pick a model without All models or Make default.
 - A chat on no project offers commands that need a board: Scratch, Board, and Make it a change or Run (to check).
-- A file added in a window on another computer's workspace says it couldn't be read, not that files don't go there yet.
 
 ## Changes, code and tables
 

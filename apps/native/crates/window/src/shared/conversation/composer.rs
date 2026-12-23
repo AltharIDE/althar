@@ -289,6 +289,8 @@ impl<S: Head> Composer<S> {
             *put.borrow_mut() = Some(next.clone());
             next
         });
+        // To be changed where it is: the field takes the focus, its caret after the words.
+        self.drafts.focus_draft(&self.draft, None);
         if said.said.dictated {
             self.drafts.set_dictated(&self.draft, true);
         }
