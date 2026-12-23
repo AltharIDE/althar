@@ -619,6 +619,11 @@ Found while porting, and a change to the product apart from the port: each is pr
   `git` first on the PATH that sleeps and writes down what it is asked, and `bun run budget ten-tasks`.
 - **The web finder's box never grows, glides or fades**, though `morph.ts` says it does: its refs are empty when the
   effect runs. The native finder does as the web one shows. Decide whether it should, once there is one app.
+- **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
+  where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
+  letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the
+  app, its dictionaries for them 1.8 MB, and the one for Chinese and Japanese, by which Ctrl+Backspace would take a
+  word as Chrome's does, 2 MB (`icu_segmenter_data` 2.1.1). None is in the app; the owner decides whether one is worth it.
 
 ## Where it stands
 
@@ -642,7 +647,7 @@ kit's words until the kit's dialog is ported, the in-tray notice once), draws
 the mark for the panel's shade, and starts in the background when opened at
 login. `desktop.ts` and `desktopChrome.ts` are ported, but the window keeps
 the system's frame until the kit's `WindowButtons` and `TitleBar` are. A draft
-link's task goes into its project's composer, text zoom steps as Chromium's,
+link's task goes into its project's composer, text zoom steps as the View menu's in Electron,
 and a Mac's Dock shows the chosen icon and the waiting count. Not yet: the
 edge's screen in the sheet (it comes in through `Edge::draw_with`) and the
 sheet beside the mark, the island round a Mac's notch (the GPUI patch it needs

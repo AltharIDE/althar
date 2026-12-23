@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, GoneObject to LineComments.
+//! The wire's types, GoalControlPause to LeaveMergeLinePayload.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,34 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// Part of `GoalControl`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GoalControlPause {
+    pub action: Lit<{ lit::PAUSE }>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `GoalControl`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GoalControlResume {
+    pub action: Lit<{ lit::RESUME }>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `GoalControl`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GoalControlSet {
+    pub action: Lit<{ lit::SET }>,
+    pub objective: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// The contract's `GoneObject`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -726,34 +754,39 @@ tagged_union! {
     }
 }
 
-tagged_union! {
-    /// The contract's `HeardSchedule`. Told apart by `every`. A newer workspace may send others: `Unknown` holds it whole.
-    pub enum HeardSchedule by "every", open Unknown {
-        Week(HeardScheduleWeek) = "week",
-        Hour(HeardScheduleHour) = "hour",
-        PullRequestOpened(HeardSchedulePullRequestOpened) = "pullRequestOpened",
-        ReviewRequested(HeardScheduleReviewRequested) = "reviewRequested",
-        PullRequestPushed(HeardSchedulePullRequestPushed) = "pullRequestPushed",
-        ChecksFailed(HeardScheduleChecksFailed) = "checksFailed",
-        PullRequestConflicted(HeardSchedulePullRequestConflicted) = "pullRequestConflicted",
-        PullRequestApproved(HeardSchedulePullRequestApproved) = "pullRequestApproved",
-        ChangesRequested(HeardScheduleChangesRequested) = "changesRequested",
-        PullRequestCommented(HeardSchedulePullRequestCommented) = "pullRequestCommented",
-        Mentioned(HeardScheduleMentioned) = "mentioned",
-        PullRequestMerged(HeardSchedulePullRequestMerged) = "pullRequestMerged",
-        PullRequestClosed(HeardSchedulePullRequestClosed) = "pullRequestClosed",
-        BranchPushed(HeardScheduleBranchPushed) = "branchPushed",
-        BranchChecksFailed(HeardScheduleBranchChecksFailed) = "branchChecksFailed",
-        IssueOpened(HeardScheduleIssueOpened) = "issueOpened",
-        IssueAssigned(HeardScheduleIssueAssigned) = "issueAssigned",
-        IssueLabeled(HeardScheduleIssueLabeled) = "issueLabeled",
+untagged_union! {
+    /// The contract's `HeardSchedule`.
+    pub enum HeardSchedule {
+        Days(HeardScheduleDays),
+        Minute(HeardScheduleMinute),
+        Plain(HeardSchedulePlain),
+        Plain2(HeardSchedulePlain2),
+        Plain3(HeardSchedulePlain3),
+        Plain4(HeardSchedulePlain4),
+        Plain5(HeardSchedulePlain5),
+        Plain6(HeardSchedulePlain6),
+        Plain7(HeardSchedulePlain7),
+        Plain8(HeardSchedulePlain8),
+        Plain9(HeardSchedulePlain9),
+        Plain10(HeardSchedulePlain10),
+        Plain11(HeardSchedulePlain11),
+        Plain12(HeardSchedulePlain12),
+        Plain13(HeardSchedulePlain13),
+        Plain14(HeardSchedulePlain14),
+        Plain15(HeardSchedulePlain15),
+        Plain16(HeardSchedulePlain16),
+        Plain17(HeardSchedulePlain17),
+        Plain18(HeardSchedulePlain18),
+        Plain19(HeardSchedulePlain19),
     }
 }
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleBranchChecksFailed {
-    pub every: Lit<{ lit::BRANCH_CHECKS_FAILED }>,
+pub struct HeardScheduleDays {
+    pub at: TimeOfDay,
+    pub days: Vec<Weekday>,
+    pub every: Lit<{ lit::WEEK }>,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -761,34 +794,7 @@ pub struct HeardScheduleBranchChecksFailed {
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleBranchPushed {
-    pub every: Lit<{ lit::BRANCH_PUSHED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleChangesRequested {
-    pub every: Lit<{ lit::CHANGES_REQUESTED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleChecksFailed {
-    pub every: Lit<{ lit::CHECKS_FAILED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleHour {
+pub struct HeardScheduleMinute {
     pub every: Lit<{ lit::HOUR }>,
     pub minute: i64,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
@@ -798,8 +804,10 @@ pub struct HeardScheduleHour {
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleIssueAssigned {
-    pub every: Lit<{ lit::ISSUE_ASSIGNED }>,
+pub struct HeardSchedulePlain {
+    pub every: Lit<{ lit::PULL_REQUEST_OPENED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -807,9 +815,141 @@ pub struct HeardScheduleIssueAssigned {
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleIssueLabeled {
+pub struct HeardSchedulePlain10 {
+    pub every: Lit<{ lit::PULL_REQUEST_MERGED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain11 {
+    pub every: Lit<{ lit::PULL_REQUEST_CLOSED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain12 {
+    pub every: Lit<{ lit::BRANCH_PUSHED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain13 {
+    pub every: Lit<{ lit::BRANCH_CHECKS_FAILED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain14 {
+    pub every: Lit<{ lit::ISSUE_OPENED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain15 {
+    pub every: Lit<{ lit::ISSUE_ASSIGNED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain16 {
     pub every: Lit<{ lit::ISSUE_LABELED }>,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#match: Option<HeardSchedulePlain16Match>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `HeardSchedule`, as the wire has it.
+    pub enum HeardSchedulePlain16Match {
+        Is = "is",
+        Contains = "contains",
+        Matches = "matches",
+    }
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain17 {
+    pub every: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardSchedulePlain18 {
+    pub every: HeardSchedulePlain18Every,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#match: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<HeardSchedulePlain18OnlyItem>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `HeardSchedule`, as the wire has it.
+    pub enum HeardSchedulePlain18Every {
+        PullRequestOpened = "pullRequestOpened",
+        ReviewRequested = "reviewRequested",
+        PullRequestPushed = "pullRequestPushed",
+        ChecksFailed = "checksFailed",
+        PullRequestConflicted = "pullRequestConflicted",
+        PullRequestApproved = "pullRequestApproved",
+        ChangesRequested = "changesRequested",
+        PullRequestCommented = "pullRequestCommented",
+        Mentioned = "mentioned",
+        PullRequestMerged = "pullRequestMerged",
+        PullRequestClosed = "pullRequestClosed",
+        BranchPushed = "branchPushed",
+        BranchChecksFailed = "branchChecksFailed",
+        IssueOpened = "issueOpened",
+        IssueAssigned = "issueAssigned",
+    }
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain18OnlyItem {
+    pub field: String,
+    pub r#match: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -817,8 +957,13 @@ pub struct HeardScheduleIssueLabeled {
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleIssueOpened {
-    pub every: Lit<{ lit::ISSUE_OPENED }>,
+pub struct HeardSchedulePlain19 {
+    pub every: Lit<{ lit::ISSUE_LABELED }>,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#match: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<HeardSchedulePlain19OnlyItem>>,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -826,8 +971,9 @@ pub struct HeardScheduleIssueOpened {
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleMentioned {
-    pub every: Lit<{ lit::MENTIONED }>,
+pub struct HeardSchedulePlain19OnlyItem {
+    pub field: String,
+    pub r#match: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -835,71 +981,10 @@ pub struct HeardScheduleMentioned {
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardSchedulePullRequestApproved {
-    pub every: Lit<{ lit::PULL_REQUEST_APPROVED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardSchedulePullRequestClosed {
-    pub every: Lit<{ lit::PULL_REQUEST_CLOSED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardSchedulePullRequestCommented {
-    pub every: Lit<{ lit::PULL_REQUEST_COMMENTED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardSchedulePullRequestConflicted {
-    pub every: Lit<{ lit::PULL_REQUEST_CONFLICTED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardSchedulePullRequestMerged {
-    pub every: Lit<{ lit::PULL_REQUEST_MERGED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardSchedulePullRequestOpened {
-    pub every: Lit<{ lit::PULL_REQUEST_OPENED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardSchedulePullRequestPushed {
-    pub every: Lit<{ lit::PULL_REQUEST_PUSHED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `HeardSchedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleReviewRequested {
+pub struct HeardSchedulePlain2 {
     pub every: Lit<{ lit::REVIEW_REQUESTED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -907,10 +992,76 @@ pub struct HeardScheduleReviewRequested {
 
 /// Part of `HeardSchedule`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct HeardScheduleWeek {
-    pub at: TimeOfDay,
-    pub days: Vec<Weekday>,
-    pub every: Lit<{ lit::WEEK }>,
+pub struct HeardSchedulePlain3 {
+    pub every: Lit<{ lit::PULL_REQUEST_PUSHED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain4 {
+    pub every: Lit<{ lit::CHECKS_FAILED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain5 {
+    pub every: Lit<{ lit::PULL_REQUEST_CONFLICTED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain6 {
+    pub every: Lit<{ lit::PULL_REQUEST_APPROVED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain7 {
+    pub every: Lit<{ lit::CHANGES_REQUESTED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain8 {
+    pub every: Lit<{ lit::PULL_REQUEST_COMMENTED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardSchedule`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardSchedulePlain9 {
+    pub every: Lit<{ lit::MENTIONED }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Vec<EventFilter>>,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -2088,127 +2239,3 @@ pub struct LeaveMergeLinePayload {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
-
-/// What `LeaveOutCommits` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LeaveOutCommitsPayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    #[serde(rename = "taskId")]
-    pub task_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `LeaveOutRepository` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LeaveOutRepositoryPayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    #[serde(rename = "repositoryId")]
-    pub repository_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `LeftHome` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LeftHomePayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LimitCall`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LimitCall {
-    #[serde(rename = "accountId")]
-    pub account_id: Option<String>,
-    pub choices: Vec<LimitChoice>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub left: Option<Float>,
-    #[serde(rename = "resetsAt")]
-    pub resets_at: Option<String>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LimitChoice`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LimitChoice {
-    #[serde(rename = "accountId")]
-    pub account_id: String,
-    #[serde(rename = "agentId")]
-    pub agent_id: String,
-    pub model: Option<String>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LineComment`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LineComment {
-    pub code: Vec<QuotedLine>,
-    pub end: i64,
-    pub note: String,
-    pub path: String,
-    pub side: LineCommentSide,
-    pub start: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub under: Option<i64>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LineCommentNow`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LineCommentNow {
-    pub addressed: bool,
-    pub at: Option<LineCommentNowAt>,
-    pub code: Vec<QuotedLine>,
-    pub end: i64,
-    pub id: String,
-    #[serde(rename = "itemId")]
-    pub item_id: String,
-    pub note: String,
-    pub path: String,
-    #[serde(rename = "sentAt")]
-    pub sent_at: String,
-    pub side: LineCommentSide,
-    pub start: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub under: Option<i64>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `LineComment`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LineCommentNowAt {
-    pub line: Float,
-    pub path: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-literals! {
-    /// Part of `LineComment`, as the wire has it.
-    pub enum LineCommentSide {
-        New = "new",
-        Old = "old",
-    }
-}
-
-/// The contract's `LineComments`.
-pub type LineComments = Vec<LineComment>;

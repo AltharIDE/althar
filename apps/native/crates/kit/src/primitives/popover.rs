@@ -677,7 +677,8 @@ mod tests {
     };
 
     use gpui_kit::{
-        IntoElement, Modifiers, ParentElement, Pixels, Point, VisualTestContext, accesskit,
+        AppContext as _, Context, HeldStates, IntoElement, Modifiers, ParentElement, Pixels, Point,
+        Render, VisualTestContext, Window, accesskit,
     };
 
     use super::{HOVER_CLOSE, HOVER_OPEN, Popover};
@@ -779,6 +780,45 @@ mod tests {
         assert!(panel(cx).is_some(), "it is still going");
         click(stop, cx);
         assert_eq!(stopped.get(), 1);
+    }
+
+    /// Open in a screen that is hidden and kept, it takes no key there, and is open again with the screen, Escape its own.
+    #[test]
+    fn hidden_with_its_screen_it_takes_no_key_and_is_open_as_the_screen_is_back() {
+        struct Screen;
+        impl Render for Screen {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                Popover::new("listening", Button::new("trigger", "Listening"), LABEL)
+                    .child(Button::new("stop", "Stop listening"))
+            }
+        }
+        let mut app = app();
+        let shown = Rc::new(Cell::new(true));
+        let (shows, states) = (shown.clone(), HeldStates::default());
+        let screen = app.update(|cx| cx.new(|_| Screen));
+        let cx = open(&mut app, move |_, _| {
+            let screen = (shows.get()).then(|| screen.clone().kept().holding(&states));
+            gpui_kit::div().children(screen).into_any_element()
+        });
+        let show = |on: bool, cx: &mut VisualTestContext| {
+            shown.set(on);
+            cx.update(|window, _| window.refresh());
+            after(SETTLE, cx);
+        };
+        let at = trigger(cx);
+        click(at, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+        show(false, cx);
+        assert!(panel(cx).is_none());
+        cx.simulate_keystrokes("escape");
+        after(SETTLE, cx);
+        show(true, cx);
+        assert!(panel(cx).is_some(), "the key wasn't its");
+        cx.simulate_keystrokes("escape");
+        after(SETTLE, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_none());
     }
 
     /// Focus goes back to what opened it once it has gone, unless another button was pressed as it went.

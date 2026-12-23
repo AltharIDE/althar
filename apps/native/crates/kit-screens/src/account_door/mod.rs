@@ -369,7 +369,7 @@ fn escapes(id: &ElementId, cancel: Option<Press>, window: &mut Window, cx: &mut 
         on: Option<Press>,
         _heard: Option<Subscription>,
     }
-    let listening = window.use_keyed_state(sub(id, "escape"), cx, |_, _| Listening::default());
+    let listening = window.use_passing_state(sub(id, "escape"), cx, |_, _| Listening::default());
     let handle = window.window_handle();
     listening.update(cx, |state, cx| {
         let (was, is) = (state.on.is_some(), cancel.is_some());

@@ -205,7 +205,12 @@ fn row(
                 .size(GLYPH),
             ),
         )
-        .child(el(&STYLES, "name").tag("span").text(chat.title.clone()))
+        .child(
+            el(&STYLES, "name")
+                .tag("span")
+                .attr("title", chat.title.clone())
+                .text(chat.title.clone()),
+        )
         .map_if(!state.is_empty(), |row| {
             row.element(VisuallyHidden::new(text.after(&state)))
         })

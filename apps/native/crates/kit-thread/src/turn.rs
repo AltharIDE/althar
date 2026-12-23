@@ -165,12 +165,15 @@ impl RenderOnce for Turn {
 }
 
 impl IntoEl for Turn {
-    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+    fn into_el(self, _: &mut Window, cx: &mut App) -> El {
         let t = words().kit.thread.turn;
         let name = self.name();
         let id = self.id.clone();
         // A story's forced hover, which shows its actions as the pointer over it does.
         let forced = forced::take(Kind::new("article").attr("aria-label", &name));
+        if let Some(focus) = &self.focus {
+            althar_kit::text::selection::words_in(focus, cx);
+        }
         let mut turn = el(&STYLES, "turn")
             .tag("article")
             .when(forced.hover, |turn| turn.state(State::Hover, true))

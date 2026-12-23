@@ -223,7 +223,7 @@ fn control_picture(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
 }
 
 fn dock_preview(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let mut dock = DockPreview::new(node(props, "picture"));
+    let mut dock = DockPreview::new(node(props, "picture")).named(props.text("name"));
     if let Some(size) = props.f32("size") {
         dock = dock.size(size);
     }

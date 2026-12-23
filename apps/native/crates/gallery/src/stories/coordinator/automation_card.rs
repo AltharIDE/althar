@@ -4,12 +4,12 @@
 
 use std::collections::HashMap;
 
-use althar_kit::primitives::ModelInfo;
+use althar_kit::primitives::{ModelInfo, SelectOption};
 use althar_kit_composer::model_pick::{ModelPick, ModelPickProps, ModelPickVariant, Opens};
 use althar_kit_coordinator::{
     AutomationAsk, AutomationAskProps, AutomationCard, AutomationCardProps, AutomationChoice,
-    AutomationNote, AutomationNoteProps, AutomationPick, AutomationReview, AutomationRole,
-    AutomationTime,
+    AutomationFilter, AutomationLabel, AutomationMatch, AutomationNote, AutomationNoteProps,
+    AutomationOnly, AutomationPick, AutomationReview, AutomationRole, AutomationTime,
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ElementId, Entity, IntoElement, ParentElement as _,
@@ -62,7 +62,8 @@ struct Kept {
     review_on: Option<bool>,
     prompt: Option<SharedString>,
     time: Option<AutomationTime>,
-    label: SharedString,
+    label: Option<AutomationLabel>,
+    filters: Option<Vec<AutomationFilter>>,
     picked: HashMap<bool, SharedString>,
     efforts: HashMap<bool, SharedString>,
 }
@@ -81,6 +82,50 @@ fn harness(story: &str) -> bool {
     ]
     .iter()
     .any(|name| story == format!("coordinator-automationcard--{name}"))
+}
+
+/// Whether the story draws the card through `EventCard`: on times and events, with its label and what narrows it.
+fn on_events(story: &str) -> bool {
+    ["as-something-happens", "only-if", "narrowed"]
+        .iter()
+        .any(|name| story == format!("coordinator-automationcard--{name}"))
+}
+
+/// What an event is narrowed by where the card isn't on one yet, as the fixtures have it (`FIELDS`, `MATCHES`).
+fn narrowing() -> AutomationOnly {
+    let field = |value: &'static str, label: &'static str| SelectOption {
+        value: value.into(),
+        label: label.into(),
+        ..SelectOption::default()
+    };
+    let compare = |value: &'static str, label: &'static str| AutomationMatch {
+        value: value.into(),
+        label: label.into(),
+        pattern: (value == "matches").then(|| "^(fix|feat)".into()),
+    };
+    AutomationOnly {
+        filters: Vec::new(),
+        fields: vec![
+            field("title", "Title"),
+            field("author", "Author"),
+            field("source", "Branch"),
+            field("target", "Target branch"),
+        ],
+        matches: vec![
+            compare("contains", "contains"),
+            compare("excludes", "doesn’t contain"),
+            compare("is", "is"),
+            compare("isNot", "isn’t"),
+            compare("matches", "matches regex"),
+        ],
+        most: 10,
+    }
+}
+
+/// A pattern that doesn't read, as the stories say it.
+fn wrong(compared: &AutomationLabel) -> Option<SharedString> {
+    (compared.compare == "matches" && regex::Regex::new(&compared.value).is_err())
+        .then(|| "This isn’t a valid regex".into())
 }
 
 /// The picker of the page that needs the person: Codex, at no effort of its own, for either seat.
@@ -159,7 +204,7 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = props.id();
     let story = props.story();
     let wired = harness(story);
-    let events = story == "coordinator-automationcard--as-something-happens";
+    let events = on_events(story);
     let kept = window.use_keyed_state((id.clone(), "automation-story"), cx, |_, _| Kept::default());
     let now = kept.read(cx).clone();
     let mut data = props.de::<AutomationCardProps>();
@@ -186,31 +231,37 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             data.prompt = prompt.clone();
         }
         if events {
-            if data.when_value == "issueLabeled" {
-                let at = data.when.len() - 1;
-                data.when.insert(
-                    at,
-                    AutomationChoice {
-                        value: "issueLabeled".into(),
-                        label: format!("When an issue is labelled “{}”", now.label).into(),
-                        group: Some("Issues".into()),
-                        ..AutomationChoice::default()
-                    },
-                );
+            data.when_words = data.when_value.clone();
+            if let Some(label) = &now.label {
+                data.label = Some(label.clone());
             }
-            data.label = Some(now.label.clone());
+            let timed = (data.when.iter())
+                .find(|start| start.timed)
+                .is_some_and(|start| start.choices.iter().any(|one| one.value == data.when_value));
+            data.only = (!timed).then(|| {
+                let mut only = data.only.take().unwrap_or_else(narrowing);
+                if let Some(filters) = &now.filters {
+                    only.filters = filters.clone();
+                }
+                only
+            });
         } else {
             time = now.time.clone().or(time);
             data.time = time.clone();
             let when = data.when_value.clone();
-            if let Some(time) = &time
-                && data.when.iter().all(|option| option.value != when)
-            {
-                data.when.push(AutomationChoice {
-                    value: when,
-                    label: format!("Every {} days at {}", time.days.len(), time.at).into(),
-                    ..AutomationChoice::default()
-                });
+            if let Some(start) = data.when.first_mut() {
+                if let Some(time) = &time
+                    && start.choices.iter().all(|option| option.value != when)
+                {
+                    start.choices.push(AutomationChoice {
+                        value: when.clone(),
+                        label: format!("Every {} days at {}", time.days.len(), time.at).into(),
+                        ..AutomationChoice::default()
+                    });
+                }
+                data.when_words = (start.choices.iter())
+                    .find(|option| option.value == when)
+                    .map_or(when, |option| option.label.clone());
             }
             let was = data.review.as_ref().and_then(|review| review.was.clone());
             let on = now
@@ -219,6 +270,7 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             data.review = (data.ends_value != "review").then_some(AutomationReview { on, was });
         }
     }
+    let starts = data.when.clone();
     let states = kept.clone();
     let pick_id = id.clone();
     let needs = story == "screens-automationpage--needs-attention";
@@ -272,17 +324,30 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         }
     } else {
         if events {
-            let (when, labelled) = (kept.clone(), kept.clone());
+            let (when, start, labelled, narrowed) =
+                (kept.clone(), kept.clone(), kept.clone(), kept.clone());
             built = built
                 .on_when_change(move |value, window, cx| {
                     set(&when, window, cx, |kept| kept.when = Some(value));
                 })
-                .on_label_change(move |_, chosen, window, cx| {
+                .on_start_change(move |value, window, cx| {
+                    let first = (starts.iter())
+                        .find(|one| one.value == value)
+                        .and_then(|one| one.choices.first())
+                        .map(|one| one.value.clone());
+                    set(&start, window, cx, |kept| kept.when = first);
+                })
+                .on_time_change(|_, _, _| {})
+                .on_label_change(move |chosen, window, cx| {
                     set(&labelled, window, cx, |kept| {
-                        kept.label = chosen;
+                        kept.label = Some(chosen);
                         kept.when = Some("issueLabeled".into());
                     });
-                });
+                })
+                .on_only_change(move |filters, window, cx| {
+                    set(&narrowed, window, cx, |kept| kept.filters = Some(filters));
+                })
+                .wrong(wrong);
         }
         if let Some(on) = props.handler("onEndsChange") {
             built = built.on_ends_change(move |value, _, _| on.call(value.to_string()));
@@ -315,7 +380,13 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 built = built.on_time_change(move |_, _, _| on.call(()));
             }
             if let Some(on) = props.handler("onLabelChange") {
-                built = built.on_label_change(move |_, _, _, _| on.call(()));
+                built = built.on_label_change(move |_, _, _| on.call(()));
+            }
+            if let Some(on) = props.handler("onStartChange") {
+                built = built.on_start_change(move |value, _, _| on.call(value.to_string()));
+            }
+            if let Some(on) = props.at("only").and_then(|only| only.handler("onChange")) {
+                built = built.on_only_change(move |_, _, _| on.call(()));
             }
         }
     }

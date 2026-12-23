@@ -296,7 +296,9 @@ pub fn app_icon(model: &Rc<AppIconModel>) -> Option<AnyElement> {
         .collect();
     let choosing = model.clone();
     let icons = el(&STYLES, "icons")
-        .child(el(&STYLES, "dock").element(DockPreview::new(icon_picture(&chosen))))
+        .child(
+            el(&STYLES, "dock").element(DockPreview::new(icon_picture(&chosen)).named(chosen.id)),
+        )
         .element(
             Choices::new("app-icon", options, Some(chosen.id.into()))
                 .label(t.icon)
