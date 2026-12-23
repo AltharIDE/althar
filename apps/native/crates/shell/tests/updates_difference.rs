@@ -322,7 +322,7 @@ fn a_macs_zip_is_kept_and_the_next_is_told_from_it() {
             (name, file),
         ]
     };
-    let mut take = |files, version: &str| {
+    let take = |files, version: &str| {
         let server = Server::new(files, Gives::Ranges);
         let installs = Installs::App {
             running: app.clone(),

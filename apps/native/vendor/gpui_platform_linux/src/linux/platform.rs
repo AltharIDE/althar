@@ -624,6 +624,21 @@ impl LinuxPlatform {
     }
 }
 
+/// The glob of an extension's files, in capitals or not: the portal's globs tell them apart.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn any_case(extension: &str) -> String {
+    let mut glob = String::from("*.");
+    for letter in extension.chars() {
+        if letter.is_ascii_alphabetic() {
+            let (lower, upper) = (letter.to_ascii_lowercase(), letter.to_ascii_uppercase());
+            glob.extend(['[', lower, upper, ']']);
+        } else {
+            glob.push(letter);
+        }
+    }
+    glob
+}
+
 impl Drop for LinuxPlatform {
     fn drop(&mut self) {
         self.replace_connection(DisplayConnection::Headless(HeadlessConnection::new()));
@@ -914,6 +929,21 @@ impl Platform for LinuxPlatform {
                     .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
                     .multiple(options.multiple)
                     .directory(options.directories);
+                let request = match options.kinds_name() {
+                    Some(name) => {
+                        let globs = options.kinds.iter().map(|kind| any_case(&kind.extension));
+                        let filter = globs.fold(
+                            ashpd::desktop::file_chooser::FileFilter::new(&name),
+                            |filter, glob| filter.glob(&glob),
+                        );
+                        let every = ashpd::desktop::file_chooser::FileFilter::new(
+                            options.every_kind_name(),
+                        )
+                        .glob("*");
+                        request.filters([filter, every])
+                    }
+                    None => request,
+                };
                 let request = match options.directory.filter(|path| path.is_dir()) {
                     Some(directory) => request
                         .current_folder(directory)
