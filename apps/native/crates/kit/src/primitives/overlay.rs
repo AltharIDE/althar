@@ -691,65 +691,6 @@ pub type OnEvent<Event> = Rc<dyn Fn(&Event, &mut Window, &mut App)>;
 /// A flag kept across frames and read where it is set.
 type Flag = Rc<Cell<bool>>;
 
-/// `child`, which floats over what scrolls under it: pointed at, it alone is, and nothing under it shows itself pointed
-/// at, as in a browser. The wheel still scrolls what is under it. It goes round everything the child is made of, what
-/// opens an overlay among it, as whatever is round this isn't pointed at either.
-pub fn over_page(child: impl IntoElement) -> OverPage {
-    OverPage(child.into_any_element())
-}
-
-/// See [`over_page`]. It is laid out as its child is, with no box of its own.
-pub struct OverPage(AnyElement);
-
-impl Element for OverPage {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
-        self.0.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.0.paint(window, cx);
-    }
-}
-
 /// What opens an overlay, as drawn: its child as it is, laid out as it would be without it (no box of its own, as
 /// Radix's `asChild` puts the trigger's handlers on the child itself), its border box kept in `anchor` as it is laid
 /// out, for the overlay it opens to be placed beside in the same frame, and the pointer and keys on it heard.

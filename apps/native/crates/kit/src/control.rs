@@ -82,6 +82,7 @@ impl Pointer {
         window: &mut Window,
         cx: &mut App,
     ) -> Pointer {
+        let forced = forced.or(crate::forced::on_control(id));
         let state = match unfelt() {
             true => Held::default(),
             false => *held(id, window, cx).read(cx),

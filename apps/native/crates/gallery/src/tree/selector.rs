@@ -297,14 +297,14 @@ impl Forcer for CellForcer {
             let ordinal = taken[slot];
             let key = (self.at.clone(), *index);
             counts.now.insert(key.clone(), ordinal);
-            // The parts made are the elements of their kind the frame before drew, in their order; where there are
-            // fewer or more, the elements alone are forced ([`Forcer::on`]), or, where one isn't known from one frame
-            // to the next, the part its place among those made says.
+            // Elements each known from one frame to the next are forced themselves ([`Forcer::on`]): parts aren't always
+            // made in the order they stand in the page. Where one isn't known, the parts made are the elements of
+            // their kind the frame before drew, where they are as many; or the part its place among those made says.
             let known = self.picked[slot].as_ref();
             let same = known.is_some_and(|picked| counts.before.get(&key) == Some(&picked.of));
             let here = match (known, rule.pick.place) {
-                (Some(picked), _) if same => picked.ordinals.contains(&ordinal),
                 (Some(picked), _) if picked.kept.len() == picked.ordinals.len() => false,
+                (Some(picked), _) if same => picked.ordinals.contains(&ordinal),
                 (_, None) => true,
                 (_, Some(Place::Nth(nth))) => ordinal == nth,
                 (_, Some(Place::Last)) => counts.before.get(&key) == Some(&ordinal),
