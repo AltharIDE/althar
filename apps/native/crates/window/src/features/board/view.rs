@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use althar_contract::{BoardCall, BoardTask, CanvasSummary};
-use althar_kit::css::El;
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::vocabulary::{
     BoardLane, Outcome, TaskKind, TaskStatus as KitStatus, TrackStep, Wait,
 };
@@ -62,6 +62,9 @@ use crate::shared::tasks::standing::Tone;
 use crate::shared::tasks::waiting::ReadyTask;
 use crate::shared::tasks::{Waiting as Blocked, abandoned_blocker, blocker_words, is_folded};
 use crate::shared::words::{Brand, ago, clock};
+use crate::styles;
+
+static STYLES: Module = styles::module("renderer/features/board/Board.module.css");
 
 /// A lane's narrowest beside the conversation, in px (Project.module.css's `--lane-min`).
 const BESIDE: f32 = 186.;
@@ -1798,14 +1801,8 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     }
     let mut children: Vec<AnyElement> = Vec::new();
     if lanes.settled.is_empty() {
-        // styles: Board.module.css once compiled (`.shelfNote`: 11.5px, the third ink).
-        children.push(
-            div()
-                .mx(px(2.))
-                .text_size(px(11.5))
-                .child(t.nothing_settled)
-                .into_any_element(),
-        );
+        let note = el(&STYLES, "shelfNote").tag("p").text(t.nothing_settled);
+        children.push(note.into_any_element());
     }
     children.push(
         board_list(
