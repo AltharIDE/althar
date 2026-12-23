@@ -398,18 +398,63 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
     width *= scale;
     height *= scale;
 
-    // Render the SVG to a pixmap with the specified width and height.
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width as u32, height as u32)
+    // Render the SVG to a pixmap with the specified width and height: a small one with strokes several times larger, for
+    // how much of each pixel their edges cover.
+    let (wide, tall) = (width as u32, height as u32);
+    let finer = match wide.saturating_mul(tall) <= SMALL_AREA && has_strokes(tree.root()) {
+        true => FINER,
+        false => 1,
+    };
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(wide * finer, tall * finer)
         .ok_or(usvg::Error::InvalidSize)?;
 
     let transform = resvg::tiny_skia::Transform::from_scale(
-        width / svg_size.width(),
-        height / svg_size.height(),
+        width * finer as f32 / svg_size.width(),
+        height * finer as f32 / svg_size.height(),
     );
 
     resvg::render(tree, transform, &mut pixmap.as_mut());
 
-    Ok(pixmap)
+    match finer {
+        1 => Ok(pixmap),
+        _ => averaged(&pixmap, finer).ok_or(usvg::Error::InvalidSize),
+    }
+}
+
+/// Whether anything in `group` is stroked. Chromium draws a stroke's edges exactly, but small round fills, as a dotted
+/// mark's, a little lighter than they are, as tiny-skia has them.
+fn has_strokes(group: &usvg::Group) -> bool {
+    group.children().iter().any(|node| match node {
+        usvg::Node::Group(group) => has_strokes(group),
+        usvg::Node::Path(path) => path.stroke().is_some(),
+        _ => false,
+    })
+}
+
+/// How many times larger each way a stroked SVG no larger than [`SMALL_AREA`] is drawn, then averaged. tiny-skia places an edge
+/// to a quarter of a pixel, where Skia works out how much of the pixel it covers: an icon's stroke 1.25 pixels wide, its
+/// edges at eighths, was drawn as 1.
+const FINER: u32 = 4;
+/// In pixels: an icon's, not a picture's, whose drawing it would make dear.
+const SMALL_AREA: u32 = 96 * 96;
+
+/// `pixmap` a `by`th of its size, each pixel the average of those it is made of.
+fn averaged(pixmap: &Pixmap, by: u32) -> Option<Pixmap> {
+    let mut small = Pixmap::new(pixmap.width() / by, pixmap.height() / by)?;
+    let (row, side) = (pixmap.width() as usize * 4, by as usize);
+    let (wide, count) = (small.width() as usize, by * by);
+    let from = pixmap.data();
+    for (at, pixel) in small.data_mut().chunks_exact_mut(4).enumerate() {
+        let start = at / wide * side * row + at % wide * side * 4;
+        for (channel, value) in pixel.iter_mut().enumerate() {
+            let sum: u32 = (0..side)
+                .flat_map(|down| (0..side).map(move |across| start + down * row + across * 4))
+                .map(|place| u32::from(from[place + channel]))
+                .sum();
+            *value = ((sum + count / 2) / count) as u8;
+        }
+    }
+    Some(small)
 }
 
 const MAX_OWNED_FONT_BYTES: u64 = 64 * 1024 * 1024;
@@ -835,6 +880,32 @@ mod tests {
         // "removal index (is 5) should be < len (is 5)".
         usvg::Tree::from_data(svg.as_bytes(), &options)
             .expect("SVG with mixed-font text should parse");
+    }
+
+    /// A stroke covers as much of the pixels it falls between as it is wide, as Skia draws one.
+    #[test]
+    fn a_thin_stroke_is_as_wide_as_it_is() -> Result<()> {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        for (left, wide) in [(1.125, 1.25), (4., 1.25), (4.3, 1.25), (4.1, 0.7)] {
+            // On an icon's grid of 24.
+            let svg = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'>\
+                 <path d='M{} 0V24' stroke='black' stroke-width='{}'/></svg>",
+                (left + wide / 2.) * 24. / 14.,
+                wide * 24. / 14.
+            );
+            let pixmap = renderer.render_pixmap(svg.as_bytes(), SvgSize::ScaleFactor(1.))?;
+            let row = &pixmap.pixels()[7 * 14..8 * 14];
+            let ink: f32 = row
+                .iter()
+                .map(|pixel| f32::from(pixel.alpha()) / 255.)
+                .sum();
+            assert!(
+                (ink - wide).abs() < 0.07,
+                "{ink} pixels of {wide} at {left}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
