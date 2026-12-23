@@ -12647,22 +12647,29 @@ mod tests {
                 },
             }));
         });
-        let (window, _, scroll) = rows(cx);
-        (window.update(cx, |rows, _, cx| {
-            rows.clear = px(20.);
-            cx.notify();
-        }))
-        .unwrap();
-        cx.run_until_parked();
-        let mut reach = |back: bool| {
-            tab(window, back, cx);
+        // Tab five times and back three, as Chromium leaves the same box: to the edge of what is left, or the middle of it.
+        // With 70 kept clear of its 100, each row is taller than what is left.
+        let kept = [
+            (20., [0., 0., 20., 80., 100., 100., 40., 20.]),
+            (70., [0., 0., 10., 55., 95., 55., 15., 0.]),
+        ];
+        for (clear, stands) in kept {
+            let (window, _, scroll) = rows(cx);
+            let padded = window.update(cx, |rows, _, cx| {
+                rows.clear = px(clear);
+                cx.notify();
+            });
+            padded.unwrap();
             cx.run_until_parked();
-            -f32::from(scroll.offset().y)
-        };
-        assert_eq!([reach(false), reach(false), reach(false)], [0., 0., 20.]);
-        // The fourth comes to the middle of what is left, and going back the third stops under what is kept clear.
-        assert_eq!(reach(false), 80.);
-        assert_eq!(reach(true), 60.);
+            let went: Vec<f32> = (0..8)
+                .map(|time| {
+                    tab(window, time >= 5, cx);
+                    cx.run_until_parked();
+                    -f32::from(scroll.offset().y)
+                })
+                .collect();
+            assert_eq!(went, stands, "{clear} kept clear");
+        }
     }
 
     /// A view that takes a while over each press on it, and changes for those that say so.
