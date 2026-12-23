@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { type FakeCheck, type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { FakeAgentOptions } from '@althar/provider-adapters/testing'
+import { assert } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -126,27 +127,6 @@ export const rounds = (taskId: string) =>
       SELECT state, attempt, pull_request_url AS url, pushed_head FROM conflict_resolutions WHERE task_id = ${taskId} ORDER BY created_at`,
   )
 
-/**
- * Each time a round of the task asked its lead, in order: which round (the first, the second…), its try, what asked it,
- * and, for a try again, why the one before didn't hold. A test that counts the asks says which came where there are more.
- */
-export const asks = (taskId: string) =>
-  Effect.map(
-    Effect.flatMap(
-      SqlClient.SqlClient,
-      (sql) => sql<{ round: number; payload: string }>`
-        SELECT (SELECT count(*) FROM conflict_resolutions r WHERE r.task_id = ${taskId} AND r.created_at <= c.created_at) AS round, e.payload
-        FROM record_events e JOIN conflict_resolutions c ON c.id = e.aggregate_id
-        WHERE e.aggregate_type = 'conflict_resolution' AND e.type = 'conflict_resolution.asked' AND c.task_id = ${taskId}
-        ORDER BY e.sequence`,
-    ),
-    (rows) =>
-      rows.map(({ round, payload }) => {
-        const { attempt, by, failure } = JSON.parse(payload) as { attempt: number; by: string; failure?: string }
-        return failure === undefined ? { round, attempt, by } : { round, attempt, by, failure }
-      }),
-  )
-
 /** What the lead was asked, in the task's thread. */
 export const asked = (threadId: string) =>
   Effect.map(
@@ -210,6 +190,28 @@ export const story = (
         Object.fromEntries(Object.entries(one).filter(([key]) => /^(id|state|agentId|startedAt|endedAt|createdAt|updatedAt)$/.test(key))),
       ),
     }
+  })
+
+/**
+ * That the lead was asked `times` times in the task's thread. Asked otherwise, it fails saying what the thread was given
+ * and when, each step of the task's rounds and each turn, short enough for the flaky issue, and writes the whole story to
+ * stderr, which the job's log keeps even where a retry passes: an ask that was sent with no step of its round saying so
+ * shows there too.
+ */
+export const askedTimes = (taskId: string, threadId: string, times: number, what: string) =>
+  Effect.gen(function* () {
+    const notes = yield* asked(threadId)
+    if (notes.length === times) return
+    const told = yield* story(taskId, threadId)
+    const short = (at: string) => at.slice(11, 23)
+    const summary = [
+      `The lead was asked ${notes.length} times, not ${times}.`,
+      `Inputs: ${told.inputs.map((one) => `#${one.sequence} ${short(one.acceptedAt)} ${one.state} ${one.origin} ${one.body.includes('Bring the branch up to date') ? 'the ask' : 'other'}: ${one.body.slice(0, 80)}`).join('; ')}.`,
+      `Rounds: ${told.rounds.map((one) => `${short(one.occurredAt)} ${one.type} ${one.payload}`).join('; ')}.`,
+      `Turns: ${told.deliveries.map((one) => `${short(one.requestedAt)}–${one.endedAt === null ? '' : short(one.endedAt)} ${one.state} inputs ${one.inputs ?? '-'}`).join('; ')}.`,
+    ].join('\n')
+    process.stderr.write(`\n${what}:\n${summary}\n${JSON.stringify(told, null, 1)}\n`)
+    assert.fail(`${summary}\nThe whole story is on stderr, in the job's log.`)
   })
 
 /** What the lead's brief says Althar pushes for it, where the project has it resolve conflicts. */

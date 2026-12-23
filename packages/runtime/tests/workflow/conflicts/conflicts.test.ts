@@ -41,7 +41,7 @@ import {
   cantOf,
   rounds,
   asked,
-  asks,
+  askedTimes,
   story,
   PUSHED_FOR_IT,
   briefOf,
@@ -501,10 +501,8 @@ describe('a task that says otherwise than its project', () => {
       yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       yield* mergeHere(taskId)
       assert.strictEqual(git(working, 'show', 'main:change.txt'), 'change\nrate limits')
-      // Asked once, at once, as the task said so. Asked more (#1625), each ask says what asked it: another round, or a try
-      // again with why the first didn't hold.
-      assert.deepStrictEqual(yield* asks(taskId), [{ round: 1, attempt: 1, by: 'at once' }])
-      assert.strictEqual((yield* asked(threadId)).length, 1)
+      // Asked once, as the task said so: asked otherwise (#1625), it says what the thread was given and when.
+      yield* askedTimes(taskId, threadId, 1, '#1625, has what conflicts already resolved by its lead')
     }).pipe(Effect.provide(runtimeWith()))
   })
 
