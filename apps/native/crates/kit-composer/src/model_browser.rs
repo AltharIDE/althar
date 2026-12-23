@@ -1388,7 +1388,7 @@ mod tests {
         let (heading, row) = (at(cx, "Default effort"), at(cx, "Model 3"));
         let over = row + point(px(4.), px(4.));
         cx.simulate_mouse_move(over, None, gpui_kit::Modifiers::none());
-        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+        cx.simulate_event(gpui_kit::ScrollEvent {
             position: over,
             delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.))),
             ..Default::default()
