@@ -1,16 +1,17 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 22:02:13 +0000
-Subject: [PATCH] A list's item that changed out of view can be measured again
+Subject: [PATCH] A list knows how tall what it doesn't show is
 
 One the list doesn't show is as tall as it was last measured, for its scrollbar too, and `remeasure_items` measures only
-what comes near the view. `ListState::measure_again` has the items it names laid out at the next layout wherever they are.
+what comes near the view: `ListState::measure_again` has the items it names laid out at the next layout wherever they are.
+At another width, one not laid out yet stands as tall as it was at the last, not as tall as the items are on average.
 ---
- gpui/src/elements/list.rs | 86 +++++++++++++++++++++++++++++++++++++++
- 1 file changed, 86 insertions(+)
+ gpui/src/elements/list.rs | 97 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 96 insertions(+), 1 deletion(-)
 
 diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
-index eed97db..7602d9b 100644
+index eed97db..a8a8db6 100644
 --- a/gpui/src/elements/list.rs
 +++ b/gpui/src/elements/list.rs
 @@ -72,6 +72,8 @@ struct StateInner {
@@ -87,7 +88,17 @@ index eed97db..7602d9b 100644
          // If follow_tail mode is on but the user scrolled away
          // (is_following is false), check whether the current scroll
          // position has returned to the bottom.
-@@ -2633,6 +2665,60 @@ mod test {
+@@ -1764,7 +1796,8 @@ impl Element for List {
+             {
+                 let new_items = SumTree::from_iter(
+                     state.items.iter().map(|item| ListItem::Unmeasured {
+-                        size_hint: None,
++                        // As tall as it was, until it is laid out at the new width: nearer than the items' average.
++                        size_hint: item.size_hint(),
+                         focus_handle: item.focus_handle(),
+                     }),
+                     (),
+@@ -2633,6 +2666,68 @@ mod test {
          assert_eq!(state.max_offset_for_scrollbar().y, px(300.));
      }
  
@@ -138,6 +149,14 @@ index eed97db..7602d9b 100644
 +        draw(cx);
 +        assert_eq!(state.max_offset_for_scrollbar().y, px(810.));
 +        assert_eq!(state.logical_scroll_top().item_ix, 16);
++        // At another width it stands as tall as it was, not as tall as the items are on average.
++        first.set(400.);
++        state.measure_again([0]);
++        draw(cx);
++        cx.draw(point(px(0.), px(0.)), size(px(120.), px(200.)), |_, _| {
++            view.clone().into_any_element()
++        });
++        assert_eq!(state.max_offset_for_scrollbar().y, px(1150.));
 +        // Gone since it was said to have changed, it is no other's to be measured.
 +        state.measure_again([19]);
 +        state.splice(18..20, 0);
