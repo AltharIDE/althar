@@ -1747,19 +1747,31 @@ impl RenderOnce for Composer {
 
         let floats = (self.carried.is_some() || !self.above.is_empty() || !self.notice.is_empty())
             .then(|| {
+                // Pointed at, each alone is: the thread under it shows nothing, and scrolls all the same.
+                let over = |slot: &'static str| {
+                    let id = (id.clone(), slot);
+                    el(&STYLES, slot).on(div().id(id).block_mouse_except_scroll())
+                };
                 el(&STYLES, "floats")
                     .attr("data-composer-floats", "")
                     .when_some(self.carried, |floats, carried| {
-                        floats.child(el(&STYLES, "carried").element(carried))
+                        floats.child(
+                            el(&STYLES, "carried").element(
+                                div()
+                                    .id((id.clone(), "carried"))
+                                    .block_mouse_except_scroll()
+                                    .child(carried),
+                            ),
+                        )
                     })
                     .when(!self.above.is_empty(), |floats| {
                         let above = self.above.into_iter();
-                        floats.child(above.fold(el(&STYLES, "above"), El::element))
+                        floats.child(above.fold(over("above"), El::element))
                     })
                     .when(!self.notice.is_empty(), |floats| {
                         // Each in a box of its own, which `.notice > * + *` sets apart from the one above it.
                         let notice = self.notice.into_iter();
-                        floats.child(notice.fold(el(&STYLES, "notice"), |box_, line| {
+                        floats.child(notice.fold(over("notice"), |box_, line| {
                             box_.child(El::new().element(line))
                         }))
                     })

@@ -23,7 +23,7 @@ use althar_kit::{
     observe::Observe as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Kbd, LiveDot,
-        Popover, Pressable, Reveal, Revealed,
+        Popover, Pressable, Reveal, Revealed, over_page,
     },
 };
 use althar_words::words;
@@ -558,11 +558,12 @@ impl IntoEl for AsidePill {
                 .role(Role::TabList)
                 .aria_label(t.label))
             .observed()
-            .element(pop);
+            // The strip floats over the conversation, so what passes under its buttons isn't pointed at with them.
+            .element(over_page(pop));
         if open.is_some() {
             let on_pick = self.on_pick.clone();
             let back_id: ElementId = (id.clone(), "back").into();
-            tabs = tabs.element(lazy(move |window, cx| {
+            tabs = tabs.element(over_page(lazy(move |window, cx| {
                 let t = words().kit.thread.aside_pill;
                 let forced = forced::take(Kind::new("button"));
                 let mut pressable = Pressable::new(back_id.clone(), t.coordinator.into(), forced);
@@ -576,7 +577,7 @@ impl IntoEl for AsidePill {
                     .observed()
                     .glyph(Icon::new(IconName::ChevronL).size(12.))
                     .text(t.coordinator)
-            }));
+            })));
         }
         let mut strip = el(&STYLES, "strip")
             .attr("data-conversation-bar", "true")
@@ -584,26 +585,23 @@ impl IntoEl for AsidePill {
             .child(tabs);
         if let (Some(open), Some(on_clear)) = (&open, self.on_clear.clone()) {
             let which = open.id.clone();
-            strip = strip.element(
+            strip = strip.element(over_page(
                 IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
                     .dressed(|button| button.class(&STYLES, "float"))
                     .size(IconButtonSize::Small)
                     .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
-            );
+            ));
         }
         let on_new = self.on_new.clone();
         let mut add = IconButton::new((id.clone(), "add"), IconName::Plus, t.add)
             .size(IconButtonSize::Small)
+            .dressed(|button| button.class(&STYLES, "float"))
             .tooltip_align(Align::End)
             .on_click(move |_, window, cx| on_new(window, cx));
         if let Some(keys) = self.new_kbd.clone() {
             add = add.kbd(keys);
         }
-        strip.child(
-            el(&STYLES, "float")
-                .style("display", "inline-grid")
-                .styling(add),
-        )
+        strip.element(over_page(add))
     }
 }
 
@@ -1229,5 +1227,67 @@ mod tests {
         let rows = rows_of(&[], &[], &said, "reconcile");
         assert_eq!(rows[0].id, None);
         assert!(rows[0].said.is_some());
+    }
+
+    /// The strip floats over the conversation: pointed at one of its buttons, what passes under it isn't.
+    #[test]
+    fn the_strip_keeps_the_pointer_from_what_is_under_it() {
+        use crate::harness::{app, frame, nodes, open};
+        use gpui_kit::px;
+        let under = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let under = under.clone();
+            move |_, _| {
+                let under = under.clone();
+                let turn = div()
+                    .id("turn")
+                    .absolute()
+                    .inset_0()
+                    .on_hover(move |on, _, _| under.set(*on));
+                let pill = AsidePill::new(
+                    "asides",
+                    |_, _| div().into_any_element(),
+                    vec![aside("a", "Stripe API version", None, &[])],
+                    Some("a".into()),
+                    |_, _, _| {},
+                    |_, _| {},
+                );
+                div()
+                    .relative()
+                    .w(px(600.))
+                    .h(px(200.))
+                    .child(turn)
+                    .child(pill)
+                    .into_any_element()
+            }
+        });
+        frame(cx);
+        let none = gpui_kit::Modifiers::none();
+        let below = gpui_kit::point(px(300.), px(150.));
+        let buttons: Vec<_> = (nodes(cx).into_iter())
+            .filter(|node| matches!(node.node.role(), Role::Tab | Role::Button))
+            .map(|node| node.bounds.center())
+            .collect();
+        assert_eq!(buttons.len(), 3, "the name, the way back and +");
+        for button in buttons {
+            cx.simulate_mouse_move(below, None, none);
+            assert!(under.get());
+            cx.simulate_mouse_move(button, None, none);
+            assert!(!under.get(), "{button:?}");
+        }
+        // Its name still opens the search, though nothing round it is pointed at.
+        let name = (nodes(cx).into_iter())
+            .find(|node| {
+                node.node.role() == Role::Tab && node.node.label() == Some("Stripe API version")
+            })
+            .expect("the name");
+        cx.simulate_click(name.bounds.center(), none);
+        frame(cx);
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == Role::ListBox)
+        );
     }
 }
