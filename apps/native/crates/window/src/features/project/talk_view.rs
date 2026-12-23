@@ -46,7 +46,7 @@ use super::asides::{
     passages_of, with_open_aside,
 };
 use super::asides_model::{AsideMoves, AsideWays, AsidesModel, Seen, Unsaid};
-use super::card_view::{CardAct, Cards, card, drafting};
+use super::card_view::{CardAct, Cards, card, drafting, newest_waiting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::first_connections_card::FirstCard;
@@ -1149,6 +1149,7 @@ impl TalkScreen {
             saved: self.saved.clone(),
             browsing: self.browsing.clone(),
             plans: self.model.plans().clone(),
+            holders_on: newest_waiting(&self.model.items()),
             asked: {
                 let session = self.model.head().and_then(|head| {
                     head.session.as_ref().map(|session| AskSession {
@@ -1186,6 +1187,8 @@ impl TalkScreen {
                     self.on_card(CardAct::Open(thread), cx);
                 }
             }
+            CardAct::StopBackground { thread, id } => self.model.stop_background(&thread, &id),
+            CardAct::OpenUrl(url) => self.act(ThreadAct::OpenUrl(url), cx),
             // The coordinator is asked for it in the person's words, which show in the thread at once.
             CardAct::PlanDraft { task, title, slug } => {
                 let now = Timestamp::now().as_millisecond() as f64;

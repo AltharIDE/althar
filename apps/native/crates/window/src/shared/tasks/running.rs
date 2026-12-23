@@ -110,6 +110,20 @@ fn launched(launch: &Launch, places: bool, now: Timestamp) -> RunningProcess {
     }
 }
 
+/// What tasks left running that keep a place, each with the task it is from, as the list under a waiting one shows them.
+pub fn kept_of(
+    left: &[crate::shared::cards::holders::Left],
+    now: Timestamp,
+) -> Vec<RunningProcess> {
+    left.iter()
+        .map(|one| RunningProcess {
+            id: one.id.clone().into(),
+            place: Some(one.r#where.clone().into()),
+            ..left_running(&one.command, now)
+        })
+        .collect()
+}
+
 /// What the pill over a composer lists: what the lead left running, then the runs under way. They are separate processes
 /// with no shared identity, so each keeps its own row and its own Stop, whatever address they say. With `places`, where
 /// each run runs is said.

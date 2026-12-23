@@ -566,6 +566,11 @@ impl TalkModel {
         self.conversation.go(self.plans.room().run_again(ran));
     }
 
+    /// Stops a command a task's lead left running, which keeps a place another waits for.
+    pub fn stop_background(&self, thread_id: &str, id: &str) {
+        (self.conversation).go(self.plans.room().stop_background(thread_id, id));
+    }
+
     /// The tasks the coordinator is drafting in it now.
     pub fn drafting(&self) -> &Drafting {
         &self.drafting
