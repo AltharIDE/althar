@@ -158,7 +158,10 @@ fn light(windows: bool, cx: &App) -> AnyElement {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="58" height="36" viewBox="0 0 58 36">"#,
             r#"<defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" "#,
             r#"gradientTransform="translate({cx} {cy}) scale({rx} {ry})">{stops}</radialGradient></defs>"#,
-            r#"<rect width="58" height="36" rx="7" fill="url(#g)"/></svg>"#
+            r#"<rect width="58" height="36" rx="7" fill="url(#g)"/>"#,
+            // `.mini`'s `box-shadow: inset 0 0 0 0.5px`, which the picture would else cover.
+            r##"<rect x="0.25" y="0.25" width="57.5" height="35.5" rx="6.75" fill="none" stroke="#14141c" "##,
+            r#"stroke-opacity="0.2" stroke-width="0.5"/></svg>"#
         ),
         cx = cx_,
         cy = cy,
@@ -182,20 +185,30 @@ fn caret(cx: &App) -> El {
         althar_kit::Appearance::Light => "rgba(20,20,28,0.6)",
         althar_kit::Appearance::Dark => "rgba(255,255,255,0.6)",
     };
-    // The box is 5 by 5 with its borders (content-box, 3 + 1 + 1), turned round its middle.
+    // The box is 3 by 3, its borders inside it (`box-sizing: border-box`), turned round its middle; the picture a
+    // px larger, so the turned corner isn't cut.
     let svg = format!(
         concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5" viewBox="0 0 5 5">"#,
-            r#"<g transform="rotate(45 2.5 2.5)"><path d="M0.5 5 V0.5 H5" fill="none" stroke="{ink}" stroke-width="1"/></g></svg>"#
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5" viewBox="-1 -1 5 5">"#,
+            r#"<g transform="rotate(45 1.5 1.5)"><path d="M0.5 3 V0.5 H3" fill="none" stroke="{ink}" stroke-width="1"/></g></svg>"#
         ),
         ink = ink,
     );
     el(&STYLES, "caret")
         .tag("span")
         .style("border", "0")
-        .style("width", "5px")
-        .style("height", "5px")
-        .element(Picture::new(svg))
+        .style("position", "relative")
+        .style("width", "3px")
+        .style("height", "3px")
+        .element(
+            div()
+                .absolute()
+                .left(px(-1.))
+                .top(px(-1.))
+                .w(px(5.))
+                .h(px(5.))
+                .child(Picture::new(svg)),
+        )
 }
 
 /// Althar's mark, in the bar.

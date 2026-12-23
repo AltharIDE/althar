@@ -428,27 +428,23 @@ fn paint(
     live: Hsla,
     window: &mut Window,
 ) {
-    for one in frame(plan, t) {
-        let colour = match one.live {
-            true => live,
-            false => ink,
-        };
-        let r = one.r as f32;
-        let round = Bounds {
-            origin: bounds.origin + point(px(one.x as f32 - r), px(one.y as f32 - r)),
-            size: size(px(r * 2.), px(r * 2.)),
-        };
-        window.paint_quad(
-            fill(
-                round,
-                Hsla {
-                    a: colour.a * one.alpha as f32,
-                    ..colour
-                },
-            )
-            .corner_radii(px(r)),
-        );
-    }
+    // Painted twice as large at half the scale: a box drawn as it is stands on whole pixels, where a canvas's dots are
+    // where they fall, their edges smoothed.
+    window.with_paint_scale(0.5, bounds.origin, |window| {
+        for one in frame(plan, t) {
+            let colour = match one.live {
+                true => live,
+                false => ink,
+            };
+            let (x, y, r) = (one.x as f32 * 2., one.y as f32 * 2., one.r as f32 * 2.);
+            let round = Bounds {
+                origin: bounds.origin + point(px(x - r), px(y - r)),
+                size: size(px(r * 2.), px(r * 2.)),
+            };
+            let colour = colour.opacity(one.alpha as f32);
+            window.paint_quad(fill(round, colour).corner_radii(px(r)));
+        }
+    });
 }
 
 /// An artifact's first minutes: its boards in halftone, rings going out across them.
@@ -679,6 +675,33 @@ mod tests {
         );
         assert!(still.last().is_some_and(|one| one.live && one.alpha == 1.));
         assert!(still.iter().all(|one| one.r >= 0.25));
+    }
+
+    /// Each dot is painted where it falls, not on the pixels nearest it.
+    #[test]
+    fn paints_each_dot_where_it_falls() {
+        let mut cx = gpui_kit::TestAppContext::single();
+        let cx = cx.add_empty_window();
+        let plan = plan_of(626., 209., ArtifactDrawingScale::Card);
+        let dots = frame(&plan, STILL_AT);
+        cx.draw(
+            point(px(10.), px(20.)),
+            size(px(626.), px(209.)).map(gpui_kit::AvailableSpace::Definite),
+            move |_, _| {
+                let paints = move |bounds, (), window: &mut Window, _: &mut App| {
+                    let (ink, live) = (gpui_kit::black(), gpui_kit::white());
+                    paint(&plan, STILL_AT, bounds, ink, live, window);
+                };
+                canvas(|_, _, _| (), paints).size_full()
+            },
+        );
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let last = dots.last().expect("the point");
+        // Drawn over the pixels it touches, and cut to where it falls.
+        let at = quads.last().expect("the point's").rounding.bounds;
+        assert!((at.origin.x.as_f32() / scale - (10. + last.x - last.r) as f32).abs() < 0.01);
+        assert!((at.size.width.as_f32() / scale - (last.r * 2.) as f32).abs() < 0.01);
+        assert!((quads.iter()).any(|quad| quad.rounding.bounds.origin.x.as_f32().fract() != 0.));
     }
 
     #[test]

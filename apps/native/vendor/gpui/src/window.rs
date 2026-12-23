@@ -1591,6 +1591,9 @@ pub struct Window {
     /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
     painted_opacity: f32,
     pub(crate) paint_scale: PaintScale,
+    /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
+    /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
+    paint_shift: Option<Point<Pixels>>,
     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
     sprite_rotation: TransformationMatrix,
     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
@@ -3019,6 +3022,7 @@ impl Window {
             element_opacity: 1.0,
             painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
+            paint_shift: None,
             sprite_rotation: TransformationMatrix::unit(),
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -3749,11 +3753,11 @@ impl Window {
         let painted = PaintedLoop {
             motion: motion.clone(),
             bounds: Bounds::from_corners(
-                self.paint_scale.map_point(bounds.origin),
-                self.paint_scale.map_point(bounds.bottom_right()),
+                self.drawn_scale().map_point(bounds.origin),
+                self.drawn_scale().map_point(bounds.bottom_right()),
             )
             .scale(scale_factor),
-            origin: self.paint_scale.map_point(origin).scale(scale_factor),
+            origin: self.drawn_scale().map_point(origin).scale(scale_factor),
             scale: scale_factor * zoom,
             mask: self.snapped_content_mask().bounds,
         };
@@ -5496,7 +5500,7 @@ impl Window {
             // element shrinks with it. Prepaint keeps them in element space, where elements
             // cull their children and hitboxes are tested.
             if !self.paint_scale.is_identity() && self.invalidator.is_painting() {
-                mask.bounds = self.paint_scale.map_bounds(mask.bounds);
+                mask.bounds = self.drawn_scale().map_bounds(mask.bounds);
             }
             let mask = mask.intersect(&self.content_mask());
             self.content_mask_stack.push(mask);
@@ -5550,7 +5554,7 @@ impl Window {
         let rounding = Rounding {
             bounds: match self.paint_scale.is_identity() {
                 true => self.snap_bounds(bounds),
-                false => (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor()),
+                false => self.painted_bounds(bounds),
             },
             corner_radii: radii.map(|radius| ScaledPixels(f32::from(*radius) * scale)),
         };
@@ -5583,6 +5587,44 @@ impl Window {
         result
     }
 
+    /// Draws what `f` scales or moves as it is painted ([`Self::with_paint_scale`]) from the whole device pixel
+    /// nearest `corner`, the top left of the box that is, as Chromium puts an element with a `transform` on one
+    /// before it transforms it (`PaintPropertyTreeBuilder`'s paint offset translation). Where the box is, and
+    /// where it is pressed, stay as [`Self::paint_scale`] says; within one already scaled nothing changes.
+    pub fn with_paint_corner<R>(
+        &mut self,
+        corner: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.paint_shift;
+        if self.paint_scale.is_identity() {
+            let scale_factor = self.scale_factor();
+            let whole = corner.map(|c| {
+                px(snap_to_pixel(round_to_layout_unit(c.0 * scale_factor)) / scale_factor)
+            });
+            self.paint_shift = Some(whole - corner);
+        }
+        let result = f(self);
+        self.paint_shift = previous;
+        result
+    }
+
+    /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
+    /// on a whole pixel before it is scaled, whatever is transformed round it.
+    pub fn with_paint_zoom<R>(
+        &mut self,
+        zoom: f32,
+        origin: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let shift = self.painted_shift();
+        let (previous, scale) = (self.paint_shift.take(), self.paint_scale);
+        self.paint_scale.offset += shift;
+        let result = self.with_paint_scale(zoom, origin, f);
+        (self.paint_shift, self.paint_scale) = (previous, scale);
+        result
+    }
+
     /// Turns what `f` paints a quarter turn clockwise about `pivot` (in the current element
     /// space), so what would read rightwards reads downwards, as a line of CSS's
     /// `writing-mode: vertical-rl` is its horizontal line turned: boxes with their corners,
@@ -5600,7 +5642,7 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint();
         // Under a scale set outside it, the turn is about where the scale draws the pivot.
-        let pivot = self.paint_scale.map_point(pivot);
+        let pivot = self.drawn_scale().map_point(pivot);
         let turn = TransformationMatrix::quarter_turn(pivot.scale(self.scale_factor()));
         let outer = self.next_frame.scene.turn;
         self.next_frame.scene.turn = Some(outer.map_or(turn, |outer| outer.compose(turn)));
@@ -5661,7 +5703,7 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint();
         let drawn = self
-            .paint_scale
+            .drawn_scale()
             .map_bounds(bounds)
             .scale(self.scale_factor());
         let (start, length) = match down {
@@ -5703,7 +5745,7 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint();
         let drawn = self
-            .paint_scale
+            .drawn_scale()
             .map_bounds(bounds)
             .scale(self.scale_factor());
         let stops = stops
@@ -5739,7 +5781,10 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        let pivot = self.paint_scale.map_point(pivot).scale(self.scale_factor());
+        let pivot = self
+            .drawn_scale()
+            .map_point(pivot)
+            .scale(self.scale_factor());
         let about = TransformationMatrix::unit()
             .translate(pivot)
             .rotate(angle)
@@ -5752,16 +5797,45 @@ impl Window {
     }
 
     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
-    /// paints ([`Self::snap_bounds`]), unless they're scaled, when they're drawn where the
-    /// scale puts them, edges antialiased, as Chromium draws a transformed layer.
+    /// paints ([`Self::snap_bounds`]), and, where they're scaled, then drawn where the scale
+    /// puts them, edges antialiased, as Chromium draws a transformed layer.
     #[inline]
     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         if self.paint_scale.is_identity() {
             self.snap_bounds(bounds)
         } else {
-            self.paint_scale
-                .map_bounds(bounds)
+            let whole = 1. / self.scale_factor();
+            let Some(shift) = self.paint_shift else {
+                return (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor());
+            };
+            let shifted = Bounds::new(bounds.origin + shift, bounds.size);
+            let snapped = self.snap_bounds(shifted).map(|length| px(length.0 * whole));
+            let snapped = Bounds::new(snapped.origin - shift, snapped.size);
+            self.drawn_scale()
+                .map_bounds(snapped)
                 .scale(self.scale_factor())
+        }
+    }
+
+    /// How far what is painted now is put from where it is laid out, for the corner of what is scaled round it to be on
+    /// a whole pixel ([`Self::with_paint_corner`]): what is rounded to a pixel is rounded from there.
+    pub(crate) fn painted_shift(&self) -> Point<Pixels> {
+        match self.paint_scale.is_identity() {
+            true => Point::default(),
+            false => self.paint_shift.unwrap_or_default(),
+        }
+    }
+
+    /// The scale as what is painted is drawn by it: its [`Self::paint_scale`], from the whole
+    /// pixel its corner is put on.
+    #[inline]
+    fn drawn_scale(&self) -> PaintScale {
+        match self.paint_scale.is_identity() {
+            true => self.paint_scale,
+            false => PaintScale {
+                offset: self.paint_scale.offset + self.painted_shift(),
+                ..self.paint_scale
+            },
         }
     }
 
@@ -6303,8 +6377,9 @@ impl Window {
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
-                // Leave room for the tail of the blur.
-                bounds: shape_bounds.dilate(blur_radius * 3.),
+                // Room for the tail of the blur, and every pixel it covers part of: one whose middle is past the
+                // edge isn't drawn by what ends there, so a ring half a pixel wider had it on two sides only.
+                bounds: every_pixel_of(shape_bounds.dilate(blur_radius * 3.)),
                 content_mask,
                 corner_radii: element_corner_radii,
                 color: shadow.color.opacity(opacity),
@@ -6472,7 +6547,41 @@ impl Window {
             border_style: quad.border_style,
             rounding: Rounding::default(),
         };
+        let quad = match self.cut_to_a_fraction(&quad) {
+            Some(cut) => cut,
+            None => quad,
+        };
         self.insert_quad(quad);
+    }
+
+    /// A box of one colour and no border whose edges are between pixels, as a scale leaves them, drawn over every
+    /// pixel it touches and cut to itself: a pixel it covers part of is that much of its colour, as Skia fills a
+    /// box a transform draws. Drawn itself, a pixel it covers half of is its colour whole, and one it covers less
+    /// of has none.
+    fn cut_to_a_fraction(&self, quad: &Quad) -> Option<Quad> {
+        let bounds = quad.bounds;
+        let between = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
+            .into_iter()
+            .any(|edge| (edge.0 - edge.0.round()).abs() > 1. / 256.);
+        if self.paint_scale.is_identity()
+            || !between
+            || quad.border_widths != Edges::default()
+            || quad.background.as_solid().is_none()
+            || self.next_frame.scene.moves_or_turns()
+        {
+            return None;
+        }
+        // One with no round corner cuts nothing.
+        let least = ScaledPixels(1. / 256.);
+        Some(Quad {
+            bounds: every_pixel_of(bounds),
+            corner_radii: Corners::default(),
+            rounding: Rounding {
+                bounds,
+                corner_radii: quad.corner_radii.map(|radius| (*radius).max(least)),
+            },
+            ..quad.clone()
+        })
     }
 
     fn insert_quad(&mut self, quad: Quad) {
@@ -6593,7 +6702,7 @@ impl Window {
         style: &UnderlineStyle,
     ) {
         self.invalidator.debug_assert_paint();
-        let scale = self.paint_scale;
+        let scale = self.drawn_scale();
         let style = &UnderlineStyle {
             thickness: style.thickness * scale.scale,
             ..*style
@@ -6614,7 +6723,7 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let origin = self.paint_scale.map_point(origin);
+        let origin = self.drawn_scale().map_point(origin);
         let width = width * self.paint_scale.scale;
         let style = &StrikethroughStyle {
             thickness: style.thickness * self.paint_scale.scale,
@@ -6661,7 +6770,7 @@ impl Window {
         let scale_factor = self.scale_factor();
         // A scaled glyph is rasterized at the size the scale makes it, at the point it moves
         // to: its layout stays the unscaled line's, as Chromium keeps a transformed line's.
-        let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
+        let glyph_origin = self.drawn_scale().map_point(origin).scale(scale_factor);
         let font_size = self.painted_font_size(font_size);
 
         // Where Skia puts a glyph Chromium draws: to the nearest of its subpixel positions,
@@ -6766,7 +6875,7 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
+        let glyph_origin = self.drawn_scale().map_point(origin).scale(scale_factor);
         let font_size = self.painted_font_size(font_size);
         let integer_origin = glyph_origin.map(|c| ScaledPixels((c.0 + 0.5).floor()));
         let params = RenderGlyphParams {
@@ -10035,6 +10144,15 @@ fn spread_radius(radius: Pixels, spread: Pixels) -> Pixels {
     radius + spread * (1. + short.powi(3))
 }
 
+/// The whole pixels `bounds` covers any of.
+fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+    let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
+    Bounds::from_corners(
+        bounds.origin.map(|edge| whole(edge, f32::floor)),
+        bounds.bottom_right().map(|edge| whole(edge, f32::ceil)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -12652,6 +12770,70 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// A ring of a fraction of a pixel (`box-shadow: 0 0 0 3.5px`) is drawn over the half pixels at all its sides.
+    #[gpui::test]
+    fn test_a_shadow_is_drawn_over_every_pixel_it_touches(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            let bounds = Bounds::new(point(px(10.), px(20.)), size(px(18.), px(18.)));
+            let shadow = crate::BoxShadow::new(px(0.), px(0.), crate::red()).spread_radius(px(3.5));
+            window.next_frame.scene.clear();
+            window.paint_drop_shadows(bounds, Default::default(), &[shadow]);
+            let shadow = &window.next_frame.scene.shadows[0];
+            let (drawn, shape) = (shadow.bounds, shadow.shape_bounds);
+            assert_eq!(drawn.right().0, shape.right().0.ceil());
+            assert_eq!(drawn.bottom().0, shape.bottom().0.ceil());
+            assert_eq!(drawn.left().0, shape.left().0.floor());
+            assert_eq!(drawn.top().0, shape.top().0.floor());
+        });
+    }
+
+    /// A box with a `transform: scale()` is put on the whole pixel nearest its corner, snapped there, and scaled from
+    /// there. The edges are Chromium's, read off how much of its edge pixels it covers.
+    #[gpui::test]
+    fn test_a_scaled_box_is_scaled_from_a_whole_pixel(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                if window.scale_factor() != 1. {
+                    return;
+                }
+                for (at, wide, scale, edges) in [
+                    ((10.6, 20.5), (28.3, 28.), 0.5, (18.075, 28., 32.075, 42.)),
+                    ((10.4, 20.4), (28.5, 28.), 0.5, (17.125, 27., 31.625, 41.)),
+                    ((10.6, 20.6), (40., 40.), 0.97, (11.6, 21.6, 50.4, 60.4)),
+                ] {
+                    let bounds =
+                        Bounds::new(point(px(at.0), px(at.1)), size(px(wide.0), px(wide.1)));
+                    window.next_frame.scene.clear();
+                    window.with_paint_corner(bounds.origin, |window| {
+                        window.with_paint_scale(scale, bounds.center(), |window| {
+                            window.paint_quad(crate::fill(bounds, crate::black()));
+                        })
+                    });
+                    // Drawn over every pixel it touches, and cut to where it is.
+                    let quad = &window.next_frame.scene.quads[0];
+                    let drawn = quad.rounding.bounds;
+                    assert_eq!(quad.bounds.left().0, drawn.left().0.floor());
+                    assert_eq!(quad.bounds.bottom().0, drawn.bottom().0.ceil());
+                    let (left, top, right, bottom) = edges;
+                    for (drawn, chromium) in [
+                        (drawn.left(), left),
+                        (drawn.top(), top),
+                        (drawn.right(), right),
+                        (drawn.bottom(), bottom),
+                    ] {
+                        assert!(
+                            (drawn.0 - chromium).abs() < 0.02,
+                            "{drawn:?}, not {chromium}"
+                        );
+                    }
+                }
+            }))
+        });
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
     }
 
     #[gpui::test]

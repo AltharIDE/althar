@@ -298,6 +298,11 @@ fn outset_to_pixels(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
 
 #[expect(missing_docs)]
 impl Scene {
+    /// Whether what is drawn now is moved as it is drawn, or turned by quarters.
+    pub(crate) fn moves_or_turns(&self) -> bool {
+        !self.loop_stack.is_empty() || self.turn.is_some()
+    }
+
     pub fn clear(&mut self) {
         self.paint_operations.clear();
         self.primitive_bounds.clear();

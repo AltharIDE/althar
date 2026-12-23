@@ -458,7 +458,13 @@ impl<'a, H: Host> Driver<'a, H> {
     fn wait_for_change(&mut self) -> Run<()> {
         let holds = |driver: &Self| {
             let nodes = &driver.window.published().nodes;
-            let holds = nodes.iter().map(|node| (node.id, node.node.role()));
+            let holds = nodes.iter().map(|node| {
+                (
+                    node.id,
+                    node.node.role(),
+                    node.node.label().map(str::to_owned),
+                )
+            });
             holds.collect::<Vec<_>>()
         };
         let before = holds(self);
