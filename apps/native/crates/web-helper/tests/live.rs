@@ -4152,6 +4152,54 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     assert_eq!(state.line, Some(Line::SignIn(SignInService::Claude)));
     assert_eq!(*sent.lock().unwrap(), ["https://claude.ai/login?own"]);
 
+    // A page that asks to stay keeps the person on it, and not an agent, who is told.
+    evaluate(
+        "addEventListener('beforeunload', (event) => { event.preventDefault(); event.returnValue = '' }); true",
+    );
+    let page = beside.page_of(owner).unwrap();
+    // It may ask only once somebody has used it.
+    web.devtools(page)
+        .unwrap()
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "1", "userGesture": true }),
+            WAIT,
+        )
+        .unwrap();
+    until("the agent done with it", &|state| !state.working);
+    beside.person_open(owner, &url).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(beside.state(owner).unwrap().address, second, "it stayed");
+    let went = beside
+        .call(&json!(owner), &json!({ "op": "open", "url": url }))
+        .unwrap();
+    assert!(
+        went["text"].as_str().unwrap().contains("asked to stay"),
+        "{went}"
+    );
+    beside.person_open(owner, &second).unwrap();
+    until("the second page again", &|state| {
+        state.address == second && !state.loading
+    });
+
+    // On a fine screen an agent's picture is still of the page's own pixels.
+    web.resize(page, 640, 480, 2.0);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + devicePixelRatio") != "640 2" {
+        assert!(Instant::now() < deadline, "never on a fine screen");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for whole in [false, true] {
+        let shot = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "screenshot", "fullPage": whole }),
+            )
+            .unwrap();
+        assert_eq!(shot["picture"]["width"], 640, "{}", shot["text"]);
+        assert_eq!(shot["picture"]["height"], 480, "{}", shot["text"]);
+    }
+
     // Its renderer dies: said, until it is loaded again.
     let page = beside.page_of(owner).unwrap();
     let devtools = web.devtools(page).unwrap();

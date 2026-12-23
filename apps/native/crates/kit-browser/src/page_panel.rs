@@ -16,6 +16,7 @@ use std::rc::Rc;
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _, Live},
+    control::focus_as_drawn,
     css::{El, Module, el},
     foundations::{Icon, IconName},
     observe::Observe as _,
@@ -385,9 +386,7 @@ impl RenderOnce for PagePanel {
         // sent, with its caret at the end; at rest it shows the page's address.
         let handle = input.read(cx).focus_handle(cx);
         if (self.asks_address.as_ref()).is_some_and(|asks| asks.take()) {
-            // Once this is drawn: what is drawn says what has the keys as it began.
-            let asked = handle.clone();
-            window.defer(cx, move |window, cx| window.focus(&asked, cx));
+            focus_as_drawn(&handle, window, cx);
         }
         let focused = handle.is_focused(window);
         if focused != kept.read(cx).focused {

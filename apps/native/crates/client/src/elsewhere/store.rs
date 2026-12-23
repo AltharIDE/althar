@@ -130,6 +130,7 @@ fn checked_https(https: &HttpsTarget, workspace_id: &str) -> bool {
         && https.workspace_id == workspace_id
         && is_identity(&https.device_id, "dev")
         && is_hex(&https.tls_key_pin, 64)
+        && (https.relays.as_ref()).is_none_or(|relays| are_relay_names(relays))
 }
 
 /// A saved workspace, checked whole: its id, its name, its workspace's id and how it is reached.
