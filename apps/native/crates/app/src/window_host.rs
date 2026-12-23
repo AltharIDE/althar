@@ -307,10 +307,15 @@ fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBu
 }
 
 /// The person's picture in a file, its kind by its name as a browser says it. One larger than the cloud takes is refused
-/// by its size, so it isn't read.
-fn portrait_at(path: &Path) -> Option<Portrait> {
+/// by its size, so it isn't read; one that can't be read is of no kind, which is refused in words too.
+fn portrait_at(path: &Path) -> Portrait {
+    portrait_read(path).unwrap_or_default()
+}
+
+fn portrait_read(path: &Path) -> Option<Portrait> {
     let size = usize::try_from(std::fs::metadata(path).ok()?.len()).ok()?;
-    let ending = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ending = path.extension().unwrap_or_default().to_string_lossy();
+    let ending = ending.to_ascii_lowercase();
     let media_type = match ending.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -595,13 +600,13 @@ impl Host for AppHost {
         let executor = self.cx.background_executor().clone();
         async move {
             let path = picked.await.into_iter().next()?;
-            executor.spawn(async move { portrait_at(&path) }).await
+            Some(executor.spawn(async move { portrait_at(&path) }).await)
         }
         .boxed_local()
     }
 
     fn read_portrait(&self, path: PathBuf) -> BoxedLocal<Option<Portrait>> {
-        self.behind(move || portrait_at(&path))
+        self.behind(move || Some(portrait_at(&path)))
     }
 
     fn attach(&self, path: PathBuf) -> BoxedLocal<Option<Attached>> {

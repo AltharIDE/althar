@@ -20,7 +20,6 @@ use crate::features::connections::ways::{service_id, service_named};
 use crate::features::new_project::side_view::{host_shown, row, walk_in_place};
 use crate::model::State;
 use crate::shared::window::pending_view::part_pending;
-use crate::shared::words::device;
 
 /// Connects a host the work goes to, over the page.
 pub type OnConnect = Rc<dyn Fn(Opening, &mut Window, &mut App)>;
@@ -29,6 +28,7 @@ pub type OnOpen = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// The panel that chooses one to clone.
 fn clone_into(
+    place: &str,
     panel: &Rc<CloneInto>,
     model: &RepositoriesModel,
     list: Option<&ConnectionList>,
@@ -75,15 +75,15 @@ fn clone_into(
     .on_cancel(on(|panel| panel.put_away()));
     if let Some(walk) = panel.connecting() {
         let ending = panel.clone();
-        clone = clone.connecting(walk_in_place(&walk, device().this, move || {
-            ending.end_connect()
-        }));
+        clone = clone.connecting(walk_in_place(&walk, place, move || ending.end_connect()));
     }
     clone.into_any_element()
 }
 
 /// The repositories, the panel that clones one open where `cloning` has it.
+#[allow(clippy::too_many_arguments)]
 pub fn repositories(
+    place: &str,
     model: &RepositoriesModel,
     list: Option<&ConnectionList>,
     cloning: &State<Option<Rc<CloneInto>>>,
@@ -99,7 +99,6 @@ pub fn repositories(
                 .into_any_element(),
         };
     };
-    let place = device().this;
     let t = &words().app.connections.repositories;
     let (adding, dropping) = (model.clone(), model.clone());
     let hosts: Vec<_> = all.iter().filter_map(|one| one.host.clone()).collect();
@@ -123,10 +122,11 @@ pub fn repositories(
         },
     )
     .note(t.note(place, model.worktrees().as_deref()))
+    .place(place.to_owned())
     .adding(model.adding())
     .error(model.error())
     .heading_level(HeadingLevel::H3)
-    .cloning(panel.map(|panel| clone_into(&panel, model, list)))
+    .cloning(panel.map(|panel| clone_into(place, &panel, model, list)))
     .on_add(move |_, _| adding.add())
     .on_drop(move |paths, _, _| dropping.add_dropped(paths))
     .on_clone(on_clone)

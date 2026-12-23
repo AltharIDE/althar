@@ -2766,6 +2766,11 @@ impl TaskScreen {
         if only.remote.is_some() {
             return None;
         }
+        // An older workspace doesn't let a window on another computer.
+        let calls = self.live.read(cx).workspace().calls().clone();
+        if !(calls.can_call("ListRepositoryOwners") && calls.can_call("PublishRepository")) {
+            return None;
+        }
         let list = self.connections.data();
         let choices = host_choices(list.as_deref());
         let me = cx.entity().downgrade();

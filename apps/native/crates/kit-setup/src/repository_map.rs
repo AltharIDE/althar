@@ -275,6 +275,7 @@ pub struct RepositoryMap {
     props: RepositoryMapProps,
     on_open: Option<Named>,
     on_connect: Option<Named>,
+    place: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -285,8 +286,15 @@ impl RepositoryMap {
             props,
             on_open: None,
             on_connect: None,
+            place: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Where the folders are, inside a sentence, where that isn't this device: the workspace's own name.
+    pub fn place(mut self, place: impl Into<SharedString>) -> RepositoryMap {
+        self.place = Some(place.into());
+        self
     }
 
     /// Opens a repository's own page. Without it, a folder's card is only said.
@@ -374,7 +382,10 @@ fn lit_wire(
 
 impl RenderOnce for RepositoryMap {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = repository_map_text();
+        let t = match &self.place {
+            Some(place) => words().kit.setup.repository_map(place),
+            None => repository_map_text(),
+        };
         let id = self.id;
         let RepositoryMapProps {
             repositories,

@@ -139,7 +139,7 @@ pub struct Proving {
 }
 
 /// A file the person chose as their picture, read by the view: the DOM's `File`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Picture {
     pub media_type: String,
     pub size: usize,

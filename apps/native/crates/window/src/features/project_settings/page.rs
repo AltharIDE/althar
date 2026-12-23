@@ -146,6 +146,12 @@ fn part_of(section: &str, holds: &Holds) -> Option<Part> {
     })
 }
 
+/// Whether a window on it may put a repository on a host: an older workspace doesn't let one on another computer.
+fn publishes(workspace: &Workspace) -> bool {
+    let calls = workspace.calls();
+    calls.can_call("ListRepositoryOwners") && calls.can_call("PublishRepository")
+}
+
 fn repositories_part(holds: &Holds) -> Part {
     let t = &words().app.settings.code;
     Part {
@@ -200,6 +206,8 @@ pub struct ProjectSettingsScreen {
     goes: Goes,
     /// The computer it is kept on, as the person knows it: This Mac, or a workspace's name.
     home: String,
+    /// The same inside a sentence.
+    place: String,
     section: String,
     /// The project's board: its tasks say what trackers it is on.
     board: Entity<BoardScreen>,
@@ -247,6 +255,7 @@ impl ProjectSettingsScreen {
         let (writing, of) = (workspace.clone(), project_id.to_owned());
         ProjectSettingsScreen {
             home: workspace_name(workspace.id != HERE, elsewhere).title,
+            place: workspace_name(workspace.id != HERE, elsewhere).name,
             section: FIRST_PROJECT_SECTION.to_owned(),
             board,
             model: ProjectSettingsModel::new(workspace.clone(), project_id, &scope),
@@ -396,6 +405,8 @@ impl ProjectSettingsScreen {
                 toward: &self.toward,
                 list,
                 host: &self.host,
+                place: &self.place,
+                publishes: publishes(&self.workspace),
                 putting: self.look.read(|look| look.putting.clone()),
                 on_put: Rc::new(move |connection_id| {
                     let choices = host_choices(known.as_ref());
@@ -466,6 +477,7 @@ impl ProjectSettingsScreen {
         let (model, look) = (self.repositories.clone(), self.look.clone());
         let mut body = fork_offer(&self.repositories);
         let mut listed = vec![repositories(
+            &self.place,
             &self.repositories,
             list,
             &self.cloning,
