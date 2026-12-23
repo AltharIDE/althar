@@ -11,7 +11,8 @@
 //! one another. The thread's rhythm (Thread.module.css) reads a part against the one before it, so each block
 //! starts with a stand-in for the end of the block before: an element that draws nothing and carries its rhythm
 //! ([`Ending`]), as the web's gap takes the rhythm of the block it stands after. What follows is spaced as it would
-//! be in a thread drawn whole.
+//! be in a thread drawn whole. A margin under a block's last part would stay in its own row, over the next one's: the
+//! block leaves it out, and the stand-in carries it, so the two collapse as they do between siblings.
 //!
 //! What it keeps working: a reply streaming in place (a block in view is laid out again each frame), the thread
 //! following its bottom, the navigator's stops and a search or link that takes the person to an item
@@ -51,12 +52,14 @@ const LEAD_AFTER_YOU: f32 = 6.;
 const MEMORIES: usize = 40;
 
 /// How a block ends: what the block after it is spaced against.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Ending {
     /// Its last part's rhythm.
     pub rhythm: Option<Rhythm>,
     /// Its last part is a turn with an actions row, which is the space under it already.
     pub actions: bool,
+    /// The margin under its last part, in px, which collapses with the next block's space over it.
+    pub under: f32,
 }
 
 /// What a block is to the rest of the window: its key, which stays with it as blocks come before or after it, the
@@ -343,9 +346,12 @@ impl VirtualBlocks {
 }
 
 /// What stands for the end of the block before: nothing drawn, with its rhythm and its actions row for the
-/// selectors that read them.
+/// selectors that read them, and the margin under it.
 fn stand_in(ending: Ending) -> El {
-    let mut before = El::new().style("display", "none");
+    let mut before = match ending.under > 0. {
+        true => El::new().style("margin-bottom", format!("{}px", ending.under)),
+        false => El::new().style("display", "none"),
+    };
     if let Some(rhythm) = ending.rhythm {
         before = before.attr("data-rhythm", rhythm.name());
     }
@@ -357,7 +363,8 @@ fn stand_in(ending: Ending) -> El {
 
 /// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it, named by
 /// its `key`, which stays with it as blocks come before it. `last` is the thread's end: its column's, for the rule that
-/// keeps the last turn's actions out of the room left there, as each block is a column of its own here.
+/// keeps the last turn's actions out of the room left there, as each block is a column of its own here. `under` is the
+/// margin under its last part that the block after it has instead.
 fn block(
     key: &SharedString,
     held: Vec<Held>,
@@ -365,10 +372,15 @@ fn block(
     wide: bool,
     last: bool,
     room: f32,
+    under: f32,
 ) -> AnyElement {
     let mut thread = el(&STYLES, "thread")
         .attr("data-arrivals", "")
         .when(last, |thread| thread.attr("data-thread-column", ""))
+        // Collapsed with its last part's own, it leaves nothing.
+        .when(under > 0., |thread| {
+            thread.style("margin-bottom", format!("-{under}px"))
+        })
         .id(SharedString::from(format!("block-{key}")));
     if let Some(before) = before {
         thread = thread.child(stand_in(before));
@@ -477,7 +489,16 @@ impl RenderOnce for VirtualBlocks {
             // The room over the thread is the first block's own: the list's padding is out of its view, and a block
             // scrolled into it would go before it is out of sight.
             let room = if at == 0 { top } else { 0. };
-            block(&key, render(at, window, cx), before, wide, last, room)
+            let under = if at + 1 < count { ending(at).under } else { 0. };
+            block(
+                &key,
+                render(at, window, cx),
+                before,
+                wide,
+                last,
+                room,
+                under,
+            )
         });
         let whole = Whole {
             count: self.blocks.len(),
@@ -512,6 +533,7 @@ mod tests {
     };
 
     use althar_kit::{
+        css::El,
         dom::{Rhythm, virtual_thread::VirtualThread as _},
         foundations::vocabulary::ToolKind,
         primitives::ModelInfo,
@@ -644,6 +666,7 @@ mod tests {
         Ending {
             rhythm: at.is_multiple_of(2).then_some(Rhythm::You),
             actions: at % 2 == 1,
+            under: 0.,
         }
     }
 
@@ -770,6 +793,42 @@ mod tests {
             .filter(|node| node.node.role() == Role::Article)
             .count();
         assert!(articles > 2 && articles < 60, "{articles} articles drawn");
+    }
+
+    /// The margin under a block's last part collapses with the space over the next, as between siblings.
+    #[test]
+    fn a_margin_under_a_block_collapses_with_the_next_ones_space() {
+        let tops = |under: f32| {
+            let thread = Blocks::default();
+            thread.set(blocks(&["b0", "b1", "b2"]));
+            let mut app = app();
+            let drawn = thread.clone();
+            let cx = open(&mut app, move |_, _| {
+                let blocks = VirtualBlocks::new(&drawn, move |_, _, _| {
+                    vec![Held::El(
+                        El::new()
+                            .style("margin-bottom", format!("{under}px"))
+                            .element(div().w_full().h(px(100.))),
+                    )]
+                })
+                .ending(move |_| Ending {
+                    under,
+                    ..Ending::default()
+                });
+                div()
+                    .w(px(600.))
+                    .h(px(800.))
+                    .child(blocks)
+                    .into_any_element()
+            });
+            frame(cx);
+            let mut top = |key: &str| cx.update(|_, cx| thread.top_of(key, cx)).unwrap();
+            (top("b1") - top("b0"), top("b2") - top("b1"))
+        };
+        assert_eq!(tops(0.), (100., 130.));
+        assert_eq!(tops(4.), (100., 130.));
+        // Taller than the space over the next, it is what stands between them.
+        assert_eq!(tops(40.), (100., 140.));
     }
 
     #[test]
