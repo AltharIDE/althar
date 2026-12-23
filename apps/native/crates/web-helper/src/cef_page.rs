@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use althar_web::addresses::sign_in_of;
 use althar_web::frames::{Frames, SLOTS};
@@ -129,13 +130,19 @@ pub struct Shared {
     pub fell: Mutex<Option<Fell>>,
     /// The tunnels to runs on workers the page opened, and the host Althar sent it to, while it is going there.
     pub ways: Mutex<Vec<Way>>,
-    pub sent: Mutex<Option<String>>,
-    /// An agent is at work on it.
-    pub working: AtomicBool,
+    pub sent: Mutex<Option<(String, Instant)>>,
+    /// Althar moved the page itself (the bar's back, forward and reload), until the move sets out: the page's own
+    /// `history.back()` looks the same to CEF, and is nobody's but the page's.
+    pub moved: AtomicBool,
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
+    /// An agent is at work on it: it is left though it asks to stay.
+    pub working: AtomicBool,
 }
+
+/// How long a page Althar sent on is taken to be going there (`workerTunnels.ts`'s `SENT_FOR`).
+const SENT_FOR: Duration = Duration::from_secs(30);
 
 /// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
 pub struct Held<T>(pub T);
@@ -148,7 +155,15 @@ impl Shared {
         *self
             .sent
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = host;
+            .unwrap_or_else(|poison| poison.into_inner()) = host.map(|host| (host, Instant::now()));
+    }
+
+    /// The host Althar sent the page to, while it is going there: a load that never ends isn't for ever.
+    pub fn sent_to(&self) -> Option<String> {
+        let sent = (self.sent.lock()).unwrap_or_else(|poison| poison.into_inner());
+        (sent.as_ref())
+            .filter(|(_, since)| since.elapsed() < SENT_FOR)
+            .map(|(host, _)| host.clone())
     }
 
     pub fn view(&self) -> std::sync::MutexGuard<'_, View> {
@@ -400,6 +415,8 @@ wrap_display_handler! {
             if frame.is_main() == 0 {
                 return;
             }
+            // A move come to with nothing asked for, as a page Chromium kept, is made.
+            self.shared.moved.store(false, Ordering::SeqCst);
             let url = string(url);
             let before = std::mem::replace(
                 &mut *self.shared.stands_at.lock().unwrap_or_else(|poison| poison.into_inner()),
@@ -592,14 +609,14 @@ wrap_jsdialog_handler! {
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
-            // A leave-page dialog never shows. As an agent's action leaves it, the page is left, and the agent hears so;
-            // the person's own leaving is the page's to stop, as Electron's pages had it.
+            // A leave-page dialog never shows: a page an agent acts on is left, and the agent hears it; the person's own
+            // leaving is the page's to stop, as in Electron's.
             let leaves = self.shared.purpose != Purpose::Beside || self.shared.working.load(Ordering::SeqCst);
             if leaves {
                 say(&FromHelper::AskedToStay { page: self.shared.page });
             }
             if let Some(callback) = callback {
-                callback.cont(leaves.into(), None);
+                callback.cont(i32::from(leaves), None);
             }
             1
         }
@@ -625,28 +642,63 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, url: Option<&CefString>, _request_method: Option<&CefString>) -> ::std::os::raw::c_int {
-            // Never kept here: refused, and one from a web address offered to the person's browser (`guards.ts`).
-            let url = string(url);
-            let name = url
-                .split(['?', '#'])
-                .next()
-                .and_then(|path| path.rsplit('/').find(|part| !part.is_empty()))
-                .unwrap_or("download")
-                .to_owned();
-            let offered = if self.shared.purpose == Purpose::Beside { althar_web::guards::download_offered(&url) } else { None };
-            say(&FromHelper::Download { page: self.shared.page, name, offered });
-            0
+            // Let as far as its name, which its answer says (`on_before_download`).
+            let _ = url;
+            1
         }
 
         fn on_before_download(
             &self,
             _browser: Option<&mut Browser>,
-            _download_item: Option<&mut DownloadItem>,
-            _suggested_name: Option<&CefString>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
             _callback: Option<&mut BeforeDownloadCallback>,
         ) -> ::std::os::raw::c_int {
-            // Not handled: the download is cancelled.
+            // Never kept here: refused, and one from a web address offered to the person's browser (`guards.ts`). Not
+            // handled, it is cancelled.
+            let url = download_item.map(|item| CefString::from(&item.url()).to_string()).unwrap_or_default();
+            let named = string(suggested_name);
+            let name = if named.is_empty() { althar_web::guards::name_of(&url) } else { named };
+            let offered = if self.shared.purpose == Purpose::Beside { althar_web::guards::download_offered(&url) } else { None };
+            say(&FromHelper::Download { page: self.shared.page, name, offered });
             0
+        }
+    }
+}
+
+/// The host of the page or frame that asked for a permission, none where it has none.
+fn host_asking(origin: Option<&CefString>) -> String {
+    althar_web::beside::host_of(&string(origin))
+}
+
+// Forgets the refusals of what an origin asked for.
+wrap_task! {
+    struct Forgets {
+        context: RequestContext,
+        origin: String,
+        asked: u32,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let origin = CefString::from(self.origin.as_str());
+            for (kind, settings) in [
+                (PermissionRequestTypes::GEOLOCATION, [ContentSettingTypes::GEOLOCATION; 2]),
+                (PermissionRequestTypes::NOTIFICATIONS, [ContentSettingTypes::NOTIFICATIONS; 2]),
+                (PermissionRequestTypes::CLIPBOARD, [ContentSettingTypes::CLIPBOARD_READ_WRITE; 2]),
+                (PermissionRequestTypes::MIDI_SYSEX, [ContentSettingTypes::MIDI_SYSEX; 2]),
+            ] {
+                if self.asked & bit(kind.get_raw()) == 0 {
+                    continue;
+                }
+                // Where Chromium keeps the location with how exact it may be, it is a value and not a plain setting.
+                if kind == PermissionRequestTypes::GEOLOCATION {
+                    self.context.set_website_setting(Some(&origin), Some(&origin), ContentSettingTypes::GEOLOCATION_WITH_OPTIONS, None);
+                }
+                for setting in settings {
+                    self.context.set_content_setting(Some(&origin), Some(&origin), setting, ContentSettingValues::DEFAULT);
+                }
+            }
         }
     }
 }
@@ -661,7 +713,7 @@ wrap_permission_handler! {
             &self,
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _requesting_origin: Option<&CefString>,
+            requesting_origin: Option<&CefString>,
             requested_permissions: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
@@ -676,7 +728,7 @@ wrap_permission_handler! {
             }
             let asked = if types.is_empty() { althar_web::guards::asked_of("display-capture", &[]) } else { althar_web::guards::asked_of("media", &types) };
             if let Some(asked) = asked {
-                say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into() });
+                say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into(), host: host_asking(requesting_origin) });
             }
             if let Some(callback) = callback {
                 callback.cancel();
@@ -686,9 +738,9 @@ wrap_permission_handler! {
 
         fn on_show_permission_prompt(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _prompt_id: u64,
-            _requesting_origin: Option<&CefString>,
+            requesting_origin: Option<&CefString>,
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
@@ -703,7 +755,7 @@ wrap_permission_handler! {
                 if has(kind)
                     && let Some(asked) = althar_web::guards::asked_of(permission, &[])
                 {
-                    say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into() });
+                    say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into(), host: host_asking(requesting_origin) });
                 }
             }
             // A canvas and its frames may be drawn from a page this computer serves: Chromium asks before it reaches the
@@ -716,6 +768,12 @@ wrap_permission_handler! {
                 && requested_permissions & !near == 0;
             if let Some(callback) = callback {
                 callback.cont(if near { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY });
+            }
+            // Chromium keeps a refusal, and would refuse the next without a word: forgotten once it is made, so the
+            // person hears of each.
+            if !near && let Some(context) = browser.and_then(|browser| browser.host()).and_then(|host| host.request_context()) {
+                let mut forgets = Forgets::new(context, string(requesting_origin), requested_permissions);
+                post_task(ThreadId::UI, Some(&mut forgets));
             }
             1
         }

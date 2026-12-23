@@ -1144,8 +1144,10 @@ fn input(
         host = host.aria_description(note);
     }
     if !disabled {
-        host = host.track_focus(&focus.clone().tab_stop(stop)).on_key_down(
-            move |event: &KeyDownEvent, window, cx| {
+        host = host
+            .key_context(crate::CHOICE)
+            .track_focus(&focus.clone().tab_stop(stop))
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 match key {
                     "space" => choose_at(j, cx),
@@ -1165,12 +1167,12 @@ fn input(
                 }
                 cx.stop_propagation();
                 window.refresh();
-            },
-        );
+            });
     }
     // a disabled fieldset's inputs are disabled, as a browser says them
     el(&STYLES, "input")
         .tag("input")
+        .attr("type", if multiple { "checkbox" } else { "radio" })
         .id(id.clone())
         .on(host)
         .finish(move |host| {

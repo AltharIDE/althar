@@ -4,7 +4,7 @@
   python3 apps/native/vendor/vendor.py --check    writes them to a scratch folder and fails where they differ from here
   python3 apps/native/vendor/vendor.py --git DIR  writes them to DIR as a git repository: the published trees as one
                                                   commit, then a commit per patch; change a crate there, commit, and
-                                                  `git format-patch --zero-commit --no-signature -o <here>/patches
+                                                  `git format-patch -N --zero-commit --no-signature -o <here>/patches
                                                   ':/As published'` into an empty patches/
 
 Every tree is built in a scratch folder outside any repository, so the patches apply with `git am` as they were made,

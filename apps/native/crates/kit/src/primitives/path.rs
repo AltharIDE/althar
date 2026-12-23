@@ -4,8 +4,8 @@
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui_kit::{
-    App, ElementId, HighlightStyle, Hsla, IntoElement, ParentElement, Refineable, RenderOnce,
-    SharedString, StyleRefinement, Styled, StyledText, Window, canvas, div, px,
+    App, ElementId, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Refineable,
+    RenderOnce, SharedString, StyleRefinement, Styled, StyledText, Window, canvas, div, px,
 };
 
 use crate::code::short_path::{ellipsis_of, folders_to_drop, parts_of};
@@ -27,6 +27,8 @@ pub struct Path {
     dir: Option<Hsla>,
     /// The end's ink, where it isn't the line's.
     name: Option<Hsla>,
+    /// The end's weight, where it isn't the line's.
+    name_weight: Option<FontWeight>,
     /// Where it says how many folders gave way.
     told: Option<Rc<Cell<usize>>>,
     /// What the consumer sets on the root, as a `className` does.
@@ -42,6 +44,7 @@ impl Path {
             path: path.into(),
             dir: None,
             name: None,
+            name_weight: None,
             told: None,
             style: StyleRefinement::default(),
         }
@@ -63,6 +66,12 @@ impl Path {
     /// What the path ends with, in this ink (`nameClassName`).
     pub fn name_color(mut self, ink: Hsla) -> Path {
         self.name = Some(ink);
+        self
+    }
+
+    /// What the path ends with, in this weight.
+    pub fn name_weight(mut self, weight: FontWeight) -> Path {
+        self.name_weight = Some(weight);
         self
     }
 
@@ -123,12 +132,13 @@ impl RenderOnce for Path {
         // Each piece as the type it inherits draws it.
         let style = window.text_style();
         let size = style.font_size.to_pixels(window.rem_size());
-        let width = |text: &str| -> f32 {
+        let set = |text: &str, weight: Option<FontWeight>| -> f32 {
             if text.is_empty() {
                 return 0.;
             }
             let text = SharedString::from(text.to_owned());
-            let run = style.to_run(text.len());
+            let mut run = style.to_run(text.len());
+            run.font.weight = weight.unwrap_or(run.font.weight);
             f32::from(
                 window
                     .text_system()
@@ -136,8 +146,9 @@ impl RenderOnce for Path {
                     .width,
             )
         };
+        let width = |text: &str| set(text, None);
         let folders: Vec<f32> = parts.folders.iter().map(|folder| width(folder)).collect();
-        let end = width(&parts.end);
+        let end = set(&parts.end, self.name_weight);
         let ellipsis = width(&mark);
         // The hidden copy holds its mark too, as the web's does, so the room it asks for has the mark's width in it.
         let whole = ellipsis + end + folders.iter().sum::<f32>();
@@ -179,8 +190,13 @@ impl RenderOnce for Path {
         if let Some(dir) = self.dir.filter(|_| !front.is_empty()) {
             highlights.push((front.clone(), HighlightStyle::color(dir)));
         }
-        if let Some(name) = self.name {
-            highlights.push((front.end..text.len(), HighlightStyle::color(name)));
+        if self.name.is_some() || self.name_weight.is_some() {
+            let name = HighlightStyle {
+                color: self.name,
+                font_weight: self.name_weight,
+                ..HighlightStyle::default()
+            };
+            highlights.push((front.end..text.len(), name));
         }
         let whole_text = crate::observe::whole_text(self.path.clone());
         let words = StyledText::new(SharedString::from(text)).with_highlights(highlights);

@@ -700,6 +700,7 @@ impl RenderOnce for SaveToRepo {
                             .on(div()
                                 .id(named(&id, "pull-request"))
                                 .role(Role::Link)
+                                .tab_index(0)
                                 .aria_label(label.clone())
                                 .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
                             .observed()

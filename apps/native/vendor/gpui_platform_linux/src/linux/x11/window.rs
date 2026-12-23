@@ -1727,6 +1727,10 @@ impl PlatformWindow for X11Window {
         self.0.state.borrow().fullscreen
     }
 
+    fn is_minimized(&self) -> bool {
+        self.0.state.borrow().hidden
+    }
+
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.0.callbacks.borrow_mut().request_frame = Some(callback);
     }
@@ -1810,6 +1814,14 @@ impl PlatformWindow for X11Window {
         if renderer.needs_redraw() {
             inner.force_render_after_recovery = true;
         }
+    }
+
+    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+        let mut state = self.0.state.borrow_mut();
+        let Some(renderer) = &mut state.renderer else {
+            anyhow::bail!("the window has nothing to draw with");
+        };
+        renderer.render_to_image(scene)
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

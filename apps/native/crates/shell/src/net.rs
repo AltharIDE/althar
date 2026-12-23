@@ -1,6 +1,6 @@
 //! The app's own HTTPS, as Chromium's network was Electron main's: what updates, crash reports, usage data and a
-//! report's delivery send and fetch. Through the proxy the runtime's network goes through (runtime/proxy.rs: GSettings'
-//! where a GNOME desktop says one, else the environment's), and trusting the system's own certificates, as Chromium
+//! report's delivery send and fetch. Through the proxy the person's system says for each address, as pages go
+//! (`system/proxies`), and trusting the system's own certificates, as Chromium
 //! did. Blocking: each caller is a thread of the shell's own, never one that answers the person.
 
 use std::sync::{Arc, OnceLock};
@@ -9,7 +9,9 @@ use std::time::Duration;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 use ureq::{Agent, Proxy};
 
-use crate::runtime::proxy::{self, Proxy as Found};
+#[cfg(not(target_os = "linux"))]
+use crate::runtime::proxy;
+use crate::runtime::proxy::Proxy as Found;
 
 /// How long a request may take, whole: a download of the app's update takes as long as it takes.
 pub const QUICK: Duration = Duration::from_secs(30);
@@ -30,7 +32,8 @@ fn roots() -> RootCerts {
     RootCerts::Specific(roots.clone())
 }
 
-/// The proxy found for the app, read once: the system's where it says one, else the environment's.
+/// The proxy the environment says, read once, for where the system can't be asked.
+#[cfg(not(target_os = "linux"))]
 fn found() -> &'static Found {
     static FOUND: OnceLock<Found> = OnceLock::new();
     FOUND.get_or_init(|| {
@@ -84,15 +87,53 @@ pub(crate) fn directly(timeout: Duration) -> Agent {
     agent_by(None, Some(timeout))
 }
 
-/// The proxies a page's connection to `url` goes through, tried in turn, as Chromium took them: what the system says for
-/// it now (`system/proxies`), else the one found for the app. None is direct. Blocking, as a script may be run. On Linux
-/// what the desktop says is `system::proxies::linux`'s to tell, which may be a script the caller runs.
+/// Runs a desktop's proxy script for an address: the proxies it says, or none where it can't be run.
+type RunsScript = Box<dyn Fn(&str, &str) -> Option<Vec<String>> + Send + Sync>;
+static RUNS_SCRIPT: OnceLock<RunsScript> = OnceLock::new();
+
+/// What runs a Linux desktop's proxy script, as no system does there: the app's engine, once it is there. Until then a
+/// desktop with a script has no proxy.
+pub fn run_scripts_by(runs: impl Fn(&str, &str) -> Option<Vec<String>> + Send + Sync + 'static) {
+    let _ = RUNS_SCRIPT.set(Box::new(runs));
+}
+
+/// The proxies a connection to `url` goes through, tried in turn, as Chromium took them: what the system says for it now
+/// (`system/proxies`), else the environment's. None is direct, as this computer's own addresses are. Blocking, as a
+/// script may be run.
 pub fn ways_for(url: &str) -> Vec<String> {
+    let host = url::Url::parse(url).ok();
+    let host = host.as_ref().and_then(|url| url.host_str());
+    if host.is_some_and(|host| bypassed(host, &[])) {
+        return Vec::new();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use crate::system::proxies::linux::{Said, for_address};
+        let ways = crate::system::proxies::remembered(url, |url| match for_address(url) {
+            Said::Ways(ways) => Some(ways),
+            // One that can't be run is no proxy, as Chromium goes on.
+            Said::Script(script) => RUNS_SCRIPT.get().and_then(|runs| runs(&script, url)),
+        });
+        ways.unwrap_or_default()
+    }
     #[cfg(any(target_os = "macos", windows))]
     if let Some(ways) = crate::system::proxies::for_address(url) {
         return ways;
     }
+    #[cfg(not(target_os = "linux"))]
     proxy_for(url, found()).into_iter().collect()
+}
+
+/// The proxy a request takes of those said: the first it can go through; none where the first of those is no proxy.
+fn taken(ways: &[String]) -> Option<Proxy> {
+    ways.iter()
+        .find_map(|way| {
+            if way == crate::system::proxies::DIRECT {
+                return Some(None);
+            }
+            Proxy::new(way).ok().map(Some)
+        })
+        .flatten()
 }
 
 /// rustls on ring, which has no post-quantum key exchange (aws-lc has, at the cost of a C build): the classical ones,
@@ -104,8 +145,7 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
 
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
-    let proxy = proxy_for(url, found()).and_then(|proxy| Proxy::new(&proxy).ok());
-    agent_by(proxy, timeout)
+    agent_by(taken(&ways_for(url)), timeout)
 }
 
 fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
@@ -134,6 +174,28 @@ pub fn why(error: &ureq::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_the_first_way_it_can_go_and_none_to_this_computer() {
+        let taken = |ways: &[&str]| {
+            let ways: Vec<String> = ways.iter().map(|way| (*way).to_owned()).collect();
+            taken(&ways).map(|proxy| format!("{} {}", proxy.host(), proxy.port()))
+        };
+        assert_eq!(
+            taken(&["http://proxy:3128", "direct://"]).as_deref(),
+            Some("proxy 3128")
+        );
+        assert_eq!(taken(&["socks5://s:1080"]).as_deref(), Some("s 1080"));
+        assert_eq!(taken(&["direct://", "http://proxy:3128"]), None);
+        assert_eq!(taken(&[]), None);
+        for here in [
+            "http://localhost:4000/",
+            "http://127.0.0.1/",
+            "https://[::1]:1/",
+        ] {
+            assert!(ways_for(here).is_empty(), "{here}");
+        }
+    }
 
     #[test]
     fn goes_through_the_proxy_for_its_scheme_unless_the_host_goes_direct() {

@@ -57,11 +57,11 @@ for (const appearance of ['light', 'dark'] as const) {
         })
         .toBeLessThan(4)
 
-      // Scrolled, what passes there is written fainter than what is clear of it: looked at every few pixels, as a line's
-      // height goes by.
+      // Scrolled, what passes there is written fainter than what is clear of it: looked at every few pixels, for longer
+      // than the room between two turns or a name and its words, so some of it is written whatever stands there first.
       const passing: Array<{ readonly under: number; readonly below: number }> = []
       await window.mouse.wheel(0, 120)
-      for (let step = 0; step < 6; step++) {
+      for (let step = 0; step < 14; step++) {
         await window.mouse.wheel(0, 5)
         passing.push(await shoot(window, `${appearance}-scrolled`))
       }

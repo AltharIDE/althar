@@ -48,7 +48,10 @@ struct Kept {
     making: RefCell<Option<Rc<CodeText>>>,
 }
 
-/// What is drawn of a picture's own bytes, as text, and its `data:` address.
+/// How much of a picture's `data:` address is kept: what tells what it is of, where the whole is megabytes held again.
+const ADDRESS: usize = 48;
+
+/// What is drawn of a picture's own bytes, as text, and how its `data:` address starts.
 fn made_of(media_type: &str, data: &str) -> Option<(SharedString, Drawn)> {
     let format = ImageFormat::from_mime_type(media_type)?;
     let bytes = STANDARD.decode(data).ok()?;
@@ -56,7 +59,8 @@ fn made_of(media_type: &str, data: &str) -> Option<(SharedString, Drawn)> {
         ImageFormat::Svg => Drawn::Drawing(Arc::new(Image::from_bytes(format, bytes))),
         _ => Drawn::Raster(raster(&bytes)?),
     };
-    Some((format!("data:{media_type};base64,{data}").into(), drawn))
+    let start = data.get(..ADDRESS).unwrap_or(data);
+    Some((format!("data:{media_type};base64,{start}").into(), drawn))
 }
 
 impl Kept {

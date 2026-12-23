@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::sessions::{NativeResult, Worker};
+use crate::diagnostics::processes;
 
 /// The longest a call may take.
 const WITHIN: Duration = Duration::from_secs(20);
@@ -95,6 +96,16 @@ pub struct Driver {
     inner: Arc<Inner>,
 }
 
+/// Sees the driver's process off, ending it where it hasn't: its output ended, or it was told to go.
+fn ended(child: &mut Child) {
+    if !matches!(child.try_wait(), Ok(Some(_))) {
+        let _ = child.kill();
+    }
+    if let Ok(status) = child.wait() {
+        processes::stopped(processes::COMPUTER, status);
+    }
+}
+
 impl Driver {
     /// `node` runs `script`, the desktop's `computer/worker.js`.
     pub fn new(node: PathBuf, script: PathBuf) -> Driver {
@@ -137,7 +148,11 @@ impl Driver {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut child = command.spawn()?;
+        let started = command.spawn();
+        if let Err(error) = &started {
+            processes::not_started(processes::COMPUTER, error);
+        }
+        let mut child = started?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             return Err(std::io::Error::other("the helper has no input or output"));
@@ -192,8 +207,7 @@ impl Driver {
     fn exited(&self, number: u64) {
         let mut state = self.state();
         if let Some(mut process) = state.process.take_if(|process| process.number == number) {
-            let _ = process.child.kill();
-            let _ = process.child.wait();
+            ended(&mut process.child);
         }
         fail(&mut state, number, EXITED);
     }
@@ -209,8 +223,7 @@ impl Driver {
             ending
         };
         if let Some(mut process) = ending {
-            let _ = process.child.kill();
-            let _ = process.child.wait();
+            ended(&mut process.child);
             self.state().going -= 1;
             self.inner.gone.notify_all();
         }

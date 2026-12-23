@@ -21,6 +21,7 @@ mod conversation;
 #[cfg(feature = "test-hooks")]
 mod cpu;
 mod dictation;
+mod displays;
 mod dock;
 mod edge;
 mod editors_elsewhere;
@@ -48,8 +49,11 @@ mod previews;
 mod prompts;
 mod quitting;
 mod save_picture;
+#[cfg(target_os = "linux")]
+mod screens;
 mod setups;
 mod signals;
+mod slow_frames;
 mod stills;
 mod task_folders;
 mod tools_here;
@@ -394,7 +398,7 @@ fn main() {
         cx.set_global(chrome.double_click());
         let shell = Rc::new(Shell {
             chrome,
-            here: Here::new(runtime, workspaces.clone()),
+            here: Here::new(runtime, workspaces.clone(), services.launch().clone()),
             previews: previews::Previews::new(workspaces.clone(), cx),
             workspaces,
             elsewhere,
@@ -1147,14 +1151,7 @@ impl Shell {
         }
         let now = jiff::Timestamp::now();
         let icon = althar_shell::system::icons::read_app_icon(&Places::here().profile, now);
-        dock::show_icon(icon);
-        if let Some(wait) = dock::until_it_ends(icon, now) {
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                cx.background_executor().timer(wait).await;
-                dock::show_icon(dock::after_season(icon, jiff::Timestamp::now()));
-            })
-            .detach();
-        }
+        dock::wear(icon, cx);
     }
 
     /// Holds Cmd/Ctrl+Shift+Esc from anywhere: it stops an agent using the computer (hotkey.rs).
@@ -1235,6 +1232,7 @@ impl Shell {
         self.app_quit
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        pages::quitting();
         self.services.log().info("Althar quitting", &[]);
         self.here.close();
         self.elsewhere.close();
