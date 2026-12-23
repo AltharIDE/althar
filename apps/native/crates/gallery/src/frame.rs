@@ -36,7 +36,8 @@ const PSEUDO_AT_LAST: Duration = Duration::from_secs(5);
 thread_local! {
     /// How many frames the story's view itself asked for as it drew its last frame, its forced states still held.
     static HELD_ASKS: Cell<usize> = const { Cell::new(0) };
-    /// Whether anything but the view asked for the frame being drawn: an animation that still runs.
+    /// Whether anything but the view, or a script's own motion, asked for the frame being drawn: an animation that
+    /// still runs.
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
     /// How far up the page is moved under the window ([`raise`]).
     static RAISED: Cell<Pixels> = const { Cell::new(px(0.)) };
@@ -53,9 +54,12 @@ pub fn raised() -> bool {
     RAISED.get() != px(0.)
 }
 
-/// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`).
-pub fn frame_asked(asked: usize) {
-    ANIMATING.set(asked > HELD_ASKS.replace(0));
+/// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`). Whether
+/// an animation that ends is among them.
+pub fn frame_asked(asked: usize) -> bool {
+    let own = HELD_ASKS.replace(0) + althar_kit::observe::asked_by_script();
+    ANIMATING.set(asked > own);
+    asked > own
 }
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
@@ -147,9 +151,18 @@ impl Render for StoryView {
             && story
                 .iter()
                 .all(|node| node.element().is_some_and(inline_root));
-        let story = story.into_iter().map(|node| Measured {
-            inner: node.into_any_element(),
-            union: self.root.clone(),
+        let story = story.into_iter().map(|node| {
+            // One among blocks lies in a line of its own, as wide as it is: a story's bare button too.
+            let alone = !inline
+                && (node.element()).is_some_and(|one| inline_root(one) || &*one.name == "button");
+            let measured = Measured {
+                inner: node.into_any_element(),
+                union: self.root.clone(),
+            };
+            match alone {
+                true => Inline::new().atom(measured).into_any_element(),
+                false => measured.into_any_element(),
+            }
         });
         // The decorator: `<div className="ch-root"><Story /></div>`.
         // Inline-level, they are atoms of a line on the root's strut, on its baseline as Chromium sets them.

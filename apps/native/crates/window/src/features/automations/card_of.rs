@@ -27,8 +27,9 @@ use super::words::{
     work_of, work_on,
 };
 use crate::shared::models::Choice;
+use crate::shared::models::browser::Browsing;
 use crate::shared::models::model_names::ModelNames;
-use crate::shared::models::view::model_choice;
+use crate::shared::models::view::{OnChoice, model_choice};
 use crate::state::Saved;
 
 /// The whole definition, changed.
@@ -52,6 +53,8 @@ pub struct Offers<'a> {
     pub known: &'a [AgentModels],
     pub agents: &'a [AgentStatus],
     pub saved: &'a Saved,
+    /// Every model, behind each picker: the screen draws it over itself.
+    pub browsing: &'a Browsing,
 }
 
 /// An automation as its card shows it.
@@ -142,6 +145,7 @@ struct Picker {
     known: Vec<AgentModels>,
     agents: Vec<AgentStatus>,
     saved: Saved,
+    browsing: Browsing,
     edit: Option<Edit>,
 }
 
@@ -160,17 +164,22 @@ impl Picker {
                 .text(name_of(&names, step))
                 .into_any_element();
         };
-        model_choice(
+        let value = choice_of(step);
+        let chosen: OnChoice =
+            Rc::new(move |choice, _, _| edit.make(|next| put(next, step_of(choice))));
+        let picker = model_choice(
             SharedString::from(format!("{}-{part}", self.id)),
             owner,
             &self.known,
             &self.agents,
-            &choice_of(step),
+            &value,
             &self.saved,
-            Rc::new(move |choice, _, _| edit.make(|next| put(next, step_of(choice)))),
-        )
-        .in_a_row(None)
-        .into_any_element()
+            chosen.clone(),
+        );
+        (self.browsing)
+            .offer(picker, &self.known, &self.agents, &value, chosen)
+            .in_a_row(None)
+            .into_any_element()
     }
 }
 
@@ -262,6 +271,7 @@ impl CardOf<'_> {
             known: self.offers.known.to_vec(),
             agents: self.offers.agents.to_vec(),
             saved: self.offers.saved.clone(),
+            browsing: self.offers.browsing.clone(),
             edit: edit.clone(),
         };
         let (lead, reviewer) = (definition.lead.clone(), reviewer_of(work).cloned());

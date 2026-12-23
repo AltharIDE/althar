@@ -36,7 +36,7 @@ use crate::{
         back_button::BackButton,
         overlay::{
             EscapeKey, InLayer, Layer, WithOverlay, after_frame, current_layer, focus_first,
-            loop_tab,
+            given_back, loop_tab, opener_of,
         },
         provide::{Provide, provided},
     },
@@ -267,18 +267,32 @@ struct DialogKept {
     layer: Option<Layer>,
     /// What had focus as it opened.
     opener: Option<WeakFocusHandle>,
-    /// Where focus goes when that is gone.
+    /// What opened the menu or the popover that was in, which closed as this opened: where focus goes when that is gone.
+    before: Option<WeakFocusHandle>,
+    /// Where it goes when both are.
     return_focus: Option<GivesFocusTo>,
 }
 
-/// Gives focus back as a dialog closes: to what had it as it opened, else to where the consumer says.
+/// Gives focus back as a dialog closes: to what had it as it opened, else to what opened the menu that was in, else to
+/// where the consumer says.
 fn give_back(
     opener: Option<WeakFocusHandle>,
+    before: Option<WeakFocusHandle>,
     return_focus: Option<GivesFocusTo>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    match opener.and_then(|opener| opener.upgrade()) {
+    let opener = opener.and_then(|opener| opener.upgrade());
+    if opener
+        .as_ref()
+        .is_none_or(|opener| !opener.is_rendered(window))
+        && let Some(before) = before.and_then(|before| before.upgrade())
+        && before.is_rendered(window)
+    {
+        before.focus(window, cx);
+        return;
+    }
+    match opener {
         Some(opener) => opener.focus(window, cx),
         None => {
             if let Some(to) = return_focus.and_then(|to| to(window, cx)) {
@@ -301,8 +315,8 @@ impl RenderOnce for Dialog {
                 .observe_release(&me, cx, |kept: &mut DialogKept, window, cx| {
                     let taken = (window.focused(cx)).is_some_and(|focus| focus.is_rendered(window));
                     if kept.layer.take().is_some() && !taken {
-                        let opener = kept.opener.take();
-                        give_back(opener, kept.return_focus.take(), window, cx);
+                        let (opener, before) = (kept.opener.take(), kept.before.take());
+                        give_back(opener, before, kept.return_focus.take(), window, cx);
                     }
                 })
                 .detach();
@@ -340,10 +354,15 @@ impl RenderOnce for Dialog {
             (true, None) => {
                 let layer = Layer::open(current_layer(), on_escape, window, cx);
                 layer.traps_focus(&content, cx);
-                let opener = window.focused(cx).map(|focus| focus.downgrade());
+                let had = window.focused(cx);
+                let before = (had.as_ref())
+                    .and_then(|had| opener_of(had, window))
+                    .or_else(|| given_back(window));
+                let opener = had.map(|focus| focus.downgrade());
                 kept.update(cx, |kept, _| {
                     kept.layer = Some(layer);
                     kept.opener = opener;
+                    kept.before = before;
                 });
                 let (content, auto_focus) = (content.clone(), self.auto_focus.clone());
                 after_frame(window, cx, move |window, cx| match auto_focus {
@@ -355,13 +374,13 @@ impl RenderOnce for Dialog {
             }
             (true, Some(layer)) => layer.on_escape(on_escape, cx),
             (false, Some(_)) => {
-                let opener = kept.update(cx, |kept, _| {
+                let (opener, before) = kept.update(cx, |kept, _| {
                     kept.layer = None;
-                    kept.opener.take()
+                    (kept.opener.take(), kept.before.take())
                 });
                 let return_focus = self.return_focus.clone();
                 after_frame(window, cx, move |window, cx| {
-                    give_back(opener, return_focus, window, cx);
+                    give_back(opener, before, return_focus, window, cx);
                 });
             }
             (false, None) => {}
@@ -588,7 +607,7 @@ impl RenderOnce for Dialog {
             ..Default::default()
         };
         let dialog = match live {
-            // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, which GPUI can't.
+            // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, as this does.
             true => {
                 crate::observe::say(crate::observe::Said {
                     modal: true,
@@ -596,7 +615,13 @@ impl RenderOnce for Dialog {
                     moves: Some(moves),
                     ..Default::default()
                 });
-                dialog.observe().into_any_element()
+                let covers = crate::aria::Aria {
+                    covers: true,
+                    ..Default::default()
+                };
+                crate::aria::AriaExt::aria(dialog, covers)
+                    .observe()
+                    .into_any_element()
             }
             // Its copy going is another of its class, as the web's is.
             false => {
@@ -704,11 +729,13 @@ impl RenderOnce for Measure {
 
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
     use std::time::Duration;
 
     use gpui_kit::{
         IntoElement, Modifiers, MouseButton, ParentElement, SharedString, VisualTestContext,
-        accesskit, point, px,
+        accesskit, div, point, px,
     };
 
     use super::Dialog;
@@ -824,9 +851,115 @@ mod tests {
         keys("shift-tab", cx);
         cx.simulate_input("d");
         after(Duration::ZERO, cx);
-        assert_eq!(value("First", cx), "ac");
-        assert_eq!(value("Last", cx), "bd");
+        // Tab chooses what the field it lands in holds, as a browser's does, so typing replaces it.
+        assert_eq!(value("First", cx), "c");
+        assert_eq!(value("Last", cx), "d");
         assert_eq!(closed.get(), 0);
+    }
+
+    /// A button that says its name as it is pressed, which Enter does to the one that has the focus.
+    fn says(
+        name: &'static str,
+        pressed: &Rc<RefCell<Vec<&'static str>>>,
+    ) -> crate::primitives::Button {
+        let pressed = pressed.clone();
+        crate::primitives::Button::new(name, name)
+            .on_click(move |_, _, _| pressed.borrow_mut().push(name))
+    }
+
+    /// A button that makes way for what it asked for takes the focus with it: Tab goes on inside, not to the page behind.
+    #[test]
+    fn tab_stays_inside_once_what_had_the_focus_is_gone() {
+        let mut app = app();
+        let pressed = Rc::new(RefCell::new(Vec::new()));
+        let heard = pressed.clone();
+        let cx = open(&mut app, move |_, _| {
+            let inside = match heard.borrow().is_empty() {
+                true => vec!["Let phones in"],
+                false => vec!["Copy", "Stop"],
+            };
+            let inside = inside.into_iter().map(|name| says(name, &heard));
+            div()
+                .child(says("Behind", &heard))
+                .child(Dialog::new("dialog", "Pair a phone", |_, _| {}).children(inside))
+                .into_any_element()
+        });
+        after(Duration::from_millis(400), cx);
+        keys("enter", cx);
+        cx.update(|window, _| window.refresh());
+        after(Duration::from_millis(100), cx);
+        keys("tab enter tab enter tab enter shift-tab enter", cx);
+        assert_eq!(
+            *pressed.borrow(),
+            ["Let phones in", "Copy", "Stop", "Copy", "Stop"]
+        );
+    }
+
+    /// Opened from a popover, which closes as it opens, it gives focus back to the popover's button.
+    #[test]
+    fn gives_focus_back_to_what_opened_the_popover_it_came_from() {
+        use crate::primitives::{Button, Popover};
+        let mut app = app();
+        // Whether the popover is open, and the dialog.
+        let asked = Rc::new(Cell::new((false, false)));
+        let state = asked.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (panel, dialog) = state.get();
+            let (toggles, asks, closes) = (state.clone(), state.clone(), state.clone());
+            let report = Button::new("report", "Report").on_click(move |_, window, _| {
+                asks.set((false, true));
+                window.refresh();
+            });
+            div()
+                .child(
+                    Popover::new("panel", Button::new("gear", "Settings"), "Quick settings")
+                        .open(panel)
+                        .on_open_change(move |open, window, _| {
+                            toggles.set((open, toggles.get().1));
+                            window.refresh();
+                        })
+                        .child(report),
+                )
+                .children(dialog.then(|| {
+                    Dialog::new("dialog", "Report a problem", move |window, _| {
+                        closes.set((false, false));
+                        window.refresh();
+                    })
+                    .child(Field::new("what").aria_label("What happened"))
+                }))
+                .into_any_element()
+        });
+        // The dialog comes with the press, or once what it shows of the window has been read, as the popover goes.
+        for waits in [0, 30, 60, 90, 120, 1000] {
+            click(
+                named(accesskit::Role::Button, "Settings", cx)
+                    .bounds
+                    .center(),
+                cx,
+            );
+            after(Duration::from_millis(600), cx);
+            click(
+                named(accesskit::Role::Button, "Report", cx).bounds.center(),
+                cx,
+            );
+            if waits > 0 {
+                asked.set((false, false));
+                cx.update(|window, _| window.refresh());
+                after(Duration::from_millis(waits), cx);
+                asked.set((false, true));
+                cx.update(|window, _| window.refresh());
+            }
+            after(Duration::from_millis(600), cx);
+            assert_eq!(asked.get(), (false, true));
+            keys("escape", cx);
+            after(Duration::from_millis(600), cx);
+            assert_eq!(asked.get(), (false, false));
+            // It has the focus again: Enter opens the popover.
+            keys("enter", cx);
+            assert_eq!(asked.get(), (true, false), "{waits}");
+            keys("escape", cx);
+            after(Duration::from_millis(600), cx);
+        }
     }
 
     /// Enter in a field submits the form once (the web story asserts `toHaveBeenCalledOnce`).

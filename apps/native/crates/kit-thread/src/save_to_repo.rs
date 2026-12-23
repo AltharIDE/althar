@@ -25,6 +25,7 @@ use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
     css::{El, Module, State, el},
+    fonts::{Family, input_width},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     observe::Observe as _,
@@ -51,13 +52,9 @@ static STYLES: Module = Module::new("thread/Canvas/SaveToRepo.module.css");
 /// The ink Chromium gives a placeholder no style colours (`input::placeholder` in its own sheet), light or dark.
 const PLACEHOLDER: u32 = 0x75_75_75;
 
-/// The name field's type and padding, as `.nameInput` sets them (`font: 12.5px var(--mono)`, `padding: 1px 4px`),
-/// and the average and the widest character of the face the web draws it in, in em: `OS/2.xAvgCharWidth` and the
-/// width of the `head` box of JetBrains Mono's latin face (602 and 2905 of 1000 units).
+/// The name field's type and padding, as `.nameInput` sets them (`font: 12.5px var(--mono)`, `padding: 1px 4px`).
 const NAME_FONT_PX: f32 = 12.5;
 const NAME_PAD_PX: f32 = 8.;
-const NAME_AVERAGE_EM: f32 = 0.602;
-const NAME_WIDEST_EM: f32 = 2.905;
 
 /// One of the project's repositories.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -461,14 +458,11 @@ fn none_found(all: &[SharedString], q: &str) -> bool {
     !q.is_empty() && !all.iter().any(|one| one.to_lowercase().contains(q))
 }
 
-/// The name field's width, as Chromium sizes an `<input size>`: so many average characters, and the widest one's
-/// width over an average one's, as its `LayoutTextControlSingleLine` adds ("for text inputs, IE adds some extra
-/// width"), each rounded as it rounds them; then its padding, the field being a border box.
-fn name_width(name: &str) -> f32 {
-    let size = name.encode_utf16().count().max(4) as f32;
-    let average = (NAME_AVERAGE_EM * NAME_FONT_PX).round();
-    let widest = (NAME_WIDEST_EM * NAME_FONT_PX).round();
-    (average * size).ceil() + (widest - average) + NAME_PAD_PX
+/// The name field's width, as Chromium sizes an `<input size>` ([`input_width`]), with its padding, the field being a
+/// border box.
+fn name_width(name: &str, scale: f32) -> f32 {
+    let letters = name.encode_utf16().count().max(4);
+    input_width(Family::Mono, letters, NAME_FONT_PX, scale) + NAME_PAD_PX
 }
 
 /// What it keeps across frames.
@@ -584,6 +578,7 @@ fn name_field(
     let value = field.read(cx).value();
     let wrong = !is_folder_name(&value);
     let field_id = named(id, "name");
+    let name_focus = field.read(cx).focus_handle(cx);
     el(&STYLES, "name")
         .tag("span")
         .child(
@@ -591,7 +586,10 @@ fn name_field(
                 .when(wrong, |input| input.class(&STYLES, "nameWrong"))
                 .tag("input")
                 .attr("aria-invalid", if wrong { "true" } else { "false" })
-                .style("width", format!("{}px", name_width(&value)))
+                .style(
+                    "width",
+                    format!("{}px", name_width(&value, window.scale_factor())),
+                )
                 .state(
                     State::Focus,
                     field.read(cx).focus_handle(cx).is_focused(window),
@@ -612,6 +610,7 @@ fn name_field(
                         invalid: wrong,
                         ..Aria::default()
                     })
+                    .focused_by(&name_focus)
                     .observe()
                     .into_any_element()
                 })
@@ -807,7 +806,15 @@ impl RenderOnce for SaveToRepo {
                                         window.refresh();
                                     }
                                 }))
-                            .observed()
+                            .finish({
+                                let focus = find.read(cx).focus_handle(cx);
+                                move |host| {
+                                    host.aria(Aria::default())
+                                        .focused_by(&focus)
+                                        .observe()
+                                        .into_any_element()
+                                }
+                            })
                             .element(Input::new(&find)),
                     ),
             );
@@ -1397,10 +1404,10 @@ mod tests {
     #[test]
     fn the_names_field_is_as_wide_as_chromium_makes_one_of_its_length() {
         // `gift-a-class`, twelve characters, is 132 px in the web's stories
-        assert_eq!(name_width("gift-a-class"), 132.);
+        assert_eq!(name_width("gift-a-class", 1.), 132.);
         // never fewer than four characters
-        assert_eq!(name_width(""), name_width("gift"));
-        assert_eq!(name_width("gift"), 4. * 8. + 28. + 8.);
+        assert_eq!(name_width("", 1.), name_width("gift", 1.));
+        assert_eq!(name_width("gift", 1.), 4. * 8. + 28. + 8.);
     }
 
     /// The web's cases, pressed and typed as a person does, in GPUI's test window: the part drawn 16 px in, and what

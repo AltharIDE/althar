@@ -102,6 +102,15 @@ pub struct Scene {
     pub strips: Vec<BackdropStrip>,
 }
 
+/// See [`Scene::paints_through`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PaintedThrough {
+    turn: Option<TransformationMatrix>,
+    fades: Vec<Fade>,
+    ink: Option<Ink>,
+    clip: Option<RoundedClip>,
+}
+
 /// What fades as one, as CSS's `opacity` and `mask-image` have it: as opaque as `opacity`, and along `fade`.
 #[derive(Clone, Debug)]
 pub(crate) struct FadedGroup {
@@ -139,7 +148,7 @@ struct Drawn {
 }
 
 /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Ink {
     /// Where each stop is, in order, and its colour, the channels times the alpha.
     pub(crate) stops: SmallVec<[(f32, [f32; 4]); 5]>,
@@ -194,7 +203,7 @@ impl Ink {
 }
 
 /// How opaque what is painted is along one axis of the window, in device pixels: a linear mask.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fade {
     /// Down the window, else across it.
     pub(crate) down: bool,
@@ -298,6 +307,11 @@ fn outset_to_pixels(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
 
 #[expect(missing_docs)]
 impl Scene {
+    /// Whether what is drawn now is moved as it is drawn, or turned by quarters.
+    pub(crate) fn moves_or_turns(&self) -> bool {
+        !self.loop_stack.is_empty() || self.turn.is_some()
+    }
+
     pub fn clear(&mut self) {
         self.paint_operations.clear();
         self.primitive_bounds.clear();
@@ -1037,6 +1051,27 @@ impl Scene {
                 order,
                 ..native_view
             }),
+        }
+    }
+
+    /// What turns, fades, tints and cuts what is inserted now, as it is inserted: what is replayed keeps what did as it was
+    /// drawn.
+    pub(crate) fn paints_through(&self) -> PaintedThrough {
+        PaintedThrough {
+            turn: self.turn,
+            fades: self.fades.clone(),
+            ink: self.ink.clone(),
+            clip: self.clip,
+        }
+    }
+
+    /// Has what is inserted from now on turned, faded, tinted and cut by `through`; what did before.
+    pub(crate) fn paint_through(&mut self, through: PaintedThrough) -> PaintedThrough {
+        PaintedThrough {
+            turn: std::mem::replace(&mut self.turn, through.turn),
+            fades: std::mem::replace(&mut self.fades, through.fades),
+            ink: std::mem::replace(&mut self.ink, through.ink),
+            clip: std::mem::replace(&mut self.clip, through.clip),
         }
     }
 
@@ -2026,7 +2061,9 @@ impl Rounding {
         } else {
             bottom
         };
-        if (to - from).max(0.) * bounds.size.width.0 < WORTH_IT {
+        // Nothing of it over a corner, by this reckoning, though [`Self::cuts`] says some is, by the last bit of a float.
+        let whole = from <= top && to >= bottom;
+        if whole || (to - from).max(0.) * bounds.size.width.0 < WORTH_IT {
             return None;
         }
         let part = move |(from, to): (f32, f32)| {
@@ -2339,7 +2376,7 @@ impl From<Backdrop> for Primitive {
 }
 
 /// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RoundedClip {
     pub(crate) rounding: Rounding,
     pub(crate) depth: usize,
@@ -2480,6 +2517,14 @@ impl TransformationMatrix {
                 [angle.0.cos(), -angle.0.sin()],
                 [angle.0.sin(), angle.0.cos()],
             ],
+            translation: [0.0, 0.0],
+        })
+    }
+
+    /// Leaning along the horizontal by `angle` around the origin, as CSS's `skewX()`.
+    pub fn skew_x(self, angle: Radians) -> Self {
+        self.compose(Self {
+            rotation_scale: [[1.0, angle.0.tan()], [0.0, 1.0]],
             translation: [0.0, 0.0],
         })
     }
@@ -2916,6 +2961,26 @@ mod tests {
             ),
             corner_radii: Corners::all(ScaledPixels(radius)),
         }
+    }
+
+    /// A box that starts where a corner ends, but for the last bit of a float, isn't over the corner by one reckoning and
+    /// is by another: it is cut as a whole, not split for ever into what it was.
+    #[test]
+    fn a_box_that_starts_where_a_round_corner_ends_is_drawn() {
+        let (top, radius) = (374.561_95_f32, 8.4_f32);
+        let clip = Rounding {
+            bounds: Bounds::new(
+                point(ScaledPixels(0.), ScaledPixels(top)),
+                size(ScaledPixels(900.), ScaledPixels(900.)),
+            ),
+            corner_radii: Corners::all(ScaledPixels(radius)),
+        };
+        let bounds = Bounds::new(
+            point(ScaledPixels(0.), ScaledPixels(top + radius)),
+            size(ScaledPixels(900.), ScaledPixels(400.)),
+        );
+        assert!(clip.cuts(bounds));
+        assert!(clip.beside_the_corners(bounds).is_none());
     }
 
     /// Only what comes to a round corner is cut by it: the rest is drawn as it was, a rectangle among the opaque ones.

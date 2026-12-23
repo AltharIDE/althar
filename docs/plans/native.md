@@ -417,6 +417,14 @@ renderer stands in for a GPU here. Builds measured are the release profile;
 the specs drive a `test-hooks` build at the same optimisation, with the driver
 behind a Cargo feature a release never has.
 
+The functions the app runs from its start are laid side by side in the
+program, by a list recorded from its own runs
+(`apps/native/scripts/order/functions.txt`): what is written after it was
+recorded is strewn through the program, and 171 changes to the app's crates
+held 23 MB more on Linux with ten tasks open. So **`bun run order` is run in
+`apps/native` before each release**, on Linux, and what it writes committed;
+a package says so where the list is more than 50 changes old.
+
 Memory is a gate; times are reported nightly, as the repository keeps
 durations out of tests.
 
@@ -499,6 +507,25 @@ the gates and the slice come first so the rest isn't built on a guess.
 9. **Our own GPUI**: patches kept as a fork with an owner, offered upstream,
    and a pin that moves only when they still apply.
 
+## Before the first release
+
+What must be true before a native release is cut, apart from its specs and budgets:
+
+- **A person can go back.** The last Electron release has every migration the native release's store has. An older app refuses
+  a newer store and opens no window: tried on 23 December with 0.12.1, which lacks nine of today's
+  ([Going back](native/shell.md#moving-from-the-electron-app)). So native ships only after an Electron release with the same
+  newest migration. Main has them to 0129 and native adds none, so Electron 0.13, cut from main, will do. `scripts/package/storeKnown.ts` asks GitHub and refuses, naming what is missing;
+  packaging a release runs it first (CI without `--unsigned`). Once native has shipped,
+  `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
+  the end of going back: the owner's to decide then.
+- **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
+  Packaging keeps that build's own symbols in `out/symbols`, in no package; the release's job keeps them as files beside the
+  release, since a workflow's artifacts go after 90 days. `node scripts/package/symbols.ts <symbols> < report.txt` names a
+  report's stack from them.
+- **release.yml packages it.** No job there does yet. Its `check` job runs `storeKnown.ts` too, so nobody is asked to approve
+  a release that would be refused.
+- **A Mac's update from Electron to it is tried once with the real signature**, which Squirrel wants and no check's package has.
+
 ## What comes after
 
 Found while porting, and a change to the product apart from the port: each is proposed on its own.
@@ -512,6 +539,8 @@ Found while porting, and a change to the product apart from the port: each is pr
   `packages/runtime/src/read/queries/worktrees.ts` (`gitOf`, `changedIn`, `forkOf`, `landedIn`) and
   `packages/runtime/src/workspace/worktrees/diffs.ts` (`trackedFiles`); who asks the second time isn't traced. To see it: a
   `git` first on the PATH that sleeps and writes down what it is asked, and `bun run budget ten-tasks`.
+- **The web finder's box never grows, glides or fades**, though `morph.ts` says it does: its refs are empty when the
+  effect runs. The native finder does as the web one shows. Decide whether it should, once there is one app.
 
 ## Where it stands
 

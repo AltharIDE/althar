@@ -35,6 +35,10 @@ bun run budget thread-282 --app native --node /path/to/node
 
 # The native app held to the budget beside Electron; non-zero when one fails
 bun run budget --compare
+
+# What a press and a frame cost in the native app where a person is at work: the model picker over Settings, idle and
+# loaded, Home, a long thread and a board. Beside a build from before a change, not held to a limit
+bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board] [--app /path/to/althar-native]
 ```
 
 Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in `out/budget/seeds/`. Run one app
@@ -49,6 +53,10 @@ at a time: each runs on an Xvfb display of its own, and Chromium wants a lot of 
   kept, so the run measured is a launch after the first of a version, as most of a person's are. `--cold`
   measures the first: no cache at all. A cold runtime holds 35 to 45 MB more for the rest of its life on Linux
   (see [the gate](../../../../docs/research/native-gates.md#the-runtime-on-node)), so the two are never compared.
+- **Mesa's shaders**, on Linux. Mesa keeps what it compiles in the home, which is put back between the two launches:
+  both are given a folder of the run's own instead, and a native run whose first launch left it empty fails.
+- **The first launch** is brought to the scenario's screen too, and what it holds there, with every cache cold, is
+  printed beside the budget and held to nothing.
 - **The launch.** `window` is when the window first shows (Playwright's first window; the native app's first
   frame), and `ready` when the first screen shows as itself and the window is still: Electron's launch veil
   gone, and the native driver's `ready` (the first screen drawn as itself, not the Starting placeholder).

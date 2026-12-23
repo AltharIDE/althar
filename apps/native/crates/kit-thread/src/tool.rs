@@ -358,22 +358,27 @@ impl IntoEl for Tool {
         row = match opens {
             true => {
                 let toggle_id: ElementId = (id.clone(), "toggle").into();
-                row.element(DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
-                    let forced = forced::take(Kind::new("button"));
-                    // The press and the keys are the trigger's; this is the button it puts them on.
-                    let mut pressable = Pressable::new(toggle_id.clone(), name, forced);
-                    pressable.focus = Some(opening.focus);
-                    pressable.expanded = opening.expanded;
-                    let toggle = el(&STYLES, "toggle").tag("button").id(toggle_id);
-                    (
-                        Toggle {
-                            pressable,
-                            toggle: head(toggle),
-                        }
-                        .into_any_element(),
-                        true,
-                    )
-                }))))
+                // The row lights as its toggle is pointed at (`.row:has(> button.toggle:hover)`).
+                let known = el(&STYLES, "toggle").tag("button");
+                row.element_like(
+                    known,
+                    DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
+                        let forced = forced::take(Kind::new("button"));
+                        // The press and the keys are the trigger's; this is the button it puts them on.
+                        let mut pressable = Pressable::new(toggle_id.clone(), name, forced);
+                        pressable.focus = Some(opening.focus);
+                        pressable.expanded = opening.expanded;
+                        let toggle = el(&STYLES, "toggle").tag("button").id(toggle_id);
+                        (
+                            Toggle {
+                                pressable,
+                                toggle: head(toggle),
+                            }
+                            .into_any_element(),
+                            true,
+                        )
+                    }))),
+                )
             }
             false => row.child(head(el(&STYLES, "toggle"))),
         };
@@ -449,7 +454,7 @@ impl IntoEl for Tool {
                         on(next, window, cx);
                     }
                 })
-                .child(host)
+                .child(althar_kit::observe::ObservePart::part(host, "tool"))
                 .into_any_element()
         })
     }
@@ -664,6 +669,52 @@ mod window_tests {
         assert!(names(Role::Button, cx).is_empty());
         assert!(says("src/charges/limit.ts", cx));
         assert!(says("42 lines", cx));
+    }
+
+    /// `.row:has(> button.toggle:hover)`: a row that opens lights as it is pointed at, and is let go of after.
+    #[test]
+    fn a_row_that_opens_lights_under_the_pointer() {
+        use althar_kit::{ActiveTheme as _, theme::colour};
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            div()
+                .w(px(600.))
+                .pb(px(200.))
+                .child(
+                    Tool::new("tool", ToolKind::Run, "Ran", "npm test")
+                        .output(prose(false).text("38 passed"))
+                        .into_el(window, cx),
+                )
+                .into_any_element()
+        });
+        let lit = |cx: &mut gpui_kit::VisualTestContext| {
+            let ink = cx.update(|_, cx| colour(cx.theme().tokens.pressed_paper));
+            let quads = cx.update(|window, _| window.painted_quads());
+            (quads.iter()).any(|quad| quad.background.as_solid() == Some(ink))
+        };
+        let settle = |cx: &mut gpui_kit::VisualTestContext| {
+            crate::flow_test::after(std::time::Duration::from_secs(1), cx)
+        };
+        let name = names(Role::Button, cx).remove(0);
+        let row = named(Role::Button, &name, cx).expect("its row").bounds;
+        assert!(!lit(cx));
+        let none = gpui_kit::Modifiers::none();
+        cx.simulate_mouse_move(row.center(), None, none);
+        settle(cx);
+        assert!(lit(cx), "pointed at");
+        cx.simulate_mouse_move(gpui_kit::point(px(300.), px(150.)), None, none);
+        settle(cx);
+        assert!(!lit(cx), "let go of");
+        // The keyboard's focus lights it too, while it is there.
+        crate::flow_test::keys("tab", cx);
+        cx.update(|window, cx| window.focus_next(cx));
+        crate::flow_test::frame(cx);
+        settle(cx);
+        assert!(lit(cx), "focused");
+        cx.update(|window, cx| window.blur(cx));
+        crate::flow_test::frame(cx);
+        settle(cx);
+        assert!(!lit(cx), "blurred");
     }
 
     #[test]

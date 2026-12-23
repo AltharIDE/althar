@@ -54,8 +54,8 @@ use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::browser::{Browse, ModelsBrowser};
 use crate::shared::models::catalog::on_worker as offered_on;
 use crate::shared::models::context_meter::{Compacting, Used, context_meter};
-use crate::shared::models::view::{choice_picked, worker_choice};
-use crate::shared::models::{Choice, key_of, upcoming_on};
+use crate::shared::models::view::{choice_picked, current_key, worker_choice};
+use crate::shared::models::{Choice, upcoming_on};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::words::clock;
@@ -161,11 +161,13 @@ impl ComposerPane {
             let (scope, telling) = scope(&workspace, cx);
             let composing = Composing::of(&saved, &scope);
             let model = make(&composing);
+            // What is written is drawn here alone.
+            let written = scope.clone().apart();
             ComposerPane {
                 aside: None,
                 within: false,
-                _hears: composing.hear(model.draft(), &scope),
-                helping: HelpMeFix::new(model.draft(), &composing.drafts, &scope),
+                _hears: composing.hear(model.draft(), &written),
+                helping: HelpMeFix::new(model.draft(), &composing.drafts, &written),
                 voice: voice_of(&saved, model.draft(), &scope, cx),
                 goes,
                 model,
@@ -206,7 +208,7 @@ impl ComposerPane {
         choice: &Choice,
         me: &WeakEntity<ComposerPane>,
     ) -> AnyElement {
-        let current = key_of(&choice.agent_id, choice.model.as_deref());
+        let current = current_key(known, agents, choice);
         let browse = Browse {
             agents,
             without: None,
@@ -1260,7 +1262,7 @@ impl Render for ComposerPane {
             let known = model.models();
             let picks = model.clone();
             let known = known.as_ref().map_or(&[][..], |known| known.as_slice());
-            let current = key_of(&choice.agent_id, choice.model.as_deref());
+            let current = current_key(known, &agents, &choice);
             let on_worker = model.on_worker(&head);
             if self.browsing {
                 // On a worker, only what it offers there.

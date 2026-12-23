@@ -11,8 +11,8 @@ the code is there and is called, not that somebody watched it.
 
 **What "Seen" means.** It is worked out from what tests the line, not from a sighting of each:
 
-- _Linux, in the app_: an end-to-end spec drives the native app through it. The specs run on Linux only; no spec has run on a
-  Mac or on Windows.
+- _Linux, in the app_: an end-to-end spec drives the native app through it. A slice of them runs on a Mac and on Windows too
+  (native.yml, Shared specs), which a line says where it was read.
 - _engine alone_: the web helper's live tests, which ran on the three systems at `12262b737` (one failed on Windows, a test of
   sockets fixed since in `1bdffc0d` and not run there again).
 - _its unit tests_: the crates' tests, which ran on the three systems at `12262b737`. A test of one system's part is compiled
@@ -22,13 +22,75 @@ the code is there and is called, not that somebody watched it.
 On a Mac and on Windows the app itself was only started, given text and quit (`crates/app/tests/launch.rs`, Windows), and
 installed, opened, updated and removed (`native-package`, all three). Nobody has used the native app on a Mac or on Windows.
 
+## On unit tests alone, and noticed at once if wrong
+
+Lines said to be ported that only a unit test proves, or nothing does, and that a person would notice at once if they were
+wrong. Two rounds of the worst were taken into the running app on 23 December (`e2e/mustWork.spec.ts`, `update`, `restarts`,
+`profileInUse`, and the package's smoke), and one was wrong: a link in a thread, or in a task's Outputs. What is left, for a Mac
+or Windows unless said:
+
+- A notification as the system shows it, and Settings › Notifications' state.
+- The lights in a Mac's bar.
+- Opened at login on a Mac: no window, and the work goes on.
+- The island round the notch, and hidden while Althar is in front; the sheet over the taskbar; the mark's colour as the
+  taskbar's.
+- WSL's lines: a distro found, set up, connected, kept running, and why it failed.
+- SSH's: why a connection failed, in words; a workspace's update; a worker's sign-in (any system).
+- In a page beside: ⇧⌘C and ⇧⌘D, and the keys while pointing (any system).
+
+## Moving from the Electron app
+
+What a person finds the first time the native app opens where the Electron one was. "Spec" is `e2e/movesFromElectron.spec.ts`,
+Electron from source and then the native app on one profile; "package" is `scripts/package/moveOver.ts`, the last Electron
+release on the person's own folders, updated into the native package by its own updater (on a Mac put in place by hand).
+
+**Kept, with nothing asked**
+
+- Projects, tasks, conversations, and sign-ins to code hosts: the same store. Spec, with GitHub; package, on the store 0.12.1 made.
+- Tabs, unsent drafts, folds, widths, the tour seen. Spec and package.
+- Settings, light or dark. Spec and package.
+- Text zoom, to the nearest step: 120% becomes 125%. It was lost until 23 December. Spec.
+- Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
+  `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
+  in the native app as the same device, on Linux with a real keyring.
+- Dictation's model, which isn't downloaded again. Spec, with a stand-in for the model.
+
+**Noticed**
+
+- The first page opened beside a conversation, or canvas, waits while its engine is fetched, 141 to 436 MB by the system; Electron had one in it.
+- Sites open in pages beside ask to be signed in to again: their cookies aren't read.
+- A comment on a page waiting in a draft keeps its words and loses its picture.
+- Windows open where the system puts them, as Electron's did: neither app keeps where a window stood.
+- Words typed in the last seconds before the Electron app quits can be missing. Electron loses them, whichever app opens next.
+
+**Going back**, tried with the last release, 0.12.1, installed over the native app:
+
+- It opens no window. The native app's runtime moves the store on (from migration 120 to 129 today), and an older release refuses
+  a store newer than it knows (`DatabaseSchemaTooNew`), saying only that its runtime keeps stopping. The same happens between two
+  Electron releases with a migration between them.
+- With the copy Althar keeps from before the move (`backups/althar-0120-….sqlite` in the profile) put in the store's place, it
+  opens as it was left, its drafts too, without what was done since. No one is told of this there.
+- An Electron app with the same migrations opens on all of it, what was done in the native app too. Spec. So going back works
+  whole only to an Electron release that has every migration the native one has, which a native release is refused without
+  ([Before the first release](../native.md#before-the-first-release)).
+
+**Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
+window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
+`Partitions`: their cookies, storage and caches. After one short use of 0.12.1, on CI, 7 to 13 MB, most of it compiled code and
+graphics caches; how large a person's own grow, `Partitions` above all, wasn't measured. A later step, for the owner to decide:
+once nobody goes back, clear the folders the native app doesn't read.
+
+**Not known**: a Mac's own update from Electron. Squirrel takes only an app signed by the same Developer ID, which no check's
+package has, so the first signed one has to be tried; and with it whether the Mac asks for the microphone, the screen and
+notifications again.
+
 ## What is left, by its effect
 
 What a person loses or meets, first; each line has its row below.
 
 1. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
 2. mp4 with H.264, which the engine lacks.
-3. A site that asks for a name and password (HTTP authentication) shows as one that couldn't load, where Electron shows its
+3. ✓ A site that asks for a name and password (HTTP authentication) shows as one that couldn't load, where Electron shows its
    own refusal.
 4. ✓ In a Flatpak: what the Secret portal sealed, and notifications. Neither was tried in one: none is packaged natively yet.
 
@@ -47,20 +109,20 @@ none of the cookies the Electron app kept for pages.
 | `edge` | 17 | 0 | 0 | 2 |
 | `runtimeProcess` | 19 | 0 | 0 | 0 |
 | `ipc` | 2 | 0 | 0 | 3 |
-| `workspaces` | 78 | 1 | 0 | 4 |
+| `workspaces` | 79 | 0 | 0 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
-| `browser` | 118 | 1 | 0 | 6 |
+| `browser` | 119 | 0 | 0 | 6 |
 | `canvases` | 30 | 0 | 0 | 4 |
 | `files` | 8 | 0 | 1 | 1 |
 | `computer` | 24 | 0 | 0 | 1 |
-| `diagnostics` | 21 | 3 | 0 | 2 |
+| `diagnostics` | 24 | 0 | 0 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
 | `places` | 25 | 0 | 0 | 0 |
-| `preferences` | 8 | 1 | 0 | 0 |
+| `preferences` | 9 | 0 | 0 | 0 |
 | `report` | 12 | 0 | 0 | 0 |
-| `system` | 14 | 1 | 0 | 2 |
+| `system` | 15 | 0 | 0 | 2 |
 | `updates` | 8 | 0 | 0 | 0 |
-| all | 487 | 7 | 1 | 33 |
+| all | 494 | 0 | 1 | 33 |
 
 ## boot.ts
 
@@ -94,13 +156,13 @@ none of the cookies the Electron app kept for pages.
 | Dictation, computer use, browser, canvases started; computer use stops as the last window closes or on quit | yes | started as the first window opens, not at ready | app/src/windows.rs:268-318,795; app/src/main.rs:1186-1187 | e2e inTray, dictation, computerUse | Linux, in the app |
 | Chosen Dock icon shown at start (mac) | yes |  | app/src/main.rs:1139 | dock.rs tests; e2e christmasIcons | its spec has run on Linux alone |
 | Updates start after the first screen; each window told of the glance | yes |  | shell/src/services.rs:276-296; app/src/window_host.rs:204-217 | none checked here | nowhere |
-| Opened at login: no window, background work starts, links released (mac/win) | yes |  | app/src/main.rs:293,448-453 | login.rs | its unit tests: Linux, macOS, Windows |
+| Opened at login: no window, background work starts, links released (mac/win) | yes |  | app/src/main.rs:293,448-453 | login.rs; package smoke, "opened at login…" (Windows) | its unit tests; Windows, packaged, once native-ci runs it |
 | First window waits for preferences, the desktop's scheme (1500 ms at most on a first launch) and the window's dress (1500 ms) (linux) | yes |  | app/src/main.rs:327-336; app/src/chrome.rs:34,61 | portal.rs a_portal_is_heard_within_the_wait… (asked for by hand, on a bus of its own) | Linux, on a session bus |
 | Report a problem wired with ALTHAR_REPORT_URL / ALTHAR_REPORT_EMAIL | yes |  | shell/src/services.rs:182-189,306-338 | e2e report | Linux, in the app |
 | Dock click with no window open opens one (mac) | yes |  | app/src/main.rs:288; app/src/windows.rs:144 | e2e quit "reopens when activation arrives while the last window is…" | its spec has run on Linux alone |
 | window-all-closed: background work starts, computer use stops, lastClosed | yes |  | app/src/windows.rs:795-808 | e2e quit, inTray | Linux, in the app |
 | before-quit: sessions stopped, 20 s grace then kill, dictation and computer use stopped, remote connections closed, page cookies cleared (4 s at most), exit | yes | pages::quit's own 4 s limit was not checked | app/src/main.rs:1177-1217; shell/src/runtime/host.rs:31,696-726 | app/tests/launch.rs starts_its_runtime…quits_clean; e2e quit, restarts | Linux, in the app |
-| Quit with no runtime running quits at once | yes |  | shell/src/quit/mod.rs:270-275 | quit tests | its unit tests: Linux, macOS, Windows |
+| Quit with no runtime running quits at once | yes |  | shell/src/quit/mod.rs:270-275 | quit tests; e2e mustWork "quits at once with no runtime running" | Linux, macOS and Windows, in the app |
 | ALTHAR_QUIET (no Dock, no focus, clear windows, no notifications) | yes |  |  | none | compiled for a Mac; CI's Macs run in the foreground |
 | ALTHAR_NO_RUNTIME (failure screen for specs) | yes | said at once, not after the wait; the runtime is started and never connected to |  | e2e window | Linux, in the app |
 | ALTHAR_FAKE_SPEECH / FAKE_MICROPHONE / FAKE_POSTHOG | yes |  | shell/src/dictation; shell/src/diagnostics/posthog.rs | e2e dictation, usage | Linux, in the app |
@@ -112,11 +174,11 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Opens 1280×840 centred, never under 880×600; ALTHAR's icon at 128 px on Linux | yes |  | shell/src/windows/mod.rs:20-24; app/src/windows.rs:151-205; main.rs:1306 | main.rs gives_the_window_manager_althars_icon… | its unit tests: Linux, macOS, Windows |
+| Opens 1280×840 centred, never under 880×600; ALTHAR's icon at 128 px on Linux | yes |  | shell/src/windows/mod.rs:20-24; app/src/windows.rs:151-205; main.rs:1306 | main.rs gives_the_window_manager_althars_icon…; e2e mustWork "opens 1280 by 840…" | Linux, in the app |
 | Sandbox, contextIsolation, preload args, session partitions, mine() checks | not needed | no renderer |  |  |  |
 | Paper in the scheme's shade as it resizes and before the first frame | not needed | first frame is complete. The system's backing while resizing wasn't seen | GPUI draws it whole |  |  |
 | Dress decided once for the run, sent again as the desktop changes | yes |  | app/src/chrome.rs:60-68; app/src/main.rs:733-756 | chrome.rs tests; e2e window | Linux, in the app |
-| System accent followed | yes |  | shell/src/windows/accent.rs; app/src/main.rs:742 | accent.rs, window_accent.rs | its unit tests: Linux, macOS, Windows |
+| System accent followed | yes |  | shell/src/windows/accent.rs; app/src/main.rs:742 | accent.rs, window_accent.rs; e2e mustWork "takes the desktop’s accent…" | Linux, in the app; elsewhere its unit tests |
 | Pictures and files served to the window, resized copies | yes | pictures only read; files not audited | app/src/pictures.rs; crates/web viewer | e2e shownPictures, sentPictures, files | Linux, in the app |
 | HEIC decoded to JPEG for the viewer | yes | as the row under `files` | none found |  |  |
 | A workspace's window takes the asking window's place, the other parked; back; apart 28 px down-right; latest pick wins; already shown → brought forward | yes | one OS window with a Frame of views | app/src/windows.rs:499-690; shell/src/windows/places.rs | places.rs, 15 tests; e2e homesManage, workspaces | Linux, in the app |
@@ -126,11 +188,11 @@ none of the cookies the Electron app kept for pages.
 | Closing the shown window closes every one parked behind it | yes |  | app/src/windows.rs:753-784 | places.rs says_the_windows_parked… | its unit tests: Linux, macOS, Windows |
 | Pages hide as the window closes or reloads | yes |  | app/src/pages.rs:530; windows.rs:802 | e2e browser | Linux, in the app |
 | Usage hears a window shown or in front | yes |  | app/src/windows.rs:228,434 | e2e usage | Linux, in the app |
-| Links open in the browser: https, or http on this computer | yes | one with credentials is refused | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests | its unit tests: Linux, macOS, Windows |
-| A thread's link opens any http page in the browser | yes |  | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press) | its unit tests: Linux, macOS, Windows |
+| Links open in the browser: https, or http on this computer | yes | one with credentials is refused | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests; e2e mustWork "a link in the conversation…" | Linux, macOS and Windows, in the app |
+| A thread's link opens any http page in the browser | yes | one to this computer opens beside its conversation instead, as Electron's does (window/src/features/browser/host.rs) | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press); e2e mustWork "a link in the conversation…", pageLink | Linux, macOS and Windows, in the app |
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
-| Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs | its unit tests: Linux, macOS, Windows |
+| Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs; e2e mustWork "pastes into a terminal…" | Linux, in the app |
 | Bring forward: this computer's or any; opened where none; restored from minimized; app activated | yes | Linux: GPUI's app activate is a no-op, the window's own is used (_NET_ACTIVE_WINDOW, xdg-activation). On Wayland the compositor may only mark it as wanting attention when there was no recent press | app/src/windows.rs:546-599 | e2e profileInUse, links, inTray | Linux, in the app |
 | openThread, with `asked` for a prompt shown in place; openDraft; showWorkspaces | yes |  | app/src/main.rs:894,1045,1082; app/src/windows.rs:271-281 | tabs_link_drafts.rs; e2e links, app, computerUse | Linux, in the app |
 
@@ -138,7 +200,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| outsideAddress / threadLinkAddress | yes | credentials refused | shell/src/windows/external.rs:73-81 | external.rs | its unit tests: Linux, macOS, Windows |
+| outsideAddress / threadLinkAddress | yes | credentials refused | shell/src/windows/external.rs:73-81 | external.rs; e2e mustWork "a link in the conversation…" | Linux, macOS and Windows, in the app |
 
 ### windows/bringForward.ts
 
@@ -151,7 +213,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | althar://new parsed: project, text, too long, a command, hidden characters | yes |  | shell/src/links.rs:158-206 | links.rs; e2e links | Linux, in the app |
-| Held until a window; other links and a bare second launch bring it forward | yes |  | shell/src/links.rs:265-314; app/src/main.rs:1030-1074 | links.rs | its unit tests: Linux, macOS, Windows |
+| Held until a window; other links and a bare second launch bring it forward | yes |  | shell/src/links.rs:265-314; app/src/main.rs:1030-1074 | links.rs; e2e profileInUse "a second launch on the same profile brings the first forward…" | Linux, in the app |
 | Packaged Windows app claims the scheme as it starts (win) | yes | said unverified on Windows | shell/src/links.rs:326-362; app/src/main.rs:603-630 | the_scheme_is_said_by_the_packaged_app_on_windows… | its unit tests: Linux, macOS, Windows |
 | Scheme in Info.plist, the Linux packages and the installer (mac/linux/win) | yes | no native Flatpak desktop file | apps/native/scripts/package/mac.ts:65; smoke.ts:126,138 | package smoke | its unit tests: Linux, macOS, Windows |
 
@@ -162,7 +224,7 @@ none of the cookies the Electron app kept for pages.
 | Mac inset title bar, lights at 16,14 (mac) | yes |  | app/src/chrome.rs:36,143-158 | e2e fullScreen | its spec has run on Linux alone |
 | Frameless off a Mac; a frame only where the X11 window manager can't move it (win/linux) | yes | also asks _MOTIF_WM_HINTS with no compositor; its own resize edges, 5 px and 16 px corners | app/src/chrome.rs:143-194 | chrome.rs tests; e2e window | Linux, in the app |
 | Trimmed menu's shortcuts: Computers Ctrl+Shift+H, Quit, edit, zoom, F11, reload/devtools in dev (win/linux) | yes | Reload and DevTools do nothing (no page) | shell/src/windows/menu.rs:259-309; app/src/menus.rs:144-187 | menu.rs; e2e language, inTray | Linux, in the app |
-| Text zoom | yes | Chromium's steps, kept for the next launch | app/src/zoom.rs | zoom.rs | its unit tests: Linux, macOS, Windows |
+| Text zoom | yes | Chromium's steps, kept for the next launch; Electron's read once, from its Preferences | app/src/zoom.rs | zoom.rs; e2e mustWork "zooms its text by the keys…", by the X keyboard | Linux, in the app |
 
 ### windows/windowPlaces.ts
 
@@ -183,14 +245,14 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | Light, dark or system, all windows at once | yes |  | app/src/window_host.rs:84-113,633-694 | e2e appearance | Linux, in the app |
 | nativeTheme.themeSource also turns the system's own parts and web pages (mac for system parts; all for pages) | yes | over DevTools for pages; NSApplication's appearance on a Mac | none (gpui App::set_window_appearance exists, app.rs:2086, never called from crates) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
-| Linux: the desktop's scheme followed while "system" (linux) | yes | "no preference" is light; Electron left it to Chromium's guess | app/src/main.rs:1121-1136; app/src/edge.rs:153 | scheme.rs | its unit tests: Linux, macOS, Windows |
+| Linux: the desktop's scheme followed while "system" (linux) | yes | "no preference" is light; Electron left it to Chromium's guess | app/src/main.rs:1121-1136; app/src/edge.rs:153 | scheme.rs; e2e mustWork "goes light and dark with the desktop…" | Linux, in the app |
 
 ### windows/colorScheme.ts
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Portal read and followed (linux) | yes |  | shell/src/windows/portal.rs | portal.rs | its unit tests: Linux, macOS, Windows |
-| Last scheme kept in window-scheme.json and opened on (linux) | yes | no first-word wait, see main.ts | shell/src/windows/scheme.rs:123-143; app/src/main.rs:331-336,1126 | keeps_the_scheme_in_the_profile… | its unit tests: Linux, macOS, Windows |
+| Portal read and followed (linux) | yes |  | shell/src/windows/portal.rs | portal.rs; e2e mustWork "goes light and dark with the desktop…" | Linux, in the app |
+| Last scheme kept in window-scheme.json and opened on (linux) | yes | no first-word wait, see main.ts | shell/src/windows/scheme.rs:123-143; app/src/main.rs:331-336,1126 | keeps_the_scheme_in_the_profile…; e2e mustWork "goes light and dark with the desktop…" | Linux, in the app |
 | Windows taskbar theme read (win) | yes |  | shell/src/windows/portal.rs taskbar_light | portal.rs (the reading) | nowhere |
 
 ### windows/desktopChrome.ts
@@ -206,7 +268,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Family, session, window manager; decision (mac/frame/drawn/bare), look, tone, layout, every parser | yes |  | shell/src/windows/desktop.rs | desktop.rs, about 45 tests; e2e window (KDE) | Linux, in the app |
-| Double-click on the bar maximizes, as the desktop has it | yes |  | app/src/chrome.rs:81; kit-chrome/src/window_drag.rs | desktop.rs | its unit tests: Linux, macOS, Windows |
+| Double-click on the bar maximizes, as the desktop has it | yes |  | app/src/chrome.rs:81; kit-chrome/src/window_drag.rs | desktop.rs; e2e mustWork "a double-click on the bar…", by the X pointer | Linux, in the app |
 | CHROME_ARG passing and its checks | not needed | preload plumbing |  |  |  |
 
 ## quit
@@ -220,7 +282,7 @@ none of the cookies the Electron app kept for pages.
 | Keep working in the background offered with a tray or island; closes windows, remembered; Quit forgets it | yes | the tray answer may be stale (edge row) | shell/src/quit/mod.rs:276-338 | asks_without_counts…; e2e quit | Linux, in the app |
 | The waiting update's version said | yes |  | app/src/quitting.rs:76 | quitting.rs test | its unit tests: Linux, macOS, Windows |
 | Last window closed off a Mac: tray, stay or quit; said once in the tray, a click opens (win/linux) | yes |  | shell/src/quit/mod.rs:349-381 | says_once_for_the_profile…; e2e inTray | Linux, in the app |
-| (native only) Dock quit, logout, shutdown wait for the answer | yes | more than Electron | app/src/main.rs:537; gpui patch 59; app/src/signals.rs | app/tests/launch.rs | its unit tests: Linux, macOS, Windows |
+| (native only) Dock quit, logout, shutdown wait for the answer | yes | more than Electron | app/src/main.rs:537; gpui patch 59; app/src/signals.rs | app/tests/launch.rs waits_for_the_person_as_the_system_asks… | the app itself, asked by the system: macOS (the quit event of the Dock and a logout), Windows (the session’s end), on CI |
 | ALTHAR_QUIT_WITHOUT_ASKING / QUIT_UNANSWERED | yes |  | shell/src/quit/mod.rs:166-175 | e2e quit | Linux, in the app |
 
 ### quit/quitWork.ts
@@ -244,7 +306,7 @@ none of the cookies the Electron app kept for pages.
 | Waiting count to the edge's mark | yes |  | app/src/main.rs:1112 | none | nowhere |
 | Work running holds updates back and keeps the computer awake; the runtime going clears both | yes |  | shell/src/attention/mod.rs:206-210,249; services.rs:155,428 | attention tests; e2e app | Linux, in the app |
 | Workspace attention heard / gone | yes |  | app/src/elsewhere.rs:109-122 | e2e workspaceWork | Linux, in the app |
-| Settings: notification state, test notification (replaces the last), system settings opened, state then forgotten (mac/win (state); all (test)) | yes |  | shell/src/attention/mod.rs:299-412; app/src/window_host.rs:802-818 | says_what_became_of_each_notification… | its unit tests: Linux, macOS, Windows |
+| Settings: notification state, test notification (replaces the last), system settings opened, state then forgotten (mac/win (state); all (test)) | yes |  | shell/src/attention/mod.rs:299-412; app/src/window_host.rs:802-818 | says_what_became_of_each_notification…; e2e mustWork "Settings sends a test notification…" (Mac and Windows: Linux has no such row) | the test, caught before the system: macOS and Windows, in the app; the rest its unit tests |
 | Refused hold said in Settings and logged | yes |  | shell/src/attention/mod.rs:163-173; app/src/window_host.rs:798 | where_the_system_won_t_hold… | its unit tests: Linux, macOS, Windows |
 | Power source followed: on-battery/on-ac events, plus each minute on Linux (mac/win (linux too where UPower says it)) | yes |  | shell/src/attention/mod.rs:280-291 | awake.rs holds_on_battery_only…; power.rs windows_says_the_power_source… (Windows) | compiled for a Mac and Windows; runs there in native-ci |
 
@@ -265,7 +327,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| A switch for each kind, unknown as a call; silent/system/named sound; count switch | yes |  | shell/src/attention/notify.rs:12-44 | notify.rs tests | its unit tests: Linux, macOS, Windows |
+| A switch for each kind, unknown as a call; silent/system/named sound; count switch | yes |  | shell/src/attention/notify.rs:12-44 | notify.rs tests; e2e app; e2e mustWork "a notification sounds as Settings has it" | Linux, in the app |
 | Allowed/refused/unknown per platform; settings URLs | yes |  | notify.rs:77-137 | hears_whether_the_system_shows_them… | its unit tests: Linux, macOS, Windows |
 | One notification per thread, 20 at most | yes |  | notify.rs:140-196 | keeps_one_notification_per_thread… | its unit tests: Linux, macOS, Windows |
 
@@ -312,7 +374,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| 3 restarts a minute, then give up; stays on quit or a stopped store; retry starts | yes |  | shell/src/runtime/restarts.rs | restarts.rs, 3 tests; shell/tests/host.rs | its unit tests: Linux, macOS, Windows |
+| 3 restarts a minute, then give up; stays on quit or a stopped store; retry starts | yes |  | shell/src/runtime/restarts.rs | restarts.rs, 3 tests; shell/tests/host.rs; e2e restarts, runtimeStops | Linux, in the app |
 
 ### runtimeProcess/runtimeAttention.ts
 
@@ -343,7 +405,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Message checked; the copy shown from ~ (win) | yes |  | shell/src/runtime_process/store_failure.rs; app/src/here.rs:65 | store_failure.rs | its unit tests: Linux, macOS, Windows |
+| Message checked; the copy shown from ~ (win) | yes |  | shell/src/runtime_process/store_failure.rs; app/src/here.rs:65 | store_failure.rs; e2e update "an update that can’t move the data…" | Linux, in the app |
 
 ### runtimeProcess ("show the backup")
 
@@ -417,7 +479,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| editors found on this computer by main itself (editorsHere) | partly | asks this computer's runtime (ListEditors); offers none while that runtime isn't running | app/src/editors_elsewhere.rs:26 | none | nowhere |
+| editors found on this computer by main itself (editorsHere) | yes | only those that open a folder over SSH are looked for, as no other is offered | app/src/editors_elsewhere.rs:26 | editors.rs finds_the_editors_here… | its unit tests: Linux, macOS, Windows |
 
 ### workspaces/main.ts
 
@@ -701,7 +763,7 @@ none of the cookies the Electron app kept for pages.
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | single-page app routing itself to a sign-in (did-navigate-in-page): goes back, previous address opens outside | yes |  |  | none: no page of a sign-in to try it on | nowhere |
 | address, back and forward in the bar follow in-page (pushState/hash) navigations | yes |  | web-helper/src/cef_page.rs:409 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
-| failed load said with its host; aborted loads ignored | partly | a 401 that asks for a name and password is said as failed: Chrome's own code in CEF ends that load for a prompt no windowless page has, before any handler. Electron shows the site's answer | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
+| failed load said with its host; aborted loads ignored | yes | Chrome's own error page is emptied, and its name isn't the page's; nothing loads it again by itself (`disable-auto-reload`) | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar…, a_page_that_does_not_answer…, clearing_a_page_forgets… (a 401's own answer) | engine alone: Linux |
 | "The page stopped" when its renderer dies, with Reload | yes |  | beside.rs:1060 handles it; nothing sends it | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | (native only) the whole helper dies | yes |  | beside.rs state, person_move | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
 | download refused, named, "Download in your browser" | yes |  | cef_page.rs on_before_download | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
@@ -794,7 +856,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | nothing kept, no permission, no download, no window | yes | in-memory context per shot | web-helper/src/pages.rs:268; cef_page.rs:494 | live shot tests | engine alone: Linux, macOS, Windows |
-| sound muted while drawing | yes |  | shots.rs take; web-helper/src/pages.rs | none | nowhere |
+| sound muted while drawing | yes | asked again as it loads: Chromium forgets it where it is muted before | shots.rs take; web-helper/src/cef_page.rs | live:a_page_muted_is_not_heard (skipped with no PulseAudio) | engine alone: Linux |
 
 ### browser/workerTunnels.ts
 
@@ -907,7 +969,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them | its unit tests on Linux, with a stand-in for sips; the Mac’s not run yet |
+| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them; e2e mustWork "an iPhone’s photo…" (a Mac) | its unit tests on Linux, with a stand-in for sips; a Mac’s once native-ci runs it |
 | elsewhere a photo opens in its own app (win/linux) | yes |  | window/src/shared/files/shown.rs:67; own_app.rs | files_viewer.rs | its unit tests: Linux, macOS, Windows |
 
 ### files/serveFile.ts
@@ -953,13 +1015,13 @@ none of the cookies the Electron app kept for pages.
 | mac Screen Recording / Accessibility grants read, named when missing (mac) | yes |  | shell/computer/away.rs:137; sessions.rs:239 | ut:the_systems_grants_it_lacks_are_said_rather_than_asking_the_person | its unit tests: Linux, macOS, Windows |
 | Protected windows = Althar's visible, unminimized windows | yes | Wayland never says a window is minimized | app/computer.rs:149-156 | ut:display.rs | nowhere |
 | An ask opens its thread in Althar's window | yes |  | app/computer.rs:209; app/windows.rs:271 | computerUse.spec | Linux, in the app |
-| Runtime gone → all stop; task settled → its session stops | yes |  | app/here.rs:101; app/computer.rs:245 | none | nowhere |
+| Runtime gone → all stop; task settled → its session stops | yes |  | app/here.rs:101; app/computer.rs:245 | e2e mustWork "a runtime that goes leaves nothing using the computer" | Linux, macOS and Windows, in the app |
 | Screen locked → all stop | yes | Polled each second while a session exists, not an event; Linux reads logind LockedHint | shell/computer/away.rs; sessions.rs:738 | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Another user's session takes the screen → stop (mac (native: all)) | yes | Also on Linux and Windows (Electron: mac only); polled | shell/computer/away.rs | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Computer sleeps → stop | yes | Windows registration comes with GPUI's own on_system_wake (vendor/gpui/src/app.rs:1258) | app/computer.rs:221 | none | nowhere |
 | Display added/removed/metrics changed → stop (linux X11) | yes |  | app/computer.rs:225 | screens.rs a_monitor_that_comes_is_counted_and_told_of (asked for by hand, on Xvfb) | Linux, on an X server |
 | Cmd/Ctrl+Shift+Esc from anywhere stops all | yes | Pure Wayland has none, warned in main.log | app/hotkey.rs:30; app/main.rs:1156 | ut:hotkey.rs | its unit tests: Linux, macOS, Windows |
-| Last window closed / quitting → stop, saying why | yes |  | app/windows.rs:795; app/main.rs:1187 | none | nowhere |
+| Last window closed / quitting → stop, saying why | yes |  | app/windows.rs:795; app/main.rs:1187 | e2e inTray "Closing the last window into the tray stops computer use…" | Linux, in the app |
 
 ### computer/display.ts
 
@@ -997,10 +1059,10 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | $exception only: masked, 20 crashes + 10 handled, once each, fatal/error, field allow-list, twice retried, stops with the switch | yes |  | shell/diagnostics/crash_reports.rs:60-645,711 | ut:crash_reports.rs; crashReports.spec; crashes.spec | Linux, in the app |
-| Error's causes (up to 5) and frames sent | partly | A panic is sent with its stack where the program carries its symbols; a packaged one is stripped, so it sends the panic's own place alone. A panic has no causes. Runtime stacks are parsed | shell/diagnostics/crash_reports.rs:241; crashes.rs | ut:crashes.rs; crashReports.spec | Linux, in the app |
+| Error's causes (up to 5) and frames sent | yes | A panic has no causes. A development build's frames are by file and line; a packaged one's by how far into the program each is (`althar-native+0x…`), as it carries no symbols; `scripts/package/symbols.ts` names them from those packaging keeps beside the build | shell/diagnostics/crash_reports.rs:241; crashes.rs | ut:crashes.rs, crash_reports.rs sends_a_packaged_panic_s_stack…; crashReports.spec | Linux, in the app; a packaged one's its unit test |
 | Process gone badly (crashed, oom, abnormal-exit, launch-failed, integrity-failure) reported | yes | By how each process of the app's exited: the runtime, speech, computer use and the pages' helper. No `oom` or `integrity-failure`, which only Chromium tells apart | shell/diagnostics/processes.rs | ut:processes.rs, crash_reports.rs | its unit tests: Linux |
 | "Runtime keeps stopping" report | yes |  | shell/services.rs:440 | ut:services.rs (log line) | its unit tests: Linux, macOS, Windows |
-| Native crash said once next launch; remembered in desktop.json even with the switch off; at most 200 | partly | A marker, not a minidump (no dump on disk), of the app's own process; its helpers' crashes are said at once instead (processes.rs). An abort on Windows leaves none. Electron's old dumps still read | shell/diagnostics/crash_reports.rs:825; crashes.rs | ut:crash_reports.rs, crashes.rs; crashReports.spec | Linux, in the app |
+| Native crash said once next launch; remembered in desktop.json even with the switch off; at most 200 | yes | Accepted: a marker, not a minidump. Electron's minidump never left the computer and only its being there was said, so the person and the report have the same. Of the app's own process; its helpers' crashes are said at once (processes.rs). An abort on Windows, which no program can hear of itself, leaves none. Electron's old dumps still read | shell/diagnostics/crash_reports.rs:825; crashes.rs | ut:crash_reports.rs, crashes.rs; crashReports.spec | Linux, in the app |
 
 ### diagnostics/crashes.ts
 
@@ -1020,7 +1082,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | partly | The engine says how long each took (GPUI patch 86). A press is said by its event, not what it was on, and a frame without what held it: an element has no name outside a test's build | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
+| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | yes | Accepted: the engine says how long each took (GPUI patches 89, 103), a press by its event and the role of what it was on. A frame doesn't say what held it: Electron named the script, and there are none | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
 
 ### diagnostics/launch.ts
 
@@ -1091,7 +1153,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | File/folder measured (50 MB, 2,000 files) and granted; too_large, too_many_files, unreadable | yes |  | shell/places/attachments.rs:32; app/window_host.rs:548 | ut:attachments.rs; wt:composer_adding; files.spec | Linux, in the app |
 | Files copied in the file manager and pasted (linux) | yes | by the kit’s own patch of GPUI, from another session | kit-composer/src/composer/mod.rs:828-862 | files.spec (puts paths on the clipboard itself, so doesn't catch it) | not looked at here |
-| A pasted picture file comes with its bytes, to go as an image (linux) | yes | Read by its path, as a dropped one is | app/window_host.rs | wt:composer_adding, items_images | its unit tests: Linux, macOS, Windows |
+| A pasted picture file comes with its bytes, to go as an image (linux) | yes | Read by its path, as a dropped one is | app/window_host.rs | wt:composer_adding, items_images; e2e mustWork "a picture’s file copied…", "a screenshot pasted…" | Linux, in the app |
 
 ### places/savePicture.ts
 
@@ -1159,7 +1221,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Offered on mac and Windows; `--hidden` on Windows; mac's own word (mac, win) | partly | mac needs SMAppService (macOS 13+), an error below that; both marked unverified in the file | shell/preferences/login.rs | ut:login.rs | its unit tests: Linux, macOS, Windows |
+| Offered on mac and Windows; `--hidden` on Windows; mac's own word (mac, win) | yes | mac needs SMAppService (macOS 13+), an error below that. On Windows it is the very switch Electron's Althar turns on | shell/preferences/login.rs | ut:login.rs; scripts/moves/login.ts, against the shipped Electron on Windows | the system's own word: macOS, Windows, on CI |
 
 ### preferences/crashConsent.ts
 
@@ -1202,7 +1264,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| desktop.json written whole, a key at a time; damaged file turns usage, crash reports and command line off | yes |  | shell/preferences/file.rs:235; mod.rs:320 | ut:file.rs, mod.rs | its unit tests: Linux, macOS, Windows |
+| desktop.json written whole, a key at a time; damaged file turns usage, crash reports and command line off | yes |  | shell/preferences/file.rs:235; mod.rs:320 | ut:file.rs, mod.rs; e2e mustWork "opens on a damaged file of preferences…" | Linux, macOS and Windows, in the app |
 
 ## report
 
@@ -1267,7 +1329,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Secrets sealed as Electron's safeStorage; no plain-text fallback; keyring named when missing (mac, win, linux) | partly | Opens Electron's v11 on Linux. mac's account name and Windows' path are unverified, by the file's own words. A failed open also marks `keyring: true`, with the portal's words (Electron off the portal: error + unreadable only) | shell/system/sealing.rs, oscrypt.rs; services.rs:367 | ut:sealing.rs, oscrypt.rs; shell/tests/workspaces_credentials.rs | its unit tests: Linux, macOS, Windows |
+| Secrets sealed as Electron's safeStorage; no plain-text fallback; keyring named when missing (mac, win, linux) | yes | A failed open also marks `keyring: true`, with the portal's words (Electron off the portal: error + unreadable only). What the Electron app sealed opens here, and the other way round | shell/system/sealing.rs, oscrypt.rs; services.rs:367 | ut:sealing.rs, oscrypt.rs; shell/tests/workspaces_credentials.rs; scripts/moves/sealing.ts against the shipped Electron | both apps sealing for each other: Linux, macOS and Windows, on CI |
 
 ### system/keyring.ts
 

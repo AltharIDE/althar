@@ -250,10 +250,13 @@ export const boundsOf = (found: Found): Box => ('line' in found ? found.line.bou
 
 export const visibleOf = (found: Found): boolean => ('line' in found ? found.line.visible : found.element.visible)
 
-/** Whether a part is laid out past the window's top or bottom, to be scrolled to: visible, as Playwright has it. */
-export const past = (now: Tree, found: Found): boolean => {
+/** Whether a part is laid out past the top or the bottom of what it is seen through, to be scrolled to: visible, as Playwright has it. */
+export const scrolledOut = (now: Tree, found: Found): boolean => {
+  const { clip } = 'element' in found ? found.element : found.line
   const box = boundsOf(found)
-  return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
+  // What clips it is empty where a card's own corners, scrolled away with it, clip it too: it starts where that ends.
+  const past = (view: Pick<Box, 'y' | 'height'>) => box.y >= view.y + view.height || box.y + box.height <= view.y
+  return (past({ y: 0, height: now.height }) || (clip !== undefined && past(clip))) && box.width > 0 && box.height > 0
 }
 
 /** What Playwright's `getAttribute` reads of a part, for the ARIA states the tree has. */
@@ -315,6 +318,10 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   )
 }
 
+/** Whether two lines are seen through the same list, so one shows and one doesn't only for where it is scrolled to. */
+const seenAlike = ({ clip: a }: Line, { clip: b }: Line) =>
+  a !== undefined && b !== undefined && a.height > 0 && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+
 /** Whether `next` goes on from `line` as the next line of one paragraph: straight under it, as tall, over the same width. */
 const goesOn = (line: Line, next: Line) => {
   const [a, b] = [line.bounds, next.bounds]
@@ -323,7 +330,7 @@ const goesOn = (line: Line, next: Line) => {
     Math.abs(b.y - (a.y + a.height)) < 1.5 &&
     b.x < a.x + a.width &&
     a.x < b.x + b.width &&
-    line.visible === next.visible
+    (line.visible === next.visible || seenAlike(line, next))
   )
 }
 
@@ -437,7 +444,7 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
           (one) =>
             (hasText === undefined || matches(textOf(tree, one), hasText)) &&
             (has === undefined || resolve(tree, has, one).length > 0) &&
-            (visible === undefined || (visibleOf(one) || past(tree, one)) === visible),
+            (visible === undefined || (visibleOf(one) || scrolledOut(tree, one)) === visible),
         )
       }
     }

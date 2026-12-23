@@ -7,9 +7,12 @@ import { pathToFileURL } from 'node:url'
 import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
+import { agedWords } from '../order/age.ts'
 import { layOut, signApp } from './mac.ts'
 import { buildProgram, PROFILE } from './program.ts'
+import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
+import { assertNames, keepSymbols, stripped, SYMBOLS_ENV } from './symbols.ts'
 import { windowsHelper } from './windowsHelper.ts'
 
 /*
@@ -51,10 +54,13 @@ if (mac && ci && !unsigned && identity === '-')
   throw new Error('A release from CI is signed: give the Developer ID in ALTHAR_MAC_IDENTITY.')
 if (mac && ci && !unsigned && auth === null) throw new Error(NOT_NOTARIZING)
 
+// Before the hour a release takes: a person must be able to go back to the Electron app.
+if (ci && !unsigned) assertStoreKnown()
+
 const RUST: Readonly<Record<string, string>> = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }
 const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 
-const env = { ...process.env, ALTHAR_APP_VERSION: version }
+const env = { ...process.env, ...SYMBOLS_ENV, ALTHAR_APP_VERSION: version }
 
 /** Builds the app and its web helper for a processor; the folder they are in. Windows' helper is put together after (windowsHelper.ts). */
 const buildPrograms = (arch: string) => {
@@ -194,10 +200,16 @@ const installers = async (prepackaged: string, arch: string) => {
 }
 
 rmSync(out, { recursive: true, force: true })
+// Windows' program isn't laid out by the list. On a runner, said beside the run too.
+const aged = windows ? undefined : agedWords()
+if (aged !== undefined) console.warn(`${process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : ''}${aged}`)
 buildBundles()
 const macFeeds: Array<string> = []
 for (const arch of arches) {
   const programs = buildPrograms(arch)
+  // What names a crash of this very build, beside the packages and in none of them.
+  const symbols = keepSymbols(programs, join(out, 'symbols'), `${productName}-${version}-${process.platform}-${arch}`)
+  assertNames(symbols, join(programs, windows ? 'althar-native.exe' : 'althar-native'))
   if (mac) {
     const made = macBuild(productName, version, arch)
     const app = join(dist, made.folder, `${productName}.app`)
@@ -238,6 +250,7 @@ for (const arch of arches) {
         ['althar-web-helper', 'althar-web-helper'],
       ] as const) {
         cpSync(join(programs, built), join(app, name))
+        stripped(join(app, name))
         chmodSync(join(app, name), 0o755)
       }
     process.stdout.write(`${app}\n`)

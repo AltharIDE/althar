@@ -236,3 +236,16 @@ jobs:
           else
             echo "::notice::macOS: the hardened runtime with no entitlement did not run a page"
           fi
+      # Built last, as it takes the helper's place: with the hooks the shared specs are run with, by which they read what a
+      # page shows (native-specs.yml).
+      - name: The specs' way into a page
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          on=()
+          if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'); fi
+          ${on[@]+"${on[@]}"} cargo test --locked --release -p althar-web-helper --features test-hooks --test live -- \
+            --exact the_specs_reach_a_page_on_their_port --nocapture 2>&1 | tee port.log
+          if grep -q 'skipped: ALTHAR_CEF_DIR' port.log; then echo 'the test was skipped'; exit 1; fi

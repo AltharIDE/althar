@@ -6,12 +6,12 @@
 //! What the web gets from Radix's `Dialog` is made here without the kit's `Dialog`, whose box is a titled question:
 //! the dialog is drawn over the page as the kit's modals are (`defer_draw`, in its own observed layer), takes the
 //! pointer under it, closes on a press on its scrim or Escape (where nothing opened in it, a select or a tooltip,
-//! takes the key first), and puts focus in the search as it opens.
+//! takes the key first), and puts focus in the search as it opens. It is a layer of the kit's (`Layer`): opened from a
+//! dialog it is over it, with the keys and the focus, and gives focus back to what had it.
 //!
 //! Where it differs from the web, and why:
-//! - It doesn't go back to its middle as it unmounts: the kit's `Layer` (focus kept inside, the opener given focus
-//!   back) is crate-private to `althar-kit`, as is what leaves a still copy behind for a closing dialog's fade. What a
-//!   consumer that closes it needs of both is a public modal beside `Dialog` (reported with the port).
+//! - It doesn't go back to its middle as it unmounts: what leaves a still copy behind for a closing dialog's fade is
+//!   crate-private to `althar-kit`.
 //! - A name is "cut" where the cell it sits in, as it was last laid out, is narrower than the name as its type sets it
 //!   (the web asks the DOM for `scrollWidth > clientWidth`), and only then does hovering or focusing it say it in full.
 //! - A pinned model's pin is drawn as the kit's outlined pin: the web fills it (`fill: currentColor`), which the kit's
@@ -23,13 +23,13 @@ use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaCurrent, AriaExt as _, Live},
     control::{Pointer, focus_as_drawn, focus_handle},
-    css::{El, Module, State, el},
+    css::{self, El, Latest, Module, State, el},
     forced::{self, Kind},
     foundations::{Brand, BrandMark, Icon, IconName, keys},
     observe::{Observe as _, ObservePart as _},
     primitives::{
-        Align, Kbd, Model, ModelInfo, Pressable, Select, SelectOption, Tooltip, VisuallyHidden,
-        WithOverlay, overlaid,
+        Align, InLayer, Kbd, Layer, Model, ModelInfo, OnEscape, Pressable, Select, SelectOption,
+        Tabbing as _, Tooltip, VisuallyHidden, WithOverlay, current_layer, loop_tab,
         roving::{Orientation, Roving},
     },
     theme::colour,
@@ -37,8 +37,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit,
+    MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakFocusHandle, Window, accesskit,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     canvas, div,
     prelude::FluentBuilder as _,
@@ -253,8 +253,10 @@ impl ModelBrowser {
 #[derive(Default)]
 struct Kept {
     filter: Filter,
-    /// Focus has gone to the search as it opened.
-    arrived: bool,
+    /// The layer it is, from when focus went to the search as it opened.
+    layer: Option<Layer>,
+    /// What had focus then.
+    opener: Option<WeakFocusHandle>,
 }
 
 /// How wide a cell was as it was last laid out, for what is cut short in it.
@@ -282,7 +284,22 @@ impl RenderOnce for ModelBrowser {
         let t_foot = text(&p.text.foot, &base.foot);
         let t_retry = text(&p.text.retry, &base.retry);
 
-        let kept = window.use_keyed_state((id.clone(), "kept"), cx, |_, _| Kept::default());
+        let kept = window.use_keyed_state((id.clone(), "kept"), cx, |window, cx| {
+            // Gone, it gives focus back, unless what is drawn now has taken it.
+            let me = cx.entity();
+            window
+                .observe_release(&me, cx, |kept: &mut Kept, window, cx| {
+                    kept.layer = None;
+                    let taken = (window.focused(cx)).is_some_and(|focus| focus.is_rendered(window));
+                    if let Some(opener) = kept.opener.take().and_then(|opener| opener.upgrade())
+                        && !taken
+                    {
+                        opener.focus(window, cx);
+                    }
+                })
+                .detach();
+            Kept::default()
+        });
         let filter = kept.read(cx).filter.clone();
 
         // The search: one line of text, typed in as it opens.
@@ -316,10 +333,34 @@ impl RenderOnce for ModelBrowser {
             use gpui_kit::Focusable as _;
             search.read(cx).focus_handle(cx)
         };
-        if !kept.read(cx).arrived {
-            kept.update(cx, |kept, _| kept.arrived = true);
-            focus_as_drawn(&search_focus, window, cx);
-        }
+        let close: Then = self.on_close.clone().unwrap_or_else(|| Rc::new(|_, _| {}));
+        // It is over what it was opened from, and keeps the focus in it.
+        let content = focus_handle(&(id.clone(), "content").into(), window, cx);
+        let on_escape: OnEscape = {
+            let close = close.clone();
+            Rc::new(move |_, window, cx| {
+                close(window, cx);
+                true
+            })
+        };
+        let layer = kept.read(cx).layer.clone();
+        let layer = match layer {
+            Some(layer) => {
+                layer.on_escape(on_escape, cx);
+                layer
+            }
+            None => {
+                let layer = Layer::open(current_layer(), on_escape, window, cx);
+                layer.traps_focus(&content, cx);
+                let opener = window.focused(cx).map(|focus| focus.downgrade());
+                kept.update(cx, |kept, _| {
+                    kept.layer = Some(layer.clone());
+                    kept.opener = opener;
+                });
+                focus_as_drawn(&search_focus, window, cx);
+                layer
+            }
+        };
 
         let rows = rows_of(&p, &query, &filter);
         let marked = rows.iter().any(|m| m.mark.is_some());
@@ -336,7 +377,6 @@ impl RenderOnce for ModelBrowser {
             .map(|m| focus_handle(&(id.clone(), format!("row-{}", m.id)).into(), window, cx))
             .collect();
 
-        let close: Then = self.on_close.clone().unwrap_or_else(|| Rc::new(|_, _| {}));
         let pick: On<SharedString> = self
             .on_pick
             .clone()
@@ -355,12 +395,8 @@ impl RenderOnce for ModelBrowser {
                 p.blocked.clone(),
                 row_focus.clone(),
             );
-            let (search_focus, pick, toggle_pin, close) = (
-                search_focus.clone(),
-                pick.clone(),
-                toggle_pin.clone(),
-                close.clone(),
-            );
+            let (search_focus, pick, toggle_pin) =
+                (search_focus.clone(), pick.clone(), toggle_pin.clone());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = event.keystroke.key.as_str();
                 let modifiers = event.keystroke.modifiers;
@@ -374,13 +410,6 @@ impl RenderOnce for ModelBrowser {
                 let at = usable.iter().position(|focus| focus.is_focused(window));
                 let on_search = search_focus.is_focused(window);
                 match key {
-                    "escape" if !modifiers.modified() => {
-                        // What opened in it, a list or a tip, takes the key first.
-                        if !overlaid(window, cx) {
-                            close(window, cx);
-                            cx.stop_propagation();
-                        }
-                    }
                     "down" if !modifiers.modified() && (on_search || at.is_some()) => {
                         let next = at
                             .map_or(0, |at| at + 1)
@@ -559,222 +588,50 @@ impl RenderOnce for ModelBrowser {
             .child(El::new().tag("span").text(base.columns.effort.clone()))
             .child(El::new().tag("span"));
 
-        // The rows.
-        let mut items: Vec<El> = Vec::new();
-        for (index, m) in rows.iter().enumerate() {
-            let runtime = p.runtimes.iter().find(|r| r.id == m.runtime);
-            let pinned = p.pins.contains(&m.id);
-            let off = p.blocked.contains(&m.id);
-            let in_use = m.id == p.value;
-            let level = (self.default_effort)(m);
-            let row_id: ElementId = (id.clone(), format!("li-{}", m.id)).into();
-            let via_text: SharedString = match runtime {
-                // As the accessible name joins block text: a space between the runtime and what is off with it.
-                Some(runtime) => match &runtime.how {
-                    Some(how) => format!("{} {}", runtime.name, how).into(),
-                    None => runtime.name.clone(),
-                },
-                None => m.runtime.clone(),
-            };
-            let ctx_text: SharedString = match m.context {
-                None => t_no_context.clone(),
-                Some(n) => base.context(n).into(),
-            };
-            let describe: SharedString = if has_context {
-                format!("{via_text} {ctx_text}").into()
-            } else {
-                via_text.clone()
-            };
-
-            // The model's button: its mark and name, how it is reached the runtime column's to say.
-            let use_id: ElementId = (id.clone(), format!("use-btn-{}", m.id)).into();
-            let (root, pointer) = Pressable {
-                disabled: off,
-                focus: Some(uses[index].clone()),
-                description: Some(describe),
-                on_click: {
-                    let (pick, mid) = (pick.clone(), m.id.clone());
-                    Some(Rc::new(move |_, window, cx| pick(mid.clone(), window, cx)))
-                },
-                ..Pressable::new(
-                    use_id.clone(),
-                    base.r#use(&m.name, in_use).into(),
-                    forced::take(Kind::new("button")),
-                )
-            }
-            .build(window, cx);
-            let unmarked = marked && m.mark.is_none();
-            let mut shown = m.clone();
-            shown.via = None;
-            let use_button = el(&STYLES, "use")
-                .tag("button")
-                .when(unmarked, |button| button.class(&STYLES, "unmarked"))
-                .attr("data-use", "")
-                // As wide as its name, which spills into the next column where it is long, as Chromium sizes one.
-                .style("flex-shrink", "0")
-                .id(use_id.clone())
-                .pointer(pointer)
-                .on(root)
-                .finish(move |button| {
-                    button
-                        .aria(Aria {
-                            disabled: off,
-                            current: in_use.then_some(AriaCurrent::True),
-                            ..Aria::default()
-                        })
-                        .observe()
-                        .into_any_element()
-                })
-                .element(
-                    Model::new((use_id.clone(), "model"), shown)
-                        .min_w(px(0.))
-                        .when(off, |model| model.opacity(0.5)),
-                );
-
-            // The full name where the row has had to cut it short.
-            let room: Room = window
-                .use_keyed_state((id.clone(), format!("room-{}", m.id)), cx, |_, _| {
-                    Rc::new(Cell::new(None))
-                })
-                .read(cx)
-                .clone();
-            let whole = name_width(&m.name, window);
-            let beside = if unmarked || m.mark.is_some() {
-                10. + 14. + 5.
-            } else {
-                10.
-            };
-            let cut = room.get().is_some_and(|room| whole + beside > room + 0.5);
-            let measure = {
-                let room = room.clone();
-                canvas(
-                    move |bounds: Bounds<Pixels>, _, _| {
-                        room.set(Some(f32::from(bounds.size.width)))
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-            };
-            // A button is as wide as what it holds, a `display: flex` one too, and its name still gives way past
-            // the cell: the cell a row of its own, in which the button is an item.
-            let cell = el(&STYLES, "name")
-                .tag("span")
-                .style("display", "flex")
-                .child(use_button)
-                .element(measure)
-                .into_any_element();
-            let name_cell = Tooltip::new(
-                (id.clone(), format!("name-tip-{}", m.id)),
-                cell,
-                m.name.clone(),
-            )
-            .focus(&uses[index])
-            .shut(!cut);
-
-            let effort = if m.efforts.is_empty() {
-                el(&STYLES, "none").tag("span").text("—")
-            } else {
-                let current = level.clone().or_else(|| m.efforts.first().cloned());
-                let (on, mid) = (self.on_set_default_effort.clone(), m.id.clone());
-                El::new().element(
-                    Select::new(
-                        (id.clone(), format!("effort-{}", m.id)),
-                        m.efforts
-                            .iter()
-                            .map(|level| SelectOption {
-                                value: level.clone(),
-                                label: level.clone(),
-                                disabled: false,
-                            })
-                            .collect(),
-                        current,
-                    )
-                    .label(base.default_effort(&m.name))
-                    .width(104.)
-                    .on_change(move |level, window, cx| {
-                        if let Some(on) = &on {
-                            on(mid.clone(), level, window, cx);
-                        }
-                    }),
-                )
-            };
-
-            let block = self.on_toggle_blocked.clone().map(|on| {
-                let mid = m.id.clone();
-                PinButton {
-                    id: (id.clone(), format!("block-{}", m.id)).into(),
-                    name: base.block(&m.name).into(),
-                    tip: base.block_title(off).into(),
-                    kbd: None,
-                    icon: IconName::Stop,
-                    pressed: off,
-                    blocking: true,
-                    on: Rc::new(move |window, cx| on(mid.clone(), window, cx)),
-                }
-                .make(window, cx)
-            });
-            let pin = {
-                let (on, mid) = (toggle_pin.clone(), m.id.clone());
-                PinButton {
-                    id: (id.clone(), format!("pin-{}", m.id)).into(),
-                    name: base.pin(&m.name).into(),
-                    tip: base.pin_title(pinned).into(),
-                    kbd: Some(base.keys.pin.clone().into()),
-                    icon: IconName::Pin,
-                    pressed: pinned,
-                    blocking: false,
-                    on: Rc::new(move |window, cx| on(mid.clone(), window, cx)),
-                }
-                .make(window, cx)
-            };
-
-            let focus_within = row_focus[index].contains_focused(window, cx);
-            items.push(
-                el(&STYLES, "row")
-                    .tag("li")
-                    .when(off, |row| row.class(&STYLES, "off"))
-                    .when(in_use, |row| row.class(&STYLES, "current"))
-                    .attr("data-id", m.id.clone())
-                    .state(State::FocusWithin, focus_within)
-                    .id(row_id.clone())
-                    .on(div()
-                        .id(row_id)
-                        .role(Role::ListItem)
-                        .track_focus(&row_focus[index].clone().tab_stop(false)))
-                    .observed()
-                    .element(name_cell)
-                    .child(
-                        el(&STYLES, "via")
-                            .tag("span")
-                            .text(runtime.map_or(m.runtime.clone(), |r| r.name.clone()))
-                            .when_some(runtime.and_then(|r| r.how.clone()), |via, how| {
-                                via.child(El::new().tag("span").text(how))
-                            }),
-                    )
-                    .when(has_context, |row| {
-                        row.child(el(&STYLES, "ctx").tag("span").text(ctx_text.clone()))
-                    })
-                    .child(effort)
-                    .child(
-                        el(&STYLES, "actions")
-                            .tag("span")
-                            .when_some(block, |actions, block| actions.child(block))
-                            .child(pin),
-                    ),
-            );
-        }
-
-        let list = el(&STYLES, "list")
+        // The rows, each kept as it was while what it says is the same.
+        let live = Latest::of(
+            (id.clone(), "handlers"),
+            RowHandlers {
+                pick: pick.clone(),
+                toggle_pin: toggle_pin.clone(),
+                toggle_blocked: self.on_toggle_blocked.clone(),
+                set_default_effort: self.on_set_default_effort.clone(),
+            },
+            window,
+            cx,
+        );
+        let mut list = el(&STYLES, "list")
             .tag("ul")
             .on(div()
                 .id((id.clone(), "list"))
                 .role(Role::List)
                 .aria_label(SharedString::from(base.count(count as f64))))
-            .observed()
-            .children(items);
+            .observed();
+        for (index, m) in rows.iter().enumerate() {
+            let row = Row {
+                id: id.clone(),
+                runtime: p.runtimes.iter().find(|r| r.id == m.runtime).cloned(),
+                pinned: p.pins.contains(&m.id),
+                off: p.blocked.contains(&m.id),
+                in_use: m.id == p.value,
+                level: (self.default_effort)(m),
+                has_context,
+                no_context: t_no_context.clone(),
+                marked,
+                blocks: self.on_toggle_blocked.is_some(),
+                model: m.clone(),
+            };
+            let (uses, focus) = (uses[index].clone(), row_focus[index].clone());
+            let (key, live) = (row.clone(), live.clone());
+            list = list.element(css::kept(
+                (id.clone(), format!("row-of-{}", m.id)),
+                key,
+                move |window, cx| {
+                    let (row, live) = (row.clone(), live.clone());
+                    row.draw(uses.clone(), focus.clone(), live, window, cx)
+                },
+            ));
+        }
         let said =
             (!query.trim().is_empty()).then(|| VisuallyHidden::new(base.count(count as f64)));
         let results = el(&STYLES, "results")
@@ -896,8 +753,11 @@ impl RenderOnce for ModelBrowser {
                         // The input's focus is the search's: gpui-base's input has no node of its own.
                         let focus = search_focus.clone();
                         move |host| {
-                            althar_kit::observe::say_focus(focus);
-                            host.observe().into_any_element()
+                            althar_kit::observe::say_focus(focus.clone());
+                            althar_kit::aria::AriaExt::aria(host, Default::default())
+                                .focused_by(&focus)
+                                .observe()
+                                .into_any_element()
                         }
                     })
                     .element(Input::new(&search)),
@@ -906,6 +766,8 @@ impl RenderOnce for ModelBrowser {
 
         // Drawn as the web's portal is: over the page, laid out in the window, a scrim and the box in it.
         let viewport = window.viewport_size();
+        // Its scrim is all of the window: a press on it is this one's, and not outside what it was opened from.
+        layer.set_bounds(Bounds::new(Point::default(), viewport));
         let dialog_id: ElementId = (id.clone(), "dialog").into();
         let dialog = el(&STYLES, "dialog")
             .id(dialog_id.clone())
@@ -913,7 +775,17 @@ impl RenderOnce for ModelBrowser {
                 .id(dialog_id)
                 .role(Role::Dialog)
                 .aria_label(t_title.clone())
+                .track_focus(&content)
                 .capture_key_down(on_keys)
+                .on_tab(
+                    {
+                        let content = content.clone();
+                        move |back, window, cx| {
+                            loop_tab(&content, back, window, cx);
+                        }
+                    },
+                    cx,
+                )
                 // The scrim hears a press outside the box, not one in it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()))
@@ -923,7 +795,15 @@ impl RenderOnce for ModelBrowser {
                     modal: true,
                     ..Default::default()
                 });
-                host.observe().into_any_element()
+                althar_kit::aria::AriaExt::aria(
+                    host,
+                    althar_kit::aria::Aria {
+                        covers: true,
+                        ..Default::default()
+                    },
+                )
+                .observe()
+                .into_any_element()
             })
             // Radix's title, in `VisuallyHidden`: a pixel pulled out of the flow, its `h2` below it, clipped away, with
             // the box Chromium gives one (1px wide, 1.5em of 13px high at the root's line height, 0.83em above).
@@ -974,9 +854,271 @@ impl RenderOnce for ModelBrowser {
             .child(dialog);
         WithOverlay::new(
             div().size(px(0.)),
-            Some(portal.into_any_element()),
+            Some(InLayer::new(Some(layer), portal).into_any_element()),
             althar_tokens::Z_DIALOG,
         )
+    }
+}
+
+/// What a row does when it is pressed: the browser's own, as it was last drawn.
+#[derive(Clone)]
+struct RowHandlers {
+    pick: On<SharedString>,
+    toggle_pin: On<SharedString>,
+    toggle_blocked: Option<On<SharedString>>,
+    set_default_effort: Option<OnEffort>,
+}
+
+/// A model's row: all it is drawn from.
+#[derive(Clone, PartialEq)]
+struct Row {
+    id: ElementId,
+    model: ModelInfo,
+    runtime: Option<RuntimeInfo>,
+    pinned: bool,
+    off: bool,
+    in_use: bool,
+    level: Option<SharedString>,
+    /// Some model listed says its context, and what one that doesn't says.
+    has_context: bool,
+    no_context: SharedString,
+    /// Some model listed has a mark.
+    marked: bool,
+    /// It can be switched off.
+    blocks: bool,
+}
+
+impl Row {
+    fn draw(
+        self,
+        uses: FocusHandle,
+        row_focus: FocusHandle,
+        live: Latest<RowHandlers>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
+        let base = &words().kit.composer.model_browser(&keys::mod_key("P"));
+        let Row {
+            id,
+            model: m,
+            runtime,
+            pinned,
+            off,
+            in_use,
+            level,
+            has_context,
+            no_context: t_no_context,
+            marked,
+            blocks,
+        } = self;
+        let runtime = runtime.as_ref();
+        let row_id: ElementId = (id.clone(), format!("li-{}", m.id)).into();
+        let via_text: SharedString = match runtime {
+            // As the accessible name joins block text: a space between the runtime and what is off with it.
+            Some(runtime) => match &runtime.how {
+                Some(how) => format!("{} {}", runtime.name, how).into(),
+                None => runtime.name.clone(),
+            },
+            None => m.runtime.clone(),
+        };
+        let ctx_text: SharedString = match m.context {
+            None => t_no_context.clone(),
+            Some(n) => base.context(n).into(),
+        };
+        let describe: SharedString = if has_context {
+            format!("{via_text} {ctx_text}").into()
+        } else {
+            via_text.clone()
+        };
+
+        // The model's button: its mark and name, how it is reached the runtime column's to say.
+        let use_id: ElementId = (id.clone(), format!("use-btn-{}", m.id)).into();
+        let (root, pointer) = Pressable {
+            disabled: off,
+            focus: Some(uses.clone()),
+            description: Some(describe),
+            on_click: {
+                let (live, mid) = (live.clone(), m.id.clone());
+                Some(Rc::new(move |_, window, cx| {
+                    (live.get().pick)(mid.clone(), window, cx)
+                }))
+            },
+            ..Pressable::new(
+                use_id.clone(),
+                base.r#use(&m.name, in_use).into(),
+                forced::take(Kind::new("button")),
+            )
+        }
+        .build(window, cx);
+        let unmarked = marked && m.mark.is_none();
+        let mut shown = m.clone();
+        shown.via = None;
+        let use_button = el(&STYLES, "use")
+            .tag("button")
+            .when(unmarked, |button| button.class(&STYLES, "unmarked"))
+            .attr("data-use", "")
+            // As wide as its name, which spills into the next column where it is long, as Chromium sizes one.
+            .style("flex-shrink", "0")
+            .id(use_id.clone())
+            .pointer(pointer)
+            .on(root)
+            .finish(move |button| {
+                button
+                    .aria(Aria {
+                        disabled: off,
+                        current: in_use.then_some(AriaCurrent::True),
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+            })
+            .element(
+                Model::new((use_id.clone(), "model"), shown)
+                    .min_w(px(0.))
+                    .when(off, |model| model.opacity(0.5)),
+            );
+
+        // The full name where the row has had to cut it short.
+        let room: Room = window
+            .use_keyed_state((id.clone(), format!("room-{}", m.id)), cx, |_, _| {
+                Rc::new(Cell::new(None))
+            })
+            .read(cx)
+            .clone();
+        let whole = name_width(&m.name, window);
+        let beside = if unmarked || m.mark.is_some() {
+            10. + 14. + 5.
+        } else {
+            10.
+        };
+        let cut = room.get().is_some_and(|room| whole + beside > room + 0.5);
+        let measure = {
+            let room = room.clone();
+            canvas(
+                move |bounds: Bounds<Pixels>, window, _| {
+                    // The row is drawn by it, and as it was until it says so.
+                    let now = Some(f32::from(bounds.size.width));
+                    if room.replace(now) != now {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
+        // A button is as wide as what it holds, a `display: flex` one too, and its name still gives way past
+        // the cell: the cell a row of its own, in which the button is an item.
+        let cell = el(&STYLES, "name")
+            .tag("span")
+            .style("display", "flex")
+            .child(use_button)
+            .element(measure)
+            .into_any_element();
+        let name_cell = Tooltip::new(
+            (id.clone(), format!("name-tip-{}", m.id)),
+            cell,
+            m.name.clone(),
+        )
+        .focus(&uses)
+        .shut(!cut);
+
+        let effort = if m.efforts.is_empty() {
+            el(&STYLES, "none").tag("span").text("—")
+        } else {
+            let current = level.clone().or_else(|| m.efforts.first().cloned());
+            let (live, mid) = (live.clone(), m.id.clone());
+            El::new().element(
+                Select::new(
+                    (id.clone(), format!("effort-{}", m.id)),
+                    m.efforts
+                        .iter()
+                        .map(|level| SelectOption {
+                            value: level.clone(),
+                            label: level.clone(),
+                            disabled: false,
+                        })
+                        .collect(),
+                    current,
+                )
+                .label(base.default_effort(&m.name))
+                .width(104.)
+                .on_change(move |level, window, cx| {
+                    if let Some(on) = live.get().set_default_effort {
+                        on(mid.clone(), level, window, cx);
+                    }
+                }),
+            )
+        };
+
+        let block = blocks.then(|| {
+            let live = live.clone();
+            let mid = m.id.clone();
+            PinButton {
+                id: (id.clone(), format!("block-{}", m.id)).into(),
+                name: base.block(&m.name).into(),
+                tip: base.block_title(off).into(),
+                kbd: None,
+                icon: IconName::Stop,
+                pressed: off,
+                blocking: true,
+                on: Rc::new(move |window, cx| {
+                    if let Some(on) = live.get().toggle_blocked {
+                        on(mid.clone(), window, cx);
+                    }
+                }),
+            }
+            .make(window, cx)
+        });
+        let pin = {
+            let (live, mid) = (live.clone(), m.id.clone());
+            PinButton {
+                id: (id.clone(), format!("pin-{}", m.id)).into(),
+                name: base.pin(&m.name).into(),
+                tip: base.pin_title(pinned).into(),
+                kbd: Some(base.keys.pin.clone().into()),
+                icon: IconName::Pin,
+                pressed: pinned,
+                blocking: false,
+                on: Rc::new(move |window, cx| (live.get().toggle_pin)(mid.clone(), window, cx)),
+            }
+            .make(window, cx)
+        };
+
+        let focus_within = row_focus.contains_focused(window, cx);
+        el(&STYLES, "row")
+            .tag("li")
+            .when(off, |row| row.class(&STYLES, "off"))
+            .when(in_use, |row| row.class(&STYLES, "current"))
+            .attr("data-id", m.id.clone())
+            .state(State::FocusWithin, focus_within)
+            .id(row_id.clone())
+            .on(div()
+                .id(row_id)
+                .role(Role::ListItem)
+                .track_focus(&row_focus.clone().tab_stop(false)))
+            .observed()
+            .element(name_cell)
+            .child(
+                el(&STYLES, "via")
+                    .tag("span")
+                    .text(runtime.map_or(m.runtime.clone(), |r| r.name.clone()))
+                    .when_some(runtime.and_then(|r| r.how.clone()), |via, how| {
+                        via.child(El::new().tag("span").text(how))
+                    }),
+            )
+            .when(has_context, |row| {
+                row.child(el(&STYLES, "ctx").tag("span").text(ctx_text.clone()))
+            })
+            .child(effort)
+            .child(
+                el(&STYLES, "actions")
+                    .tag("span")
+                    .when_some(block, |actions, block| actions.child(block))
+                    .child(pin),
+            )
     }
 }
 
@@ -1222,6 +1364,37 @@ mod tests {
         (cx, calls)
     }
 
+    /// How many parts are drawn anew by `act`, with nothing stale in what the window shows after it.
+    fn anew(cx: &mut VisualTestContext, act: impl FnOnce(&mut VisualTestContext)) -> usize {
+        cx.update(|window, cx| {
+            window.keep_painted_text(false);
+            window.draw(cx).clear(cx);
+        });
+        let before = cx.update(|window, _| window.kept_counts().0);
+        act(cx);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let drawn = window.kept_counts().0 - before;
+            assert_eq!(window.stale_in_frame(cx), None);
+            drawn
+        })
+    }
+
+    #[test]
+    fn a_row_is_drawn_alone() {
+        let (cx, _) = shown(props(&[], &[], &["claude-code", "codex"]));
+        assert_eq!(anew(cx, |_| {}), 0, "nothing changed");
+        let at = middle("Pin GPT-5.2 Codex", Role::Button, cx);
+        let over = anew(cx, |cx| {
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none())
+        });
+        assert!(
+            (1..=2).contains(&over),
+            "the row the pointer came over, in {over}"
+        );
+        assert_eq!(anew(cx, |_| {}), 0, "and at rest over it, none");
+    }
+
     fn uses(cx: &mut VisualTestContext) -> Vec<String> {
         with_role(Role::Button, cx)
             .iter()
@@ -1382,6 +1555,30 @@ mod tests {
             *calls.borrow(),
             ["pick kimi-k2", "pin kimi-k2", "connect", "close"]
         );
+    }
+
+    /// Opened from a dialog, it is over it: what is typed is its search's, and Escape and its scrim close it alone.
+    #[test]
+    fn over_a_dialog_it_has_the_keys_and_the_presses() {
+        let app = Box::leak(Box::new(app()));
+        let calls = Calls::default();
+        let draw = calls.clone();
+        let cx = open(app, move |_, _| {
+            let under = draw.clone();
+            althar_kit::primitives::Dialog::new("team", "Team", move |_, _| {
+                under.borrow_mut().push("close the dialog".into());
+            })
+            .child(browser(props(&[], &[], &["claude-code"]), &draw))
+            .into_any_element()
+        });
+        for _ in 0..3 {
+            frame(cx);
+        }
+        typed("haiku", cx);
+        assert_eq!(with_role(Role::ListItem, cx).len(), 1);
+        keys("escape", cx);
+        crate::harness::click(point(gpui_kit::px(4.), gpui_kit::px(4.)), cx);
+        assert_eq!(*calls.borrow(), ["close", "close"]);
     }
 
     #[test]

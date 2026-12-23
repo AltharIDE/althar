@@ -81,6 +81,8 @@
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
 //! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
+//! - `presses`: each press since last asked, by the engine's own clock: from its event to its frame in the system's hands;
+//! - `say <words> <ms>`: the agent of the task on show says so many words, one more each `ms` (said.rs);
 //! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
 //! - `online true`, `online false`: the computer's connection, as if it were there or gone;
@@ -98,6 +100,7 @@
 //! - `drag files <x> <y> ["<path>", …]`, `drop files <x> <y>`: files on disk held over a point of the window, then let go,
 //!   as from the file manager;
 //! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
+//! - `copy picture "<path>"`: a PNG on the clipboard as a picture alone, with no file behind it;
 //! - `clipboard`: the words on the clipboard;
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
@@ -109,6 +112,7 @@
 //! - `words watch <word>`, `words seen`: each line painted on any frame since that held the word;
 //! - `dock`: the picture last put on the Dock;
 //! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
+//! - `fault`: a fault of the app's own, which ends it, unanswered: it reads what isn't there;
 //! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one.
 //!
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
@@ -117,6 +121,7 @@ mod app;
 mod back;
 mod hand;
 mod hold;
+mod said;
 mod served;
 mod timed;
 mod watch;
@@ -414,6 +419,9 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    if let Some(at) = hand::clicks_at(line) {
+        return said(hand::click(at, window, cx));
+    }
     if line.starts_with("click ") {
         timed::pressed();
     }
@@ -701,6 +709,9 @@ async fn run(
     if let ["pick" | "drag" | "drop" | "copy", "files", ..] = words.as_slice() {
         return said(files(line.trim(), window, cx));
     }
+    if let ["copy", "picture", ..] = words.as_slice() {
+        return said(copy_picture(line.trim(), cx));
+    }
     let answer = match words.as_slice() {
         ["frames"] => cx
             .update(|cx| window.update(cx, |_, window, _| window.frames_presented()))
@@ -725,6 +736,7 @@ async fn run(
             });
             Ok(json!({}))
         }
+        ["fault"] => watch::fault(),
         ["panic", ..] => {
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
@@ -765,6 +777,16 @@ async fn run(
             Ok(json!({}))
         }
         ["took"] => Ok(timed::took()),
+        ["say", count, every] => match (count.parse(), every.parse()) {
+            (Ok(count), Ok(every)) => said::say(count, every, view, cx).await,
+            _ => Err("how many words, and how many ms apart".to_owned()),
+        },
+        ["presses"] => Ok(json!({
+            "presses": crate::slow_frames::presses()
+                .into_iter()
+                .map(|(event, press, ms)| json!({ "event": event, "press": press, "ms": ms }))
+                .collect::<Vec<_>>(),
+        })),
         ["watched", ..] => {
             let label = line.trim().trim_start_matches("watched ");
             let seen = WATCHED.lock().ok();
@@ -1056,6 +1078,16 @@ fn files(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value
     })
     .map(|()| json!({}))
     .map_err(|_| "the window has closed".to_owned())
+}
+
+/// A PNG on the clipboard as a picture alone, as a screenshot's shortcut puts one there: `copy picture "<path>"`.
+fn copy_picture(line: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let path = line.trim_start_matches("copy picture").trim();
+    let path = serde_json::from_str::<String>(path).map_err(|why| why.to_string())?;
+    let bytes = std::fs::read(path).map_err(|why| why.to_string())?;
+    let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
+    Ok(json!({}))
 }
 
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.

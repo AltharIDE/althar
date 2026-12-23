@@ -24,9 +24,9 @@ use althar_kit::{
 use althar_tokens as tokens;
 use althar_words::{types::DiffText, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
-    point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas,
+    div, point, prelude::FluentBuilder as _, px,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -396,6 +396,8 @@ pub struct Diff {
     on_pick: Option<OnPick>,
     text: DiffText,
     style: StyleRefinement,
+    /// Takes the focus when a fold's button goes with its fold, where the diff is in what traps focus.
+    focus_back: Option<FocusHandle>,
 }
 
 impl Diff {
@@ -417,7 +419,13 @@ impl Diff {
             on_pick: None,
             text: words().kit.thread.diff,
             style: StyleRefinement::default(),
+            focus_back: None,
         }
+    }
+
+    pub fn focus_back(mut self, to: FocusHandle) -> Diff {
+        self.focus_back = Some(to);
+        self
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Diff {
@@ -473,6 +481,7 @@ impl Styled for Diff {
 
 /// What every line of one diff is drawn with.
 struct Drawing<'a> {
+    focus_back: Option<FocusHandle>,
     id: &'a ElementId,
     lines: &'a [DiffLine],
     sides: Option<&'a Sides>,
@@ -591,7 +600,7 @@ impl Drawing<'_> {
                 b: mix(from.b, to.b),
                 ..to
             });
-            sign_cell = sign_cell.element(althar_kit::observe::styled_part(
+            let said = althar_kit::observe::styled_part(
                 VisuallyHidden::new(format!(" {said}")).into_any_element(),
                 "sign span",
                 Some(at as u64),
@@ -603,7 +612,16 @@ impl Drawing<'_> {
                     ran: true,
                     ..Default::default()
                 },
-            ));
+            );
+            // Out of the line, it stands where the sign ends, as the page leaves it.
+            sign_cell = sign_cell.style("position", "relative").child(
+                El::new()
+                    .tag("span")
+                    .style("position", "absolute")
+                    .style("left", "1ch")
+                    .style("top", "0")
+                    .element(said),
+            );
         }
         // On a changed line the inks are the theme's mixes, which ease in Oklab, as Chromium eases them.
         let space = match said.is_some() {
@@ -667,12 +685,16 @@ impl Drawing<'_> {
                         format!("fold-{at}").into(),
                     );
                     let opened = opened.clone();
+                    let focus_back = self.focus_back.clone();
                     let at = *at;
                     let (host, pointer) = Pressable {
                         on_click: Some(Rc::new(move |_, window, cx| {
                             opened.update(cx, |opened, _| {
                                 opened.insert(at);
                             });
+                            if let Some(to) = &focus_back {
+                                to.focus(window, cx);
+                            }
                             window.refresh();
                         })),
                         ..Pressable::new(
@@ -713,6 +735,7 @@ impl RenderOnce for Diff {
             on_pick,
             text,
             style,
+            focus_back,
         } = self;
         let lines = &props.lines;
         let opened = window.use_keyed_state(
@@ -780,6 +803,7 @@ impl RenderOnce for Diff {
             .any(|lines| lines.iter().flatten().any(|run| run.style.ink.is_some()));
         let drawing = Drawing {
             id: &id,
+            focus_back,
             lines,
             sides: sides.as_ref(),
             old: old.as_ref(),

@@ -440,6 +440,7 @@ name = "althar-kit-coordinator"
 version = "0.0.0"
 dependencies = [
  "althar-kit",
+ "althar-kit-thread",
  "althar-tokens",
  "althar-words",
  "gpui-kit",

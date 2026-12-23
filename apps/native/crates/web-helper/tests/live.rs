@@ -1266,6 +1266,120 @@ fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
     Some(web)
 }
 
+/// A page that is only drawn, for a picture of it, is silent however loud it is: what the computer plays, to a sound server
+/// of the test's own, is a tone until the page is muted and nothing after.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_muted_is_not_heard() {
+    use std::process::{Child, Command, Stdio};
+    struct Ends(Child);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let socket = cache.path().join("sound");
+    let server = Command::new("pulseaudio")
+        .env("HOME", cache.path())
+        .env("XDG_RUNTIME_DIR", cache.path())
+        .args(["-n", "--daemonize=no", "--exit-idle-time=-1"])
+        .args(["-L", "module-null-sink sink_name=heard", "-L"])
+        .arg(format!(
+            "module-native-protocol-unix auth-anonymous=1 socket={}",
+            socket.display()
+        ))
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(server) = server else {
+        eprintln!("skipped: PulseAudio isn't installed");
+        return;
+    };
+    let _server = Ends(server);
+    let by = Instant::now() + WAIT;
+    while !socket.exists() {
+        assert!(Instant::now() < by, "the sound server didn't start");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sounds = format!("unix:{}", socket.display());
+    let heard = cache.path().join("heard.raw");
+    let recording = Command::new("parec")
+        .env("PULSE_SERVER", &sounds)
+        .args(["-d", "heard.monitor", "--latency-msec=20"])
+        .stdout(std::fs::File::create(&heard).unwrap())
+        .spawn()
+        .unwrap();
+    let _recording = Ends(recording);
+    // SAFETY: read by the helper this test starts; those of the tests beside it play nothing.
+    unsafe { std::env::set_var("PULSE_SERVER", &sounds) };
+    let Some(web) = web_for("muted", &cache.path().join("cef")) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<title>Loud</title>");
+    // A page that plays a tone, muted as it opens or not.
+    let loud = |muted: bool| {
+        let (tell, events) = mpsc::channel();
+        let opening = Opening {
+            url: url.clone(),
+            width: 200,
+            height: 100,
+            scale: 1.0,
+            purpose: Purpose::Shot,
+            profile: None,
+            listening: vec![],
+            allowed: vec!["http:".into()],
+        };
+        let page = web
+            .open(opening, move |event| {
+                let _ = tell.send(event);
+            })
+            .unwrap();
+        if muted {
+            web.send(ToHelper::Muted { page });
+        }
+        wait_for(
+            &events,
+            "the page",
+            |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+        );
+        let tone = "(async () => { const context = new AudioContext(); const tone = new OscillatorNode(context); tone.connect(context.destination); tone.start(); await context.resume(); return context.state })()";
+        let started = web.devtools(page).unwrap().call(
+            "Runtime.evaluate",
+            json!({ "expression": tone, "awaitPromise": true, "returnByValue": true, "userGesture": true }),
+            WAIT,
+        );
+        assert_eq!(started.unwrap()["result"]["value"], "running");
+        page
+    };
+    let page = loud(false);
+    // What was played from `from` on, and whether any of it was more than silence.
+    let since = |from: usize| {
+        let played = std::fs::read(&heard).unwrap_or_default();
+        let new = played.get(from..).unwrap_or_default();
+        (played.len(), new.iter().any(|sample| *sample != 0))
+    };
+    let by = Instant::now() + WAIT;
+    while !since(0).1 {
+        assert!(Instant::now() < by, "nothing was heard of the page");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    web.send(ToHelper::Muted { page });
+    std::thread::sleep(Duration::from_secs(1));
+    let (from, _) = since(0);
+    std::thread::sleep(Duration::from_secs(1));
+    let (to, sounds) = since(from);
+    assert!(to > from, "nothing is being recorded");
+    assert!(!sounds, "it is heard though it is muted");
+    // As a shot is: muted as it opens.
+    let shot = loud(true);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!since(from).1, "a page muted as it opens is heard");
+    web.close(shot);
+    web.close(page);
+}
+
 #[test]
 fn a_screenshot_is_taken_offscreen_as_the_runtime_asks_for_it() {
     use althar_web::shots::{Shot, WITHIN, take};
@@ -1972,7 +2086,9 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         assert!(Instant::now() < by, "its page stayed open");
         std::thread::sleep(Duration::from_millis(50));
     }
-    // And opens again with the next.
+    // Opened ahead of one that is coming, it draws in the page that is there.
+    diagrams.ready();
+    assert!(diagrams.is_open() && web.pages() == 1);
     assert!(diagrams.draw("graph LR\n  A --> B", &colours).is_ok());
     web.stop();
 }
@@ -4241,6 +4357,19 @@ fn clearing_a_page_forgets_the_sign_ins_given_to_sites() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    // With none, what the site itself says of it shows, as in Electron, and not a load that failed.
+    until("Out", "/again");
+    assert_eq!(beside.state(owner).unwrap().line, None);
+    // On a page just opened too.
+    let other = "task_00000000000000000000000000005196";
+    beside
+        .person_open(other, &format!("http://127.0.0.1:{port}/first"))
+        .unwrap();
+    let by = Instant::now() + WAIT;
+    while beside.state(other).is_none_or(|it| it.title != "Out") {
+        assert!(Instant::now() < by, "never: {:?}", beside.state(other));
+        std::thread::sleep(Duration::from_millis(50));
+    }
     web.stop();
 }
 
@@ -4904,6 +5033,66 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
     beside.close(owner);
 }
 
+/// A page that doesn't answer says so from its first load on, and holds nothing of Chrome's own page for it; loaded again
+/// once it answers, it is itself.
+#[test]
+fn a_page_that_does_not_answer_says_so_and_is_empty_until_it_does() {
+    use althar_web::beside::{Beside, Line, PageMove};
+    use std::io::{Read as _, Write as _};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("unanswered", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (server, port) = listener();
+    drop(server);
+    let beside = Beside::new(web.clone(), String::new());
+    let owner = "task_0000000000000000000000000000dead";
+    beside
+        .person_open(owner, &format!("http://127.0.0.1:{port}/shop"))
+        .unwrap();
+    let failed = Some(Line::Failed {
+        host: format!("127.0.0.1:{port}"),
+    });
+    let until = |what: &str, holds: &dyn Fn() -> bool| {
+        let by = Instant::now() + WAIT;
+        while !holds() {
+            assert!(Instant::now() < by, "no {what}: {:?}", beside.state(owner));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let line = || beside.state(owner).and_then(|state| state.line);
+    until("line", &|| line() == failed);
+    // Chrome's page for it loads after it is said, which is no new page, and it isn't loaded again by itself.
+    for _ in 0..160 {
+        assert_eq!(line(), failed);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let page = beside.page_of(owner).unwrap();
+    let said = web.devtools(page).unwrap().call(
+        "Runtime.evaluate",
+        json!({ "expression": "document.documentElement.children.length", "returnByValue": true }),
+        WAIT,
+    );
+    assert_eq!(said.unwrap()["result"]["value"], 0);
+
+    let server = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let _ = stream.read(&mut [0u8; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<title>Shop</title>");
+        }
+    });
+    beside.person_move(owner, PageMove::Reload);
+    until("page", &|| {
+        beside
+            .state(owner)
+            .is_some_and(|state| state.title == "Shop" && !state.loading)
+    });
+    assert_eq!(line(), None);
+    web.stop();
+}
+
 /// A canvas's version whose page isn't in the store is painted, as an error's page, and never said to be there to be looked
 /// at; loaded again once it is, it is.
 #[test]
@@ -4997,4 +5186,77 @@ fn a_canvas_whose_load_failed_isnt_seen_until_it_loads() {
     assert_eq!(loads.recv_timeout(WAIT), Ok(200));
     assert_eq!(sees.recv_timeout(WAIT), Ok(()), "loaded, it is");
     web.close(page);
+}
+
+/// The specs read what a page shows over Chromium's own debugging, on the port they give the app: in a test of its own
+/// process, which alone has the port in its environment.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn the_specs_reach_a_page_on_their_port() {
+    const PORT: &str = "ALTHAR_WEB_DEVTOOLS_PORT";
+    let Ok(port) = std::env::var(PORT) else {
+        let (free, port) = listener();
+        drop(free);
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "the_specs_reach_a_page_on_their_port",
+                "--nocapture",
+            ])
+            .env(PORT, port.to_string())
+            .status()
+            .unwrap();
+        assert!(ran.success(), "with a port: {ran}");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("port", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><head><title>Found by its port</title></head><body>Here</body></html>");
+    let (tell, events) = mpsc::channel();
+    web.open(
+        Opening {
+            url,
+            width: 400,
+            height: 300,
+            scale: 1.0,
+            purpose: Purpose::Beside,
+            profile: Some("a-task".into()),
+            listening: Vec::new(),
+            allowed: Vec::new(),
+        },
+        move |event| {
+            let _ = tell.send(event);
+        },
+    )
+    .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let asked = || -> std::io::Result<String> {
+        use std::io::{Read as _, Write as _};
+        let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        write!(
+            stream,
+            "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut said = Vec::new();
+        // Chromium may leave the connection open: what it said until then is all of it.
+        let _ = stream.read_to_end(&mut said);
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    };
+    let deadline = Instant::now() + WAIT;
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        last = asked().unwrap_or_else(|why| why.to_string());
+        if last.contains("Found by its port") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let log = std::fs::read_to_string(cache.path().join("cef.log"));
+    panic!("no page on port {port}: {last}\ncef.log: {log:?}");
 }

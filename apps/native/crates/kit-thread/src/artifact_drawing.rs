@@ -496,6 +496,12 @@ impl ArtifactDrawing {
 
 type Laid = Rc<RefCell<Option<Rc<DrawingPlan>>>>;
 
+/// How far on what is drawn is, `run` ms after it was put up: it starts counting at the frame after, as the web's
+/// first `requestAnimationFrame` does.
+fn drawn_at(run: f64) -> f64 {
+    (run - 1000. / 60.).max(0.)
+}
+
 impl RenderOnce for ArtifactDrawing {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ArtifactDrawing { id, props, class } = self;
@@ -505,7 +511,7 @@ impl RenderOnce for ArtifactDrawing {
         // Still where asked, with motion reduced, and while loops are held at their start.
         let moving = !props.still && !cx.reduce_motion() && !loops::held();
         let t = match moving {
-            true => loops::running(id.clone(), window, cx).as_secs_f64() * 1000.,
+            true => drawn_at(loops::running(id.clone(), window, cx).as_secs_f64() * 1000.),
             false => STILL_AT,
         };
         let laid: Laid = window
@@ -697,10 +703,11 @@ mod tests {
         );
         let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
         let last = dots.last().expect("the point");
-        let at = quads.last().expect("the point's").bounds;
+        // Drawn over the pixels it touches, and cut to where it falls.
+        let at = quads.last().expect("the point's").rounding.bounds;
         assert!((at.origin.x.as_f32() / scale - (10. + last.x - last.r) as f32).abs() < 0.01);
         assert!((at.size.width.as_f32() / scale - (last.r * 2.) as f32).abs() < 0.01);
-        assert!((quads.iter()).any(|quad| quad.bounds.origin.x.as_f32().fract() != 0.));
+        assert!((quads.iter()).any(|quad| quad.rounding.bounds.origin.x.as_f32().fract() != 0.));
     }
 
     #[test]

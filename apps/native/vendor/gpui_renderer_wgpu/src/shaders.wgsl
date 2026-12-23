@@ -238,6 +238,21 @@ fn to_tile_position(unit_vertex: vec2<f32>, tile: AtlasTile) -> vec2<f32> {
   return (vec2<f32>(tile.bounds.origin) + unit_vertex * vec2<f32>(tile.bounds.size)) / atlas_size;
 }
 
+// The middles of a tile's first and last texels: a picture drawn larger than it is, and a glyph that leans or
+// turns, read no further, past which is what is round them in the atlas.
+fn tile_middles(tile: AtlasTile) -> vec4<f32> {
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let first = vec2<f32>(tile.bounds.origin) + 0.5;
+    let last = first + vec2<f32>(tile.bounds.size) - 1.0;
+    return vec4<f32>(first / atlas_size, last / atlas_size);
+}
+
+// Whether a sprite leans or turns: it's drawn a pixel larger all round then, for what of its edges falls past its
+// picture, and fades out there.
+fn is_leaning(transform: TransformationMatrix) -> bool {
+    return any(abs(vec2<f32>(transform.rotation_scale[0][1], transform.rotation_scale[1][0])) > vec2<f32>(0.0001));
+}
+
 fn distance_from_clip_rect_impl(position: vec2<f32>, clip_bounds: Bounds) -> vec4<f32> {
     let tl = position - clip_bounds.origin;
     let br = clip_bounds.origin + clip_bounds.size - position;
@@ -1356,17 +1371,25 @@ struct MonoSpriteVarying {
     @location(2) @interpolate(flat) rounded: u32,
     @location(3) clip_distances: vec4<f32>,
     @location(4) @interpolate(flat) is_shape: u32,
+    @location(5) @interpolate(flat) tile_middles: vec4<f32>,
+    // The atlas's size where the sprite fades out past its picture; 0 where it's drawn as large as that.
+    @location(6) @interpolate(flat) fades: vec2<f32>,
 }
 
 @vertex
 fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> MonoSpriteVarying {
-    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+    var unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let sprite = load_mono_sprite(instance_id);
 
     var out = MonoSpriteVarying();
+    if (is_leaning(sprite.transformation)) {
+        unit_vertex += (2.0 * unit_vertex - 1.0) / max(sprite.bounds.size, vec2<f32>(1.0));
+        out.fades = vec2<f32>(textureDimensions(t_sprite, 0));
+    }
     out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
 
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
+    out.tile_middles = tile_middles(sprite.tile);
     out.color = hsla_to_rgba(sprite.color);
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
     out.rounded = select(0u, instance_id + 1u, is_rounded(sprite.rounding));
@@ -1382,9 +1405,17 @@ fn mono_sprite_rounding(input: MonoSpriteVarying) -> f32 {
     return rounding_alpha(input.position.xy, load_mono_sprite(input.rounded - 1u).rounding);
 }
 
+// How much of a sprite is left this far past its picture's outer texels.
+fn mono_sprite_fade(input: MonoSpriteVarying) -> f32 {
+    let past = max(input.tile_middles.xy - input.tile_position, input.tile_position - input.tile_middles.zw);
+    let left = saturate(1.0 - max(past, vec2<f32>(0.0)) * input.fades);
+    return left.x * left.y;
+}
+
 @fragment
 fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
+    let read = clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
+    let sample = textureSample(t_sprite, s_sprite, read).r * mono_sprite_fade(input);
     // A shape is drawn as a path is, by its coverage alone.
     var alpha_corrected = sample;
     if (input.is_shape == 0u) {
@@ -1419,6 +1450,7 @@ struct PolySpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) sprite_id: u32,
     @location(2) @interpolate(flat) opacity: f32,
+    @location(3) @interpolate(flat) tile_middles: vec4<f32>,
 }
 
 @vertex
@@ -1430,6 +1462,7 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let clipped = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
     out.position = to_device_position_impl(clipped.position);
     out.tile_position = to_tile_position(clipped.unit_vertex, sprite.tile);
+    out.tile_middles = tile_middles(sprite.tile);
     let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u
         && !is_rounded(sprite.rounding);
     out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
@@ -1439,7 +1472,8 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    var color = textureSample(t_sprite, s_sprite, input.tile_position);
+    let read = clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw);
+    var color = textureSample(t_sprite, s_sprite, read);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return blend_color(color, input.opacity);
     }

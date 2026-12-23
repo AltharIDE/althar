@@ -24,8 +24,8 @@ use althar_kit::{
     observe::Observe as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, CopyButton, CopyText, IconButton, IconButtonSize,
-        InitialFocus, LinkButton, LiveDot, Path, Placement, Popover, Pressable, Skeleton, Spinner,
-        SpinnerSize, Width,
+        InitialFocus, LinkButton, LiveDot, Path, Placement, Popover, PopoverRoom, Pressable,
+        Skeleton, Spinner, SpinnerSize, Width, provided,
     },
 };
 use althar_words::{types::RunCardText, words};
@@ -714,15 +714,18 @@ impl RenderOnce for RunConsole {
                 )
         });
 
-        // The room Radix says its panel has, which the console's height reads: the kit's Popover doesn't say it, so
-        // the window's height stands in, the most it could be.
-        let room = format!("{}px", f32::from(window.viewport_size().height));
+        // The room Radix says its panel has, which the console's height reads: the window's until the panel is placed.
+        let room = provided::<PopoverRoom>().map_or(window.viewport_size().height, |room| room.0);
+        let room = format!("{}px", f32::from(room));
         el(&STYLES, "console")
             .when(fill, |console| console.class(&STYLES, "fill"))
             .style("--radix-popover-content-available-height", room)
             .id(id.clone())
             .child(
                 el(&STYLES, "head")
+                    // As tall as the command however little room there is: `min-height: auto` keeps it so in Chromium,
+                    // where taffy takes the height the command has before it wraps.
+                    .style("flex", "none")
                     .child(read(&id, &command))
                     .child(
                         el(&STYLES, "copy").element(

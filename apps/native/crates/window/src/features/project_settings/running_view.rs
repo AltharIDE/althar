@@ -11,7 +11,7 @@ use althar_contract::{KeptSetup, KeptSetupBy, ProjectRepository, Runnable, Runna
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{
-    Button, ButtonSize, ButtonVariant, HeadingLevel, IconButton, IconButtonSize, Problem,
+    Button, ButtonSize, ButtonVariant, Code, HeadingLevel, IconButton, IconButtonSize, Problem,
 };
 use althar_kit_setup::runnables::AddWay;
 use althar_kit_setup::setup_timeline::{FolderSetup, SetupLines, SetupTimeline};
@@ -352,9 +352,10 @@ impl Running<'_> {
             (_, true) => row.note(t.checkout_note),
             (None, _) => row.note(t.worktrees_unmade),
             (Some(at), _) => row.note(
-                el(&PAGE, "code")
-                    .tag("code")
-                    .text(short_folder(at))
+                Code::el(short_folder(at))
+                    .class(&PAGE, "code")
+                    // Alone in the note, as a word of it is: its chip is as wide as its words.
+                    .style("width", "fit-content")
                     .into_any_element(),
             ),
         };

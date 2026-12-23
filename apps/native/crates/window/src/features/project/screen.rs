@@ -9,8 +9,11 @@ use std::rc::Rc;
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_contract::ProjectRepository;
+use althar_kit::css::{Module, el};
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
 use althar_kit_chrome::room_switch::ArtifactsNews;
+use althar_kit_thread::thread::ThreadMeasure;
+use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
@@ -46,12 +49,18 @@ use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::models::browser::Browsing;
 use crate::shared::thread::workbench_view::Over;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
+use crate::shared::window::read_failed::read_failed;
 use crate::state::Saved;
+use crate::styles;
 use crate::views::live::{Live, scope};
+use crate::views::parts;
 use crate::views::{Goes, host, taken};
+
+static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
@@ -77,6 +86,8 @@ pub struct ProjectScreen {
     ticks: Ticks,
     /// A team opened from a card in the conversation or a row of the board, whichever of them shows.
     team: Option<TeamOf>,
+    /// Every model, behind the team dialog's pickers.
+    team_models: Browsing,
     _changing: Vec<Subscription>,
     workspace: String,
     live: Entity<Live>,
@@ -225,6 +236,7 @@ impl ProjectScreen {
             scope: scope.clone(),
             runs: None,
             team: None,
+            team_models: Browsing::new(&workspace, &saved, &scope),
             _changing: vec![cx.subscribe(&board, |this, _, asked: &ChangesTeam, cx| {
                 this.change_team(&asked.task_id, cx)
             })],
@@ -369,6 +381,9 @@ impl ProjectScreen {
             false => BoardPlace::Alone,
         };
         self.board.update(cx, |board, cx| {
+            if !panes.board {
+                board.left();
+            }
             board.set_place(place, cx);
             board.set_shown(self.shown, cx);
         });
@@ -428,6 +443,7 @@ impl ProjectScreen {
                 &agents.unwrap_or_default(),
                 models.as_deref().map_or(&[], Vec::as_slice),
                 &self.saved,
+                &self.team_models,
             );
             return Some(dialog.into_any_element());
         }
@@ -768,8 +784,10 @@ impl Render for ProjectScreen {
         let first_need = lanes.as_ref().and_then(|lanes| first_need_of(lanes, None));
         // What failed in the conversation is said over its composer, while that shows: not here too.
         let said_there = shown_of(self.room).talk && self.model.conversation().error().is_some();
+        // Nor that the conversation can't be read, which is said where it would be.
+        let read = self.model.conversation().head().is_some();
         let error = (self.model.error())
-            .filter(|_| !said_there)
+            .filter(|_| read && !said_there)
             .filter(|error| self.dismissed.as_ref() != Some(error));
         let me = cx.entity().downgrade();
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {
@@ -788,10 +806,6 @@ impl Render for ProjectScreen {
             None => (Vec::new(), None),
         };
         let over = over.or_else(|| self.draw_team(cx));
-        let conversation = match &self.talk {
-            Some(talk) => talk.clone().into_any_element(),
-            None => div().size_full().into_any_element(),
-        };
         let panes = shown_of(self.room);
         // Why a move on an aside failed, over the board where the conversation doesn't show.
         let failed = (self.talk.as_ref().filter(|_| !panes.talk))
@@ -837,17 +851,38 @@ impl Render for ProjectScreen {
             .as_ref()
             .and_then(|flights| flights.draw(window, cx));
         let landing = flights.and_then(|flights| flights.landing());
+        // Each is drawn alone as it alone moves, but for what the project draws with it: a card coming down on the board, a
+        // panel the conversation leaves over it.
+        let board = match landing {
+            Some(_) => self.board.clone().into_any_element(),
+            None => parts::view(&self.board).into_any_element(),
+        };
         self.board.update(cx, |board, _| board.landing = landing);
+        let over_board = (panes.talk && panes.board).then(|| Over {
+            talk: f64::from(width),
+            room: f64::from(f32::from(window.viewport_size().width)) - f64::from(width),
+            swapped: self.swapped,
+        });
         let laid = self.talk.as_ref().map(|talk| {
             let place = talk.read(cx).board_place();
-            let all = f64::from(f32::from(window.viewport_size().width));
-            place.set((panes.talk && panes.board).then(|| Over {
-                talk: f64::from(width),
-                room: all - f64::from(width),
-                swapped: self.swapped,
-            }));
+            place.set(over_board);
             place.place().into_any_element()
         });
+        let conversation = match &self.talk {
+            Some(talk) if talk.read(cx).leaves_a_bench() => talk.clone().into_any_element(),
+            Some(talk) => parts::view_by(talk, over_board).into_any_element(),
+            // Its thread isn't known: being read, or why it couldn't be.
+            None => match self.model.error() {
+                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
+                    ThreadSkeleton::new("project-reading", words().app.shared.pending.thread),
+                )),
+                Some(error) => {
+                    let reads = self.live.read(cx).workspace().reads().clone();
+                    el(&STYLES, "loading").element(read_failed("project-failed", error, &reads))
+                }
+            }
+            .into_any_element(),
+        };
         project(
             ProjectShown {
                 name: &name,
@@ -870,12 +905,14 @@ impl Render for ProjectScreen {
                 docked,
                 laid,
                 flying,
+                // No taller than its room: the lanes scroll, and the composer stays under them.
                 board: div()
                     .size_full()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .children(failed)
-                    .child(div().flex_1().min_h_0().child(self.board.clone()))
+                    .child(div().flex_1().min_h_0().child(board))
                     .into_any_element(),
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),

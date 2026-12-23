@@ -150,14 +150,15 @@ impl RenderOnce for Instructions {
         } else {
             text.most(&grouped(self.limit))
         };
-        // As tall as what is in it, from a few lines: `scrollHeight + 2`, in the field's own line and padding.
+        // As tall as what is in it, from a few lines: `scrollHeight + 2`, in the field's own line and padding, the first
+        // a whole number.
         let lines = self.value.split('\n').count().max(5);
         let (size, pad) = if page {
             (13., 13. + 4.)
         } else {
             (13.5, 7. + 7.)
         };
-        let height = lines as f32 * size * 1.5 + pad + 2.;
+        let height = (lines as f32 * size * 1.5 + pad).round() + 2.;
         let describe = match &self.error {
             None => length.clone(),
             Some(error) => format!("{length} {error}"),

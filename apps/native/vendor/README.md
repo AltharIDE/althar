@@ -469,6 +469,53 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
     as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
     panel, which nobody has seen.
+100. **A block sets its children in columns** (`gpui`, `taffy`). CSS's `columns` had to be made up of flex columns, dealt
+    out from the heights each child was last drawn at: a frame late, and wrong until then. `Style::columns` deals them out
+    as they are laid out. It breaks no child between two columns, as if every one said `break-inside: avoid`.
+101. **What is scaled is drawn from a whole pixel** (`gpui`), as Chromium puts an element with a `transform` on one before
+    it transforms it, its boxes snapped there and then scaled; it was scaled from the fraction it was laid out at. A
+    box of one colour covers part of the pixels its edges then fall in, where the shaders drew them whole or not at all.
+102. **A box that ends where a round corner does is cut once** (`gpui`). Patch 72 split one off the corner for ever, where
+    its edge and the corner's end differed by the last bit of a float, until the stack ran out.
+103. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
+    clicks where it was: a button, a menu's item. Never its name or its id, which can hold what a person wrote.
+104. **A picture drawn larger than it is ends in its own colours** (`gpui_renderer_wgpu`, `gpui_platform_apple`,
+    `gpui_renderer_d3d11`). It was read past its outer texels' middles, partly from the clear texels round it in the
+    atlas, which drew a dark line inside its edges.
+105. **What has the focus shows it until the next press** (`gpui`). Its ring went with the first move of the mouse after a
+    key, as hover comes back; a browser's `:focus-visible` stays until a press. `Window::focus_is_visible` says so.
+106. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
+    going round the window's stops until one was inside, and since patch 97 each one passed was scrolled into view, so the
+    page behind moved. `Window::focus_next_in` finds the next one inside before the focus moves.
+107. **A part of a frame is drawn from the last one while nothing it is drawn from changed** (`gpui`, `taffy`). GPUI drew
+    every element of a window for each frame, whatever changed in it. `kept(id, key, draw)` and `Entity::kept` draw theirs
+    anew only when the key differs, an entity it read was notified, what it asked (whether something has the focus, whether
+    the pointer is over it, how far a box is scrolled) answers otherwise, or it stands elsewhere or is painted through
+    something else (`src/kept.rs`). Otherwise its layout nodes stay as they were laid out, and its hitboxes, listeners,
+    primitives and accessibility nodes are copied from the last frame. A part in it that alone changed is drawn alone, in
+    its place, and the rest copied around it, while it takes the room it did. What an app's elements read of those above
+    them, which GPUI doesn't know of, is set around it again (`App::set_surroundings`); one that `stays` waits, as a page
+    behind a dialog does, until it is let go. `Entity::cached`, which the app used nowhere, keeps its views by the same
+    records: it wasn't drawn anew by an entity it only read, and lost its accessibility nodes.
+    `Window::refresh` draws again what read the entities its handler updated, and the whole window where a global changed or
+    nothing says what did (`src/touched.rs`; `refresh_whole` always does); a press, the focus and the switch between keys
+    and pointer draw again what asked about them. `Window::stale_in_frame`, for tests, compares a frame with one drawn whole.
+108. **A box a scale leaves between pixels hides what is under it** (`gpui`), on the pixels all its own: they are drawn as a
+    plain rectangle, and only those its edges cross are cut to it (patch 101).
+109. **Assistive technology is given the words, what can be pressed, and a dialog alone** (`gpui`). Text without an id had
+    no node, so a screen reader heard the buttons and nothing written between them: `Window::accessible_text` gives the
+    words GPUI's text draws, and the kit's own, but in a control whose name says them. What opens by the pointer going
+    down, or by its keys, says it can be pressed, and is by its keys, wherever it is scrolled to.
+    `accessibility_modal` leaves only a dialog and what is live, `accessibility_focus` gives a field its input's focus,
+    `accessibility_option` is the option a field is on, `accessible_separator` a line between groups, and
+    `accessibility_hidden` is `aria-hidden`.
+110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
+    one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
+    compiled of it for good.
+113. **Words and icons lean** (`gpui`), as CSS's `skewX()` leans them (`Window::with_paint_skew`); a box stays upright.
+    And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
+    read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
+    neighbours in the atlas; and is drawn a pixel larger all round, fading out there, where its own picture cut it off.
 
 ### What the patches don't do yet
 

@@ -257,6 +257,16 @@ float2 to_tile_position(float2 unit_vertex, AtlasTile tile) {
     return (float2(tile.bounds.origin) + unit_vertex * float2(tile.bounds.size)) / atlas_size;
 }
 
+// The middles of a tile's first and last texels: a picture drawn larger than it is, and a glyph that leans or turns,
+// read no further, past which is what is round them in the atlas.
+float4 tile_middles(AtlasTile tile) {
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 first = float2(tile.bounds.origin) + 0.5;
+    float2 last = first + float2(tile.bounds.size) - 1.0;
+    return float4(first / atlas_size, last / atlas_size);
+}
+
 // Selects corner radius based on quadrant.
 float pick_corner_radius(float2 center_to_point, Corners corner_radii) {
     if (center_to_point.x < 0.) {
@@ -1221,6 +1231,9 @@ struct MonochromeSpriteFragmentInput {
     // The sprite whose round clip cuts it, and one more; 0 for none.
     nointerpolation uint rounded: TEXCOORD0;
     nointerpolation uint is_shape: TEXCOORD1;
+    nointerpolation float4 tile_middles: TEXCOORD2;
+    // The atlas's size where the sprite fades out past its picture; 0 where it's drawn as large as that.
+    nointerpolation float2 fades: TEXCOORD3;
     float4 clip_distance: SV_ClipDistance;
 };
 
@@ -1230,6 +1243,12 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
     float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
     uint sprite_id = batch_start_index + instance_id;
     MonochromeSprite sprite = mono_sprites[sprite_id];
+    // One that leans or turns is drawn a pixel larger all round, for what of its edges falls past its picture.
+    float2 fades = 0.0;
+    if (abs(sprite.transformation.rotation_scale[0][1]) > 0.0001 || abs(sprite.transformation.rotation_scale[1][0]) > 0.0001) {
+        unit_vertex += (2.0 * unit_vertex - 1.0) / max(sprite.bounds.size, 1.0);
+        t_sprite.GetDimensions(fades.x, fades.y);
+    }
     float4 device_position =
         to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
     float4 clip_distance = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
@@ -1242,6 +1261,8 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
     output.color = color;
     output.rounded = is_rounded(sprite.rounding) ? sprite_id + 1u : 0u;
     output.is_shape = sprite.kind >> 31u;
+    output.tile_middles = tile_middles(sprite.tile);
+    output.fades = fades;
     output.clip_distance = clip_distance;
     return output;
 }
@@ -1252,6 +1273,13 @@ float mono_sprite_rounding(MonochromeSpriteFragmentInput input) {
         return 1.0;
     }
     return rounding_alpha(input.position.xy, mono_sprites[input.rounded - 1u].rounding);
+}
+
+// How much of a sprite is left this far past its picture's outer texels.
+float mono_sprite_fade(MonochromeSpriteFragmentInput input) {
+    float2 past = max(input.tile_middles.xy - input.tile_position, input.tile_position - input.tile_middles.zw);
+    float2 left = saturate(1.0 - max(past, 0.0) * input.fades);
+    return left.x * left.y;
 }
 
 // Adapted from https://github.com/microsoft/terminal/blob/1283c0f5b99a2961673249fa77c6b986efb5086c/src/renderer/atlas/dwrite.hlsl
@@ -1305,7 +1333,7 @@ float3 apply_contrast_and_gamma_correction3(float3 sample, float3 color, float e
 }
 
 float4 monochrome_sprite_fragment(MonochromeSpriteFragmentInput input): SV_Target {
-    float sample = t_sprite.Sample(s_sprite, input.tile_position).r;
+    float sample = t_sprite.Sample(s_sprite, clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw)).r * mono_sprite_fade(input);
     // A shape is drawn as a path is, by its coverage alone.
     float alpha_corrected = sample;
     if (input.is_shape == 0u) {
@@ -1319,7 +1347,7 @@ MonochromeSpriteFragmentInput subpixel_sprite_vertex(uint vertex_id: SV_VertexID
 }
 
 SubpixelSpriteFragmentOutput subpixel_sprite_fragment(MonochromeSpriteFragmentInput input) {
-    float3 sample = t_sprite.Sample(s_sprite, input.tile_position).rgb;
+    float3 sample = t_sprite.Sample(s_sprite, clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw)).rgb * mono_sprite_fade(input);
     if (is_bgr) {
         sample = sample.bgr;
     }
@@ -1354,6 +1382,7 @@ struct PolychromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
+    nointerpolation float4 tile_middles: TEXCOORD2;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1373,11 +1402,12 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
         && !is_rounded(sprite.rounding);
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
+    output.tile_middles = tile_middles(sprite.tile);
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float4 color = t_sprite.Sample(s_sprite, input.tile_position);
+    float4 color = t_sprite.Sample(s_sprite, clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw));
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return float4(color.rgb, color.a * input.opacity);
     }

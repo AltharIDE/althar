@@ -37,6 +37,8 @@ pub enum Op {
     Blur,
     /// Focus put on an element: what `focus()` does.
     Focus(Held),
+    /// Focus a scripted click gives what no pointer reaches: a press's, not the keyboard's.
+    ClickFocus(Held),
     /// An element scrolled to a place, across and down: what setting `scrollTop` and `scrollLeft` does.
     ScrollTo(Held, Point<Pixels>),
     /// Text put on the clipboard, for a paste.
@@ -100,6 +102,8 @@ pub struct Done {
     pub propagated: bool,
     /// For a frame, how many things asked for it.
     pub asked: usize,
+    /// For a frame, whether an animation that ends asked for it.
+    pub animating: bool,
     /// For time passing, whether what the window shows changed meanwhile.
     pub changed: bool,
 }
@@ -184,7 +188,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             // Kept for either window: the elements that take focus and scroll are, beside the lines.
             window.keep_painted_text(true);
             done.asked = window.simulate_next_frame(cx);
-            crate::frame::frame_asked(done.asked);
+            done.animating = crate::frame::frame_asked(done.asked);
             window.refresh();
             window.draw(cx).clear(cx);
             if let Some(keep) = keep {
@@ -201,7 +205,12 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             }
             window.keep_painted_text(false);
         }
-        Op::Tick(_) | Op::Park | Op::Aim { .. } | Op::Focus(_) | Op::ScrollTo(..) => {}
+        Op::Tick(_)
+        | Op::Park
+        | Op::Aim { .. }
+        | Op::Focus(_)
+        | Op::ClickFocus(_)
+        | Op::ScrollTo(..) => {}
     }
     Ok(done)
 }
@@ -210,8 +219,11 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
 /// draw from the next frame. An element the window didn't draw is left.
 fn hold(op: &Op, published: &Published, window: &mut Window, cx: &mut App) {
     match op {
-        Op::Focus(held) => {
+        Op::Focus(held) | Op::ClickFocus(held) => {
             if let Some(focus) = held.focus(published) {
+                if matches!(op, Op::ClickFocus(_)) {
+                    althar_kit::primitives::press_brings_focus(&focus, cx);
+                }
                 window.focus(&focus, cx);
             }
         }
@@ -262,7 +274,7 @@ impl Host for Tree<'_> {
                 self.cx.run_until_parked();
                 Ok(Done::default())
             }
-            Op::Focus(_) | Op::ScrollTo(..) => {
+            Op::Focus(_) | Op::ClickFocus(_) | Op::ScrollTo(..) => {
                 let published = &self.published;
                 (self.cx.clone())
                     .update_window(self.window, |_, window, cx| hold(op, published, window, cx))?;
@@ -324,7 +336,7 @@ impl Host for Headless<'_> {
                     })?;
                 Ok(done)
             }
-            Op::Focus(_) | Op::ScrollTo(..) => {
+            Op::Focus(_) | Op::ClickFocus(_) | Op::ScrollTo(..) => {
                 let published = &self.published;
                 (self.cx)
                     .update_window(self.window, |_, window, cx| hold(op, published, window, cx))?;

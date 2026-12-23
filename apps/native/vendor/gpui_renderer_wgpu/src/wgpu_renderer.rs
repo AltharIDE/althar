@@ -96,15 +96,6 @@ impl From<Bounds<ScaledPixels>> for PodBounds {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct SurfaceParams {
-    bounds: PodBounds,
-    content_mask: PodBounds,
-    rounding_bounds: PodBounds,
-    rounding_radii: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
 struct GammaParams {
     gamma_ratios: [f32; 4],
     grayscale_enhanced_contrast: f32,
@@ -136,8 +127,6 @@ struct WgpuPipelines {
     mono_sprites: wgpu::RenderPipeline,
     subpixel_sprites: Option<wgpu::RenderPipeline>,
     poly_sprites: wgpu::RenderPipeline,
-    #[allow(dead_code)]
-    surfaces: wgpu::RenderPipeline,
     premultiplied_alpha: bool,
 }
 
@@ -180,7 +169,6 @@ struct WgpuBindGroupLayouts {
     instances: wgpu::BindGroupLayout,
     path_tiles: wgpu::BindGroupLayout,
     texture: wgpu::BindGroupLayout,
-    surfaces: wgpu::BindGroupLayout,
 }
 
 /// Shared GPU context reference, used to coordinate device recovery across multiple windows.
@@ -637,56 +625,11 @@ impl WgpuRendererCore {
             ],
         });
 
-        let surfaces = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("surfaces_layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: NonZeroU64::new(
-                            std::mem::size_of::<SurfaceParams>() as u64
-                        ),
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-
         WgpuBindGroupLayouts {
             globals,
             instances,
             path_tiles,
             texture,
-            surfaces,
         }
     }
 
@@ -970,19 +913,6 @@ impl WgpuRendererCore {
             &layouts.instances,
             Some(&layouts.texture),
             wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
-
-        let surfaces = create_pipeline(
-            "surfaces",
-            "vs_surface",
-            "fs_surface",
-            &layouts.globals,
-            &layouts.surfaces,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target)],
             false,
             &shader_module,
@@ -997,7 +927,6 @@ impl WgpuRendererCore {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
-            surfaces,
             premultiplied_alpha,
         }
     }
@@ -3376,6 +3305,134 @@ mod tests {
             scene.finish();
             let image = renderer.render_scene_to_image(&scene, size)?;
             assert_pixel(&image, 4, 4, [drawn, drawn, drawn, 255]);
+        }
+        Ok(())
+    }
+
+    /// What leans is drawn past its own picture's edges as far as it leans, each row about where that puts it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_leans_is_whole_past_its_own_edges() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(8, 8);
+        let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
+            path: "full".into(),
+            size: small,
+        });
+        let full = PlatformHeadlessRenderer::sprite_atlas(&renderer)
+            .get_or_insert_with(key, &mut || Ok(Some((small, vec![255; 64].into()))))?
+            .context("the tile")?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+        let lean = 0.1f32;
+        scene.insert_primitive(gpui::MonochromeSprite {
+            order: 0,
+            animation: gpui::SpriteAnimationId::NONE,
+            tile: full,
+            bounds: solid_quad(8., 8., 8., 8., gpui::black()).bounds,
+            content_mask: solid_quad(0., 0., 24., 24., gpui::black()).content_mask,
+            color: gpui::white(),
+            transformation: gpui::TransformationMatrix::unit()
+                .translate(gpui::point(12.0.into(), 12.0.into()))
+                .skew_x(gpui::radians(-lean))
+                .translate(gpui::point((-12.0).into(), (-12.0).into())),
+            rounding: Rounding::default(),
+        });
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+        for y in 9..15 {
+            let ink = (0..24).map(|x| f32::from(image.get_pixel(x, y).0[0]) / 255.);
+            let (sum, about) = ink.enumerate().fold((0., 0.), |(sum, about), (x, ink)| {
+                (sum + ink, about + ink * (x as f32 + 0.5))
+            });
+            let leaning = 12. - (y as f32 + 0.5 - 12.) * lean.tan();
+            let middle = about / sum;
+            assert!((sum - 8.).abs() < 0.2, "{sum} pixels at {y}");
+            assert!(
+                (middle - leaning).abs() < 0.06,
+                "{middle} at {y}, not {leaning}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A glyph that leans shows nothing of those round it in the atlas, which it is read between the texels beside.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_leaning_glyph_shows_none_of_its_neighbours() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(8, 8);
+        let tile = |name: &str, coverage: u8| -> anyhow::Result<gpui::AtlasTile> {
+            let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
+                path: name.to_owned().into(),
+                size: small,
+            });
+            PlatformHeadlessRenderer::sprite_atlas(&renderer)
+                .get_or_insert_with(key, &mut || Ok(Some((small, vec![coverage; 64].into()))))?
+                .context("the tile")
+        };
+        tile("before", 255)?;
+        let empty = tile("empty", 0)?;
+        tile("after", 255)?;
+        let quad = solid_quad(8., 8., 8., 8., gpui::black());
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+        let about = gpui::point(12.0.into(), 12.0.into());
+        scene.insert_primitive(gpui::MonochromeSprite {
+            order: 0,
+            animation: gpui::SpriteAnimationId::NONE,
+            tile: empty,
+            bounds: quad.bounds,
+            content_mask: solid_quad(0., 0., 24., 24., gpui::black()).content_mask,
+            color: gpui::white(),
+            transformation: gpui::TransformationMatrix::unit()
+                .translate(about)
+                .skew_x(gpui::radians(-0.3))
+                .translate(gpui::point((-12.0).into(), (-12.0).into())),
+            rounding: Rounding::default(),
+        });
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+        for (x, y, pixel) in image.enumerate_pixels() {
+            assert_eq!(pixel.0, [0, 0, 0, 255], "at {x}, {y}");
+        }
+        Ok(())
+    }
+
+    /// A picture drawn larger than it is has its own colour at its edges, not some of what is round it in the atlas.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_picture_drawn_larger_is_whole_at_its_edges() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(4, 4);
+        let picture = gpui::RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(4, 4))]);
+        let key = gpui::AtlasKey::Image(gpui::RenderImageParams {
+            image_id: picture.id,
+            frame_index: 0,
+        });
+        let tile = PlatformHeadlessRenderer::sprite_atlas(&renderer)
+            .get_or_insert_with(key, &mut || Ok(Some((small, vec![255_u8; 64].into()))))?
+            .context("the tile")?;
+        for radius in [0., 1.] {
+            let quad = solid_quad(4., 4., 16., 16., gpui::black());
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+            scene.insert_primitive(PolychromeSprite {
+                order: 0,
+                pad: 0,
+                grayscale: false.into(),
+                opacity: 1.,
+                bounds: quad.bounds,
+                content_mask: quad.content_mask,
+                corner_radii: Corners::all(radius.into()),
+                tile,
+                rounding: Rounding::default(),
+            });
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+            for (x, y) in [(4, 12), (19, 12), (12, 4), (12, 19), (12, 12)] {
+                assert_pixel(&image, x, y, [255, 255, 255, 255]);
+            }
         }
         Ok(())
     }

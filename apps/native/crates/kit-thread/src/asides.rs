@@ -5,10 +5,8 @@
 //! aside is open, the way back to the coordinator beside it; an open aside's ×, and + to start one. [`AsideMoves`] is an
 //! open aside's move to the board, over its composer.
 //!
-//! The pill's chevron turns half over as the search opens and a new aside's name leans (`skewX`) on the web; the engine
-//! draws no transform that rotates or skews, so here the chevron stays and the name stands upright. The search
-//! keeps the row the keys are on in sight as they move on the web (`scrollIntoView`); here the list scrolls by the
-//! wheel alone.
+//! The search keeps the row the keys are on in sight as they move on the web (`scrollIntoView`); here the list scrolls by
+//! the wheel alone.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -594,16 +592,13 @@ impl IntoEl for AsidePill {
         let on_new = self.on_new.clone();
         let mut add = IconButton::new((id.clone(), "add"), IconName::Plus, t.add)
             .size(IconButtonSize::Small)
+            .dressed(|button| button.class(&STYLES, "float"))
             .tooltip_align(Align::End)
             .on_click(move |_, window, cx| on_new(window, cx));
         if let Some(keys) = self.new_kbd.clone() {
             add = add.kbd(keys);
         }
-        strip.child(
-            el(&STYLES, "float")
-                .style("display", "inline-grid")
-                .styling(add),
-        )
+        strip.element(add)
     }
 }
 
@@ -1015,7 +1010,14 @@ impl RenderOnce for Search {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_move(move |_, window, cx| on_move(window, cx))
                     .on_click(move |_, window, cx| choose(window, cx)))
-                .observed();
+                .finish(move |row| {
+                    row.aria(Aria {
+                        active: index == at,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+                });
             if is_current {
                 one = one.attr("data-current", "true");
             }
@@ -1222,5 +1224,67 @@ mod tests {
         let rows = rows_of(&[], &[], &said, "reconcile");
         assert_eq!(rows[0].id, None);
         assert!(rows[0].said.is_some());
+    }
+
+    /// The strip floats over the conversation: pointed at one of its buttons, what passes under it isn't.
+    #[test]
+    fn the_strip_keeps_the_pointer_from_what_is_under_it() {
+        use crate::harness::{app, frame, nodes, open};
+        use gpui_kit::px;
+        let under = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let under = under.clone();
+            move |_, _| {
+                let under = under.clone();
+                let turn = div()
+                    .id("turn")
+                    .absolute()
+                    .inset_0()
+                    .on_hover(move |on, _, _| under.set(*on));
+                let pill = AsidePill::new(
+                    "asides",
+                    |_, _| div().into_any_element(),
+                    vec![aside("a", "Stripe API version", None, &[])],
+                    Some("a".into()),
+                    |_, _, _| {},
+                    |_, _| {},
+                );
+                div()
+                    .relative()
+                    .w(px(600.))
+                    .h(px(200.))
+                    .child(turn)
+                    .child(pill)
+                    .into_any_element()
+            }
+        });
+        frame(cx);
+        let none = gpui_kit::Modifiers::none();
+        let below = gpui_kit::point(px(300.), px(150.));
+        let buttons: Vec<_> = (nodes(cx).into_iter())
+            .filter(|node| matches!(node.node.role(), Role::Tab | Role::Button))
+            .map(|node| node.bounds.center())
+            .collect();
+        assert_eq!(buttons.len(), 3, "the name, the way back and +");
+        for button in buttons {
+            cx.simulate_mouse_move(below, None, none);
+            assert!(under.get());
+            cx.simulate_mouse_move(button, None, none);
+            assert!(!under.get(), "{button:?}");
+        }
+        // Its name still opens the search, though nothing round it is pointed at.
+        let name = (nodes(cx).into_iter())
+            .find(|node| {
+                node.node.role() == Role::Tab && node.node.label() == Some("Stripe API version")
+            })
+            .expect("the name");
+        cx.simulate_click(name.bounds.center(), none);
+        frame(cx);
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == Role::ListBox)
+        );
     }
 }

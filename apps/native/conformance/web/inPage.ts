@@ -228,7 +228,14 @@ export const loaded = async (timeout: number) => {
     const asked = (window as any).__askedOfWorkers as ReadonlySet<string>
     while (asked.size > 0) await new Promise((resolve) => setTimeout(resolve, 10))
   }
-  await Promise.race([Promise.all([document.fonts.ready, answered(), ...pictures]), new Promise((resolve) => setTimeout(resolve, timeout))])
+  // A diagram is drawn in the page by a module fetched for it, and takes the place of its source once it is.
+  const drawn = async () => {
+    while (document.querySelector('[data-drawing]') !== null) await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  await Promise.race([
+    Promise.all([document.fonts.ready, answered(), drawn(), ...pictures]),
+    new Promise((resolve) => setTimeout(resolve, timeout)),
+  ])
   return document.fonts.status === 'loaded' && [...document.images].every((image) => image.complete)
 }
 
@@ -758,6 +765,19 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const key = `${extra.mark}:${extra.where}`
     extrasOf.set(key, [...(extrasOf.get(key) ?? []), extra])
   }
+  // A field's words as painted: cut with "…" where its `text-overflow` says so, as Chromium does while it isn't typed in.
+  const fieldLine = (field: Element, text: string, rect: Ltrb) => {
+    const own = style(field)
+    const right = field.getBoundingClientRect().right - Number.parseFloat(own.paddingRight) - Number.parseFloat(own.borderRightWidth)
+    if (own.textOverflow !== 'ellipsis' || field === document.activeElement || rect.right <= right + 0.05) return { text, rect }
+    inkContext.font = `${own.fontWeight} ${own.fontSize} ${own.fontFamily}`
+    inkContext.letterSpacing = own.letterSpacing === 'normal' ? '0px' : own.letterSpacing
+    const width = (words: string) => inkContext.measureText(words).width
+    let kept = [...text]
+    while (kept.length > 1 && rect.left + width(`${kept.join('')}…`) > right) kept = kept.slice(0, -1)
+    const shown = `${kept.join('')}…`
+    return { text: shown, rect: { ...rect, right: rect.left + width(shown) } }
+  }
   // Generated content sits in its host's block when it's inline; laid out any other way, it's a block of its own.
   const readExtras = (host: Element, where: ExtraPiece['where']) => {
     const mark = host.getAttribute('data-conformance')
@@ -778,7 +798,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       if (where === 'field' && color === null && !clippedToText(host)) continue
       for (const rect of extra.rects) {
         if (gone(intersect(rect, clip))) continue
-        pieces.push({ block: where === 'field' ? {} : block, text: extra.text, rect, color })
+        if (where === 'field') pieces.push({ block: {}, ...fieldLine(host, extra.text, rect), color })
+        else pieces.push({ block, text: extra.text, rect, color })
       }
     }
   }
@@ -938,13 +959,38 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     return box.right - (Number.parseFloat(own.borderRightWidth) + Number.parseFloat(own.paddingRight)) * scaleOf(block)
   }
 
+  const clampOf = (block: Element) => {
+    const clamp = Number.parseInt((style(block) as any).webkitLineClamp, 10)
+    return clamp > 0 ? clamp : 0
+  }
+  // A clamp counts the lines of the blocks in it too: where it is on one round them, the last it keeps, and those past it.
+  const around = new Map<Element, { readonly lines: Building[]; hidden: boolean }>()
+  for (const block of new Set([...blocks.keys(), ...hiddenBelow])) {
+    if (!(block instanceof Element) || clampOf(block) > 0) continue
+    let holder = block.parentElement
+    while (holder && (clampOf(holder) === 0 || style(holder).overflowY === 'visible')) holder = holder.parentElement
+    if (holder === null) continue
+    const held = around.get(holder) ?? { lines: [], hidden: false }
+    held.lines.push(...(blocks.get(block) ?? []))
+    held.hidden ||= hiddenBelow.has(block)
+    around.set(holder, held)
+  }
+  const cutByHolder = new Set<Building>()
+  const pastHolder = new Set<Building>()
+  for (const [holder, { lines, hidden }] of around) {
+    const clamp = clampOf(holder)
+    if (lines.length < clamp || (lines.length === clamp && !hidden)) continue
+    cutByHolder.add(lines[clamp - 1]!)
+    for (const line of lines.slice(clamp)) pastHolder.add(line)
+  }
+
   const out: Line[] = []
   for (const [block, lines] of blocks) {
     const own = block instanceof Element ? style(block) : null
-    const clamp = own ? Number.parseInt((own as any).webkitLineClamp, 10) : Number.NaN
-    const clamped = !Number.isNaN(clamp) && clamp > 0 && (lines.length > clamp || (lines.length === clamp && hiddenBelow.has(block)))
+    const clamp = block instanceof Element ? clampOf(block) : 0
+    const clamped = clamp > 0 && (lines.length > clamp || (lines.length === clamp && hiddenBelow.has(block)))
     const overflowing = own?.textOverflow === 'ellipsis' && own.overflowX !== 'visible'
-    const kept = clamped ? lines.slice(0, clamp) : lines
+    const kept = (clamped ? lines.slice(0, clamp) : lines).filter((line) => !pastHolder.has(line))
     kept.forEach((line, index) => {
       const text = line.pieces
         .map((piece) => piece.text)
@@ -952,8 +998,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
         .replace(/\s+/g, ' ')
         .trim()
       if (text === '') return
-      const right = own && (clamped || overflowing) ? contentRight(block as Element) : Infinity
-      const lastClamped = clamped && index === kept.length - 1
+      const lastClamped = (clamped && index === kept.length - 1) || cutByHolder.has(line)
+      const right = own && (clamped || overflowing || lastClamped) ? contentRight(block as Element) : Infinity
       if (own && ((overflowing && line.box.right > right + 0.05) || lastClamped)) {
         const ellipsis = ellipsisWidth(block as Element)
         out.push(cut(line, right - ellipsis, ellipsis))
