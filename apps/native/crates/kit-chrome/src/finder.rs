@@ -402,10 +402,6 @@ impl RenderOnce for Finder {
                     covers: true,
                     ..Aria::default()
                 };
-                althar_kit::observe::say(althar_kit::observe::Said {
-                    modal: true,
-                    ..Default::default()
-                });
                 dialog.aria(covers).observe().into_any_element()
             })
             // `<VisuallyHidden><Dialog.Title>`: a heading in a box of no size.
