@@ -487,7 +487,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 106. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
     going round the window's stops until one was inside, and since patch 97 each one passed was scrolled into view, so the
     page behind moved. `Window::focus_next_in` finds the next one inside before the focus moves.
-107. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
+110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
 108. **A box a scale leaves between pixels hides what is under it** (`gpui`), on the pixels all its own: they are drawn as a

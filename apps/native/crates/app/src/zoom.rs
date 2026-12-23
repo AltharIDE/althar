@@ -58,6 +58,14 @@ pub fn keep(saved: &Saved, zoom: f32) {
     }
 }
 
+/// Keeps the zoom the Electron app was left at, for a person who has just moved from it: the nearest step to it.
+pub fn moved(saved: &Saved, was: f64) {
+    let far = |step: f32| (f64::from(step) - was).abs();
+    if let Some(step) = STEPS.into_iter().min_by(|a, b| far(*a).total_cmp(&far(*b))) {
+        keep(saved, step);
+    }
+}
+
 /// A change of zoom, as the menu asks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zoom {
@@ -157,6 +165,13 @@ mod tests {
         saved.set(KEPT, "12");
         assert_eq!(kept(&saved), 1.0);
         keep(&saved, 1.0);
+        assert_eq!(saved.get(KEPT), None);
+        // From Electron, whose menu goes by half levels: 109.5%, 120%.
+        moved(&saved, 1.2_f64.sqrt());
+        assert_eq!(kept(&saved), 1.1);
+        moved(&saved, 1.2);
+        assert_eq!(kept(&saved), 1.25);
+        moved(&saved, 1.0);
         assert_eq!(saved.get(KEPT), None);
     }
 }
