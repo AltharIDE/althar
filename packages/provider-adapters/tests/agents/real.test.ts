@@ -168,6 +168,15 @@ for (const agent of Object.values(agents)) {
       question: question[agent.id],
     },
     asks: asks[agent.id],
+    ...(agent.strategy.steers === true
+      ? {
+          steers: {
+            prompt: 'Count from 1 to 400, one number per line, with no other text.',
+            words: 'Stop counting, and reply with only the word steered.',
+            answer: 'steered',
+          },
+        }
+      : {}),
   }
   contract(subject)
 

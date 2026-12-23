@@ -484,8 +484,49 @@ export const noticeWords = (content: {
       return host === undefined || host === ''
         ? { title: content.title, description: content.description }
         : { title: notices.endsOnBranchHost(host), description: notices.connectHost(host) }
+    case 'mcpLeftOut': {
+      const worker = content.copy?.with?.worker
+      const servers = leftOutOf(content.copy?.with?.servers)
+      const [first] = servers
+      if (worker === undefined || worker === '' || first === undefined) return { title: content.title, description: content.description }
+      return {
+        title: notices.mcpLeftOut(servers.length, first.name, worker),
+        description: servers
+          .map((server) =>
+            server.why === 'missing' || server.why === 'checking'
+              ? notices.mcpWhy[server.why](server.name, worker, server.program)
+              : notices.mcpWhy[server.why](server.name, worker),
+          )
+          .join(' '),
+      }
+    }
     default:
       return { title: content.title, description: content.description }
+  }
+}
+
+/** An MCP server a lead started without on its worker, and why, as the runtime kept it on its line. */
+type LeftOut =
+  | { readonly name: string; readonly why: 'update' | 'unreachable' }
+  | { readonly name: string; readonly why: 'missing' | 'checking'; readonly program: string }
+
+/** Each MCP server a lead started without on its worker, as the runtime kept it on its line; none where it can't be read. */
+const leftOutOf = (kept: string | undefined): ReadonlyArray<LeftOut> => {
+  try {
+    const servers: unknown = JSON.parse(kept ?? '[]')
+    if (!Array.isArray(servers)) return []
+    const read = servers.map((server: unknown): LeftOut | undefined => {
+      if (typeof server !== 'object' || server === null) return undefined
+      const { name, why, program } = server as Record<string, unknown>
+      if (typeof name !== 'string' || name === '') return undefined
+      if ((why === 'missing' || why === 'checking') && typeof program === 'string' && program !== '') return { name, why, program }
+      if (why === 'update' || why === 'unreachable') return { name, why }
+      return undefined
+    })
+    // A why this window doesn't know, from a newer workspace: its English is what shows.
+    return read.every((server): server is LeftOut => server !== undefined) ? read : []
+  } catch {
+    return []
   }
 }
 

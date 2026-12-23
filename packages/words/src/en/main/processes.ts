@@ -64,6 +64,14 @@ const connection = {
   noStatus: 'The host did not answer its status check.',
   closed: 'The workspace connection closed. Check the host and reconnect.',
   invalid: 'This saved workspace connection is invalid. Check its settings and connect again.',
+  /** A workspace in a WSL distro on this PC; `distro` is its name. */
+  wsl: {
+    missing: (distro: string) => `${distro} isn’t in WSL on this PC any more. If you renamed it, connect it again by its new name.`,
+    notInstalled: 'WSL isn’t installed or turned on on this PC. Run wsl --install in a terminal, restart, and try again.',
+    wontStart: (distro: string) => `WSL couldn’t start ${distro}. Open it in a terminal to see why, then reconnect.`,
+    silent: (distro: string) =>
+      `althar-host in ${distro} didn’t answer. Open ${distro} in a terminal and run systemctl --user status althar-host.`,
+  },
 }
 
 /** Settings › Computers, reaching this computer from anywhere. */

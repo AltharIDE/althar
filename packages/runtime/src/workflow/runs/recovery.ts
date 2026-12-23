@@ -1,6 +1,16 @@
 import { ConnectorFailed } from '@althar/connectors'
 import type { MessageSender } from '@althar/contracts'
-import { type CommandEnvelope, Ids, type InvalidTransition, type NodeAttemptId, type ProjectId, type RunState, newId } from '@althar/domain'
+import {
+  type CommandEnvelope,
+  Ids,
+  type InvalidTransition,
+  type NodeAttemptId,
+  type NodeAttemptState,
+  type ProjectId,
+  type RunState,
+  newId,
+  nodeAttemptLifecycle,
+} from '@althar/domain'
 import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, Clock, Duration, Effect, Option, Queue, type Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -29,9 +39,10 @@ import {
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
+import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
-import { moveAttempt, reopenAttempt } from '../../store/records/nodeAttempts'
+import { moveAttempt, moveAttemptFrom, reopenAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
 import type { Questions } from '../../policy/permissions/questions'
 import { change, fact, refusedOr, timestamp } from '../../store/records/records'
@@ -62,6 +73,14 @@ import type { WorkerExecutionPlatform } from '../../store/plans/workerExecution'
 import { workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { summarize } from '../../store/words/words'
+
+/**
+ * Where an attempt a step carries on may still stand to be ended: anywhere
+ * but where its report (`succeeded`) or a switch (`superseded`) ended it.
+ */
+const UNENDED = (Object.keys(nodeAttemptLifecycle.edges) as ReadonlyArray<NodeAttemptState>).filter(
+  (state) => state !== 'succeeded' && state !== 'superseded',
+)
 
 /** A step a restart stopped, to carry on once the launch is up. */
 interface Interrupted {
@@ -700,6 +719,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       sender?: MessageSender,
       /** What the thread's line for `said` says Althar dealt with: a usage limit, or a step without its report. */
       about: 'limit' | 'stall' = 'limit',
+      /**
+       * The record of a step handed on as its agent ended without its report (`node_attempt.no_report`), kept with the
+       * attempt's end where the hand-over ends it, so only a hand-over that ended it records one.
+       */
+      missed?: Readonly<Record<string, unknown>>,
     ) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -714,24 +738,51 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // The account and model the person picked, where they did; a model Althar chose comes first.
         const accountId = answer.kind === 'retry' ? answer.accountId : undefined
         const on = model ?? (answer.kind === 'retry' ? answer.model : undefined)
-        /** The waiting attempt runs again, reminded afresh; whether it does, its run not stopped meanwhile. */
+        /**
+         * Whether the step is still its attempt's, unended in a run going on: not where its report was kept first, which carried
+         * the run on itself, nor where its run stopped, which cut it short.
+         */
+        const stillOpen = Effect.gen(function* () {
+          if (attempt === undefined) return true
+          const [now] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attempt.id}`
+          return now !== undefined && (UNENDED as ReadonlyArray<string>).includes(now.state) && (yield* going(current))
+        })
+        /** The waiting attempt runs again, reminded afresh; whether it does, its run not stopped nor its step reported meanwhile. */
         const resume = (sessionId: string) =>
-          attempt === undefined ? Effect.succeed(true) : begin(current, attempt.id, sessionId, current.threadId, true)
+          attempt === undefined
+            ? Effect.succeed(true)
+            : Effect.flatMap(begin(current, attempt.id, sessionId, current.threadId, true), (begun) =>
+                begun ? stillOpen : Effect.succeed(false),
+              )
+        /** Whether the step is still the attempt's to carry on: false where its report was kept first, or its run stopped. */
         const endAttempt = (state: 'failed' | 'cancelled', output: unknown) =>
           attempt === undefined
-            ? Effect.void
+            ? Effect.succeed(true)
             : sql.withTransaction(
                 Effect.gen(function* () {
-                  // Stopped just before, its attempt was cut short with its run, and stays so.
-                  if (!(yield* going(current))) return
+                  // Stopped just before, its attempt was cut short with its run, and stays so: nothing is carried on.
+                  if (!(yield* going(current))) return false
                   const at = yield* timestamp
-                  // One held for a limit and handed on ends with its hold.
-                  const revision = yield* moveAttempt(attempt.id, {
+                  // One held for a limit and handed on ends with its hold; one that ended meanwhile, as its agent's report
+                  // came in as it was handed on, stays as it ended.
+                  const revision = yield* moveAttemptFrom(attempt.id, {
+                    from: UNENDED,
                     to: state,
                     set: { holdReason: null, output: JSON.stringify(output), endedAt: at },
                     by: 'runRecovery.carryOn',
                   })
+                  if (revision === undefined) return false
                   yield* change('nodes', attempt.nodeId, { state })
+                  if (missed !== undefined)
+                    yield* fact({
+                      projectId: current.projectId,
+                      aggregateType: 'node_attempt',
+                      aggregateId: attempt.id,
+                      revision,
+                      type: NO_REPORT,
+                      payload: missed,
+                      actorId: instance.systemId,
+                    })
                   yield* fact({
                     projectId: current.projectId,
                     aggregateType: 'node_attempt',
@@ -741,6 +792,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                     payload: output,
                     actorId: envelope.actorId,
                   })
+                  return true
                 }),
               )
         if (info.step === 'publish') {
@@ -751,7 +803,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               return yield* new ToolRefused({
                 message: 'Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.',
               })
-            yield* endAttempt('cancelled', { skipped: true })
+            if (!(yield* endAttempt('cancelled', { skipped: true }))) return
             yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
               source: 'runtime',
               severity: 'info',
@@ -759,13 +811,13 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             })
             return yield* finish(current, 'succeeded')
           }
-          yield* endAttempt('failed', { again: true })
+          if (!(yield* endAttempt('failed', { again: true }))) return
           return yield* conclude(current)
         }
         if (info.step === 'review') {
           if (answer.kind === 'abandon') {
             // Gone on without the review, the task is ready, with what was found left open.
-            yield* endAttempt('cancelled', { skipped: true })
+            if (!(yield* endAttempt('cancelled', { skipped: true }))) return
             yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
               source: 'runtime',
               severity: 'info',
@@ -773,7 +825,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             })
             return yield* conclude(current)
           }
-          yield* endAttempt('failed', { handedTo: answer.kind === 'retry' ? answer.agentId : info.agentId })
+          if (!(yield* endAttempt('failed', { handedTo: answer.kind === 'retry' ? answer.agentId : info.agentId }))) return
           // A review starts on its own thread, so why it moved is said in the task's.
           if (said !== undefined)
             yield* sayOut(
@@ -820,7 +872,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           // Given up, a round of work after the plan leaves the task where it was before it (ADR-034); what it committed stays.
           const round = info.step === 'implement' ? yield* roundStartOf(current) : undefined
           if (round !== undefined) {
-            yield* endAttempt('cancelled', { abandoned: true })
+            if (!(yield* endAttempt('cancelled', { abandoned: true }))) return
             const now = yield* startOf(current.taskId)
             const committed = Object.entries(now.heads).some(([path, head]) => round.start.heads[path] !== head)
             yield* sql.withTransaction(backWhereItWas(current, round.round, 'abandoned', committed))
@@ -828,10 +880,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             yield* Effect.ignore(changes.settleIfMerged(current.taskId))
             return yield* touchCard(current.taskId)
           }
-          yield* endAttempt('cancelled', { abandoned: true })
+          if (!(yield* endAttempt('cancelled', { abandoned: true }))) return
           return yield* finish(current, 'cancelled')
         }
-        // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is.
+        // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is. Not where it reported
+        // as it was handed on: the agent that reported stays its lead, and isn't told to carry on with what it finished.
+        if (!(yield* stillOpen)) return
         const sessionId = yield* leadOn(
           current,
           answer.kind === 'retry' ? answer.agentId : undefined,

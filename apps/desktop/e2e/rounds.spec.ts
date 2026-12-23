@@ -51,6 +51,11 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await page.getByRole('button', { name: 'Start now' }).click()
     await expect(page.getByText('PR #1')).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
+    // Its outputs, where Mark ready is: the task opens on them only once it is ready, which may come a moment after its PR.
+    await page
+      .getByRole('radiogroup', { name: 'Face' })
+      .getByRole('radio', { name: /Outputs/ })
+      .click()
     await page.getByRole('button', { name: 'Mark ready for review' }).click()
     await page.getByRole('button', { name: 'Accept and merge' }).click()
     squashMerge(remote, branch)
@@ -154,6 +159,8 @@ test('a task of two repositories: one’s pull request open beside the other’s
     await page.getByRole('button', { name: 'Start now' }).click()
     await expect(page.getByText('PR #1')).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
+    // Its outputs, where Mark ready is: the task opens on them only once it is ready, which may come a moment after its PR.
+    await outputs()
     await page.getByRole('button', { name: /^Mark (api )?ready for review$/ }).click()
     await page.getByRole('button', { name: /^Accept and merge/ }).click()
     squashMerge(remotes.api ?? '', branch)

@@ -1,5 +1,6 @@
 import { configureNetwork, disableNetwork } from '../network/network'
 import { issuePairing, listConnectionDevices, revokeConnectionDevice } from '../network/pairing'
+import { claimOwner } from '../network/owner'
 import { dirname, join } from 'node:path'
 
 import { Cause, Effect, Option } from 'effect'
@@ -20,7 +21,7 @@ import {
   updateStatus,
   type ControllerDependencies,
 } from '../updates/controller'
-import { executeUpdate } from '../updates/execute'
+import { executeUpdate, systemServices } from '../updates/execute'
 import { releaseInfo } from '../updates/info'
 import { assertManagedProgram, prepareCandidate } from '../updates/prepare'
 import { packageRelease } from '../updates/publish'
@@ -223,7 +224,17 @@ ${readable}`,
           options.expectedHome ?? '',
           options.clientApiVersion ?? 0,
           io.stdio ?? { input: process.stdin, output: process.stdout },
+          options.bridgeDevice,
         )
+      case 'claim-owner': {
+        const claimed = yield* claimOwner(options, io.updates?.services ?? systemServices())
+        return yield* out(
+          claimed,
+          claimed.enrolled
+            ? `This window is now the workspace’s owner: ${claimed.deviceId}`
+            : `This window is the workspace’s owner already: ${claimed.deviceId}`,
+        )
+      }
       case 'release-info':
         return yield* out(releaseInfo(), JSON.stringify(releaseInfo()))
       case 'verify-release': {

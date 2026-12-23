@@ -33,6 +33,7 @@ import {
   fakeHost,
   fakePagesHost,
   items,
+  NOW,
   models,
   remoteConnection,
   snapshot,
@@ -4693,6 +4694,79 @@ describe('the face a task opens on', () => {
     expect(pages.state('t1')?.address).toBe(page.address)
     expect(browser.close).not.toHaveBeenCalled()
     expect(browser.open).not.toHaveBeenCalled()
+  })
+
+  describe('its run that stopped, as its prototype’s once Althar restarted (DEV-190)', () => {
+    const stopped = () =>
+      items.run({
+        launchId: 'proc_lab',
+        runnableId: 'run_lab',
+        name: 'Lab',
+        command: 'bunx vite scratch/lab',
+        url: 'http://localhost:5173/',
+        ended: { at: NOW, code: null, stopped: true, last: null },
+      })
+    const known = { id: 'proc_lab', shown: null, taskId: 't1', runnableId: 'run_lab' }
+
+    it('comes back from its lead’s link to it in one press: beside the conversation, run again where it ran, its card in this thread', async () => {
+      forgetPages()
+      const said = items.says('The lab is up at [localhost:5173/lab](http://localhost:5173/lab?direction=b).', 'claude-code', 'reply')
+      const { client } = fakeClient({ getThread: vi.fn(async () => thread({ items: [stopped(), said] })) })
+      const browser = fakePagesHost()
+      withServices(<Task />, client, fakeHost({ pages: browser }))
+      await userEvent.click(await screen.findByRole('link', { name: /localhost:5173\/lab/ }))
+      expect(browser.open).toHaveBeenCalledWith('t1', 'http://localhost:5173/lab?direction=b', known)
+      await waitFor(() =>
+        expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'th1', runnableId: 'run_lab' }),
+      )
+      expect(pages.restartOf('t1')?.at).toBe('http://localhost:5173/lab?direction=b')
+      forgetPages()
+    })
+
+    it('comes back at the page’s key, where nothing of it runs', async () => {
+      forgetPages()
+      const { client } = fakeClient({ getThread: vi.fn(async () => thread({ items: [stopped()] })) })
+      const browser = fakePagesHost()
+      withServices(<Task />, client, fakeHost({ pages: browser }))
+      await screen.findByText('Lab')
+      fireEvent.keyDown(window, { key: 'p' })
+      expect(browser.open).toHaveBeenCalledWith('t1', 'http://localhost:5173/', known)
+      await waitFor(() =>
+        expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'th1', runnableId: 'run_lab' }),
+      )
+      forgetPages()
+    })
+
+    it('asks its lead to start a page of its own that no run of it answered at, in the person’s words, as the composer sends', async () => {
+      forgetPages()
+      const page: PageState = {
+        owner: 't1',
+        address: 'http://localhost:3000/',
+        title: '',
+        loading: false,
+        back: false,
+        forward: false,
+        viewport: 'fit',
+        pointing: false,
+        line: { kind: 'failed', host: 'localhost:3000' },
+        working: false,
+      }
+      pages.known(page)
+      pages.place('t1', 'beside')
+      const { client } = fakeClient({ getThread: vi.fn(async () => thread()) })
+      withServices(<Task />, client, fakeHost({ pages: fakePagesHost({ states: async () => [page] }) }))
+      const line = (await screen.findByText('localhost:3000 didn’t answer.')).closest('output') as HTMLElement
+      await userEvent.click(within(line).getByRole('button', { name: 'Ask the lead to start it' }))
+      await waitFor(() =>
+        expect(client.send).toHaveBeenCalledWith(
+          expect.objectContaining({
+            threadId: 'th1',
+            body: 'The page at localhost:3000 has stopped. Start it again and send me its link.',
+          }),
+        ),
+      )
+      forgetPages()
+    })
   })
 })
 

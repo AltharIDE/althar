@@ -25,3 +25,11 @@ export const crashConsent = (read: () => boolean) => {
     },
   }
 }
+
+/**
+ * Whether the person asked every tool on this computer to send nothing, as consoledonottrack.com has it: usage data and
+ * crash reports are off, whatever their switches say. Here rather than with the preferences, as the preload reads it, and
+ * the preferences' table would bring every word of the app's into each page's preload.
+ */
+export const doNotTrack = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  ['1', 'true', 'yes'].includes((env.DO_NOT_TRACK ?? '').trim().toLowerCase())

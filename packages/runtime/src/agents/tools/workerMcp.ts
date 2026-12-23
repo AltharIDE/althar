@@ -1,19 +1,60 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { win32 } from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { pipeline } from 'node:stream/promises'
 import type { McpServer } from '@althar/provider-adapters'
-import type { WorkerLocalMcpCommand } from '@althar/worker-protocol/agent-runs'
+import { isServerProgram, type WorkerLocalMcpCommand, type WorkerServerProgram } from '@althar/worker-protocol/agent-runs'
 
 type HttpServer = Extract<McpServer, { type: 'http' }>
 type StdioServer = Extract<McpServer, { type: 'stdio' }>
 
-/** A role-selected tool uses its worker's installed command and local configuration. */
-export const workerStdioMcp = (server: StdioServer, available: ReadonlyArray<WorkerLocalMcpCommand> = []): StdioServer | null => {
-  const command = available.find(({ name }) => name === server.name)
-  if (command === undefined) return null
-  return { type: 'stdio', name: server.name, command: command.executable, args: [], env: {} }
+/**
+ * The program a worker looks for to start a server's command: the command itself, a name on its PATH or an absolute path
+ * (one of the person's computer's that isn't there is looked for by its name, and a package runner installed; the
+ * worker's check, apps/host's `checkPrograms`), and a Windows computer's path by its name (`npx` for `C:\…\npx.cmd`). None
+ * for a path within the repository (`./scripts/mcp.sh`), which the task's folder there has as here, nor for no command.
+ */
+export const programOf = (command: string): string | undefined => {
+  if (/^[A-Za-z]:[\\/]/u.test(command)) return win32.basename(command).replace(/\.(?:cmd|exe|bat)$/iu, '') || undefined
+  return command === '' || (command.includes('/') && !command.startsWith('/')) ? undefined : command
+}
+
+/** Why a server of the person's isn't given to an agent on a worker, and the program it starts where that is why. */
+export type LeftOut =
+  /** The worker's release is older than the person's servers running there. */
+  | { readonly name: string; readonly why: 'update' }
+  /** Its program isn't on the worker, and isn't one the worker installs (or couldn't). */
+  | { readonly name: string; readonly why: 'missing'; readonly program: string }
+  /** The worker hasn't looked for its program yet: it was asked for it just now. */
+  | { readonly name: string; readonly why: 'checking'; readonly program: string }
+  /** An address the workspace couldn't pass on to the worker. */
+  | { readonly name: string; readonly why: 'unreachable' }
+
+/**
+ * A server of the person's that starts as a command, as an agent on a worker is given it: with its arguments and
+ * environment, its secrets among them, which reach the worker only on the agent's own input, as on this computer; its
+ * program where the worker's check found it. One its operator registered there by the same name runs as they set it up,
+ * with none of these. `programs` is what the worker's check said: null where its release doesn't run the person's
+ * servers, and undefined where it doesn't look for their programs (set up by hand: its programs are its operator's), which
+ * gives each as it is.
+ */
+export const workerStdioMcp = (
+  server: StdioServer,
+  registered: ReadonlyArray<WorkerLocalMcpCommand> = [],
+  programs?: ReadonlyArray<WorkerServerProgram> | null,
+): { readonly server: StdioServer } | { readonly left: LeftOut } => {
+  const command = registered.find(({ name }) => name === server.name)
+  if (command !== undefined) return { server: { type: 'stdio', name: server.name, command: command.executable, args: [], env: {} } }
+  if (programs === null) return { left: { name: server.name, why: 'update' } }
+  const program = programOf(server.command)
+  if (program === undefined || programs === undefined) return { server }
+  const found = programs.find(({ name }) => name === program)
+  // One it can't be asked for (a name with a space, say) is no more there than one it lacks.
+  if (found === undefined) return { left: { name: server.name, why: isServerProgram(program) ? 'checking' : 'missing', program } }
+  if (found.path === undefined) return { left: { name: server.name, why: 'missing', program } }
+  return { server: { ...server, command: found.path } }
 }
 const MAX_BODY = 1024 * 1024
 const MAX_ACTIVE = 4

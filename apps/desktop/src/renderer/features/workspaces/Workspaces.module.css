@@ -22,6 +22,10 @@
     background var(--fast) var(--ease),
     transform var(--press) var(--ease-out);
 }
+/* a setup under way says its step beside the name: room for both, a distro's whole name too (Ubuntu-24.04) */
+.chip[data-setup] {
+  max-width: 300px;
+}
 .chip:hover,
 .chip[aria-expanded='true'] {
   background: var(--line);
@@ -136,6 +140,11 @@
   color: var(--t-3);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* where a distro's workspace is says it in words (WSL on this PC), not as an address */
+.target[data-words] {
+  font-family: var(--font);
+  font-size: 12px;
 }
 
 /* Connect a workspace: the way of connecting, its fields with their help or problem beneath, and the workspace it found */

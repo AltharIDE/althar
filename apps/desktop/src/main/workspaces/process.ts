@@ -4,7 +4,7 @@ import type { DeviceKey } from '@althar/transport-node'
 import { HttpsWorkspaceTarget } from '@althar/contracts'
 import { Effect, Option } from 'effect'
 
-import type { RemoteWorkspace, SshWorkspaceTarget } from '../../workspaces/workspaces'
+import type { RemoteWorkspace, SetupTarget } from '../../workspaces/workspaces'
 import type { HostStatus } from './controller'
 
 export interface WorkspaceProcess {
@@ -48,13 +48,18 @@ export const relayedDials = () => {
   }
 }
 
-/** One SSH process owner per window, independent of the local runtime's lifecycle. */
+/**
+ * One process owner per window, over SSH, the network or WSL, independent of the local runtime's lifecycle. Over SSH, given
+ * the window's device and key as its workspace's owner, it signs in as the person, and as the SSH account's socket where
+ * the workspace no longer takes them (connection/bridge.ts).
+ */
 export const connectWorkspaceProcess = (
   fork: ForkWorkspaceProcess,
   workspace: RemoteWorkspace,
   port: unknown,
   events: { connected: (identity: unknown) => void; disconnected: (problem: string) => void },
   key?: DeviceKey,
+  owner?: { readonly deviceId: string; readonly key: DeviceKey },
 ) => {
   const child = fork()
   let stopping = false
@@ -97,7 +102,9 @@ export const connectWorkspaceProcess = (
         'problem' in message && typeof message.problem === 'string' && message.problem.length <= 1024 ? message.problem : closedProblem(),
       )
   })
-  child.postMessage({ type: 'connect', workspace, ...(key === undefined ? {} : { key }) }, [port])
+  child.postMessage({ type: 'connect', workspace, ...(key === undefined ? {} : { key }), ...(owner === undefined ? {} : { owner }) }, [
+    port,
+  ])
   return {
     stop: Effect.gen(function* () {
       if (ended) return
@@ -176,7 +183,7 @@ const requestWorkspaceProcess = <A>(
     }
   })
 
-export const inspectWorkspaceProcess = (fork: ForkWorkspaceProcess, target: SshWorkspaceTarget, signal: AbortSignal): Promise<HostStatus> =>
+export const inspectWorkspaceProcess = (fork: ForkWorkspaceProcess, target: SetupTarget, signal: AbortSignal): Promise<HostStatus> =>
   requestWorkspaceProcess(
     fork,
     { type: 'inspect', target },

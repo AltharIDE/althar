@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { rmdir, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { lstat, readdir, rmdir, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, join, sep } from 'node:path'
 
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
@@ -61,8 +61,17 @@ import { workerCalled } from '../../workspace/workers/workerRun'
  * counts as gone only once nothing of it is left; its branch stays. An idle
  * lead still held on it stops first. Its thread says it went, as a line.
  * The task's own folder, around its repositories' worktrees, goes once
- * nothing is left in it but what agents' tools keep there (`LEFT_BY_TOOLS`),
- * as do those left so from before.
+ * nothing is left in it but what agents' tools keep there (`LEFT_BY_TOOLS`)
+ * and a sandbox's empty placeholders; one left so from before, its worktrees
+ * gone already, is listed and goes as a finished task's folder does, on the
+ * same wait and checks. Files its agents wrote there beside the worktrees, never
+ * committed, hold the task's folders as a worktree's changes do, and are
+ * listed so, its worktrees gone already or not, and go with it by hand.
+ *
+ * A removed project's finished tasks' folders are held back from the sweep
+ * while it is gone, since it comes back as it was, but listed, and taken by
+ * Clean up and by hand: a project removed may never come back, as where
+ * another has its folder now.
  *
  * What each folder takes on the disk, and what holds it, is measured in
  * the background as Settings asks, and kept a while. A sweep runs a while
@@ -96,7 +105,8 @@ export const EVERY_SWEEP = Duration.minutes(5)
 /**
  * What agents' tools keep in a task's own folder, around its repositories' worktrees, as they start there: their state,
  * never anyone's work. A task's folder holding nothing else goes once its worktrees have. Althar's own (`.althar`) holds
- * the files the person sent its lead, which are copies.
+ * the files the person sent its lead, which are copies. So do the empty folders and files an agent's sandbox puts at the
+ * names it guards (`GUARDED`: `.git`, `.aws`, `.agents`) and leaves as it ends.
  */
 const LEFT_BY_TOOLS: ReadonlySet<string> = new Set([
   '.althar',
@@ -141,7 +151,21 @@ interface Candidate {
   readonly clock: number
   /** When its folder was last opened from Althar, in milliseconds; null where never. */
   readonly opened: number | null
+  /**
+   * Its project was removed from Althar: its folder is held back from the sweep, but listed, and goes on Clean up; one
+   * still at work as it was removed is listed too, as abandoned, settled as the project was removed.
+   */
+  readonly removed: boolean
+  /** Its folders here still there. */
   readonly folders: ReadonlyArray<Folder>
+  /** Its own folders, around its repositories' worktrees, named for it: those still there, its worktrees gone or not. */
+  readonly taskFolders: ReadonlyArray<TaskFolder>
+}
+
+/** A task's own folder, around its repositories' worktrees, and the names in it of its folders still there, worktrees or not. */
+interface TaskFolder {
+  readonly path: string
+  readonly own: ReadonlySet<string>
 }
 
 /** A folder to remove: why it goes, the wait it had, and, by hand, what the person was told holds it as they chose to. */
@@ -226,6 +250,15 @@ export const ownedBytes = async (roots: ReadonlyArray<string>): Promise<number> 
   return total
 }
 
+/** Whether a path is a folder with nothing in it; one it can't read is taken to hold something. */
+const isEmptyFolder = (path: string) => {
+  try {
+    return readdirSync(path).length === 0
+  } catch {
+    return false
+  }
+}
+
 /** What removing folders together frees, in bytes, by what their files hold that nothing outside them shares; null where it can't say. */
 const sizeOf = (paths: ReadonlyArray<string>) =>
   process.platform !== 'darwin'
@@ -308,18 +341,129 @@ const keep = (checkout: string, ref: string) =>
   })
 
 /**
+ * The names an agent's sandbox guards in the folder it starts in, and leaves there as it ends as empty files and folders
+ * (Codex's and Claude Code's on Linux mask each with one): one at such a name holding nothing is no one's work.
+ */
+const GUARDED: ReadonlySet<string> = new Set([
+  '.agents',
+  '.aws',
+  '.bash_profile',
+  '.bashrc',
+  '.git',
+  '.gitconfig',
+  '.gitmodules',
+  '.idea',
+  '.mcp.json',
+  '.profile',
+  '.ripgreprc',
+  '.vscode',
+  '.zprofile',
+  '.zshrc',
+])
+
+/** What is at a path, deepest first, where it is only empty files and folders, as a sandbox's placeholder; null where anything else is in it, or can't be read. */
+const hollow = async (path: string): Promise<ReadonlyArray<{ readonly path: string; readonly folder: boolean }> | null> => {
+  const found: Array<{ readonly path: string; readonly folder: boolean }> = []
+  const left = [path]
+  for (let next = left.pop(); next !== undefined; next = left.pop()) {
+    try {
+      const one = await lstat(next)
+      if (one.isDirectory()) {
+        found.push({ path: next, folder: true })
+        for (const name of await readdir(next)) left.push(join(next, name))
+      } else if (one.isFile() && one.size === 0) found.push({ path: next, folder: false })
+      else return null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null
+    }
+  }
+  return found.toReversed()
+}
+
+/** How many files are at a path, itself or under it, and an empty folder as one: a link counts, and what can't be read counts as one. */
+const filesIn = async (path: string): Promise<number> => {
+  let count = 0
+  const left = [path]
+  for (let next = left.pop(); next !== undefined; next = left.pop()) {
+    try {
+      const found = await lstat(next)
+      if (!found.isDirectory()) count += 1
+      else {
+        const names = await readdir(next)
+        if (names.length === 0) count += 1
+        for (const name of names) left.push(join(next, name))
+      }
+    } catch (error) {
+      // Gone meanwhile is nothing; anything else that can't be read may be someone's.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') count += 1
+    }
+  }
+  return count
+}
+
+/**
+ * The files of its own a task's folder holds beside its repositories'
+ * worktrees (`own`, by name) and what agents' tools keep there: what its
+ * agents wrote there rather than in a repository (a report, an export,
+ * screenshots, a build of their own), which nothing else keeps. Never
+ * committed, they would be lost with it, as a worktree's changes would.
+ * Only what a sandbox leaves at a name it guards, holding nothing, counts
+ * nothing: an empty file or folder anywhere else is someone's. Null where
+ * the folder can't be read, as one searchable but not readable, which git
+ * reads a worktree in all the same: what is beside it can't be said.
+ */
+const filesOfItsOwn = (folder: string, own: ReadonlySet<string>) =>
+  Effect.promise(async (): Promise<number | null> => {
+    let names: ReadonlyArray<string>
+    try {
+      names = await readdir(folder)
+    } catch (error) {
+      // Gone meanwhile holds nothing; anything else that can't be read may hold someone's.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+      return null
+    }
+    let count = 0
+    for (const name of names) {
+      if (own.has(name) || LEFT_BY_TOOLS.has(name)) continue
+      const path = join(folder, name)
+      if (!GUARDED.has(name) || (await hollow(path)) === null) count += await filesIn(path)
+    }
+    return count
+  })
+
+/**
  * Removes a folder once nothing is left in it but what agents' tools keep
- * there (`LEFT_BY_TOOLS`): the task's own, beside its repositories'
+ * there (`LEFT_BY_TOOLS`), and the placeholders a sandbox left at the names
+ * it guards, holding nothing: the task's own, beside its repositories'
  * worktrees. What Althar keeps there of its own, the files the person sent
  * its lead (`.althar/attachments`, ADR-064), goes with it, as does what an
  * agent's tool kept there as it started in it (`.claude`, `.playwright-mcp`).
+ * A placeholder goes an empty file and an empty folder at a time, never
+ * whole, so what was written into it meanwhile stays, and the folder with it.
+ * Only for a folder that is its task's alone, as it goes under the folder's
+ * lock with its task's agents, runs and terminals stopped: nothing that
+ * could write in a placeholder is left running then.
  */
 const eraseEmpty = (path: string) =>
   Effect.gen(function* () {
     const left = yield* Effect.try(() => readdirSync(path)).pipe(Effect.orElseSucceed(() => null))
-    // One something else is in, or that went already, stays as it is, by design and unlogged.
-    if (left === null || left.some((name) => !LEFT_BY_TOOLS.has(name))) return
-    for (const name of left) yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
+    // One that went already stays gone; one with files of its own stays, held for them where its task is listed.
+    if (left === null || (yield* filesOfItsOwn(path, new Set())) !== 0) return
+    for (const name of left) {
+      if (LEFT_BY_TOOLS.has(name)) {
+        yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
+        continue
+      }
+      // Only a placeholder at a name a sandbox guards: anything else that came meanwhile stays, and the folder with it.
+      if (!GUARDED.has(name)) continue
+      yield* Effect.promise(async () => {
+        for (const part of (await hollow(join(path, name))) ?? []) {
+          // oxlint-disable-next-line althar/one-removal -- a placeholder's folder removed only if it is empty, as `eraseEmpty`'s own
+          if (part.folder) await rmdir(part.path).catch(() => undefined)
+          else if ((await lstat(part.path).catch(() => null))?.size === 0) await unlink(part.path).catch(() => undefined)
+        }
+      })
+    }
     // oxlint-disable-next-line althar/one-removal
     yield* Effect.ignore(Effect.tryPromise(() => rmdir(path)))
   })
@@ -372,15 +516,22 @@ export class FolderCleanup extends Context.Service<
         return value === 'day' || value === 'week' || value === 'month' || value === 'never' ? value : ('smart' as const)
       })
 
-      /** Every finished task with a folder here, the latest settled first. */
+      /**
+       * Every finished task with a folder here, the latest settled first: a worktree still there, or, its worktrees gone,
+       * its own folder, left with something in it. A removed project's too: listed, and held back from the sweep alone.
+       */
       const candidates = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
+        // Settled; or, its project removed, at an end whatever it was at, as of when the project was removed.
+        const over = sql.unsafe("((k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL) OR p.archived_at IS NOT NULL)")
         const tasks = yield* sql<{
           taskId: string
           threadId: string | null
           projectId: ProjectId
           title: string
+          slug: string
           project: string
+          removed: number
           state: string
           settledAt: string
           seenAt: string | null
@@ -388,44 +539,106 @@ export class FolderCleanup extends Context.Service<
           review: number
           quick: number
         }>`
-          SELECT k.id AS task_id, k.project_id, k.title, p.name AS project, k.state, k.settled_at, k.seen_at, k.opened_at,
+          SELECT k.id AS task_id, k.project_id, k.title, k.slug, p.name AS project, p.archived_at IS NOT NULL AS removed, k.state,
+            COALESCE(k.settled_at, p.archived_at) AS settled_at, k.seen_at, k.opened_at,
             EXISTS (SELECT 1 FROM external_links rl WHERE rl.task_id = k.id AND rl.kind = 'review') AS review,
             CASE WHEN ${sql.unsafe(quickIn('k'))} THEN 1 ELSE 0 END AS quick,
             (SELECT t.id FROM threads t WHERE t.task_id = k.id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
           FROM tasks k JOIN projects p ON p.id = k.project_id
-          WHERE k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL AND p.archived_at IS NULL
+          WHERE ${over}
             -- An artifact's own chat keeps its folder while the artifact is there: its canvas's files are drawn there.
             AND NOT (k.artifact_chat = 1 AND EXISTS (SELECT 1 FROM canvases c WHERE c.id = k.artifact_canvas_id AND c.archived_at IS NULL))
-            AND EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL
-              AND w.made_by IS NULL)
-          ORDER BY k.settled_at DESC, k.id`
+            AND (EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
+                AND w.kind IS NULL AND w.made_by IS NULL)
+              -- Its worktrees all gone: its own folder may still be there, left with what its agents wrote beside them.
+              OR (EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.kind IS NULL
+                  AND w.made_by IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM folders o WHERE o.task_id = k.id AND o.device_id = ${instance.deviceId}
+                  AND o.state != 'cleaned')))
+          ORDER BY COALESCE(k.settled_at, p.archived_at) DESC, k.id`
+        // Every folder here, or where one was, whatever its task and whoever made it: a worktree's folder is its task's own
+        // where it is named for it, as Althar makes them, and nothing else is in it, under it or around it.
+        const places = yield* sql<{ taskId: string; path: string; state: string; ours: number }>`
+          SELECT w.task_id, w.path, w.state, (w.kind IS NULL AND w.made_by IS NULL) AS ours FROM folders w
+          WHERE w.device_id = ${instance.deviceId}`
         const folders = yield* sql<Folder>`
           SELECT w.id, w.task_id, w.project_id, w.path, w.access, l.path AS repository,
             (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL) AS coming_back
           FROM folders w
-          JOIN tasks k ON k.id = w.task_id
+          JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
           JOIN repository_bindings b ON b.id = w.binding_id
           JOIN repository_locations l ON l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}
-          WHERE w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL AND k.state IN ('done', 'abandoned')
+          WHERE w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL AND ${over}
             -- A folder another tool made is that tool's to remove, never Althar's (Elsewhere.ts).
             AND w.made_by IS NULL
           ORDER BY b.created_at, b.rowid`
-        return tasks.map((task): Candidate => {
+        const placesOf = new Map<string, Array<(typeof places)[number]>>()
+        for (const place of places) {
+          const known = placesOf.get(place.taskId)
+          if (known === undefined) placesOf.set(place.taskId, [place])
+          else known.push(place)
+        }
+        return tasks.flatMap((task): ReadonlyArray<Candidate> => {
           const opened = task.openedAt === null ? null : Date.parse(task.openedAt)
           const kind: FolderKind =
-            task.review === 1 ? 'review' : task.state === 'abandoned' ? 'abandoned' : task.quick === 1 ? 'done' : 'merged'
-          return {
-            taskId: task.taskId,
-            threadId: task.threadId,
-            projectId: task.projectId,
-            title: task.title,
-            project: task.project,
-            kind,
-            settledAt: task.settledAt,
-            clock: Math.max(Date.parse(task.settledAt), task.seenAt === null ? 0 : Date.parse(task.seenAt), opened ?? 0),
-            opened,
-            folders: folders.filter((folder) => folder.taskId === task.taskId),
-          }
+            task.review === 1
+              ? 'review'
+              : // One its removed project left unsettled was dropped with it.
+                task.state !== 'done'
+                ? 'abandoned'
+                : task.quick === 1
+                  ? 'done'
+                  : 'merged'
+          // A worktree that holds another folder Althar knows, any task's or tool's, isn't cleanup's to erase whole: it stays.
+          const mine = folders.filter(
+            (folder) =>
+              folder.taskId === task.taskId &&
+              !places.some((place) => place.state !== 'cleaned' && place.path.startsWith(folder.path + sep)),
+          )
+          const its = placesOf.get(task.taskId) ?? []
+          const taskFolders = [
+            ...new Set(
+              its
+                .filter((place) => place.ours === 1 && (place.state === 'ready' || place.state === 'cleaned'))
+                .map((place) => dirname(place.path)),
+            ),
+          ].flatMap((path): ReadonlyArray<TaskFolder> => {
+            if (basename(path) !== task.slug || !existsSync(path)) return []
+            // Every folder here in it, under it or around it, whatever its task: each must be this task's own worktree, gone or
+            // one asked as it goes, right in it, or the folder is no task's alone, and nothing of it is counted or erased.
+            const near = places.filter(
+              (place) => place.path === path || place.path.startsWith(path + sep) || path.startsWith(place.path + sep),
+            )
+            const inspected = new Set(mine.map((folder) => folder.path))
+            const alone = near.every(
+              (place) =>
+                place.taskId === task.taskId &&
+                place.ours === 1 &&
+                // A worktree still here only where it is one cleanup asks and removes itself, its repository found here.
+                (place.state === 'cleaned' || (place.state === 'ready' && inspected.has(place.path))) &&
+                dirname(place.path) === path,
+            )
+            if (!alone) return []
+            return [{ path, own: new Set(near.filter((place) => place.state === 'ready').map((place) => basename(place.path))) }]
+          })
+          // Its worktrees and its own folder all gone already: nothing of it is here.
+          if (mine.length === 0 && taskFolders.length === 0) return []
+          return [
+            {
+              taskId: task.taskId,
+              threadId: task.threadId,
+              projectId: task.projectId,
+              title: task.title,
+              project: task.project,
+              kind,
+              settledAt: task.settledAt,
+              clock: Math.max(Date.parse(task.settledAt), task.seenAt === null ? 0 : Date.parse(task.seenAt), opened ?? 0),
+              opened,
+              removed: task.removed === 1,
+              folders: mine,
+              taskFolders,
+            },
+          ]
         })
       })
 
@@ -452,14 +665,16 @@ export class FolderCleanup extends Context.Service<
        * gravest where several repositories differ: changes not committed, or
        * what git can't read. A picture its lead handed as evidence, or showed
        * in its thread, that Althar keeps its own copy of isn't lost; one it
-       * couldn't keep (too large, or of a kind it doesn't keep) is.
+       * couldn't keep (too large, or of a kind it doesn't keep) is. A copy
+       * its agents only read, as a review's, is asked the same: read-only to
+       * them is no word on what is in it, or that git can still read it.
        */
       const lostWith = (candidate: Candidate) =>
         Effect.gen(function* () {
           const found: Array<FolderHeld> = []
           const handed = yield* keptEvidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
           for (const folder of candidate.folders) {
-            if (folder.access !== 'write' || !existsSync(folder.path)) continue
+            if (!existsSync(folder.path)) continue
             const changed = yield* uncommittedFiles(folder.path).pipe(Effect.option)
             if (changed._tag === 'None') {
               found.push({ why: 'unreadable', count: null })
@@ -467,6 +682,12 @@ export class FolderCleanup extends Context.Service<
             }
             const kept = changed.value.filter((file) => !handed(folder.path, file))
             if (kept.length > 0) found.push({ why: 'uncommitted', count: kept.length })
+          }
+          // What its agents wrote in its own folder, beside its worktrees, is never committed either.
+          for (const taskFolder of candidate.taskFolders) {
+            const files = yield* filesOfItsOwn(taskFolder.path, taskFolder.own)
+            if (files === null) found.push({ why: 'unreadable', count: null })
+            else if (files > 0) found.push({ why: 'uncommitted', count: files })
           }
           const gravest = GRAVITY.find((why) => found.some((one) => one.why === why))
           if (gravest === undefined) return null
@@ -477,13 +698,20 @@ export class FolderCleanup extends Context.Service<
           } satisfies FolderHeld
         })
 
-      /** What removing a task's folders frees, their review copies too, measured together; null where it can't say. */
+      /**
+       * What removing a task's folders frees, their review copies too, measured together; null where it can't say. Its own
+       * folder is measured whole, with what its agents wrote beside its worktrees.
+       */
       const sizeOfAll = (candidate: Candidate) => {
-        const paths = candidate.folders.flatMap((folder) => [
-          folder.path,
-          ...(folder.access === 'write' ? [reviewCopyOf(folder.path)] : []),
-        ])
-        const present = paths.filter((path) => existsSync(path))
+        const paths = [
+          ...candidate.taskFolders.map((taskFolder) => taskFolder.path),
+          ...candidate.folders.flatMap((folder) => [
+            ...(candidate.taskFolders.some((taskFolder) => taskFolder.path === dirname(folder.path)) ? [] : [folder.path]),
+            ...(folder.access === 'write' ? [reviewCopyOf(folder.path)] : []),
+          ]),
+        ]
+        // An empty folder, as a task's own once its checkout was deleted by hand, frees nothing to speak of: not its block.
+        const present = paths.filter((path) => existsSync(path) && !isEmptyFolder(path))
         return present.length === 0 ? Effect.succeed(0) : sizeOf(present)
       }
 
@@ -606,7 +834,6 @@ export class FolderCleanup extends Context.Service<
               }
               yield* git(folder.repository, 'worktree', 'prune').pipe(Effect.ignore)
             } else yield* erase(folder.path)
-            yield* eraseEmpty(dirname(folder.path))
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 const at = yield* timestamp
@@ -623,6 +850,10 @@ export class FolderCleanup extends Context.Service<
               }),
             )
           }
+          // Its own folder, its worktrees gone, and only one that is its alone: by hand with whatever its agents wrote there,
+          // which the person was told goes; by itself only once nothing is left in it but tools' state and placeholders. Either
+          // only here, under its folder's lock with its agents, runs and terminals stopped, so nothing writes in it meanwhile.
+          for (const { path } of candidate.taskFolders) yield* why === 'hand' ? erase(path) : eraseEmpty(path)
           // What its reviews read, beside its folders: their copies went with them, and what is left is the reviewers' evidence.
           const [first] = candidate.folders
           if (first !== undefined && first.access === 'write') yield* erase(dirname(reviewCopyOf(first.path))).pipe(Effect.ignore)
@@ -651,6 +882,8 @@ export class FolderCleanup extends Context.Service<
               // As it is now: it may have gone back to work, come back, been opened, changed or started running meanwhile.
               const now = (yield* candidates).find((one) => one.taskId === candidate.taskId)
               if (now === undefined) return null
+              // Its project removed meanwhile: held back from the sweep, as it would have been chosen, and only Clean up or Remove take it.
+              if (now.removed && (why === 'wait' || why === 'low')) return null
               // Its lead's work still on its worker, or coming back from it as its idle lead stops: it comes into this folder.
               const away = notInWorkspaceIn(now)
               if (away !== null) return why === 'hand' ? new NotInWorkspace({ taskId: now.taskId, ...away }) : null
@@ -724,38 +957,13 @@ export class FolderCleanup extends Context.Service<
           return { freed: Math.max(measured, onDisk), failed } satisfies FoldersFreed
         })
 
-      /** Task folders found gone or kept: asked once each while Althar runs. */
-      const lookedAt = new Set<string>()
-
-      /**
-       * The folders of finished tasks whose worktrees all went, left with nothing in them but what agents' tools kept there,
-       * as those before folders' own went with them: removed as the last worktree's would be. One with anything else in it
-       * stays, as does one another tool made.
-       */
-      const leftovers = Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient
-        const rows = yield* sql<{ path: string }>`
-          SELECT DISTINCT w.path FROM folders w JOIN tasks k ON k.id = w.task_id
-          WHERE w.device_id = ${instance.deviceId} AND w.state = 'cleaned' AND w.kind IS NULL AND w.made_by IS NULL
-            AND k.state IN ('done', 'abandoned')
-            AND NOT EXISTS (SELECT 1 FROM folders o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.state != 'cleaned')`
-        for (const row of rows) {
-          const folder = dirname(row.path)
-          if (lookedAt.has(folder)) continue
-          lookedAt.add(folder)
-          if (existsSync(folder)) yield* eraseEmpty(folder)
-        }
-      })
-
       const sweep = one.withPermits(1)(
         Effect.gen(function* () {
-          yield* leftovers.pipe(
-            Effect.catchCause((cause) => Effect.logWarning('Could not look at finished tasks’ folders left behind', cause)),
-          )
           const chosen = yield* wait
           if (chosen === 'never') return
           const now = yield* Clock.currentTimeMillis
-          const oldest = (yield* candidates).toSorted((a, b) => a.clock - b.clock)
+          // A removed project's are held back while it is gone, as it comes back as it was; Settings lists them, and Clean up takes them.
+          const oldest = (yield* candidates).filter((candidate) => !candidate.removed).toSorted((a, b) => a.clock - b.clock)
           const up = oldest.filter((candidate) => candidate.clock + waitDays(chosen, candidate.kind) * DAY <= now)
           yield* removeAll(yield* free(up, 'wait', chosen), instance.systemId)
           // A wait the person chose gives way when the disk runs low: the oldest finished folders first, whatever their wait, until
@@ -772,7 +980,9 @@ export class FolderCleanup extends Context.Service<
           const here: Array<Candidate> = []
           for (const candidate of oldest) {
             if (tried.has(candidate.taskId)) continue
-            const devices = yield* Effect.forEach(candidate.folders, (folder) => deviceAt(folder.path))
+            // Its worktrees and its own folder, as one left with only that, its worktrees gone.
+            const paths = [...candidate.folders.map((folder) => folder.path), ...candidate.taskFolders.map((taskFolder) => taskFolder.path)]
+            const devices = yield* Effect.forEach(paths, (path) => deviceAt(path))
             if (devices.length > 0 && devices.every((one) => one === device)) here.push(candidate)
           }
           const rest = yield* free(here, 'low', chosen)
