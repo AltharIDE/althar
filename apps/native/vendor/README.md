@@ -523,6 +523,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
     read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
     neighbours in the atlas; and is drawn a pixel larger all round, fading out there, where its own picture cut it off.
+114. **A row in a list's overdraw keeps what it kept** (`gpui`). It is only measured there, so what its elements kept went
+    with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
+    where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
+    row is in the overdraw; past it they go, as a page's do.
 
 ### What the patches don't do yet
 

@@ -1,0 +1,298 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 10:20:26 +0000
+Subject: [PATCH] A row in a list's overdraw keeps what it kept
+
+It is only measured there, not laid out, and what its elements kept went
+with the first frame that didn't make them: a fold opened in a thread was
+closed again once it had been scrolled past, though the list holds the row
+to be drawn within its overdraw. The list now has the window keep it, by the
+states each row used as it was last made, for as long as the row is in the
+overdraw. Past it they go, as before.
+---
+ gpui/src/elements/list.rs | 124 +++++++++++++++++++++++++++++++++++++-
+ gpui/src/window.rs        |  15 +++++
+ 2 files changed, 136 insertions(+), 3 deletions(-)
+
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index 227a7ae..76f1ae1 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -15,7 +15,13 @@ use crate::{
+     Window, point, px, size,
+ };
+ use refineable::Refineable as _;
+-use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
++use std::{
++    any::TypeId,
++    cell::RefCell,
++    collections::{BTreeMap, VecDeque},
++    ops::Range,
++    rc::Rc,
++};
+ use sum_tree::{Bias, SumTree};
+ 
+ type RenderItemFn = dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static;
+@@ -59,7 +65,13 @@ impl std::fmt::Debug for ListState {
+     }
+ }
+ 
++/// The states an item's elements used, as the window keeps them.
++type UsedStates = Vec<(GlobalElementId, TypeId)>;
++
+ struct StateInner {
++    /// What each item in view or in the overdraw keeps, by its index: an item in the overdraw isn't laid out, and
++    /// what its elements keep stays the window's for as long as it is there.
++    used_states: BTreeMap<usize, UsedStates>,
+     last_layout_bounds: Option<Bounds<Pixels>>,
+     last_padding: Option<Edges<Pixels>>,
+     items: SumTree<ListItem>,
+@@ -219,6 +231,8 @@ struct LayoutItemsResponse {
+     /// How tall what is laid out above the item at the scroll top is, where the page is read whole.
+     leading: Pixels,
+     item_layouts: VecDeque<ItemLayout>,
++    /// What each item laid out or in the overdraw keeps, as far as laying out says.
++    used_states: BTreeMap<usize, UsedStates>,
+ }
+ 
+ struct ItemLayout {
+@@ -320,6 +334,7 @@ impl ListState {
+     /// that the list doesn't flicker or pop in when scrolling.
+     pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
+         Self(Rc::new(RefCell::new(StateInner {
++            used_states: BTreeMap::new(),
+             last_layout_bounds: None,
+             last_padding: None,
+             items: Self::unmeasured_items(item_count, None),
+@@ -398,6 +413,7 @@ impl ListState {
+         state.set_scroll_anchor(None);
+         state.scrollbar_drag_start_height = None;
+         state.items = Self::unmeasured_items(count, size_hint);
++        state.used_states.clear();
+     }
+ 
+     /// Remeasure all items while preserving proportional scroll position.
+@@ -520,6 +536,14 @@ impl ListState {
+             }
+         });
+         state.items = replace_item_range(&state.items, old_range.clone(), replacements);
++        state.used_states = std::mem::take(&mut state.used_states)
++            .into_iter()
++            .filter(|(index, _)| !old_range.contains(index))
++            .map(|(index, used)| match index < old_range.start {
++                true => (index, used),
++                false => (index - old_range.len() + spliced_count, used),
++            })
++            .collect();
+ 
+         if let Some(anchor) = state.scroll_anchor.as_mut() {
+             if anchor.provisional && old_range.start <= anchor.position.item_ix {
+@@ -1135,6 +1159,7 @@ impl StateInner {
+         let old_items = self.items.clone();
+         let mut measured_items = VecDeque::new();
+         let mut item_layouts = VecDeque::new();
++        let mut used_states = BTreeMap::new();
+         let mut rendered_height = padding.top;
+         let mut max_item_width = px(0.);
+         let mut scroll_top = self.logical_scroll_top();
+@@ -1207,10 +1232,13 @@ impl StateInner {
+                 && visible_height >= available_height
+                 && let Some(size) = item.size()
+             {
++                self.keep_states(item_index, &mut used_states, window);
+                 (size, self.is_item_ready(item_index, cx))
+             } else {
++                let from = window.states_used();
+                 let mut element = render_item(item_index, window, cx);
+                 let element_size = element.layout_as_root(available_item_space, window, cx);
++                used_states.insert(item_index, window.states_used_since(from));
+                 let ready = self.is_item_ready(item_index, cx);
+                 if ix == 0
+                     && ready
+@@ -1259,8 +1287,10 @@ impl StateInner {
+                 cursor.prev();
+                 if let Some(item) = cursor.item() {
+                     let item_index = cursor.start().0;
++                    let from = window.states_used();
+                     let mut element = render_item(item_index, window, cx);
+                     let element_size = element.layout_as_root(available_item_space, window, cx);
++                    used_states.insert(item_index, window.states_used_since(from));
+                     let ready = self.is_item_ready(item_index, cx);
+                     provisional |= !ready;
+                     rendered_height += element_size.height;
+@@ -1319,11 +1349,16 @@ impl StateInner {
+                 cursor.prev();
+                 if let Some(item) = cursor.item() {
+                     let size = match item {
+-                        ListItem::Measured { size, .. } if !whole => *size,
++                        ListItem::Measured { size, .. } if !whole => {
++                            self.keep_states(cursor.start().0, &mut used_states, window);
++                            *size
++                        }
+                         _ => {
+                             let index = cursor.start().0;
++                            let from = window.states_used();
+                             let mut element = render_item(index, window, cx);
+                             let size = element.layout_as_root(available_item_space, window, cx);
++                            used_states.insert(index, window.states_used_since(from));
+                             if whole {
+                                 leading += size.height;
+                                 rendered_focused_item |= item.contains_focused(window, cx);
+@@ -1375,8 +1410,10 @@ impl StateInner {
+             while let Some(item) = cursor.item() {
+                 if item.contains_focused(window, cx) {
+                     let item_index = cursor.start().0;
++                    let from = window.states_used();
+                     let mut element = render_item(cursor.start().0, window, cx);
+                     let size = element.layout_as_root(available_item_space, window, cx);
++                    used_states.insert(item_index, window.states_used_since(from));
+                     item_layouts.push_back(ItemLayout {
+                         index: item_index,
+                         element,
+@@ -1393,6 +1430,20 @@ impl StateInner {
+             scroll_top,
+             leading,
+             item_layouts,
++            used_states,
++        }
++    }
++
++    /// Has the window keep what an item in the overdraw keeps, though it isn't laid out in this frame.
++    fn keep_states(
++        &self,
++        index: usize,
++        used_states: &mut BTreeMap<usize, UsedStates>,
++        window: &mut Window,
++    ) {
++        if let Some(used) = self.used_states.get(&index) {
++            window.keep_states(used);
++            used_states.insert(index, used.clone());
+         }
+     }
+ 
+@@ -1432,9 +1483,12 @@ impl StateInner {
+                 item_origin.y -=
+                     layout_response.scroll_top.offset_in_item + layout_response.leading;
+                 for item in &mut layout_response.item_layouts {
++                    let from = window.states_used();
+                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                         item.element.prepaint_at(item_origin, window, cx);
+                     });
++                    (layout_response.used_states.entry(item.index).or_default())
++                        .extend(window.states_used_since(from));
+ 
+                     if let Some(autoscroll_bounds) = window.take_autoscroll()
+                         && autoscroll
+@@ -1510,6 +1564,7 @@ impl StateInner {
+                 layout_response.item_layouts.clear();
+             }
+ 
++            self.used_states = std::mem::take(&mut layout_response.used_states);
+             Ok(layout_response)
+         })
+     }
+@@ -1952,7 +2007,7 @@ mod test {
+     use std::rc::Rc;
+ 
+     use crate::{
+-        self as gpui, AnyElement, AppContext, Bounds, Context, Element, FollowMode,
++        self as gpui, AnyElement, AppContext, Bounds, Context, Element, ElementId, FollowMode,
+         InteractiveElement, IntoElement, ListOffset, ListSizingBehavior, ListState, ParentElement,
+         Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, canvas, div, list,
+         point, px, size,
+@@ -2010,6 +2065,69 @@ mod test {
+         assert_eq!(draw(false), in_view);
+     }
+ 
++    /// A row in the overdraw isn't laid out, and keeps what it kept all the same, wherever the rows before it move it;
++    /// one past the overdraw doesn't.
++    #[gpui::test]
++    fn test_a_row_in_the_overdraw_keeps_what_it_kept(cx: &mut TestAppContext) {
++        struct Rows {
++            state: ListState,
++            drawn: Rc<RefCell<Vec<(usize, usize)>>>,
++            before: usize,
++        }
++        impl Render for Rows {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (drawn, before) = (self.drawn.clone(), self.before);
++                let rows = list(self.state.clone(), move |ix, window, cx| {
++                    let Some(row) = ix.checked_sub(before) else {
++                        return div().h(px(50.)).w_full().into_any_element();
++                    };
++                    let id = ElementId::from(("row", row));
++                    let draws = window.use_keyed_state(id, cx, |_, _| Rc::new(Cell::new(0)));
++                    let times = draws.read(cx).clone();
++                    times.set(times.get() + 1);
++                    drawn.borrow_mut().push((row, times.get()));
++                    div().h(px(50.)).w_full().into_any_element()
++                });
++                div().size(px(100.)).child(rows.size_full())
++            }
++        }
++
++        let state = ListState::new(20, crate::ListAlignment::Top, px(100.));
++        let drawn = Rc::new(RefCell::new(Vec::new()));
++        let (view, cx) = cx.add_window_view(|_, _| Rows {
++            state: state.clone(),
++            drawn: drawn.clone(),
++            before: 0,
++        });
++        // How many times the first row was made with what it keeps, where it is made as the list stands at `top`.
++        let mut draw = |top: usize, before: usize| {
++            state.scroll_to(gpui::ListOffset {
++                item_ix: top + before,
++                offset_in_item: px(0.),
++            });
++            drawn.borrow_mut().clear();
++            view.update(cx, |view, cx| {
++                view.before = before;
++                cx.notify();
++            });
++            cx.run_until_parked();
++            let first = drawn.borrow().iter().find(|(row, _)| *row == 0).copied();
++            first.map(|(_, times)| times)
++        };
++        let made = draw(0, 0).expect("in view");
++        // Out of view, in the overdraw, for a few frames.
++        assert_eq!((draw(2, 0), draw(2, 0), draw(1, 0)), (None, None, None));
++        assert_eq!(draw(0, 0), Some(made + 1));
++        // As a row comes before it while it is out of view.
++        assert_eq!(draw(2, 0), None);
++        state.splice(0..0, 1);
++        assert_eq!(draw(2, 1), None);
++        assert_eq!(draw(0, 1), Some(made + 2));
++        // Past the overdraw it goes, as a page's does that is no longer drawn.
++        assert_eq!((draw(10, 1), draw(10, 1)), (None, None));
++        assert_eq!(draw(0, 1), Some(1));
++    }
++
+     #[gpui::test]
+     fn test_autoscroll_above_item_top_renders_items_above(cx: &mut TestAppContext) {
+         let cx = cx.add_empty_window();
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 45bab92..b1912de 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -10078,6 +10078,21 @@ impl Window {
+         let _ = self.dispatch_event(event, cx);
+     }
+ 
++    /// How many states elements have used in this frame so far.
++    pub(crate) fn states_used(&self) -> usize {
++        self.next_frame.accessed_element_states.len()
++    }
++
++    /// The states used since [`Self::states_used`] gave `from`.
++    pub(crate) fn states_used_since(&self, from: usize) -> Vec<(GlobalElementId, TypeId)> {
++        self.next_frame.accessed_element_states[from..].to_vec()
++    }
++
++    /// Keeps states for another frame, whose elements aren't in this one.
++    pub(crate) fn keep_states(&mut self, states: &[(GlobalElementId, TypeId)]) {
++        (self.next_frame.accessed_element_states).extend_from_slice(states);
++    }
++
+     #[inline(never)]
+     fn take_element_state(
+         &mut self,
