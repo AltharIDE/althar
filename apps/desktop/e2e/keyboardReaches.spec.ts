@@ -87,6 +87,7 @@ test('the settings keep the keys where they are as a page opens in place of anot
     await openFirstProject(app, repository(home))
     await page.getByRole('button', { name: /^Althar settings/ }).click()
     await page.getByRole('button', { name: /^All settings/ }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     const settings = page.getByRole('navigation', { name: 'Settings', exact: true })
     await settings.getByRole('button', { name: 'Computers', exact: true }).press('Enter')
     // A computer opens in place of all of them: its name has the focus, and Tab goes on from there.
@@ -99,6 +100,15 @@ test('the settings keep the keys where they are as a page opens in place of anot
     await quick.press('Enter')
     await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible()
     await expect(quick).toBeFocused()
+    // A form that is kept goes with its Save: Tab goes on to what comes after it, not to the Reset its row gained.
+    await settings.getByRole('button', { name: 'Tasks', exact: true }).press('Enter')
+    await page.getByRole('button', { name: 'Tune', exact: true }).first().press('Enter')
+    await page.getByRole('button', { name: 'Choose a model', exact: true }).first().press('Enter')
+    await page.getByRole('button', { name: 'Save', exact: true }).press('Enter')
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'More about change' })).toBeFocused()
   } finally {
     await app.close()
   }
