@@ -413,7 +413,7 @@ impl RenderOnce for Dialog {
             ),
         };
 
-        let theme = cx.theme().tokens;
+        let theme = super::retheme::page(cx);
         let viewport = window.viewport_size();
         let words = &words().kit.primitives.dialog;
         let heading = div()

@@ -2059,7 +2059,9 @@ impl Render for TalkComposer {
                     .collect(),
             })
             .picks(model.composer().picks().iter().map(kit::picks).collect());
-        composer = composer.notice(self.notice(&head));
+        for notice in self.notice(&head) {
+            composer = composer.notice(notice);
+        }
         if let AsideOpen::New {
             quote: Some(quote), ..
         } = &talking

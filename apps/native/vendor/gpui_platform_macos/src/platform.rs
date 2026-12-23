@@ -25,7 +25,7 @@ use gpui_platform_apple::{
 use gpui_util::{ResultExt, new_std_command};
 use itertools::Itertools;
 use objc2::{
-    Encode, MainThreadMarker, MainThreadOnly, class, msg_send,
+    DefinedClass, Encode, MainThreadMarker, MainThreadOnly, class, define_class, msg_send,
     rc::{Retained, autoreleasepool},
     runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Ivar, Sel},
     sel,
@@ -39,8 +39,8 @@ use objc2_app_kit::{
     NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
-    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
-    NSUTF8StringEncoding,
+    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSObject, NSProcessInfo, NSString,
+    NSURL, NSUTF8StringEncoding,
 };
 use parking_lot::Mutex;
 use semver::Version;
@@ -531,6 +531,68 @@ impl MacPlatform {
             register_system_power_observers(delegate.as_ref());
             self.0.lock().system_power_observers_registered = true;
         }
+    }
+}
+
+struct PanelKindsIvars {
+    panel: Retained<NSOpenPanel>,
+    types: Retained<NSArray<NSString>>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements and `PanelKinds` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = PanelKindsIvars]
+    /// Hears which files an open panel shows: those of the kinds it is for, or every one.
+    struct PanelKinds;
+
+    impl PanelKinds {
+        #[unsafe(method(chooseKinds:))]
+        fn choose_kinds(&self, chooser: &AnyObject) {
+            // SAFETY: the pop-up button this is the target of.
+            let chosen: NSInteger = unsafe { msg_send![chooser, indexOfSelectedItem] };
+            self.show(chosen == 0);
+        }
+    }
+);
+
+impl PanelKinds {
+    /// Has a panel show the kinds it is for, and offer every file beside them; none where it is for no kind.
+    fn offer(panel: &Retained<NSOpenPanel>, options: &PathPromptOptions) -> Option<Retained<Self>> {
+        let name = options.kinds_name()?;
+        let types: Vec<_> = options
+            .kinds
+            .iter()
+            .map(|kind| NSString::from_str(kind.extension.as_str()))
+            .collect();
+        let this = Self::alloc(main_thread_marker()?).set_ivars(PanelKindsIvars {
+            panel: panel.clone(),
+            types: NSArray::from_retained_slice(&types),
+        });
+        // SAFETY: `NSObject`'s plain initializer.
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        this.show(true);
+        // SAFETY: AppKit's own methods, on the main thread; `this` outlives the panel, whose handler holds it.
+        unsafe {
+            let chooser: Retained<AnyObject> = msg_send![class!(NSPopUpButton), new];
+            for name in [name.as_str(), options.every_kind_name()] {
+                let _: () = msg_send![&*chooser, addItemWithTitle: &*NSString::from_str(name)];
+            }
+            let _: () = msg_send![&*chooser, setTarget: &*this];
+            let _: () = msg_send![&*chooser, setAction: sel!(chooseKinds:)];
+            let _: () = msg_send![&*chooser, sizeToFit];
+            let _: () = msg_send![&**panel, setAccessoryView: &*chooser];
+        }
+        Some(this)
+    }
+
+    fn show(&self, kinds: bool) {
+        let ivars = self.ivars();
+        let types = kinds.then_some(&*ivars.types);
+        // Deprecated for UTType, as the save panel's is.
+        // SAFETY: AppKit's own method, on the main thread; none shows every file.
+        let _: () = unsafe { msg_send![&*ivars.panel, setAllowedFileTypes: types] };
     }
 }
 
@@ -1033,10 +1095,14 @@ impl Platform for MacPlatform {
                 panel.setCanCreateDirectories(true);
                 panel.setResolvesAliases(false);
 
+                let kinds = PanelKinds::offer(&panel, &options);
+
                 let done_tx = Cell::new(Some(done_tx));
                 let handler = RcBlock::new({
                     let panel = panel.clone();
                     move |response: NSModalResponse| {
+                        // What the panel's choice of kinds tells, which holds it no more than any control its target.
+                        let _held = &kinds;
                         let Some(done_tx) = done_tx.take() else {
                             return;
                         };

@@ -18,10 +18,11 @@ use althar_tokens::{
 };
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, Global, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, SharedString, Styled, Window, WindowId,
+    IntoElement, LayoutId, Pixels, SharedString, Styled, Window, WindowId, point, px,
 };
 
 use super::{Timing, Transform, moved};
+use crate::observe::gliding;
 
 /// When the first starts, and how much later one does at the foot of what they are in, and at its far side, in ms
 /// (`timeline.ts`' `AT.open.arrive`).
@@ -154,7 +155,9 @@ impl Arrives {
             None => held.into_any_element(),
             Some(coming) => {
                 let within = coming.within.clone();
-                seen(held, move |bounds| within.set(Some(bounds)))
+                seen(held, Transform::NONE, move |bounds| {
+                    within.set(Some(bounds))
+                })
             }
         }
     }
@@ -177,7 +180,7 @@ impl Arrives {
             None => arriving(Duration::ZERO, Duration::from_millis(1), &coming.spring),
         };
         let (within, delays) = (coming.within.clone(), coming.delays.clone());
-        seen(moved(child, drawn), move |bounds| {
+        seen(moved(child, drawn), drawn, move |bounds| {
             if let Some(within) = within.get() {
                 (delays.borrow_mut().entry(key.clone()))
                     .or_insert_with(|| delay_of(bounds, within));
@@ -189,12 +192,19 @@ impl Arrives {
 /// Says where what it holds is laid out, and is nothing else.
 struct Seen {
     child: AnyElement,
+    /// How what it holds moves it, for the gallery's motion capture.
+    moves: Transform,
     tell: Box<dyn Fn(Bounds<Pixels>)>,
 }
 
-fn seen(child: impl IntoElement, tell: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
+fn seen(
+    child: impl IntoElement,
+    moves: Transform,
+    tell: impl Fn(Bounds<Pixels>) + 'static,
+) -> AnyElement {
     Seen {
         child: child.into_any_element(),
+        moves,
         tell: Box::new(tell),
     }
     .into_any_element()
@@ -232,7 +242,10 @@ impl Element for Seen {
         cx: &mut App,
     ) {
         (self.tell)(bounds);
-        self.child.prepaint(window, cx);
+        let by = point(px(self.moves.dx), px(self.moves.dy));
+        gliding(by, self.moves.scale, None, || {
+            self.child.prepaint(window, cx)
+        });
     }
 
     fn paint(
@@ -251,7 +264,7 @@ impl Element for Seen {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{point, px, size};
+    use gpui_kit::size;
 
     use super::*;
 

@@ -144,7 +144,7 @@ fn edge(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     })
     .above(above);
     if now != Some(Open::Merging) && sent_back {
-        composer = composer.notice([MergingBack::new(rows)]);
+        composer = composer.notice(MergingBack::new(rows));
     }
     div()
         .w(px(width))
