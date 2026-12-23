@@ -31,6 +31,8 @@ CRATES = {
     "gpui_platform_macos": ["--features", "runtime_shaders,test-support"],
     "gpui_platform_windows": ["--features", "test-support"],
 }
+# What a crate tests beside its library, in a program of its own: the box a Mac asks in is made on the main thread alone.
+TESTS = {"gpui_platform_macos": ["--test", "question"]}
 # Whose tests find what they drew by `debug_bounds`, which a release build leaves out but with its assertions on.
 ASSERTS = {"gpui-base"}
 # Those run where none is named: the platform's own needs its system, and is asked for by name there.
@@ -82,7 +84,7 @@ def main() -> int:
     toolchain = tomllib.loads((NATIVE.parent.parent / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
     failed = 0
     for crate in asked or USUAL:
-        command = ["cargo", "test", "--release", "-p", crate, *CRATES[crate], "--lib", "--no-fail-fast", *rest]
+        command = ["cargo", "test", "--release", "-p", crate, *CRATES[crate], "--lib", *TESTS.get(crate, []), "--no-fail-fast", *rest]
         # A target folder of its own: the app's keeps the same crates built otherwise.
         env = {**os.environ, "CARGO_TARGET_DIR": str(SCRATCH / "target"), "RUSTUP_TOOLCHAIN": toolchain}
         if crate in ASSERTS:
