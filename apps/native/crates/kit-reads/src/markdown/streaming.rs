@@ -173,13 +173,14 @@ pub fn streamable(text: &str) -> String {
     }
     // The lines a table is still being started with wait until the rule under its first one is written: a line after it,
     // and it is sure, a table or not.
-    let rows = lines
-        .iter()
-        .rev()
+    // Cut just after a row's end, the line after it is there and empty: it says no more of the table than the row did
+    // (the web's shows a first row's pipes for that moment, and takes them back).
+    let ended = usize::from(lines.len() > 1 && lines.last() == Some(&""));
+    let rows = (lines[..lines.len() - ended].iter().rev())
         .take_while(|line| table_row(line))
         .count();
-    if (1..3).contains(&rows) {
-        lines.truncate(lines.len() - rows);
+    if (1..3 - ended).contains(&rows) {
+        lines.truncate(lines.len() - ended - rows);
     }
     let sure = lines.join("\n");
     // The paragraph being written: marks open in it are closed for now.
@@ -255,7 +256,14 @@ mod tests {
         let rowed = format!("{ruled}| Not lim");
         shows(&[
             ("Cases:\n\n| Case | First |", "Cases:\n"),
+            // Its first row ended, and nothing of the next yet.
+            ("Cases:\n\n| Case | First |\n", "Cases:\n"),
             ("Cases:\n\n| Case | First |\n| --- | -", "Cases:\n"),
+            // A line left empty after it, and it is no table.
+            (
+                "Cases:\n\n| Case | First |\n\n",
+                "Cases:\n\n| Case | First |\n\n",
+            ),
             (ruled, ruled),
             (&rowed, &rowed),
         ]);
