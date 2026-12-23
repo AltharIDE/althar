@@ -970,6 +970,9 @@ pub(super) fn items_in(block: &RoundBlock) -> Vec<String> {
                 of_round(settle, &mut items);
             }
         }
+        RoundBlock::Block(Block::Turn(turn)) => {
+            items.extend(turn.parts.iter().map(|part| part.id().to_owned()));
+        }
         RoundBlock::Block(Block::Lines(lines)) => {
             items.extend(lines.lines.iter().map(|line| line.id.clone()));
         }
