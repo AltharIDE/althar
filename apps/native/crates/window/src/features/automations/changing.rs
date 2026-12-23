@@ -7,10 +7,13 @@ use std::rc::Rc;
 use althar_client::Failed;
 use althar_contract::HeardAutomationDefinition;
 
+/// A change by its number, and what says why it couldn't be made.
+type Waited = (u64, async_channel::Receiver<Failed>);
+
 /// The last change on its way, if one is.
 #[derive(Clone, Default)]
 pub struct Changing {
-    last: Rc<RefCell<Option<(u64, async_channel::Receiver<Failed>)>>>,
+    last: Rc<RefCell<Option<Waited>>>,
     sent: Rc<Cell<u64>>,
 }
 

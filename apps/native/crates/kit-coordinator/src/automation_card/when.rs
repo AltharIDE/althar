@@ -335,7 +335,8 @@ impl Compared {
                 if keep.upgrade().is_none() {
                     return;
                 }
-                let gone = !whole.contains_focused(window, cx);
+                // Tab goes on to its match, which is still this line; pressed, its match opens a list, which isn't.
+                let gone = !window.last_input_was_keyboard() || !whole.contains_focused(window, cx);
                 if let Some(on_keep) = latest.read(cx).clone() {
                     on_keep(gone, window, cx);
                 }
@@ -429,7 +430,7 @@ impl Compared {
 
 impl When {
     /// What `compared` lacks: words, or a pattern that reads.
-    fn lacks(&self) -> Rc<dyn Fn(&AutomationLabel) -> Option<SharedString>> {
+    fn lacks(&self) -> AutomationWrong {
         let (none, wrong) = (self.text.no_filter, self.wrong.clone());
         Rc::new(move |compared| match compared.value.trim().is_empty() {
             true => Some(none.into()),
@@ -754,7 +755,7 @@ impl When {
         only: &AutomationOnly,
         state: &Entity<Kept>,
         lines: &[Line],
-        lacks: Rc<dyn Fn(&AutomationLabel) -> Option<SharedString>>,
+        lacks: AutomationWrong,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<El> {
