@@ -1140,7 +1140,9 @@ impl RenderOnce for YourWorkers {
             .element(draws(|story, pen, inks, labels| {
                 story.fleet(pen, inks, labels)
             }))
-            .when(!still, |figure| figure.element(pings(story, inks.live)))
+            .when(!still && shows, |figure| {
+                figure.element(pings(story, inks.live))
+            })
             .element(shade)
             .element(draws(|story, pen, inks, _| story.mac(pen, inks)));
         let figure = pause.into_iter().fold(figure, El::element);

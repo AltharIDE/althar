@@ -157,7 +157,7 @@ impl RenderOnce for CloudAccountPanel {
         el(&STYLES, "panel").child(row).when(offering, |panel| {
             let brings = SettingGroup::new(sub(&id, "brings"), t.brings);
             let brings = brings.class(&STYLES, "brings");
-            panel.element(brings.child(benefits(&id, Layout::Row, cx)))
+            panel.element(brings.child(benefits(&id, Layout::Row, window, cx)))
         })
     }
 }
