@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::frames::{self, Frames};
@@ -145,7 +147,7 @@ fn shows_scheme(page: PageId, dark: bool) -> ToHelper {
     let value = if dark { "dark" } else { "light" };
     let params = json!({ "features": [{ "name": "prefers-color-scheme", "value": value }] });
     let message =
-        json!({ "id": UNHEARD, "method": "Emulation.setEmulatedMedia", "params": params });
+        json!({ "id": unheard(), "method": "Emulation.setEmulatedMedia", "params": params });
     ToHelper::Devtools {
         page,
         message: message.to_string(),
@@ -417,10 +419,24 @@ impl Web {
                     "Page.setInterceptFileChooserDialog",
                     json!({ "enabled": true }),
                 ),
+                // A site that asks for a name and password (HTTP authentication) shows its own answer, as in Electron,
+                // where nothing gives one: left to Chrome's own code, the load ends for a prompt no windowless page has.
+                // Heard so only of what is held on its way: documents, each let on at once ([`lets_on`]).
+                (
+                    "Fetch.enable",
+                    json!({
+                        "patterns": [{
+                            "urlPattern": "http*",
+                            "resourceType": "Document",
+                            "requestStage": "Response",
+                        }],
+                        "handleAuthRequests": true,
+                    }),
+                ),
             ] {
                 process.send(&ToHelper::Devtools {
                     page,
-                    message: json!({ "id": UNHEARD, "method": method, "params": params })
+                    message: json!({ "id": unheard(), "method": method, "params": params })
                         .to_string(),
                 });
             }
@@ -583,6 +599,13 @@ impl Web {
                 }
             }
             FromHelper::Devtools { message, .. } => {
+                if message.contains("\"Fetch.")
+                    && let Ok(event) = serde_json::from_str::<Value>(&message)
+                    && let Some(devtools) = self.devtools(page_id)
+                    && lets_on(devtools, &event)
+                {
+                    return;
+                }
                 // A file input pressed in the page: the window is asked, as the helper's own handler would ask it.
                 if message.contains("Page.fileChooserOpened")
                     && let Ok(event) = serde_json::from_str::<Value>(&message)
@@ -633,6 +656,16 @@ impl Web {
                 locked(&self.inner.life).closed(Instant::now());
                 hear(FromHelper::Closed { page }.into());
             }
+            // A site that asked for a name and password before the page's DevTools were listening, as its very first load
+            // may be: loaded once more, they hear it ask.
+            FromHelper::Failed { page, code, .. }
+                if code == ASKED_WHO && !devtools.asked_who.swap(true, Ordering::SeqCst) =>
+            {
+                self.send(ToHelper::Move {
+                    page,
+                    to: "reload".into(),
+                });
+            }
             other => hear(other.into()),
         }
     }
@@ -658,7 +691,7 @@ impl Web {
                     self.send(ToHelper::Devtools {
                         page: *page,
                         message: json!({
-                            "id": UNHEARD,
+                            "id": unheard(),
                             "method": "DOM.setFileInputFiles",
                             "params": { "files": paths, "backendNodeId": input },
                         })
@@ -780,6 +813,8 @@ impl From<FromHelper> for PageEvent {
 
 #[derive(Default)]
 struct DevtoolsState {
+    /// A load that ended for a name and password was loaded once more.
+    asked_who: AtomicBool,
     next: AtomicU64,
     waiting: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
     listeners: Mutex<Vec<Sender<Value>>>,
@@ -859,10 +894,103 @@ fn gives_folder(devtools: &Devtools, input: i64, folder: &Path) {
 
 /// How often a call still waited for is asked whether to stop.
 const LOOKS: Duration = Duration::from_millis(25);
-/// The id of a DevTools call nothing waits on: its answer is dropped.
-const UNHEARD: u64 = i32::MAX as u64;
+/// Chromium's ERR_INVALID_AUTH_CREDENTIALS: how a load ends that Chrome's own code would have asked the person about.
+const ASKED_WHO: i32 = -338;
 /// The id of the call that asks what a pressed file input takes.
-const CHOOSER: u64 = UNHEARD - 1;
+const CHOOSER: u64 = i32::MAX as u64;
+
+/// The id of a DevTools call nothing waits on: its answer is dropped. Each its own, as Chromium refuses a call whose id one
+/// still under way has, and past any a waited-for call reaches.
+fn unheard() -> u64 {
+    const FIRST: u32 = 1 << 30;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    u64::from(FIRST + NEXT.fetch_add(1, Ordering::Relaxed) % (FIRST - 1))
+}
+
+/// Answers a site's ask for a name and password with the page it sent with it, less the ask: Chrome's own code ends a
+/// load whose answer asks, to put a prompt over it that no windowless page has.
+fn shows_answer(devtools: &Devtools, held: &Value) {
+    const WITHIN: Duration = Duration::from_secs(10);
+    let request = &held["requestId"];
+    let asks = |header: &&Value| {
+        let name = header["name"].as_str().unwrap_or_default();
+        // The body is given whole and plain, whatever it came as.
+        [
+            "www-authenticate",
+            "content-encoding",
+            "content-length",
+            "transfer-encoding",
+        ]
+        .iter()
+        .all(|one| !name.eq_ignore_ascii_case(one))
+    };
+    let headers = held["responseHeaders"].as_array();
+    let headers: Vec<&Value> = headers.into_iter().flatten().filter(asks).collect();
+    let shown = devtools
+        .call(
+            "Fetch.getResponseBody",
+            json!({ "requestId": request }),
+            WITHIN,
+        )
+        .and_then(|sent| {
+            let body = sent["body"].as_str().unwrap_or_default();
+            let body = match sent["base64Encoded"].as_bool() {
+                Some(true) => body.to_owned(),
+                _ => STANDARD.encode(body),
+            };
+            let answer = json!({
+                "requestId": request,
+                "responseCode": held["responseStatusCode"],
+                "responseHeaders": headers,
+                "body": body,
+            });
+            devtools.call("Fetch.fulfillRequest", answer, WITHIN)
+        });
+    if shown.is_err() {
+        // Said as a load that failed, then, rather than held for good.
+        let _ = devtools.call(
+            "Fetch.continueRequest",
+            json!({ "requestId": request }),
+            WITHIN,
+        );
+    }
+}
+
+/// Whether a document held on its way is a site's ask for a name and password.
+fn asks_who(held: &Value) -> bool {
+    let headers = held["responseHeaders"].as_array();
+    held["responseStatusCode"] == 401
+        && headers.into_iter().flatten().any(|header| {
+            let name = header["name"].as_str().unwrap_or_default();
+            name.eq_ignore_ascii_case("www-authenticate")
+        })
+}
+
+/// Lets a document held on its way go on, where the event says one is: as it came, but for a site's ask for a name and
+/// password, which is given none and shows what the site says to that. Whether the event was one.
+fn lets_on(devtools: Devtools, event: &Value) -> bool {
+    let held = &event["params"];
+    let request = &held["requestId"];
+    let (method, params) = match event["method"].as_str() {
+        Some("Fetch.authRequired") => (
+            "Fetch.continueWithAuth",
+            json!({ "requestId": request, "authChallengeResponse": { "response": "CancelAuth" } }),
+        ),
+        Some("Fetch.requestPaused") if asks_who(held) => {
+            let held = held.clone();
+            std::thread::spawn(move || shows_answer(&devtools, &held));
+            return true;
+        }
+        Some("Fetch.requestPaused") => ("Fetch.continueRequest", json!({ "requestId": request })),
+        _ => return false,
+    };
+    let message = json!({ "id": unheard(), "method": method, "params": params });
+    devtools.web.send(ToHelper::Devtools {
+        page: devtools.page,
+        message: message.to_string(),
+    });
+    true
+}
 
 /// What an element says for an attribute, none where it hasn't it.
 fn attribute<'a>(element: &'a Value, named: &str) -> Option<&'a str> {
