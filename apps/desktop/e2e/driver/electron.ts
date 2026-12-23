@@ -633,9 +633,10 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     },
     dropConnection: () =>
       electronApp.evaluate(({ app }) => {
-        const connection = app.getAppMetrics().find((metric) => metric.name === 'Althar workspace connection')
-        if (connection === undefined) throw new Error('No dedicated workspace connection process')
-        process.kill(connection.pid, 'SIGTERM')
+        // Each has a process of its own: the window's, and what hears the workspace for its notifications.
+        const connections = app.getAppMetrics().filter((metric) => metric.name === 'Althar workspace connection')
+        if (connections.length === 0) throw new Error('No dedicated workspace connection process')
+        for (const { pid } of connections) process.kill(pid, 'SIGTERM')
       }),
     power: (phase) => electronApp.evaluate(({ powerMonitor }, phase) => void powerMonitor.emit(phase), phase),
     close: async () => {

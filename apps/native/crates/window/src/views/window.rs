@@ -889,6 +889,11 @@ impl WindowView {
     pub fn set_parked(&mut self, parked: bool, cx: &mut Context<WindowView>) {
         if self.parked != parked {
             self.parked = parked;
+            for screen in self.screens.values() {
+                if let Screen::Thread(thread) = screen {
+                    thread.update(cx, |thread, _| thread.set_parked(parked));
+                }
+            }
             self.sync(cx);
             cx.notify();
         }
