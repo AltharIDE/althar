@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 02:38:39 +0000
-Subject: [PATCH] What shows in turn doesn't show all at once
+Subject: [PATCH 98/98] What shows in turn doesn't show all at once
 
 Pictures shown one after another by a loop each all showed where the
 scene had yet to move them, as in a picture taken of the window, or

@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 02:11:05 +0000
-Subject: [PATCH] Tab goes on from where focus was, and shows what it reaches
+Subject: [PATCH 97/98] Tab goes on from where focus was, and shows what it
+ reaches
 
 As a browser's does. Where the element focused went from the window, or was blurred, the next Tab goes on from its place
 among those left, where it started again at the first. And what Tab reaches is scrolled into view: to the nearest edge
@@ -119,7 +120,7 @@ index 67eb2c6..4a549bb 100644
  pub use scrollbars::{
      ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver, scrollbars_over,
 diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
-index 7fcc258..3074826 100644
+index 2722295..da2443c 100644
 --- a/gpui/src/elements/scrollbars.rs
 +++ b/gpui/src/elements/scrollbars.rs
 @@ -805,12 +805,13 @@ impl DrawnScrollbars {
@@ -452,7 +453,7 @@ index 85c65f5..2808fef 100644
          assert_eq!(tab_index_map.next(Some(&first.id)), Some(second.clone()));
          assert_eq!(tab_index_map.prev(Some(&first.id)), Some(second));
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 9f51538..aa7086c 100644
+index 4aca3a2..d5ca124 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -23,11 +23,11 @@ use crate::{
@@ -472,8 +473,8 @@ index 9f51538..aa7086c 100644
      prelude::*,
      px, rems,
      scene::{Fade, Ink},
-@@ -1670,6 +1670,9 @@ pub struct Window {
-     pub(crate) refreshing: bool,
+@@ -1672,6 +1672,9 @@ pub struct Window {
+     refresh_once_drawn: bool,
      pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
      pub(crate) focus: Option<FocusId>,
 +    /// What was focused last and is still in the window, and, once it has gone, what was around it.
@@ -482,8 +483,8 @@ index 9f51538..aa7086c 100644
      focus_enabled: bool,
      /// Incremented every time focus moves. Used to invalidate a
      /// pending keyboard activation state when focus changes.
-@@ -3076,6 +3079,8 @@ impl Window {
-             refreshing: false,
+@@ -3079,6 +3082,8 @@ impl Window {
+             refresh_once_drawn: false,
              activation_observers: SingleSubscriberSet::new(),
              focus: None,
 +            tabbed_at: None,
@@ -491,7 +492,7 @@ index 9f51538..aa7086c 100644
              focus_enabled: true,
              focus_generation: 0,
              pending_input: None,
-@@ -3327,6 +3332,17 @@ impl Window {
+@@ -3333,6 +3338,17 @@ impl Window {
              .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
      }
  
@@ -509,7 +510,7 @@ index 9f51538..aa7086c 100644
      /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
      /// previously focused element that can still receive focus, making it a suitable target
      /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
-@@ -3381,8 +3397,42 @@ impl Window {
+@@ -3387,8 +3403,42 @@ impl Window {
              return;
          }
  
@@ -554,7 +555,7 @@ index 9f51538..aa7086c 100644
          }
      }
  
-@@ -3392,8 +3442,10 @@ impl Window {
+@@ -3398,8 +3448,10 @@ impl Window {
              return;
          }
  
@@ -567,7 +568,7 @@ index 9f51538..aa7086c 100644
          }
      }
  
-@@ -4760,6 +4812,7 @@ impl Window {
+@@ -4772,6 +4824,7 @@ impl Window {
          self.layout_engine.as_mut().unwrap().clear();
          self.text_system().finish_frame();
          self.next_frame.finish(&mut self.rendered_frame);
@@ -575,7 +576,7 @@ index 9f51538..aa7086c 100644
  
          self.invalidator.set_phase(DrawPhase::Focus);
          let previous_focus_path = self.rendered_frame.focus_path();
-@@ -10023,8 +10076,10 @@ mod tests {
+@@ -10048,8 +10101,10 @@ mod tests {
  
      use smallvec::SmallVec;
  
@@ -587,7 +588,7 @@ index 9f51538..aa7086c 100644
      use crate::{
          AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
          ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
-@@ -11367,6 +11422,123 @@ mod tests {
+@@ -11435,6 +11490,123 @@ mod tests {
          );
      }
  

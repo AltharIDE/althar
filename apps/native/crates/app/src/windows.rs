@@ -779,6 +779,8 @@ impl Shell {
         let asked = self.windows.open.borrow().is_empty() && self.quit_state.window_closed();
         let quitting = self.quitting.get();
         for window in &gone {
+            let id = window.handle.window_id().as_u64();
+            self.services.reports().window_gone(id);
             if self.windows.active.get() == Some(window.handle.window_id()) {
                 self.windows.active.set(None);
             }

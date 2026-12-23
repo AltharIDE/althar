@@ -15,6 +15,7 @@ use crate::agent::Agent;
 use crate::beside::{Beside, arrived, locked};
 use crate::devices::{Viewport, device_of};
 use crate::picked::{BoxRect, CROP_MARGIN, CROP_TALLEST, Picked, crop_of, picked_of, scaled};
+use crate::web::Holding;
 
 /// How long the person may take to press something: past it, pointing lets go.
 const POINTS_FOR: Duration = Duration::from_secs(60 * 60);
@@ -92,6 +93,17 @@ impl Beside {
 
     /// Points at the owner's page: the element the person presses; none where they stopped, or it is pointed at already.
     pub fn person_point(&self, owner: &str) -> Option<Pointed> {
+        self.person_points_with(owner, self.holds(owner))
+    }
+
+    /// Holds back what the person does in the owner's page: taken as they ask to point, so a press they make at once, before
+    /// the page points, picks what it lands on and isn't the page's.
+    pub fn holds(&self, owner: &str) -> Option<Holding> {
+        self.page_of(owner).map(|page| self.web().holds(page))
+    }
+
+    /// Points as [`Beside::person_point`] does, letting what was held back go once the page points, or can't.
+    pub fn person_points_with(&self, owner: &str, holding: Option<Holding>) -> Option<Pointed> {
         let (page, standing) = self.held(owner)?;
         {
             let mut standing = locked(&standing);
@@ -105,7 +117,7 @@ impl Beside {
         self.touches(owner, false);
         let picked = self.web().devtools(page).and_then(|devtools| {
             let agent = Agent::new(&devtools, self.overlay(), self.mac());
-            let said = agent.ask_overlay("point", &[], POINTS_FOR).ok()?;
+            let said = (agent.overlay_at("point", POINTS_FOR, move || drop(holding))).ok()?;
             picked_of(&said)
         });
         let pointed = picked.and_then(|picked| self.pictured(owner, picked));

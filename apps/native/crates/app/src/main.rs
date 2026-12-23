@@ -24,6 +24,7 @@ mod dictation;
 mod displays;
 mod dock;
 mod edge;
+mod editor_icons;
 mod editors_elsewhere;
 mod elsewhere;
 mod elsewhere_host;
@@ -347,7 +348,7 @@ fn main() {
         // dark desktop.
         if cfg!(target_os = "linux")
             && chosen == "system"
-            && let Some(scheme) = kept_scheme_in(&profile).read()
+            && let Some(scheme) = kept_scheme_in(&profile).read().or_else(first_scheme)
         {
             window_host::show_scheme(scheme, cx);
         }
@@ -1233,6 +1234,7 @@ impl Shell {
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
         pages::quitting();
+        self.chrome.stop();
         self.services.log().info("Althar quitting", &[]);
         self.here.close();
         self.elsewhere.close();
@@ -1376,6 +1378,16 @@ fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+/// The desktop's scheme on a first launch, which kept none: once the portal says it, a moment at most.
+fn first_scheme() -> Option<althar_shell::windows::scheme::Scheme> {
+    #[cfg(target_os = "linux")]
+    return althar_shell::windows::portal::first_scheme(
+        althar_shell::windows::scheme::FIRST_SCHEME_WAIT,
+    );
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 /// How often this thread is asked for a turn, to hear how late it gives one.
