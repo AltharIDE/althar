@@ -547,9 +547,9 @@ fn add_tile(
 /// A module's page in the panel: the way back (named `back`), its title, and what it holds.
 pub(super) fn detail(
     id: &ElementId,
-    title: &str,
+    // Its title, and what it says beside it.
+    (title, aside): (&str, &'static str),
     back: &'static str,
-    aside: &'static str,
     on_back: Option<Then>,
     children: Vec<AnyElement>,
     window: &mut Window,
