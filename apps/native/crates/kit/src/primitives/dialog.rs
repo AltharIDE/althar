@@ -307,7 +307,7 @@ impl RenderOnce for Dialog {
         let id = self.id.clone();
         let props = self.props;
         let open = self.open;
-        let kept = window.use_keyed_state((id.clone(), "dialog"), cx, |window, cx| {
+        let kept = window.use_passing_state((id.clone(), "dialog"), cx, |window, cx| {
             // Taken away while open, as a part drawn only while it is asked is, it gives focus back too, as Radix's does
             // as it unmounts: unless what is drawn now has taken it.
             let me = cx.entity();

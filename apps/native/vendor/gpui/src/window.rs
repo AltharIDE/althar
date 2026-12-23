@@ -1780,6 +1780,8 @@ pub struct Window {
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
     /// What the scene moves by, and since when: for a picture of it, taken with no app at hand.
     scene_clock: (crate::BackgroundExecutor, Instant),
+    /// The views whose states are held while they aren't drawn.
+    pub(crate) held: crate::kept::Holding,
     /// How many frames it has shown.
     presented: usize,
     /// Who hears how long each frame and each press took ([`Window::on_took`]).
@@ -2291,6 +2293,8 @@ struct PendingInput {
 
 pub(crate) struct ElementStateBox {
     pub(crate) inner: Box<dyn Any>,
+    /// It goes with the first frame it isn't in, whoever holds the others ([`Window::use_passing_state`]).
+    pub(crate) passing: bool,
     #[cfg(debug_assertions)]
     pub(crate) type_name: &'static str,
 }
@@ -3227,6 +3231,7 @@ impl Window {
             needs_present,
             scene_animation_interval,
             scene_clock: (cx.background_executor().clone(), cx.synced_animation_epoch),
+            held: Default::default(),
             presented: 0,
             took: None,
             presses: SmallVec::new(),
@@ -5185,6 +5190,8 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.held
+            .end_frame(&mut self.next_frame, &mut self.rendered_frame);
         self.keep_tab_place();
 
         self.invalidator.set_phase(DrawPhase::Focus);
@@ -6679,9 +6686,19 @@ impl Window {
         cx: &mut App,
         init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
     ) -> Entity<S> {
+        self.use_state_as(key.into(), false, cx, init)
+    }
+
+    fn use_state_as<S: 'static>(
+        &mut self,
+        key: ElementId,
+        passing: bool,
+        cx: &mut App,
+        init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
+    ) -> Entity<S> {
         let current_view = self.current_view();
-        self.with_global_id(key.into(), |global_id, window| {
-            window.with_element_state(global_id, |state: Option<Entity<S>>, window| {
+        self.with_global_id(key, |global_id, window| {
+            window.with_state_as(global_id, passing, |state: Option<Entity<S>>, window| {
                 if let Some(state) = state {
                     (state.clone(), state)
                 } else {
@@ -6691,6 +6708,17 @@ impl Window {
                 }
             })
         })
+    }
+
+    /// [`Self::use_keyed_state`], for what does something only while it is seen, or by being let go of: it goes with the first
+    /// frame it isn't in, where a view that isn't drawn has its states held ([`Kept::holding`](crate::Kept::holding)).
+    pub fn use_passing_state<S: 'static>(
+        &mut self,
+        key: impl Into<ElementId>,
+        cx: &mut App,
+        init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
+    ) -> Entity<S> {
+        self.use_state_as(key.into(), true, cx, init)
     }
 
     /// Use a piece of state that exists as long this element is being rendered in consecutive frames, without needing to specify a key
@@ -6724,6 +6752,32 @@ impl Window {
     where
         S: 'static,
     {
+        self.with_state_as(global_id, false, f)
+    }
+
+    /// [`Self::with_element_state`], for a state that goes with the first frame it isn't in, as [`Self::use_passing_state`]'s.
+    pub fn with_passing_state<S, R>(
+        &mut self,
+        global_id: &GlobalElementId,
+        f: impl FnOnce(Option<S>, &mut Self) -> (R, S),
+    ) -> R
+    where
+        S: 'static,
+    {
+        self.with_state_as(global_id, true, f)
+    }
+
+    /// [`Self::with_element_state`], whose state, where it is made, is a `passing` one or not.
+    #[inline(always)]
+    pub(crate) fn with_state_as<S, R>(
+        &mut self,
+        global_id: &GlobalElementId,
+        passing: bool,
+        f: impl FnOnce(Option<S>, &mut Self) -> (R, S),
+    ) -> R
+    where
+        S: 'static,
+    {
         self.invalidator.debug_assert_paint_or_prepaint();
 
         let (key, state) = self.take_element_state(global_id, TypeId::of::<S>());
@@ -6731,6 +6785,7 @@ impl Window {
         if let Some(any) = state {
             let ElementStateBox {
                 inner,
+                passing: was_passing,
                 #[cfg(debug_assertions)]
                 type_name,
             } = any;
@@ -6766,6 +6821,7 @@ impl Window {
                 key,
                 ElementStateBox {
                     inner: state_box,
+                    passing: was_passing,
                     #[cfg(debug_assertions)]
                     type_name,
                 },
@@ -6777,6 +6833,7 @@ impl Window {
                 key,
                 ElementStateBox {
                     inner: Box::new(Some(state)),
+                    passing,
                     #[cfg(debug_assertions)]
                     type_name: std::any::type_name::<S>(),
                 },
@@ -10441,7 +10498,8 @@ impl Window {
             .next_frame
             .element_states
             .remove(&key)
-            .or_else(|| self.rendered_frame.element_states.remove(&key));
+            .or_else(|| self.rendered_frame.element_states.remove(&key))
+            .or_else(|| self.held.take(&key));
         (key, state)
     }
 
