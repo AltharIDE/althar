@@ -12,7 +12,7 @@ pub mod install;
 pub mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,8 @@ pub trait UpdaterPort: Send + Sync {
     /// Has the update in place open as the new version once it is installed, which happens as the app quits: the caller
     /// quits it. An error is why it can't be installed.
     fn install(&self) -> Result<(), String>;
+    /// The person carried on after all: quitting later installs the update, and opens nothing.
+    fn stays(&self);
     /// Waits out the runtime's gathering of changes, so work that began just before the person pressed Restart has
     /// said so.
     fn settle(&self);
@@ -90,6 +92,10 @@ impl<T: Fn(&str, Option<f64>) + Send + Sync> UpdaterPort for Timed<T> {
         self.port.install()
     }
 
+    fn stays(&self) {
+        self.port.stays();
+    }
+
     fn settle(&self) {
         self.port.settle();
     }
@@ -102,6 +108,8 @@ struct State {
     restarting: bool,
     restart_failed: Option<String>,
     told: UpdateGlance,
+    /// Those a check answers as soon as a version it found is coming down.
+    coming: Vec<mpsc::Sender<()>>,
 }
 
 impl State {
@@ -137,6 +145,7 @@ impl Updating {
             restarting: false,
             restart_failed: None,
             told: UpdateGlance::default(),
+            coming: Vec::new(),
         };
         let told = state.glance();
         Updating {
@@ -183,6 +192,9 @@ impl Updating {
                 state.update = Update::Downloading {
                     version: version.to_owned(),
                 };
+            }
+            for waiting in state.coming.drain(..) {
+                let _ = waiting.send(());
             }
         });
     }
@@ -240,6 +252,36 @@ impl Updating {
             self.failed(&why);
         }
         self.update()
+    }
+
+    /// [`Self::check`] as the person asks for it: answered as soon as a newer version is coming down, which goes on
+    /// coming. Blocking until then.
+    pub fn check_until_coming(&self) -> Update {
+        let (said, hears) = mpsc::channel();
+        self.state().coming.push(said.clone());
+        let this = self.clone();
+        let looking = thread::Builder::new()
+            .name("althar-update-check".into())
+            .spawn(move || {
+                this.check();
+                let _ = said.send(());
+            });
+        match looking {
+            Ok(_) => {
+                let _ = hears.recv();
+                self.update()
+            }
+            Err(_) => self.check(),
+        }
+    }
+
+    /// Quit asked what it would stop, on the way to a restart, and the person carried on: the update stays ready.
+    pub fn stays(&self) {
+        let mut was = false;
+        self.change(|state| was = std::mem::take(&mut state.restarting));
+        if was {
+            self.port.stays();
+        }
     }
 
     /// Restarts into the update the person asked for: only one in place, and never while work runs, or while the
@@ -383,10 +425,17 @@ impl Updates {
         self.updating.as_ref().is_some_and(Updating::restart)
     }
 
+    /// Althar goes on, a restart into an update asked for or not ([`Updating::stays`]).
+    pub fn stays(&self) {
+        if let Some(updating) = &self.updating {
+            updating.stays();
+        }
+    }
+
     /// Checks now, for the app menu's and About's Check for updates: what its dialog says. Blocking.
     pub fn check_now(&self, version: &str) -> Option<CheckSaid> {
         let updating = self.updating.as_ref()?;
-        let found = updating.check();
+        let found = updating.check_until_coming();
         Some(check_said(&found, updating.glance().working, version))
     }
 
@@ -501,6 +550,9 @@ mod tests {
                 }
             }
         }
+        fn stays(&self) {
+            self.installed.fetch_sub(1, Ordering::SeqCst);
+        }
         fn settle(&self) {
             if let Some(settle) = self.on_settle.lock().unwrap().take() {
                 settle();
@@ -554,6 +606,49 @@ mod tests {
             told.lock().unwrap().last(),
             Some(&glance(Some("0.1.1"), false, true, None))
         );
+    }
+
+    #[test]
+    fn a_check_answers_as_the_version_it_found_starts_to_come_down() {
+        let (updates, port, _) = updating();
+        let (arrives, arrived) = mpsc::channel();
+        let arrived = Mutex::new(arrived);
+        *port.check.lock().unwrap() = Some(Box::new(move |updates| {
+            updates.checking();
+            updates.available("0.1.1");
+            let _ = arrived.lock().unwrap().recv();
+            updates.staged();
+            Ok(())
+        }));
+        let version = "0.1.1".to_owned();
+        assert_eq!(
+            updates.check_until_coming(),
+            Update::Downloading { version }
+        );
+        // It goes on coming; and with nothing newer, the check says so once it is over.
+        arrives.send(()).unwrap();
+        let (none, port, _) = updating();
+        *port.check.lock().unwrap() = Some(Box::new(|updates| {
+            updates.checking();
+            updates.none();
+            Ok(())
+        }));
+        assert_eq!(none.check_until_coming(), Update::None);
+    }
+
+    #[test]
+    fn carried_on_at_quits_question_the_update_stays_ready_to_restart_into() {
+        let (updates, port, _) = updating();
+        updates.working(false);
+        updates.available("0.1.1");
+        updates.staged();
+        // Nothing asked: nothing to take back.
+        updates.stays();
+        assert!(updates.restart());
+        updates.stays();
+        assert_eq!(port.installed.load(Ordering::SeqCst), 0);
+        assert_eq!(updates.glance(), glance(Some("0.1.1"), false, false, None));
+        assert!(updates.restart());
     }
 
     #[test]

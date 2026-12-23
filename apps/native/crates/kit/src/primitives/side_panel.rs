@@ -134,7 +134,7 @@ impl RenderOnce for SidePanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let text = &words().kit.primitives.side_panel;
-        let kept = window.use_keyed_state((id.clone(), "panel"), cx, |window, cx| {
+        let kept = window.use_passing_state((id.clone(), "panel"), cx, |window, cx| {
             let handle = window.window_handle();
             // Gone, it gives focus back to where it was as it opened.
             cx.on_release(move |kept: &mut Kept, cx| {

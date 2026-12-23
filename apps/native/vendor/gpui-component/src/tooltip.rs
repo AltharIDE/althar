@@ -355,7 +355,7 @@ pub(crate) trait ManagedTooltipExt:
             // drops it after a frame that no longer contains the trigger.
             let pointer = window.mouse_position();
             let (lifetime, moved) =
-                window.with_element_state(&id, |state: Option<TooltipLifetime>, _| {
+                window.with_passing_state(&id, |state: Option<TooltipLifetime>, _| {
                     let state = state.unwrap_or_default();
                     // The tooltip is anchored to the bounds the pointer
                     // entered, so a trigger that moved away from under it

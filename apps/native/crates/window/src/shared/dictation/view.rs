@@ -101,7 +101,8 @@ pub fn dictating(
 ) -> Composer {
     let Some(voice) = voice else { return composer };
     let id = SharedString::from(format!("dictating-{}", voice.key()));
-    window.use_keyed_state(id, cx, |_, _| voice.show());
+    // Shown while its screen is: away from it, a pill carries what is said.
+    window.use_passing_state(id, cx, |_, _| voice.show());
     let session = voice.dictations().session(voice.key());
     let written = voice.dictations().drafts().text(voice.key());
     let state = voice.tray();

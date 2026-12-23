@@ -3,6 +3,7 @@
 
 #[cfg(feature = "views")]
 pub mod card_of;
+pub mod changing;
 pub mod model;
 pub mod schedule;
 pub mod thread;

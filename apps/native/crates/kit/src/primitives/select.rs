@@ -909,8 +909,9 @@ impl RenderOnce for SearchTrigger {
 }
 
 /// Given to the control a settings row holds: a select there is never wider than what it stands in
-/// (`.rowControl > [style*='width']`), which a row can't say of an element made already.
-pub struct GivesWidthUp;
+/// (`.rowControl > [style*='width']`), which a row can't say of an element made already. `false` for one that is in
+/// something else there, which keeps its width.
+pub struct GivesWidthUp(pub bool);
 
 /// `.trigger` with its variant: what both fields are, before what they hold.
 fn trigger_el(props: &SelectProps, open: bool) -> El {
@@ -925,10 +926,10 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
         )
         .attr("data-state", if open { "open" } else { "closed" })
         .when_some(props.width, |el, width| {
-            el.style("width", format!("{width}px"))
-                .when(provided::<GivesWidthUp>().is_some(), |el| {
-                    el.style("max-width", "100%")
-                })
+            el.style("width", format!("{width}px")).when(
+                provided::<GivesWidthUp>().is_some_and(|gives| gives.0),
+                |el| el.style("max-width", "100%"),
+            )
         })
 }
 

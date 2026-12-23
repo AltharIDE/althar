@@ -279,7 +279,7 @@ chooses to; it is written with no GPUI in it so it can be.
   (`e2e/lessMotion.spec.ts`). **A known difference:** Windows' contrast themes.
   Chromium puts a page in the theme's own colours by itself (forced colours);
   Althar asks for nothing there and has no style for it, and the native app
-  keeps its own colours.
+  keeps its own colours. The others are in [what is left](native/left.md).
 - **And what main does that no screen shows:** telemetry and crash reports;
   the lag and frame logs; Linux's window chrome per desktop; file pickers
   through portals; the login item; the seasonal icons and the dock badge;
@@ -570,8 +570,8 @@ A native release then, on a tag or by hand as any release is:
 1. **Is refused before anyone is asked to approve it** unless the last Electron release has every migration of its store
    (`storeKnown.ts`; today it names nine that 0.12.1 lacks, so an Electron 0.13 comes first), the web engine's archives it pins
    are on CEF's CDN with the pinned length and SHA-256 (`webEngine.ts`: they are fetched on first use, and are in no package),
-   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`. Nothing starts those two on main: run
-   them by hand on the commit (`gh workflow run native.yml`, and `native-package.yml`) before its tag.
+   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`
+   ([what starts them](#what-starts-the-native-suites-before-a-tag)).
 2. **Is built in the jobs Electron's is built in**, in the same `release` environment, with the same secrets and variables and
    no other. A Mac's two builds are signed by the Developer ID in the job's keychain, notarized, stapled and held to Gatekeeper
    by the script that holds Electron's (`apps/desktop/scripts/release.ts --native`). Windows' is unsigned, as Electron's is. The
@@ -583,6 +583,18 @@ A native release then, on a tag or by hand as any release is:
    out of the feed. The draft is made only once every system's are together.
 
 `native-package.yml` runs all of that without secrets, a Mac's two builds and their one feed included, less the signing.
+
+#### What starts the native suites before a tag
+
+`release.yml` wants both on the very commit that is tagged, and no pull request pays for either:
+
+- **`native-package.yml` runs every night on main**, three jobs of up to an hour or so: tag the commit the night passed on, and
+  its packages are tried already.
+- **`native.yml`'s specs run by hand** (`gh workflow run native.yml --ref main`, or the release branch for a patch): dozens of
+  jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
+  `firstNative` names a version, they belong in the night too: add the same `schedule` there, and `schedule` beside
+  `workflow_dispatch` in the `if` of its jobs that want one.
+- **A patch on a release branch** has no night of its own: both are run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
 
@@ -607,6 +619,11 @@ Found while porting, and a change to the product apart from the port: each is pr
   `git` first on the PATH that sleeps and writes down what it is asked, and `bun run budget ten-tasks`.
 - **The web finder's box never grows, glides or fades**, though `morph.ts` says it does: its refs are empty when the
   effect runs. The native finder does as the web one shows. Decide whether it should, once there is one app.
+- **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
+  where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
+  letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the
+  app, its dictionaries for them 1.8 MB, and the one for Chinese and Japanese, by which Ctrl+Backspace would take a
+  word as Chrome's does, 2 MB (`icu_segmenter_data` 2.1.1). None is in the app; the owner decides whether one is worth it.
 
 ## Where it stands
 
@@ -630,7 +647,7 @@ kit's words until the kit's dialog is ported, the in-tray notice once), draws
 the mark for the panel's shade, and starts in the background when opened at
 login. `desktop.ts` and `desktopChrome.ts` are ported, but the window keeps
 the system's frame until the kit's `WindowButtons` and `TitleBar` are. A draft
-link's task goes into its project's composer, text zoom steps as Chromium's,
+link's task goes into its project's composer, text zoom steps as the View menu's in Electron,
 and a Mac's Dock shows the chosen icon and the waiting count. Not yet: the
 edge's screen in the sheet (it comes in through `Edge::draw_with`) and the
 sheet beside the mark, the island round a Mac's notch (the GPUI patch it needs
@@ -665,15 +682,37 @@ a machine without a graphics card needs. The budget leaves out only that
 driver's files: in an hour's use of both apps it also held about 60 MB of
 the window's heap and 78 MB it keeps as a graphics card's memory, which a
 real card's driver keeps off the window's figure. The budget stays as it is.
-Not yet:
-the artifact's room (saving and downloading a whole version), and a comment on
-part of a canvas's document.
+What a person
+can still meet that Electron does and the native app doesn't is
+[listed](native/left.md), line by line, each taken out as it is closed.
 
 An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
 in both apps. With a page open, native holds about 335 MB and its helper
 420, Electron 555 in all; closed, the helper goes 30 seconds after and native
-holds 340, Electron 450. While a page shows, native is then the heavier, by a
-Chromium of its own. A page that moves is shown by putting its next frame in
+holds 340, Electron 450.
+
+A known cost: while a page shows, native is the heavier, by a Chromium of its
+own. Of a plain page's 323 MB, 239 was Chromium's program, mapped from its
+file, which nothing here makes smaller and the system drops first where it is
+short; 87 was memory the helper wrote. Two processes for Chrome's own
+extensions and one kept ready for a page to come took part of it: without them
+it writes 65 MB, and in the app the helper takes 354 MB where it took 403, 378
+for a page that moves where it took 425. Going to another site takes no
+longer. The network's process stays apart: in the browser's own it would take
+16 MB less, and what a page kept was no longer cleared as it closed. The
+window itself takes 26 MB more with a page open and gives 7 back; the rest is
+taken once, however many pages follow.
+
+An hour on the board with twenty tasks changing (sixteen at work at once, 19,000
+items) is flat too: native's window 277 MB, Electron's 380. At rest each takes
+about 2% of a core; as the tasks change, the window's thread takes 4%, and
+Electron's page 9 to 13. The software driver takes 60 to 70% more in native, to
+draw the window whole fifteen times a second for a running task's dot. The
+runtime went from 433 to 490 MB on Node 24, where Electron's kept to 300: V8's
+young generation, now kept small ([the gates](../research/native-gates.md)),
+and pointers Node doesn't compress.
+
+A page that moves is shown by putting its next frame in
 the last one's place: the window's thread takes 7% of a core for a canvas
 drawn twenty times a second, where it took 69% as each frame had the whole
 window drawn. The software driver still draws each frame whole, so on Linux

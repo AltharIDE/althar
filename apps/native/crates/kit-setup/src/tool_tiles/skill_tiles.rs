@@ -23,6 +23,7 @@ use gpui_kit::{
 
 use super::{
     STYLES,
+    server_sheet::SheetGone,
     tool_parts::{
         AddTile, TileGrid, TileLine, TileTone, TilesFailed, TilesLoading, ToolGroup, ToolPlace,
         ToolTile, ToolsEmpty, project_name, reach_of,
@@ -234,13 +235,22 @@ impl SkillTiles {
             .as_ref()
             .and(open_id.as_ref())
             .and_then(|open| self.skills.iter().find(|one| &one.id == open));
+        // The skill last opened, whose sheet may have been asking something as it went.
+        let last = window.use_keyed_state((id.clone(), "last-opened"), cx, |_, _| None);
+        let back: Do = {
+            let set_open = set_open.clone();
+            Rc::new(move |window, cx| set_open(None, window, cx))
+        };
         if let (Some(skill), Some(sheet)) = (opened, &self.sheet) {
-            let back: Do = {
-                let set_open = set_open.clone();
-                Rc::new(move |window, cx| set_open(None, window, cx))
-            };
+            last.update(cx, |last, _| *last = Some(skill.clone()));
             return root.element(sheet(skill, back)).into_any_element();
         }
+        let root = match (last.read(cx).clone(), &self.sheet) {
+            (Some(skill), Some(sheet)) => {
+                root.element(Provide::new(Rc::new(SheetGone), sheet(&skill, back)))
+            }
+            _ => root,
+        };
         if self.loading {
             return root
                 .element(TilesLoading::new((id, "loading"), tw.loading))
@@ -515,5 +525,77 @@ impl SkillTiles {
             );
         }
         lists.root(body).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::IntoElement as _;
+
+    use super::{SkillTileModel, SkillTiles, ToolSyncModel};
+    use crate::{
+        harness::{after, app, frame, named, open, painted, press},
+        tool_tiles::SkillSheet,
+    };
+
+    /// Removing a skill takes its sheet away as it asks, and the dialog with it: it leaves a copy fading, which
+    /// answers nothing, and then nothing.
+    #[test]
+    fn a_dialog_taken_away_with_its_sheet_leaves_a_copy_fading() {
+        let skill: SkillTileModel = serde_json::from_value(serde_json::json!({
+            "id": "tag", "name": "tag", "about": "Tags it.", "roles": [], "offIn": [],
+            "repository": null, "here": {}, "home": null, "from": "o/r", "update": false,
+        }))
+        .unwrap();
+        let skills = Rc::new(RefCell::new(vec![skill]));
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let removes = skills.clone();
+            let sync = ToolSyncModel {
+                on: false,
+                targets: Vec::new(),
+                changes: None,
+                errors: None,
+            };
+            SkillTiles::new(
+                "skills",
+                skills.borrow().clone(),
+                Vec::new(),
+                Vec::new(),
+                sync,
+            )
+            .default_open(Some("tag".into()))
+            .sheet(move |skill, back| {
+                let removes = removes.clone();
+                SkillSheet::new(
+                    "sheet",
+                    skill.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                    move |w, cx| back(w, cx),
+                )
+                .on_remove(move |window, _| {
+                    removes.borrow_mut().clear();
+                    window.refresh();
+                })
+                .into_any_element()
+            })
+            .into_any_element()
+        });
+        let button = gpui_kit::Role::Button;
+        press("Remove…", cx);
+        after(Duration::from_millis(400), cx);
+        press("Remove", cx);
+        after(Duration::from_millis(40), cx);
+        assert!(painted(cx).contains("Remove tag?"));
+        assert!(
+            named(cx, button, "Remove").is_none(),
+            "the copy answers nothing"
+        );
+        after(Duration::from_millis(200), cx);
+        frame(cx);
+        assert!(!painted(cx).contains("Remove tag?"));
     }
 }

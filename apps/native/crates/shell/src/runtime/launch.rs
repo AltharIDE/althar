@@ -22,6 +22,11 @@ use crate::resources;
 #[cfg(unix)]
 pub const CONTROL_FD: i32 = 3;
 
+/// Keeps V8's young generation to 4 MB a half, the runtime's threads' too: Node 24's V8 lets each grow to 48 MB in all and
+/// never gives it back, 60 MB with nothing running and more while tasks do (docs/research/native-gates.md). A newer
+/// Node's V8 gives it back by itself.
+const YOUNG: &str = "--max-semi-space-size=4";
+
 /// What Node is called, on the PATH.
 const NODE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 
@@ -254,7 +259,7 @@ fn launching_on(
     }
     // Trusting the certificates the system does, as Chromium's network did; following the proxy the system says, where
     // it says one (proxy.rs).
-    let mut args: Vec<OsString> = vec!["--use-system-ca".into()];
+    let mut args: Vec<OsString> = vec!["--use-system-ca".into(), YOUNG.into()];
     if proxy.follow {
         args.push("--use-env-proxy".into());
     }
@@ -510,7 +515,7 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(launched.args, ["--use-system-ca", "/b/runtime.js"]);
+        assert_eq!(launched.args, ["--use-system-ca", YOUNG, "/b/runtime.js"]);
     }
 
     #[test]
@@ -615,7 +620,7 @@ mod tests {
         );
         assert_eq!(
             system.args,
-            ["--use-system-ca", "--use-env-proxy", "/b/runtime.js"]
+            ["--use-system-ca", YOUNG, "--use-env-proxy", "/b/runtime.js"]
         );
         assert_eq!(
             said(&system, "HTTPS_PROXY").as_deref(),
@@ -638,7 +643,7 @@ mod tests {
         assert_eq!(given, expected);
         // The system says none: Node goes direct, and the person's variables stay as they were, for what it starts.
         let direct = launched(&[("HTTPS_PROXY", "http://theirs:1")], Some(System::Direct));
-        assert_eq!(direct.args, ["--use-system-ca", "/b/runtime.js"]);
+        assert_eq!(direct.args, ["--use-system-ca", YOUNG, "/b/runtime.js"]);
         assert_eq!(
             said(&direct, "HTTPS_PROXY").as_deref(),
             Some("http://theirs:1")
