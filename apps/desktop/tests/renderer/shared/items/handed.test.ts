@@ -242,3 +242,15 @@ describe('files, as people read them', () => {
     expect(documentVersions([], null)('/w/a.md')).toBe(' ')
   })
 })
+
+it('parts a Windows path at its backslashes', () => {
+  const worktree = 'D:\\w\\fix-the-typo\\kestrel'
+  expect(shownPath('D:\\w\\fix-the-typo\\kestrel\\docs\\a.md', worktree)).toBe('docs/a.md')
+  expect(shownPath('file:///D:/w/fix-the-typo/kestrel/a%20b.md', worktree)).toBe('a b.md')
+  expect(shownPath('C:\\else\\a.md', worktree)).toBe('C:/else/a.md')
+  expect(wholePath('docs\\a.md', worktree)).toBe('D:/w/fix-the-typo/kestrel/docs/a.md')
+  expect(editorPath('docs/a.md', worktree)).toBe('D:/w/fix-the-typo/kestrel/docs/a.md')
+  expect(editorPath('C:\\else\\a.md', worktree)).toBeNull()
+  // Elsewhere a backslash is a letter of a name.
+  expect(shownPath('/w/a\\b.md', '/w')).toBe('a\\b.md')
+})
