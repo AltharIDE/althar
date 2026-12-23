@@ -183,8 +183,19 @@ impl<'a, H: Host> Driver<'a, H> {
             let given_back = loop {
                 // Drawn once for where everything is now, and again for what still asks to go on from there: what has
                 // just ended is done with at its last frame, and what follows shows at the next.
+                althar_kit::motion::take_shut();
                 self.frame()?;
+                let shut = althar_kit::motion::take_shut();
                 let asked = self.frame()?;
+                if shut > 0 && asked == shut {
+                    // An overlay's exit was the last: focus is put down as it is drawn shut, and what then hears it has
+                    // ended gives focus back or doesn't, as it finds it.
+                    self.op(Op::Blur)?;
+                    self.op(Op::Tick(self.window.next_frame()))?;
+                    self.frame()?;
+                    self.frame()?;
+                    break true;
+                }
                 let now = self.page()?.focus;
                 if now.is_some() && now != held {
                     // The last one only where nothing it waited for goes on: a menu gives focus back as it goes, while

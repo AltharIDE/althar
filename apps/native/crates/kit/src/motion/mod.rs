@@ -276,6 +276,10 @@ impl Pop {
         };
         if !done || (shown && !open) {
             window.request_animation_frame();
+            #[cfg(any(test, feature = "test-support"))]
+            if done {
+                SHUT.set(SHUT.get() + 1);
+            }
         }
         let openness = if open { eased } else { 1. - eased };
         let from = scale_pop(cx);
@@ -285,6 +289,18 @@ impl Pop {
             shown,
         }
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SHUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often something was drawn shut, there for that frame alone ([`Pop`]), since this was last asked: its animation
+/// has ended, and what hears that has yet to.
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_shut() -> usize {
+    SHUT.take()
 }
 
 #[cfg(test)]
