@@ -72,10 +72,10 @@ impl RenderOnce for AppVersion {
         let href = safe_href(notes.as_deref());
         let tail = if let Some(on_notes) = self.on_notes {
             Some(
-                el(&STYLES, "notes").styling(
-                    LinkButton::new((id.clone(), "notes"), text.notes)
-                        .on_click(move |_: &ClickEvent, window, cx| on_notes(window, cx)),
-                ),
+                LinkButton::new((id.clone(), "notes"), text.notes)
+                    .class(&STYLES, "notes")
+                    .on_click(move |_: &ClickEvent, window, cx| on_notes(window, cx))
+                    .into_any_element(),
             )
         } else {
             href.map(|href| {
@@ -104,6 +104,7 @@ impl RenderOnce for AppVersion {
                     .finish(|link| link.role(Role::Link).observe().into_any_element())
                     .text(text.notes)
                     .glyph(Icon::new(IconName::External).size(11.))
+                    .into_any_element()
             })
         };
         el(&STYLES, "version")
@@ -111,6 +112,46 @@ impl RenderOnce for AppVersion {
             .id(id)
             .refine(&self.style)
             .child(El::new().tag("span").text(text.name(&version)))
-            .when_some(tail, |version, tail| version.child(tail))
+            .when_some(tail, |version, tail| version.element(tail))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{IntoElement as _, Modifiers, Role};
+
+    use super::{AppVersion, AppVersionProps};
+    use crate::harness::{after, app, named, open, painted};
+
+    /// The way to what is new darkens under the pointer, as its class's `:hover` says.
+    #[test]
+    fn whats_new_darkens_under_the_pointer() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let props = AppVersionProps {
+                version: "0.12.0".into(),
+                notes: None,
+            };
+            (AppVersion::new("version", props).on_notes(|_, _| {})).into_any_element()
+        });
+        let name = althar_words::words().kit.setup.app_version.notes;
+        let link = named(cx, Role::Button, name).expect("the way to it");
+        let ink = |cx: &mut gpui_kit::VisualTestContext| {
+            painted(cx);
+            cx.update(|window, _| {
+                (althar_kit::observe::painted_text(window).into_iter())
+                    .find(|line| line.text == name)
+                    .map(|line| line.color)
+            })
+            .expect("its words")
+        };
+        let rest = ink(cx);
+        cx.simulate_mouse_move(link.bounds.center(), None, Modifiers::none());
+        after(Duration::from_secs(1), cx);
+        after(Duration::from_secs(1), cx);
+        let over = ink(cx);
+        assert!(over.l < rest.l, "{over:?} {rest:?}");
     }
 }
