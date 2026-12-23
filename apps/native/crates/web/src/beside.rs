@@ -29,7 +29,7 @@ use crate::cookies::{
 use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
 use crate::drive::PACE;
 use crate::drive::logs::{CAPACITY, LogKind, Logs, logs_of};
-use crate::drive::words::{DialogType, PageDialog, Place, dialog_of};
+use crate::drive::words::{PageDialog, Place, dialog_of};
 use crate::driven::Desk;
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::tunnels::{Tunnels, target_of};
@@ -140,11 +140,22 @@ pub(crate) struct Held {
     /// Whether the window draws it, and since when it hasn't.
     shown: bool,
     hidden_since: Instant,
+    /// How it was laid out as it was hidden, while it is laid out as hidden ones are.
+    fitted: Option<Fitted>,
     /// Calls under way on it: a page an agent is at work on stays awake.
     calls: usize,
     /// An agent is acting on it, or was a moment ago, as the window says; and how many times that was said anew.
     working: bool,
     works: u64,
+}
+
+/// How a page was laid out where it was shown: the size its view gave it, and its viewport's scale there; and the size it
+/// has hidden.
+#[derive(Clone, Copy)]
+struct Fitted {
+    size: (u32, u32, f32),
+    scale: (Viewport, f64),
+    hidden: (u32, u32, f32),
 }
 
 /// Where a page that went to sleep was, to open there again.
@@ -408,18 +419,13 @@ impl Beside {
             page: held.page,
             title: standing.title.clone(),
         }));
-        // One it asks already waits for whoever comes to see it.
-        if let Some(asks) = &standing.dialog {
+        // One it shows already, which holds it until it is answered.
+        if let Some(dialog) = &standing.dialog {
             let _ = tell.send(PageEvent::Said(FromHelper::Dialog {
                 page: held.page,
-                kind: match asks.r#type {
-                    DialogType::Alert => "alert",
-                    DialogType::Confirm => "confirm",
-                    DialogType::Prompt => "prompt",
-                }
-                .to_owned(),
-                message: asks.message.clone(),
-                default: asks.default_prompt.clone(),
+                kind: dialog.r#type.as_str().to_owned(),
+                message: dialog.message.clone(),
+                default: dialog.default_prompt.clone(),
             }));
         }
         drop(standing);
@@ -531,25 +537,67 @@ impl Beside {
             self.web.send(ToHelper::Shown { page, shown });
             if !shown {
                 self.unseen(owner, page);
+            } else {
+                self.seen(owner, page);
             }
         }
         self.sleep();
     }
 
     /// Lays a page no conversation shows out at its viewport's own size, whole, for an agent to read and picture
-    /// (pages.ts's `unseen`); shown again, its view says the size it has there.
+    /// (pages.ts's `unseen`), until it is shown again.
     fn unseen(&self, owner: &str, page: PageId) {
         let Some((_, standing)) = self.held(owner) else {
             return;
         };
-        let size = {
+        let (size, scale) = {
             let mut standing = locked(&standing);
-            standing.scale = 1.0;
-            device_of(standing.viewport).map_or(UNSHOWN, |device| {
+            let scale = (
+                standing.viewport,
+                std::mem::replace(&mut standing.scale, 1.0),
+            );
+            let size = device_of(standing.viewport).map_or(UNSHOWN, |device| {
                 (device.width as u32, device.height as u32)
-            })
+            });
+            (size, scale)
         };
+        let hidden = (size.0, size.1, 1.0);
+        let before = self.web.size_of(page);
+        if let Some(held) = locked(&self.pages).get_mut(owner) {
+            // Hidden twice, it is as it was the first time.
+            let (size, scale) = match held.fitted {
+                Some(first) => (Some(first.size), first.scale),
+                None => (before, scale),
+            };
+            held.fitted = size.map(|size| Fitted {
+                size,
+                scale,
+                hidden,
+            });
+        }
         self.web.resize(page, size.0, size.1, 1.0);
+        self.emulates(page, standing);
+    }
+
+    /// Lays a page shown again out as it was before it was hidden: its view, there all along, says its size only as that
+    /// changes. One its view has given a size since keeps that.
+    fn seen(&self, owner: &str, page: PageId) {
+        let fitted = (locked(&self.pages).get_mut(owner)).and_then(|held| held.fitted.take());
+        let (Some(fitted), Some((_, standing))) = (fitted, self.held(owner)) else {
+            return;
+        };
+        if self.web.size_of(page) != Some(fitted.hidden) {
+            return;
+        }
+        {
+            let mut standing = locked(&standing);
+            let (viewport, scale) = fitted.scale;
+            if standing.viewport == viewport {
+                standing.scale = scale;
+            }
+        }
+        let (width, height, dots) = fitted.size;
+        self.web.resize(page, width, height, dots);
         self.emulates(page, standing);
     }
 
@@ -965,10 +1013,19 @@ impl Beside {
     /// Clears what an owner's pages kept (cookies, storage, cache) at the person's word, and loads its page again
     /// (pages.ts's `clear`). Blocking: it asks the page's DevTools.
     pub fn clear(&self, owner: &str) -> Result<(), String> {
-        let (page, desk) = locked(&self.pages)
+        let open = locked(&self.pages)
             .get(owner)
-            .map(|held| (held.page, held.desk.clone()))
-            .ok_or("no page is open")?;
+            .map(|held| (held.page, held.desk.clone()));
+        let Some((page, desk)) = open else {
+            // None of its own open: its folder goes whole.
+            let _opens = locked(&self.opens);
+            return match self.folder_of(owner).map(std::fs::remove_dir_all) {
+                Some(Err(why)) if why.kind() != std::io::ErrorKind::NotFound => {
+                    Err(why.to_string())
+                }
+                _ => Ok(()),
+            };
+        };
         self.forgets(page, &desk)?;
         self.web.send(ToHelper::Move {
             page,
@@ -1016,6 +1073,7 @@ impl Beside {
         let within = Duration::from_secs(10);
         devtools.call("Network.clearBrowserCookies", json!({}), within)?;
         devtools.call("Network.clearBrowserCache", json!({}), within)?;
+        self.web.send(ToHelper::ForgetSignIns { page });
         // Site by site: there is no asking for every one's at once.
         let origins = locked(&desk.origins).clone();
         for origin in origins {
@@ -1212,12 +1270,10 @@ impl Beside {
                             }
                             unseen = Some(from.as_ref().unwrap_or(url).clone());
                         }
-                        PageEvent::Said(FromHelper::Asked { what, .. }) => {
-                            let mut standing = locked(&keep);
-                            let host = host_of(&standing.url);
-                            standing.line = Some(Line::Asked {
+                        PageEvent::Said(FromHelper::Asked { what, host, .. }) => {
+                            locked(&keep).line = Some(Line::Asked {
                                 asked: what.clone(),
-                                host,
+                                host: host.clone(),
                             });
                         }
                         PageEvent::Said(FromHelper::Crashed { .. }) => {
@@ -1341,6 +1397,7 @@ impl Beside {
                 logs,
                 shown: false,
                 hidden_since: Instant::now(),
+                fitted: None,
                 calls: 0,
                 desk,
                 working: false,

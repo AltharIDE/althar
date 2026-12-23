@@ -145,6 +145,7 @@ impl Canvases {
                         status: answer.status,
                         headers: answer.headers.clone(),
                         body: base64::engine::general_purpose::STANDARD.encode(&answer.body),
+                        length: None,
                     });
                     return;
                 }

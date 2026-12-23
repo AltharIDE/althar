@@ -488,8 +488,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (theirs === undefined) throw new Error('A locator takes another of the same app')
       return theirs
     }
-    /** Puts words in the field that has the keys, a new line as one, not as the Enter that sends. */
-    /** Puts words where the caret is, a line at a time, each whole, as a page's `fill` does. */
+    /**
+     * Puts words in the field that has the keys, each line whole, as a page's `fill` does: a new line as one, not as the
+     * Enter that sends.
+     */
     const putting = async (words: string) => {
       for (const [index, line] of words.split('\n').entries()) {
         if (index > 0) await ask('key shift-enter')

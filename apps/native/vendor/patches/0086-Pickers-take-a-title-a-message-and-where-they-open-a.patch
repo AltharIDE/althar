@@ -1,0 +1,231 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:39:58 +0000
+Subject: [PATCH] Pickers take a title, a message and where they open, and a
+ window says it is minimized
+
+A folder or file picker carries the words over it, the folder it opens in and
+whether hidden files show, on each system. A window says whether it is
+minimized: on X11 by its hidden state, on a Mac by isMiniaturized, on Windows
+by IsIconic. Wayland never tells a client.
+---
+ gpui/src/app/test_context.rs                |  2 ++
+ gpui/src/platform.rs                        | 14 +++++++++++++-
+ gpui/src/window.rs                          |  6 ++++++
+ gpui_platform_linux/src/linux/platform.rs   | 17 +++++++++++------
+ gpui_platform_linux/src/linux/x11/window.rs |  4 ++++
+ gpui_platform_macos/src/platform.rs         | 11 +++++++++++
+ gpui_platform_macos/src/window.rs           |  5 +++++
+ gpui_platform_windows/src/platform.rs       | 18 ++++++++++++++++++
+ gpui_platform_windows/src/window.rs         |  4 ++++
+ 9 files changed, 74 insertions(+), 7 deletions(-)
+
+diff --git a/gpui/src/app/test_context.rs b/gpui/src/app/test_context.rs
+index 2a48c82..bf59f98 100644
+--- a/gpui/src/app/test_context.rs
++++ b/gpui/src/app/test_context.rs
+@@ -1561,6 +1561,7 @@ mod tests {
+                 directories: true,
+                 multiple: true,
+                 prompt: None,
++                ..Default::default()
+             })
+         });
+         assert!(cx.did_prompt_for_paths());
+@@ -1587,6 +1588,7 @@ mod tests {
+                 directories: false,
+                 multiple: false,
+                 prompt: None,
++                ..Default::default()
+             })
+         });
+ 
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 8b7598a..fb178ac 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1380,6 +1380,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn zoom(&self);
+     fn toggle_fullscreen(&self);
+     fn is_fullscreen(&self) -> bool;
++    /// Whether the window is put away: on the Dock, the taskbar or in the window manager's list. Wayland never says.
++    fn is_minimized(&self) -> bool {
++        false
++    }
+     /// Platform-specific diagnostic state, for [`App::debug_state`].
+     fn debug_state(&self) -> serde_json::Value {
+         serde_json::Value::Null
+@@ -3196,7 +3200,7 @@ pub enum TextRenderingMode {
+ }
+ 
+ /// The options that can be configured for a file dialog prompt
+-#[derive(Clone, Debug)]
++#[derive(Clone, Debug, Default)]
+ pub struct PathPromptOptions {
+     /// Should the prompt allow files to be selected?
+     pub files: bool,
+@@ -3206,6 +3210,14 @@ pub struct PathPromptOptions {
+     pub multiple: bool,
+     /// The prompt to show to a user when selecting a path
+     pub prompt: Option<SharedString>,
++    /// What the picker's window is called, where the platform's has a title.
++    pub title: Option<SharedString>,
++    /// Words over what is picked from, which a Mac's picker has room for.
++    pub message: Option<SharedString>,
++    /// The folder it opens at, where it is there; the platform's own choice without it.
++    pub directory: Option<PathBuf>,
++    /// Hidden files show. On Linux the picker is the desktop's, which is asked for no such thing.
++    pub hidden: bool,
+ }
+ 
+ /// What kind of prompt styling to show
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index c467c02..77a834c 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3907,6 +3907,12 @@ impl Window {
+         self.platform_window.resize(size);
+     }
+ 
++    /// Whether the window is put away, on the Dock, the taskbar or in the window manager's list, and so covers nothing.
++    /// Always `false` on Wayland, which never says.
++    pub fn is_minimized(&self) -> bool {
++        self.platform_window.is_minimized()
++    }
++
+     /// Returns whether or not the window is currently fullscreen
+     pub fn is_fullscreen(&self) -> bool {
+         self.platform_window.is_fullscreen()
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+index d5e283f..2c1cef0 100644
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -836,16 +836,21 @@ impl Platform for LinuxPlatform {
+                     "Open File"
+                 };
+ 
+-                let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
++                let request = ashpd::desktop::file_chooser::OpenFileRequest::default()
+                     .identifier(identifier.await)
+                     .modal(true)
+-                    .title(title)
++                    .title(options.title.as_ref().map_or(title, gpui::SharedString::as_str))
+                     .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
+                     .multiple(options.multiple)
+-                    .directory(options.directories)
+-                    .send()
+-                    .await
+-                {
++                    .directory(options.directories);
++                let request = match options.directory.filter(|path| path.is_dir()) {
++                    Some(directory) => request
++                        .current_folder(directory)
++                        .expect("a folder's path has no nul"),
++                    None => request,
++                };
++
++                let request = match request.send().await {
+                     Ok(request) => request,
+                     Err(err) => {
+                         let result = match err {
+diff --git a/gpui_platform_linux/src/linux/x11/window.rs b/gpui_platform_linux/src/linux/x11/window.rs
+index 348cb85..0c4c5f8 100644
+--- a/gpui_platform_linux/src/linux/x11/window.rs
++++ b/gpui_platform_linux/src/linux/x11/window.rs
+@@ -1727,6 +1727,10 @@ impl PlatformWindow for X11Window {
+         self.0.state.borrow().fullscreen
+     }
+ 
++    fn is_minimized(&self) -> bool {
++        self.0.state.borrow().hidden
++    }
++
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+         self.0.callbacks.borrow_mut().request_frame = Some(callback);
+     }
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index 65caa75..44d1905 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -945,6 +945,17 @@ impl Platform for MacPlatform {
+                     }
+                 });
+ 
++                if let Some(title) = options.title {
++                    panel.setTitle(Some(&NSString::from_str(title.as_str())));
++                }
++                if let Some(message) = options.message {
++                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
++                }
++                if let Some(directory) = options.directory.filter(|path| path.is_dir()) {
++                    panel.setDirectoryURL(NSURL::from_directory_path(directory).as_deref());
++                }
++                panel.setShowsHiddenFiles(options.hidden);
++
+                 if let Some(prompt) = options.prompt {
+                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
+                 }
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 3316af7..8e4ae17 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -2101,6 +2101,11 @@ impl PlatformWindow for MacWindow {
+             .detach();
+     }
+ 
++    fn is_minimized(&self) -> bool {
++        let window = self.0.lock().native_window;
++        unsafe { (&*window.cast::<NSWindow>()).isMiniaturized() }
++    }
++
+     fn minimize(&self) {
+         let window = self.0.lock().native_window;
+         unsafe {
+diff --git a/gpui_platform_windows/src/platform.rs b/gpui_platform_windows/src/platform.rs
+index ea2d025..5c3db4b 100644
+--- a/gpui_platform_windows/src/platform.rs
++++ b/gpui_platform_windows/src/platform.rs
+@@ -1686,10 +1686,28 @@ fn file_open_dialog(
+     if options.directories {
+         dialog_options |= FOS_PICKFOLDERS;
+     }
++    if options.hidden {
++        dialog_options |= FOS_FORCESHOWHIDDEN;
++    }
+ 
+     unsafe {
+         folder_dialog.SetOptions(dialog_options)?;
+ 
++        if let Some(title) = options.title {
++            let title: &str = &title;
++            folder_dialog.SetTitle(&HSTRING::from(title))?;
++        }
++        // One that isn't there, or can't be named, leaves the dialog where the system opens it.
++        if let Some(directory) = options
++            .directory
++            .and_then(|directory| directory.canonicalize().ok())
++        {
++            let directory = HSTRING::from(dunce::simplified(&directory).as_os_str());
++            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&directory, None) {
++                folder_dialog.SetFolder(&item).log_err();
++            }
++        }
++
+         if let Some(prompt) = options.prompt {
+             let prompt: &str = &prompt;
+             folder_dialog.SetOkButtonLabel(&HSTRING::from(prompt))?;
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+index 797bd9c..b5ad934 100644
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -961,6 +961,10 @@ impl PlatformWindow for WindowsWindow {
+         }
+     }
+ 
++    fn is_minimized(&self) -> bool {
++        unsafe { IsIconic(self.inner.hwnd) }.as_bool()
++    }
++
+     fn minimize(&self) {
+         unsafe { ShowWindowAsync(self.inner.hwnd, SW_MINIMIZE).ok().log_err() };
+     }
