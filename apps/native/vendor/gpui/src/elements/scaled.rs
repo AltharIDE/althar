@@ -12,6 +12,7 @@ pub fn scaled(child: impl IntoElement, scale: f32) -> Scaled {
         child: child.into_any_element(),
         scale,
         origin: point(0.5, 0.5),
+        zoom: false,
     }
 }
 
@@ -20,6 +21,7 @@ pub struct Scaled {
     child: AnyElement,
     scale: f32,
     origin: Point<f32>,
+    zoom: bool,
 }
 
 impl Scaled {
@@ -27,6 +29,13 @@ impl Scaled {
     /// `transform-origin` in percentages): (0.5, 0.5), its centre, unless set.
     pub fn origin(mut self, origin: Point<f32>) -> Self {
         self.origin = origin;
+        self
+    }
+
+    /// As CSS's `zoom` draws it rather than `transform`: [`Window::with_paint_zoom`]. Its layout is still its own, for
+    /// what holds it to give it the room.
+    pub fn zoom(mut self) -> Self {
+        self.zoom = true;
         self
     }
 
@@ -86,6 +95,12 @@ impl Element for Scaled {
         cx: &mut App,
     ) {
         let origin = self.origin_in(bounds);
-        window.with_paint_scale(self.scale, origin, |window| self.child.paint(window, cx));
+        if self.zoom {
+            return window
+                .with_paint_zoom(self.scale, origin, |window| self.child.paint(window, cx));
+        }
+        window.with_paint_corner(bounds.origin, |window| {
+            window.with_paint_scale(self.scale, origin, |window| self.child.paint(window, cx))
+        });
     }
 }

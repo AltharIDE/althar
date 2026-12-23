@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:29:10 +0000
+Subject: [PATCH] A box that ends where a round corner does is cut once, not
+ for ever
+
+Whether a box comes to a corner and where the corner ends were reckoned two ways, which can differ by the last bit of a
+float: cut into what is over the corners and what is beside them, it was the whole of itself again, and the window ended
+in a stack overflow. Met at a scale of 2, by a large plain box in a round one.
+---
+ gpui/src/scene.rs | 24 +++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index e81e6fd..8570189 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -2031,7 +2031,9 @@ impl Rounding {
+         } else {
+             bottom
+         };
+-        if (to - from).max(0.) * bounds.size.width.0 < WORTH_IT {
++        // Nothing of it over a corner, by this reckoning, though [`Self::cuts`] says some is, by the last bit of a float.
++        let whole = from <= top && to >= bottom;
++        if whole || (to - from).max(0.) * bounds.size.width.0 < WORTH_IT {
+             return None;
+         }
+         let part = move |(from, to): (f32, f32)| {
+@@ -2923,6 +2925,26 @@ mod tests {
+         }
+     }
+ 
++    /// A box that starts where a corner ends, but for the last bit of a float, isn't over the corner by one reckoning and
++    /// is by another: it is cut as a whole, not split for ever into what it was.
++    #[test]
++    fn a_box_that_starts_where_a_round_corner_ends_is_drawn() {
++        let (top, radius) = (374.561_95_f32, 8.4_f32);
++        let clip = Rounding {
++            bounds: Bounds::new(
++                point(ScaledPixels(0.), ScaledPixels(top)),
++                size(ScaledPixels(900.), ScaledPixels(900.)),
++            ),
++            corner_radii: Corners::all(ScaledPixels(radius)),
++        };
++        let bounds = Bounds::new(
++            point(ScaledPixels(0.), ScaledPixels(top + radius)),
++            size(ScaledPixels(900.), ScaledPixels(400.)),
++        );
++        assert!(clip.cuts(bounds));
++        assert!(clip.beside_the_corners(bounds).is_none());
++    }
++
+     /// Only what comes to a round corner is cut by it: the rest is drawn as it was, a rectangle among the opaque ones.
+     #[test]
+     fn a_round_clip_marks_what_comes_to_its_corners() {

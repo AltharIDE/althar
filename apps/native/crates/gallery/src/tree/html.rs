@@ -12,10 +12,14 @@ use std::rc::Rc;
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
+    control::{FOCUS_OFFSET, focus_ring_in},
+    css::{ListType, Marker},
+    forced::{self, Kind},
     observe::{DomSaid, Observe as _},
     primitives::Code,
     slot::Slotted,
     text::inline::{Atom, Inline, Span},
+    theme::colour,
 };
 use gpui_kit::{
     AnyElement, DefiniteLength, Div, FlexDirection, InteractiveElement as _, IntoElement,
@@ -259,19 +263,20 @@ pub fn draw(
         },
     };
     if tag == "li" && inner.attr("list-style").as_deref() != Some("none") {
-        // `::marker`, outside the box: a disc, drawn as Chromium draws one (a shape, not words, so no line of text),
-        // a space before where the item's text starts, at the middle of its first line's letters.
-        let side = (em * 0.35).round().max(3.);
-        part = part.relative().child(
-            div()
-                .absolute()
-                .top(px(em * 0.62 - side / 2.))
-                .right(relative(1.))
-                .mr(px(em * 0.28))
-                .size(px(side))
-                .rounded(px(side / 2.))
-                .bg(window.text_style().color),
-        );
+        let padding = |side: usize| css.padding[side].and_then(|len| len.px(em)).unwrap_or(0.);
+        let marker = Marker::new(ListType::Disc, 1, (padding(3), padding(0)), None);
+        part = part.relative().children(marker);
+    }
+
+    // A story's own control whose focus is forced wears base.css's ring, which is all it says of `:focus-visible`.
+    if focusable(element) && forced::take(Kind::new(tag)).focus_visible {
+        let radius = css.radius[0].and_then(|radius| radius.px(em)).unwrap_or(0.);
+        let ink = colour(at.drawing().appearance.tokens().signal);
+        let ring = focus_ring_in(radius, FOCUS_OFFSET, ink);
+        part = part.relative().child(match radius {
+            0. => ring.rounded_none(),
+            _ => ring,
+        });
     }
 
     let part = accessible(part, tag, element, &inner, slotted);
@@ -339,7 +344,10 @@ fn zoomed(part: AnyElement, css: &Css, zoom: f32, em: f32) -> AnyElement {
         css.width.and_then(|width| width.px(em)),
         css.height.and_then(|height| height.px(em)),
     ) else {
-        return scaled(part, zoom).origin(point(0., 0.)).into_any_element();
+        return scaled(part, zoom)
+            .origin(point(0., 0.))
+            .zoom()
+            .into_any_element();
     };
     let mut room = div().relative().w(px(width * zoom)).h(px(height * zoom));
     let style = room.style();
@@ -350,7 +358,7 @@ fn zoomed(part: AnyElement, css: &Css, zoom: f32, em: f32) -> AnyElement {
             .absolute()
             .top_0()
             .left_0()
-            .child(scaled(part, zoom).origin(point(0., 0.))),
+            .child(scaled(part, zoom).origin(point(0., 0.)).zoom()),
     )
     .into_any_element()
 }
