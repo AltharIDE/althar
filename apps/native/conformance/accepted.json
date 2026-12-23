@@ -169,5 +169,34 @@
     "area": { "x": 241, "y": 82, "width": 659, "height": 818 },
     "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/browser.spec.ts",
     "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-automations--pausing-all/*@*",
+    "component": "Automations",
+    "rules": ["motion"],
+    "reason": "Every press of its play is at 0 ms: the web's one frame at 0 is drawn between two of them, with every card paused and no dot on it, and native's before the first, with the dots; from 16 ms on both draw the same",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "composer-running--on-a-branch/*@*",
+    "component": "Running",
+    "rules": ["tree", "pixels"],
+    "reason": "Both give focus back to the pill as the panel shuts. The web plays from the story's first frame, so the pill's 200 ms entrance outlasts the panel's exit and Storybook's afterEach, which waits for it, puts focus down after it was given back; the gallery plays once the entrance is over, so the exit is the last and focus stays, as it does in the app",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-workspacewelcome--opened/*@*",
+    "component": "WorkspaceWelcome",
+    "threshold": 1,
+    "area": { "x": 0, "y": 580, "width": 900, "height": 320 },
+    "reason": "The web's own captures of it differ from run to run (three in a row on a quiet machine gave three pictures, and one of them its play stopped before its second press): the light at the foot sways by script and is read wherever it has got to. All above it is compared, and the light at rest by arrival",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-workspacewelcome--opened/*@*",
+    "component": "WorkspaceWelcome",
+    "rules": ["motion"],
+    "reason": "The web's own captures of it differ from run to run (three in a row on a quiet machine gave three pictures, and one of them its play stopped before its second press)",
+    "by": "native-window-rooms"
   }
 ]
