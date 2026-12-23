@@ -82,8 +82,8 @@ test('opens on what the Electron app left: its project, tabs, draft, sign-in, se
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     await expect(tabs.getByRole('button', { name: /^Settings/ })).toBeVisible()
     await page.screenshot({ path: 'test-results/moves-native.png' })
-    // 120% has no step of its own: the nearest. That it is drawn so is mustWork.spec.ts's.
-    expect(await page.kept('althar.zoom')).toBe('1.25')
+    // As it was left there, at 120%. That it is drawn so is mustWork.spec.ts's.
+    expect(await page.kept('althar.zoom')).toBe('1.2')
     // As it was made again: the driver's pointer goes by the window's own pixels.
     await page.keyboard.press('ControlOrMeta+0')
     await tabs.getByRole('button', { name: /^kestrel/ }).click()

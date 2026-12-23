@@ -89,6 +89,8 @@ pub struct Storage {
     places: Vec<StoragePlaceRow>,
     free_up: Option<FreeUp>,
     copy: Option<Write>,
+    /// What Show says, by the system's own file manager.
+    show: Option<&'static str>,
     heading_level: HeadingLevel,
     on_show: Option<Id>,
     on_measure_again: Option<Do>,
@@ -101,6 +103,7 @@ impl Storage {
             places,
             free_up: None,
             copy: None,
+            show: None,
             heading_level: HeadingLevel::H2,
             on_show: None,
             on_measure_again: None,
@@ -128,6 +131,12 @@ impl Storage {
 
     pub fn heading_level(mut self, level: HeadingLevel) -> Storage {
         self.heading_level = level;
+        self
+    }
+
+    /// What Show says, where the file manager has a name of its own: Finder, Explorer.
+    pub fn show_words(mut self, words: &'static str) -> Storage {
+        self.show = Some(words);
         self
     }
 
@@ -256,9 +265,10 @@ impl RenderOnce for Storage {
             }
             let on_show = self.on_show.clone();
             let show_id = place.id.clone();
+            let show_words = self.show.unwrap_or(t.show);
             let show_title: SharedString = match path.is_empty() {
-                true => t.show.into(),
-                false => format!("{}: {}", t.show, path).into(),
+                true => show_words.into(),
+                false => format!("{show_words}: {path}").into(),
             };
             let show = Button::new((item_id.clone(), "show"), "")
                 .variant(ButtonVariant::Quiet)
@@ -268,7 +278,7 @@ impl RenderOnce for Storage {
                 // The web hides the empty label (`.show > span:empty`) and its gap: 30px wide, not 36.
                 .w(px(30.))
                 .disabled(place.figure == StorageFigure::Missing)
-                .aria_label(t.show_label(t.show, &title))
+                .aria_label(t.show_label(show_words, &title))
                 .title(show_title.clone())
                 .description(show_title)
                 .on_click(move |_, window, cx| {

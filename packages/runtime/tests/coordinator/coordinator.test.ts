@@ -106,6 +106,18 @@ const results = (threadId: string) =>
   })
 
 describe('the coordinator loop', () => {
+  it.live('reads its head alone with the times of its newest turns, for the items the window holds', () =>
+    Effect.gen(function* () {
+      const { projectId, threadId } = yield* opened
+      const queries = yield* Queries
+      yield* say(threadId, 'Hello.')
+      const whole = yield* until(Effect.orDie(queries.coordinator(projectId)), (read) => (read.turns ?? []).length === 1)
+      const head = yield* Effect.orDie(queries.coordinator(projectId, { limit: 0 }))
+      assert.deepStrictEqual(head.items, [])
+      assert.deepStrictEqual(head.turns, whole.turns)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('plans a task that runs Implement, then Review, settling and checking the fixes until they pass', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient

@@ -579,7 +579,7 @@ impl RenderOnce for Button {
                     .whitespace_nowrap()
                     .family(Family::Mono)
                     .text_size(px(12.))
-                    .child(self.value),
+                    .child(self.value.clone()),
             )
             .child(
                 div()
@@ -597,13 +597,15 @@ impl RenderOnce for Button {
                 ))
             });
         button.style().refine(&self.style);
-        Pointer::track(&self.id, button, window, cx)
+        let title = self.value;
+        let button = Pointer::track(&self.id, button, window, cx)
             .aria(Aria {
                 disabled: self.disabled,
                 has_popup: self.opening.popup,
                 ..Aria::default()
             })
-            .observe()
+            .observe();
+        crate::css::titled::titled(button, (self.id.clone(), "title").into(), &title)
     }
 }
 

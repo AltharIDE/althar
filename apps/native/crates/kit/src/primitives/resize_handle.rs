@@ -145,7 +145,7 @@ impl RenderOnce for ResizeHandle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let props = self.props;
-        let kept: Entity<Kept> = window.use_keyed_state((id.clone(), "drag"), cx, |_, cx| {
+        let kept: Entity<Kept> = window.use_passing_state((id.clone(), "drag"), cx, |_, cx| {
             // Gone mid-drag, what it marked isn't left marked.
             cx.on_release(|kept: &mut Kept, cx| {
                 if kept.drag.is_some()

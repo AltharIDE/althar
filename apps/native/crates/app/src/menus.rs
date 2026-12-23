@@ -49,7 +49,7 @@ pub trait MenuDoes: 'static {
     /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
     /// display, makes none active).
     fn in_front(&self, cx: &App) -> Option<gpui_kit::AnyWindowHandle>;
-    /// Zooms every window of Althar's (zoom.rs).
+    /// Zooms the workspace on show in the window in front (zoom.rs).
     fn zoom(&self, change: Zoom, cx: &mut App);
 }
 

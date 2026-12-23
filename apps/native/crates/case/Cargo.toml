@@ -1,0 +1,16 @@
+[package]
+name = "althar-case"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# A frame as the conformance suite reads it (apps/native/conformance/README.md): its accessibility tree and its lines of
+# text, for the gallery, which draws a story at a time, and for the app's test driver, which reads a whole window.
+[dependencies]
+althar-kit = { path = "../kit", features = ["test-support"] }
+anyhow.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+serde.workspace = true
+serde_json.workspace = true

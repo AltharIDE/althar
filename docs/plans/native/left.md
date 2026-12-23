@@ -57,7 +57,6 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Settings and setting up
 
-- On Windows, Notifications speaks of macOS, and Storage says Files on a Mac and on Windows.
 - An agent not installed: on another computer's workspace it is said not to be on this device, and Check again doesn't show
   it is checking.
 - MCP servers, Skills, Instructions, Rules, the coordinator's notes and Repositories are blank while they are read.
@@ -72,10 +71,9 @@ Automations are left out, as they are being moved to main's newer ones.
 ## Names cut short
 
 The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them: the
-titles of chats, needs (and their commands), asides, other workspaces, runs and terminals in the foot; a picked skill's; a
-usage line's; a pull request's on a task's card; a run's address and why it failed; the terminal's find toggles; a link's in
-Markdown; a canvas's, a board's and an artifact's; a check's detail; a branch's; a server's or skill's tile; the names in
-Setting up a project, Phones, Storage, updates and the workspace's welcome; and the workspace leading the bar.
+run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code names; a
+server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; and the workspace
+leading the bar.
 
 ## What a browser gives by itself
 

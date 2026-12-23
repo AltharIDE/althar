@@ -566,7 +566,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             placeholder: node.placeholder().map(|text| text.to_owned().into()),
         };
         let registration =
-            window.with_element_state(global_id, |state: Option<Rc<Registration>>, window| {
+            window.with_passing_state(global_id, |state: Option<Rc<Registration>>, window| {
                 let registration = state.unwrap_or_else(|| {
                     Rc::new(Registration {
                         window: window_key(window),

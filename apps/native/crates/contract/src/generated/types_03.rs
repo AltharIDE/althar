@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, ErrorCodePairingRefusedWhy to GoalControlSet.
+//! The wire's types, ErrorCodePairingRefusedWhy to GoalControlEdit.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -770,6 +770,42 @@ pub struct ErrorCodeWorkspaceLacks {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// The contract's `EventFilter`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventFilter {
+    pub field: EventFilterField,
+    pub r#match: EventFilterMatch,
+    pub value: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `EventFilter`, as the wire has it.
+    pub enum EventFilterField {
+        Title = "title",
+        Author = "author",
+        Source = "source",
+        Target = "target",
+        Check = "check",
+        Comment = "comment",
+        Commenter = "commenter",
+        Label = "label",
+    }
+}
+
+literals! {
+    /// Part of `EventFilter`, as the wire has it.
+    pub enum EventFilterMatch {
+        Contains = "contains",
+        Excludes = "excludes",
+        Is = "is",
+        IsNot = "isNot",
+        Matches = "matches",
+    }
 }
 
 /// The contract's `Evidence`.
@@ -1853,34 +1889,6 @@ pub struct GoalControlClear {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct GoalControlEdit {
     pub action: Lit<{ lit::EDIT }>,
-    pub objective: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `GoalControl`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct GoalControlPause {
-    pub action: Lit<{ lit::PAUSE }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `GoalControl`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct GoalControlResume {
-    pub action: Lit<{ lit::RESUME }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `GoalControl`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct GoalControlSet {
-    pub action: Lit<{ lit::SET }>,
     pub objective: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
