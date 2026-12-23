@@ -6,6 +6,7 @@ import { type ApiError, codedError, type CodeOf } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { selfSignedCertificate } from '@althar/transport-node'
+import { deviceWords } from '@althar/ui/device'
 import { Clock, Effect, Exit, Scope } from 'effect'
 import { said } from '../startup/language'
 
@@ -133,7 +134,7 @@ export const phonesIn = (profile: string, host: Host) =>
         .pipe(
           Scope.provide(scope),
           Effect.tapError(() => Scope.close(scope, Exit.void)),
-          Effect.mapError(() => failed('port_taken', said().phones.portTaken(port))),
+          Effect.mapError(() => failed('port_taken', said().phones.portTaken(port, deviceWords(process.platform).this))),
         )
       open = scope
     })

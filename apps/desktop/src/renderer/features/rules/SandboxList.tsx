@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 
 import { commandStartOf, hostOf, runsOutside } from '@althar/contracts'
-import { Icon } from '@althar/ui/foundations'
+import { Icon, keys } from '@althar/ui/foundations'
 import { Field, Kbd } from '@althar/ui/primitives'
 import { words } from '@althar/words'
 
@@ -120,7 +120,7 @@ export function SandboxList({
             </>
           ) : (
             <>
-              {t.goes} <b>{groupName(goes)}</b> <Kbd className={s.adderKey}>↵</Kbd>
+              {t.goes} <b>{groupName(goes)}</b> <Kbd className={s.adderKey}>{keys.enter}</Kbd>
             </>
           )}
         </span>

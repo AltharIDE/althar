@@ -52,6 +52,7 @@ import { blockersOf, stopWaiting, waitFor } from '../workspace/tasks/waits'
 import { toolRefusalWords, words } from '../store/words/words'
 import { refusalWords } from '../store/tools/toolRefusal'
 import { whereaboutsOf } from '../store/plans/workerLookup'
+import { thisDevice } from '../store/words/device'
 
 /*
  * The coordinator and the leads steering a task as the person's buttons do
@@ -258,7 +259,7 @@ export const cantMerge = (slug: string, error: CantMerge) => {
 /** Why a push didn't go, as the card's Push says it (PushRefused). */
 export const pushRefused = (error: PushRefused) =>
   error.why === 'behind'
-    ? `${error.remote} has commits this Mac doesn’t: nothing was pushed, and nothing is forced. The person pulls first.`
+    ? `${error.remote} has commits ${thisDevice()} doesn’t: nothing was pushed, and nothing is forced. The person pulls first.`
     : `${error.remote} didn’t take the push (${error.why})${error.said === undefined ? '' : `: ${error.said}`}. Nothing is forced.`
 
 /** The person's words as a line quotes them: one line, and not too long. */

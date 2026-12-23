@@ -158,13 +158,17 @@ const elements = {
   selector: (selector: string) => `Selector: \`${selector}\``,
 }
 
-/** Keeping sign-ins and connection keys in the system's keychain. */
+/** Keeping sign-ins and connection keys sealed by the system. */
 const keyring = {
   noPortalKey:
     'Althar has nowhere app-specific to keep sign-ins safely in this Flatpak: start a desktop Secret portal backed by a keyring, then try again.',
   portalUnopened: "Althar couldn't open this saved sign-in safely. Sign in again to replace it.",
   noKeyring: 'Althar has nowhere safe to keep sign-ins: install and start a keyring (gnome-keyring or KWallet), then try again.',
-  noKeychain: 'The keychain Althar seals sign-ins with isn’t available.',
+  /** Where a system with a store of its own has none to give: a Mac's, and Windows'. */
+  unavailable: {
+    mac: 'The keychain Althar seals sign-ins with isn’t available.',
+    windows: 'Windows couldn’t protect sign-ins, so Althar can’t keep any here.',
+  },
   unlockToPair: 'Unlock the system keyring before pairing this workspace. Connection keys cannot be saved here safely yet.',
   keyUnopened: 'This connection key could not be opened by the system keyring. Unlock it or pair the workspace again.',
 }

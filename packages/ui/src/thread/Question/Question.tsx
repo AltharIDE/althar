@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { keys } from '../../foundations/keys'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -419,7 +420,7 @@ export function Question({
           ))}
         </div>
         <AskFoot>
-          <Button ref={submit} type="submit" variant="signal" kbd="↵" busy={answering}>
+          <Button ref={submit} type="submit" variant="signal" kbd={keys.enter} busy={answering}>
             {t.answer}
           </Button>
           {error && (

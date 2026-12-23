@@ -160,6 +160,18 @@ export default defineConfig({
         excludeFiles: ['packages/ui/src/**/*.stories.tsx', 'packages/ui/src/fixtures/**', 'packages/ui/src/storybook/**'],
         rules: { 'althar/worded': 'error' },
       },
+      /* Nothing shown on every system says it as a Mac does: its words, its places or its keys (lint/mac.js). */
+      {
+        files: ['packages/*/src/**/*.{ts,tsx}', 'apps/{desktop,cli,host}/src/**/*.{ts,tsx}'],
+        excludeFiles: [
+          'packages/ui/src/**/*.stories.tsx',
+          'packages/ui/src/fixtures/**',
+          'packages/ui/src/storybook/**',
+          'packages/contracts/src/testing/**',
+          'packages/testing/src/**',
+        ],
+        rules: { 'althar/mac-only': 'error' },
+      },
     ],
   },
   fmt: {

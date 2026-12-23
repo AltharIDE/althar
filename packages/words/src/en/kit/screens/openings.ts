@@ -69,6 +69,7 @@ export const dataNotMoved: DataNotMovedText = {
   untouched: 'Your data is as it was.',
   notCopied: 'Your data is as it was.',
   copy: 'Copy from before the update',
+  // oxlint-disable-next-line althar/mac-only -- the kit's own, a Mac's: the app says the system's file manager (UpdateStoppedView)
   show: 'Show in Finder',
   stoppedBy: 'What stopped it',
   report: 'Report this',

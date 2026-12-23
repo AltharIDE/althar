@@ -67,7 +67,9 @@ export const rules = {
       more: 'Agents work in a sandbox: it keeps them to the task’s folder, and asks before anything leaves it. What’s here goes past it from the start, without asking; everything else meets the rules above.',
       commands: {
         name: 'Full access',
-        more: 'These commands run outside the sandbox, as if you ran them: with all of this Mac and the network. However they’re started, npx vite as vite.',
+        /** `computer` is what this computer is called: this Mac. */
+        more: (computer: string) =>
+          `These commands run outside the sandbox, as if you ran them: with all of ${computer} and the network. However they’re started, npx vite as vite.`,
       },
       hosts: { name: 'Sites without asking', more: 'Agents reach these from the sandbox without asking. Any other site asks first.' },
       /** While anything else asks, the sites ask too: they go in only while the rules let the rest through. */
@@ -163,7 +165,6 @@ export const rules = {
     'Builds and packages': 'Builds and packages',
     'Apple and Android': 'Apple and Android',
     Git: 'Git',
-    'This Mac': 'This Mac',
     Other: 'Other',
   },
 }

@@ -65,6 +65,7 @@ interface YourWorkersText {
 
 export const yourWorkers: YourWorkersText = {
   label:
+    // oxlint-disable-next-line althar/mac-only -- a release's drawing of a Mac, shown in the app only for 0.10, and on the website
     'This Mac hands a task to runner-1, a Linux worker of yours, which runs the task’s agent, its setup and its tests, and sends two commits back. Then the view pulls back: dozens of workers on rings round This Mac, each wired to it and at work on a task of its own.',
   pause: 'Pause the animation',
   play: 'Play the animation',
@@ -88,6 +89,7 @@ export const yourWorkersPicture = {
     task: 'Claude Code · Partial refunds',
     setupDone: 'Setup done in 4.2 s',
     passed: '✓ 23 passed',
+    // oxlint-disable-next-line althar/mac-only -- a release's drawing of a Mac, shown in the app only for 0.10, and on the website
     commitsBack: '2 commits back to This Mac',
   },
   /** On the task and its commits as they fly along the wire, in capitals. */

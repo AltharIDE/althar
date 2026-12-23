@@ -1378,6 +1378,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'The adapter forwards the plan’s rate-limit event in usage_update `_meta["_claude/rateLimit"]`, whose windows are in the CLI’s internal `unifiedWindows`, and the adapter holds one that arrives before a turn’s first usage figure for the next update (claude-agent-acp #1127, fixed upstream).',
       "As the coordinator, its sandbox has to start where Althar asks for it (macOS, and Linux with bubblewrap and socat): where it can't, the coordinator's session fails rather than running commands outside it.",
       "As the coordinator, a command it can't read itself, such as one with `$?`, asks rather than running in its sandbox; Althar lets it run there without reading it (ADR-071).",
+      // oxlint-disable-next-line althar/mac-only -- a developer’s note of the agent’s gaps, shown nowhere
       "Its sandbox reaches the keychain's service on macOS: a credential helper git is told to use inside it could read what that helper stored.",
     ],
     strategy: {
@@ -1840,6 +1841,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Every rejection ends the turn; Althar carries the turn on itself.',
       "Loads the person's own MCP servers from its folder's `mcp-config.json`.",
       "A signed-in `gh` alone doesn't sign its sessions in: Althar gives agents none of the person's code-host sign-ins, so it needs `copilot login`.",
+      // oxlint-disable-next-line althar/mac-only -- a developer’s note of the agent’s gaps, shown nowhere
       'No status command, so its sign-in shows only when a session starts; and one account, until its keychain item is seen to be each folder’s own.',
       'Its premium requests are read from the server its SDK drives, which is not yet seen against a real account; where that can’t answer, its limits come only as errors.',
     ],

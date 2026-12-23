@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   commandGroupOf,
@@ -62,11 +62,11 @@ describe('a command', () => {
     ['security find-identity -v -p codesigning', 'Apple and Android'],
     ['git submodule', 'Git'],
     ['git submodule update --init', 'Git'],
-    ['rm -rf vendor/althar', 'This Mac'],
-    ['ps', 'This Mac'],
-    ['env -i', 'This Mac'],
-    ['open', 'This Mac'],
-    ['osascript', 'This Mac'],
+    ['rm -rf vendor/althar', 'This computer'],
+    ['ps', 'This computer'],
+    ['env -i', 'This computer'],
+    ['open', 'This computer'],
+    ['osascript', 'This computer'],
     // what a person may add
     ['CI=1 NODE_ENV=test vitest run', 'Tests'],
     ['env -u HOME FOO=1 jest', 'Tests'],
@@ -120,7 +120,7 @@ describe('the commands, grouped', () => {
       'Builds and packages',
       'Apple and Android',
       'Git',
-      'This Mac',
+      'This computer',
       'Other',
     ]))
 
@@ -146,8 +146,8 @@ describe('a site', () => {
     expect(ownerOf('login.microsoft.com')).toBeNull()
     expect(ownerOf('objects.githubusercontent.com')).toBe('GitHub')
     expect(ownerOf('notgithub.com')).toBeNull()
-    expect(ownerOf('localhost')).toBe('This Mac')
-    expect(ownerOf('127.0.0.1')).toBe('This Mac')
+    expect(ownerOf('localhost')).toBe('This computer')
+    expect(ownerOf('127.0.0.1')).toBe('This computer')
   })
 
   it('has its own domain, three names deep under a shared or a country’s ending', () => {
@@ -176,8 +176,8 @@ describe('the sites, grouped', () => {
   ]
   const groups = siteGroups(hosts)
 
-  it('go by owner, then by a domain with several, This Mac and Other last', () =>
-    expect(groups.map((one) => one.name)).toEqual(['example.com', 'GitHub', 'npm', 'Playwright', 'This Mac', 'Other']))
+  it('go by owner, then by a domain with several, the computer’s own and Other last', () =>
+    expect(groups.map((one) => one.name)).toEqual(['example.com', 'GitHub', 'npm', 'Playwright', 'This computer', 'Other']))
 
   it('keep a domain’s sites together, its own first', () =>
     expect(groups.find((one) => one.name === 'GitHub')?.items).toEqual(['github.com', 'api.github.com', 'raw.githubusercontent.com']))
@@ -193,5 +193,24 @@ describe('where a typed entry goes', () => {
     // A second site of one domain makes it a group of its own.
     expect(groupOfTyped('hosts', 'cdn.example.com', ['api.example.com'])).toBe('example.com')
     expect(groupOfTyped('hosts', 'cdn.example.com', [])).toBe('Other')
+  })
+})
+
+describe.each([
+  ['darwin', 'This Mac'],
+  ['win32', 'This PC'],
+  ['linux', 'This computer'],
+])('what acts on the computer itself, on %s', (platform, said) => {
+  it(`is headed ${said}, its commands and its sites alike`, async () => {
+    vi.resetModules()
+    vi.doMock('../../../../src/renderer/shared/words/device', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../../../../src/renderer/shared/words/device')>()
+      return { ...actual, platform, device: actual.deviceWords(platform) }
+    })
+    const grouped = await import('../../../../src/renderer/features/rules/sandboxGroups')
+    const heads = (groups: ReadonlyArray<{ readonly name: string }>) => groups.map((one) => grouped.groupName(one.name))
+    expect(heads(grouped.commandGroups(['ps', 'env -i']))).toEqual([said])
+    expect(heads(grouped.siteGroups(['localhost', '127.0.0.1']))).toEqual([said])
+    vi.doUnmock('../../../../src/renderer/shared/words/device')
   })
 })

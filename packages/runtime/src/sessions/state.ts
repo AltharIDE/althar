@@ -318,10 +318,11 @@ export const OTHER_TASKS =
 /**
  * How the code-host tools' sign-in reaches a session's commands: gh and glab
  * read their own folders inside its sandbox (`CLI_SIGN_INS`); a token kept in
- * the macOS keychain, which the sandbox never reads, they reach only outside it.
+ * the system's own store, which the sandbox never reads, they reach only outside it.
  */
-export const CLI_SIGN_IN_WORDS =
-  "gh and glab read their own settings and sign-in inside your sandbox. Where one says it isn't signed in there, its token is most likely in the macOS keychain, which your sandbox doesn't read: run that command outside your sandbox, where it meets the same irreversible rules."
+export const CLI_SIGN_IN_WORDS = `gh and glab read their own settings and sign-in inside your sandbox. Where one says it isn't signed in there, its token is most likely in ${
+  process.platform === 'darwin' ? 'the macOS keychain' : process.platform === 'win32' ? 'Windows Credential Manager' : 'the system keyring'
+}, which your sandbox doesn't read: run that command outside your sandbox, where it meets the same irreversible rules.`
 
 /** A role's Althar tools. */
 export const toolRoleOf = (thread: ThreadContext) => (thread.role === 'task' ? 'lead' : thread.role)

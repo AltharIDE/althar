@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 
 import { words } from '@althar/words'
 
+import { device } from '../../foundations/device'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
@@ -131,7 +132,7 @@ function Closed({
         {state.switchable ? (
           <>
             <span className={s.lead}>{said.letIn(workspace)}</span>
-            <span className={s.note}>{said.letInNote}</span>
+            <span className={s.note}>{said.letInNote(device.this)}</span>
             {state.problem !== undefined && <span className={s.problem}>{state.problem}</span>}
             <span className={s.actions}>
               <Button variant="ink" busy={state.letting === true} onClick={onLetIn}>

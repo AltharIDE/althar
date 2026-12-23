@@ -47,6 +47,7 @@ describe('sealing secrets by keyring', () => {
     expect(keyringUnavailable('linux')).toContain('gnome-keyring')
     expect(keyringUnavailable('linux')).toContain('KWallet')
     expect(keyringUnavailable('darwin')).toBe('The keychain Althar seals sign-ins with isn’t available.')
+    expect(keyringUnavailable('win32')).toBe('Windows couldn’t protect sign-ins, so Althar can’t keep any here.')
     expect(portalKeyUnavailable()).toContain('desktop Secret portal')
     expect(portalSealUnavailable()).toContain('Sign in again')
   })

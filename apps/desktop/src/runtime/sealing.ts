@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { SecretsUnavailable } from '@althar/runtime'
+import { deviceWords } from '@althar/ui/device'
 import { words } from '@althar/words'
 import { Duration, Effect } from 'effect'
 import { said } from '../startup/language'
@@ -31,7 +32,7 @@ export const resultOf = (answer: Sealed): Effect.Effect<string, SecretsUnavailab
   answer.value === undefined
     ? Effect.fail(
         new SecretsUnavailable({
-          reason: answer.error ?? said().keychain.unopened,
+          reason: answer.error ?? said().keychain.unopened(deviceWords(process.platform).keychain),
           ...(answer.keyring === true ? { keyring: true } : {}),
           ...(answer.unreadable === true ? { unreadable: true } : {}),
         }),
@@ -58,7 +59,7 @@ export const sealingWith = (
     }).pipe(
       Effect.timeoutOrElse({
         duration: Duration.seconds(15),
-        orElse: () => Effect.fail(new SecretsUnavailable({ reason: said().keychain.noAnswer })),
+        orElse: () => Effect.fail(new SecretsUnavailable({ reason: said().keychain.noAnswer(deviceWords(process.platform).keychain) })),
       }),
     )
 

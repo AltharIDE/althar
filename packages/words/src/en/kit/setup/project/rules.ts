@@ -57,7 +57,8 @@ interface NewCommandHintText {
   leaves: string
 }
 
-const newCommandHint: NewCommandHintText = {
+/** `enter` is the system's Enter, as it is drawn. */
+const newCommandHint = (enter: string): NewCommandHintText => ({
   match: 'How it matches',
   matches: { prefix: 'Starts with', exact: 'Exactly' },
   holds: <T>(command: T) => ['Holds for ', command],
@@ -66,11 +67,11 @@ const newCommandHint: NewCommandHintText = {
     prefix: 'How the command starts, * for anything',
     exact: 'The whole line, as an agent would run it',
   },
-  enter: '↵',
+  enter,
   adds: 'adds it',
   esc: 'esc',
   leaves: 'leaves it',
-}
+})
 
 /** CoAuthor: whether Althar signs the work it sends to the code host, shown on a commit. */
 interface CoAuthorText {
