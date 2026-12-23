@@ -24,3 +24,20 @@ pub fn open(address: &str, cx: &mut App) {
         None => cx.open_url(address),
     }
 }
+
+struct OutsideBy(Opens);
+
+impl Global for OutsideBy {}
+
+/// Has `opens` open what goes to the person's own browser from now on ([`outside`]).
+pub fn outside_by(opens: impl Fn(&str, &mut App) + 'static, cx: &mut App) {
+    cx.set_global(OutsideBy(Rc::new(opens)));
+}
+
+/// Opens `address` in the person's own browser, never in a page of Althar's: a sign-in, or a page's Open in your browser.
+pub fn outside(address: &str, cx: &mut App) {
+    match cx.try_global::<OutsideBy>().map(|by| by.0.clone()) {
+        Some(opens) => opens(address, cx),
+        None => cx.open_url(address),
+    }
+}

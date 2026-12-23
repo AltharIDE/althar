@@ -60,28 +60,26 @@ pub struct RulesLook {
     open: Option<Opened>,
     /// The command just added, lit a moment where it landed.
     fresh: Option<String>,
-    /// The buttons that opened something, by what they open: back on the page, the focus goes to the one that did.
-    openers: Vec<(Opened, FocusHandle)>,
+    /// What was opened last, and its button, which has the focus again once it closes.
+    opener: Option<(Opened, FocusHandle)>,
 }
 
 impl RulesLook {
-    fn opener(&self, what: Opened) -> Option<FocusHandle> {
-        let found = self.openers.iter().find(|(one, _)| *one == what);
-        found.map(|(_, focus)| focus.clone())
+    /// Back on the page, the focus goes to what opened what was open.
+    fn closed(&mut self, window: &mut Window, cx: &mut App) {
+        self.open = None;
+        if let Some((_, button)) = &self.opener {
+            window.focus(button, cx);
+        }
     }
 }
 
-/// Back on the page, `fresh` lit there, with the focus on what opened what was open.
-fn closing(look: &State<RulesLook>, fresh: Option<String>, window: &mut Window, cx: &mut App) {
-    let opener = look.read(|look| look.open.and_then(|open| look.opener(open)));
-    look.update(|look| {
-        look.open = None;
-        if fresh.is_some() {
-            look.fresh = fresh;
-        }
-    });
-    if let Some(opener) = opener {
-        window.focus(&opener, cx);
+/// `button`, or what opened `what` last, which takes the focus back.
+fn opens(button: Button, what: Opened, look: &State<RulesLook>) -> Button {
+    let opener = look.read(|look| look.opener.clone());
+    match opener.filter(|(opened, _)| *opened == what) {
+        Some((_, focus)) => button.track_focus(&focus.tab_stop(true)),
+        None => button,
     }
 }
 
@@ -230,7 +228,7 @@ impl Rules<'_> {
 
     fn close(&self) -> impl Fn(&mut Window, &mut App) + Clone + 'static {
         let look = self.look.clone();
-        move |window, cx| closing(&look, None, window, cx)
+        move |window, cx| look.update(|look| look.closed(window, cx))
     }
 
     /// Opens something in place of the page. What was lit has been seen: back on the page, it stays as it is.
@@ -240,13 +238,10 @@ impl Rules<'_> {
     ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
         let look = self.look.clone();
         move |_, _, cx| {
-            let focus = cx.focus_handle();
-            look.update(|look| {
-                look.open = Some(what);
-                look.fresh = None;
-                if look.opener(what).is_none() {
-                    look.openers.push((what, focus));
-                }
+            look.set(RulesLook {
+                open: Some(what),
+                fresh: None,
+                opener: Some((what, cx.focus_handle())),
             });
         }
     }
@@ -267,7 +262,7 @@ impl Rules<'_> {
                 // Said at once against the rules shown; kept against the rules as they are when it is saved.
                 let Added::Commands(commands) = with_command(&shown, decision, &typed, exact)
                 else {
-                    closing(&look, None, window, cx);
+                    look.update(|look| look.closed(window, cx));
                     return;
                 };
                 model.change(
@@ -276,7 +271,10 @@ impl Rules<'_> {
                         _ => None,
                     },
                 );
-                closing(&look, commands.last().map(command_id), window, cx);
+                look.update(|look| {
+                    look.fresh = commands.last().map(command_id);
+                    look.closed(window, cx);
+                });
             },
             self.close(),
         );
@@ -464,19 +462,18 @@ impl Rules<'_> {
 
     fn commands(&self, rules: &ProjectRulesView) -> SettingGroup {
         let t = &words().app.settings.rules;
-        let mut add = Button::new("command-open", t.commands.add);
-        if let Some(focus) = self.look.read(|look| look.opener(Opened::Add)) {
-            add = add.track_focus(&focus);
-        }
         let group = SettingGroup::new("rules-commands", t.commands.title)
             .note(t.commands.more)
             .heading_level(HeadingLevel::H3)
-            .action(
-                add.variant(ButtonVariant::Quiet)
+            .action(opens(
+                Button::new("command-open", t.commands.add)
+                    .variant(ButtonVariant::Quiet)
                     .size(ButtonSize::Small)
                     .icon(IconName::Plus)
                     .on_click(self.opening(Opened::Add)),
-            );
+                Opened::Add,
+                self.look,
+            ));
         if rules.commands.is_empty() {
             return group.child(
                 SettingList::new().child(el(&STYLES, "none").tag("p").text(t.commands.none)),
@@ -568,17 +565,13 @@ impl Rules<'_> {
         let held =
             !rules.allow_everything && rules.permissions != ProjectRulesViewPermissions::Rules;
         let row = |id: &'static str, list, name: &'static str, more: &'static str, note: String| {
-            let open = self.opening(Opened::Sandbox(list));
-            let opener = self.look.read(|look| look.opener(Opened::Sandbox(list)));
+            let show = Button::new((gpui_kit::ElementId::from(id), "show"), t.show)
+                .variant(ButtonVariant::Quiet)
+                .size(ButtonSize::Small)
+                .aria_label(t.show_named(name))
+                .on_click(self.opening(Opened::Sandbox(list)));
+            let mut show = opens(show, Opened::Sandbox(list), self.look);
             SettingRow::new(id, name, move |ids, _, _| {
-                let mut show = Button::new((gpui_kit::ElementId::from(id), "show"), t.show)
-                    .variant(ButtonVariant::Quiet)
-                    .size(ButtonSize::Small)
-                    .aria_label(t.show_named(name))
-                    .on_click(open);
-                if let Some(focus) = &opener {
-                    show = show.track_focus(focus);
-                }
                 if let Some(described_by) = ids.described_by {
                     show = show.description(described_by);
                 }

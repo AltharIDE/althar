@@ -15,6 +15,7 @@
 //!   and the afterimage of what closed.
 //! - [`pace`]: text an agent is still writing, shown at an even pace; [`typed_title`]: a title an agent renames,
 //!   backspaced and typed in; [`beat`]: a drawing's loop of moments, played while it's on screen.
+//! - [`named`]: where a page names what it is of, for words carried there from elsewhere.
 //! - [`reorder`]: dragging an item of a list to another place in it.
 //!
 //! With less motion ([`App::reduce_motion`], which gpui-base reads from the system as the web reads
@@ -29,6 +30,7 @@ pub mod leave_behind;
 pub mod list_motion;
 pub mod message_motion;
 mod moved;
+pub mod named;
 pub mod pace;
 pub mod reorder;
 pub mod size_motion;

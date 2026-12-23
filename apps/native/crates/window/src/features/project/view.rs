@@ -96,6 +96,8 @@ pub struct ProjectShown<'a> {
 pub enum ProjectIntent {
     /// A view was chosen, or the project's mark and name pressed (the board) (`onRoom`).
     Room(Room),
+    /// Tasks was chosen, or the project's mark: its home, laid out as it last was.
+    Home,
     /// A pane checked or unchecked in the layout (`togglePane`).
     TogglePane(Pane),
     /// Which side the conversation is on (`swap`).
@@ -217,8 +219,13 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
         });
     }
     let tell = on.clone();
-    header = header
-        .on_room(move |room, window, cx| tell(ProjectIntent::Room(room_from(room)), window, cx));
+    header = header.on_room(move |room, window, cx| {
+        let asks = match room_from(room) {
+            Room::Both => ProjectIntent::Home,
+            room => ProjectIntent::Room(room),
+        };
+        tell(asks, window, cx)
+    });
     // Home's layout, from ⋯: each pane a check, then which side the conversation is on.
     let (toggle, swap, foot) = (on.clone(), on.clone(), on.clone());
     // Away from the home neither pane is checked, and checking one goes back home with it.
@@ -325,14 +332,14 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         window = window.element(failure(error, &on));
     }
     window = match shown.instead {
-        // No taller than its room: a long page scrolls in it, and the foot stays under it. A room fills it as it fills
-        // the window's column in the web's.
+        // No taller than its room, which it fills as it would the window's column on the web: a long page scrolls in
+        // it, and the foot stays under it.
         Some(instead) => window.element(
             div()
-                .flex_1()
-                .min_h_0()
                 .flex()
                 .flex_col()
+                .flex_1()
+                .min_h_0()
                 .overflow_hidden()
                 .child(instead),
         ),

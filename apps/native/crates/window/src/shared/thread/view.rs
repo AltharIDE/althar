@@ -1383,11 +1383,7 @@ impl Draws {
             let links = (block.links.iter().enumerate()).filter_map(|(at, link)| {
                 unfurled(id_of("link", &format!("{}:{at}", block.id)), link)
             });
-            you = you.unfurl(
-                links
-                    .fold(El::new(), |row, link| row.element(link))
-                    .into_any_element(),
-            );
+            you = you.unfurl(links);
         }
         if let Some(comments) = &block.comments {
             let said = comments.iter().fold(El::new(), |all, comment| {

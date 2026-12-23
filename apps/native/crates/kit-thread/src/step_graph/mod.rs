@@ -1208,7 +1208,7 @@ mod window_tests {
         layout::{LayoutStep, layout_of},
     };
     use crate::flow_test::{
-        Count, after, app, frame, named, names, open, opus, press, says, texts,
+        Count, after, app, frame, keys, named, names, open, opus, press, says, texts,
     };
 
     fn codex() -> althar_kit::primitives::ModelInfo {
@@ -1463,6 +1463,17 @@ mod window_tests {
         let (left, top) = card("Review 1", cx);
         crate::flow_test::click(point(px(left + 20.), px(top + 20.)), cx);
         assert_eq!(changed.get(), 1);
+        // Its report stands beside it, and Escape closes it again.
+        after(std::time::Duration::from_millis(600), cx);
+        assert_eq!(names(Role::Dialog, cx), ["Review 1"]);
+        assert!(says("review-1", cx));
+        keys("escape", cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert!(names(Role::Dialog, cx).is_empty());
+        // Focus is back on the card, so Enter opens it again.
+        keys("enter", cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert_eq!(names(Role::Dialog, cx), ["Review 1"]);
     }
 
     #[test]

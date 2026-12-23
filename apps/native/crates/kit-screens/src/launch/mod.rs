@@ -18,6 +18,7 @@ use althar_kit::foundations::LightFrame;
 use althar_kit::foundations::halftone_mark::{BORE, DOTS};
 use althar_kit::foundations::picture::{Picture, css};
 use althar_kit::motion::arrive;
+use althar_kit::observe::ObservePart as _;
 use althar_kit::theme::{ActiveTheme as _, colour};
 use gpui_kit::{
     AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -155,6 +156,7 @@ impl RenderOnce for Launch {
                 .opacity(shown as f32)
                 .bg(paper)
                 .child(mark(SETTLED, None, size, live))
+                .part("veil")
                 .into_any_element();
         }
         let light = light_at(frame.t, frame.opened);
@@ -163,7 +165,8 @@ impl RenderOnce for Launch {
                 .absolute()
                 .inset_0()
                 .bg(paper)
-                .opacity(paper_at(frame.t, frame.opened) as f32),
+                .opacity(paper_at(frame.t, frame.opened) as f32)
+                .part("paper"),
         )
         .child(LightFrame {
             columns: light.columns,

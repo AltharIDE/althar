@@ -474,7 +474,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     for above in props.nodes("above") {
         composer = composer.above(above);
     }
-    if let Some(notice) = line(props, "notice") {
+    for notice in line(props, "notice") {
         composer = composer.notice(notice);
     }
     if let Some(tray) = props.node("tray") {
@@ -604,7 +604,7 @@ pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
     for above in props.nodes("above") {
         composer = composer.above(above);
     }
-    if let Some(notice) = line(props, "notice") {
+    for notice in line(props, "notice") {
         composer = composer.notice(notice);
     }
     if let Some(carried) = props.node("carried") {
@@ -974,10 +974,10 @@ fn first_time(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
 /// A slot's nodes as the web lays them in its block: words with an inline button among them are one line of text,
 /// the button a box in it (`<>GPT-6.1 Sol takes over … <button>Keep Claude Opus 5</button></>`), where
 /// [`Props::node`] would set them side by side in a row.
-fn line(props: &Props, key: &str) -> Option<AnyElement> {
+fn line(props: &Props, key: &str) -> Vec<AnyElement> {
     let nodes = props.nodes(key);
     if nodes.len() < 2 || nodes.iter().all(|node| node.text().is_none()) {
-        return props.node(key);
+        return (nodes.into_iter().map(IntoElement::into_any_element)).collect();
     }
     let line = nodes
         .into_iter()
@@ -985,5 +985,5 @@ fn line(props: &Props, key: &str) -> Option<AnyElement> {
             Some(words) => line.text(words),
             None => line.atom(node),
         });
-    Some(line.into_any_element())
+    vec![line.into_any_element()]
 }

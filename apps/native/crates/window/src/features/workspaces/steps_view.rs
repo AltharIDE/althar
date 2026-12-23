@@ -154,6 +154,12 @@ pub(super) fn left_to_do(command: &str) -> AskCard {
     AskCard::new("left-to-do", IconName::Info, t.kicker)
         .what(t.what)
         .quiet(true)
-        .child(el(&SET_UP, "note").tag("span").text(t.note))
+        // Inline in the card's own lines, which are taller than its own.
+        .child(
+            el(&SET_UP, "note")
+                .tag("span")
+                .style("line-height", "20.15px")
+                .text(t.note),
+        )
         .child(Snippet::new("left-command", command.to_owned()))
 }

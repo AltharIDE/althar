@@ -1,0 +1,701 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:11:05 +0000
+Subject: [PATCH] Tab goes on from where focus was, and shows what it reaches
+
+As a browser's does. Where the element focused went from the window, or was blurred, the next Tab goes on from its place
+among those left, where it started again at the first. And what Tab reaches is scrolled into view: to the nearest edge
+where a part of it shows, else to the middle.
+---
+ gpui/src/elements/div.rs        |  15 ++-
+ gpui/src/elements/list.rs       |  11 +-
+ gpui/src/elements/mod.rs        |   2 +-
+ gpui/src/elements/scrollbars.rs |  79 ++++++++++++-
+ gpui/src/tab_stop.rs            | 101 ++++++++++++++---
+ gpui/src/window.rs              | 192 ++++++++++++++++++++++++++++++--
+ 6 files changed, 367 insertions(+), 33 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 9979abf..38dd548 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2853,7 +2853,10 @@ impl Interactivity {
+                                         // every item, and `focus_next` from a container would jump
+                                         // to the first item in the whole window instead of its own.
+                                         if let Some(focus_handle) = &self.tracked_focus_handle {
+-                                            window.next_frame.tab_stops.insert(focus_handle);
++                                            window
++                                                .next_frame
++                                                .tab_stops
++                                                .insert(focus_handle, bounds);
+                                         }
+                                         if let Some(hitbox) = hitbox {
+                                             #[cfg(debug_assertions)]
+@@ -2908,11 +2911,16 @@ impl Interactivity {
+                                             }
+                                         }
+ 
++                                        let mut scrolled = false;
+                                         if let Some(drawn) = &self.scrollbars
+                                             && let Some(offset) = self.scroll_offset.clone()
+                                         {
+                                             let scrolls = Rc::new(ScrolledBox(offset));
+-                                            drawn.hear_keys(scrolls, hitbox, window);
++                                            let area = drawn
++                                                .hear_keys(scrolls, hitbox, window)
++                                                .area(bounds);
++                                            window.next_frame.tab_stops.begin_area(area);
++                                            scrolled = true;
+                                         }
+ 
+                                         window.stack_content();
+@@ -2920,6 +2928,9 @@ impl Interactivity {
+                                             .with_content_mask(self.beside_scrollbars, |window| {
+                                                 f(&style, window, cx)
+                                             });
++                                        if scrolled {
++                                            window.next_frame.tab_stops.end_area();
++                                        }
+                                         if let Some(drawn) = self.scrollbars.take()
+                                             && let Some(offset) = self.scroll_offset.clone()
+                                         {
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index c9caeac..42673f1 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -1813,12 +1813,18 @@ impl Element for List {
+             }
+         });
+ 
++        let mut scrolled = false;
+         if let Some(drawn) = &prepaint.scrollbars {
+             let scrolls = Rc::new(self.state.clone());
+             // The box around it has the focus where a browser's own scroller would.
++            let mut area = None;
+             window.in_dispatch_parent(|window| {
+-                drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window);
++                area = Some(drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window));
+             });
++            if let Some(area) = area {
++                window.next_frame.tab_stops.begin_area(area.area(bounds));
++                scrolled = true;
++            }
+         }
+ 
+         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+@@ -1826,6 +1832,9 @@ impl Element for List {
+                 item.element.paint(window, cx);
+             }
+         });
++        if scrolled {
++            window.next_frame.tab_stops.end_area();
++        }
+         if let Some(drawn) = prepaint.scrollbars.take() {
+             drawn.paint(Rc::new(self.state.clone()), window, cx);
+         }
+diff --git a/gpui/src/elements/mod.rs b/gpui/src/elements/mod.rs
+index 67eb2c6..4a549bb 100644
+--- a/gpui/src/elements/mod.rs
++++ b/gpui/src/elements/mod.rs
+@@ -25,7 +25,7 @@ pub use img::*;
+ pub use list::*;
+ pub use scaled::*;
+ pub(crate) use scrollbars::{
+-    ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
++    ScrollArea, ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
+ };
+ pub use scrollbars::{
+     ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver, scrollbars_over,
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index 2722295..da2443c 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -805,12 +805,13 @@ impl DrawnScrollbars {
+         scrolls: Rc<dyn Scrolls>,
+         inside: Option<&Hitbox>,
+         window: &mut Window,
+-    ) {
++    ) -> ScrolledByKey {
+         let by_key = ScrolledByKey {
+             scrolls,
+             state: Rc::downgrade(&self.state),
+             view: window.current_view(),
+         };
++        let heard = by_key.clone();
+         if let Some(inside) = inside.cloned() {
+             let by_key = by_key.clone();
+             window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _| {
+@@ -825,6 +826,7 @@ impl DrawnScrollbars {
+                 window.scrolls_by_key.around.push(by_key.clone());
+             }
+         });
++        heard
+     }
+ 
+     /// Paints them over the content, and hears the pointer on them.
+@@ -1174,7 +1176,7 @@ impl KeyScroll {
+ 
+ /// A box that the keys scroll.
+ #[derive(Clone)]
+-struct ScrolledByKey {
++pub(crate) struct ScrolledByKey {
+     scrolls: Rc<dyn Scrolls>,
+     /// Its scrollbars', gone with it.
+     state: Weak<RefCell<ScrollbarState>>,
+@@ -1182,6 +1184,14 @@ struct ScrolledByKey {
+ }
+ 
+ impl ScrolledByKey {
++    /// The box as what is in it is brought into view: `inside` is where its content shows.
++    pub(crate) fn area(self, inside: Bounds<Pixels>) -> ScrollArea {
++        ScrollArea {
++            by_key: self,
++            inside,
++        }
++    }
++
+     /// Whether it had any further to go that way, and so went.
+     fn scroll(&self, key: KeyScroll, window: &mut Window, cx: &mut App) -> bool {
+         let Some(state) = self.state.upgrade() else {
+@@ -1218,6 +1228,71 @@ impl ScrolledByKey {
+     }
+ }
+ 
++/// A box that scrolls, as what is in it is brought into view.
++#[derive(Clone)]
++pub(crate) struct ScrollArea {
++    by_key: ScrolledByKey,
++    /// Where its content shows.
++    inside: Bounds<Pixels>,
++}
++
++impl std::fmt::Debug for ScrollArea {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("ScrollArea")
++            .field("inside", &self.inside)
++            .finish_non_exhaustive()
++    }
++}
++
++impl ScrollArea {
++    /// Scrolls what is in `bounds` into view, as Chromium does what it focuses: not at all where it shows whole, to the
++    /// nearest edge where a part of it does, else to the middle. How far that moved it.
++    pub(crate) fn reveal(
++        &self,
++        bounds: Bounds<Pixels>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> Point<Pixels> {
++        let reach = (self.by_key.state.upgrade()).and_then(|state| {
++            let mut state = state.borrow_mut();
++            state.glide = None;
++            state.reach
++        });
++        let Some(reach) = reach else {
++            return Point::default();
++        };
++        let at = self.by_key.scrolls.offset();
++        let to = |axis: Axis| {
++            let (start, size) = (bounds.origin.along(axis), bounds.size.along(axis));
++            let (from, room) = (self.inside.origin.along(axis), self.inside.size.along(axis));
++            let by = shown_by(start - from, size, room);
++            (at.along(axis) - by).clamp(-reach.max.along(axis), px(0.))
++        };
++        let to = point(to(Axis::Horizontal), to(Axis::Vertical));
++        if to == at {
++            return Point::default();
++        }
++        self.by_key.scrolls.scroll_to(to, window, cx);
++        cx.notify(self.by_key.view);
++        to - at
++    }
++}
++
++/// How far a box with `room` scrolls to show what starts `start` from its own start and is `size` long.
++fn shown_by(start: Pixels, size: Pixels, room: Pixels) -> Pixels {
++    let (before, after) = (start, start + size - room);
++    if before >= px(0.) && after <= px(0.) || before < px(0.) && after > px(0.) {
++        // It shows whole, or fills the box.
++        px(0.)
++    } else if start + size <= px(0.) || start >= room {
++        start + size / 2. - room / 2.
++    } else if (before < px(0.)) == (size <= room) {
++        before
++    } else {
++        after
++    }
++}
++
+ /// The boxes a window's keys may scroll, the innermost first.
+ #[derive(Default)]
+ pub(crate) struct ScrollsByKey {
+diff --git a/gpui/src/tab_stop.rs b/gpui/src/tab_stop.rs
+index 85c65f5..2808fef 100644
+--- a/gpui/src/tab_stop.rs
++++ b/gpui/src/tab_stop.rs
+@@ -2,7 +2,8 @@ use std::fmt::Debug;
+ 
+ use gpui_util::collections::FxHashMap;
+ 
+-use crate::{FocusHandle, FocusId};
++use crate::elements::ScrollArea;
++use crate::{Bounds, FocusHandle, FocusId, Pixels};
+ 
+ /// Represents a collection of focus handles using the tab-index APIs.
+ ///
+@@ -17,19 +18,26 @@ pub(crate) struct TabStopMap {
+     by_id: FxHashMap<FocusId, usize>,
+     nodes: Vec<TabStopNode>,
+     sorted: bool,
++    /// Where each handle's element was painted, and the innermost box that scrolls it, by its index.
++    places: FxHashMap<FocusId, (Bounds<Pixels>, Option<usize>)>,
++    /// Each box that scrolls, and the one around it.
++    areas: Vec<(ScrollArea, Option<usize>)>,
++    current_area: Option<usize>,
+ }
+ 
+ #[derive(Debug, Clone)]
+-pub enum TabStopOperation {
+-    Insert(FocusHandle),
++pub(crate) enum TabStopOperation {
++    Insert(FocusHandle, Bounds<Pixels>),
+     Group(TabIndex),
+     GroupEnd,
++    Area(ScrollArea),
++    AreaEnd,
+ }
+ 
+ impl TabStopOperation {
+     fn focus_handle(&self) -> Option<&FocusHandle> {
+         match self {
+-            TabStopOperation::Insert(focus_handle) => Some(focus_handle),
++            TabStopOperation::Insert(focus_handle, _) => Some(focus_handle),
+             _ => None,
+         }
+     }
+@@ -67,10 +75,20 @@ impl PartialOrd for TabStopNode {
+     }
+ }
+ 
++/// A place in the order Tab goes, by what was around it: where the element focused there went from.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct TabPlace {
++    pub before: Vec<FocusId>,
++    pub after: Vec<FocusId>,
++}
++
+ impl TabStopMap {
+-    pub fn insert(&mut self, focus_handle: &FocusHandle) {
++    /// The element of `focus_handle` is painted in `bounds`.
++    pub fn insert(&mut self, focus_handle: &FocusHandle, bounds: Bounds<Pixels>) {
+         self.insertion_history
+-            .push(TabStopOperation::Insert(focus_handle.clone()));
++            .push(TabStopOperation::Insert(focus_handle.clone(), bounds));
++        self.places
++            .insert(focus_handle.id, (bounds, self.current_area));
+         let mut path = self.current_path.clone();
+         path.0.push(focus_handle.tab_index);
+         self.by_id.insert(focus_handle.id, self.nodes.len());
+@@ -93,12 +111,57 @@ impl TabStopMap {
+         self.current_path.0.pop();
+     }
+ 
++    /// What is painted from here on is scrolled by `area`, until it ends.
++    pub fn begin_area(&mut self, area: ScrollArea) {
++        self.insertion_history
++            .push(TabStopOperation::Area(area.clone()));
++        self.areas.push((area, self.current_area));
++        self.current_area = Some(self.areas.len() - 1);
++    }
++
++    pub fn end_area(&mut self) {
++        self.insertion_history.push(TabStopOperation::AreaEnd);
++        self.current_area = self.current_area.and_then(|area| self.areas[area].1);
++    }
++
++    pub fn contains(&self, id: FocusId) -> bool {
++        self.by_id.contains_key(&id)
++    }
++
++    /// Where an element was painted, and the boxes that scroll it, the innermost first.
++    pub fn place_of(&self, id: FocusId) -> Option<(Bounds<Pixels>, Vec<ScrollArea>)> {
++        let (bounds, mut area) = *self.places.get(&id)?;
++        let mut areas = Vec::new();
++        while let Some((scrolls, around)) = area.and_then(|area| self.areas.get(area)) {
++            areas.push(scrolls.clone());
++            area = *around;
++        }
++        Some((bounds, areas))
++    }
++
++    /// What is before an element and after it in the order Tab goes, the nearest first.
++    pub fn around(&mut self, id: FocusId) -> Option<TabPlace> {
++        self.ensure_sorted();
++        let at = *self.by_id.get(&id)?;
++        let id_of = |node: &TabStopNode| {
++            let operation = self.insertion_history.get(node.node_insertion_index)?;
++            Some(operation.focus_handle()?.id)
++        };
++        Some(TabPlace {
++            before: self.nodes[..at].iter().rev().filter_map(id_of).collect(),
++            after: self.nodes[at + 1..].iter().filter_map(id_of).collect(),
++        })
++    }
++
+     pub fn clear(&mut self) {
+         self.current_path.0.clear();
+         self.insertion_history.clear();
+         self.by_id.clear();
+         self.nodes.clear();
+         self.sorted = false;
++        self.places.clear();
++        self.areas.clear();
++        self.current_area = None;
+     }
+ 
+     pub fn next(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
+@@ -153,9 +216,13 @@ impl TabStopMap {
+     pub fn replay(&mut self, nodes: &[TabStopOperation]) {
+         for node in nodes {
+             match node {
+-                TabStopOperation::Insert(focus_handle) => self.insert(focus_handle),
++                TabStopOperation::Insert(focus_handle, bounds) => {
++                    self.insert(focus_handle, *bounds)
++                }
+                 TabStopOperation::Group(tab_index) => self.begin_group(*tab_index),
+                 TabStopOperation::GroupEnd => self.end_group(),
++                TabStopOperation::Area(area) => self.begin_area(area.clone()),
++                TabStopOperation::AreaEnd => self.end_area(),
+             }
+         }
+     }
+@@ -186,7 +253,7 @@ mod tests {
+     use itertools::Itertools as _;
+     use parking_lot::RwLock;
+ 
+-    use crate::{FocusHandle, FocusId, FocusMap, TabStopMap};
++    use crate::{Bounds, FocusHandle, FocusId, FocusMap, TabStopMap};
+     use std::sync::Arc;
+ 
+     #[test]
+@@ -205,7 +272,7 @@ mod tests {
+         ];
+ 
+         for handle in focus_handles.iter() {
+-            tab_index_map.insert(handle);
++            tab_index_map.insert(handle, Bounds::default());
+         }
+         let expected = [
+             focus_handles[0].clone(),
+@@ -286,16 +353,16 @@ mod tests {
+         // Check that we can query next from a non-stop tab
+         let tab_non_stop_1 = FocusHandle::new(&focus_map).tab_stop(false).tab_index(1);
+         let tab_stop_2 = FocusHandle::new(&focus_map).tab_stop(true).tab_index(2);
+-        tab_index_map.insert(&tab_non_stop_1);
+-        tab_index_map.insert(&tab_stop_2);
++        tab_index_map.insert(&tab_non_stop_1, Bounds::default());
++        tab_index_map.insert(&tab_stop_2, Bounds::default());
+         let result = tab_index_map.next(Some(&tab_non_stop_1.id)).unwrap();
+         assert_eq!(result.id, tab_stop_2.id);
+ 
+         // Check that we skip over non-stop tabs
+         let tab_stop_0 = FocusHandle::new(&focus_map).tab_stop(true).tab_index(0);
+         let tab_non_stop_0 = FocusHandle::new(&focus_map).tab_stop(false).tab_index(0);
+-        tab_index_map.insert(&tab_stop_0);
+-        tab_index_map.insert(&tab_non_stop_0);
++        tab_index_map.insert(&tab_stop_0, Bounds::default());
++        tab_index_map.insert(&tab_non_stop_0, Bounds::default());
+         let result = tab_index_map.next(Some(&tab_stop_0.id)).unwrap();
+         assert_eq!(result.id, tab_stop_2.id);
+     }
+@@ -322,7 +389,7 @@ mod tests {
+             let handle = FocusHandle::new(&self.focus_map)
+                 .tab_stop(false)
+                 .tab_index(index);
+-            self.tab_map.insert(&handle);
++            self.tab_map.insert(&handle, Bounds::default());
+             self
+         }
+ 
+@@ -331,7 +398,7 @@ mod tests {
+             let handle = FocusHandle::new(&self.focus_map)
+                 .tab_stop(true)
+                 .tab_index(index);
+-            self.tab_map.insert(&handle);
++            self.tab_map.insert(&handle, Bounds::default());
+             self.expected.push((expected, handle.id));
+             self.expected.sort_by_key(|(expected, _)| *expected);
+             self
+@@ -396,10 +463,10 @@ mod tests {
+         let second = FocusHandle::new(&focus_map).tab_stop(true).tab_index(1);
+         let first = FocusHandle::new(&focus_map).tab_stop(true).tab_index(0);
+ 
+-        tab_index_map.insert(&second);
++        tab_index_map.insert(&second, Bounds::default());
+         assert_eq!(tab_index_map.next(None), Some(second.clone()));
+ 
+-        tab_index_map.insert(&first);
++        tab_index_map.insert(&first, Bounds::default());
+         assert_eq!(tab_index_map.next(None), Some(first.clone()));
+         assert_eq!(tab_index_map.next(Some(&first.id)), Some(second.clone()));
+         assert_eq!(tab_index_map.prev(Some(&first.id)), Some(second));
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 71d3672..ecd437d 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -23,11 +23,11 @@ use crate::{
+     Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+     ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
+     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
+-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
+-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
+-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+-    WindowVisibility, point,
++    SystemWindowTabController, TabPlace, TabStopMap, Task, TextInputConfiguration,
++    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
++    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
++    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
++    WindowTextSystem, WindowVisibility, point,
+     prelude::*,
+     px, rems,
+     scene::{Fade, Ink},
+@@ -1731,6 +1731,9 @@ pub struct Window {
+     refresh_once_drawn: bool,
+     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
+     pub(crate) focus: Option<FocusId>,
++    /// What was focused last and is still in the window, and, once it has gone, what was around it.
++    tabbed_at: Option<FocusId>,
++    tab_place: Option<TabPlace>,
+     focus_enabled: bool,
+     /// Incremented every time focus moves. Used to invalidate a
+     /// pending keyboard activation state when focus changes.
+@@ -3140,6 +3143,8 @@ impl Window {
+             refresh_once_drawn: false,
+             activation_observers: SingleSubscriberSet::new(),
+             focus: None,
++            tabbed_at: None,
++            tab_place: None,
+             focus_enabled: true,
+             focus_generation: 0,
+             pending_input: None,
+@@ -3394,6 +3399,17 @@ impl Window {
+             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+     }
+ 
++    /// Whether what is focused was in the frame drawn last. What was focused as it went stays so until something else is:
++    /// a part drawn in its place takes the focus where this says none has it.
++    pub fn focus_stands(&self) -> bool {
++        self.focus.is_some_and(|id| {
++            self.rendered_frame
++                .dispatch_tree
++                .focusable_node_id(id)
++                .is_some()
++        })
++    }
++
+     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
+     /// previously focused element that can still receive focus, making it a suitable target
+     /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
+@@ -3448,8 +3464,42 @@ impl Window {
+             return;
+         }
+ 
+-        if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
+-            self.focus(&handle, cx)
++        let from = self.tabs_from(|place| &place.before);
++        if let Some(handle) = self.rendered_frame.tab_stops.next(from.as_ref()) {
++            self.focus(&handle, cx);
++            self.reveal(handle.id, cx);
++        }
++    }
++
++    /// What Tab goes on from: what is focused, or was until it was blurred; or, where that has gone, the nearest of what
++    /// was on that side of it, as a browser goes on from where it was.
++    fn tabs_from(&self, side: impl Fn(&TabPlace) -> &Vec<FocusId>) -> Option<FocusId> {
++        let here = |id: &FocusId| self.rendered_frame.tab_stops.contains(*id);
++        let gone = self.tab_place.as_ref().map(|place| side(place));
++        (self.focus.filter(here))
++            .or_else(|| self.tabbed_at.filter(here))
++            .or_else(|| gone?.iter().copied().find(here))
++    }
++
++    /// Scrolls what is around the element of a focus handle until it shows.
++    fn reveal(&mut self, id: FocusId, cx: &mut App) {
++        let Some((mut bounds, areas)) = self.rendered_frame.tab_stops.place_of(id) else {
++            return;
++        };
++        for area in areas {
++            bounds.origin += area.reveal(bounds, self, cx);
++        }
++    }
++
++    /// Keeps the place Tab goes on from as the element there leaves the frame just drawn, before it takes the last one's
++    /// place.
++    fn keep_tab_place(&mut self) {
++        let stands = |id: &FocusId| self.next_frame.tab_stops.contains(*id);
++        if let Some(focused) = self.focus.filter(stands) {
++            (self.tabbed_at, self.tab_place) = (Some(focused), None);
++        } else if let Some(gone) = self.tabbed_at.filter(|at| !stands(at)) {
++            self.tabbed_at = None;
++            self.tab_place = self.rendered_frame.tab_stops.around(gone);
+         }
+     }
+ 
+@@ -3459,8 +3509,10 @@ impl Window {
+             return;
+         }
+ 
+-        if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
+-            self.focus(&handle, cx)
++        let from = self.tabs_from(|place| &place.after);
++        if let Some(handle) = self.rendered_frame.tab_stops.prev(from.as_ref()) {
++            self.focus(&handle, cx);
++            self.reveal(handle.id, cx);
+         }
+     }
+ 
+@@ -4833,6 +4885,7 @@ impl Window {
+         self.layout_engine.as_mut().unwrap().clear();
+         self.text_system().finish_frame();
+         self.next_frame.finish(&mut self.rendered_frame);
++        self.keep_tab_place();
+ 
+         self.invalidator.set_phase(DrawPhase::Focus);
+         let previous_focus_path = self.rendered_frame.focus_path();
+@@ -10168,8 +10221,10 @@ mod tests {
+ 
+     use smallvec::SmallVec;
+ 
+-    use super::Took;
++    use super::{FocusId, Took};
++    use crate::elements::ScrollHandle;
+     use crate::executor::TaskExt as _;
++    use crate::window::WindowHandle;
+     use crate::{
+         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
+         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
+@@ -11776,6 +11831,123 @@ mod tests {
+         );
+     }
+ 
++    /// Rows to tab through, in a box that shows a few of them.
++    struct Rows {
++        rows: Vec<(usize, FocusHandle)>,
++        scroll: ScrollHandle,
++    }
++
++    impl Render for Rows {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div()
++                .id("rows")
++                .h(px(100.))
++                .w(px(100.))
++                .overflow_y_scroll()
++                .track_scroll(&self.scroll)
++                .children(
++                    self.rows
++                        .iter()
++                        .map(|(at, focus)| div().id(*at).h(px(40.)).flex_none().track_focus(focus)),
++                )
++        }
++    }
++
++    fn rows(cx: &mut TestAppContext) -> (WindowHandle<Rows>, Vec<FocusHandle>, ScrollHandle) {
++        let scroll = ScrollHandle::new();
++        let window = cx.add_window({
++            let scroll = scroll.clone();
++            |_, cx| Rows {
++                rows: (0..10)
++                    .map(|at| (at, cx.focus_handle().tab_stop(true)))
++                    .collect(),
++                scroll,
++            }
++        });
++        let handles = cx
++            .update_window(window.into(), |rows, _, cx| {
++                let rows = rows.downcast::<Rows>().unwrap();
++                rows.read(cx)
++                    .rows
++                    .iter()
++                    .map(|(_, one)| one.clone())
++                    .collect()
++            })
++            .unwrap();
++        cx.run_until_parked();
++        (window, handles, scroll)
++    }
++
++    fn tab(window: WindowHandle<Rows>, back: bool, cx: &mut TestAppContext) -> Option<FocusId> {
++        cx.update_window(window.into(), |_, window, cx| {
++            match back {
++                false => window.focus_next(cx),
++                true => window.focus_prev(cx),
++            }
++            window.focused(cx).map(|focus| focus.id)
++        })
++        .unwrap()
++    }
++
++    #[gpui::test]
++    fn tab_goes_on_from_where_what_was_focused_went(cx: &mut TestAppContext) {
++        let (window, handles, _) = rows(cx);
++        let take_out = |at: &[usize], cx: &mut TestAppContext| {
++            window
++                .update(cx, |rows, _, cx| {
++                    rows.rows.retain(|(row, _)| !at.contains(row));
++                    cx.notify();
++                })
++                .unwrap();
++            cx.run_until_parked();
++        };
++        for _ in 0..4 {
++            tab(window, false, cx);
++        }
++        take_out(&[3], cx);
++        // Those around it go too before the key: it is still between those left.
++        take_out(&[2, 4], cx);
++        assert_eq!(tab(window, false, cx), Some(handles[5].id));
++        take_out(&[5], cx);
++        assert_eq!(tab(window, true, cx), Some(handles[1].id));
++        // Blurred, it goes on from there too; and with nothing to go on from, from the start.
++        cx.update_window(window.into(), |_, window, cx| window.blur(cx))
++            .unwrap();
++        cx.run_until_parked();
++        assert_eq!(tab(window, false, cx), Some(handles[6].id));
++    }
++
++    #[gpui::test]
++    fn tab_scrolls_what_it_reaches_into_view(cx: &mut TestAppContext) {
++        cx.update(|cx| {
++            cx.set_scrollbars(Some(crate::Scrollbars {
++                look: Some(crate::ScrollbarLook::Hidden),
++                size: crate::ScrollbarSize::Thin,
++                color: crate::ScrollbarColor {
++                    thumb: crate::black(),
++                    track: crate::transparent_black(),
++                },
++            }));
++        });
++        let (window, _, scroll) = rows(cx);
++        let mut reach = |times: usize, back: bool| {
++            for _ in 0..times {
++                tab(window, back, cx);
++                cx.run_until_parked();
++            }
++            -f32::from(scroll.offset().y)
++        };
++        // Two show whole, and a part of the third: it comes to the nearest edge.
++        assert_eq!(reach(2, false), 0.);
++        assert_eq!(reach(1, false), 20.);
++        // One out of view comes to the middle, and nothing goes past the end.
++        assert_eq!(reach(1, false), 90.);
++        assert_eq!(reach(6, false), 300.);
++        // From the last to the first.
++        assert_eq!(reach(1, false), 0.);
++        assert_eq!(reach(1, true), 300.);
++    }
++
+     /// A view that takes a while over each press on it, and changes for those that say so.
+     struct Slow {
+         changes: Rc<Cell<bool>>,

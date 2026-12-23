@@ -805,12 +805,13 @@ impl DrawnScrollbars {
         scrolls: Rc<dyn Scrolls>,
         inside: Option<&Hitbox>,
         window: &mut Window,
-    ) {
+    ) -> ScrolledByKey {
         let by_key = ScrolledByKey {
             scrolls,
             state: Rc::downgrade(&self.state),
             view: window.current_view(),
         };
+        let heard = by_key.clone();
         if let Some(inside) = inside.cloned() {
             let by_key = by_key.clone();
             window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _| {
@@ -825,6 +826,7 @@ impl DrawnScrollbars {
                 window.scrolls_by_key.around.push(by_key.clone());
             }
         });
+        heard
     }
 
     /// Paints them over the content, and hears the pointer on them.
@@ -1174,7 +1176,7 @@ impl KeyScroll {
 
 /// A box that the keys scroll.
 #[derive(Clone)]
-struct ScrolledByKey {
+pub(crate) struct ScrolledByKey {
     scrolls: Rc<dyn Scrolls>,
     /// Its scrollbars', gone with it.
     state: Weak<RefCell<ScrollbarState>>,
@@ -1182,6 +1184,14 @@ struct ScrolledByKey {
 }
 
 impl ScrolledByKey {
+    /// The box as what is in it is brought into view: `inside` is where its content shows.
+    pub(crate) fn area(self, inside: Bounds<Pixels>) -> ScrollArea {
+        ScrollArea {
+            by_key: self,
+            inside,
+        }
+    }
+
     /// Whether it had any further to go that way, and so went.
     fn scroll(&self, key: KeyScroll, window: &mut Window, cx: &mut App) -> bool {
         let Some(state) = self.state.upgrade() else {
@@ -1215,6 +1225,71 @@ impl ScrolledByKey {
         let to_end = key.forward && key.by == KeyStep::End;
         target.go(at, to, to_end, window, cx);
         true
+    }
+}
+
+/// A box that scrolls, as what is in it is brought into view.
+#[derive(Clone)]
+pub(crate) struct ScrollArea {
+    by_key: ScrolledByKey,
+    /// Where its content shows.
+    inside: Bounds<Pixels>,
+}
+
+impl std::fmt::Debug for ScrollArea {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScrollArea")
+            .field("inside", &self.inside)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ScrollArea {
+    /// Scrolls what is in `bounds` into view, as Chromium does what it focuses: not at all where it shows whole, to the
+    /// nearest edge where a part of it does, else to the middle. How far that moved it.
+    pub(crate) fn reveal(
+        &self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Point<Pixels> {
+        let reach = (self.by_key.state.upgrade()).and_then(|state| {
+            let mut state = state.borrow_mut();
+            state.glide = None;
+            state.reach
+        });
+        let Some(reach) = reach else {
+            return Point::default();
+        };
+        let at = self.by_key.scrolls.offset();
+        let to = |axis: Axis| {
+            let (start, size) = (bounds.origin.along(axis), bounds.size.along(axis));
+            let (from, room) = (self.inside.origin.along(axis), self.inside.size.along(axis));
+            let by = shown_by(start - from, size, room);
+            (at.along(axis) - by).clamp(-reach.max.along(axis), px(0.))
+        };
+        let to = point(to(Axis::Horizontal), to(Axis::Vertical));
+        if to == at {
+            return Point::default();
+        }
+        self.by_key.scrolls.scroll_to(to, window, cx);
+        cx.notify(self.by_key.view);
+        to - at
+    }
+}
+
+/// How far a box with `room` scrolls to show what starts `start` from its own start and is `size` long.
+fn shown_by(start: Pixels, size: Pixels, room: Pixels) -> Pixels {
+    let (before, after) = (start, start + size - room);
+    if before >= px(0.) && after <= px(0.) || before < px(0.) && after > px(0.) {
+        // It shows whole, or fills the box.
+        px(0.)
+    } else if start + size <= px(0.) || start >= room {
+        start + size / 2. - room / 2.
+    } else if (before < px(0.)) == (size <= room) {
+        before
+    } else {
+        after
     }
 }
 
@@ -1901,6 +1976,51 @@ mod tests {
         cx.update(|window, cx| elsewhere.focus(window, cx));
         key(cx, "home");
         assert_eq!(at_list(&list), 320.);
+    }
+
+    /// A press on nothing that takes the focus lets go of it, and the keys scroll what was pressed; one that says it leaves
+    /// the focus alone does.
+    #[crate::test]
+    fn a_press_on_nothing_lets_the_focus_go(cx: &mut TestAppContext) {
+        let list = ScrollHandle::new();
+        let field = cx.update(|cx| cx.focus_handle());
+        let shows = {
+            let (list, field) = (list.clone(), field.clone());
+            move || {
+                let field = div()
+                    .track_focus(&field)
+                    .size(px(20.))
+                    .on_key_down(|_, _, cx| cx.stop_propagation());
+                let leaves = div()
+                    .id("leaves")
+                    .size(px(20.))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+                div()
+                    .child(field)
+                    .child(leaves)
+                    .child(
+                        div()
+                            .id("list")
+                            .size(px(100.))
+                            .overflow_y_scroll()
+                            .track_scroll(&list)
+                            .child(div().h(px(400.))),
+                    )
+                    .into_any_element()
+            }
+        };
+        let cx = shown(ScrollbarLook::Classic, cx, shows);
+        let press = |cx: &mut VisualTestContext, y: f32| {
+            cx.simulate_click(at(10., y), Modifiers::default());
+            cx.update(|window, cx| window.focused(cx).is_some())
+        };
+        assert!(press(cx, 10.));
+        assert!(press(cx, 30.));
+        key(cx, "down");
+        assert_eq!(f32::from(list.offset().y), 0.);
+        assert!(!press(cx, 80.));
+        key(cx, "down");
+        assert_eq!(f32::from(list.offset().y), -40.);
     }
 
     /// A list goes to its end though it has guessed where that is.

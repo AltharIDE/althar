@@ -542,7 +542,7 @@ impl ArtifactsScreen {
                 .role(Role::Region)
                 .aria_label(text.chat))
             .observed()
-            .element(div().flex_1().min_h_0().children(chat))
+            .element(div().flex_1().min_h_0().flex().flex_col().children(chat))
             .child(el(&STYLES, "handle").styling(self.edge(width, cx)));
         el(&STYLES, "room")
             .element(self.head(shown, actions, cx))
