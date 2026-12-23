@@ -67,6 +67,9 @@ pub struct Options {
     /// Its room is the page's, not its items' (a board's lanes): an update in which the root moved or changed size
     /// moves nothing, its items having gone with it, and stops what of ours moved them.
     pub steady: bool,
+    /// What else its items' places stand on, such as what makes one taller: another than the last frame's is an update,
+    /// though the lists hold what they did.
+    pub revision: u64,
 }
 
 /// Its lists' keys, list by list: what its items' places stand on.
@@ -136,6 +139,19 @@ struct State {
     entering: HashMap<SharedString, (Instant, u64)>,
     gone: Vec<Gone>,
     copies: HashMap<SharedString, Copy>,
+    revision: u64,
+    lines: HashMap<SharedString, Line>,
+    /// The items a line within holds still this frame.
+    held: HashSet<SharedString>,
+    /// The items drawn this frame: a list folded away holds what it did, and draws none of it.
+    placed: HashSet<SharedString>,
+}
+
+/// A line within, whose order is its own ([`Lists::line`]): as it last was, and whether a drag had it.
+#[derive(Default)]
+struct Line {
+    order: Vec<SharedString>,
+    still: bool,
 }
 
 fn moved_from(from: Bounds<Pixels>, to: Bounds<Pixels>) -> bool {
@@ -201,11 +217,14 @@ impl State {
         self.still = options.still;
         self.steady = options.steady;
         self.reduced = reduced;
+        self.held.clear();
+        self.placed.clear();
         let Some(was) = self.version.replace(lists) else {
             return;
         };
+        let revised = std::mem::replace(&mut self.revision, options.revision) != options.revision;
         let lists = self.version.as_ref().expect("just put");
-        if *lists == was || still {
+        if (*lists == was && !revised) || still {
             return;
         }
         let list_of = |version: &Version| -> HashMap<SharedString, SharedString> {
@@ -287,6 +306,31 @@ impl State {
         });
     }
 
+    /// A line within, in the order it draws now. See [`Lists::line`].
+    fn line(&mut self, id: SharedString, order: &[SharedString], still: bool) {
+        let first = !self.lines.contains_key(&id);
+        let line = self.lines.entry(id).or_default();
+        let was = std::mem::replace(&mut line.still, still);
+        let held = still || was;
+        let moved = line.order != order;
+        if moved {
+            line.order = order.to_vec();
+        }
+        if held {
+            for key in order {
+                self.journeys.remove(key);
+                self.held.insert(key.clone());
+            }
+        } else if moved && !first && !self.still && self.update.is_none() {
+            self.updates += 1;
+            self.furthest = None;
+            self.update = Some(Update {
+                number: self.updates,
+                ..Update::default()
+            });
+        }
+    }
+
     /// The root as it prepaints: where its room is the page's and it moved or changed size in an update, its items went
     /// with it, and nothing of that update, nor what of ours moved them, moves.
     fn room(&mut self, bounds: Bounds<Pixels>) {
@@ -317,10 +361,12 @@ impl State {
         if let Some(copy) = copy {
             self.copies.insert(key.clone(), copy);
         }
+        self.placed.insert(key.clone());
         let mut journey = self.journeys.get(key).copied();
         if let (Some(update), Some(was)) = (self.update.as_ref(), self.stood.get(key).copied())
             && !update.shifted
             && !self.still
+            && !self.held.contains(key)
         {
             // On its way to where it is laid out already: it carries on.
             let carries = journey.is_some_and(|it| !moved_from(it.to, laid));
@@ -373,6 +419,41 @@ impl State {
             },
         );
         journey
+    }
+
+    /// Everything drawn: what the lists hold and no longer draw (its lane folded away, or nothing of it shown yet) is gone
+    /// from where it stood, and fades there, as what they no longer hold does.
+    fn drawn(&mut self, now: Instant) {
+        let undrawn: Vec<SharedString> = (self.stood.keys())
+            .filter(|key| !self.placed.contains(*key))
+            .cloned()
+            .collect();
+        let fades = undrawn.len() <= FRESH
+            && !self.still
+            && self.update.as_ref().is_some_and(|update| !update.shifted);
+        for key in undrawn {
+            let (stood, copy) = (self.stood.remove(&key), self.copies.remove(&key));
+            self.journeys.remove(&key);
+            if let (true, Some(stood), Some(copy)) = (fades, stood, copy) {
+                self.fade(copy, stood, now, self.updates);
+            }
+        }
+    }
+
+    /// What goes fades where it stood.
+    fn fade(&mut self, copy: Copy, stood: Stood, now: Instant, update: u64) {
+        self.gone.push(Gone {
+            copy,
+            at: Bounds::new(stood.shown.origin, stood.laid.size),
+            since: now,
+            timing: if self.reduced { FADE } else { EXIT },
+            to: Transform {
+                opacity: 0.,
+                scale: pop_of(self),
+                ..Transform::NONE
+            },
+            update,
+        });
     }
 
     /// Whether `key` rides above the rest: the furthest going of the update under way.
@@ -441,6 +522,18 @@ pub fn list_motion(
 }
 
 impl Lists {
+    /// A line within that keeps an order of its own (a row moved by a key, or dragged), said as it is drawn: its items slide
+    /// as that changes, though these lists were told nothing, and are a drag's while `still`, as is the update that ends it.
+    pub fn line(
+        &self,
+        id: impl Into<SharedString>,
+        order: &[SharedString],
+        still: bool,
+        cx: &mut App,
+    ) {
+        (self.state).update(cx, |state, _| state.line(id.into(), order, still));
+    }
+
     /// What holds every item of the lists: the room they move in, and where what goes is drawn from.
     pub fn root(&self, child: impl IntoElement) -> Root {
         Root {
@@ -508,12 +601,9 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
 
     fn into_element(self) -> ItemElement {
         let lists = self.lists;
-        let enter = match self.seen {
-            true => None,
-            false => lists.entering.get(&self.key).and_then(|since| {
-                entering(lists.enter, lists.reduced, lists.pop, lists.now - *since)
-            }),
-        };
+        let enter = (lists.entering.get(&self.key))
+            .filter(|since| !self.seen || **since != lists.now)
+            .and_then(|since| entering(lists.enter, lists.reduced, lists.pop, lists.now - *since));
         let enter = enter.unwrap_or(Transform::NONE);
         let child = match enter.opacity {
             opacity if opacity < 1. => self.child.opacity(opacity.max(0.)).into_any_element(),
@@ -572,6 +662,15 @@ impl Element for ItemElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
+        // Seen before as it came, it is simply there; one on its way in as it comes to be seen finishes.
+        if self.seen {
+            let now = cx.background_executor().now();
+            self.state.update(cx, |state, _| {
+                if (state.entering.get(&self.key)).is_some_and(|(since, _)| *since == now) {
+                    state.entering.remove(&self.key);
+                }
+            });
+        }
         let child = self.child.as_mut().expect("drawn once");
         (child.request_layout(window, cx), ())
     }
@@ -705,6 +804,7 @@ impl Element for Root {
         let now = cx.background_executor().now();
         // What goes, as its own copy where it stood, above the page.
         let going: Vec<(Copy, Bounds<Pixels>, Transform)> = self.state.update(cx, |state, _| {
+            state.drawn(now);
             state.update = None;
             state
                 .gone
@@ -771,6 +871,14 @@ mod tests {
         options: Options,
         top: f32,
         lane_width: f32,
+        /// How tall `a` is drawn, where it isn't a row's 20.
+        tall: f32,
+        /// The items there already as they come (`Item::seen`).
+        there: Vec<&'static str>,
+        /// The items their list holds and doesn't draw.
+        undrawn: Vec<&'static str>,
+        /// The order a line within draws the first lane in, and whether it is a drag's.
+        line: Option<(Vec<&'static str>, bool)>,
         seen: Seen,
         copies: Seen,
     }
@@ -780,7 +888,16 @@ mod tests {
             let lists = list_motion("board", self.lanes.clone(), self.options, window, cx);
             self.seen.borrow_mut().clear();
             self.copies.borrow_mut().clear();
-            let lanes = self.lanes.iter().map(|(_, keys)| {
+            let mut drawn = self.lanes.clone();
+            if let Some((order, still)) = &self.line {
+                let order: Vec<SharedString> = order.iter().map(|key| (*key).into()).collect();
+                lists.line("line", &order, *still, cx);
+                drawn[0].1 = order;
+            }
+            for (_, keys) in &mut drawn {
+                keys.retain(|key| !self.undrawn.iter().any(|one| *one == key.as_ref()));
+            }
+            let lanes = drawn.iter().map(|(_, keys)| {
                 div()
                     .w(px(self.lane_width))
                     .flex()
@@ -790,10 +907,12 @@ mod tests {
                             (self.seen.clone(), self.copies.clone(), key.clone());
                         let (mine, copied) = (key.clone(), key.clone());
                         let held = key.starts_with("held");
+                        let there = self.there.iter().any(|one| *one == key.as_ref());
+                        let tall = if key.as_ref() == "a" { self.tall } else { 20. };
                         lists
                             .item(
                                 key,
-                                div().h(px(20.)).child(
+                                div().h(px(tall)).child(
                                     canvas(
                                         move |bounds, _, _| {
                                             seen.borrow_mut().insert(mine.clone(), bounds)
@@ -804,6 +923,7 @@ mod tests {
                                 ),
                             )
                             .held(held)
+                            .seen(there)
                             .copy(move |_, _| {
                                 let (copies, key) = (copies.clone(), copied.clone());
                                 canvas(
@@ -855,6 +975,10 @@ mod tests {
             options: Options::default(),
             top: 0.,
             lane_width: 100.,
+            tall: 20.,
+            there: Vec::new(),
+            undrawn: Vec::new(),
+            line: None,
             seen: seen.clone(),
             copies: copies.clone(),
         });
@@ -1020,6 +1144,73 @@ mod tests {
             it.top = 30.;
         });
         assert_eq!(drawn.at("a"), (0., 0.));
+    }
+
+    #[test]
+    fn slides_what_is_under_one_that_grew_where_it_is_told_so() {
+        let mut drawn = board(lanes(&[&["a", "b"]]), false);
+        drawn.set(|it| it.tall = 40.);
+        assert_eq!(drawn.at("b"), (0., 40.));
+        drawn.set(|it| {
+            it.tall = 60.;
+            it.options.revision = 1;
+        });
+        assert_eq!(drawn.at("b"), (0., 40.));
+        drawn.after(500);
+        assert_eq!(drawn.at("b"), (0., 60.));
+    }
+
+    #[test]
+    fn neither_moves_nor_brings_in_what_was_there_before_but_finishes_what_moves() {
+        let mut drawn = board(lanes(&[&["a", "b"], &["c"]]), false);
+        drawn.set(|it| {
+            it.there = vec!["a", "d"];
+            it.lanes = lanes(&[&["b"], &["c", "a", "d"]]);
+        });
+        assert_eq!((drawn.at("a"), drawn.at("d")), ((100., 20.), (100., 40.)));
+        // One on its way as it comes to be known goes on, and one coming in comes in.
+        let mut drawn = board(lanes(&[&["a", "b"], &["c"]]), false);
+        drawn.set(|it| it.lanes = lanes(&[&["b"], &["c", "a", "d"]]));
+        drawn.after(50);
+        let (was, risen) = (drawn.at("a"), drawn.at("d"));
+        drawn.set(|it| it.there = vec!["a", "d"]);
+        assert_eq!((drawn.at("a"), drawn.at("d")), (was, risen));
+        assert!(was.0 < 100. && risen.1 > 40.);
+    }
+
+    #[test]
+    fn slides_a_line_within_as_its_own_order_changes_and_leaves_it_to_a_drag() {
+        let mut drawn = board(lanes(&[&["a", "b"], &["c"]]), false);
+        drawn.set(|it| it.line = Some((vec!["a", "b"], false)));
+        drawn.set(|it| it.line = Some((vec!["b", "a"], false)));
+        assert_eq!(drawn.at("a"), (0., 0.));
+        drawn.after(500);
+        assert_eq!(drawn.at("a"), (0., 20.));
+        // Dragged, and let go, its rows are where they are laid out; the rest still move.
+        drawn.set(|it| it.line = Some((vec!["a", "b"], true)));
+        assert_eq!(drawn.at("a"), (0., 0.));
+        drawn.set(|it| {
+            it.line = Some((vec!["b", "a"], false));
+            it.lanes = lanes(&[&["a", "b"], &["d", "c"]]);
+        });
+        assert_eq!((drawn.at("a"), drawn.at("c")), ((0., 20.), (100., 0.)));
+    }
+
+    #[test]
+    fn fades_what_its_list_no_longer_draws_and_moves_it_from_nowhere_when_it_does_again() {
+        let mut drawn = board(lanes(&[&["a", "b"], &["c"]]), false);
+        drawn.set(|it| {
+            it.lanes = lanes(&[&["a"], &["c", "b"]]);
+            it.undrawn = vec!["b"];
+        });
+        assert_eq!(drawn.copy("b"), Some((0., 20.)));
+        drawn.after(500);
+        assert_eq!(drawn.copy("b"), None);
+        drawn.set(|it| {
+            it.undrawn = Vec::new();
+            it.options.revision = 1;
+        });
+        assert_eq!(drawn.at("b"), (100., 20.));
     }
 
     #[test]

@@ -65,6 +65,7 @@ import {
   renderPhase,
   settle,
   shownError,
+  seedFields,
   watchFrames,
   watchPage,
   windowBehind,
@@ -792,6 +793,7 @@ const open = async (context: BrowserContext, variants: readonly string[], clock 
   await page.addInitScript(() => {
     if (new URLSearchParams(location.search).get('id')?.endsWith('--rolling')) Math.random = () => 0
   })
+  await page.addInitScript(seedFields)
   const cdp = await context.newCDPSession(page)
   if (clock) {
     await cdp.send('Animation.enable')

@@ -93,6 +93,24 @@ struct Page {
     generation: u32,
     /// The size it was last given, in points, and the dots to each.
     size: (u32, u32, f32),
+    /// How many hold what the person does in it back, and what they did meanwhile, in order.
+    holds: usize,
+    held: Vec<ToHelper>,
+}
+
+/// Holds back what the person does in a page, by the mouse and the keys, until it is dropped: it reaches the page then,
+/// in order. What is asked of a page over DevTools goes a longer way than a press, so a press made after it could come
+/// first.
+#[must_use]
+pub struct Holding {
+    web: Web,
+    page: PageId,
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        self.web.lets_go(self.page);
+    }
 }
 
 struct Inner {
@@ -355,6 +373,8 @@ impl Web {
                 devtools: Arc::default(),
                 generation: 0,
                 size: (opening.width, opening.height, opening.scale),
+                holds: 0,
+                held: Vec::new(),
             },
         );
         let act = locked(&self.inner.life).opened();
@@ -645,6 +665,17 @@ impl Web {
                 return;
             }
         }
+        if let ToHelper::Mouse { page, .. }
+        | ToHelper::Wheel { page, .. }
+        | ToHelper::Key { page, .. }
+        | ToHelper::Compose { page, .. }
+        | ToHelper::Text { page, .. } = &message
+            && let Some(found) = locked(&self.inner.pages).get_mut(page)
+            && found.holds > 0
+        {
+            found.held.push(message);
+            return;
+        }
         if let Some(process) = self.process() {
             process.send(&message);
         }
@@ -681,6 +712,35 @@ impl Web {
             scale,
             frames: grown,
         });
+    }
+
+    /// Holds back what the person does in a page while what it gives lives.
+    pub fn holds(&self, page: PageId) -> Holding {
+        if let Some(found) = locked(&self.inner.pages).get_mut(&page) {
+            found.holds += 1;
+        }
+        Holding {
+            web: self.clone(),
+            page,
+        }
+    }
+
+    fn lets_go(&self, page: PageId) {
+        let mut pages = locked(&self.inner.pages);
+        let Some(found) = pages.get_mut(&page) else {
+            return;
+        };
+        found.holds = found.holds.saturating_sub(1);
+        if found.holds > 0 {
+            return;
+        }
+        // Sent before anything done next is, which waits on the pages.
+        let held = std::mem::take(&mut found.held);
+        if let Some(process) = self.process() {
+            for message in held {
+                process.send(&message);
+            }
+        }
     }
 
     /// The size a page was last given.
