@@ -113,6 +113,21 @@ CRATES = [
         ["examples"],
         [],
     ),
+    # What a screen reader is told on Linux and on a Mac, from GPUI's tree.
+    (
+        "accesskit_atspi_common",
+        "0.19.1",
+        "023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636",
+        [],
+        [],
+    ),
+    (
+        "accesskit_macos",
+        "0.26.3",
+        "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076",
+        [],
+        [],
+    ),
 ]
 
 # What crates.io adds to a published crate, and upstream's own tooling, which nothing here reads.

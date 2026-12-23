@@ -8,6 +8,7 @@ use althar_client::{HERE, Workspace};
 use althar_contract::{Product, SignIn};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{IconName, mod_key};
+use althar_kit::primitives::Provide;
 use althar_kit_setup::{
     NavFocuses, SettingsGroup, SettingsLayout, SettingsNav, SettingsNavProps, SettingsNavText,
     SettingsSection,
@@ -704,10 +705,11 @@ impl SettingsScreen {
                 open.tell(Going::OpenSettings(Some("account".to_owned())), cx);
             })
         });
+        let focuses = || Rc::new(state.focuses.clone());
         if let Some(card) = card {
-            side = side.element(card);
+            side = side.element(Provide::new(focuses(), card));
         }
-        side = side.element(cards);
+        side = side.element(Provide::new(focuses(), cards));
         if let Some(said) = draws::failed("cards-failed", model.failed(), t.failed) {
             side = side.element(said);
         }
