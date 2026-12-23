@@ -5,20 +5,22 @@ use std::rc::Rc;
 
 use althar_contract::{
     AgentModels, AgentStatus, BoardTaskPlan, ChangeSummaryState, Draft, DraftStep, PlanStepKey,
-    TaskCard, TaskEnd, TaskPhase, WorksIn,
+    TaskCard, TaskEnd, TaskPhase, ThreadItem, WorksIn,
 };
+use althar_kit::css::{Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::{
     BlockerStands as KitStands, TaskEnd as KitEnd, WorksIn as KitWorksIn,
 };
 use althar_kit::primitives::{LinkButton, ModelInfo};
+use althar_kit_composer::running::{Running, RunningProps};
 use althar_kit_coordinator::{
     AsideCard, AsideCardProps, AsideState as KitAside, BlockerActs, IssueRefProps, LaunchBlocker,
     LaunchDrafting, LaunchEnded, LaunchPhase, LaunchPick, LaunchPlace as KitPlace, LaunchPreset,
     LaunchRunsOn, LaunchStep as KitStep, PlaceKind as KitPlaceKind, TaskCard as KitCard,
     TaskCardProps, TaskCardWords, TaskLaunch, TaskLaunchProps,
 };
-use althar_kit_thread::part::Held;
+use althar_kit_thread::part::{Held, holding};
 use althar_words::words;
 use gpui_kit::{App, IntoElement, Window, div};
 use jiff::Timestamp;
@@ -30,6 +32,7 @@ use super::card::{
 use super::drafting_card::{Drafting, Ended, Placed, ended_of, phase_of};
 use super::plan_card::{Plans, counting};
 use super::runs_on::{LaunchPlace, PlaceKind};
+use crate::shared::cards::holders::{left_of, stop_of, url_of};
 use crate::shared::models::Choice;
 use crate::shared::models::agents::{
     external_wait_words, holders_words, queued_words, reconnects_words, waits_words,
@@ -37,6 +40,7 @@ use crate::shared::models::agents::{
 use crate::shared::models::browser::Browsing;
 use crate::shared::models::model_names::{ModelNames, StepEfforts};
 use crate::shared::models::view::{OnChoice, model_choice};
+use crate::shared::tasks::running::kept_of;
 use crate::shared::tasks::standing::{facts_of, standing_of};
 use crate::shared::tasks::waiting::{
     ReadyKind, ReadyTask, Reviewing, ready_kind_of, ready_kind_word,
@@ -46,6 +50,9 @@ use crate::shared::thread::kit;
 use crate::shared::thread::view::id_of;
 use crate::shared::words::{ago, clock, preset_about, preset_name, preset_name_of};
 use crate::state::Saved;
+
+static STYLES: Module = Module::new("renderer/features/project/Card.module.css");
+static HOLDERS: Module = Module::new("renderer/shared/cards/Holders.module.css");
 
 /// The preset whose task starts at once, its lead changed from its card.
 const SMALL_CHANGE: &str = "Small change";
@@ -65,6 +72,10 @@ pub enum CardAct {
         title: String,
         slug: String,
     },
+    /// Stops a command a task's lead left running, from the task that waits for the place it keeps.
+    StopBackground { thread: String, id: String },
+    /// Opens where one answers.
+    OpenUrl(String),
 }
 
 pub type OnCard = Rc<dyn Fn(CardAct, &mut Window, &mut App)>;
@@ -227,6 +238,8 @@ pub struct Cards {
     pub placed: Rc<Placed>,
     /// The drafts whose plan was asked for and is still on its way: it isn't offered again until it isn't.
     pub asked: Rc<dyn Fn(&str) -> bool>,
+    /// The one waiting task that shows who holds the places, the newest: the others only wait.
+    pub holders_on: Option<String>,
     pub now: Timestamp,
     pub on: OnCard,
 }
@@ -698,8 +711,58 @@ pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
     Held::any(launch)
 }
 
-/// The card, as its phase has it.
+/// The thread of the newest task card waiting for a free agent, if any.
+pub fn newest_waiting(items: &[ThreadItem]) -> Option<String> {
+    items.iter().rev().find_map(|item| match item {
+        ThreadItem::TaskItem(task) if task.content.queued.is_some() => {
+            Some(task.content.thread_id.clone())
+        }
+        _ => None,
+    })
+}
+
+/// A task's card, with, while it waits for a free agent and is the newest to, the servers that keep a place.
 pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
+    let shows = cards.holders_on.as_deref() == Some(card.thread_id.as_str());
+    let holders = (card.queued.as_ref()).and_then(|queued| queued.holders.as_deref());
+    let left = Rc::new(left_of(holders.filter(|_| shows)));
+    if left.is_empty() {
+        return shown(id, card, cards);
+    }
+    let (stops, opens) = (
+        (left.clone(), cards.on.clone()),
+        (left.clone(), cards.on.clone()),
+    );
+    let running = Running::new(
+        id_of("holders", id),
+        RunningProps {
+            processes: kept_of(&left, cards.now),
+            ..RunningProps::default()
+        },
+    )
+    .title(words().app.conversation.holders.holding)
+    .on_stop(move |id, window, cx| {
+        if let Some((thread, id)) = stop_of(&stops.0, id) {
+            let (thread, id) = (thread.to_owned(), id.to_owned());
+            (stops.1)(CardAct::StopBackground { thread, id }, window, cx);
+        }
+    })
+    .on_open_url(move |id, window, cx| {
+        if let Some(url) = url_of(&opens.0, id) {
+            (opens.1)(CardAct::OpenUrl(url.to_owned()), window, cx);
+        }
+    });
+    Held::El(holding(
+        el(&STYLES, "stack"),
+        [
+            shown(id, card, cards),
+            Held::El(el(&HOLDERS, "holders").element(running)),
+        ],
+    ))
+}
+
+/// The card itself, as its phase has it.
+fn shown(id: &str, card: &TaskCard, cards: &Cards) -> Held {
     // Still being drafted: the live draft fills its card's place, until its plan is in.
     if let Some(draft) = cards.placed.in_place(card) {
         return drafting(&draft, cards);

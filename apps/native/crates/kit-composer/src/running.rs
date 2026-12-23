@@ -108,6 +108,8 @@ pub struct Running {
     props: RunningProps,
     list: RunningList,
     on_open_change: Option<OnOpenChange>,
+    /// What it is called while something runs, in place of "Running".
+    title: Option<SharedString>,
     forced: Forced,
 }
 
@@ -120,7 +122,14 @@ impl Running {
             id,
             props,
             on_open_change: None,
+            title: None,
         }
+    }
+
+    /// What it is called while something runs: what keeps a place, under a task that waits for one.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Running {
+        self.title = Some(title.into());
+        self
     }
 
     /// Stop one. Without it, the list has no Stop buttons.
@@ -162,7 +171,11 @@ impl RenderOnce for Running {
         }
         let running = processes.iter().filter(|p| p.exited.is_none()).count();
         let live = running > 0;
-        let lead = if live { t.title } else { t.ran };
+        let lead: SharedString = match (live, self.title) {
+            (true, Some(title)) => title,
+            (true, None) => t.title.into(),
+            (false, _) => t.ran.into(),
+        };
         // The pill names the one still running, or the only one; else it counts them.
         let one = if running == 1 {
             processes.iter().find(|p| p.exited.is_none())
@@ -198,14 +211,14 @@ impl RenderOnce for Running {
         let id = self.id.clone();
         let trigger = OpenWith(Box::new({
             let id = id.clone();
-            let forced = self.forced;
+            let (forced, called) = (self.forced, lead.clone());
             move |opening| {
                 let expanded = opening.expanded.unwrap_or(false);
                 (
                     Pill {
                         id: (id, "pill").into(),
                         name: name.join(" ").into(),
-                        lead,
+                        lead: called,
                         live,
                         one,
                         count: if live { running } else { processes.len() },
@@ -221,7 +234,7 @@ impl RenderOnce for Running {
             }
         }));
 
-        let mut popover = Popover::new(id.clone(), trigger, lead)
+        let mut popover = Popover::new(id.clone(), trigger, lead.clone())
             .placement(Placement::Above)
             .width(420.)
             .padded(false)
@@ -245,7 +258,7 @@ impl RenderOnce for Running {
 struct Pill {
     id: ElementId,
     name: SharedString,
-    lead: &'static str,
+    lead: SharedString,
     live: bool,
     one: Option<RunningProcess>,
     count: usize,

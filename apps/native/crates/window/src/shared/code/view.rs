@@ -17,7 +17,7 @@ use althar_kit_reads::shell::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
-    SharedString, Window, div,
+    RenderOnce, SharedString, Window, div,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;

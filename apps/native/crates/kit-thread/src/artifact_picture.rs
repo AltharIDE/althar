@@ -5,8 +5,6 @@
 //! started as a picture of its own, saying so; the earlier fold to a line that points on.
 //!
 //! Not yet as the web's:
-//! - its picture is drawn where its address carries an SVG document (`data:image/svg+xml`), as the kit's pictures
-//!   are; a raster by its path keeps its place, empty;
 //! - the title's `title` (its whole name as a tooltip, where it is cut) is not shown;
 //! - the well's height is worked out here from the picture's width, measured as it is drawn (so from the frame after
 //!   the first): Taffy takes a box with a ratio and a `max-height` as narrow as that height allows, where CSS keeps
@@ -22,7 +20,10 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName, picture::Picture},
+    foundations::{
+        Icon, IconName,
+        picture::{Picture, addressed, read},
+    },
     primitives::{Button, ButtonSize, ButtonVariant, LiveDot, Pressable},
 };
 use althar_kit_reads::{
@@ -31,8 +32,9 @@ use althar_kit_reads::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, ObjectFit, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
+    div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -172,6 +174,45 @@ fn view_box(svg: &str) -> Option<(f32, f32)> {
     (width > 0. && height > 0.).then_some((width, height))
 }
 
+/// The well's padding, on every side.
+const PADDING: f32 = 12.;
+
+/// How large a picture shows in a well `width` by `height`: its own size, or the most of it that fits, at its shape
+/// (`.image`'s `max-width`, `max-height` and `object-fit: contain`).
+fn fitted((wide, tall): (f32, f32), width: f32, height: f32) -> (f32, f32) {
+    let (most, highest) = (width - 2. * PADDING, height - 2. * PADDING);
+    let by = 1f32.min(most / wide).min(highest / tall);
+    (wide * by, tall * by)
+}
+
+/// The picture at an address of Althar's own, in its well: nothing until it is read, as an `<img>` has no size till then.
+fn shot(image: El, src: &str, width: Option<f32>, height: Option<f32>, cx: &App) -> El {
+    let Some(shown) = addressed(src) else {
+        return image;
+    };
+    let own = read(src, cx).map(|read| {
+        let size = read.size(0);
+        (size.width.0 as f32, size.height.0 as f32)
+    });
+    let sized = (own.filter(|(wide, tall)| *wide > 0. && *tall > 0.))
+        .zip(width.zip(height))
+        .map(|(own, (width, height))| fitted(own, width, height));
+    match sized {
+        Some((wide, tall)) => image
+            .style("width", format!("{wide}px"))
+            .style("height", format!("{tall}px"))
+            .element(
+                shown
+                    .size_full()
+                    .rounded(px(6.))
+                    .object_fit(ObjectFit::Fill),
+            ),
+        None => image
+            .style("box-shadow", "none")
+            .element(shown.size(px(1.))),
+    }
+}
+
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// An artifact in the thread that started it.
@@ -297,7 +338,8 @@ impl RenderOnce for ArtifactPicture {
             .use_keyed_state((id.clone(), "wide"), cx, |_, _| Rc::new(Cell::new(None)))
             .read(cx)
             .clone();
-        let height = wide.get().and_then(|width| props.well_height(width));
+        let wide_now = wide.get();
+        let height = wide_now.and_then(|width| props.well_height(width));
         let measure = canvas(
             move |bounds, window, _| {
                 let width = f32::from(bounds.size.width);
@@ -350,7 +392,10 @@ impl RenderOnce for ArtifactPicture {
                             })
                             .element(Picture::new(svg))
                     }
-                    None => image,
+                    None => match props.picture.as_deref() {
+                        Some(src) => shot(image, src, wide_now, height, cx),
+                        None => image,
+                    },
                 })
             }
             Well::Glyph => frame.attr("data-empty", "true").child(
@@ -417,6 +462,14 @@ impl RenderOnce for ArtifactPicture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture smaller than its well keeps its size; a larger one takes the most of it that fits, at its shape.
+    #[test]
+    fn a_picture_fits_its_well_at_its_shape() {
+        assert_eq!(fitted((200., 100.), 624., 340.), (200., 100.));
+        assert_eq!(fitted((1200., 600.), 624., 340.), (600., 300.));
+        assert_eq!(fitted((632., 1264.), 624., 340.), (158., 316.));
+    }
 
     const TITLE: &str = "App Store and Play screenshots";
 
