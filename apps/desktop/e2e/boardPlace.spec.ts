@@ -60,7 +60,7 @@ test('a plan dragged to the edge of a line longer than its lane scrolls it', asy
   const app = await launch(home)
   const page = app.window
   try {
-    await page.setSize(1200, 560)
+    await page.setSize(1200, 560, { below: true })
     await openFirstProject(app, repository(home))
     const plan = (title: string) =>
       page.getByRole('region', { name: 'The project’s work' }).getByRole('button', { name: title, exact: true })

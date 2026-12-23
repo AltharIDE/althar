@@ -176,12 +176,12 @@ export const virtualClock = (plan: MotionPlan) => {
   /*
    * What the story's still capture loaded once it was drawn (`keepLateModules` in inPage.ts), here before it is drawn: a
    * person opens such a view from an app that has it. React still puts up what stands in for it, and then holds that
-   * 300 ms, however soon the view is there: that wait, which is the network's, is none here. It is the one timer React
-   * sets on a function it bound (`commitRootWhenReady`).
+   * 300 ms, however soon the view is there, one that came with the page too: that wait, which is the network's, is none
+   * here. It is the one timer React sets on a function it bound (`commitRootWhenReady`).
    */
   const late = JSON.parse(localStorage.getItem('conformance-late') ?? '[]') as string[]
   const throttled = (handler: unknown, timeout: unknown) =>
-    late.length > 0 && typeof handler === 'function' && handler.name.startsWith('bound ') && Number(timeout) > 10 && Number(timeout) <= 300
+    typeof handler === 'function' && handler.name.startsWith('bound ') && Number(timeout) > 10 && Number(timeout) <= 300
   const held = new Set<number>()
   page.setTimeout = (handler: unknown, timeout?: unknown, ...args: unknown[]) => {
     const now = throttled(handler, timeout)
@@ -383,8 +383,25 @@ export const virtualClock = (plan: MotionPlan) => {
   // What a script moves these by is read of itself (drawnOf): a row dragged by its transform has no size of its own moved
   // by it, though the layout gives it another margin where it lands.
   const drawnBy = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'visibility', 'z-index'])
+  // What Storybook's addons put on the page once a play is done isn't the story's changing: the accessibility addon's
+  // filters for how a page is seen, on the body and in it, and the classes the pseudo-states addon stands states in with.
+  const plainClasses = (classes: string | null) =>
+    (classes ?? '')
+      .split(/\s+/)
+      .filter((name) => name && !name.startsWith('pseudo-'))
+      .join(' ')
+  const plainStyle = (style: string | null) => [...declared(style)].filter(([property]) => property !== 'filter').join(';')
+  const addons = (node: Node) => node instanceof Element && node.id.startsWith('storybook-') && node.id !== 'storybook-root'
+  const ofTheStory = ({ type, target, attributeName, oldValue, addedNodes, removedNodes }: MutationRecord) => {
+    if (type === 'attributes' && attributeName === 'class' && target instanceof Element) {
+      return plainClasses(oldValue) !== plainClasses(target.getAttribute('class'))
+    }
+    if (target !== document.body) return true
+    if (type === 'attributes' && attributeName === 'style') return plainStyle(oldValue) !== plainStyle(document.body.getAttribute('style'))
+    return type !== 'childList' || ![...addedNodes, ...removedNodes].every(addons)
+  }
   const changing = new MutationObserver((records) => {
-    changes += records.length
+    changes += records.filter(ofTheStory).length
     for (const record of records) {
       if (record.attributeName !== 'style' || !(record.target instanceof Element)) continue
       const [before, after] = [declared(record.oldValue), declared(record.target.getAttribute('style'))]
@@ -565,7 +582,10 @@ export const virtualClock = (plan: MotionPlan) => {
   }
   // Done: the play has finished and no finite animation runs. Still: done, and no frame is asked for and nothing
   // changed since the last look. The window waits for still; settling only for done, as a loop that draws may never end.
-  const done = () => playDone() && !running().some(finite)
+  // The body's own easing is Storybook's: its background fades to the story's once the play is done.
+  const ofTheBody = ({ effect }: Animation) =>
+    effect instanceof KeyframeEffect && (effect.target === document.body || effect.target === document.documentElement)
+  const done = () => playDone() && !running().some((animation) => finite(animation) && !ofTheBody(animation))
   // Storybook calls a play of its own done once nothing runs but a stylesheet's endless animations
   // (`waitForAnimations`), so a story whose component starts one itself (the light's drift) is never still. Nor is it
   // where its script is what plays.
@@ -658,7 +678,7 @@ export const virtualClock = (plan: MotionPlan) => {
         for (const since = real.now(); (pictures() || asked.size > 0) && real.now() - since < plan.patience;) await realSleep(10)
         // What stands in for a view gives way to it: its module is there, and React asks for it again. No other timer
         // runs before the trigger: what the play waits on is after it.
-        if (late.length > 0) {
+        if (late.length > 0 || held.size > 0) {
           for (const since = real.now(); real.now() - since < 200;) {
             for (const id of held) {
               held.delete(id)

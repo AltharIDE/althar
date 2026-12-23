@@ -12,7 +12,12 @@
 //! [`Selection::page`] is the document as far as it has been drawn, each stretch of words with what of it is selected:
 //! what reads a selection as something richer than text (an agent's words, quoted as Markdown) reads it there.
 
-use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Element, ElementId, Entity,
@@ -175,6 +180,8 @@ pub struct Selection {
     runs: Vec<Run>,
     /// What this one has drawn so far.
     next: Vec<Run>,
+    /// Whether a frame is being drawn of all of it: else what is drawn is a part of it, drawn alone.
+    drawing: bool,
     /// What was first pressed, as far as it selects alone (a letter's edge, a word, a paragraph).
     anchor: Option<(Place, Place)>,
     /// Where the pointer has it now.
@@ -372,10 +379,18 @@ impl Selection {
 
     /// Builds the document out of the runs; `selected` says what of a run's words, by their range, is selected.
     fn build(&self, root: &mut Vec<Said>, selected: &mut Chosen<'_>) {
-        fn inside<'a>(within: &'a mut Vec<Said>, standing: &Standing) -> &'a mut Vec<Said> {
-            let found = within.iter().rposition(
-                |said| matches!(said, Said::Element { standing: own, .. } if own.key == standing.key),
-            );
+        // `apart` for the outermost: rows copied from the last frame stand in that frame's document and those drawn
+        // again in this one's, so one between two others keeps its place between them.
+        fn inside<'a>(
+            within: &'a mut Vec<Said>,
+            standing: &Standing,
+            apart: bool,
+        ) -> &'a mut Vec<Said> {
+            let same = |said: &Said| matches!(said, Said::Element { standing: own, .. } if own.key == standing.key);
+            let found = match apart {
+                true => (within.last()).is_some_and(same).then(|| within.len() - 1),
+                false => within.iter().rposition(same),
+            };
             let at = found.unwrap_or_else(|| {
                 within.push(Said::Element {
                     standing: standing.clone(),
@@ -397,6 +412,10 @@ impl Selection {
                 Said::Words { .. } => unreachable!("only an element was looked for"),
             }
         }
+        fn down<'a>(root: &'a mut Vec<Said>, path: &[Standing]) -> &'a mut Vec<Said> {
+            (path.iter().enumerate())
+                .fold(root, |within, (depth, up)| inside(within, up, depth == 0))
+        }
         for (index, run) in self.runs.iter().enumerate() {
             let words = run.layout.text();
             let ranges = run.layout.items();
@@ -409,15 +428,11 @@ impl Selection {
                     }
                     PickPiece::Aside => {}
                     PickPiece::Box(stand) => {
-                        let within = path
-                            .iter()
-                            .fold(&mut *root, |within, up| inside(within, up));
-                        inside(within, &stand.read());
+                        let within = down(root, &path);
+                        inside(within, &stand.read(), path.is_empty());
                     }
                     PickPiece::Words => {
-                        let within = path
-                            .iter()
-                            .fold(&mut *root, |within, up| inside(within, up));
+                        let within = down(root, &path);
                         let Some(text) = words.get(range.clone()) else {
                             continue;
                         };
@@ -684,15 +699,123 @@ pub(crate) fn within() -> Option<Entity<Selection>> {
 
 /// Notes a run as it is placed.
 pub(crate) fn placed(pick: &Pick, layout: &InlineLayout, bounds: Bounds<Pixels>, cx: &mut App) {
-    if let Some(selection) = within() {
-        selection.update(cx, |selection, _| {
-            selection.next.push(Run {
-                pick: pick.clone(),
-                layout: layout.clone(),
-                bounds,
-                drawn: true,
-            });
+    let Some(selection) = within() else { return };
+    let run = Run {
+        pick: pick.clone(),
+        layout: layout.clone(),
+        bounds,
+        drawn: true,
+    };
+    let strange = selection.update(cx, |selection, _| {
+        if selection.drawing {
+            selection.next.push(run);
+            return false;
+        }
+        // In a part drawn alone: it takes its own place among those of the last frame.
+        match (selection.runs.iter_mut()).find(|was| was.pick.key == run.pick.key) {
+            Some(was) => *was = run,
+            None => return true,
+        }
+        selection.mark();
+        false
+    });
+    if strange {
+        // Words that weren't there: where they go among the rest is known as all of it is drawn.
+        cx.defer(move |cx| selection.update(cx, |_, cx| cx.notify()));
+    }
+}
+
+/// `part`, a kept part of what is drawn in a [`selectable`] ([`crate::css::kept`]), whose words go on being selected with
+/// those around it while it is copied from the last frame. `drawn` is set each time the part is drawn anew.
+pub fn kept_words(
+    id: impl Into<ElementId>,
+    drawn: Rc<Cell<bool>>,
+    part: impl IntoElement,
+) -> KeptWords {
+    KeptWords {
+        id: id.into(),
+        drawn,
+        part: part.into_any_element(),
+    }
+}
+
+/// See [`kept_words`]. It is laid out as the part is, with no box of its own.
+pub struct KeptWords {
+    id: ElementId,
+    drawn: Rc<Cell<bool>>,
+    part: AnyElement,
+}
+
+impl Element for KeptWords {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        self.drawn.set(false);
+        (self.part.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let selection = within().filter(|selection| selection.read(cx).drawing);
+        let before = (selection.as_ref()).map_or(0, |selection| selection.read(cx).next.len());
+        self.part.prepaint(window, cx);
+        let (Some(selection), Some(id)) = (selection, id) else {
+            return;
+        };
+        let drawn = self.drawn.get();
+        window.with_element_state(id, |keys: Option<Rc<[ElementId]>>, _| {
+            let keys = match keys {
+                Some(keys) if !drawn => {
+                    selection.update(cx, |selection, _| {
+                        let was = (selection.runs.iter())
+                            .filter(|run| keys.contains(&run.pick.key))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        selection.next.extend(was);
+                    });
+                    keys
+                }
+                _ => (selection.read(cx).next[before..].iter())
+                    .map(|run| run.pick.key.clone())
+                    .collect(),
+            };
+            ((), keys)
         });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.part.paint(window, cx);
     }
 }
 
@@ -702,7 +825,10 @@ pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &
     let Some(selection) = within().filter(|selection| selection.read(cx).copying) else {
         return;
     };
-    let drawn = cx.new(|_| Selection::new());
+    let drawn = cx.new(|_| Selection {
+        drawing: true,
+        ..Selection::new()
+    });
     WITHIN.with_borrow_mut(|within| within.push(drawn.clone()));
     draw(window, cx);
     WITHIN.with_borrow_mut(|within| within.pop());
@@ -835,13 +961,16 @@ impl Element for Selectable {
         cx: &mut App,
     ) -> Hitbox {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        self.selection
-            .update(cx, |selection, _| selection.next.clear());
+        self.selection.update(cx, |selection, _| {
+            selection.next.clear();
+            selection.drawing = true;
+        });
         self.within(|child| {
             window.within_hitbox(Some(&hitbox), |window| child.prepaint(window, cx))
         });
         self.selection.update(cx, |selection, cx| {
             selection.take_frame();
+            selection.drawing = false;
             if std::mem::take(&mut selection.copying) {
                 let whole = selection.whole.take();
                 let text = whole.unwrap_or_else(|| selection.text());

@@ -1075,6 +1075,34 @@ impl Scene {
         }
     }
 
+    /// Whether it draws all of the picture in `tile`, and no part of it alone.
+    pub(crate) fn draws_whole(&self, tile: &AtlasTile) -> bool {
+        let of_it = |sprite: &&PolychromeSprite| {
+            (sprite.tile.texture_id, sprite.tile.tile_id) == (tile.texture_id, tile.tile_id)
+        };
+        // What a loop moves is drawn from the loop, which keeps its own.
+        let looped = self.looped.iter().any(|looped| match &looped.primitive {
+            Primitive::PolychromeSprite(sprite) => of_it(&sprite),
+            _ => false,
+        });
+        let mut drawn = self.polychrome_sprites.iter().filter(of_it).peekable();
+        !looped && drawn.peek().is_some() && drawn.all(|sprite| sprite.tile == *tile)
+    }
+
+    /// Draws what is in `to` wherever it drew what is in `from`, on show and where a later frame copies it from.
+    pub(crate) fn swap_tile(&mut self, from: &AtlasTile, to: &AtlasTile) {
+        let kept = self.paint_operations.iter_mut();
+        let kept = kept.filter_map(|operation| match operation {
+            PaintOperation::Primitive(Primitive::PolychromeSprite(sprite)) => Some(sprite),
+            _ => None,
+        });
+        for sprite in self.polychrome_sprites.iter_mut().chain(kept) {
+            if sprite.tile == *from {
+                sprite.tile = *to;
+            }
+        }
+    }
+
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
         // What is replayed was kept as it was drawn: already turned, faded and clipped, where it was.
         let turn = self.turn.take();

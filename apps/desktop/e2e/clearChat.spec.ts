@@ -44,7 +44,7 @@ const talked = async (page: Win, { ring = false }: { readonly ring?: boolean } =
   await expect(conversation.getByText(ANSWER)).toHaveCount(2)
   // The fake says how full its context is only where it doesn't answer slowly.
   if (ring) await say(page, 'Thanks. [context:33]')
-  await expect(page.getByRole('button', { name: 'Interrupt the coordinator' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Interrupt the/ })).toHaveCount(0)
   return conversation
 }
 

@@ -1244,6 +1244,16 @@ impl Look {
         self.moves() != crate::observe::Moves::default()
     }
 
+    /// Whether it is a stacking context for how it is drawn. A transition of its colours alone, running or just
+    /// ended, makes none, as it makes none in CSS.
+    fn stacks_apart(&self) -> bool {
+        let moves = self.moves();
+        crate::observe::Moves {
+            ran: false,
+            ..moves
+        } != crate::observe::Moves::default()
+    }
+
     fn mix(&self, to: &Look, progress: f32) -> Look {
         let none = Shadows(Vec::new());
         Look {
@@ -2675,7 +2685,13 @@ impl Build {
         let kids = std::mem::take(&mut self.parts[at].kids);
         // A link's host, filling its box, named by its words where it has no name of its own.
         let href = self.href(at);
+        let mut named = false;
         if let Host::Stateful(host) = std::mem::replace(&mut self.parts[at].host, Host::Plain) {
+            // A link or a button is read by its own name, so its words aren't read with those around it too.
+            named = matches!(
+                self.tree.node(self.parts[at].node).tag.as_ref(),
+                "a" | "button"
+            );
             let part = &mut self.parts[at];
             let host = match part.followed.take() {
                 Some(followed) => follow_pointer(host, followed),
@@ -2749,7 +2765,7 @@ impl Build {
             span = span.host(self.titled(at, div().size_full().into_any_element()));
         }
         span.standing = self.stands(at, picks);
-        span.unsaid = self.unsaid(at);
+        span.unsaid = named || self.unsaid(at);
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
         if let Some(css) = before {
@@ -3552,7 +3568,7 @@ impl Build {
                     ),
                     (
                         "scroll-padding-top".into(),
-                        format!("{}px", css.extra.scroll_padding_top.unwrap_or(0.)).into(),
+                        format!("{}px", css.extra.scroll_padding[0].unwrap_or(0.)).into(),
                     ),
                     ("overflow".into(), overflow.into()),
                     ("overflow-x".into(), word(across).into()),
@@ -3769,7 +3785,7 @@ impl Build {
                 .fade
                 .as_ref()
                 .is_some_and(|fades| !fades.is_empty())
-            || look.drawn_apart();
+            || look.stacks_apart();
         Some(match level.or(holds_in.then_some(0)) {
             Some(level) => Stacked {
                 child: element,
@@ -5273,6 +5289,21 @@ mod tests {
             let red = last.is_some_and(|colour| colour.to_rgb().r > 0.5);
             assert_eq!(red, over, "{last:?}");
         }
+    }
+
+    #[test]
+    fn a_colour_transition_makes_no_stacking_context() {
+        let still = || Look::of(&Css::default(), 16.);
+        let eased = Look {
+            ran: true,
+            ..still()
+        };
+        assert!(eased.drawn_apart() && !eased.stacks_apart());
+        let faded = Look {
+            opacity: 0.5,
+            ..still()
+        };
+        assert!(faded.stacks_apart());
     }
 
     /// A button's `:active` is followed where its component doesn't say it, and its `transform` eased as its

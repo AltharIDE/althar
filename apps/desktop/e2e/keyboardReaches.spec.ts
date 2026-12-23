@@ -78,3 +78,38 @@ test('Tab reaches a review’s line in the conversation, and goes round inside t
     await app.close()
   }
 })
+
+test('the settings keep the keys where they are as a page opens in place of another', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repository(home))
+    await page.getByRole('button', { name: /^Althar settings/ }).click()
+    await page.getByRole('button', { name: /^All settings/ }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const settings = page.getByRole('navigation', { name: 'Settings', exact: true })
+    await settings.getByRole('button', { name: 'Computers', exact: true }).press('Enter')
+    // A computer opens in place of all of them: its name has the focus, and Tab goes on from there.
+    await page.getByRole('button', { name: /^This computer Keeps your projects/ }).press('Enter')
+    await expect(page.getByRole('heading', { name: 'This computer', level: 2 })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('slider', { name: 'Agents at once' }).first()).toBeFocused()
+    // What opens a page from beside it keeps the focus.
+    const quick = page.getByRole('button', { name: /^Notifications When you’re away/ })
+    await quick.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible()
+    await expect(quick).toBeFocused()
+    // A form that is kept goes with its Save: Tab goes on to what comes after it, not to the Reset its row gained.
+    await settings.getByRole('button', { name: 'Tasks', exact: true }).press('Enter')
+    await page.getByRole('button', { name: 'Tune', exact: true }).first().press('Enter')
+    await page.getByRole('button', { name: 'Choose a model', exact: true }).first().press('Enter')
+    await page.getByRole('button', { name: 'Save', exact: true }).press('Enter')
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'More about change' })).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})

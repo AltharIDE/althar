@@ -84,7 +84,7 @@ impl Pick {
             .return_focus(move |_| !away.replace(false));
         for (i, (name, choices)) in groups_of(&self.options).into_iter().enumerate() {
             if i > 0 {
-                menu = menu.child(MenuSeparator::new());
+                menu = menu.child(MenuSeparator::new().nth(i));
             }
             let on = on_change.clone();
             let mut group = MenuRadioGroup::new(

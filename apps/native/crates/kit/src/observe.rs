@@ -763,6 +763,8 @@ mod recording {
         /// Where it loops for ever (`ObservePart::looping_part`), where it is in its round; nothing waits for it to
         /// settle.
         pub looped: Option<super::Looped>,
+        /// Which element it is drawn under, by the ids there: two cards of one name, each its own trigger's, are two.
+        pub place: u64,
         /// What it is from one frame to the next, among what the node or part it was drawn in holds, where the
         /// kit's CSS engine says: its name may change (`now i`, then `done i`), as its classes do.
         pub kept: Option<u64>,
@@ -1603,12 +1605,14 @@ mod recording {
                     .prepaint(id, inspector, bounds, layout, window, cx);
                 return (prepainted, None);
             }
+            let place = window.with_global_id("part".into(), |id, _| node_id(id));
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
                     let frame = frames.entry(key(window)).or_default();
                     frame.parts.push(Part {
                         name,
+                        place,
                         bounds: drawn,
                         laid: bounds,
                         looped: self.looping,
@@ -1639,6 +1643,7 @@ mod recording {
                             std::hash::Hash::hash(&("travels", node_id(id)), &mut hasher);
                             frame.parts.push(Part {
                                 name,
+                                place,
                                 bounds: drawn,
                                 laid: bounds,
                                 looped: None,

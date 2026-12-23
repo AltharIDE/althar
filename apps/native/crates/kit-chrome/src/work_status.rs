@@ -130,7 +130,13 @@ impl RenderOnce for WorkStatus {
             status = status.child(
                 el(&STYLES, "running")
                     .tag("span")
-                    .element(LiveDot::new((id.clone(), "running")))
+                    // Over the bar's tabs where they run into it, which its words are under: the web's dot is positioned.
+                    .child(
+                        El::new()
+                            .style("position", "relative")
+                            .style("z-index", "1")
+                            .element(LiveDot::new((id.clone(), "running"))),
+                    )
                     .text(t.running(f64::from(running))),
             );
         }
@@ -249,12 +255,14 @@ impl RenderOnce for CountButton {
         }
         .build(window, cx);
         let root = match on_arrow_down {
-            Some(open) => root.on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "down" {
-                    window.prevent_default();
-                    open(window, cx);
-                }
-            }),
+            Some(open) => root.aria_keyshortcuts("ArrowDown").on_key_down(
+                move |event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "down" {
+                        window.prevent_default();
+                        open(window, cx);
+                    }
+                },
+            ),
             None => root,
         };
         let button = if bare {
