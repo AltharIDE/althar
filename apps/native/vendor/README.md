@@ -584,7 +584,7 @@ python3 apps/native/vendor/vendor.py --check               # fails where the tre
 Moving the pin is the same, with the new versions and checksums in `vendor.py`. The first build after a change to
 GPUI rebuilds everything that uses it, several minutes.
 
-GPUI's own tests run on the vendored crate from a scratch workspace that has it as a member, with Zed's
-`assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf` and `assets/fonts/lilex/Lilex-Regular.ttf` three folders above
-its `src` (its svg renderer's tests include them):
-`cargo test --release -p gpui --features test-support --lib`.
+GPUI's own tests, and Taffy's, run on the vendored crates by `python3 apps/native/vendor/tests/run.py`, which puts them
+in a workspace of their own with the two fonts of Zed's that they read (`tests/fonts`, under the SIL Open Font License,
+in nothing that ships); `run.py gpui kept::` runs some of one's. CI runs both on Linux. A patch that changes what one of
+them asserts changes the test with it.
