@@ -129,6 +129,10 @@ test('keeps logs, and reports a problem from the menu with the window, what goes
     // The email is kept for the next report, asked for from the quick settings' foot.
     await fromQuickSettings(page)
     await expect(page.getByRole('textbox', { name: 'Email, if you’d like a reply' })).toHaveValue('dana@example.com')
+    // Closed, the keys are back on the gear, whose panel it was asked for in.
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Report a problem' })).toBeHidden()
+    await expect(page.getByRole('button', { name: /^Althar settings/ })).toBeFocused()
   } finally {
     await app.close()
     worker.close()

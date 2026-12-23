@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 05:52:15 +0000
+Date: Wed, 23 Dec 2026 06:21:21 +0000
 Subject: [PATCH] A picture drawn larger than it is ends in its own colours
 
 Its outermost pixels were read from past the middles of its outer texels, and so partly from what is round it in the

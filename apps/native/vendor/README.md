@@ -477,7 +477,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     box of one colour covers part of the pixels its edges then fall in, where the shaders drew them whole or not at all.
 102. **A box that ends where a round corner does is cut once** (`gpui`). Patch 72 split one off the corner for ever, where
     its edge and the corner's end differed by the last bit of a float, until the stack ran out.
-103. **A picture drawn larger than it is ends in its own colours** (`gpui_renderer_wgpu`, `gpui_platform_apple`,
+103. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
+    clicks where it was: a button, a menu's item. Never its name or its id, which can hold what a person wrote.
+104. **A picture drawn larger than it is ends in its own colours** (`gpui_renderer_wgpu`, `gpui_platform_apple`,
     `gpui_renderer_d3d11`). It was read past its outer texels' middles, partly from the clear texels round it in the
     atlas, which drew a dark line inside its edges.
 
