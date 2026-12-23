@@ -1705,7 +1705,8 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
             UsageCard::new("usage", usage, usage_open(shown.saved)).on_open_change(
                 move |open, window, _| {
                     set_usage_open(&saved, open);
-                    window.refresh();
+                    // What is saved is no entity: only the whole window is sure to read it again.
+                    window.refresh_whole();
                 },
             ),
         );

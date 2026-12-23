@@ -56,8 +56,11 @@ impl WorkspaceCalls for ContractCalls {
             return async { Err(Failed::not_sent()) }.boxed_local();
         };
         // Sent now, read on the connection's thread.
-        let answer = client.call::<ReadCollections>(input);
-        async move { answer.await.map_err(Failed::of) }.boxed_local()
+        let (answer, connected) = (
+            client.call::<ReadCollections>(input),
+            self.connected.clone(),
+        );
+        async move { answer.await.map_err(|error| connected.failed(error)) }.boxed_local()
     }
 
     fn watch_from(&self, input: WatchFromInput) -> Watch<Failed> {
@@ -135,7 +138,12 @@ fn send(
         client
             .connection()
             .request::<serde::de::IgnoredAny, Value>(tag, payload, Lane::Immediate);
-    async move { answer.await.map(|_| ()).map_err(Failed::of) }.boxed_local()
+    let connected = connected.clone();
+    async move {
+        let done = answer.await.map(|_| ());
+        done.map_err(|error| connected.failed(error))
+    }
+    .boxed_local()
 }
 
 /// A command under one id however often it is tried: once more, `RETRY_AFTER` later, where it got no answer and

@@ -52,7 +52,7 @@ release on the person's own folders, updated into the native package by its own 
 - Text zoom, to the nearest step: 120% becomes 125%. It was lost until 23 December. Spec.
 - Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
   `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
-  in the native app as the same device, on Linux with a real keyring.
+  in the native app as the same device, on Linux and Windows with their own keyrings, on CI.
 - Dictation's model, which isn't downloaded again. Spec, with a stand-in for the model.
 
 **Noticed**
@@ -757,7 +757,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded the first time | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
+| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded once a project is open and the window has rested a minute (never on battery or a metered connection), or at the first need, which says how far it is (app/src/engine_ahead.rs) | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | redirect or in-page link refused where the page was, and said | yes |  | web-helper/src/schemes.rs:373 | live guards test; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | sign-in goes to the person's browser at what was asked for: on a REDIRECT, the address the navigation set out for | yes |  | schemes.rs:405; web-view/src/lib.rs:482 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
@@ -969,7 +969,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them; e2e mustWork "an iPhone’s photo…" (a Mac) | its unit tests on Linux, with a stand-in for sips; a Mac’s once native-ci runs it |
+| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them; e2e mustWork "an iPhone’s photo opens as a picture…" (a Mac) | its unit tests on Linux, with a stand-in for sips; a Mac’s once native-ci runs it |
 | elsewhere a photo opens in its own app (win/linux) | yes |  | window/src/shared/files/shown.rs:67; own_app.rs | files_viewer.rs | its unit tests: Linux, macOS, Windows |
 
 ### files/serveFile.ts

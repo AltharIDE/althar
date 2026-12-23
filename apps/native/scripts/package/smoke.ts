@@ -44,6 +44,8 @@ const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', '
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 const updating = !process.argv.includes('--no-update')
+/** A feed with nobody there: a launch left open long enough would else bring down the last release, and install it as it quits. */
+const NOWHERE = 'http://127.0.0.1:9/'
 /** A version newer than any. */
 const NEWER = '99.0.0'
 
@@ -154,7 +156,7 @@ const start = (program: string, profile: string, feed?: string, args: ReadonlyAr
     DO_NOT_TRACK: '1',
     // A runner has no FUSE: the AppImage unpacks itself to run.
     APPIMAGE_EXTRACT_AND_RUN: '1',
-    ...(feed === undefined ? {} : { ALTHAR_UPDATE_FEED: feed }),
+    ALTHAR_UPDATE_FEED: feed ?? NOWHERE,
   }
   for (const name of ['ALTHAR_NODE', 'ALTHAR_RUNTIME', 'NODE_OPTIONS']) delete env[name]
   // Only what goes wrong is said here: an AppImage that unpacks itself names every file it writes.
@@ -367,7 +369,7 @@ if (updating && opened) {
   if (failed > 0) logs(second)
   feed.close()
   const third = start(installed.program, join(home, 'profile-after'))
-  check('the version it installed opens', await drawn(third))
+  check('the version it installed opens, the native app', (await drawn(third)) && read(third.main).includes('native=true'))
   check('and quits', await quit(third))
 }
 
