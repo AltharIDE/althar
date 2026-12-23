@@ -134,7 +134,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libfontconfig1
-          libfreetype6 libwayland-client0 libx11-xcb1 mesa-vulkan-drivers xvfb xauth xdotool imagemagick dbus
+          libfreetype6 libwayland-client0 libx11-xcb1 mesa-vulkan-drivers xvfb xauth xdotool x11-utils imagemagick dbus
       # And what Chromium links, with its own sandbox let start, where a spec draws a page.
       - if: inputs.web && runner.os == 'Linux'
         run: |
