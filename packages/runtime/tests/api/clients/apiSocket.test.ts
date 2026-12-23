@@ -812,8 +812,11 @@ describe('the authenticated private API', () => {
       const sql = yield* SqlClient.SqlClient
       const queries = yield* Queries
       const api = yield* overSocket
-      const home = (yield* api.GetConnectionInfo({})).identity.workspaceId
       const [a, b] = [yield* project('Alpha'), yield* project('Beta')]
+      yield* callsSaid(a, b)
+      const { positions, identity } = yield* api.GetConnectionInfo({})
+      const home = identity.workspaceId
+      const at = placesOf(positions)
       yield* changeOf(a, 'x_1')
       yield* changeOf(b, 'x_2')
       const archive = (id: string) =>
@@ -827,12 +830,12 @@ describe('the authenticated private API', () => {
         places.map((place) => place.log),
         ['', a],
       )
-      assert.strictEqual(places.find((place) => place.log === a)?.sequence, 1)
+      assert.strictEqual(places.find((place) => place.log === a)?.sequence, at(a) + 1)
       // Watching from them, the client hears a go, on its log; b's, which it doesn't hold, is only followed.
       const heard = yield* hearing(api.WatchFrom({ positions: wirePositions(home, places) }))
-      assert.deepStrictEqual(yield* heard.next(1), [['changed', a, 2, a]])
+      assert.deepStrictEqual(yield* heard.next(1), [['changed', a, at(a) + 2, a]])
       yield* changeOf(b, 'x_3')
-      assert.deepStrictEqual(yield* heard.next(1), [['changed', b, 3, 'x_3']])
+      assert.deepStrictEqual(yield* heard.next(1), [['changed', b, at(b) + 3, 'x_3']])
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
