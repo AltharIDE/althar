@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -32,7 +32,12 @@ export const keepSymbols = (programs: string, folder: string, build: string): st
   }
   if (process.platform === 'darwin') {
     const kept = join(folder, `${build}.dwarf`)
-    copyFileSync(join(programs, 'althar-native.dSYM/Contents/Resources/DWARF/althar-native'), kept)
+    // Cargo names the bundle after the program, and leaves the one file in it the name it was linked by, a hash at its end.
+    const held = join(programs, 'althar-native.dSYM/Contents/Resources/DWARF')
+    const [made, ...others] = readdirSync(held)
+    if (made === undefined || others.length > 0)
+      throw new Error(`${held} holds ${[made, ...others].join(', ') || 'nothing'}, not one program's symbols.`)
+    copyFileSync(join(held, made), kept)
     return kept
   }
   // Windows' are read through the program they are of, which names them: both, in a folder of their own.
@@ -66,11 +71,19 @@ interface Symbolized {
   readonly Symbol?: ReadonlyArray<{ readonly FunctionName: string; readonly FileName: string; readonly Line: number }>
 }
 
+/**
+ * Where a program says it begins, which its places are counted from. A Mac's says 4 GB on, and LLVM leaves adding it to who asks;
+ * Windows' it adds itself, and Linux's is 0. Told by the symbols' own first bytes, so a report is named on any computer.
+ */
+export const startsAt = (symbols: Uint8Array): number =>
+  symbols[0] === 0xcf && symbols[1] === 0xfa && symbols[2] === 0xed && symbols[3] === 0xfe ? 0x1_0000_0000 : 0
+
 /** What each place is, by its offset in the program. */
 const namesOf = (symbols: string, offsets: ReadonlyArray<string>): ReadonlyMap<string, string> => {
   if (offsets.length === 0) return new Map()
   // A stack holds where each call goes back to: the call itself is just before.
-  const input = offsets.map((offset) => `0x${(Number.parseInt(offset, 16) - 1).toString(16)}`).join('\n')
+  const start = startsAt(readFileSync(symbols).subarray(0, 4))
+  const input = offsets.map((offset) => `0x${(start + Number.parseInt(offset, 16) - 1).toString(16)}`).join('\n')
   const args = [`--obj=${symbols}`, '--relative-address', '--demangle', '--inlines', '--output-style=JSON']
   const program = process.env.LLVM_SYMBOLIZER ?? 'llvm-symbolizer'
   const ran = spawnSync(program, args, { input, encoding: 'utf8', maxBuffer: 1 << 28 })
@@ -97,8 +110,13 @@ const namesOf = (symbols: string, offsets: ReadonlyArray<string>): ReadonlyMap<s
 export const assertNames = (symbols: string, program: string): void => {
   const step = Math.floor(statSync(program).size / 2000)
   const offsets = Array.from({ length: 2000 }, (_, at) => ((at + 1) * step).toString(16))
-  const ours = [...namesOf(symbols, offsets).values()].filter((name) => /\balthar_\w+::.*\.rs:\d+/.test(name))
-  if (ours.length === 0) throw new Error(`${symbols} names no function of Althar's.`)
+  const names = [...namesOf(symbols, offsets).values()]
+  const ours = names.filter((name) => /\balthar_\w+::.*\.rs:\d+/.test(name))
+  if (ours.length === 0)
+    throw new Error(
+      `${symbols} (${statSync(symbols).size} bytes) names no function of Althar's: of 2000 places it names ${names.length}` +
+        `${names.length === 0 ? '' : `, such as ${names.slice(0, 5).join('; ')}`}.`,
+    )
   process.stdout.write(`${symbols} names ${ours.length} of 2000 places as Althar's own, such as ${ours[0]}\n`)
 }
 

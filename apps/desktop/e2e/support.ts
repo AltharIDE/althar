@@ -107,6 +107,19 @@ export const appPath = (home: string): string => {
 }
 
 /**
+ * A stand-in for the person's editor, and for the Mac's `open`, which starts one there: first on the app's PATH, each
+ * writes down what it was asked to open, a line each, and opens nothing. Where no editor is installed, Linux and Windows
+ * find it as Cursor, Windows by its script's ending.
+ */
+export const standInEditor = (home: string): { readonly path: string; readonly asked: () => string } => {
+  const [bin, log] = [join(home, 'bin'), join(home, 'opened.log')]
+  mkdirSync(bin)
+  for (const name of ['open', 'cursor']) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 })
+  writeFileSync(join(bin, 'cursor.cmd'), `@echo %*>> "${log}"\r\n`)
+  return { path: `${bin}${delimiter}${appPath(home)}`, asked: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') }
+}
+
+/**
  * Where the app's home is: `home`, so nothing of the person's (their agents' folders and sign-ins, their git config,
  * `~/Documents`) is what a test finds. On Windows Node reads it from USERPROFILE, and npm's global commands from APPDATA.
  */

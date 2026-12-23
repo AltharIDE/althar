@@ -239,11 +239,7 @@ impl Drawing<'_> {
             "figure" | "blockquote" => this
                 .style("margin-left", "40px")
                 .style("margin-right", "40px"),
-            "hr" => this
-                .style("height", "0")
-                .style("border-style", "inset")
-                .style("border-width", "1px")
-                .style("border-color", "gray"),
+            "hr" => super::draw::ruled(this),
             _ => this,
         };
         if let Some(title) = &tag.title {
