@@ -164,13 +164,27 @@ pub fn by_selector(
         .collect()
 }
 
-/// `document.elementFromPoint`: the element drawn last over a point, of those that hold it.
+/// What an element's computed style says of `name`, where it is kept.
+fn computed<'a>(element: &'a althar_kit::observe::Dom, name: &str) -> Option<&'a str> {
+    (element.computed.iter())
+        .find(|(kept, _)| kept.as_ref() == name)
+        .map(|(_, value)| value.as_ref())
+}
+
+/// `document.elementFromPoint`: the element drawn last over a point, of those that hold it. One whose pseudo-element
+/// lies over all of a card holds what the card does.
 pub fn from_point(page: &Page, at: Point<Pixels>) -> Option<Element> {
+    let holds = |index: usize| {
+        let element = &page.dom[index];
+        let over = || {
+            std::iter::successors(Some(index), |&at| page.dom[at].parent)
+                .find(|&at| computed(&page.dom[at], "position").is_some_and(|it| it != "static"))
+        };
+        element.bounds.contains(&at)
+            || element.over && over().is_some_and(|card| page.dom[card].bounds.contains(&at))
+    };
     (0..page.dom.len())
-        .filter(|&index| {
-            let element = &page.dom[index];
-            element.visible && !page.is_span(index) && element.bounds.contains(&at)
-        })
+        .filter(|&index| page.dom[index].visible && !page.is_span(index) && holds(index))
         .max_by_key(|&index| (page.dom[index].layer, index))
         .map(|index| element_at(page, index))
 }
@@ -1182,7 +1196,31 @@ mod tests {
             spans: Vec::new(),
             style: Vec::new(),
             computed: Vec::new(),
+            over: false,
         }
+    }
+
+    /// A card's title is pressed anywhere on the card, as its `::after` lies over it, but where the card's own button is.
+    #[test]
+    fn a_title_that_lies_over_its_card_is_what_is_pressed_there() {
+        let box_at = |x: f32, y: f32, across: f32, down: f32| {
+            Bounds::new(point(px(x), px(y)), size(px(across), px(down)))
+        };
+        let mut page = Page::default();
+        let mut card = element("article", box_at(0., 0., 100., 100.), None);
+        card.computed = vec![("position".into(), "relative".into())];
+        let mut title = element("button", box_at(10., 60., 80., 10.), Some(0));
+        title.over = true;
+        page.dom = vec![
+            card,
+            element("img", box_at(10., 10., 80., 40.), Some(0)),
+            title,
+            element("input", box_at(10., 80., 20., 10.), Some(0)),
+        ];
+        let pressed = |x: f32, y: f32| super::from_point(&page, point(px(x), px(y)));
+        assert_eq!(pressed(50., 30.), Some(super::element_at(&page, 2)));
+        assert_eq!(pressed(15., 85.), Some(super::element_at(&page, 3)));
+        assert_eq!(pressed(150., 30.), None);
     }
 
     /// `getByTitle` finds an element with no node by the `title` the CSS engine drew it with, as the web finds

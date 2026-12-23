@@ -186,8 +186,8 @@ impl<'a, H: Host> Driver<'a, H> {
                 althar_kit::motion::take_shut();
                 self.frame()?;
                 let shut = althar_kit::motion::take_shut();
-                let asked = self.frame()?;
-                if shut > 0 && asked == shut {
+                let animations = self.op(Op::Frame)?.animations;
+                if shut > 0 && animations == shut {
                     // An overlay's exit was the last: focus is put down as it is drawn shut, and what then hears it has
                     // ended gives focus back or doesn't, as it finds it.
                     self.op(Op::Blur)?;
@@ -212,7 +212,7 @@ impl<'a, H: Host> Driver<'a, H> {
                 }
                 let next = self.elapsed + self.window.next_frame();
                 let read = self.read_at.is_some_and(|at| next > at);
-                if asked == 0 || self.elapsed >= until || read {
+                if animations == 0 || self.elapsed >= until || read {
                     break false;
                 }
                 self.op(Op::Tick(self.window.next_frame()))?;

@@ -383,6 +383,7 @@ impl IntoEl for ThreadNavigator {
                     .placement(Placement::Left)
                     .align(Align::Center)
                     .width(320.)
+                    .max_width(320.)
                     .on_open_change(shown),
             );
         }

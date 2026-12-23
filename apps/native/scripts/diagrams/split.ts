@@ -79,6 +79,18 @@ const linesOf = (text: SVGTextElement, from: DOMRect): DiagramWords[] => {
     .map((line) => ({ ...line, x: round(line.x), y: round(line.y), width: round(line.width), height: round(line.height) }))
 }
 
+/**
+ * Says on each shape of an arrow's head what the page's rules paint it with: mermaid finds some by the end of their id
+ * (`[id$="-arrowhead"]`), a selector the reader of the native kit's pictures doesn't know, and leaves them in ink.
+ */
+const paintHeads = (svg: SVGSVGElement) => {
+  for (const shape of svg.querySelectorAll<SVGElement>('marker *')) {
+    const { fill, stroke } = getComputedStyle(shape)
+    shape.style.fill = fill === 'none' ? fill : hex(fill)
+    shape.style.stroke = stroke === 'none' ? stroke : hex(stroke)
+  }
+}
+
 /** A drawing of the kit's, split into its shapes and its words, measured where it is laid out in this page. */
 export const split = (drawn: Drawn): NativeDiagram => {
   const stage = document.createElement('div')
@@ -97,6 +109,7 @@ export const split = (drawn: Drawn): NativeDiagram => {
       words.push(...linesOf(text, from))
       text.remove()
     }
+    paintHeads(svg)
     svg.removeAttribute('style')
     /* mermaid numbers its drawings as they come: the same drawing is the same text whichever came first */
     const id = svg.id

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 10:05:53 +0000
+Date: Wed, 23 Dec 2026 09:16:21 +0000
 Subject: [PATCH] Words and icons lean, and a glyph read between its texels
  shows none of its neighbours
 
@@ -39,10 +39,10 @@ index 6d946dd..a772bba 100644
      pub fn scale(self, size: Size<f32>) -> Self {
          self.compose(Self {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 45bab92..c68895d 100644
+index 280df60..bcb71e2 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -6204,15 +6204,35 @@ impl Window {
+@@ -6199,15 +6199,35 @@ impl Window {
          angle: Radians,
          pivot: Point<Pixels>,
          f: impl FnOnce(&mut Self) -> R,

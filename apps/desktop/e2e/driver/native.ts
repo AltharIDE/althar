@@ -233,6 +233,15 @@ const xWindow = (pid: number) => {
 const xShot = (pid: number, path: string) => execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
 
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
+/** Puts the file it is given on a Mac's clipboard as Finder does, by its address, failing where the clipboard takes none. */
+const COPIES_FILE = `
+ObjC.import('AppKit')
+function run([path]) {
+  const board = $.NSPasteboard.generalPasteboard
+  board.clearContents
+  if (!board.writeObjects($([$.NSURL.fileURLWithPath(path)]))) throw new Error('The clipboard took no file')
+}`
+
 /** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
 export const NAMED = new WeakMap<Win, { name: string }>()
 
@@ -1076,8 +1085,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     running,
     ended: () => ended,
     pasteFile: async (field, path) => {
-      // Copied by another program, as File Explorer does: GPUI puts no files on Windows' clipboard, only takes them.
+      // Copied by another program, as File Explorer and Finder do: GPUI puts files on Linux's clipboard alone, and only takes
+      // them elsewhere.
       if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
+      else if (process.platform === 'darwin') execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
       else await hooks.ask(`copy files ${JSON.stringify([path])}`)
       await field.press('ControlOrMeta+v')
     },
