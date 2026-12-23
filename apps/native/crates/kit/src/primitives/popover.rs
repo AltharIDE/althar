@@ -635,7 +635,7 @@ mod tests {
     use super::{HOVER_CLOSE, HOVER_OPEN, Popover};
     use crate::primitives::{
         Button,
-        harness::{after, app, click, keys, nodes, open},
+        harness::{after, app, click, nodes, open},
     };
 
     /// As long again as a panel takes to come and go, so what a timer started has been drawn.
