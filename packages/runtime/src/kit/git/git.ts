@@ -292,9 +292,27 @@ export const patchIdsOf = (cwd: string, commits: ReadonlyArray<string>) =>
 /** What every git command in an effect runs with besides, as `untouched` sets it for a folder someone else works in. */
 const Untouched = Context.Reference<Readonly<Record<string, string>>>('@althar/runtime/git/Untouched', { defaultValue: () => ({}) })
 
+/** What a Mac's own `git` says where the Command Line Tools it stands for aren't installed. */
+const NO_TOOLS = /xcode-select: |invalid active developer path/
+
+/**
+ * The system this computer runs, where a command failed as there is no git on it: none was found to start, though the
+ * folder it was to start in is there (for one that's gone the system says the same), or a Mac's stands for tools it lacks.
+ */
+export const noGit = (
+  failure: { readonly code: unknown; readonly stderr: string },
+  folderThere: boolean,
+  platform: NodeJS.Platform = process.platform,
+): 'macos' | 'windows' | 'linux' | undefined => {
+  const missing = failure.code === 'ENOENT' ? folderThere : platform === 'darwin' && NO_TOOLS.test(failure.stderr)
+  if (!missing) return undefined
+  return platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : 'linux'
+}
+
 /** A git command's failure as GitFailed: what it said, and how it ended. */
-const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcessResult) =>
-  new GitFailed({
+const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcessResult) => {
+  const missing = noGit({ code: result.error?.code, stderr: result.stderr }, existsSync(gitIn(cwd, args).cwd ?? cwd))
+  return new GitFailed({
     args: [...args],
     cwd,
     stderr: result.stderr.trim(),
@@ -302,7 +320,9 @@ const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcess
     ...(result.code === undefined ? {} : { code: result.code }),
     ...(result.signal === undefined ? {} : { signal: result.signal }),
     ...(result.timedOut === undefined ? {} : { timedOut: result.timedOut, timeout: result.timeout }),
+    ...(missing === undefined ? {} : { missing }),
   })
+}
 
 const runOnce = (
   timeout: number,
