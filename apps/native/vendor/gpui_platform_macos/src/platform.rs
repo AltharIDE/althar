@@ -13,10 +13,10 @@ use futures::channel::oneshot;
 use gpui::{
     Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem,
     CursorStyle, ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu, MenuItem,
-    OsMenu, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
-    Task, ThermalState, WindowAppearance, WindowKind, WindowParams, WindowingRequest,
-    popup::PopupNotSupportedError, SharedString,
+    OsMenu, OwnedMenu, PathKind, PathPromptOptions, Platform, PlatformDisplay,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode,
+    Result, SharedString, SystemMenuType, Task, ThermalState, WindowAppearance, WindowKind,
+    WindowParams, WindowingRequest, popup::PopupNotSupportedError,
 };
 use gpui_platform_apple::{
     keychain,
@@ -113,6 +113,14 @@ unsafe fn build_classes() {
             );
             decl.add_method(
                 sel!(paste:),
+                handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
+            );
+            decl.add_method(
+                sel!(pasteAndMatchStyle:),
+                handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
+            );
+            decl.add_method(
+                sel!(delete:),
                 handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
             );
             decl.add_method(
@@ -312,6 +320,11 @@ impl MacPlatform {
                     let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
                     let _: () = msg_send![app, setWindowsMenu: &*menu];
                 }
+                // AppKit puts its search of the menus in it.
+                if menu_config.name == "Help" {
+                    let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+                    let _: () = msg_send![app, setHelpMenu: &*menu];
+                }
             }
 
             application_menu
@@ -385,6 +398,8 @@ impl MacPlatform {
                         Some(gpui::OsAction::Cut) => sel!(cut:),
                         Some(gpui::OsAction::Copy) => sel!(copy:),
                         Some(gpui::OsAction::Paste) => sel!(paste:),
+                        Some(gpui::OsAction::PasteAndMatchStyle) => sel!(pasteAndMatchStyle:),
+                        Some(gpui::OsAction::Delete) => sel!(delete:),
                         Some(gpui::OsAction::SelectAll) => sel!(selectAll:),
                         // "undo:" and "redo:" are always disabled in our case, as
                         // we don't have a NSTextView/NSTextField to enable them on.
@@ -516,6 +531,99 @@ impl MacPlatform {
             register_system_power_observers(delegate.as_ref());
             self.0.lock().system_power_observers_registered = true;
         }
+    }
+}
+
+impl MacPlatform {
+    /// Asks where a new file goes, of one kind where there is one.
+    fn prompt_for_new(
+        &self,
+        directory: &Path,
+        suggested_name: Option<&str>,
+        kind: Option<PathKind>,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+        let url = NSURL::from_directory_path(directory);
+        let suggested_name = suggested_name.map(NSString::from_str);
+        let (done_tx, done_rx) = oneshot::channel();
+        self.foreground_executor()
+            .spawn(async move {
+                // Like openPanel, savePanel may return nil despite its nonnull annotation.
+                // The foreground executor ensures this call runs on the main thread.
+                // TODO: Switch back to NSSavePanel::savePanel when objc2-app-kit 0.4
+                // is published and adopted; it fixes the return type to be nullable:
+                // https://github.com/madsmtm/objc2/commit/b92857df57aa85dc41e9887534b1ccfa3fe902e4
+                let panel: Option<Retained<NSSavePanel>> =
+                    unsafe { msg_send![class!(NSSavePanel), savePanel] };
+                let Some(panel) = panel else {
+                    // The receiver may have been dropped while the panel was being created.
+                    _ = done_tx.send(Err(anyhow!("macOS could not create the save dialog")));
+                    return;
+                };
+                panel.setDirectoryURL(url.as_deref());
+
+                if let Some(suggested_name) = suggested_name {
+                    panel.setNameFieldStringValue(&suggested_name);
+                }
+                if let Some(kind) = kind {
+                    let types = NSArray::from_retained_slice(&[NSString::from_str(
+                        kind.extension.as_str(),
+                    )]);
+                    // Deprecated for UTType, which its own binding would bring a framework for; it still says a kind by
+                    // its extension.
+                    let _: () = unsafe { msg_send![&*panel, setAllowedFileTypes: &*types] };
+                }
+
+                let done_tx = Cell::new(Some(done_tx));
+                let handler = RcBlock::new({
+                    let panel = panel.clone();
+                    move |response: NSModalResponse| {
+                        let Some(done_tx) = done_tx.take() else {
+                            return;
+                        };
+
+                        let result = if response == NSModalResponseOK {
+                            panel
+                                .URL()
+                                .filter(|url| url.isFileURL())
+                                .and_then(|url| url.to_file_path())
+                                .map(|mut path| {
+                                    let Some(filename) = path.file_name() else {
+                                        return path;
+                                    };
+                                    let chunks = filename
+                                        .as_bytes()
+                                        .split(|&b| b == b'.')
+                                        .collect::<Vec<_>>();
+
+                                    // https://github.com/zed-industries/zed/issues/16969
+                                    // Workaround a bug in macOS Sequoia that adds an extra file-extension
+                                    // sometimes. e.g. `a.sql` becomes `a.sql.s` or `a.txtx` becomes `a.txtx.txt`
+                                    //
+                                    // This is conditional on OS version because I'd like to get rid of it, so that
+                                    // you can manually create a file called `a.sql.s`. That said it seems better
+                                    // to break that use-case than breaking `a.sql`.
+                                    if let &[_, second, third] = chunks.as_slice()
+                                        && second.starts_with(third)
+                                        && Self::os_version() >= Version::new(15, 0, 0)
+                                    {
+                                        path.set_extension("");
+                                    }
+
+                                    path
+                                })
+                        } else {
+                            None
+                        };
+
+                        _ = done_tx.send(Ok(result));
+                    }
+                });
+
+                panel.beginWithCompletionHandler(&handler);
+            })
+            .detach();
+
+        done_rx
     }
 }
 
@@ -945,6 +1053,17 @@ impl Platform for MacPlatform {
                     }
                 });
 
+                if let Some(title) = options.title {
+                    panel.setTitle(Some(&NSString::from_str(title.as_str())));
+                }
+                if let Some(message) = options.message {
+                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
+                }
+                if let Some(directory) = options.directory.filter(|path| path.is_dir()) {
+                    panel.setDirectoryURL(NSURL::from_directory_path(directory).as_deref());
+                }
+                panel.setShowsHiddenFiles(options.hidden);
+
                 if let Some(prompt) = options.prompt {
                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
                 }
@@ -960,80 +1079,16 @@ impl Platform for MacPlatform {
         directory: &Path,
         suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
-        let url = NSURL::from_directory_path(directory);
-        let suggested_name = suggested_name.map(NSString::from_str);
-        let (done_tx, done_rx) = oneshot::channel();
-        self.foreground_executor()
-            .spawn(async move {
-                // Like openPanel, savePanel may return nil despite its nonnull annotation.
-                // The foreground executor ensures this call runs on the main thread.
-                // TODO: Switch back to NSSavePanel::savePanel when objc2-app-kit 0.4
-                // is published and adopted; it fixes the return type to be nullable:
-                // https://github.com/madsmtm/objc2/commit/b92857df57aa85dc41e9887534b1ccfa3fe902e4
-                let panel: Option<Retained<NSSavePanel>> =
-                    unsafe { msg_send![class!(NSSavePanel), savePanel] };
-                let Some(panel) = panel else {
-                    // The receiver may have been dropped while the panel was being created.
-                    _ = done_tx.send(Err(anyhow!("macOS could not create the save dialog")));
-                    return;
-                };
-                panel.setDirectoryURL(url.as_deref());
+        self.prompt_for_new(directory, suggested_name, None)
+    }
 
-                if let Some(suggested_name) = suggested_name {
-                    panel.setNameFieldStringValue(&suggested_name);
-                }
-
-                let done_tx = Cell::new(Some(done_tx));
-                let handler = RcBlock::new({
-                    let panel = panel.clone();
-                    move |response: NSModalResponse| {
-                        let Some(done_tx) = done_tx.take() else {
-                            return;
-                        };
-
-                        let result = if response == NSModalResponseOK {
-                            panel
-                                .URL()
-                                .filter(|url| url.isFileURL())
-                                .and_then(|url| url.to_file_path())
-                                .map(|mut path| {
-                                    let Some(filename) = path.file_name() else {
-                                        return path;
-                                    };
-                                    let chunks = filename
-                                        .as_bytes()
-                                        .split(|&b| b == b'.')
-                                        .collect::<Vec<_>>();
-
-                                    // https://github.com/zed-industries/zed/issues/16969
-                                    // Workaround a bug in macOS Sequoia that adds an extra file-extension
-                                    // sometimes. e.g. `a.sql` becomes `a.sql.s` or `a.txtx` becomes `a.txtx.txt`
-                                    //
-                                    // This is conditional on OS version because I'd like to get rid of it, so that
-                                    // you can manually create a file called `a.sql.s`. That said it seems better
-                                    // to break that use-case than breaking `a.sql`.
-                                    if let &[_, second, third] = chunks.as_slice()
-                                        && second.starts_with(third)
-                                        && Self::os_version() >= Version::new(15, 0, 0)
-                                    {
-                                        path.set_extension("");
-                                    }
-
-                                    path
-                                })
-                        } else {
-                            None
-                        };
-
-                        _ = done_tx.send(Ok(result));
-                    }
-                });
-
-                panel.beginWithCompletionHandler(&handler);
-            })
-            .detach();
-
-        done_rx
+    fn prompt_for_new_file(
+        &self,
+        directory: &Path,
+        suggested_name: Option<&str>,
+        kind: PathKind,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+        self.prompt_for_new(directory, suggested_name, Some(kind))
     }
 
     fn can_select_mixed_files_and_dirs(&self) -> bool {
@@ -1513,7 +1568,8 @@ fn answer_end(ends: bool) {
     extern "C" fn answer(ends: *mut c_void) {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::new(!ends.is_null())];
+            let _: () =
+                msg_send![app, replyToApplicationShouldTerminate: Bool::new(!ends.is_null())];
         }
     }
     let ends = if ends {

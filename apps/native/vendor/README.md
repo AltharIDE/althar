@@ -428,7 +428,25 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     a wash standing over its top and left made it scroll, and the margin before its first child was lost from its end. It
     is where the furthest of them ends now, with its margin and the box's padding (`TaffyTree::scroll_range`); less than
     half a pixel makes no scrollbar.
-86. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
+86. **Pickers say what they are for, and a window says it is minimized** (`gpui`, `gpui_platform_linux`,
+    `gpui_platform_macos`, `gpui_platform_windows`). `PathPromptOptions` takes a title, a message over the files (a Mac's
+    alone), the folder it opens in and whether hidden files show, which Electron's `dialog.showOpenDialog` takes.
+    `Window::is_minimized` says so on X11, a Mac and Windows; Wayland never tells a client.
+87. **A Mac's Edit and Help menus are whole** (`gpui`, `gpui-base`, `gpui-component`, `gpui_platform_macos`). `OsAction`
+    gains Paste and Match Style and Delete, sent as AppKit's selectors, so a page with the focus hears them as well; a
+    field pastes the clipboard's text alone by `PasteAsText` and deletes what is selected by `DeleteSelection`. The Help
+    menu is said to AppKit, which puts its search of the menus there. A pop-up is transient, so Mission Control leaves
+    it out, as Electron's `hiddenInMissionControl`.
+88. **A picture that moves holds one frame until it is in sight** (`gpui`). Patch 69 kept its second frame and its decoder
+    from when it was read, so nine pictures below a README's first held 29 MB no one had seen.
+89. **A window says how long each frame and each press took** (`gpui`). `Window::on_took` hears a frame's time, from when
+    it was asked for until it was handed to the system, and a press's until the frame it changed was, or until it was
+    handled where it changed nothing. The app logs its slow ones by it (`app/src/slow_frames.rs`); GPUI's own profiler,
+    which measures more, isn't built in.
+90. **A save dialog offers one kind of file** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
+    `gpui_platform_windows`). `App::prompt_for_new_file` asks where a file of one kind goes, by its name and extension,
+    as Electron's `showSaveDialog` does.
+91. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
     out or painted, which is where what goes by a measured size asks for it: after the window changed size, a container
     query or a line cut to its room kept the last size's until something else drew. The next frame draws it now.
 

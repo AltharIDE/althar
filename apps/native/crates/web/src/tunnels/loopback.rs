@@ -689,7 +689,8 @@ impl Held {
             return page.write_all(b"HTTP/1.1 400 \r\nconnection: close\r\n\r\n");
         };
         let forbidden = |page: &mut TcpStream| {
-            page.write_all(b"HTTP/1.1 403 \r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            // Kept by no one: gone back to as Althar sends it, it is asked again.
+            page.write_all(b"HTTP/1.1 403 \r\ncache-control: no-store\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
         };
         let method = head.first.0.clone();
         let upgrade = listed(&head.headers, "connection").contains(&"upgrade".to_owned());
