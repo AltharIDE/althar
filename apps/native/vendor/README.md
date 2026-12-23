@@ -548,6 +548,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     was pressed for it there.
 124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
     worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
+128. **What a part told those around it is told again as it is copied** (`gpui`). Some start afresh each frame and hear what is
+    drawn in them: where a list's items stand, the words that can be selected. A kept part copied from the last frame (patch
+    107) says nothing, and was taken for gone. What tells them says so by `Window::note`, and what hears empties its `Notes`:
+    the copy tells it again, in its place among the rest, only where it was emptied since.
 
 ### What the patches don't do yet
 

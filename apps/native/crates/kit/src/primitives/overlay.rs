@@ -1907,7 +1907,12 @@ impl Element for Layered {
         OVERLAYS.with(|overlays| {
             let mut overlays = overlays.borrow_mut();
             let past = overlays.len().saturating_sub(OVERLAYS_KEPT);
-            overlays.drain(..past);
+            let mut at = 0;
+            // One open for long may be copied from frame to frame, and stands in each all the same.
+            overlays.retain(|overlay| {
+                at += 1;
+                at > past || overlay.is_rendered(window)
+            });
             overlays.push(within);
         });
         crate::observe::in_layer(|| self.0.prepaint(window, cx));

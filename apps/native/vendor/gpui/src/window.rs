@@ -1099,6 +1099,8 @@ pub(crate) struct Frame {
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+    /// What its parts told those around them, for a copy to tell again ([`Window::note`]).
+    pub(crate) notes: Vec<crate::kept::Note>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     pub(crate) painted_images: Vec<RenderImageParams>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1117,6 +1119,7 @@ pub(crate) struct PrepaintStateIndex {
     hitboxes_index: usize,
     hitbox_marks_index: usize,
     tooltips_index: usize,
+    pub(crate) notes_index: usize,
     deferred_draws_index: usize,
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
@@ -1133,6 +1136,7 @@ impl PrepaintStateIndex {
             hitbox_marks_index: self.hitbox_marks_index - was.hitbox_marks_index
                 + now.hitbox_marks_index,
             tooltips_index: self.tooltips_index - was.tooltips_index + now.tooltips_index,
+            notes_index: self.notes_index - was.notes_index + now.notes_index,
             deferred_draws_index: self.deferred_draws_index - was.deferred_draws_index
                 + now.deferred_draws_index,
             dispatch_tree_index: self.dispatch_tree_index - was.dispatch_tree_index
@@ -1223,6 +1227,7 @@ impl Frame {
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
+            notes: Vec::new(),
             cursor_styles: Vec::new(),
             painted_images: Vec::new(),
 
@@ -1248,6 +1253,7 @@ impl Frame {
         self.scene.clear();
         self.input_handlers.clear();
         self.tooltip_requests.clear();
+        self.notes.clear();
         self.cursor_styles.clear();
         self.painted_images.clear();
         self.hitboxes.clear();
@@ -5624,6 +5630,7 @@ impl Window {
             hitboxes_index: self.next_frame.hitboxes.len(),
             hitbox_marks_index: self.next_frame.stacked_hitboxes.marks.len(),
             tooltips_index: self.next_frame.tooltip_requests.len(),
+            notes_index: self.next_frame.notes.len(),
             deferred_draws_index: self.next_frame.deferred_draws.len(),
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
@@ -6432,6 +6439,7 @@ impl Window {
             self.next_frame
                 .tooltip_requests
                 .truncate(index.tooltips_index);
+            self.next_frame.notes.truncate(index.notes_index);
             self.next_frame
                 .deferred_draws
                 .truncate(index.deferred_draws_index);

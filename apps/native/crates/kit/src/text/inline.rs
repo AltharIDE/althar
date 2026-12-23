@@ -287,6 +287,12 @@ pub(crate) fn say_in_line(said: impl FnOnce() -> Said) {
     }
 }
 
+/// Whether what is laid out now is a box in a line, whose own element hasn't been met yet.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn asked() -> bool {
+    ASKED.get()
+}
+
 /// Lays out a box in a line, and gives back what its own element says of itself there.
 fn asking<R>(lay_out: impl FnOnce() -> R) -> (R, Option<Said>) {
     let outer = (ASKED.replace(true), SAID.take());
@@ -2719,7 +2725,7 @@ impl Element for Inline {
             }
         }
         if let Some(pick) = &self.pick {
-            super::selection::placed(pick, &self.layout, bounds, cx);
+            super::selection::placed(pick, &self.layout, bounds, window, cx);
         }
         for drawn in &mut self.drawn {
             drawn.shown = false;

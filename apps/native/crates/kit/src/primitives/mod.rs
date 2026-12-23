@@ -49,7 +49,7 @@ mod problem;
 pub mod provide;
 mod pull_grip;
 mod resize_handle;
-mod retheme;
+pub(crate) mod retheme;
 mod reveal;
 pub mod ring;
 pub mod roving;
