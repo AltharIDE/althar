@@ -7,6 +7,7 @@ use althar_contract::{
     AgentsAtOnceMachine, AppSettingsRunOutside, AppSettingsSendMidTurn, PlansAndReviewsRoundsOut,
 };
 use althar_kit::css::{El, Module, el};
+use althar_kit::foundations::picture::addressed;
 use althar_kit::foundations::{Icon, IconName, picture::Picture};
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption};
 use althar_kit::seal::SealFacts;
@@ -278,6 +279,7 @@ pub fn notifications(
 pub fn editor_and_browser(
     model: &PreferencesModel,
     editors: &Rc<EditorList>,
+    picture_of: impl Fn(&str) -> Option<String>,
     clearing: Clearing,
     on_clear: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Vec<AnyElement> {
@@ -299,9 +301,11 @@ pub fn editor_and_browser(
                 found
                     .into_iter()
                     .map(|one| EditorOption {
+                        picture: picture_of(&one.id)
+                            .and_then(|address| addressed(&address))
+                            .map(IntoElement::into_any_element),
                         value: one.id.into(),
                         label: one.name.into(),
-                        picture: None,
                     })
                     .collect(),
                 value,

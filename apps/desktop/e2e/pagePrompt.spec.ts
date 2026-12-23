@@ -37,6 +37,9 @@ test('a page’s prompt is answered with the person’s own words, or called off
     await say(page, `[lead:page] page: ${address} shot: ${join(home, 'lead.png')}`)
     await expect.poll(() => inside.drawn()).not.toBeNull()
     await expect.poll(() => inside.run<string>('document.title')).toBe('Asks')
+    // The line that says the lead is at it goes a moment after the lead is done, and what is under it moves up as it does.
+    await expect(page.getByText(/^page_screenshot: /)).toBeVisible()
+    await expect(page.getByText(/^The lead is at work on this page/)).toHaveCount(0)
     const asks = page.getByRole('alertdialog', { name: 'The page asks for words' })
     await inside.press('#ask')
     const answer = asks.getByRole('textbox', { name: 'Whose refund?' })

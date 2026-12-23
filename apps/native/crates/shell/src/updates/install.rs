@@ -10,7 +10,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::difference::Base;
 use super::feed::FeedFile;
+
+/// The map of the file an update was last told by, and the zip a Mac was, in the updater's cache.
+pub const KEPT_MAP: &str = "current.blockmap";
+pub const KEPT_ZIP: &str = "update.zip";
 
 /// How this app takes an update.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +53,21 @@ impl Installs {
             Installs::AppImage { .. } => "linux",
             Installs::App { .. } => "darwin",
             Installs::Setup => "win32",
+        }
+    }
+
+    /// The file here an update's difference is told from, in the updater's cache or the app itself, as electron-updater
+    /// has it: the AppImage that runs, the installer Windows was last installed by, which it leaves there itself, and the
+    /// zip a Mac was last updated from.
+    pub fn base(&self, cache: &Path) -> Base {
+        let kept = |name: &str| Base::Beside {
+            file: cache.join(name),
+            map: cache.join(KEPT_MAP),
+        };
+        match self {
+            Installs::AppImage { running } => Base::Within(running.clone()),
+            Installs::App { .. } => kept(KEPT_ZIP),
+            Installs::Setup => kept("installer.exe"),
         }
     }
 

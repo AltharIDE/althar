@@ -3,31 +3,34 @@
 //! gives ([`Shown`]) and says what the person did as a [`FinderIntent`]; it keeps nothing of its own but the field's text,
 //! which the kit's field keeps, and is given again whenever the model's differs.
 //!
-//! Left out: `morph.ts` and `morph.css`, the box's motion (the box growing open, gliding to each height, the chosen row's
-//! name lifting into the field as a chip and carrying into the page; the highlight sliding between rows). The rows are
-//! still, as DESIGN.md has them; a key changes the list, and the new list is there at once.
+//! It moves as `morph.ts` has it ([`super::morph`]): the chosen row's name lifts into the field as a chip and carries into
+//! the page; one highlight slides between the rows. The rows are still: a key changes the list, and the new list is
+//! there at once. `morph.ts` also has the box grow open, glide to each height and fade as it closes, but the web's box
+//! doesn't: its parts aren't there yet when that is set going (`Parts.tsx`' `Box`, whose dialog mounts after it). So
+//! it is here as it is there: open, as tall as what it lists, and gone, at once.
 //!
 //! Drawn on the kit's `Field`, `Kbd`, `Button` and `Icon`, by the renderer's own modules (`one.module.css` over
 //! `search.module.css`). The kit's `chrome/Finder` finds tasks alone, with a field of its own, and is not this palette.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName as Glyph};
+use althar_kit::motion::{Transform, moved};
 use althar_kit::primitives::{Button, ButtonSize, ButtonVariant, Field, Kbd, Tabbing as _};
 use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_kit_chrome::finder::Layered;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, Window, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 
-use super::finder::{End, Fact, FactStyle, Piece, Row, Section, Shown, Status};
+use super::finder::{Chip, ChipFrom, End, Fact, FactStyle, Piece, Row, Section, Shown, Status};
 use super::model::{IconName, Tone};
+use super::morph::{Morph, Part, placed};
 use crate::styles;
 
 static ONE: Module = styles::module("renderer/features/finder/one.module.css");
@@ -192,13 +195,14 @@ fn stand(stand: &super::model::Stand) -> El {
 }
 
 /// One row: its icon, its name with what matched darker, quieter facts, where it stands and its key.
-fn row_of(index: usize, row: &Row, on: &On, cx: &App) -> El {
+fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
     let (pressed, hovered, selected) = (on.clone(), on.clone(), row.selected);
     let end = row.end.iter().map(|end| match end {
         End::Key(key) => El::new().element(Kbd::new(SharedString::from(key.clone()))),
         // Said on the chosen row, its room kept on every one.
         End::More => el(&ONE, "more")
             .tag("span")
+            .id((SharedString::from("finder-more"), index))
             .style("opacity", if selected { "1" } else { "0" })
             .element(Kbd::new("→")),
     });
@@ -213,22 +217,16 @@ fn row_of(index: usize, row: &Row, on: &On, cx: &App) -> El {
             .tag("span")
             .element(marked(&pieces, cx))
     });
-    el(&PARTS, "row")
-        .attr("role", "option")
+    let one = el(&PARTS, "row")
         .attr("aria-selected", if selected { "true" } else { "false" })
         .when(row.danger, |one| one.class(&PARTS, "danger"))
         .when(row.top, |one| one.class(&ONE, "top"))
-        // `.box [role='option']`; the one highlight under the chosen row is its own ground here, as nothing slides.
+        // `.box [role='option']`, whose ground is the one highlight that slides under it.
+        .style("position", "relative")
         .style("min-height", if row.top { "44px" } else { "38px" })
         .style("padding", "7px 12px")
-        .style(
-            "background",
-            if selected {
-                "var(--hover-paper)"
-            } else {
-                "transparent"
-            },
-        )
+        .style("background", "transparent")
+        .attr("role", "option")
         .on(div()
             .id((SharedString::from("finder-row"), index))
             .role(Role::ListBoxOption)
@@ -243,38 +241,47 @@ fn row_of(index: usize, row: &Row, on: &On, cx: &App) -> El {
             })
             .on_click(move |_, window, cx| pressed(FinderIntent::Pick(index), window, cx)))
         .observed()
-        .child(
-            el(&PARTS, "icon")
-                .tag("span")
-                .glyph(Icon::new(glyph(row.icon)).size(14.)),
-        )
-        .child(
-            el(&PARTS, "main")
-                .tag("span")
-                .child(
-                    el(&PARTS, "title")
-                        .tag("span")
-                        .when(row.top, |title| {
-                            title.style("font-size", "14px").style("font-weight", "500")
-                        })
-                        .element(marked(&row.title, cx)),
-                )
-                .child(
-                    el(&PARTS, "facts")
-                        .tag("span")
-                        .children(row.facts.iter().map(fact)),
-                ),
-        )
-        .child(
-            el(&PARTS, "end")
-                .tag("span")
-                .children(row.stand.as_ref().map(stand))
-                .children(end),
-        )
-        .children(passage)
+        .when(selected, |one| {
+            one.element(placed(&morph.places, Part::Selected))
+        });
+    let landed = morph.landed(&ChipFrom::Row(row.key.clone()), cx);
+    one.child(
+        el(&PARTS, "icon")
+            .tag("span")
+            .glyph(Icon::new(glyph(row.icon)).size(14.)),
+    )
+    .child(
+        el(&PARTS, "main")
+            .tag("span")
+            .child(
+                el(&PARTS, "title")
+                    .tag("span")
+                    .when(row.top, |title| {
+                        title.style("font-size", "14px").style("font-weight", "500")
+                    })
+                    .when(landed < 1., |title| {
+                        title.style("opacity", landed.to_string())
+                    })
+                    .element(marked(&row.title, cx))
+                    .style("position", "relative")
+                    .element(placed(&morph.places, Part::Row(row.key.clone(), row.top))),
+            )
+            .child(
+                el(&PARTS, "facts")
+                    .tag("span")
+                    .children(row.facts.iter().map(fact)),
+            ),
+    )
+    .child(
+        el(&PARTS, "end")
+            .tag("span")
+            .children(row.stand.as_ref().map(stand))
+            .children(end),
+    )
+    .children(passage)
 }
 
-fn section_of(section: &Section, first: usize, on: &On, cx: &App) -> El {
+fn section_of(section: &Section, first: usize, on: &On, morph: &Morph, cx: &App) -> El {
     El::new()
         .on(div()
             .id((SharedString::from("finder-section"), first))
@@ -291,7 +298,8 @@ fn section_of(section: &Section, first: usize, on: &On, cx: &App) -> El {
                 .text(label.clone())
         }))
         .children(
-            (section.rows.iter().enumerate()).map(|(at, row)| row_of(first + at, row, on, cx)),
+            (section.rows.iter().enumerate())
+                .map(|(at, row)| row_of(first + at, row, on, morph, cx)),
         )
 }
 
@@ -360,52 +368,195 @@ fn notice_of(message: &str, on: &On) -> El {
         ))
 }
 
-impl RenderOnce for Finder {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let shown = self.shown;
-        let on = self.on;
-        let viewport = window.viewport_size();
-        let notice = shown.notice.as_ref().map(|message| notice_of(message, &on));
-        let layer = div()
-            .id("finder-layer")
-            .relative()
-            .w(viewport.width)
-            .h(viewport.height);
-        if shown.closed {
-            return match notice {
-                Some(notice) => deferred(
-                    anchored()
-                        .position(point(px(0.), px(0.)))
-                        .child(layer.child(notice)),
-                )
-                .with_priority(althar_tokens::Z_DIALOG as usize)
-                .into_any_element(),
-                None => div().into_any_element(),
+/// What the box is narrowed to, or what it acts on, before the words. A copy in flight is drawn with its pill apart
+/// (`pill`), as much of it as shows.
+fn chip_of(chip: &Chip, places: Option<&Morph>, pill: Option<f32>) -> El {
+    let words = El::new()
+        .tag("span")
+        .text(chip.text.clone())
+        .when_some(places, |words, morph| {
+            words
+                .style("position", "relative")
+                .element(placed(&morph.places, Part::ChipText))
+        });
+    el(&ONE, "chip")
+        .tag("span")
+        .when(chip.asking, |one| one.class(&ONE, "asking"))
+        .style("position", "relative")
+        .when_some(places, |one, morph| {
+            one.element(placed(&morph.places, Part::Chip))
+        })
+        .when_some(pill, |one, pill| {
+            let ground = match chip.asking {
+                true => "var(--signal-paper)",
+                false => "var(--chip)",
             };
-        }
-        let box_id: ElementId = "finder".into();
-        let field_id: ElementId = (box_id.clone(), "search").into();
-        // The field keeps what is typed; where the model's words differ (a chip took the first character, a row's actions
-        // were left), it is given them.
-        let line = Field::state(field_id.clone(), window, cx);
-        if line.read(cx).value().as_ref() != shown.field.as_str() {
-            let value = shown.field.clone();
-            line.update(cx, |line, cx| line.set_value(value, window, cx));
-        }
-        let typed = line.read(cx).value().to_string();
-        let focus: Rc<Cell<bool>> = window
-            .use_keyed_state((box_id.clone(), "focus"), cx, |_, _| {
-                Rc::new(Cell::new(true))
+            one.style("background", "transparent").child(
+                El::new()
+                    .tag("span")
+                    .style("position", "absolute")
+                    .style("inset", "0")
+                    .style("border-radius", "6px")
+                    .style("background", ground)
+                    .style("opacity", pill.to_string()),
+            )
+        })
+        .glyph(Icon::new(glyph(chip.icon)).size(12.))
+        .child(words)
+}
+
+/// The box: the field, and what it lists.
+fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut App) -> AnyElement {
+    let viewport = window.viewport_size();
+    let mut first = 0;
+    let sections: Vec<El> = (shown.sections.iter())
+        .map(|section| {
+            let one = section_of(section, first, on, morph, cx);
+            first += section.rows.len();
+            one
+        })
+        .collect();
+    let landed = morph.landed(&ChipFrom::Hint, cx);
+    let hint = shown.hint.as_ref().map(|(text, key)| {
+        let words = El::new().tag("span").text(text.clone());
+        el(&ONE, "hint")
+            .tag("span")
+            .child(
+                words
+                    .when(landed < 1., |words| {
+                        words.style("opacity", landed.to_string())
+                    })
+                    .style("position", "relative")
+                    .element(placed(&morph.places, Part::Hint)),
+            )
+            .element(Kbd::new(SharedString::from(key.clone())))
+    });
+    let ranking = shown.ranking_failed.then(|| {
+        let text = &words().app.projects.one_box;
+        let again = Some((text.try_again, FinderIntent::RankAgain));
+        said("finder-ranking-failed", text.not_started.into(), again, on)
+    });
+    let results = el(&ONE, "results")
+        .on(div()
+            .id("finder-results")
+            .role(Role::ListBox)
+            .aria_label(shown.results_label)
+            .overflow_y_scroll())
+        .observed()
+        .child(
+            el(&ONE, "within")
+                .element(morph.glide())
+                .children(shown.status.as_ref().map(|status| status_of(status, on)))
+                .children(ranking)
+                .children(
+                    shown
+                        .quiet
+                        .map(|quiet| el(&ONE, "quiet").tag("p").text(quiet)),
+                )
+                .children(sections),
+        );
+    let chip = shown.chip.as_ref().map(|chip| {
+        let (opacity, scale) = morph.chip(cx);
+        let chip = chip_of(chip, Some(morph), None);
+        let arriving = Transform {
+            opacity,
+            scale,
+            ..Transform::NONE
+        };
+        // `transform-origin: left center`.
+        moved(div().min_w_0().child(chip), arriving).origin(point(0., 0.5))
+    });
+    let field = morph.beside(Typing {
+        words: shown.field.clone(),
+        placeholder: shown.placeholder.clone(),
+        on: on.clone(),
+    });
+    // `.box .field`, bare: the words first.
+    let bar = el(&PARTS, "field")
+        .style("min-height", "54px")
+        .style("padding", "0 14px 0 18px")
+        .style("border-bottom", "0")
+        .style("box-shadow", "none")
+        .when_some(chip, |bar, chip| bar.element(chip))
+        .child(
+            El::new()
+                .style("flex", "1")
+                .style("min-width", "0")
+                .element(field),
+        )
+        .children(hint);
+    let height = (viewport.height * 0.74).min(px(HEIGHT));
+    let inner = el(&PARTS, "inner")
+        .style("max-height", format!("{}px", f32::from(height)))
+        .child(bar)
+        .child(results);
+    let dialog = el(&PARTS, "dialog")
+        .class(&PARTS, "fit")
+        .class(&ONE, "box")
+        .style("position", "relative")
+        .style("top", "0")
+        .style("margin-inline", "0")
+        .style(
+            "width",
+            format!("{}px", f32::from((viewport.width - px(32.)).min(px(WIDTH)))),
+        );
+    let tabs = on.clone();
+    let host = div()
+        .id("finder-dialog")
+        .role(Role::Dialog)
+        .aria_label(shown.label)
+        .occlude()
+        .capture_key_down(keys_of(shown.field.is_empty(), on))
+        // Tab asks the coordinator with the words, and Tab again goes back to searching.
+        .on_tab(
+            move |back, window, cx| {
+                if !back {
+                    tabs(FinderIntent::Tab, window, cx);
+                    window.refresh();
+                }
+            },
+            cx,
+        );
+    dialog.on(host).observed().child(inner).into_any_element()
+}
+
+/// The field, a component of its own: it gives its words to the field it draws, whose state GPUI keeps by where it is.
+#[derive(IntoElement)]
+struct Typing {
+    words: String,
+    placeholder: String,
+    on: On,
+}
+
+impl RenderOnce for Typing {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = "finder-search";
+        // The field keeps what is typed; where the model's words aren't what it last said (a chip took the first
+        // character, a row's actions were opened or left), it is given them. What is typed is said a moment later, so
+        // what it holds may be ahead of the model's words: that is no difference.
+        let said = window
+            .use_keyed_state("finder-said", cx, |_, _| {
+                Rc::new(RefCell::new(String::new()))
             })
             .read(cx)
             .clone();
-        let typing = on.clone();
-        let field = Field::new(field_id)
+        if *said.borrow() != self.words {
+            said.replace(self.words.clone());
+            let line = Field::state(id, window, cx);
+            line.update(cx, |line, cx| line.set_value(self.words, window, cx));
+        }
+        let focus: Rc<Cell<bool>> = window
+            .use_keyed_state("finder-focus", cx, |_, _| Rc::new(Cell::new(true)))
+            .read(cx)
+            .clone();
+        let typing = self.on;
+        Field::new(id)
             .combobox()
-            .aria_label(shown.placeholder.clone())
-            .placeholder(shown.placeholder.clone())
+            .aria_label(self.placeholder.clone())
+            .placeholder(self.placeholder)
             .focus_when(focus)
             .on_change(move |text, window, cx| {
+                said.replace(text.to_string());
                 typing(FinderIntent::Typed(text.to_string()), window, cx)
             })
             // The kit's field is a box; here it is the bare input of the renderer's `.field`.
@@ -415,158 +566,125 @@ impl RenderOnce for Finder {
             .border_0()
             .bg(gpui_kit::transparent_black())
             .text_size(px(15.))
-            .shadow(Vec::new());
-        let keys = {
-            let (on, empty) = (on.clone(), typed.is_empty());
-            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-                let key = &event.keystroke;
-                let command = (key.modifiers.platform || key.modifiers.control)
-                    && key.key.eq_ignore_ascii_case("k");
-                if key.modifiers.modified() && !command {
-                    return;
-                }
-                let intent = match key.key.as_str() {
-                    _ if command => FinderIntent::Actions,
-                    "down" => FinderIntent::Move(1),
-                    "up" => FinderIntent::Move(-1),
-                    "pagedown" => FinderIntent::Move(8),
-                    "pageup" => FinderIntent::Move(-8),
-                    "home" => FinderIntent::First,
-                    "end" => FinderIntent::Last,
-                    "enter" => FinderIntent::Enter,
-                    "escape" => FinderIntent::Escape,
-                    // The kit's field doesn't say where its caret is: → counts as at the end of the words.
-                    "right" => FinderIntent::Right { at_end: true },
-                    // Only with nothing in the field, which has the key's other work to do.
-                    "backspace" if empty => FinderIntent::Backspace { empty },
-                    "left" if empty => FinderIntent::Left { empty },
-                    _ => return,
-                };
-                on(intent, window, cx);
-                window.prevent_default();
-                cx.stop_propagation();
-                window.refresh();
-            }
+            .shadow(Vec::new())
+    }
+}
+
+/// The box's keys, before its field has them; `empty` with nothing in it.
+fn keys_of(empty: bool, on: &On) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    let on = on.clone();
+    move |event, window, cx| {
+        let key = &event.keystroke;
+        let command =
+            (key.modifiers.platform || key.modifiers.control) && key.key.eq_ignore_ascii_case("k");
+        if key.modifiers.modified() && !command {
+            return;
+        }
+        let intent = match key.key.as_str() {
+            _ if command => FinderIntent::Actions,
+            "down" => FinderIntent::Move(1),
+            "up" => FinderIntent::Move(-1),
+            "pagedown" => FinderIntent::Move(8),
+            "pageup" => FinderIntent::Move(-8),
+            "home" => FinderIntent::First,
+            "end" => FinderIntent::Last,
+            "enter" => FinderIntent::Enter,
+            "escape" => FinderIntent::Escape,
+            // The kit's field doesn't say where its caret is: → counts as at the end of the words.
+            "right" => FinderIntent::Right { at_end: true },
+            // Only with nothing in the field, which has the key's other work to do.
+            "backspace" if empty => FinderIntent::Backspace { empty },
+            "left" if empty => FinderIntent::Left { empty },
+            _ => return,
         };
-        let mut first = 0;
-        let sections: Vec<El> = (shown.sections.iter())
-            .map(|section| {
-                let one = section_of(section, first, &on, cx);
-                first += section.rows.len();
-                one
+        on(intent, window, cx);
+        window.prevent_default();
+        cx.stop_propagation();
+        window.refresh();
+    }
+}
+
+impl RenderOnce for Finder {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shown = self.shown;
+        let on = self.on;
+        let viewport = window.viewport_size();
+        let morph = window
+            .use_keyed_state("finder-morph", cx, |_, _| {
+                Rc::new(RefCell::new(Morph::default()))
             })
-            .collect();
-        let chip = shown.chip.as_ref().map(|chip| {
-            el(&ONE, "chip")
-                .tag("span")
-                .when(chip.asking, |one| one.class(&ONE, "asking"))
-                .glyph(Icon::new(glyph(chip.icon)).size(12.))
-                .child(El::new().tag("span").text(chip.text.clone()))
+            .read(cx)
+            .clone();
+        morph.borrow_mut().step(&shown, window, cx);
+        let morph = morph.borrow();
+        if morph.moves(cx) {
+            window.request_animation_frame();
+        }
+        let notice = shown.notice.as_ref().map(|message| notice_of(message, &on));
+        let open = !shown.closed;
+        let drawn = open.then(|| {
+            div()
+                .absolute()
+                .top(viewport.height * TOP)
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(box_of(&shown, &on, &morph, window, cx))
         });
-        let hint = shown.hint.as_ref().map(|(text, key)| {
-            el(&ONE, "hint")
-                .tag("span")
-                .child(El::new().tag("span").text(text.clone()))
-                .element(Kbd::new(SharedString::from(key.clone())))
-        });
-        let ranking = shown.ranking_failed.then(|| {
-            let text = &words().app.projects.one_box;
-            let again = Some((text.try_again, FinderIntent::RankAgain));
-            said("finder-ranking-failed", text.not_started.into(), again, &on)
-        });
-        let (closing, tabs) = (on.clone(), on.clone());
-        let results = el(&ONE, "results")
-            .on(div()
-                .id("finder-results")
-                .role(Role::ListBox)
-                .aria_label(shown.results_label)
-                .overflow_y_scroll())
-            .observed()
-            .child(
-                el(&ONE, "within")
-                    .children(shown.status.as_ref().map(|status| status_of(status, &on)))
-                    .children(ranking)
-                    .children(
-                        shown
-                            .quiet
-                            .map(|quiet| el(&ONE, "quiet").tag("p").text(quiet)),
-                    )
-                    .children(sections),
-            );
-        // `.box .field`, bare: the words first.
-        let bar = el(&PARTS, "field")
-            .style("min-height", "54px")
-            .style("padding", "0 14px 0 18px")
-            .style("border-bottom", "0")
-            .style("box-shadow", "none")
-            .children(chip)
-            .child(
-                El::new()
-                    .style("flex", "1")
-                    .style("min-width", "0")
-                    .element(field),
-            )
-            .children(hint);
-        let height = (viewport.height * 0.74).min(px(HEIGHT));
-        let dialog = el(&PARTS, "dialog")
-            .class(&PARTS, "fit")
-            .class(&ONE, "box")
-            .style("position", "relative")
-            .style("top", "0")
-            .style("margin-inline", "0")
-            .style(
-                "width",
-                format!("{}px", f32::from((viewport.width - px(32.)).min(px(WIDTH)))),
-            )
-            .on(div()
-                .id("finder-dialog")
-                .role(Role::Dialog)
-                .aria_label(shown.label)
-                .occlude()
-                .capture_key_down(keys)
-                // Tab asks the coordinator with the words, and Tab again goes back to searching.
-                .on_tab(
-                    move |back, window, cx| {
-                        if !back {
-                            tabs(FinderIntent::Tab, window, cx);
-                            window.refresh();
-                        }
-                    },
-                    cx,
-                ))
-            .observed()
-            .child(
-                el(&PARTS, "inner")
-                    .style("max-height", format!("{}px", f32::from(height)))
-                    .child(bar)
-                    .child(results),
-            );
-        // The scrim and the box, over the window, at its own origin: a modal.
-        let scrim = div()
-            .id("finder-scrim")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(colour(cx.theme().tokens.scrim))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                closing(FinderIntent::Close, window, cx)
-            });
-        let layer = layer
-            .occlude()
-            .child(scrim)
-            .child(
+        let flying = morph.flying(
+            |chip, pill| chip_of(chip, None, Some(pill)).into_any_element(),
+            cx,
+        );
+        let ink = colour(cx.theme().tokens.t_1);
+        let carrying = morph.carrying(
+            |words, size| {
                 div()
-                    .absolute()
-                    .top(viewport.height * TOP)
-                    .left_0()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(dialog),
+                    .whitespace_nowrap()
+                    .text_size(px(size))
+                    .text_color(ink)
+                    .child(SharedString::from(words.to_owned()))
+                    .into_any_element()
+            },
+            cx,
+        );
+        if !open && notice.is_none() && carrying.is_none() {
+            return div().into_any_element();
+        }
+        // The scrim and the box, over the window, at its own origin: a modal while it is open.
+        let scrim = open.then(|| {
+            let closing = on.clone();
+            div()
+                .id("finder-scrim")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(colour(cx.theme().tokens.scrim))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    closing(FinderIntent::Close, window, cx)
+                })
+        });
+        let layer = div()
+            .id("finder-layer")
+            .relative()
+            .w(viewport.width)
+            .h(viewport.height)
+            .when(open, |layer| layer.occlude())
+            .children(scrim)
+            .children(drawn)
+            // Over the box, which is in a layer of its own.
+            .children(
+                flying
+                    .into_iter()
+                    .chain(carrying)
+                    .map(|copy| deferred(copy).with_priority(althar_tokens::Z_DIALOG as usize + 2)),
             )
             .children(notice);
-        let layer = Layered(layer.into_any_element());
+        let layer = match open {
+            true => Layered(layer.into_any_element()).into_any_element(),
+            false => layer.into_any_element(),
+        };
         deferred(anchored().position(point(px(0.), px(0.))).child(layer))
             .with_priority(althar_tokens::Z_DIALOG as usize)
             .into_any_element()

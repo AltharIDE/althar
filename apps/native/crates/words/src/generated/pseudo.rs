@@ -1086,7 +1086,7 @@ marked!(AppSharedBlockers: starts_once held_too);
 marked!(AppSharedStandIn: );
 marked!(AppSharedRunning: preview);
 marked!(Main: app attention processes);
-marked!(MainApp: menu edge quit updates runtime windows folders task_folders save_picture canvases preview page_permissions elements keyring workspaces workspace_connections workspace_process credentials workspace_store release setup servers workspace_update workers worker_setup worker_snapshot);
+marked!(MainApp: menu edge quit updates runtime windows folders task_folders save_picture canvases kinds_of_file preview page_permissions elements keyring workspaces workspace_connections workspace_process credentials workspace_store release setup servers workspace_update workers worker_setup worker_snapshot);
 marked!(MainAppMenu: file edit view computers check_for_updates);
 marked!(MainAppEdge: open quit);
 marked!(MainAppQuit: in_tray);
@@ -1098,6 +1098,7 @@ marked!(MainAppFolders: account repository project_folders place_title place mak
 marked!(MainAppTaskFolders: home set_outside title message choose gone unwritable own_data toolchain repository);
 marked!(MainAppSavePicture: name cannot not_found failed);
 marked!(MainAppCanvases: untitled save_failed folder_failed file_missing unsafe_name not_svg board_not_loaded too_slow draw_failed no_version svg_too_large not_drawn page_missing boards_unread failed format no_board board_format board_size board_too_large board_missing board_failed);
+marked!(MainAppKindsOfFile: pictures sounds videos every);
 marked!(MainAppPreview: title unavailable stalled);
 marked!(MainAppPagePermissions: camera microphone camera_and_microphone location notifications clipboard midi_devices screen);
 marked!(MainAppElements: );

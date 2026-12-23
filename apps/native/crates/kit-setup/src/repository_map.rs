@@ -6,8 +6,9 @@
 //! waits at the foot until its repositories are known. The cards are all one height, so the wires are drawn from
 //! where they are, not measured.
 //!
-//! The wires are the web's `<svg>`, drawn as one picture ([`Picture`]). The lit wire's fade (`.litPath`'s opacity,
-//! over `--fast`) and a wire's fade as its folder arrives (`.fresh`) aren't drawn: a wire is lit, or there, at once.
+//! The wires are the web's `<svg>`, drawn as pictures ([`Picture`]): the paths, each wire's light over them, which
+//! eases in, and the circles at their ends. A wire's fade as its folder arrives (`.fresh`) isn't drawn: it is there
+//! at once.
 
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
@@ -23,6 +24,7 @@ use althar_kit::{
         picture::{Picture, css},
         vocabulary::{ChangeTarget, HostReach},
     },
+    observe::ObservePart as _,
     primitives::{
         Button, ButtonSize, ButtonVariant, Path, Pressable, Spinner, SpinnerSize, SpinnerTone,
         VisuallyHidden, spoken_path,
@@ -32,9 +34,9 @@ use althar_kit::{
 };
 use althar_words::{types::RepositoryMapText, words};
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -322,6 +324,54 @@ fn n(value: f32) -> String {
     format!("{value}")
 }
 
+/// A wire's light, over its path, as the web's `.litPath` is: a part of its own, so its opacity eases.
+fn lit_wire(
+    id: &ElementId,
+    repository: &SharedString,
+    lit: bool,
+    (from, to): (f32, f32),
+    d: &str,
+    ink: &str,
+) -> El {
+    // The path's own box, the picture a little larger, so its stroke isn't cut.
+    const MARGIN: f32 = 2.;
+    let (left, top) = (END, from.min(to));
+    let (width, height) = (WIRES - 2. * END, (to - from).abs());
+    let light = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="{x} {y} {w} {h}"><path d="{d}" fill="none" stroke="{ink}" stroke-width="1.25"/></svg>"#,
+        x = n(left - MARGIN),
+        y = n(top - MARGIN),
+        w = n(width + 2. * MARGIN),
+        h = n(height + 2. * MARGIN),
+    );
+    el(&STYLES, "wire")
+        .tag("g")
+        .when(lit, |wire| wire.attr("data-lit", repository.clone()))
+        .style("position", "absolute")
+        .style("left", format!("{}px", n(left)))
+        .style("top", format!("{}px", n(top)))
+        .style("width", format!("{}px", n(width)))
+        .style("height", format!("{}px", n(height)))
+        .child(
+            el(&STYLES, "litPath")
+                .tag("path")
+                .style("position", "relative")
+                .style("width", format!("{}px", n(width)))
+                .style("height", format!("{}px", n(height)))
+                .on(div().id(sub(id, format!("light-{repository}"))))
+                .finish(|light| light.part("litPath").into_any_element())
+                .element(
+                    div()
+                        .absolute()
+                        .left(px(-MARGIN))
+                        .top(px(-MARGIN))
+                        .w(px(width + 2. * MARGIN))
+                        .h(px(height + 2. * MARGIN))
+                        .child(Picture::new(light)),
+                ),
+        )
+}
+
 impl RenderOnce for RepositoryMap {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = repository_map_text();
@@ -340,7 +390,9 @@ impl RenderOnce for RepositoryMap {
 
         // The folder pointed at or focused, where it opens: its wire is lit, to its host.
         let lit = window.use_keyed_state((id.clone(), "lit"), cx, |_, _| None::<SharedString>);
-        let pointed = lit.read(cx).clone();
+        // As the web keeps it: the last of the pointer's and the focus's comings and goings says.
+        let held = window.use_keyed_state((id.clone(), "held"), cx, |_, _| None::<SharedString>);
+        let mut holds = None;
 
         let shown: Vec<SharedString> = repositories
             .iter()
@@ -382,7 +434,6 @@ impl RenderOnce for RepositoryMap {
         }
 
         let theme = cx.theme().tokens;
-        let mut lit_now = None;
         let slots: Vec<_> = ordered
             .iter()
             .map(|repository| {
@@ -436,9 +487,8 @@ impl RenderOnce for RepositoryMap {
                         let focus = focus_handle(&open_id, window, cx);
                         let (on_open, opened) = (on_open.clone(), repository.id.clone());
                         let (lit, hovered) = (lit.clone(), repository.id.clone());
-                        let over = pointed.as_ref() == Some(&repository.id);
-                        if over || focus.is_focused(window) {
-                            lit_now = Some(repository.id.clone());
+                        if focus.is_focused(window) {
+                            holds = Some(repository.id.clone());
                         }
                         let (root, pointer) = Pressable {
                             on_click: Some(Rc::new(move |_, window, cx| {
@@ -499,6 +549,11 @@ impl RenderOnce for RepositoryMap {
                 .element(VisuallyHidden::new(goes))
             })
             .collect();
+        if *held.read(cx) != holds {
+            held.update(cx, |held, _| *held = holds.clone());
+            lit.update(cx, |lit, _| *lit = holds);
+        }
+        let lit_now = lit.read(cx).clone();
         let waiting = reading.iter().map(|folder| {
             el(
                 &STYLES,
@@ -544,11 +599,14 @@ impl RenderOnce for RepositoryMap {
         let wires = (!groups.is_empty()).then(|| {
             let (live, faint) = (css(colour(theme.wire_live)), css(colour(theme.wire)));
             let (paper, ink) = (css(colour(theme.paper)), css(colour(theme.t_2)));
-            let mut doc = format!(
+            let open = format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">"#,
                 w = n(WIRES),
                 h = n(height),
             );
+            // Under each wire's light its path, and over it the circles at its ends.
+            let (mut paths, mut ends) = (open.clone(), open);
+            let mut lights = Vec::new();
             for (host, theirs, top) in &groups {
                 let to = top + HOST / 2.;
                 let dashed = host.reach != HostReach::Connected;
@@ -570,19 +628,22 @@ impl RenderOnce for RepositoryMap {
                         n(WIRES - END),
                         n(to)
                     );
-                    doc.push_str(&format!(
+                    paths.push_str(&format!(
                         r#"<path d="{d}" fill="none" stroke="{stroke}" stroke-width="1.25"{dash}/>"#,
                         dash = if dashed { r#" stroke-dasharray="4 4""# } else { "" },
                     ));
-                    if lit_now.as_ref() == Some(&repository.id) {
-                        doc.push_str(&format!(
-                            r#"<path d="{d}" fill="none" stroke="{ink}" stroke-width="1.25"/>"#
-                        ));
-                    }
-                    doc.push_str(&format!(
+                    ends.push_str(&format!(
                         r#"<circle cx="{}" cy="{}" r="3" fill="{paper}" stroke="{stroke}" stroke-width="1.5"/>"#,
                         n(END),
                         n(from),
+                    ));
+                    lights.push(lit_wire(
+                        &id,
+                        &repository.id,
+                        lit_now.as_ref() == Some(&repository.id),
+                        (from, to),
+                        &d,
+                        &ink,
                     ));
                 }
             }
@@ -592,27 +653,29 @@ impl RenderOnce for RepositoryMap {
                 } else {
                     &live
                 };
-                doc.push_str(&format!(
+                ends.push_str(&format!(
                     r#"<circle cx="{}" cy="{}" r="3" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"/>"#,
                     n(WIRES - END),
                     n(top + HOST / 2.),
                 ));
             }
-            doc.push_str("</svg>");
-            // Each wire is a group of the picture, which says whether it is lit.
-            let each = groups.iter().flat_map(|(_, theirs, _)| theirs.iter());
+            paths.push_str("</svg>");
+            ends.push_str("</svg>");
             el(&STYLES, "wires")
                 .tag("svg")
-                .children(each.map(|repository| {
-                    let wire = El::new().tag("g").style("position", "absolute");
-                    match lit_now.as_ref() == Some(&repository.id) {
-                        true => wire.attr("data-lit", repository.id.clone()),
-                        false => wire,
-                    }
-                }))
                 .style("width", format!("{}px", n(WIRES)))
                 .style("height", format!("{}px", n(height)))
-                .element(Picture::new(doc))
+                .element(Picture::new(paths))
+                .children(lights)
+                .child(
+                    El::new()
+                        .style("position", "absolute")
+                        .style("left", "0")
+                        .style("top", "0")
+                        .style("width", format!("{}px", n(WIRES)))
+                        .style("height", format!("{}px", n(height)))
+                        .element(Picture::new(ends)),
+                )
         });
         let there = (!groups.is_empty()).then(|| {
             el(&STYLES, "there").children(groups.iter().map(|(host, _, top)| {
