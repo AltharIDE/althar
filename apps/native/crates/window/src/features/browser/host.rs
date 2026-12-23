@@ -86,44 +86,26 @@ pub struct CanvasDownload {
     pub diagram: Option<String>,
 }
 
-/// A file on this computer for the viewer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A file's bytes, read as they are wanted.
+#[derive(Clone)]
+pub struct FilePieces {
+    pub size: u64,
+    /// The bytes from a place, at most so many; fewer where a piece ends sooner, and none only past the end. It blocks
+    /// until they come.
+    pub read: ReadPiece,
+}
+
+/// Reads so many bytes of a file from a place in it.
+pub type ReadPiece = Arc<dyn Fn(u64, u64) -> std::io::Result<Vec<u8>> + Send + Sync>;
+
+/// A file for the viewer.
+#[derive(Clone)]
 pub enum FileAt {
     /// A version's of an artifact, in the artifact store: the file its manifest has at a path.
     Artifact { manifest: String, path: String },
-    /// Anywhere else, by its name, which says what it is shown as, where its path doesn't.
-    Path {
-        name: String,
-        path: std::path::PathBuf,
-    },
-    /// Read from its workspace as its page asks for it: a long video, which plays before all of it has come.
-    Parts { name: String, parts: Parts },
+    /// A thread's, from its workspace, by its name, which says what it is shown as.
+    Pieces { name: String, pieces: FilePieces },
 }
-
-/// A file read a part at a time, as its page asks for it: how large it is, and what reads so many of its bytes from one
-/// on, none where they can't be had. Called off the window's thread, it waits for them.
-#[derive(Clone)]
-pub struct Parts {
-    pub size: u64,
-    pub read: Arc<ReadPart>,
-}
-
-/// Reads the bytes from one on, at most so many.
-pub type ReadPart = dyn Fn(u64, u64) -> Option<Vec<u8>> + Send + Sync;
-
-impl std::fmt::Debug for Parts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Parts").field("size", &self.size).finish()
-    }
-}
-
-impl PartialEq for Parts {
-    fn eq(&self, other: &Parts) -> bool {
-        Arc::ptr_eq(&self.read, &other.read)
-    }
-}
-
-impl Eq for Parts {}
 
 /// A version of a canvas to draw.
 #[derive(Clone, Debug, PartialEq, Eq)]

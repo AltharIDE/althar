@@ -56,71 +56,50 @@ fn page_of(browser: Option<&mut Browser>) -> Option<PageId> {
 struct Answer {
     status: u16,
     headers: Vec<(String, String)>,
+    /// What came of the body and wasn't read yet, from `at`: its start, then each part after it in place of the one before.
     body: Vec<u8>,
     at: usize,
+    /// How much of the body came, and how long it is.
+    came: u64,
+    length: u64,
+    /// The rest of it stopped coming.
+    stopped: bool,
     callback: Option<Held<Callback>>,
     /// The window answered before CEF was told to wait for it.
     answered: bool,
-    /// The request, as the window is asked for the rest of it.
+    /// The request, as it is said again for more.
     request: u64,
     url: String,
-    /// The first byte of the file after what the window gave, and the last the answer said it runs to: past the body
-    /// here, the rest is asked for as it is taken.
-    next: u64,
-    last: u64,
-    /// What CEF waits on for more of it.
+    range: Option<String>,
+    /// CEF waits for more of the body.
     reading: Option<Reading>,
 }
 
-/// A read CEF waits on: where its bytes go, how many it takes, and what tells it they are there.
+/// A read CEF waits on: where its bytes go, and how many it has room for.
 struct Reading {
-    into: *mut u8,
-    most: usize,
     callback: ResourceReadCallback,
+    out: *mut u8,
+    room: usize,
 }
-// SAFETY: CEF keeps the buffer until the callback is called or the request cancelled, which takes this first; and its
-// ref-counted callbacks are thread-safe.
+// SAFETY: the callback is thread-safe, as `Held`'s are; the buffer is CEF's, for this read alone until its callback is
+// called or the request is cancelled, which lets go of it under the same lock.
 unsafe impl Send for Reading {}
 
-impl Answer {
-    /// Whether the window has more of it to give.
-    fn has_more(&self) -> bool {
-        self.next <= self.last && self.next > 0
-    }
+/// What CEF is told of a read that failed (`net::ERR_FAILED`).
+const FAILED: i32 = -2;
 
-    /// Copies as much as is here and fits into CEF's buffer.
-    fn give(&mut self, into: *mut u8, most: usize) -> usize {
-        let count = (self.body.len() - self.at).min(most);
-        // SAFETY: the buffer is CEF's, of at least `most` bytes, and `count` is at most that and what is left here.
-        unsafe { std::ptr::copy_nonoverlapping(self.body.as_ptr().add(self.at), into, count) };
+impl Answer {
+    /// Copies what is there to `out`, `room` bytes at most: how many.
+    ///
+    /// # Safety
+    /// `out` is a buffer of `room` bytes, for this call alone.
+    unsafe fn give(&mut self, out: *mut u8, room: usize) -> usize {
+        let count = (self.body.len() - self.at).min(room);
+        // SAFETY: `count` is at most what is left of the body, and at most `room`.
+        unsafe { std::ptr::copy_nonoverlapping(self.body.as_ptr().add(self.at), out, count) };
         self.at += count;
         count
     }
-}
-
-/// The bytes an answer said it runs from and to, where it holds only the first of them: a long file's, whose
-/// `content-length` is more than its body.
-fn runs_to(status: u16, headers: &[(String, String)], body: usize) -> Option<(u64, u64)> {
-    let said = |named: &str| {
-        let found = headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(named));
-        found.map(|(_, value)| value.as_str())
-    };
-    let length: u64 = said("content-length")?.parse().ok()?;
-    if body == 0 || length <= body as u64 {
-        return None;
-    }
-    let from: u64 = match status {
-        206 => said("content-range")?
-            .strip_prefix("bytes ")?
-            .split_once('-')?
-            .0
-            .parse()
-            .ok()?,
-        _ => 0,
-    };
-    Some((from, from + length - 1))
 }
 
 /// A CEF object held across threads: CEF's ref-counted objects may be used from any thread.
@@ -135,40 +114,70 @@ fn waiting() -> std::sync::MutexGuard<'static, Option<HashMap<u64, Arc<Mutex<Ans
     WAITING.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// The window's answer to a canvas request.
-pub fn respond(request: u64, status: u16, headers: Vec<(String, String)>, body: String) {
-    let Some(held) = waiting().as_mut().and_then(|map| map.remove(&request)) else {
+/// The answer a request waits for; let go of once all of it came.
+fn answer_of(request: u64) -> Option<Arc<Mutex<Answer>>> {
+    waiting().as_ref()?.get(&request).cloned()
+}
+
+fn let_go(request: u64) {
+    if let Some(map) = waiting().as_mut() {
+        map.remove(&request);
+    }
+}
+
+/// The window's answer to a canvas request: its body whole, or the start of one `length` long.
+pub fn respond(
+    request: u64,
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+    length: Option<u64>,
+) {
+    let Some(answer) = answer_of(request) else {
         return;
     };
-    let body = base64::engine::general_purpose::STANDARD
-        .decode(body)
-        .unwrap_or_default();
-    let mut answer = held.lock().unwrap_or_else(|poison| poison.into_inner());
-    if let Some(reading) = answer.reading.take() {
-        // More of one it answered: none, or anything but what was asked for, ends it there as failed.
-        let given = if status == 206 && !body.is_empty() {
-            answer.next += body.len() as u64;
-            answer.body = body;
-            answer.at = 0;
-            answer.give(reading.into, reading.most) as i32
-        } else {
-            -2
-        };
-        drop(answer);
-        reading.callback.cont(given);
-        return;
-    }
-    if let Some((from, last)) = runs_to(status, &headers, body.len()) {
-        answer.next = from + body.len() as u64;
-        answer.last = last;
-    }
+    let mut answer = answer.lock().unwrap_or_else(|poison| poison.into_inner());
     answer.status = status;
     answer.headers = headers;
-    answer.body = body;
+    answer.body = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .unwrap_or_default();
+    answer.came = answer.body.len() as u64;
+    answer.length = length.unwrap_or(answer.came);
+    if answer.came >= answer.length {
+        let_go(request);
+    }
     match answer.callback.take() {
         Some(Held(callback)) => callback.cont(),
         None => answer.answered = true,
     }
+}
+
+/// The next of an answer's body, which CEF waits to read: none where it stopped coming.
+pub fn rest(request: u64, body: String) {
+    let Some(answer) = answer_of(request) else {
+        return;
+    };
+    let mut answer = answer.lock().unwrap_or_else(|poison| poison.into_inner());
+    let body = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .unwrap_or_default();
+    answer.stopped = body.is_empty();
+    answer.came += body.len() as u64;
+    (answer.body, answer.at) = (body, 0);
+    if answer.stopped || answer.came >= answer.length {
+        let_go(request);
+    }
+    let Some(reading) = answer.reading.take() else {
+        return;
+    };
+    if answer.stopped {
+        reading.callback.cont(FAILED);
+        return;
+    }
+    // SAFETY: the read's own buffer, which CEF keeps until its callback is called.
+    let count = unsafe { answer.give(reading.out, reading.room) };
+    reading.callback.cont(count as i32);
 }
 
 wrap_resource_handler! {
@@ -194,10 +203,10 @@ wrap_resource_handler! {
             // Held while the request is asked and the wait set up: an answer that comes at once waits for this, and
             // is then read here, at once, rather than continuing a wait CEF hasn't started.
             let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
-            answer.request = id;
-            answer.url.clone_from(&url);
             waiting().get_or_insert_with(HashMap::new).insert(id, self.answer.clone());
-            say(&FromHelper::Request { page, request: id, url, range: Some(range).filter(|range| !range.is_empty()) });
+            let range = Some(range).filter(|range| !range.is_empty());
+            (answer.request, answer.url, answer.range) = (id, url.clone(), range.clone());
+            say(&FromHelper::Request { page, request: id, url, range });
             if answer.answered {
                 *handle_request = 1;
             } else {
@@ -220,30 +229,30 @@ wrap_resource_handler! {
                 }
             }
             if let Some(length) = response_length {
-                let more = if answer.has_more() { answer.last + 1 - answer.next } else { 0 };
-                *length = answer.body.len() as i64 + more as i64;
+                *length = answer.length as i64;
             }
         }
 
-        /// CEF skips to where the range asked for starts, whatever is answered: a part (206) starts there already.
         fn skip(
             &self,
             bytes_to_skip: i64,
             bytes_skipped: Option<&mut i64>,
             _callback: Option<&mut ResourceSkipCallback>,
         ) -> ::std::os::raw::c_int {
-            let Some(skipped) = bytes_skipped else { return 0 };
+            // CEF passes over what comes before the part a request asks for. An answer of a part starts there already; one
+            // of the whole is passed over here.
             let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
-            if answer.status != 206 {
-                let at = usize::try_from(bytes_to_skip).ok().and_then(|skip| answer.at.checked_add(skip));
-                let Some(at) = at.filter(|at| *at <= answer.body.len()) else {
-                    *skipped = -2;
-                    return 0;
-                };
-                answer.at = at;
-            }
-            *skipped = bytes_to_skip;
-            1
+            let skipped = if answer.status == 206 {
+                bytes_to_skip
+            } else {
+                let count = (answer.body.len() - answer.at).min(bytes_to_skip.max(0) as usize);
+                answer.at += count;
+                count as i64
+            };
+            let Some(bytes_skipped) = bytes_skipped else { return 0 };
+            // Nothing there to pass over: the part asked for isn't there.
+            *bytes_skipped = if skipped > 0 { skipped } else { i64::from(FAILED) };
+            i32::from(skipped > 0)
         }
 
         fn read(
@@ -255,41 +264,43 @@ wrap_resource_handler! {
         ) -> ::std::os::raw::c_int {
             let Some(bytes_read) = bytes_read else { return 0 };
             *bytes_read = 0;
-            let most = bytes_to_read.max(0) as usize;
-            if most == 0 || data_out.is_null() {
+            let room = bytes_to_read.max(0) as usize;
+            if data_out.is_null() || room == 0 {
                 return 0;
             }
             let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
-            let count = answer.give(data_out, most);
+            // SAFETY: CEF gives a buffer of `bytes_to_read` bytes.
+            let count = unsafe { answer.give(data_out, room) };
             if count > 0 {
                 *bytes_read = count as i32;
                 return 1;
             }
-            let (Some(page), Some(callback), true) = (self.page, callback, answer.has_more()) else {
+            if answer.stopped {
+                *bytes_read = FAILED;
+                return 0;
+            }
+            // All of it was read; or the next of it is asked for, and CEF waits for its callback.
+            let (true, Some(page), Some(callback)) = (answer.came < answer.length, self.page, callback) else {
                 return 0;
             };
-            // The rest is asked for as it is taken, a part at a time: a long film is never read whole.
-            answer.reading = Some(Reading { into: data_out, most, callback: callback.clone() });
-            waiting().get_or_insert_with(HashMap::new).insert(answer.request, self.answer.clone());
-            say(&FromHelper::Request {
+            answer.reading = Some(Reading { callback: callback.clone(), out: data_out, room });
+            say(&FromHelper::More {
                 page,
                 request: answer.request,
                 url: answer.url.clone(),
-                range: Some(format!("bytes={}-{}", answer.next, answer.last)),
+                range: answer.range.clone(),
+                at: answer.came,
             });
             1
         }
 
         fn cancel(&self) {
-            let request = {
-                let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
-                answer.callback = None;
-                answer.reading = None;
-                answer.request
-            };
-            if let Some(map) = waiting().as_mut() {
-                map.remove(&request);
-            }
+            let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
+            answer.callback = None;
+            answer.reading = None;
+            let request = answer.request;
+            drop(answer);
+            let_go(request);
         }
     }
 }

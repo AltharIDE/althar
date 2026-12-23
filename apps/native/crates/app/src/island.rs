@@ -2,7 +2,7 @@
 //! 80 ms `watch`; `holdEdge`'s `FOCUS_SETTLE`): a panel 600 by 640 points centred on the notch, clear but for what the
 //! kit's `Island` draws, that never takes the keyboard, has no shadow, lets clicks through wherever it draws nothing,
 //! and hides while one of Althar's own windows is in front. Where it goes, when it shows and when clicks go through
-//! are decided in `althar_shell::edge` (`island_on_primary`, `Front`, `island_after`), which the tests hold; this
+//! are decided in `althar_shell::edge` (`island_on`, `Front`, `island_after`), which the tests hold; this
 //! module only opens the window and does what they say, through the switches GPUI's patch 21 gave a window
 //! (docs/plans/native/gpui.md, 5.1).
 //!
@@ -14,10 +14,8 @@
 //! confirmed on such a Mac: that the panel sits over the menu bar rather than under it (gpui.md 5.1, point 5), that it
 //! stays hidden when hidden as it is made, and that the island is centred on the notch.
 //!
-//! Not as Electron's, said rather than approximated:
-//! - **Only a notch on the primary screen is gone round**, and it is looked for once, as Althar starts: GPUI places a
-//!   window from its screen's corner and its Mac displays don't say where they are among the others, and it can't
-//!   move a window, so screens that change (Electron looks again 400 ms after) aren't followed.
+//! The notch is looked for again 400 ms after the screens change, as Electron looks. GPUI can't move a window, so an
+//! island whose place changed is made again there, where Electron moves its own and keeps its page.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -28,22 +26,29 @@ use althar_kit::{text::Typed as _, theme::ActiveTheme as _};
 use althar_kit_home::{Island as IslandPart, IslandProps, NotchSize};
 use althar_shell::edge::{
     Front, ISLAND, IslandStands, Notch, POINTER, Point, Rect, Size, drawn_for, find_notch,
-    island_after, island_drawn, island_on_primary,
+    island_after, island_drawn, island_on,
 };
 use althar_window::features::edge::view::{EdgeHost, EdgePlaceShown, EdgeScreen};
 use althar_window::views::live::Live;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Context, Entity, IntoElement,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Context, DisplayId, Entity, IntoElement,
     ParentElement, Render, Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, div, point, px, size,
 };
 
 use crate::edge::EdgeDoes;
 
+/// How long the screens settle after a change before the notch is looked for again.
+const SETTLE: Duration = Duration::from_millis(400);
+
 /// The island, on the window's thread.
 pub struct Island {
-    /// The notch it goes round, on the primary screen; none where there is none.
+    /// The notch it goes round; none where no screen has one.
     notch: Cell<Option<Notch>>,
+    /// The screen that notch is on, and where the island's window goes from that screen's corner.
+    place: Cell<Option<(DisplayId, Rect)>>,
+    /// Each look for the notch, counted, so one that answers late can't undo a later one.
+    looking: Cell<u64>,
     /// The notch was looked for: until then nothing is known of it.
     looked: Cell<bool>,
     /// It goes round the notch, as the person chose.
@@ -83,17 +88,28 @@ fn told_notch(screen: Size) -> Option<Notch> {
     })
 }
 
+/// The primary screen's size.
+fn primary(cx: &App) -> Option<Size> {
+    let size = cx.primary_display()?.bounds().size;
+    Some(Size {
+        width: f64::from(f32::from(size.width)),
+        height: f64::from(f32::from(size.height)),
+    })
+}
+
 impl Island {
-    /// Looks for a notch: on a Mac, off the window's thread (osascript takes a few tenths of a second), `looked` called
-    /// once it is known. Elsewhere there is none, known at once. The island opens as it is asked to ([`Island::show`]).
+    /// Looks for a notch, now and each time the screens change: on a Mac, off the window's thread (osascript takes a few
+    /// tenths of a second), `looked` called once it is known. Elsewhere there is none, known at once. The island opens as it is asked to ([`Island::show`]).
     pub fn start(
         does: Rc<dyn EdgeDoes>,
         sheet: impl Fn() -> Option<AnyWindowHandle> + 'static,
-        looked: impl FnOnce(&mut App) + 'static,
+        looked: impl Fn(&mut App) + 'static,
         cx: &mut App,
     ) -> Rc<Island> {
         let island = Rc::new(Island {
             notch: Cell::new(None),
+            place: Cell::new(None),
+            looking: Cell::new(0),
             looked: Cell::new(true),
             wanted: Cell::new(false),
             window: Cell::new(None),
@@ -106,42 +122,88 @@ impl Island {
             does,
             sheet: Box::new(sheet),
         });
-        let Some(primary) = cx.primary_display() else {
-            return island;
-        };
-        let screen = primary.bounds().size;
-        let screen = Size {
-            width: f64::from(f32::from(screen.width)),
-            height: f64::from(f32::from(screen.height)),
-        };
-        let on_primary = move |notch: Notch| island_on_primary(&notch, screen).map(|_| notch);
-        if let Some(told) = told_notch(screen) {
-            island.notch.set(on_primary(told));
+        // Known at once where the tests tell of one, or none can be; only a Mac's screen has a notch.
+        let screen = primary(cx);
+        let told = screen.and_then(told_notch);
+        if told.is_none() && !cfg!(target_os = "macos") {
             return island;
         }
-        // Only a Mac's screen has a notch: nothing is asked elsewhere.
-        if !cfg!(target_os = "macos") {
-            return island;
+        let looked: Rc<dyn Fn(&mut App)> = Rc::new(looked);
+        if told.is_some() {
+            island.found(told, cx);
+        } else {
+            island.look_for_notch(looked.clone(), cx);
         }
-        let (found, finding) = async_channel::bounded(1);
-        let asked = std::thread::Builder::new()
-            .name("althar-notch".into())
-            .spawn(move || {
-                let _ = found.send_blocking(find_notch(screen.height));
-            });
-        if asked.is_err() {
-            return island;
-        }
-        island.looked.set(false);
-        let made = island.clone();
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            made.notch
-                .set(finding.recv().await.ok().flatten().and_then(on_primary));
-            made.looked.set(true);
-            cx.update(looked);
+        let follows = Rc::downgrade(&island);
+        cx.observe_displays(move |_, cx| {
+            let Some(island) = follows.upgrade() else {
+                return;
+            };
+            let mine = island.looking.get() + 1;
+            island.looking.set(mine);
+            let looked = looked.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor().timer(SETTLE).await;
+                if island.looking.get() == mine {
+                    cx.update(|cx| island.look_for_notch(looked, cx));
+                }
+            })
+            .detach();
         })
         .detach();
         island
+    }
+
+    /// Looks for the notch, and tells `looked` once it is known; a later look stands over it.
+    fn look_for_notch(self: &Rc<Island>, looked: Rc<dyn Fn(&mut App)>, cx: &mut App) {
+        let mine = self.looking.get() + 1;
+        self.looking.set(mine);
+        let screen = primary(cx);
+        if let Some(told) = screen.and_then(told_notch) {
+            self.found(Some(told), cx);
+            looked(cx);
+            return;
+        }
+        let height = screen.map_or(0.0, |screen| screen.height);
+        let (found, finding) = async_channel::bounded(1);
+        // Where no thread starts, its end of the channel goes with it, which reads as none found.
+        let _ = std::thread::Builder::new()
+            .name("althar-notch".into())
+            .spawn(move || {
+                let _ = found.send_blocking(find_notch(height));
+            });
+        if self.window.get().is_none() && self.notch.get().is_none() && mine == 1 {
+            self.looked.set(false);
+        }
+        let island = self.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let notch = finding.recv().await.ok().flatten();
+            if island.looking.get() != mine {
+                return;
+            }
+            island.looked.set(true);
+            cx.update(|cx| {
+                island.found(notch, cx);
+                looked(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The notch is `notch`, or there is none: an island that stands where it no longer goes is taken away, for `show`
+    /// to make it again.
+    fn found(&self, notch: Option<Notch>, cx: &mut App) {
+        let screens = crate::displays::places(cx);
+        let place = notch.and_then(|notch| {
+            let on = screens.iter().map(|(_, place)| *place).collect::<Vec<_>>();
+            let (on, place) = island_on(&notch, &on)?;
+            Some((screens[on].0, place))
+        });
+        let notch = notch.filter(|_| place.is_some());
+        let moved = self.place.replace(place) != place;
+        if (self.notch.replace(notch) != notch || moved) && self.window.get().is_some() {
+            self.take_away(cx);
+        }
     }
 
     /// Whether the notch was looked for.
@@ -178,10 +240,7 @@ impl Island {
     pub fn show(self: &Rc<Island>, on: bool, cx: &mut App) {
         self.wanted.set(on);
         if !on {
-            if let Some(window) = self.window.take() {
-                let _ = window.update(cx, |_, window, _| window.remove_window());
-            }
-            self.drawn.borrow_mut().take();
+            self.take_away(cx);
             return;
         }
         if self.window.get().is_none() && !self.opening.get() {
@@ -189,18 +248,15 @@ impl Island {
         }
     }
 
+    fn take_away(&self, cx: &mut App) {
+        if let Some(window) = self.window.take() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        self.drawn.borrow_mut().take();
+    }
+
     fn open(self: &Rc<Island>, cx: &mut App) {
-        let (Some(notch), Some(primary)) = (self.notch.get(), cx.primary_display()) else {
-            return;
-        };
-        let bounds = primary.bounds().size;
-        let Some(place) = island_on_primary(
-            &notch,
-            Size {
-                width: f64::from(f32::from(bounds.width)),
-                height: f64::from(f32::from(bounds.height)),
-            },
-        ) else {
+        let (Some(notch), Some((screen, place))) = (self.notch.get(), self.place.get()) else {
             return;
         };
         let options = WindowOptions {
@@ -218,7 +274,7 @@ impl Island {
             is_resizable: false,
             is_minimizable: false,
             window_background: WindowBackgroundAppearance::Transparent,
-            display_id: Some(primary.id()),
+            display_id: Some(screen),
             app_id: Some("althar".into()),
             ..Default::default()
         };
@@ -267,8 +323,12 @@ impl Island {
                 }
             };
             made.window.set(Some(window));
-            if !made.wanted.get() {
-                cx.update(|cx| made.show(false, cx));
+            // Asked away, or its screen changed, while it opened.
+            if !made.wanted.get() || made.place.get() != Some((screen, place)) {
+                cx.update(|cx| {
+                    made.take_away(cx);
+                    made.show(made.wanted.get(), cx);
+                });
                 return;
             }
             // The watch: every 80 ms while there is an island, as Electron's.

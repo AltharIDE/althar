@@ -38,7 +38,7 @@ use crate::features::browser::host::{
 use crate::shared::composer::comments::{CommentOn, Comments, GatheredComment, Hearing};
 use crate::shared::composer::picked::sized;
 use crate::shared::files::shown::name_of;
-use crate::shared::files::viewing::{Kept, Read, Source, read};
+use crate::shared::files::viewing::{Source, pieces_of, read_whole};
 use crate::views::live::{Live, scope};
 
 /// The conversation's draft, where comments on the canvas wait for the person's message.
@@ -76,8 +76,8 @@ struct Filed {
     /// It is still read, from a workspace elsewhere.
     reading: bool,
     _read: Task<()>,
-    /// What was read of it, for as long as its page shows it.
-    _kept: Option<Kept>,
+    /// Reads what its page wants of it, for as long as it shows it.
+    _pieces: Option<Task<()>>,
 }
 
 /// A comment being written on a part of a board.
@@ -563,7 +563,6 @@ impl CanvasScreen {
         (self.model.workspace().id != HERE).then(|| Source::Canvas {
             canvas_id: self.model.open().canvas_id.clone(),
             number: number_of(version),
-            entry: version.entry.clone(),
         })
     }
 
@@ -596,23 +595,24 @@ impl CanvasScreen {
                         view: host::host(cx).and_then(|host| host.viewer(at, drawn, cx)),
                         reading: false,
                         _read: Task::ready(()),
-                        _kept: None,
+                        _pieces: None,
                     }
                 }
                 Some(source) => {
                     let (workspace, entry) =
                         (self.model.workspace().clone(), version.entry.clone());
                     let reading = cx.spawn(async move |this, cx| {
-                        let read = read(workspace, source, false, cx).await;
+                        let read = pieces_of(workspace, source, cx).await;
                         let _ = this.update(cx, |this, cx| {
                             let filed = this.filed.as_mut().filter(|it| it.version == number);
                             if let Some(filed) = filed {
                                 filed.reading = false;
-                                let read = (read.ok()).and_then(|read| read.at(name_of(&entry)));
-                                if let Some((at, kept)) = read {
+                                if let Ok((pieces, reading)) = read {
+                                    let name = name_of(&entry).to_owned();
+                                    let at = FileAt::Pieces { name, pieces };
                                     filed.view =
                                         host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
-                                    filed._kept = kept;
+                                    filed._pieces = Some(reading);
                                 }
                                 cx.notify();
                             }
@@ -623,7 +623,7 @@ impl CanvasScreen {
                         view: None,
                         reading: true,
                         _read: reading,
-                        _kept: None,
+                        _pieces: None,
                     }
                 }
             });
@@ -659,10 +659,7 @@ impl CanvasScreen {
                     let reading = cx.spawn(async move |this, cx| {
                         let bytes = match (here, away) {
                             (Some(here), _) => here.await,
-                            (None, Some(away)) => match read(workspace, away, true, cx).await {
-                                Ok(Read::Bytes(bytes)) => Some(bytes),
-                                _ => None,
-                            },
+                            (None, Some(away)) => read_whole(&workspace, &away, cx).await.ok(),
                             (None, None) => None,
                         };
                         let image = bytes

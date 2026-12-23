@@ -357,7 +357,10 @@ fn make(making: Making, context: &mut RequestContext) {
 /// The page a line is about, where it is about one.
 fn page_in(message: &ToHelper) -> Option<PageId> {
     match message {
-        ToHelper::Open { .. } | ToHelper::Respond { .. } | ToHelper::Quit => None,
+        ToHelper::Open { .. }
+        | ToHelper::Respond { .. }
+        | ToHelper::Rest { .. }
+        | ToHelper::Quit => None,
         ToHelper::Resize { page, .. }
         | ToHelper::Navigate { page, .. }
         | ToHelper::Move { page, .. }
@@ -703,9 +706,11 @@ fn handle(message: ToHelper) {
             status,
             headers,
             body,
+            length,
         } => {
-            crate::schemes::respond(request, status, headers, body);
+            crate::schemes::respond(request, status, headers, body, length);
         }
+        ToHelper::Rest { request, body } => crate::schemes::rest(request, body),
         ToHelper::Answer {
             page,
             accept,

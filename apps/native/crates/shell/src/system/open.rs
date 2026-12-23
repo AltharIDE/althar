@@ -35,6 +35,18 @@ pub fn open_external(url: &str) -> io::Result<()> {
     }
 }
 
+/// Opens a folder in the file manager; one that isn't there says so, as Electron's `openPath` does, since the opener
+/// itself starts either way.
+pub fn open_folder(path: &Path) -> io::Result<()> {
+    if !path.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Failed to open path",
+        ));
+    }
+    open_external(&path.to_string_lossy())
+}
+
 /// Shows a file in the file manager: selected in Finder on a Mac and in Explorer on Windows; on Linux, selected by the
 /// file manager the session bus has (org.freedesktop.FileManager1), as Electron's `showItemInFolder`, else its folder
 /// opened.
@@ -138,6 +150,14 @@ fn download_dir_in(dirs: &str, home: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_a_folder_that_isnt_there_doesnt_open() {
+        let folder = tempfile::tempdir().unwrap();
+        let gone = folder.path().join("gone");
+        let said = open_folder(&gone).unwrap_err().to_string();
+        assert_eq!(said, "Failed to open path");
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

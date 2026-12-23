@@ -91,7 +91,66 @@ pub fn start(reports: CrashReports, crash_dumps: PathBuf, profile: PathBuf) {
         });
 }
 
-/// A panic's message, and where it was.
+/// The most places a panic's stack says, the nearest first.
+const DEEPEST: usize = 40;
+
+/// Where the program is now, a line for each place, as V8 writes a stack, which a crash report reads: by function, file
+/// and line where the program carries its symbols, as a development build does, and by how far into the program or
+/// library it is where it doesn't, which that same build's symbols can name.
+fn stack_here() -> String {
+    let mut lines = Vec::new();
+    backtrace::trace(|frame| {
+        let at = frame.ip() as usize;
+        let mut named = false;
+        backtrace::resolve_frame(frame, |symbol| {
+            let (Some(name), Some(file), Some(line)) =
+                (symbol.name(), symbol.filename(), symbol.lineno())
+            else {
+                return;
+            };
+            named = true;
+            let column = symbol.colno().unwrap_or(1);
+            lines.push(format!(
+                "    at {name:#} ({}:{line}:{column})",
+                file.display()
+            ));
+        });
+        if !named {
+            let (module, base) = module_of(frame);
+            lines.push(format!("    at {module}+{:#x}", at.saturating_sub(base)));
+        }
+        lines.len() < DEEPEST
+    });
+    // What says the panic comes first, and isn't where it was.
+    if let Some(began) = (lines.iter()).rposition(|line| line.contains("rust_begin_unwind")) {
+        lines.drain(..=began);
+    }
+    lines.join("\n")
+}
+
+/// The program or library a frame is in, by its file's name, and where it was loaded.
+fn module_of(frame: &backtrace::Frame) -> (String, usize) {
+    #[cfg(unix)]
+    {
+        // SAFETY: `dladdr` fills the struct where it knows the address, and names a file that stays loaded.
+        unsafe {
+            let mut info: libc::Dl_info = std::mem::zeroed();
+            if libc::dladdr(frame.ip().cast_const(), &mut info) != 0 && !info.dli_fname.is_null() {
+                let file = std::ffi::CStr::from_ptr(info.dli_fname).to_string_lossy();
+                let name = file.rsplit('/').next().unwrap_or_default().to_owned();
+                return (name, info.dli_fbase as usize);
+            }
+        }
+        ("unknown".to_owned(), 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let base = frame.module_base_address().map_or(0, |base| base as usize);
+        ("module".to_owned(), base)
+    }
+}
+
+/// A panic's message, where it was, and how it came there.
 fn panic_thrown(info: &std::panic::PanicHookInfo<'_>) -> Thrown {
     let payload = info.payload();
     let said = payload
@@ -106,7 +165,7 @@ fn panic_thrown(info: &std::panic::PanicHookInfo<'_>) -> Thrown {
     Thrown {
         name: "panic".to_owned(),
         message: format!("{said}{at}"),
-        stack: String::new(),
+        stack: stack_here(),
     }
 }
 
@@ -125,6 +184,7 @@ pub fn watch_panics(log: MainLog) {
             &[
                 ("error", thrown.message.clone().into()),
                 ("thread", thread.into()),
+                ("stack", thrown.stack.clone().into()),
             ],
         );
         log.file.flush(std::time::Duration::from_millis(500));
@@ -329,6 +389,12 @@ mod tests {
         std::panic::set_hook(before);
         let thrown = caught.lock().unwrap().clone().unwrap();
         assert_eq!(thrown.name, "panic");
+        let lines: Vec<&str> = thrown.stack.lines().collect();
+        assert!((1..=DEEPEST).contains(&lines.len()), "{lines:?}");
+        assert!(
+            lines.iter().all(|line| line.starts_with("    at ")),
+            "{lines:?}"
+        );
         assert!(
             thrown.message.starts_with("the store went away (at "),
             "{}",

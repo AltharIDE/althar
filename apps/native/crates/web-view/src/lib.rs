@@ -432,7 +432,7 @@ impl PageView {
                                 files: mode != "folder",
                                 directories: mode == "folder",
                                 multiple: mode == "openMultiple",
-                                prompt: None,
+                                ..Default::default()
                             });
                             cx.spawn(async move |_, _| {
                                 asked
