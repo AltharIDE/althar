@@ -28,6 +28,7 @@ import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../../primitives/Menu/Menu'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Board.module.css'
+import { useHeldPress } from './useHeldPress'
 
 /*
  * The board: every piece of a project's work, in the order it moves. Up
@@ -209,6 +210,7 @@ const laneUnder = (target: EventTarget | null): BoardLane | null => {
 export function Board({ children, label, folds, defaultFolds = NO_FOLDS, onFoldsChange, onPointerLane, version, className }: BoardProps) {
   const [chosen, setChosen] = useControlled(folds, defaultFolds, onFoldsChange)
   const ref = useRef<HTMLElement>(null)
+  useHeldPress(ref)
   // The lane last said, so each crossing is said once.
   const pointed = useRef<BoardLane | null>(null)
   const point = (lane: BoardLane | null) => {
