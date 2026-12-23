@@ -103,6 +103,7 @@ pub struct Menu {
     id: ElementId,
     trigger: MakeOpener,
     props: MenuProps,
+    note_drawn: Option<AnyElement>,
     children: Vec<AnyElement>,
     on_open_change: Option<OnOpenChange>,
     return_focus: Option<Asks>,
@@ -122,6 +123,7 @@ impl Menu {
                 label: label.into(),
                 ..MenuProps::default()
             },
+            note_drawn: None,
             children: Vec::new(),
             on_open_change: None,
             return_focus: None,
@@ -136,6 +138,12 @@ impl Menu {
 
     pub fn note(mut self, note: impl Into<SharedString>) -> Menu {
         self.props.note = Some(note.into());
+        self
+    }
+
+    /// The note drawn as more than plain words (a command in its own type); `note` still says it.
+    pub fn note_drawn(mut self, drawn: Option<AnyElement>) -> Menu {
+        self.note_drawn = drawn;
         self
     }
 
@@ -569,6 +577,7 @@ impl RenderOnce for Menu {
                 .children(self.children)
                 .when(menu.foot, |content| content.child(Said))
                 .when_some(props.note.clone(), |content, note| {
+                    let drawn = self.note_drawn.unwrap_or_else(|| note.into_any_element());
                     content.child(
                         div()
                             .mt(px(4.))
@@ -581,7 +590,7 @@ impl RenderOnce for Menu {
                             .text_size(px(11.))
                             .line_height(Line::Times(1.45))
                             .text_color(colour(theme.t_3))
-                            .child(note),
+                            .child(drawn),
                     )
                 });
             content_div.style().refine(&self.style);
