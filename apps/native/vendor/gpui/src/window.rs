@@ -1815,6 +1815,8 @@ pub struct Window {
     pub(crate) refreshing: bool,
     /// Whether a redraw was asked for as the window was drawn: the next frame, once this one is done.
     refresh_once_drawn: bool,
+    /// The parts one was asked for in, each with those it is in (`kept.rs`).
+    refresh_parts: FxHashSet<EntityId>,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     /// What was focused last and is still in the window, and, once it has gone, what was around it.
@@ -3234,6 +3236,7 @@ impl Window {
             long_press_capture: None,
             refreshing: false,
             refresh_once_drawn: false,
+            refresh_parts: FxHashSet::default(),
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             tabbed_at: None,
@@ -3492,7 +3495,11 @@ impl Window {
                 None => self.refresh_whole(),
             }
         } else {
-            self.refresh_whole();
+            // By what goes by a size only known now, or the like: what it is in, as the next frame begins.
+            match self.parts_open() {
+                Some(parts) => self.refresh_parts.extend(parts),
+                None => self.refresh_whole(),
+            }
         }
     }
 
@@ -5157,8 +5164,14 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
+        let parts = mem::take(&mut self.refresh_parts);
         if mem::take(&mut self.refresh_once_drawn) || self.focus != focus_before_listeners {
             self.refresh_whole();
+        } else if !parts.is_empty() {
+            for part in parts {
+                self.invalidator.dirty_view(part);
+            }
+            self.invalidator.set_dirty(true);
         }
         self.needs_present.set(true);
 
