@@ -18,7 +18,8 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Element, ElementId, Entity,
     FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
     KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Notes,
-    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, SharedString, Window, point, px,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, SharedString, WeakFocusHandle, Window,
+    point, px,
 };
 
 use super::inline::InlineLayout;
@@ -165,6 +166,8 @@ pub enum Said {
     Words {
         text: SharedString,
         selected: Option<Range<usize>>,
+        /// Which run of inline content they are in: another's are a line apart, or a box's in a line.
+        run: usize,
     },
 }
 
@@ -190,11 +193,13 @@ pub struct Selection {
     /// Asked to copy all there is, once the next frame has drawn it.
     copying: bool,
     /// All there is, drawn for the copy ([`whole`]).
-    whole: Option<String>,
+    whole: Option<ClipboardItem>,
     /// What is selected, stretch by stretch, in the document's order: worked out as either changes.
     marked: Vec<Leaf>,
     /// What takes the keys as the words are pressed.
     keys: Option<FocusHandle>,
+    /// What among the words takes the focus as it is pressed and is no control ([`words_in`]).
+    holders: Vec<WeakFocusHandle>,
 }
 
 /// What of a run's words, by their range, is selected.
@@ -280,8 +285,8 @@ impl Selection {
         root
     }
 
-    /// The words selected, plain, as a browser copies them: a line for each block, and a blank one after a paragraph or
-    /// a heading.
+    /// The words selected, plain, as a browser copies them: a line for each block, a blank one after a paragraph or
+    /// a heading, and a tab between a row's cells.
     pub fn text(&self) -> String {
         let mut text = String::new();
         let mut last: Option<usize> = None;
@@ -301,13 +306,30 @@ impl Selection {
                     let tag = of.tree.node(of.node).tag.as_ref();
                     matches!(tag, "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
                 });
-                text.push_str(if left { "\n\n" } else { "\n" });
+                let row = |run: usize| {
+                    let path = self.runs[run].pick.of.path();
+                    path.iter().rfind(|up| up.tag == "tr").map(|row| row.key)
+                };
+                // A row's cells are a tab apart, as what takes a table by its text parts them.
+                let one_row = last
+                    .and_then(row)
+                    .is_some_and(|last| row(leaf.run) == Some(last));
+                text.push_str(match (one_row, left) {
+                    (true, _) => "\t",
+                    (_, true) => "\n\n",
+                    _ => "\n",
+                });
             }
             let words = self.runs[leaf.run].layout.text();
             text.push_str(words.get(leaf.range.clone()).unwrap_or_default());
             last = Some(leaf.run);
         }
         text.replace('\u{fffc}', "")
+    }
+
+    /// The words selected as they go on the clipboard: plain, and with what they are on the page beside that.
+    fn for_the_clipboard(&self) -> ClipboardItem {
+        ClipboardItem::new_string_with_html(self.text(), super::rich::html(&self.page()))
     }
 
     /// The box around what is selected of what is on the page, in the window.
@@ -326,9 +348,8 @@ impl Selection {
             cx.notify();
             return;
         }
-        let text = self.text();
-        if !text.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        if !self.text().is_empty() {
+            cx.write_to_clipboard(self.for_the_clipboard());
         }
     }
 
@@ -436,6 +457,7 @@ impl Selection {
                         within.push(Said::Words {
                             text: text.to_owned().into(),
                             selected: selected(index, &range),
+                            run: index,
                         });
                     }
                 }
@@ -694,6 +716,20 @@ pub(crate) fn within() -> Option<Entity<Selection>> {
     WITHIN.with_borrow(|within| within.last().cloned())
 }
 
+/// Says that what has `focus`, being drawn, holds words and does nothing: a table or a block of code that scrolls, which
+/// the keys reach. A press on it takes the focus, which else has a press be a control's, and selects its words all the
+/// same, as on a page.
+pub fn words_in(focus: &FocusHandle, cx: &mut App) {
+    let Some(selection) = within() else { return };
+    let holder = focus.downgrade();
+    if !selection.read(cx).holders.contains(&holder) {
+        selection.update(cx, |selection, _| {
+            selection.holders.retain(|one| one.upgrade().is_some());
+            selection.holders.push(holder);
+        });
+    }
+}
+
 /// Notes a run as it is placed.
 pub(crate) fn placed(
     pick: &Pick,
@@ -748,12 +784,12 @@ pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &
     WITHIN.with_borrow_mut(|within| within.push(drawn.clone()));
     draw(window, cx);
     WITHIN.with_borrow_mut(|within| within.pop());
-    let text = drawn.update(cx, |drawn, cx| {
+    let copied = drawn.update(cx, |drawn, cx| {
         drawn.take_frame();
         drawn.select_all(cx);
-        drawn.text()
+        drawn.for_the_clipboard()
     });
-    selection.update(cx, |selection, _| selection.whole = Some(text));
+    selection.update(cx, |selection, _| selection.whole = Some(copied));
 }
 
 /// The boxes of what of a run is selected, to paint under its words.
@@ -890,8 +926,7 @@ impl Element for Selectable {
             selection.drawing = false;
             if std::mem::take(&mut selection.copying) {
                 let whole = selection.whole.take();
-                let text = whole.unwrap_or_else(|| selection.text());
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.write_to_clipboard(whole.unwrap_or_else(|| selection.for_the_clipboard()));
             }
         });
         hitbox
@@ -917,7 +952,10 @@ impl Element for Selectable {
                     return;
                 }
                 // Pressed on what is done with the words selected, they stay (`preventDefault`).
-                let focused = (focus.as_ref()).is_some_and(|focus| focus.is_focused(window));
+                let focused = (focus.as_ref()).is_some_and(|focus| focus.is_focused(window))
+                    || (selection.read(cx).holders.iter())
+                        .filter_map(WeakFocusHandle::upgrade)
+                        .any(|holder| holder.is_focused(window));
                 if window.default_prevented() && !focused {
                     return;
                 }
