@@ -32,7 +32,7 @@ use gpui_kit::{
 };
 use jiff::ZonedDateTime;
 
-use super::card_of::{CardOf, Offers, OnDefinition};
+use super::card_of::{CardOf, Offers, OnDefinition, OnUnfinished};
 use super::model::{
     AutomationModel, AutomationsModel, NewAutomationModel, new_definition, usual_lead,
 };
@@ -69,6 +69,14 @@ enum Open {
     One(Rc<AutomationModel>),
 }
 
+/// Whether when an automation runs is half written on its card, and whether it was asked to run so: what would run it as
+/// it is kept asks for the rest first.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Written {
+    unfinished: bool,
+    asked: bool,
+}
+
 /// The automations of a project, kept while its screen is.
 pub struct AutomationsScreen {
     workspace: Rc<Workspace>,
@@ -92,6 +100,10 @@ pub struct AutomationsScreen {
     made: State<Option<(usize, String)>>,
     /// Each page opened has parts of its own, so a new one is blank again.
     opened: usize,
+    /// When it runs, as the card of the one open has it.
+    written: State<Written>,
+    /// What each start of that card was left on.
+    left: Left,
     shown: bool,
     scope: Scope,
     _telling: Task<()>,
@@ -124,6 +136,8 @@ impl AutomationsScreen {
             talk: None,
             made: State::new(None, &scope),
             opened: 0,
+            written: State::new(Written::default(), &scope),
+            left: Left::default(),
             shown: false,
             goes,
             browsing: Browsing::new(&workspace, &saved, &scope),
@@ -246,6 +260,8 @@ impl AutomationsScreen {
     fn show(&mut self, open: Option<Open>, cx: &mut Context<AutomationsScreen>) {
         self.open = open;
         self.opened += 1;
+        self.written = State::new(Written::default(), &self.scope);
+        self.left = Left::default();
         cx.notify();
     }
 
@@ -303,6 +319,28 @@ impl AutomationsScreen {
         let me = cx.entity().downgrade();
         move |_, cx| {
             let _ = me.update(cx, |this, cx| this.show(None, cx));
+        }
+    }
+
+    /// Hears whether when it runs is half written: once it isn't, nothing it lacked is asked for any more.
+    fn unfinished(&self) -> OnUnfinished {
+        let written = self.written.clone();
+        Rc::new(move |unfinished| {
+            written.update(|written| {
+                written.unfinished = unfinished;
+                written.asked &= unfinished;
+            });
+        })
+    }
+
+    /// Whether what its card shows of when it runs is what is kept; where it isn't, each part says what it lacks.
+    fn finished(&self) -> impl Fn() -> bool + 'static {
+        let written = self.written.clone();
+        move || {
+            written.update(|written| {
+                written.asked = written.unfinished;
+                !written.unfinished
+            })
         }
     }
 
@@ -369,6 +407,9 @@ impl AutomationsScreen {
             busy: false,
             on_change: Some(changes.clone()),
             edits_prompt: true,
+            when_asked: self.written.read(|written| written.asked),
+            on_unfinished: Some(self.unfinished()),
+            left: self.left.clone(),
         }
         .draw();
         let props = AutomationPageProps {
@@ -415,6 +456,10 @@ impl AutomationsScreen {
                 } else {
                     switches.pause();
                 }
+            })
+            .check({
+                let finished = self.finished();
+                move |_| finished()
             })
             .on_run_now(move |_, _| runs_now.run_now())
             .on_turn_on(move |_, _| turns_on.turn_on())
@@ -495,6 +540,9 @@ impl AutomationsScreen {
             busy: false,
             on_change: Some(changes.clone()),
             edits_prompt: true,
+            when_asked: self.written.read(|written| written.asked),
+            on_unfinished: Some(self.unfinished()),
+            left: self.left.clone(),
         }
         .draw();
         let props = AutomationPageProps {
@@ -518,7 +566,7 @@ impl AutomationsScreen {
                 model.make(on, move |id| made.set(Some((opened, id))));
             }
         };
-        let (checked, missing) = (model.clone(), missing.clone());
+        let (checked, missing, finished) = (model.clone(), missing.clone(), self.finished());
         let naming = definition;
         AutomationPage::new(self.part("page"), props, card)
             .on_name_change(move |name, _, _| {
@@ -532,7 +580,8 @@ impl AutomationsScreen {
             .check(move |_| {
                 let said = !checked.definition().prompt.trim().is_empty();
                 missing.set(!said);
-                said
+                let finished = finished();
+                said && finished
             })
             .on_back(AutomationsScreen::back(cx))
             .into_any_element()

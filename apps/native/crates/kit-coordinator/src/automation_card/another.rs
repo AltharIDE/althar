@@ -1,5 +1,4 @@
-//! What is set in place under When: days and a time of the person's own, or a label for the choice that asks one.
-//! Escape puts either away, and goes no further.
+//! What is set in place under When: days and a time of the person's own. Escape puts it away, and goes no further.
 
 use std::rc::Rc;
 
@@ -7,7 +6,7 @@ use althar_kit::{
     css::{El, Module, State, el},
     forced::{self, Kind},
     primitives::{
-        Button, ButtonSize, Field, FieldError, Form, LinkButton, Pressable, Provide, after_frame,
+        Button, ButtonSize, FieldError, LinkButton, Pressable, after_frame,
     },
 };
 use althar_words::types::AutomationCardText;
@@ -54,7 +53,7 @@ fn end(id: &ElementId, t: &AutomationCardText, cancel: Act, set: Act) -> El {
 }
 
 fn error(id: &ElementId, words_of: &'static str) -> El {
-    el(&STYLES, "anotherError")
+    el(&STYLES, "whenError")
         .tag("span")
         .element(FieldError::new(named(id, "error"), words_of))
 }
@@ -71,6 +70,8 @@ struct Chosen {
 pub(super) struct AnotherTime {
     pub id: ElementId,
     pub start: AutomationTime,
+    /// It was asked to run before this was set: it says so.
+    pub asked: bool,
     pub on_set: ActWith<AutomationTime>,
     pub on_cancel: Act,
     pub text: AutomationCardText,
@@ -97,12 +98,17 @@ impl AnotherTime {
             (chosen.days.clone(), chosen.missing)
         };
 
+        let said = match (missing, self.asked) {
+            (true, _) => Some(t.no_days),
+            (false, true) => Some(t.unset),
+            (false, false) => None,
+        };
         let mut group = el(&STYLES, "days")
             .on(div()
                 .id(named(&id, "days"))
                 .role(Role::Group)
                 .aria_label(t.days)
-                .when(missing, |group| group.aria_description(t.no_days)))
+                .when_some(said, |group, said| group.aria_description(said)))
             .observed();
         for (i, (short, long)) in t.day_short.iter().zip(t.day_names).enumerate() {
             let day = i as u8 + 1;
@@ -177,9 +183,11 @@ impl AnotherTime {
                     .attr("aria-hidden", "true")
                     .text(t.at),
             )
-            .child(contents(time_field(&id, t.time, &state, window, cx)))
+            .child(contents(time_field(
+                &id, t.time, self.asked, &state, window, cx,
+            )))
             .child(end(&id, &t, self.on_cancel, set))
-            .when(missing, |li| li.child(error(&id, t.no_days)))
+            .when_some(said, |li, said| li.child(error(&id, said)))
     }
 }
 
@@ -310,6 +318,7 @@ impl Time {
 fn time_field(
     id: &ElementId,
     name: &'static str,
+    invalid: bool,
     state: &Entity<Chosen>,
     window: &mut Window,
     cx: &mut App,
@@ -384,87 +393,4 @@ fn time_field(
                 .child(segment(1, time.minutes)),
         )
         .into_any_element()
-}
-
-#[derive(Default)]
-struct Labelled {
-    label: SharedString,
-    missing: bool,
-    mounted: bool,
-}
-
-/// The label, and Done.
-pub(super) struct AnotherLabel {
-    pub id: ElementId,
-    pub start: SharedString,
-    pub on_set: ActWith<SharedString>,
-    pub on_cancel: Act,
-    pub text: AutomationCardText,
-}
-
-impl AnotherLabel {
-    pub(super) fn el(self, window: &mut Window, cx: &mut App) -> El {
-        let (id, t) = (self.id, self.text);
-        let start = self.start;
-        let state = window.use_keyed_state(named(&id, "labelled"), cx, |_, _| Labelled {
-            label: start.clone(),
-            ..Labelled::default()
-        });
-        let focus = window.use_keyed_state(named(&id, "focus"), cx, |_, _| {
-            Rc::new(std::cell::Cell::new(false))
-        });
-        let focus = focus.read(cx).clone();
-        if !state.read(cx).mounted {
-            state.update(cx, |labelled, _| labelled.mounted = true);
-            focus.set(true);
-        }
-        let missing = state.read(cx).missing;
-        let set: Act = {
-            let (state, on_set, focus) = (state.clone(), self.on_set, focus.clone());
-            Rc::new(move |window, cx| {
-                let label = state.read(cx).label.trim().to_owned();
-                if label.is_empty() {
-                    state.update(cx, |labelled, cx| {
-                        labelled.missing = true;
-                        cx.notify();
-                    });
-                    focus.set(true);
-                    window.refresh();
-                    return;
-                }
-                on_set(label.into(), window, cx);
-            })
-        };
-        let typing = state.clone();
-        let mut field = Field::new(named(&id, "field"))
-            .default_value(start.to_string())
-            .aria_label(t.label)
-            .placeholder(t.label)
-            .max_length(100)
-            .invalid(missing)
-            .focus_when(focus)
-            .on_change(move |value, window, cx| {
-                typing.update(cx, |labelled, cx| {
-                    labelled.label = value.clone();
-                    if !value.trim().is_empty() {
-                        labelled.missing = false;
-                    }
-                    cx.notify();
-                });
-                window.refresh();
-            })
-            .flex_grow(1.)
-            .flex_basis(px(0.))
-            .min_w(px(140.))
-            .max_w(px(240.));
-        if missing {
-            field = field.description(t.no_label);
-        }
-        // Enter in the field sets it, as its `onKeyDown` does.
-        let field = Provide::new(Rc::new(Form::new(set.clone())), field.into_any_element());
-        another(&id, self.on_cancel.clone())
-            .element(field)
-            .child(end(&id, &t, self.on_cancel, set))
-            .when(missing, |li| li.child(error(&id, t.no_label)))
-    }
 }

@@ -4,7 +4,8 @@
 //! which this window doesn't know, isn't changed here: it would send another in its place. Where it can't be changed, each
 //! row says its value; where the coordinator changed it, what it was, struck through. One that runs as something happens is
 //! a task each time, or, on what happens to a pull request, a review of that one: picking an event on the default branch or
-//! an issue makes a review a task, and Labelled asks for its label in place.
+//! an issue makes a review a task. What was set under one start (a time of the person's own, an event with its filters) is
+//! there again when they come back to it, for as long as the card is open.
 
 use std::rc::Rc;
 
@@ -14,16 +15,21 @@ use althar_contract::{
 };
 use althar_kit::css::El;
 use althar_kit_coordinator::{
-    AutomationCard, AutomationCardProps, AutomationChoice, AutomationChoiceAsks, AutomationReview,
-    AutomationRole, AutomationStage, AutomationTime,
+    AutomationCard, AutomationCardProps, AutomationChoice, AutomationChoiceAsks, AutomationFilter,
+    AutomationLabel, AutomationMatch, AutomationOnly, AutomationReview, AutomationRole,
+    AutomationStage, AutomationStart, AutomationTime,
 };
+use althar_kit::primitives::SelectOption;
 use althar_words::words;
 use gpui_kit::{AnyElement, IntoElement as _, SharedString};
 use jiff::ZonedDateTime;
 
-use super::schedule::{When, known_definition, when_choices};
+use super::schedule::{
+    FILTER_MATCHES, FILTERS_MOST, Filter, LABEL_MATCHES, Left, When, field_name, known_definition,
+    match_name, reads_as_pattern, when_starts,
+};
 use super::words::{
-    ends_for, ends_value_of, ends_words, limit_words, next_said, next_words, same_step, task,
+    ends_for, ends_value_of, ends_words, first_work, limit_words, next_said, next_words, same_step, task,
     work_of, work_on,
 };
 use crate::shared::models::Choice;
@@ -34,6 +40,9 @@ use crate::state::Saved;
 
 /// The whole definition, changed.
 pub type OnDefinition = Rc<dyn Fn(AutomationDefinition)>;
+
+/// Part of when it runs is half written on its card, and what is told of it.
+pub type OnUnfinished = Rc<dyn Fn(bool)>;
 
 /// The reviewer a run gets once one is added: another agent than its lead's, else its lead's, each on its own model.
 pub fn reviewer_for(lead: &AutomationStep, agents: &[AgentStatus]) -> AutomationStep {
@@ -81,6 +90,10 @@ pub struct CardOf<'a> {
     pub on_change: Option<OnDefinition>,
     /// Its prompt can be edited, with Edit and Done, or as it is written.
     pub edits_prompt: bool,
+    /// It was asked to run while when it runs was half written: each part says what it lacks.
+    pub when_asked: bool,
+    pub on_unfinished: Option<OnUnfinished>,
+    pub left: Left,
 }
 
 /// What each change is made from, and where it goes.
@@ -99,13 +112,32 @@ impl Edit {
 
     /// On another schedule: a review its new one can't be becomes a task.
     fn on(&self, when: &When) {
+        self.on_with(when, &self.known.work);
+    }
+
+    /// On another schedule, doing `work` where its new one can.
+    fn on_with(&self, when: &When, work: &AutomationWork) {
         let Some(schedule) = when.schedule() else {
             return;
         };
         self.make(|next| {
-            next.work = work_on(when, &next.work);
+            next.work = work_on(when, work);
             next.schedule = schedule;
         });
+    }
+
+    /// On another start: where it was left, or its first choice.
+    fn start(&self, start: &str, now: &When, left: &Left) {
+        let work = &self.known.work;
+        let was = left.borrow().get(start).cloned();
+        left.borrow_mut()
+            .insert(now.start(), (now.clone(), work.clone()));
+        let Some((when, did)) = was else {
+            return self.on(&When::first_of(start));
+        };
+        // A review only became a task because this start can't have one: back where it can, it is a review again.
+        let review = matches!(did, AutomationWork::Review(_)) && *work == first_work();
+        self.on_with(&when, if review { &did } else { work });
     }
 }
 
@@ -224,17 +256,25 @@ impl CardOf<'_> {
             holds: self.holds,
             writing: self.writing,
             prompt_missing: self.prompt_missing,
-            when: when_choices(&when)
+            when: when_starts(&when)
                 .into_iter()
-                .map(|one| AutomationChoice {
-                    value: one.value.into(),
-                    label: one.label.into(),
-                    group: one.group.map(Into::into),
-                    asks: one.asks.then_some(AutomationChoiceAsks::Label),
-                    ..AutomationChoice::default()
+                .map(|start| AutomationStart {
+                    value: start.value.into(),
+                    label: start.label.into(),
+                    choices: (start.choices.into_iter())
+                        .map(|one| AutomationChoice {
+                            value: one.value.into(),
+                            label: one.label.into(),
+                            asks: one.asks.then_some(AutomationChoiceAsks::Label),
+                            ..AutomationChoice::default()
+                        })
+                        .collect(),
+                    timed: start.timed,
                 })
                 .collect(),
             when_value: when.value().into(),
+            when_words: when.words().into(),
+            when_asked: self.when_asked,
             next: next.map(Into::into),
             when_was: was
                 .map(|was| When::from(&was.schedule))
@@ -247,7 +287,14 @@ impl CardOf<'_> {
                     at: at.into(),
                 }
             }),
-            label: Some(when.label().to_owned().into()),
+            label: (edit.as_ref().and(when.label())).map(|label| AutomationLabel {
+                compare: label.compare.into(),
+                value: label.value.clone().into(),
+            }),
+            label_matches: LABEL_MATCHES.map(match_of).to_vec(),
+            only: (edit.as_ref())
+                .filter(|_| when.comes_in())
+                .map(|_| only_of(&when)),
             lead_was: was
                 .filter(|was| !same_step(Some(&was.lead), Some(&definition.lead)))
                 .map(|was| name_of(&names, &was.lead)),
@@ -290,6 +337,9 @@ impl CardOf<'_> {
                 .into_iter()
                 .map(|(name, said)| (name.into(), El::new().text(said).into_any_element())),
         );
+        if let Some(tell) = self.on_unfinished {
+            card = card.on_unfinished(move |now, _, _| tell(now));
+        }
         let Some(edit) = edit else {
             return card;
         };
@@ -308,10 +358,23 @@ impl CardOf<'_> {
                 edit.make(|next| next.prompt = prompt.to_string());
             });
         }
-        let (picks, times, labels, ends) = (edit.clone(), edit.clone(), edit.clone(), edit);
-        card.on_when_change(move |value, _, _| picks.on(&When::chosen(&value, &when)))
+        let (picks, times, labels, ends) = (edit.clone(), edit.clone(), edit.clone(), edit.clone());
+        let (starts, only, left) = (edit.clone(), edit, self.left);
+        let (from, narrows, now) = (when.clone(), when.clone(), when.clone());
+        card.wrong(wrong_of)
+            .on_start_change(move |start, _, _| starts.start(&start, &from, &left))
+            .on_only_change(move |filters, _, _| {
+                let filters: Vec<Filter> = (filters.iter())
+                    .filter_map(|one| Filter::read(&one.field, &one.compare, &one.value))
+                    .collect();
+                only.on(&narrows.clone().narrowed(&filters));
+            })
+            .on_when_change(move |value, _, _| picks.on(&When::chosen(&value, &when)))
             .on_time_change(move |time, _, _| times.on(&When::weekly(&time.days, &time.at)))
-            .on_label_change(move |_, label, _, _| labels.on(&When::labelled(&label)))
+            .on_label_change(move |label, _, _| {
+                let labelled = When::labelled(&label.compare, &label.value);
+                labels.on(&labelled.narrowed(now.only()));
+            })
             .on_ends_change(move |value, _, _| {
                 ends.make(|next| next.work = work_of(&value, &next.work));
             })
@@ -323,4 +386,41 @@ fn name_of(names: &ModelNames, step: &AutomationStep) -> SharedString {
         .model(Some(&step.agent_id), step.model.as_deref(), None)
         .name
         .into()
+}
+
+fn match_of(compare: &'static str) -> AutomationMatch {
+    let t = &words().app.projects.automation_words;
+    AutomationMatch {
+        value: compare.into(),
+        label: match_name(compare).into(),
+        pattern: (compare == "matches").then(|| t.pattern.into()),
+    }
+}
+
+/// What narrows the event it runs on, and what one can be.
+fn only_of(when: &When) -> AutomationOnly {
+    AutomationOnly {
+        filters: (when.only().iter())
+            .map(|filter| AutomationFilter {
+                field: filter.field.into(),
+                compare: filter.compare.into(),
+                value: filter.value.clone().into(),
+            })
+            .collect(),
+        fields: (when.fields().iter())
+            .map(|field| SelectOption {
+                value: (*field).into(),
+                label: field_name(field).into(),
+                disabled: false,
+            })
+            .collect(),
+        matches: FILTER_MATCHES.map(match_of).to_vec(),
+        most: FILTERS_MOST,
+    }
+}
+
+/// Why what a filter or a label is compared with won't do: a pattern that doesn't read as one.
+fn wrong_of(compared: &AutomationLabel) -> Option<SharedString> {
+    let wrong = compared.compare == "matches" && !reads_as_pattern(compared.value.trim());
+    wrong.then(|| words().app.projects.automation_words.bad_pattern.into())
 }
