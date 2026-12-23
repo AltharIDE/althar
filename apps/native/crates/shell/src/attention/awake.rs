@@ -79,6 +79,11 @@ impl KeepingAwake {
         self.settle(|_| {});
     }
 
+    /// Whether this computer runs on its battery now.
+    pub fn on_battery(&self) -> bool {
+        self.power.on_battery()
+    }
+
     /// Whether it holds now.
     pub fn holding(&self) -> bool {
         self.state().held.is_some()

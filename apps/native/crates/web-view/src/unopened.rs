@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use althar_kit::ActiveTheme as _;
+use althar_kit::engine;
 use althar_kit::primitives::{Button, ButtonSize};
 use althar_kit::theme::colour;
 use althar_words::words;
@@ -13,6 +14,19 @@ use gpui_kit::{
 
 /// What opens a page: done as the pane is made, and once more by Try again.
 pub(crate) type Opens<T> = Rc<dyn Fn(&mut Context<T>) -> Task<()>>;
+
+/// What stands in a page's place while the browser engine it needs downloads: how far it is. None where nothing does.
+pub(crate) fn waits(cx: &App) -> Option<Div> {
+    let said = engine::coming(cx)?;
+    let theme = cx.theme().tokens;
+    Some(
+        div()
+            .p(px(16.))
+            .text_size(px(13.))
+            .text_color(colour(theme.t_2))
+            .child(said),
+    )
+}
 
 /// `failed` says what couldn't be opened, where `why` doesn't say it; `again`, pressed, opens it once more.
 pub(crate) fn unopened(

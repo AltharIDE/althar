@@ -19,9 +19,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::places::Places;
 use althar_client::{Connected, HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::{Client, Connection, Handshake};
 use althar_shell::diagnostics::launch::Launch;
+use althar_shell::places::task_folders::free_at;
 use althar_shell::runtime::{AfterExit, FromRuntime, Role, Runtime, RuntimeEvent};
 use althar_shell::runtime_process::store_failure::{
     Stopped, StoreFailure, failure_for_window, store_failure_of,
@@ -32,6 +34,9 @@ use gpui_kit::{App, AsyncApp};
 
 use crate::control::{self, Heard};
 use crate::executor;
+
+/// Less free than this, in bytes, and nothing Althar keeps fits any more.
+const NO_ROOM: u64 = 16 * 1024 * 1024;
 
 /// How many items a page of a thread reads: as many as a conversation draws at once (the renderer's `PAGE`).
 const ITEMS_PAGE: i64 = 100;
@@ -66,6 +71,10 @@ fn never_connects() -> bool {
 impl Here {
     pub fn new(runtime: Arc<Runtime>, workspaces: Rc<Workspaces>, launch: Launch) -> Rc<Here> {
         let connected = workspaces.add(HERE, true);
+        // What a call fails for, where the runtime has no words for it, is most often a full disk where there is one.
+        connected.set_disk_full(Rc::new(|| {
+            free_at(&Places::here().profile).is_some_and(|free| free < NO_ROOM)
+        }));
         workspaces.set_standing(HERE, Standing::Opening { stage: None });
         Rc::new(Here {
             runtime,
