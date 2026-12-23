@@ -204,10 +204,15 @@ pub struct Pop {
     pub shown: bool,
 }
 
+/// A frame of a 60 Hz display.
+const A_FRAME: Duration = Duration::from_millis(17);
+
 /// Whether an overlay is open, and since when; never, for one shut from the start.
 struct Opening {
     open: bool,
     since: Option<Instant>,
+    /// The frame it was first drawn shut in.
+    shut: Option<Instant>,
 }
 
 impl Pop {
@@ -228,13 +233,17 @@ impl Pop {
         let opening = window.use_keyed_state((id.into(), "pop"), cx, |_, _| Opening {
             open,
             since: open.then_some(now),
+            shut: None,
         });
         let since = match opening.read(cx) {
-            Opening { open: was, since } if *was == open => *since,
+            Opening {
+                open: was, since, ..
+            } if *was == open => *since,
             _ => {
                 opening.update(cx, |opening, _| {
                     opening.open = open;
                     opening.since = Some(now);
+                    opening.shut = None;
                 });
                 Some(now)
             }
@@ -253,7 +262,17 @@ impl Pop {
             true => 1.,
             false => tokens::EASE_OUT.sample(elapsed.as_secs_f32() / duration.as_secs_f32()),
         };
-        if !done {
+        // Shut, it is there for the frame that draws it so, and gone the next: a browser says an animation has ended in
+        // the frame that ends it, and what hears it takes the overlay away after that. Drawn first long after, it is
+        // gone at once: nothing of it would show.
+        let shown = match done && !open {
+            true => {
+                let shut = opening.update(cx, |opening, _| *opening.shut.get_or_insert(now));
+                now <= shut && elapsed < duration + A_FRAME
+            }
+            false => true,
+        };
+        if !done || (shown && !open) {
             window.request_animation_frame();
         }
         let openness = if open { eased } else { 1. - eased };
@@ -261,7 +280,7 @@ impl Pop {
         Pop {
             scale: from + (1. - from) * openness,
             opacity: openness,
-            shown: open || !done,
+            shown,
         }
     }
 }
@@ -430,6 +449,17 @@ mod tests {
         after(tokens::EXIT / 2, cx);
         assert!(now(&pop).shown && now(&pop).opacity < 1.);
         after(tokens::EXIT, cx);
+        assert!(!now(&pop).shown);
+
+        // The frame that ends it draws it shut, as a browser's does, and the next is without it.
+        open.set(true);
+        frame(cx);
+        after(tokens::ENTER, cx);
+        open.set(false);
+        frame(cx);
+        after(tokens::EXIT, cx);
+        assert_eq!((now(&pop).shown, now(&pop).opacity), (true, 0.));
+        after(Duration::from_millis(16), cx);
         assert!(!now(&pop).shown);
     }
 }
