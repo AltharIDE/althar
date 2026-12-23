@@ -21,7 +21,7 @@ use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce, Role,
     SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
-    div, prelude::FluentBuilder as _, px,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -1353,6 +1353,13 @@ impl RenderOnce for MenuSeparator {
             .flex_shrink_1()
             .min_h_0()
             .bg(colour(cx.theme().tokens.line))
+            .child(
+                canvas(
+                    |bounds, window, _| window.accessible_separator(bounds),
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
     }
 }
 

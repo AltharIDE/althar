@@ -640,6 +640,11 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
             .child(
                 el(&STYLES, "cover")
                     .tag("span")
+                    // The menu's button says it is open from a tree of its own, which the row's `:has` doesn't
+                    // see into: said here too, so the row stays lit.
+                    .when(pressed.read(cx).open, |cover| {
+                        cover.attr("aria-expanded", "true")
+                    })
                     .when_some(at, |cover, x| {
                         cover
                             .style("left", format!("{}px", x - 8.))

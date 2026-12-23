@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     css::{El, Module, el},
-    primitives::{Heading, HeadingLevel, Switch},
+    primitives::{GivesWidthUp, Heading, HeadingLevel, Provide, Switch},
 };
 use althar_words::words;
 use gpui_kit::{
@@ -474,11 +474,10 @@ impl SettingRow {
                             words.child(line.into(el(&PARTS, "rowLine").tag("span")))
                         }),
                 )
-                .child(
-                    self.beside
-                        .into_iter()
-                        .fold(el(&PARTS, "rowControl").element(control), El::element),
-                )
+                .child(self.beside.into_iter().fold(
+                    el(&PARTS, "rowControl").element(Provide::new(Rc::new(GivesWidthUp), control)),
+                    El::element,
+                ))
                 .when_some(self.under, |row, under| {
                     row.child(el(&PARTS, "rowUnder").element(under))
                 });

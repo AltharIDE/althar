@@ -951,7 +951,18 @@ impl Render for ConnectWorkspace {
         let body = match view {
             View::Intro => body.child(
                 el(&CONNECT, "intro")
-                    .child(el(&CONNECT, "lede").tag("h3").text(t.lede(device().this)))
+                    .child(
+                        el(&CONNECT, "lede")
+                            .tag("h3")
+                            .id("connect-lede")
+                            .on(div()
+                                .id("connect-lede")
+                                .role(Role::Heading)
+                                .aria_level(3)
+                                .aria_label(t.lede(device().this)))
+                            .observed()
+                            .text(t.lede(device().this)),
+                    )
                     .child(el(&CONNECT, "copy").tag("p").text(t.intro)),
             ),
             View::Setup => body.child(self.routes()),
