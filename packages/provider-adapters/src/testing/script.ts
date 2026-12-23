@@ -38,10 +38,24 @@ export type Act =
       readonly refused?: true
       readonly asks?: 'codex'
     }
+  /**
+   * Runs this shell command, asking first as Codex 0.169 asks through codex-acp 2.13.0 for a command it proposes a rule
+   * for: allow, allow by that rule, or `cancel`, which ends its turn, and no `decline`, which Althar's patch of codex-acp
+   * takes all the same and carries on past. `refused` where Althar is to refuse it.
+   */
+  | { readonly run: string; readonly refused?: true }
+  /** Leaves `bun dev` running in the background, as Claude Code reports a command it sends there, saying where it serves: stopping it ends it. */
+  | { readonly serve: true }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
   /** Merges this ref into its branch, keeping both sides of each conflict, and commits the merge, as a lead brings it up to date. */
   | { readonly merge: string }
+  /**
+   * Waits for words steered into its turn (`FakeAgentOptions.steers`), as the person sends them now while it works:
+   * `takes` them and goes on, kept with what it was given as steered; `refuses` them as an adapter does whose turn ended
+   * as they came (`promptRequired`), and goes on. Stopped as it waits, its turn ends so.
+   */
+  | { readonly steered: 'takes' | 'refuses' }
   /** Ends the turn so; a turn with no end ends as done. */
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**
@@ -67,7 +81,8 @@ const ROLES: ReadonlyArray<Role> = ['coordinator', 'lead', 'reviewer', 'helper']
  * Althar answered each call, in order; and what went otherwise than written.
  */
 export type Script = { readonly [R in Role]: Array<Turn> } & {
-  readonly given: Array<{ readonly role: Role; readonly prompt: string }>
+  /** What each scripted turn was given: its prompt, and the words steered into it after (`steered`). */
+  readonly given: Array<{ readonly role: Role; readonly prompt: string; readonly steered?: true }>
   readonly answered: Array<Answered>
   /** A call refused, or not, unlike its act says; a prompt to a role after its last scripted turn, played from its markers. */
   readonly wrong: Array<string>

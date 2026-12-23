@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 
 import { chosenWorktrees, taskRoot } from '@althar/runtime/locations'
+import { words } from '@althar/words'
 import { BrowserWindow, dialog, shell } from 'electron'
 
 import type { TaskFolders } from '../preferences/appPreferences'
@@ -10,6 +11,7 @@ import { answer, answerLocal } from '../ipc/ipc'
 import { locations as locationsOf } from './locations'
 import type { Logs } from '../diagnostics/logs'
 import { writeAppPreference } from '../preferences/preferences'
+import { answerPictureSaves } from './savePicture'
 import { isPlace, showPlace } from './storage'
 import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
 
@@ -51,7 +53,7 @@ export interface PlacesOptions {
   readonly preferences: Pick<HeldPreferences, 'read' | 'now' | 'hold'>
   /** Tells the runtime the folder chosen for new tasks' folders. */
   readonly told: (chosen: string | null) => void
-  /** Whether a window's home, by its web contents' id, is this computer's. */
+  /** Whether a window's workspace, by its web contents' id, is this computer's. */
   readonly onThisComputer: (id: number) => boolean
 }
 
@@ -115,13 +117,13 @@ export const answerPlaces = ({
 
   // Another folder, from the system's picker: checked, made with Althar's mark, kept. A refusal says why in a line; a cancel is null.
   answerLocal(onThisComputer, 'althar:choose-task-folders', async (event) => {
-    if (env !== undefined || sandboxed) return { refused: 'Where task folders go is set outside Althar here.' }
+    if (env !== undefined || sandboxed) return { refused: words.main.app.taskFolders.setOutside }
     const window = BrowserWindow.fromWebContents(event.sender)
     const options = {
       properties: ['openDirectory' as const, 'createDirectory' as const],
-      title: 'Choose where task folders go',
-      message: 'Althar makes a folder named Althar in the one you choose.',
-      buttonLabel: 'Choose',
+      title: words.main.app.taskFolders.title,
+      message: words.main.app.taskFolders.message,
+      buttonLabel: words.main.app.taskFolders.choose,
       defaultPath: dirname(root.root()),
     }
     const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
@@ -145,4 +147,7 @@ export const answerPlaces = ({
     const failed = await shell.openPath(folder)
     if (failed !== '') throw new Error(failed)
   })
+
+  // A picture in a thread, saved on this computer, whatever workspace the window is on (savePicture.ts).
+  answerPictureSaves()
 }

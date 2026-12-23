@@ -26,6 +26,7 @@
   line-height: 1.45;
   color: var(--t-2);
   text-align: left;
+  transition: color var(--fast) var(--ease);
 }
 button.row:hover {
   color: var(--t-1);

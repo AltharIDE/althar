@@ -1,10 +1,11 @@
-import { screen, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import type { ThreadItem } from '@althar/contracts'
 import { ToolKind, ToolState } from '@althar/ui/foundations'
 
+import { foldLines } from '../../../../src/renderer/shared/thread/lines/foldLines'
 import { roundsOf } from '../../../../src/renderer/shared/thread/rounds'
 import { blocksOf, nested, type Part } from '../../../../src/renderer/shared/thread/thread'
 import { ThreadBlocks } from '../../../../src/renderer/shared/thread/ThreadBlocks'
@@ -15,7 +16,7 @@ import { withServices } from '../../../render'
  * What an agent does beyond the repository, as the thread draws it: a web
  * search and a page it read, from outside the repository; a sub-agent, with
  * the calls it made under it and what it reported back; its context
- * compacted, with the summary behind Show summary; and the person stopping
+ * compacted, a line that opens to the summary it kept; and the person stopping
  * its turn. Where an agent says none of these, its calls are the calls they
  * were.
  */
@@ -27,7 +28,7 @@ const blocks = (thread: ReadonlyArray<ThreadItem>, turnRunning = false) =>
 
 const show = (thread: ReadonlyArray<ThreadItem>, turnRunning = false) => {
   const { client } = fakeClient()
-  withServices(<ThreadBlocks blocks={blocks(thread, turnRunning)} threadId="th1" worktree="/w/kestrel" />, client)
+  withServices(<ThreadBlocks blocks={foldLines(blocks(thread, turnRunning), thread)} threadId="th1" worktree="/w/kestrel" />, client)
 }
 
 /** The same, with its turn's work opened. */
@@ -217,26 +218,25 @@ describe('drawn in the thread', () => {
     expect(within(list).getByText('src/agentServers.ts')).toBeTruthy()
   })
 
-  it('shows a compaction as a line, with its summary behind Show summary', async () => {
+  it('shows a compaction as a line that opens to the summary it kept', async () => {
     show([items.says('Working.'), compaction({ status: 'completed', summary: 'We were fixing the retry.' }, '412k → 38k tokens')])
-    expect(screen.getByText('Context compacted · 412k → 38k tokens')).toBeTruthy()
+    const line = screen.getByRole('button', { name: 'Compacted the context · 412k → 38k tokens' })
     expect(screen.queryByText('We were fixing the retry.')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Show summary' }))
+    await userEvent.click(line)
+    expect(line.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText('We were fixing the retry.')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Hide summary' }))
-    expect(screen.queryByText('We were fixing the retry.')).toBeNull()
   })
 
-  it('says a compaction under way, one that failed with why, and one with no summary has nothing to show', () => {
-    show([
-      compaction({ status: 'in_progress' }),
-      compaction({ status: 'failed', error: 'Prompt too long' }),
-      compaction({ status: 'completed' }),
-    ])
-    expect(screen.getByText('Compacting context…')).toBeTruthy()
+  it('says a compaction under way, one that failed with why, and one with no summary has nothing to open', () => {
+    show([compaction({ status: 'in_progress' })])
+    expect(screen.getByText('Compacting the context')).toBeTruthy()
+    cleanup()
+    show([compaction({ status: 'failed', error: 'Prompt too long' })])
     expect(screen.getByText('Couldn’t compact the context · Prompt too long')).toBeTruthy()
-    expect(screen.getByText('Context compacted')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Show summary' })).toBeNull()
+    cleanup()
+    show([compaction({ status: 'completed' })])
+    expect(screen.getByText('Compacted the context')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('says where the person interrupted the turn', () => {

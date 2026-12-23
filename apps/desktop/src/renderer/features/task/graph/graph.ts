@@ -1,6 +1,7 @@
 import type { AttentionRequest, GraphRound, GraphStep, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import { GraphNodeState, unreachable } from '@althar/ui/foundations'
 import { type StepGraphLane, type StepGraphRound, type StepGraphStep } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import type { NameModel } from '../../../shared/models/modelNames'
 import { stepText } from '../../../shared/tasks/steps'
@@ -15,43 +16,9 @@ import { running } from '../../../shared/words/time'
  */
 
 export const graphText = {
-  label: { ...stepText.label, settle: 'Settle', publish: 'Pull request' },
-  review: (n: number) => `Review ${n}`,
+  ...words.app.task.graph,
+  label: { ...stepText.label, ...words.app.task.graph.label },
   althar: 'Althar',
-  by: {
-    asked: 'You asked',
-    followedUp: 'You followed up',
-    relayed: 'From the coordinator',
-    followUp: 'Follow-up',
-    shipped: 'You shipped',
-  },
-  later: (minutes: number) =>
-    minutes < 60
-      ? `${minutes}m later`
-      : minutes < 48 * 60
-        ? `${Math.round(minutes / 60)}h later`
-        : `${Math.round(minutes / 1440)} days later`,
-  added: (labels: ReadonlyArray<string>) => `${labels.join(' and ')} added`,
-  corner: {
-    next: 'next',
-    added: 'added',
-    asks: 'asks you',
-    stuck: 'stuck',
-    proposed: 'your say',
-    held: 'waits for an agent',
-    limit: 'at its limit',
-  },
-  /** A helper that didn't end with its result, at its corner's side. */
-  helper: { stopped: 'Stopped', failed: 'Couldn’t go on' },
-  outcome: {
-    passed: (notes: number) => (notes === 0 ? 'Passed' : `Passed · ${notes === 1 ? '1 note' : `${notes} notes`}`),
-    findings: (n: number) => (n === 1 ? '1 finding' : `${n} findings`),
-    settled: (n: number) => `${n} settled`,
-    change: (draft: boolean, name: string, merged: boolean) => `${draft && !merged ? 'Draft ' : ''}${name}${merged ? ' merged' : ''}`,
-    permission: 'A command to allow',
-    question: 'A question for you',
-    stuck: 'Needs you',
-  },
 }
 
 /** The block the thread opens with, what the person asked for, by its id there (TaskView). */

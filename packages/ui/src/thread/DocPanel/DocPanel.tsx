@@ -1,5 +1,7 @@
 import { useState, type KeyboardEvent } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
 import { Problem } from '../../primitives/Problem/Problem'
@@ -15,36 +17,9 @@ import { SidePanel, SidePanelBody, SidePanelTitle, sidePanelText, type SidePanel
 import s from './DocPanel.module.css'
 
 /** A document at reading width, in the side panel. */
-export interface DocPanelText extends SidePanelText {
-  open: string
-  /** A document with nothing in it. */
-  empty: string
-  /** A markdown file's ways to show: as a page; as a page with what the task changed marked; or its source. */
-  show: string
-  rendered: string
-  renderedTip: string
-  changes: string
-  changesTip: string
-  source: string
-  sourceTip: string
-  /** The key through them. */
-  showKey: string
-  copy?: Partial<CopyButtonText>
-}
+export type DocPanelText = SidePanelText & Words['kit']['thread']['docPanel'] & { copy?: Partial<CopyButtonText> }
 
-export const docPanelText: DocPanelText = {
-  ...sidePanelText,
-  open: 'Open in editor',
-  empty: 'Nothing in this document.',
-  show: 'Show',
-  rendered: 'Rendered',
-  renderedTip: 'As a page',
-  changes: 'Changes',
-  changesTip: 'As a page, with what the task changed marked',
-  source: 'Source',
-  sourceTip: 'The markdown, as written',
-  showKey: 'm',
-}
+export const docPanelText: DocPanelText = { ...sidePanelText, ...words.kit.thread.docPanel }
 
 export interface DocPanelProps {
   doc: DocRef

@@ -20,8 +20,8 @@ export const outsideAddress = (address: string): string | null => {
 /**
  * What a link from a thread hands there (Settings › Browser keeps local
  * addresses beside and sends the web out): any http or https page, as it
- * opens in the person's own browser. Only a local home's window.open takes
- * this; a remote home's links are narrowed first (main/ipc/policy.ts).
+ * opens in the person's own browser. Only a local workspace's window.open takes
+ * this; a remote workspace's links are narrowed first (main/ipc/policy.ts).
  */
 export const threadLinkAddress = (address: string): string | null => {
   const url = parsed(address)

@@ -16,6 +16,7 @@ import {
   type SignInWay,
   yourAccountText,
 } from '@althar/ui/screens'
+import { datesIn, words } from '@althar/words'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
@@ -60,32 +61,17 @@ export interface Proving {
 }
 
 const PROVIDER_NAMES: Readonly<Record<CloudProvider, string>> = { github: 'GitHub', google: 'Google', apple: 'Apple' }
-const METHOD_WORDS: Readonly<Record<string, string>> = {
-  passkey: 'with a passkey',
-  email_code: 'with a code by email',
-  github: 'with GitHub',
-  google: 'with Google',
-  apple: 'with Apple',
-}
-
 /** A day as the person reads it: 5 January, and the year where it isn't this one, or where asked. */
 export const dayOf = (iso: string, year = false, now: Date = new Date()): string => {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return ''
   const withYear = year || at.getFullYear() !== now.getFullYear()
-  return at.toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}) })
+  return at.toLocaleDateString(datesIn, { day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}) })
 }
 
-export const text = {
-  codeByEmail: 'A code by email',
-  added: (day: string) => `Added ${day}`,
-  lastUsed: (when: string) => `Last used ${when}`,
-  linked: (day: string) => `Linked ${day}`,
-  here: (day: string) => `${device.This} · Signed in ${day}`,
-  seen: (when: string, how?: string) => `Last seen ${when}${how === undefined ? '' : ` · signed in ${how}`}`,
-  browser: 'In a browser',
-  aComputer: 'A computer',
-}
+export const text = words.app.connections.cloudAccount
+
+const METHOD_WORDS: Readonly<Record<string, string>> = text.methods
 
 /** The ways in as rows: the passkeys, then the code by email, then the accounts elsewhere. */
 export const wayRows = (ways: CloudSignInWays, now: Date = new Date()): ReadonlyArray<SignInWay> => [
@@ -110,7 +96,12 @@ export const placeRows = (places: ReadonlyArray<CloudPlace>, now: Date = new Dat
     .map((place): SignedInPlace => {
       const how = place.method === undefined || place.method === 'unknown' ? undefined : METHOD_WORDS[place.method]
       if (place.here)
-        return { id: place.id, kind: 'here', title: place.device ?? device.This, note: text.here(dayOf(place.signedInAt, false, now)) }
+        return {
+          id: place.id,
+          kind: 'here',
+          title: place.device ?? device.This,
+          note: text.here(device.This, dayOf(place.signedInAt, false, now)),
+        }
       return place.via === 'browser'
         ? { id: place.id, kind: 'browser', title: text.browser, note: text.seen(ago(place.lastSeenAt, now), how) }
         : { id: place.id, kind: 'app', title: place.device ?? text.aComputer, note: text.seen(ago(place.lastSeenAt, now), how) }

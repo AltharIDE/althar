@@ -9,7 +9,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { normalize } from '../../src/connection/events'
 import { childEnvironment } from '../../src/processes/process'
 import { agents } from '../../src/registry/registry'
-import { skillsIn } from '../../src/servers/skills'
+import { skillsFoundIn, skillsIn } from '../../src/servers/skills'
 
 /*
  * The person's skills passed through to each agent (DEV-188), up to what
@@ -29,7 +29,7 @@ const skill = (root: string, name: string) => {
 }
 
 describe('what an agent could see', () => {
-  it('is what Claude Code says: the skills among its commands, with their files, and not its built-in commands', () => {
+  it('is what Claude Code says: the skills among its commands, with their files, beside every command it lists', () => {
     assert.deepStrictEqual(
       update({
         sessionUpdate: 'available_commands_update',
@@ -42,7 +42,13 @@ describe('what an agent could see', () => {
         ],
       }),
       {
-        _tag: 'SkillsSeen',
+        _tag: 'CommandsSeen',
+        commands: [
+          { name: 'mine', said: '/mine', description: 'A fixture', skill: true },
+          { name: 'ours', said: '/ours', description: 'A fixture', skill: true },
+          { name: 'compact', said: '/compact', description: 'Compact', skill: false },
+          { name: 'simplify', said: '/simplify', description: 'Simplify', skill: true },
+        ],
         skills: [
           { name: 'mine', path: '/h/.claude/skills/mine/SKILL.md' },
           { name: 'ours', path: '/r/.claude/skills/ours/SKILL.md' },
@@ -51,7 +57,7 @@ describe('what an agent could see', () => {
     )
   })
 
-  it('is what Codex says, without its `$` or the skills it unpacks for itself', () => {
+  it('is what Codex says, without its `$` or the skills it unpacks for itself, which it lists named as it names them', () => {
     assert.deepStrictEqual(
       update({
         sessionUpdate: 'available_commands_update',
@@ -64,7 +70,14 @@ describe('what an agent could see', () => {
         ],
       }),
       {
-        _tag: 'SkillsSeen',
+        _tag: 'CommandsSeen',
+        commands: [
+          { name: 'plan', said: '/plan', description: 'Plan', skill: false },
+          { name: 'ours', said: '$ours', description: 'A fixture', skill: true },
+          { name: 'mine', said: '$mine', description: 'A fixture', skill: true },
+          { name: 'old', said: '$old', description: 'A fixture', skill: true },
+          { name: 'imagegen', said: '$imagegen', description: 'Images', skill: true },
+        ],
         skills: [
           { name: 'ours', path: '/r/.agents/skills/ours/SKILL.md' },
           { name: 'mine', path: '/h/.agents/skills/mine/SKILL.md' },
@@ -74,15 +87,48 @@ describe('what an agent could see', () => {
     )
   })
 
-  it("says nothing where an agent's commands don't say which are skills, as OpenCode's don't", () => {
-    for (const availableCommands of [
-      [
-        { name: 'person-opencode', description: 'A fixture' },
-        { name: 'init', description: 'Init' },
-      ],
-      [],
-    ])
-      assert.strictEqual(update({ sessionUpdate: 'available_commands_update', availableCommands })._tag, 'Other')
+  it("says no skills where an agent's commands don't say which are, as OpenCode's don't, and keeps its commands all the same", () => {
+    assert.deepStrictEqual(
+      update({
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [
+          { name: 'person-opencode', description: 'A fixture' },
+          { name: 'init', description: '' },
+          // As Claude Code names a skill an MCP server offers.
+          { name: 'docs:search', description: 'Search the docs (MCP)' },
+        ],
+      }),
+      {
+        _tag: 'CommandsSeen',
+        commands: [
+          { name: 'person-opencode', said: '/person-opencode', description: 'A fixture', skill: false },
+          { name: 'init', said: '/init', skill: false },
+          { name: 'docs:search', said: '/docs:search', description: 'Search the docs (MCP)', skill: false },
+        ],
+      },
+    )
+    assert.deepStrictEqual(update({ sessionUpdate: 'available_commands_update', availableCommands: [] }), {
+      _tag: 'CommandsSeen',
+      commands: [],
+    })
+  })
+
+  it("finds Claude Code's and Codex's in the folders they read, for the composer before a session says, Codex's named by `$`", () => {
+    const home = mkdtempSync(join(tmpdir(), 'althar-skills-home-'))
+    const repository = mkdtempSync(join(tmpdir(), 'althar-skills-repository-'))
+    mkdirSync(join(repository, '.git'))
+    skill(join(home, '.claude', 'skills'), 'person-claude')
+    skill(join(repository, '.claude', 'skills'), 'repo-claude')
+    skill(join(home, '.agents', 'skills'), 'person-agents')
+    skill(join(home, '.codex', 'skills'), 'person-codex')
+    skill(join(repository, '.agents', 'skills'), 'repo-agents')
+    const at = { env: {}, homeDir: home, cwd: repository }
+    const found = (id: 'claude-code' | 'codex') =>
+      skillsFoundIn(agents[id].skillsKeptIn?.(at) ?? [], agents[id].strategy.skillsSaidBy)
+        .map(({ said, description }) => `${said} ${description ?? ''}`)
+        .toSorted()
+    assert.deepStrictEqual(found('claude-code'), ['/person-claude A fixture.', '/repo-claude A fixture.'])
+    assert.deepStrictEqual(found('codex'), ['$person-agents A fixture.', '$person-codex A fixture.', '$repo-agents A fixture.'])
   })
 
   it("finds OpenCode's in the folders it reads: the person's, its config home's among them, and the repository's up to its root", () => {

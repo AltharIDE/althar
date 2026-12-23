@@ -1,5 +1,7 @@
 import { Fragment, type KeyboardEvent, memo, type MouseEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { DiffLineKind, unreachable } from '../../foundations/vocabulary'
 import { CHUNK, chunkOf, useNear, widthOf } from '../../lib/code/chunks'
 import { cssVars } from '../../lib/dom/cssVars'
@@ -37,24 +39,9 @@ export interface DiffPick {
   readonly to: number
 }
 
-export interface DiffText {
-  /** The group's name, when no label is given. */
-  changes: string
-  added: string
-  removed: string
-  /** A folded stretch of unchanged lines, which opens in place. */
-  unchanged: (count: number) => string
-  /** A line's number, where lines can be picked: picks it, to comment on. */
-  pick: (line: number, removed: boolean) => string
-}
+export type DiffText = Words['kit']['thread']['diff']
 
-export const diffText: DiffText = {
-  changes: 'Changes',
-  added: 'added',
-  removed: 'removed',
-  unchanged: (count) => (count === 1 ? 'Show 1 unchanged line' : `Show ${count} unchanged lines`),
-  pick: (line, removed) => (removed ? `Comment on removed line ${line}` : `Comment on line ${line}`),
-}
+export const diffText: DiffText = words.kit.thread.diff
 
 export type DiffProps = RootProps<
   'div',

@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Decision } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -8,7 +10,7 @@ import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { NoteForm, type NoteFormText } from '../../primitives/NoteForm/NoteForm'
-import { offersFor, type PermissionAnswer, type PermissionRequest, permissionText, scopeChoices } from './Permission'
+import { offersFor, type PermissionAnswer, type PermissionRequest, scopeChoices } from './Permission'
 import s from './Permission.module.css'
 
 /*
@@ -19,35 +21,12 @@ import s from './Permission.module.css'
  * which opens a note in place of the buttons.
  */
 
-export interface PermissionAnswersText {
-  allowOnce: string
-  deny: string
-  /** The button that opens the rest, and its menu's name. */
-  more: string
-  /** Each "always", by what it covers: commands starting “bun test”, this exact command, its kind. */
-  alwaysAllow: (scope: string) => string
-  neverAllow: (scope: string) => string
-  denyWithNote: string
-  /** Where an "always" goes, under the menu. */
-  kept: (project: string) => string
-  exact: string
-  prefix: (prefix: string) => string
+export type PermissionAnswersText = Omit<Words['kit']['thread']['permissionAnswers'], 'note'> & {
   /** The note that says what to do instead. */
   note: Partial<NoteFormText>
 }
 
-export const permissionAnswersText: PermissionAnswersText = {
-  allowOnce: 'Allow once',
-  deny: 'Deny',
-  more: 'More answers',
-  alwaysAllow: (scope) => `Always allow ${scope}`,
-  neverAllow: (scope) => `Never allow ${scope}`,
-  denyWithNote: 'Deny, and say what to do instead',
-  kept: (project) => `Kept in ${project}’s rules`,
-  exact: permissionText.exact,
-  prefix: permissionText.prefixOption,
-  note: { placeholder: permissionText.insteadPlaceholder, submit: permissionText.deny },
-}
+export const permissionAnswersText: PermissionAnswersText = words.kit.thread.permissionAnswers
 
 export type PermissionAnswersProps = RootProps<
   'div',
@@ -85,9 +64,9 @@ export function PermissionAnswers({ request, project, onAnswer, className, text,
       </div>
     )
 
-  const words = { exact: t.exact, prefix: t.prefix }
-  const always = offers.includes(Decision.AllowAlways) ? scopeChoices(request, Decision.AllowAlways, words) : []
-  const never = offers.includes(Decision.DenyAlways) ? scopeChoices(request, Decision.DenyAlways, words) : []
+  const scopeWords = { exact: t.exact, prefix: t.prefix }
+  const always = offers.includes(Decision.AllowAlways) ? scopeChoices(request, Decision.AllowAlways, scopeWords) : []
+  const never = offers.includes(Decision.DenyAlways) ? scopeChoices(request, Decision.DenyAlways, scopeWords) : []
   return (
     <div className={cx(s.answers, className)} {...rest}>
       <Button size="small" onClick={() => onAnswer({ decision: Decision.Deny, cmd, note: '' })}>

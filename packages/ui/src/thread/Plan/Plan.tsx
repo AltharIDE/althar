@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { PlanState, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -12,20 +14,9 @@ export interface PlanStep {
   state: PlanState
 }
 
-export interface PlanText {
-  title: string
-  progress: (done: number, total: number) => string
-  updated: (when: string) => string
-  /** Each entry's state, read after it. */
-  state: Record<PlanState, string>
-}
+export type PlanText = Words['kit']['thread']['plan']
 
-export const planText: PlanText = {
-  title: 'Plan',
-  progress: (done, total) => `${done} of ${total}`,
-  updated: (when) => `updated ${when}`,
-  state: { [PlanState.Done]: 'done', [PlanState.Running]: 'in progress', [PlanState.Queued]: 'to do' },
-}
+export const planText: PlanText = words.kit.thread.plan
 
 export type PlanProps = RootProps<
   'section',

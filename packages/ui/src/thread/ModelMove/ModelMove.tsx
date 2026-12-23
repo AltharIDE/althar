@@ -1,3 +1,5 @@
+import { datesIn, type Words, words } from '@althar/words'
+
 import { AltharLine } from '../AltharLine/AltharLine'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 
@@ -8,26 +10,16 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
  * Undo.
  */
 
-export interface ModelMoveText {
-  moved: (to: string, percent: number, plan: string, window: string, until: string) => string
-  keep: (from: string) => string
-  back: (from: string) => string
-  undo: string
-}
+export type ModelMoveText = Words['kit']['thread']['modelMove']
 
-export const modelMoveText: ModelMoveText = {
-  moved: (to) => `Moved to ${to}.`,
-  keep: (from) => `Keep ${from}`,
-  back: (from) => `${from} from the next turn.`,
-  undo: 'Undo',
-}
+export const modelMoveText: ModelMoveText = words.kit.thread.modelMove
 
 /** When a plan resets, as the line says it: the weekday where it is within the week, else the day and month. */
 export const resetDay = (iso: string | null, now: Date = new Date()): string => {
   if (iso === null || Number.isNaN(new Date(iso).getTime())) return ''
   const at = new Date(iso)
   const soon = at.getTime() - now.getTime() < 6 * 24 * 60 * 60 * 1000
-  return at.toLocaleDateString(undefined, soon ? { weekday: 'long' } : { day: 'numeric', month: 'long' })
+  return at.toLocaleDateString(datesIn, soon ? { weekday: 'long' } : { day: 'numeric', month: 'long' })
 }
 
 export interface ModelMoveProps {

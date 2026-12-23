@@ -1,7 +1,7 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{self, Read},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{FileExt, MetadataExt},
     path::{Path, PathBuf},
 };
 
@@ -17,13 +17,17 @@ use rustix::{
 use crate::{
     agent::{CHUNK_BYTES, Sender, send},
     wire::{
-        AgentFileChunk, AgentFileList, AgentFileListing, AgentFilePut, AgentFileRef,
+        AgentFileChunk, AgentFileList, AgentFileListing, AgentFilePart, AgentFilePut, AgentFileRef,
         AgentFileRequest, AgentFileResult, AgentListedFile,
         agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// The most of a file sent as one part of it, however large the whole is.
+const MAX_PART: u32 = 2 * 1024 * 1024;
+/// How many times a part is read again where the file changes meanwhile.
+const PART_READS: usize = 3;
 /// The most files a listing says, and how deep it goes: a canvas's folder, not a repository's.
 const MAX_LISTED: usize = 512;
 const MAX_DEPTH: usize = 16;
@@ -194,7 +198,7 @@ fn write_in_checkout(root: &Path, path: &str, bytes: &[u8]) -> io::Result<()> {
 }
 
 /** Opens a fixed file beneath the authenticated checkout without following links. */
-pub(crate) fn read_in_checkout(root: &Path, path: &str) -> io::Result<Vec<u8>> {
+fn open_in_checkout(root: &Path, path: &str) -> io::Result<(File, std::fs::Metadata)> {
     let checkout = openat2(
         CWD,
         root,
@@ -209,9 +213,65 @@ pub(crate) fn read_in_checkout(root: &Path, path: &str) -> io::Result<Vec<u8>> {
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS,
     )?;
-    let mut file = File::from(source);
-    let before = file.metadata()?;
-    if !before.is_file() || before.nlink() != 1 || before.len() > MAX_BYTES {
+    let file = File::from(source);
+    let about = file.metadata()?;
+    if !about.is_file() || about.nlink() != 1 {
+        return Err(invalid());
+    }
+    Ok((file, about))
+}
+
+/// What tells a file's bytes from those it has once it is changed, or another file takes its place.
+fn version_of(about: &std::fs::Metadata) -> String {
+    format!(
+        "{}-{}-{}-{}",
+        about.ino(),
+        about.len(),
+        about.ctime(),
+        about.ctime_nsec()
+    )
+}
+
+/// A part of a file, with how large the whole is and which version of it this is of.
+struct FilePart {
+    bytes: Vec<u8>,
+    total: u64,
+    version: String,
+}
+
+fn read_part(root: &Path, path: &str, part: &AgentFilePart) -> io::Result<FilePart> {
+    checked_path(path)?;
+    if part.length == 0 || part.length > MAX_PART {
+        return Err(invalid());
+    }
+    for _ in 0..PART_READS {
+        let (file, before) = open_in_checkout(root, path)?;
+        let total = before.len();
+        let length = total
+            .saturating_sub(part.offset)
+            .min(u64::from(part.length));
+        let mut bytes = vec![0; length as usize];
+        match file.read_exact_at(&mut bytes, part.offset) {
+            Ok(()) => {}
+            // Cut short as it was read: read again, as it is now.
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => continue,
+            Err(error) => return Err(error),
+        }
+        let version = version_of(&before);
+        if version_of(&file.metadata()?) == version {
+            return Ok(FilePart {
+                bytes,
+                total,
+                version,
+            });
+        }
+    }
+    Err(invalid())
+}
+
+pub(crate) fn read_in_checkout(root: &Path, path: &str) -> io::Result<Vec<u8>> {
+    let (mut file, before) = open_in_checkout(root, path)?;
+    if before.len() > MAX_BYTES {
         return Err(invalid());
     }
     let mut contents = Vec::with_capacity(before.len() as usize);
@@ -330,11 +390,13 @@ pub(crate) async fn send_listing(
                 file,
                 unavailable: false,
                 files,
+                problem: String::new(),
             },
             Err(_) => AgentFileListing {
                 file,
                 unavailable: true,
                 files: Vec::new(),
+                problem: String::new(),
             },
         }),
     )
@@ -349,12 +411,23 @@ pub(crate) async fn send_file(
     let file = request.file;
     let contents = tokio::task::spawn_blocking(move || {
         let root = root.ok_or_else(invalid)?;
-        read_file(&root, &request.relative_path)
+        match &request.part {
+            Some(part) => read_part(&root, &request.relative_path, part),
+            None => read_file(&root, &request.relative_path).map(|bytes| FilePart {
+                bytes,
+                total: 0,
+                version: String::new(),
+            }),
+        }
     })
     .await
     .map_err(io::Error::other)?;
-    let bytes = match contents {
-        Ok(bytes) => bytes,
+    let FilePart {
+        bytes,
+        total,
+        version,
+    } = match contents {
+        Ok(part) => part,
         Err(_) => {
             return send(
                 &outgoing,
@@ -377,6 +450,8 @@ pub(crate) async fn send_file(
             unavailable: false,
             size: bytes.len() as u32,
             sha256: digest,
+            total,
+            version,
         }),
     )
     .await?;
@@ -387,6 +462,82 @@ pub(crate) async fn send_file(
                 file: file.clone(),
                 data: piece.to_vec(),
             }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Where a run's canvases are kept, beneath its folder: a repository set's, above its repositories.
+const CANVASES: &str = ".althar/canvases";
+
+/// Why a run's canvases couldn't be listed, as its home is told: nothing where there is no canvases' folder at all, so
+/// the home keeps its own; else why, so it keeps the run. A file or folder gone beneath one that is there, as the listing
+/// walked it, is a listing that failed, not a folder that isn't there.
+fn canvases_problem(error: &io::Error, root: Option<&Path>) -> String {
+    let absent = error.kind() == io::ErrorKind::NotFound
+        && root.is_some_and(|root| {
+            matches!(fs::symlink_metadata(root.join(CANVASES)), Err(gone) if gone.kind() == io::ErrorKind::NotFound)
+        });
+    match error.kind() {
+        _ if absent => String::new(),
+        io::ErrorKind::FileTooLarge => {
+            "The task’s canvases there hold too many files to send at once.".to_owned()
+        }
+        _ => "The worker couldn’t list the task’s canvases there.".to_owned(),
+    }
+}
+
+/// Sends a run's canvases home as its home reconciles it (`AgentRunReconcile.canvases`): their listing, then each file it
+/// listed, in order, all with the one reference the home gave. Unavailable where there is no such folder; where there is
+/// and it can't be listed whole (too many files, too deep, unreadable), unavailable with why, so its home keeps the run.
+pub(crate) async fn send_canvases(
+    outgoing: Sender,
+    root: Option<PathBuf>,
+    file: AgentFileRef,
+) -> io::Result<()> {
+    let listed = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || list_files(&root.ok_or_else(invalid)?, CANVASES))
+            .await
+            .map_err(io::Error::other)?
+    };
+    let files = match listed {
+        Ok(files) => files,
+        Err(error) => {
+            let problem = canvases_problem(&error, root.as_deref());
+            return send(
+                &outgoing,
+                WorkerMessage::FileListing(AgentFileListing {
+                    file: Some(file),
+                    unavailable: true,
+                    files: Vec::new(),
+                    problem,
+                }),
+            )
+            .await;
+        }
+    };
+    send(
+        &outgoing,
+        WorkerMessage::FileListing(AgentFileListing {
+            file: Some(file.clone()),
+            unavailable: false,
+            files: files.clone(),
+            problem: String::new(),
+        }),
+    )
+    .await?;
+    for listed in files {
+        send_file(
+            outgoing.clone(),
+            root.clone(),
+            AgentFileRequest {
+                file: Some(file.clone()),
+                workspace_id: String::new(),
+                relative_path: format!("{CANVASES}/{}", listed.path),
+                part: None,
+            },
         )
         .await?;
     }
@@ -522,6 +673,7 @@ mod tests {
             file: Some(file()),
             unavailable: true,
             files: Vec::new(),
+            problem: String::new(),
         });
         assert_eq!(
             said(frames),
@@ -531,6 +683,7 @@ mod tests {
                     unavailable: false,
                     size: bytes.len() as u32,
                     sha256: sha256(&bytes),
+                    ..Default::default()
                 }),
                 chunk(&bytes[..CHUNK_BYTES]),
                 chunk(&bytes[CHUNK_BYTES..]),
@@ -543,6 +696,7 @@ mod tests {
                         path: "a.txt".into(),
                         size: 1,
                     }],
+                    problem: String::new(),
                 }),
                 no_listing.clone(),
                 no_listing,
@@ -553,6 +707,109 @@ mod tests {
         drop(frames);
         let gone = send_file(outgoing, Some(root), request("work.bin")).await;
         assert!(gone.is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_a_runs_canvases_or_says_why_it_couldnt_list_them() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let listing = |frames: Vec<WorkerMessage>| match frames.into_iter().next() {
+            Some(WorkerMessage::FileListing(listing)) => listing,
+            _ => panic!("No listing came first"),
+        };
+        // No canvases' folder: unavailable, with no problem, so its home keeps its own.
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let none = listing(said(frames));
+        assert!(none.unavailable && none.problem.is_empty());
+        // One it lists whole: its listing, then each file.
+        write_file(&root, ".althar/canvases/flow/index.html", b"<p>drawn</p>")?;
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let frames = said(frames);
+        assert_eq!(frames.len(), 3);
+        let listed = listing(frames);
+        assert!(!listed.unavailable);
+        assert_eq!(listed.files[0].path, "flow/index.html");
+        // One too large to list whole: unavailable, saying why, so its home keeps the run rather than lose them.
+        for at in 0..=MAX_LISTED {
+            write_file(
+                &root,
+                &format!(".althar/canvases/many/{at}.html"),
+                b"<p></p>",
+            )?;
+        }
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let refused = listing(said(frames));
+        assert!(refused.unavailable);
+        assert!(refused.problem.contains("too many files"));
+        // Something gone beneath a canvases' folder that is there, as the listing walked it: it failed, and says so.
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        assert!(canvases_problem(&gone, Some(&root)).contains("couldn’t list"));
+        assert!(canvases_problem(&gone, Some(&root.join("elsewhere"))).is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_a_part_of_a_file_larger_than_a_whole_one_may_be() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let total = MAX_BYTES + 4;
+        let large = File::create(root.join("film.mp4"))?;
+        large.set_len(total)?;
+        large.write_all_at(b"tail", MAX_BYTES)?;
+        assert!(read_file(&root, "film.mp4").is_err());
+
+        let (outgoing, frames) = mpsc::channel(16);
+        let request = AgentFileRequest {
+            file: Some(file()),
+            relative_path: "film.mp4".into(),
+            part: Some(AgentFilePart {
+                offset: MAX_BYTES,
+                length: 100,
+            }),
+            ..Default::default()
+        };
+        send_file(outgoing, Some(root.clone()), request).await?;
+        let version = version_of(&fs::metadata(root.join("film.mp4"))?);
+        assert_eq!(
+            said(frames),
+            [
+                WorkerMessage::FileResult(AgentFileResult {
+                    file: Some(file()),
+                    unavailable: false,
+                    size: 4,
+                    sha256: sha256(b"tail"),
+                    total,
+                    version: version.clone(),
+                }),
+                WorkerMessage::FileChunk(AgentFileChunk {
+                    file: Some(file()),
+                    data: b"tail".to_vec(),
+                }),
+            ]
+        );
+
+        let part = |path: &str, offset, length| {
+            read_part(&root, path, &AgentFilePart { offset, length })
+                .map(|part| (part.bytes.len(), part.total, part.version))
+        };
+        assert_eq!(
+            part("film.mp4", 0, MAX_PART)?,
+            (MAX_PART as usize, total, version.clone())
+        );
+        // Past its end there is none of it, and it says how much there is.
+        assert_eq!(part("film.mp4", total + 1, 8)?, (0, total, version.clone()));
+        assert!(part("film.mp4", 0, 0).is_err());
+        assert!(part("film.mp4", 0, MAX_PART + 1).is_err());
+        assert!(part("../film.mp4", 0, 8).is_err());
+        symlink(root.join("film.mp4"), root.join("linked.mp4"))?;
+        assert!(part("linked.mp4", 0, 8).is_err());
+
+        large.set_len(total + 1)?;
+        assert_ne!(part("film.mp4", 0, 8)?.2, version);
         Ok(())
     }
 

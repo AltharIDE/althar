@@ -1,6 +1,8 @@
 import { RadioGroup } from 'radix-ui'
 import { useEffect, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { cx } from '../../lib/dom/cx'
@@ -11,42 +13,9 @@ import { Popover } from '../../primitives/Popover/Popover'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import s from './ModelPick.module.css'
 
-export interface ModelPickText {
-  /** The popover's name. */
-  label: (owner: string) => string
-  /** The button's name: whose pick it is, then what it shows. */
-  current: (owner: string, model: string, effort: string | null) => string
-  pinned: string
-  effort: string
-  /** The effort in use is the model's default. */
-  isDefault: (model: string) => string
-  /** The effort in use is not the default, which is this. */
-  otherDefault: (level: string) => string
-  makeDefault: string
-  all: string
-  /** The row that takes this model off what it was picked for. */
-  remove: string
-  /** The row that opens everyone on the work, where the pick is one of several: the lead's, of a plan with a review. */
-  team: string
-  /** Going ahead with a pick that asked first, and not. */
-  proceed: string
-  cancel: string
-}
+export type ModelPickText = Words['kit']['composer']['modelPick']
 
-export const modelPickText: ModelPickText = {
-  label: (owner) => `${owner} model and effort`,
-  current: (owner, model, effort) => `${owner}: ${model}${effort ? ` ${effort}` : ''}`,
-  pinned: 'Pinned models',
-  effort: 'Effort',
-  isDefault: (model) => `${model} default`,
-  otherDefault: (level) => `default ${level}`,
-  makeDefault: 'Make this default',
-  all: 'All models',
-  remove: 'Remove from this step',
-  team: 'Change the team…',
-  proceed: 'Switch',
-  cancel: 'Cancel',
-}
+export const modelPickText: ModelPickText = words.kit.composer.modelPick
 
 export interface ModelPickProps {
   /** The model in use. */

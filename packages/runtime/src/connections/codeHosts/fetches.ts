@@ -481,7 +481,7 @@ export class Fetches extends Context.Service<
             // Into the person's repository, which the worktree shares its refs with: Althar's git never runs in the lead's.
             const places = yield* sqlClient<{ name: string; slug: string; repository: string; worktree: string }>`
               SELECT b.display_name AS name, b.slug, l.path AS repository, w.path AS worktree
-              FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+              FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
               JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
               WHERE w.task_id = ${access.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
               ORDER BY b.created_at, b.rowid`.pipe(Effect.orElseSucceed(() => []))
@@ -516,7 +516,7 @@ export class Fetches extends Context.Service<
               got.ref.startsWith('refs/remotes/') && got.branch !== null
                 ? `To work on it: \`git switch -c ${got.branch} ${at} --no-track\`.`
                 : `To look at it: \`git switch --detach ${short}\`.`
-            // Working on a worker, its checkout there has it too, as the home has it now.
+            // Working on a worker, its checkout there has it too, as the workspace has it now.
             const there = yield* bringToWorker(access.taskId, place.worktree, [{ name: got.ref, commit: got.commit }]).pipe(
               Effect.provideService(RuntimeConfig, config),
               Effect.provideService(SqlClient.SqlClient, sqlClient),
@@ -525,7 +525,7 @@ export class Fetches extends Context.Service<
             const fetched = `Fetched ${what} from ${got.remote}: ${at} is at ${short}${subject === '' ? '' : ` (${subject})`}`
             if (there._tag === 'Failure')
               return yield* new ToolRefused({
-                message: `${fetched} on the home, but couldn’t bring it to your checkout on the worker: ${there.failure} Don’t fetch it there yourself: it carries no sign-in.`,
+                message: `${fetched} on the workspace, but couldn’t bring it to your checkout on the worker: ${there.failure} Don’t fetch it there yourself: it carries no sign-in.`,
               })
             return `${fetched}${there.success === null ? '' : ' in your checkout on the worker'}. ${switching}`
           }),

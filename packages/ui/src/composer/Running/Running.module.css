@@ -15,8 +15,10 @@
   color: var(--t-2);
   white-space: nowrap;
   transition:
+    background var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .pill:hover,
 .pill[aria-expanded='true'] {
@@ -27,6 +29,7 @@
 }
 .pill:active {
   background: var(--hover-paper);
+  transform: scale(var(--scale-press));
 }
 .pill:focus-visible {
   outline-offset: 2px;

@@ -2,6 +2,7 @@ import { type ComponentProps, useMemo } from 'react'
 
 import type { OutputSoFar } from '../items/handed'
 import type { Heard } from '../items/heard'
+import { foldLines } from './lines/foldLines'
 import { blocksOf, type Streamed, type ThreadSource } from './thread'
 import { ThreadBlocks } from './ThreadBlocks'
 import { ago, MINUTE, SECOND, useNow } from '../words/time'
@@ -33,6 +34,9 @@ export function LiveBlocks({
   const words = useStreaming(streaming, source.items)
   const printed = usePrinted(outputs, source.items)
   const now = useNow(true, ticking ? SECOND : MINUTE)
-  const blocks = useMemo(() => blocksOf({ ...source, outputs: printed }, words, agoNow, now), [source, printed, words, now])
+  const blocks = useMemo(
+    () => foldLines(blocksOf({ ...source, outputs: printed }, words, agoNow, now), source.items),
+    [source, printed, words, now],
+  )
   return <ThreadBlocks {...shown} blocks={blocks} />
 }

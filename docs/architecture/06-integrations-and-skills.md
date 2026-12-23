@@ -152,13 +152,18 @@ The local MVP therefore uses:
 
 It does not silently create a public tunnel.
 
-A cloud deployment adds a public webhook ingress that:
+A project in Althar Cloud has a workspace that stays up, and its webhooks go to
+that workspace ([the shape](../plans/shape.md)), through an ingress that:
 
 - verifies and durably queues deliveries before acknowledgement;
-- resolves tenant and connection;
+- resolves the project and connection;
 - deduplicates/replays safely;
-- fans into canonical cloud commands;
-- notifies or leases work to local runners where needed.
+- hands each delivery to the project's workspace, which records it as it records
+  what it pulls.
+
+A workspace on the person's own computer keeps to pulling. A relay may later
+forward its webhooks to it, and it still catches up by pulling after a gap
+([automations](../plans/automations.md)).
 
 Webhook availability does not make the external system Althar's command
 authority.
@@ -195,7 +200,7 @@ What isn't alike, as read on 31 October 2026:
 | --- | --- | --- | --- |
 | Running only what failed again | Bitbucket Cloud | A check there is a whole pipeline, and it runs again whole | A new pipeline on the same commit, and the coordinator is told it runs whole |
 | Running a failed check again, and its log (`checkLogs`) | Bitbucket Data Center | Can't: its builds are another service's | Said, with the build's link |
-| A merge queue | GitHub without one on the branch, GitLab without merge trains, Bitbucket Cloud without one, and Data Center | GitHub's and GitLab's are the project's settings, and Data Center has none | Althar's merge line stands in, one merge at a time into each branch (ADR-081, task 5), with auto-merge as its merge on GitLab and on Data Center from 8.15 |
+| A merge queue | GitHub without one on the branch, GitLab without merge trains, Bitbucket Cloud without one, and Data Center | GitHub's and GitLab's are the project's settings, and Data Center has none | Althar's merge line stands in, one merge at a time into each branch (ADR-081, task 5), with auto-merge as its merge on GitHub where the repository allows it, on GitLab, and on Data Center from 8.15 |
 | Reopening a closed one | Bitbucket Cloud | Can't: declining is final | Closing is asked-for there |
 | A draft release | GitLab, Bitbucket Cloud and Data Center | Can't: GitLab's releases have no draft, and Bitbucket has no releases | ADR-081, task 8, publishing as each host does |
 | Approving a run | Bitbucket Cloud and Data Center | Can't: a manual step on Cloud has no API, and Data Center's builds are another service's | The person's press, linked |
@@ -392,7 +397,11 @@ request that names the issue links it.
   queue on the branch, Bitbucket Cloud's (one of its `merge-queues`
   not `INACTIVE`, `DRAINING` or `SUSPENDED`, entered by its merge call,
   which on such a branch queues it; a workspace that won't say has none), GitLab's merge trains
-  (Premium's `merge_trains_enabled`), and auto-merge: GitLab's on every tier (both
+  (Premium's `merge_trains_enabled`), and auto-merge: GitHub's where the
+  repository allows it (`autoMergeAllowed`) and the branch has no queue, by
+  `gh pr merge --auto`'s rule (a pull request whose `mergeStateStatus` is
+  `CLEAN`, `HAS_HOOKS` or `UNSTABLE` merges at once at its head, any other
+  gets `enablePullRequestAutoMerge` at the head read), GitLab's on every tier (both
   `auto_merge` and the older `merge_when_pipeline_succeeds` are sent), Data
   Center's from 8.15 by its `application-properties`. `enqueue` and
   `leaveQueue` enter and leave the queue or train at the head read, and
@@ -1188,11 +1197,11 @@ A pasted token is the fallback everywhere, including for an organisation
 that won't install the GitHub App.
 
 The apps' public ids are build configuration: the desktop builds and the
-home's take them from the repository's variables, and a runtime's own
-environment overrides each. A home offers only the device flows, GitHub's
+workspace's take them from the repository's variables, and a runtime's own
+environment overrides each. A workspace offers only the device flows, GitHub's
 and GitLab's: the code shows in the window attached to it and the person
 approves in any browser. Linear's PKCE comes back to a loopback address,
-which on a home is no browser's, so Linear takes a pasted token there.
+which on a workspace is no browser's, so Linear takes a pasted token there.
 
 Where the GitHub App reaches a repository is asked of GitHub's
 installations for the person, never read from the repository's own
@@ -1292,7 +1301,7 @@ As it stands now:
   their config names, so each of the person's is switched off by name as the
   agent starts: Codex's through `CODEX_CONFIG`, OpenCode's in the config it
   takes from `OPENCODE_CONFIG_CONTENT`. The names are read from each file
-  the agent itself reads: its global and home config, and the project's,
+  the agent itself reads: its global and workspace config, and the project's,
   from the repository's root down to the session's folder. Codex refuses a
   server it can't reach, so each is switched off with its own command or
   URL beside it.
@@ -1433,7 +1442,7 @@ Where each finds them, read from the real agents on 3 November 2026
 
 | Agent | The person's | The repository's | Not read |
 | --- | --- | --- | --- |
-| Claude Code 0.3.316 | its home's `skills`: `~/.claude/skills`, linked into a home Althar makes | `.claude/skills` | `~/.agents/skills`, `.agents/skills` |
+| Claude Code 0.3.316 | its home's `skills`: `~/.claude/skills`, linked into a workspace Althar makes | `.claude/skills` | `~/.agents/skills`, `.agents/skills` |
 | Codex 0.165.0 | `~/.agents/skills` (from Codex 0.95), and its home's `skills`: `~/.codex/skills`, linked likewise | `.agents/skills` (from Codex 0.94) | `~/.claude/skills`, `.claude/skills` |
 | OpenCode 2.2.5, 1.19.5 | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | `.opencode/skills`, `.claude/skills`, `.agents/skills` | |
 
@@ -1442,7 +1451,7 @@ what it doesn't read. In a Flatpak ([ADR-027](../decisions/packaging.md#the-flat
 Codex and a person's own OpenCode run out on the device, with the device's home,
 and read those same folders there. Claude Code and a copy of OpenCode Althar
 downloaded run inside: the four folders are in the sandbox read-only at the same
-paths, so Claude Code's home (`claude-usual` under the profile) links them. A
+paths, so Claude Code's workspace (`claude-usual` under the profile) links them. A
 downloaded OpenCode takes its config home from the sandbox, so Althar names
 `~/.config/opencode/skills` to it by its `skills.paths` setting. Codex older
 than those reads only its home's `skills`, but only a Flatpak runs the person's

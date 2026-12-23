@@ -1,5 +1,8 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { ComputerPhase, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -11,6 +14,7 @@ import { Kbd } from '../../primitives/Kbd/Kbd'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Problem } from '../../primitives/Problem/Problem'
 import { ImageView } from '../Lightbox/Lightbox'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { type ImageRef, useThreadShell } from '../Shell/Shell'
 import s from './ComputerUse.module.css'
 
@@ -23,50 +27,9 @@ import s from './ComputerUse.module.css'
  * ends, the card stays, saying why.
  */
 
-export interface ComputerUseText {
-  /** What the region is called. */
-  label: string
-  /** The card's name. */
-  name: string
-  kicker: string
-  /** What a yes lets it do, with the screen where it may be shared. */
-  scope: (display: boolean) => string
-  /** The keys that stop it from anywhere, where it has them. */
-  stopsIt: string
-  allow: string
-  notNow: string
-  allowed: string
-  declined: string
-  /** The display, as a picture of it is named. */
-  primaryDisplay: string
-  takeOver: string
-  resume: string
-  stop: string
-  /** The last picture it took, of a window by its app or of the display. */
-  latest: (of: string) => string
-  view: (of: string) => string
-}
+export type ComputerUseText = Words['kit']['thread']['computerUse']
 
-export const computerUseText: ComputerUseText = {
-  label: 'Computer use',
-  name: 'Computer use',
-  kicker: 'Asks to use this computer',
-  scope: (display) =>
-    display
-      ? 'It can use any app or window, type and click, and see your screen, until this turn ends.'
-      : 'It can use any app or window, and type and click in them, until this turn ends.',
-  stopsIt: 'stops it',
-  allow: 'Allow for this turn',
-  notNow: 'Not now',
-  allowed: 'Allowed for this turn',
-  declined: 'Not now',
-  primaryDisplay: 'the primary display',
-  takeOver: 'Take over',
-  resume: 'Resume',
-  stop: 'Stop',
-  latest: (of) => `Latest view of ${of}`,
-  view: (of) => `View the latest view of ${of} full size`,
-}
+export const computerUseText: ComputerUseText = words.kit.thread.computerUse
 
 /** What the task asks, once a turn: whether it may use this computer, and why. */
 export interface ComputerAsk {
@@ -192,12 +155,7 @@ function Asking({
         <Button variant="signal" onClick={() => onAnswer?.({ ask: ask.id, allow: true })}>
           {t.allow}
         </Button>
-        {stopKeys !== undefined && (
-          <span className={s.stops}>
-            <Kbd>{stopKeys}</Kbd>
-            {t.stopsIt}
-          </span>
-        )}
+        {stopKeys !== undefined && <span className={s.stops}>{inOrder(t.stopsIt(<Kbd key="keys">{stopKeys}</Kbd>))}</span>}
       </AskFoot>
     </AskCard>
   )
@@ -290,6 +248,7 @@ function Session({
                 <ImageView image={image} className={s.shot} />
               </span>
             )}
+            <SavePicture image={image} className={s.save} />
             <figcaption className={s.caption}>{t.latest(latest.of)}</figcaption>
           </figure>
         )}

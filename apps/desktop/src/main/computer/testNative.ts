@@ -1,9 +1,11 @@
 import type { NativeApp, NativeCall, NativeWindow } from '../../computer/protocol'
 import type { ComputerWorker } from './worker'
 
+/* oxlint-disable althar/worded -- a test fixture’s windows, as the machine’s own apps would name them */
 const FIRST: NativeWindow = { pid: 21, handle: '1', app: 'Writer', title: 'Computer Writer fixture' }
 const SECOND: NativeWindow = { pid: 22, handle: '2', app: 'Reader', title: 'Computer Reader fixture' }
 const THIRD: NativeWindow = { pid: 23, handle: '3', app: 'Planner', title: 'Today' }
+/* oxlint-enable althar/worded */
 const PLANNER: NativeApp = { name: 'Planner', path: '/Applications/Planner.app', bundleId: 'com.example.planner', running: false }
 const PICTURE = {
   mimeType: 'image/png',

@@ -9,6 +9,18 @@
 .chip {
   opacity: 0.55;
 }
+/* on a settings page: a panel, as a section's rows are on, its mark at full strength */
+.panel {
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+.panel .chip {
+  opacity: 1;
+}
 .words {
   display: grid;
   gap: 8px;

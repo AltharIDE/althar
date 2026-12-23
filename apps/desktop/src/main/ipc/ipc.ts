@@ -1,6 +1,6 @@
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type MessagePortMain, type WebContents } from 'electron'
 
-import type { AnswerOf, Asks, CarriedBy, Says, Tells, Unchecked } from '../../channels/channels'
+import type { AnswerOf, Asks, CarriedBy, Reads, Says, Tells, Unchecked } from '../../channels/channels'
 import { localServicesUnavailable } from './policy'
 
 /*
@@ -22,13 +22,23 @@ export const answer = <C extends keyof Asks>(channel: C, handler: Answering<C>) 
 
 /**
  * Answers what a window asks on `channel` only where its home is this computer's, as `onThisComputer` says of its web
- * contents' id; a window on another home is told this computer's files, previews and credentials aren't its (policy.ts).
+ * contents' id; a window on another workspace is told this computer's files, previews and credentials aren't its (policy.ts).
  */
 export const answerLocal = <C extends keyof Asks>(onThisComputer: (id: number) => boolean, channel: C, handler: Answering<C>) =>
   answer(channel, (event, ...args) => {
-    if (!onThisComputer(event.sender.id)) throw new Error(localServicesUnavailable)
+    if (!onThisComputer(event.sender.id)) throw new Error(localServicesUnavailable())
     return handler(event, ...args)
   })
+
+/** Answers what a window's preload reads at once on `channel`, from what main holds: it never waits. */
+export const answerNow = <C extends keyof Reads>(
+  channel: C,
+  handler: (event: IpcMainEvent, ...args: Unchecked<Reads[C]>) => AnswerOf<Reads[C]>,
+) => {
+  ipcMain.on(channel, (event, ...args: Array<unknown>) => {
+    event.returnValue = (handler as (event: IpcMainEvent, ...args: Array<unknown>) => unknown)(event, ...args)
+  })
+}
 
 /** Hears what a window says on `channel`. */
 export const hear = <C extends keyof Says>(channel: C, listener: (event: IpcMainEvent, ...args: Unchecked<Says[C]>) => void) => {

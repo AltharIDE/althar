@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, chooseFolder, launch, openFirstProject, projectSettings, say, still } from './support'
+import { backToWork, chooseFolder, launch, openFirstProject, projectSettings, say, shown, startTask, still } from './support'
 
 /*
  * A project made in a tab of its own, named first and then given its
@@ -57,8 +57,9 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await expect(page.getByRole('heading', { name: 'Refunds v2', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Refunds v2/ })).toBeVisible()
 
-    // Drawn in another ink: the header's mark takes it, and it is kept.
-    await page.getByRole('radio', { name: /^Rose/ }).click()
+    // Drawn in another ink: the header's mark takes it, and it is kept. Its dot may be off the strip's window, where a
+    // click lands on what is beside it, so it is chosen from the keys, as the strip's radios are.
+    await page.getByRole('radio', { name: /^Rose/ }).press('Space')
     await expect(page.getByRole('radio', { name: /^Rose/ })).toBeChecked()
     await expect(
       page.locator('header', { has: page.getByRole('heading', { name: 'Refunds v2', level: 1 }) }).locator('[data-ink]'),
@@ -79,13 +80,11 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     const here = page.getByRole('list', { name: HERE })
     // The name, first in its card; its folder, which ends the same, follows.
     await expect(here.getByText('kestrel-web', { exact: true }).first()).toBeVisible()
-    // The branch its new tasks work toward, a picker on its card.
-    await expect(here.getByRole('button', { name: /^Branch new tasks in kestrel-web work toward: / })).toBeVisible()
+    // It fans into GitHub, where its work goes; kestrel's own work stays here: it has no remote.
     const github = page.getByRole('region', { name: 'GitHub' })
-    await expect(github.getByText('kestrel/web')).toBeVisible()
     await expect(github.getByText('Not connected')).toBeVisible()
-    // Its own work stays here: it has no remote.
-    await expect(page.getByRole('region', { name: 'No remote' }).getByText('kestrel', { exact: true })).toBeVisible()
+    await expect(page.getByText(/^Its work goes to kestrel\/web on GitHub\./)).toBeAttached()
+    await expect(page.getByText(/^Its work stays on /)).toBeAttached()
     await page.screenshot({ path: 'test-results/project-repositories.png', animations: 'disabled' })
     // GitHub's own walk, over the page: a token, pasted, and what it can do. The fake GitHub has no kestrel/web, which the check
     // says; connected as it is, the walk closes.
@@ -105,11 +104,15 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     // The page hears it, and says who Althar is there.
     await expect(github.getByText('Connected as you')).toBeVisible()
     await page.screenshot({ path: 'test-results/project-repositories-connected.png', animations: 'disabled' })
-    await here.getByRole('button', { name: 'More for kestrel-web' }).click()
-    await page.getByRole('menuitem', { name: /Leave out of Refunds v2/ }).click()
+    // Its own page: the branch its new tasks work toward, and leaving it out.
+    await here.getByRole('button', { name: /^kestrel-web/ }).click()
+    await expect(page.getByRole('button', { name: /^Work toward in kestrel-web: / })).toBeVisible()
+    await page.screenshot({ path: 'test-results/project-repository.png', animations: 'disabled' })
+    await page.getByRole('button', { name: 'Leave kestrel-web out of the project' }).click()
     await expect(here.getByText('kestrel-web', { exact: true })).toHaveCount(0)
-    // The last one stays: with no remote, it has nothing more to offer.
-    await expect(here.getByRole('button', { name: /More for/ })).toBeHidden()
+    // The last one stays: its page has no way to leave it out.
+    await here.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('button', { name: /^Leave/ })).toHaveCount(0)
     // Back to its work.
     await backToWork(page)
     await expect(page.getByRole('textbox', { name: 'Tell the coordinator something' })).toBeVisible()
@@ -200,6 +203,67 @@ test('makes a project in a tab of its own: named first, then its folders, found 
     await expect(page.getByRole('heading', { name: 'Northwind', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Scratch/ })).toHaveCount(0)
     // Home's, Althar's own, and the projects': kestrel and Northwind.
+    await expect(tabs.getByRole('listitem')).toHaveCount(4)
+  } finally {
+    await electronApp.close()
+  }
+})
+
+test('brings a removed project back as its folder is added again: as it was, with its task, its conversation saying so', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const kestrel = repository(home, 'kestrel')
+  const ops = repository(home, 'ops')
+  const { electronApp, page } = await launch(home)
+  const tabs = page.getByRole('navigation', { name: 'Projects' })
+  /** A new project in a tab of its own, from a folder chosen, as the person makes one, up to Create. */
+  const chosen = async (name: string, path: string) => {
+    await tabs.getByRole('button', { name: 'New project' }).click()
+    await page.getByRole('textbox', { name: 'Name' }).fill(name)
+    await page
+      .getByRole('radiogroup', { name: 'Where its code comes from' })
+      .getByRole('radio', { name: /^A folder/ })
+      .click()
+    await chooseFolder(electronApp, path)
+    await page.getByRole('button', { name: 'Choose a folder…' }).click()
+    await expect(page.getByRole('region', { name: 'Its folders' }).getByText(basename(path), { exact: true })).toBeVisible()
+  }
+  try {
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    // A task its lead finished, and another project, so the window keeps its tabs once kestrel goes.
+    await startTask(page, 'Add a retry to the checkout call')
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await chosen('Ops', ops)
+    await page.getByRole('button', { name: /^Create Ops/ }).click()
+    await expect(page.getByRole('heading', { name: 'Ops', level: 1 })).toBeVisible()
+
+    // Removed from its settings: the dialog says adding its folder again brings it back.
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await projectSettings(page, 'General')
+    await page.getByRole('navigation', { name: 'Project settings' }).getByRole('button', { name: 'Remove from Althar…' }).click()
+    const remove = page.getByRole('dialog', { name: 'Remove kestrel from Althar?' })
+    await expect(remove.getByText(/Its conversation and tasks go until you add its folder again\./)).toBeVisible()
+    await page.screenshot({ path: 'test-results/project-back-remove.png', animations: 'disabled' })
+    await remove.getByRole('button', { name: 'Remove project' }).click()
+    await expect(tabs.getByRole('button', { name: /^kestrel/ })).toBeHidden()
+
+    // Its folder added as a new project, under another name: the tab says kestrel comes back instead, before Create, and it
+    // does, as it was, the tab opening on it.
+    await chosen('Payments', kestrel)
+    await expect(
+      page.getByText('kestrel was removed from Althar. It comes back as it was, with its own name, colour and settings.'),
+    ).toBeVisible()
+    await page.screenshot({ path: 'test-results/project-back-readd.png', animations: 'disabled' })
+    await page.getByRole('button', { name: /^Bring back kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await expect(tabs.getByRole('button', { name: /^kestrel/ })).toHaveAttribute('aria-current', 'page')
+    await expect(tabs.getByRole('button', { name: /^Payments/ })).toHaveCount(0)
+    await backToWork(page)
+    await expect(shown(page, 'Back in Althar: you added its folder again.')).toBeVisible()
+    await expect(shown(page, 'Add a retry to the checkout call').first()).toBeVisible()
+    await still(page)
+    await page.screenshot({ path: 'test-results/project-back.png', animations: 'disabled' })
+    // Home's, Althar's own, and the projects': Ops and kestrel, once each.
     await expect(tabs.getByRole('listitem')).toHaveCount(4)
   } finally {
     await electronApp.close()

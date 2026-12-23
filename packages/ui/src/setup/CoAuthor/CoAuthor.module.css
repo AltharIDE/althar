@@ -109,7 +109,7 @@
   color: var(--t-1);
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color var(--base) var(--ease);
+  transition: color var(--fast) var(--ease);
 }
 /* off, the line is what would be added */
 .off .trailer {

@@ -87,8 +87,12 @@ test('sets up a project from folders that aren’t repositories yet, and refuses
     expect(readFileSync(join(tidepool, '.gitignore'), 'utf8')).toContain('.env')
     await shoot(page, '04-folder-files-made')
 
-    // Its settings say its code stays here, and offer to put it on a host, from where it says so.
+    // Its settings say its code stays here, and its page offers to put it on a host, from where it says so.
     await projectSettings(page, 'Code and issues')
+    await page
+      .getByRole('region', { name: 'Repositories' })
+      .getByRole('button', { name: /^tidepool/ })
+      .click()
     await page.getByRole('button', { name: 'Push to…' }).click()
     await expect(page.getByRole('menuitem', { name: 'Connect GitHub…' })).toBeVisible()
     await shoot(page, '04b-settings-push-to')

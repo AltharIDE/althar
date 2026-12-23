@@ -13,8 +13,8 @@ import { pictureAsked } from './pictureAddress'
  * window doesn't draw isn't served. Asked for a width, a smaller copy is
  * made once and kept beside the store, so a thread of large screenshots
  * decodes small pictures, and the full one only when it opens. A window
- * paired with a home is served the same way, from a store of that home's
- * own here, which fetches what it doesn't hold through the home's connection.
+ * paired with a workspace is served the same way, from a store of that workspace's
+ * own here, which fetches what it doesn't hold through the workspace's connection.
  */
 
 /** Makes a smaller copy of a picture, as wide as asked; null where it is no wider already, or can't be made. */
@@ -53,7 +53,7 @@ const keepCopy = async (folder: string, name: string, bytes: Buffer) => {
 }
 
 /**
- * Where a picture the store doesn't hold comes from: a home's, asked through its connection, for a window paired with it.
+ * Where a picture the store doesn't hold comes from: a workspace's, asked through its connection, for a window paired with it.
  * Null where it has none either.
  */
 export type FetchPicture = (digest: string) => Promise<Buffer | null>
@@ -72,7 +72,7 @@ const fetched = async (root: string, digest: string, fetch: FetchPicture) => {
 
 /**
  * The picture an address asks for, from the store at `root`, or 404 for anything else. With `fetch`, one the store
- * doesn't hold is fetched, as a window paired with a home has its pictures from the home, and kept there after.
+ * doesn't hold is fetched, as a window paired with a workspace has its pictures from the workspace, and kept there after.
  */
 export const servePicture =
   (root: string, resize: Resize, fetch?: FetchPicture) =>

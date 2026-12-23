@@ -73,7 +73,7 @@ const rewrite = (root: string, worktree: string, onto: 'rebase' | 'reset', kept 
 const baseOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM workspaces WHERE task_id = ${taskId}`
+    const [row] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM folders WHERE task_id = ${taskId}`
     return row?.baseCommit ?? null
   })
 
@@ -116,8 +116,8 @@ describe('a task after a history rewrite of its base', () => {
         (busy) => !busy,
       )
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-      return { projectId: project.projectId, taskId: task.taskId, threadId: task.threadId, path: workspace?.path ?? '' }
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+      return { projectId: project.projectId, taskId: task.taskId, threadId: task.threadId, path: folder?.path ?? '' }
     })
 
   it.live('finds its base again where its branch meets main, says so, and opens its pull request', () => {
@@ -156,7 +156,7 @@ describe('a task after a history rewrite of its base', () => {
       const task = yield* finished(working)
       // The person commits a tweak in its worktree after the plan, which waits for Ship.
       git(task.path, 'commit', '-q', '--allow-empty', '-m', 'Retry twice')
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       const old = rewrite(working, task.path, 'rebase')
       git(working, 'push', '-q', '--force', bare, 'main')
       git(task.path, 'push', '-q', '--force', bare, `HEAD~1:refs/heads/${BRANCH}`)
@@ -206,8 +206,8 @@ describe('a task after a history rewrite of its base', () => {
       )
       assert.lengthOf(github.changes, 0)
       // Meanwhile the history is rewritten and force-pushed, the task's branch with it.
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-      const path = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+      const path = folder?.path ?? ''
       const old = rewrite(working, path, 'rebase')
       git(working, 'push', '-q', '--force', bare, 'main')
       git(path, 'push', '-q', '--force', bare, `HEAD:refs/heads/${BRANCH}`)
@@ -239,12 +239,12 @@ describe('a task after a history rewrite of its base', () => {
         title: 'Add a retry',
       })
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
       const queries = yield* Queries
       const mergedOf = Effect.map(queries.thread(task.threadId, {}), (snapshot) => snapshot.task.merged)
       assert.deepStrictEqual(yield* mergedOf, [])
       // It never started: after the rewrite its branch sits on the new main, with nothing of its own.
-      rewrite(root, workspace?.path ?? '', 'reset')
+      rewrite(root, folder?.path ?? '', 'reset')
       assert.deepStrictEqual(yield* mergedOf, [])
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime()))))
   })
@@ -267,7 +267,7 @@ describe('a task after a history rewrite of its base', () => {
       })
       const sql = yield* SqlClient.SqlClient
       const [row] = yield* sql<{ path: string; slug: string; repository: string }>`
-        SELECT w.path, k.slug, b.slug AS repository FROM workspaces w JOIN tasks k ON k.id = w.task_id
+        SELECT w.path, k.slug, b.slug AS repository FROM folders w JOIN tasks k ON k.id = w.task_id
         JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
       return {
         root,
@@ -349,10 +349,10 @@ describe('a task after a history rewrite of its base', () => {
         title: 'Add a retry',
       })
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-      const path = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+      const path = folder?.path ?? ''
       // It started from the fork's main; since then the project sends a fork's pull requests to the repository it came from.
-      yield* sql`UPDATE workspaces SET base_ref = 'origin/main' WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET base_ref = 'origin/main' WHERE task_id = ${task.taskId}`
       yield* sql`UPDATE repository_bindings SET change_target = 'upstream'`
       commit(path)
       const old = rewrite(root, path, 'rebase')
@@ -404,7 +404,7 @@ describe('finding a base after history changes', () => {
       })
       const original = yield* baseOf(task.taskId)
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE workspaces SET path = ${join(tmpdir(), task.taskId, 'missing')} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET path = ${join(tmpdir(), task.taskId, 'missing')} WHERE task_id = ${task.taskId}`
       const { deviceId, personId } = yield* Instance
       assert.deepStrictEqual(yield* findBasesAgain({ deviceId }, personId, { always: true }), [])
       assert.strictEqual(yield* baseOf(task.taskId), original)

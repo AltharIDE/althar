@@ -44,11 +44,11 @@
   min-height: 0;
   overflow: hidden;
   opacity: 0;
-  transition: opacity 160ms var(--ease);
+  transition: opacity var(--exit) var(--ease-out);
 }
 .rest[data-state='open'] > .restInner {
   opacity: 1;
-  transition: opacity 240ms var(--ease) 60ms;
+  transition: opacity var(--enter) var(--ease-out) 60ms;
 }
 /* the gap a block would have had from the one before it */
 .restInner > * {

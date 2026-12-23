@@ -40,6 +40,8 @@ describe('thread entries kept by earlier versions', () => {
   it('reads the canvas’s first version from before its version was recorded, and an artifact still waiting for its first drawing', () => {
     const canvas = { canvasId: 'canvas-1', name: 'flow', title: 'Checkout flow', canvasKind: 'mermaid', action: 'opened' }
     assert.deepInclude(saved('canvas', canvas)?.content, { version: 1, canvasKind: 'mermaid', action: 'opened' })
+    // Nor the file it draws first: the window then knows it by its kind alone.
+    assert.notProperty(saved('canvas', canvas)?.content, 'entry')
     const related = { taskId: 'task-1', threadId: 'thread-1', projectId: 'project-1', title: 'Checkout flow' }
     assert.deepStrictEqual(saved('artifact', related)?.content, { ...related, version: null })
     assert.deepStrictEqual(saved('artifact', { ...related, version: 2 })?.content, { ...related, version: 2 })

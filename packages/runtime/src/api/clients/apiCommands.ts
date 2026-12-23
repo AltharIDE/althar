@@ -18,6 +18,11 @@ interface Request<A, I, R> {
   readonly payload: unknown
   readonly result: Schema.Codec<A, I>
   readonly handle: Effect.Effect<A, ApiError, R>
+  /**
+   * What admitting it uses up, as a phone's approval its challenge (ADR-119): taken as the receipt is, in turn with
+   * every other command's admission, so a replay of the same command finds it gone.
+   */
+  readonly take?: Effect.Effect<void, ApiError>
 }
 interface Stored {
   readonly requestDigest: string
@@ -26,6 +31,13 @@ interface Stored {
   readonly result: string | null
   readonly error: string | null
 }
+
+/**
+ * A command's digest, as its receipt keeps it. Its identity is said as receipts kept it before workspaces named it, the
+ * workspace's id as `homeId`, so a command retried across the update matches the receipt it was given.
+ */
+export const requestDigest = (method: string, { workspaceId: homeId, ...identity }: ClientIdentity, payload: unknown) =>
+  sha256Hex(canonicalJson({ method, identity: { ...identity, homeId }, payload }))
 
 /**
  * Admission and receipts for API commands carrying commandId, shared by all connections.
@@ -61,13 +73,14 @@ export class ApiCommands extends Context.Service<
           )
           const key = `${request.identity.actorId}:${request.commandId}`
           const digest = yield* Effect.try({
-            try: () => sha256Hex(canonicalJson({ method: request.method, identity: request.identity, payload: request.payload })),
+            try: () => requestDigest(request.method, request.identity, request.payload),
             catch: () => codedError({ _tag: 'CommandRefused', why: 'unencodable' }, { reason: 'InvalidCommand' }),
           })
           // A command must not inherit the RPC request's resource scope after admission.
           const context = (yield* Effect.context<R>()).pipe(Context.omit(Scope.Scope))
           const admitted = yield* admission.withPermit(
             Effect.gen(function* () {
+              if (request.take !== undefined) yield* request.take
               const [stored] = yield* sql<Stored>`SELECT request_digest, runtime_instance_id, state, result, error FROM api_commands
           WHERE actor_id = ${request.identity.actorId} AND command_id = ${request.commandId}`
               if (stored !== undefined) {
@@ -91,7 +104,7 @@ export class ApiCommands extends Context.Service<
               yield* sql`INSERT INTO api_commands ${sql.insert({
                 actorId: request.identity.actorId,
                 commandId: request.commandId,
-                homeId: request.identity.homeId,
+                workspaceId: request.identity.workspaceId,
                 deviceId: request.identity.deviceId,
                 role: request.identity.role,
                 method: request.method,

@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { cx } from '../../lib/dom/cx'
@@ -12,83 +14,28 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import { Skeleton } from '../../primitives/Skeleton/Skeleton'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
-import { ControlDetail } from '../ControlCenter/ControlCenter'
-import { escapeBack, ProjectPicks, RoleSwitches, SheetFact, TilesFailed, toolWordsText, type ToolWordsText } from './ToolParts'
+import { SettingGroup, SettingList, SettingRow } from '../Preferences/Preferences'
+import { SettingDrill } from '../SettingParts/SettingDrill'
+import { escapeBack, ProjectPicks, RemoveAction, RoleSwitches, TilesFailed, toolWordsText, type ToolWordsText, under } from './ToolParts'
 import type { ServerTileModel, ToolAgentView, ToolFileView, ToolProjectView, ToolRoleId } from './tools'
 import s from './ToolTiles.module.css'
 
 /*
- * A server, opened in place of the tiles: why its last start failed, and
- * where; what it runs; who gets it, as the three roles' round switches; the
- * projects that get it, each by its mark pressed in or out (absent with one
- * project); then each agent's own file, side by side, with the server's
- * lines as that agent keeps them: those Althar copied in green, those kept
- * out struck through, and where an agent runs it its own way, its own lines
- * beside the others'. Each file's foot says whose it is, what can be done
- * there, and its sign-in. Its tool count sits at the head's end, where it is
- * known; Remove… at its foot, in the danger colour, asks first.
+ * A server, opened in place of the page, on the settings system: one panel of
+ * rows (why its last start failed, and where; what it runs; who gets it, as
+ * the three roles' round switches; the projects that get it, each by its mark
+ * pressed in or out, absent with one project); then, as a section of its own,
+ * each agent's own file side by side, with the server's lines as that agent
+ * keeps them: those Althar copied in green, those kept out struck through,
+ * and where an agent runs it its own way, its own lines beside the others'.
+ * Each file's foot says whose it is, what can be done there, and its sign-in.
+ * Its tool count sits at the head's end, where it is known; Remove…, quiet in
+ * the danger colour, under everything, asks first.
  */
 
-export interface ServerSheetText extends ToolWordsText {
-  tools: (n: number) => string
-  lastStart: string
-  /** Why it failed, said by an agent. */
-  failedIn: (agent: string, why: string) => string
-  runs: string
-  files: string
-  reading: string
-  tag: Record<ToolFileView['state'], string>
-  missing: string
-  takeOut: string
-  putBack: string
-  useThisWay: string
-  /** The file's actions, for a screen reader, with the agent named. */
-  takeOutOf: (name: string, agent: string) => string
-  putBackIn: (name: string, agent: string) => string
-  useThisWayOf: (agent: string) => string
-  signedIn: string
-  signIn: string
-  /** A Sign in button's whole name: Sign in to linear in Codex. */
-  signInTo: (name: string, agent: string) => string
-  /** Said before lines, since their colour and stroke aren't seen by everyone. */
-  copiedLines: string
-  keptOutLines: string
-  repository: string
-  remove: string
-  removeTitle: (name: string) => string
-  removeFrom: (agents: string) => string
-  removeConfirm: string
-  cancel: string
-}
+export type ServerSheetText = ToolWordsText & Words['kit']['setup']['serverSheet']
 
-export const serverSheetText: ServerSheetText = {
-  ...toolWordsText,
-  tools: (n) => `${n} ${n === 1 ? 'tool' : 'tools'}`,
-  lastStart: 'Last start',
-  failedIn: (agent, why) => `${agent}: ${why}`,
-  runs: 'Runs',
-  files: 'In each agent’s own file',
-  reading: 'Reading each agent’s file…',
-  tag: { yours: 'Yours', copied: 'Copied by Althar', differs: 'Its own way', out: 'Kept out', missing: '', cant: '' },
-  missing: 'Not in its settings',
-  takeOut: 'Take it out',
-  putBack: 'Put it back',
-  useThisWay: 'Use this way everywhere',
-  takeOutOf: (name, agent) => `Take ${name} out of ${agent}`,
-  putBackIn: (name, agent) => `Put ${name} back in ${agent}`,
-  useThisWayOf: (agent) => `Use ${agent}’s way everywhere`,
-  signedIn: 'Signed in',
-  signIn: 'Sign in',
-  signInTo: (name, agent) => `Sign in to ${name} in ${agent}`,
-  copiedLines: 'Lines Althar copied:',
-  keptOutLines: 'Lines kept out, as they would be:',
-  repository: 'The repository',
-  remove: 'Remove…',
-  removeTitle: (name) => `Remove ${name}?`,
-  removeFrom: (agents) => `It comes out of ${agents}.`,
-  removeConfirm: 'Remove',
-  cancel: 'Cancel',
-}
+export const serverSheetText: ServerSheetText = { ...toolWordsText, ...words.kit.setup.serverSheet }
 
 export interface ServerSheetProps {
   server: ServerTileModel
@@ -154,31 +101,38 @@ export function ServerSheet({
   const twoWays = files?.some((file) => file.state === 'differs') === true
   return (
     <div className={cx(s.opened, className)} onKeyDown={escapeBack(onBack)}>
-      <ControlDetail
+      <SettingDrill
         title={server.name}
+        back={t.back}
         onBack={onBack}
         headingLevel={headingLevel}
-        text={{ back: t.back }}
         {...(tools === null ? {} : { aside: t.tools(tools) })}
       >
-        <div className={s.sheet}>
+        <SettingList>
           {server.failed !== null && (
-            <SheetFact label={t.lastStart}>
-              <Problem>{failedBy === null ? server.failed.why : t.failedIn(nameOf(failedBy), server.failed.why)}</Problem>
-            </SheetFact>
+            <SettingRow
+              title={t.lastStart}
+              note={
+                <Problem as="span" size="small">
+                  {failedBy === null ? server.failed.why : t.failedIn(nameOf(failedBy), server.failed.why)}
+                </Problem>
+              }
+            >
+              {() => null}
+            </SettingRow>
           )}
-          <SheetFact label={t.runs}>
-            <code className={s.runs}>{server.runs}</code>
-          </SheetFact>
-          <SheetFact label={t.whoGetsLabel}>
-            <RoleSwitches name={server.name} roles={server.roles} onChange={onRoles} text={t} />
-          </SheetFact>
+          <SettingRow title={t.runs}>{() => <code className={cx(s.runs, s.runsAtEnd)}>{server.runs}</code>}</SettingRow>
+          <SettingRow title={t.whoGetsLabel}>
+            {() => <RoleSwitches name={server.name} roles={server.roles} onChange={onRoles} text={t} />}
+          </SettingRow>
           {server.repository === null && projects.length > 1 && onProject !== undefined && (
-            <SheetFact label={t.projectsLabel}>
-              <ProjectPicks name={server.name} projects={projects} offIn={server.offIn} onChange={onProject} text={t} />
-            </SheetFact>
+            <SettingRow title={t.projectsLabel}>
+              {() => <ProjectPicks name={server.name} projects={projects} offIn={server.offIn} onChange={onProject} text={t} />}
+            </SettingRow>
           )}
-          <section className={s.filesPart} aria-label={t.files}>
+        </SettingList>
+        {(filesError !== null || files === null || files.length > 0) && (
+          <SettingGroup title={t.files} headingLevel={under(headingLevel)}>
             {filesError !== null ? (
               <TilesFailed error={filesError} retry={t.retry} onRetry={onRetryFiles} />
             ) : files === null ? (
@@ -206,16 +160,10 @@ export function ServerSheet({
                 ))}
               </div>
             )}
-          </section>
-          {server.repository === null && onRemove !== undefined && (
-            <div className={s.foot}>
-              <LinkButton className={s.danger} onClick={() => setAsking(true)}>
-                {t.remove}
-              </LinkButton>
-            </div>
-          )}
-        </div>
-      </ControlDetail>
+          </SettingGroup>
+        )}
+        {server.repository === null && onRemove !== undefined && <RemoveAction onClick={() => setAsking(true)}>{t.remove}</RemoveAction>}
+      </SettingDrill>
       {asking && onRemove !== undefined && (
         <Dialog
           title={t.removeTitle(server.name)}

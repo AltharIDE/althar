@@ -51,21 +51,23 @@ export function TasksSection() {
         </SettingGroup>
       )}
       {sending !== null && (
-        <SettingList>
-          <SettingRow title={text.sendMidTurnTitle} note={text.sendMidTurnNote} glyph={<Icon name="up" size={15} />}>
-            {() => (
-              <Segmented<SendMidTurn>
-                label={text.sendMidTurnTitle}
-                value={sending.to}
-                onChange={sending.set}
-                options={[
-                  { value: 'queue', label: text.sendMidTurnQueue },
-                  { value: 'steer', label: text.sendMidTurnSteer },
-                ]}
-              />
-            )}
-          </SettingRow>
-        </SettingList>
+        <SettingGroup title={text.conversations} headingLevel={2}>
+          <SettingList>
+            <SettingRow title={text.sendMidTurnTitle} note={text.sendMidTurnNote} glyph={<Icon name="up" size={15} />}>
+              {() => (
+                <Segmented<SendMidTurn>
+                  label={text.sendMidTurnTitle}
+                  value={sending.to}
+                  onChange={sending.set}
+                  options={[
+                    { value: 'queue', label: text.sendMidTurnQueue },
+                    { value: 'steer', label: text.sendMidTurnSteer },
+                  ]}
+                />
+              )}
+            </SettingRow>
+          </SettingList>
+        </SettingGroup>
       )}
       {defaults !== null && (
         <SettingGroup title={text.newProjects} note={text.newProjectsNote} headingLevel={2}>

@@ -163,7 +163,7 @@ describe('a project of two repositories on one connected host', () => {
       const task = yield* across('Fix the footer')
       yield* Effect.ignore((yield* Sessions).stop(task.threadId))
       const [own] = yield* sql<{ path: string }>`
-        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+        SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid LIMIT 1`
       yield* Effect.promise(() => removeTree(own?.path ?? ''))
       const attached = yield* (yield* Changes).attach({ taskId: task.taskId, pullRequest: '#2', start: true, actorId: personId })
@@ -226,7 +226,7 @@ describe('a project of two repositories on one connected host', () => {
             'attached',
           )
         const sql = yield* SqlClient.SqlClient
-        const paths = (yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`).map((row) => row.path)
+        const paths = (yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`).map((row) => row.path)
         // Each repository's worktree of the task, by the repository it belongs to.
         const folderOf = (working: string) =>
           paths.find(

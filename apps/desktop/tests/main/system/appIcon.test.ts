@@ -35,18 +35,26 @@ describe('the app icon kept in the profile', () => {
   it('keeps a Christmas icon until 15 January 2027, and is cobalt for it from then', async () => {
     const at = profile()
     const ends = new Date(2027, 0, 15)
-    await writeAppIcon(at, 'gingerbread')
-    expect(await readAppIcon(at, new Date(2026, 11, 1))).toBe('gingerbread')
-    expect(await readAppIcon(at, new Date(ends.getTime() - 1))).toBe('gingerbread')
+    await writeAppIcon(at, 'cranberry')
+    expect(await readAppIcon(at, new Date(2026, 11, 1))).toBe('cranberry')
+    expect(await readAppIcon(at, new Date(ends.getTime() - 1))).toBe('cranberry')
     expect(await readAppIcon(at, ends)).toBe('cobalt')
     expect(await readAppIcon(at, new Date(2027, 11, 25))).toBe('cobalt')
     // The choice stays kept: only what is shown gives way.
-    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({ icon: 'gingerbread' })
+    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({ icon: 'cranberry' })
+  })
+
+  it('is cobalt for Gingerbread or Cocoa, kept by 0.12.0 before Christmas’s set was knitted', async () => {
+    const at = profile()
+    for (const gone of ['gingerbread', 'cocoa']) {
+      writeFileSync(join(at, 'desktop.json'), JSON.stringify({ icon: gone }))
+      expect(await readAppIcon(at, new Date(2026, 11, 20))).toBe('cobalt')
+    }
   })
 })
 
 describe('the icons offered', () => {
-  const christmas = ['first-snow', 'silent-night', 'jumper', 'fireside', 'gingerbread', 'cocoa'] as const
+  const christmas = ['first-snow', 'silent-night', 'jumper', 'fireside', 'cranberry', 'spruce'] as const
 
   it('are every icon before 15 January 2027, and all but Christmas’s six from then', () => {
     const ends = new Date(2027, 0, 15)

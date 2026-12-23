@@ -817,7 +817,8 @@ describe('a team opened before the board has read', () => {
     const { client } = fakeClient({ getBoard: vi.fn(async () => board([running])) })
     open(client, onClose)
     const dialog = within(await screen.findByRole('dialog', { name: 'Team' }))
-    expect((await dialog.findByRole('status')).textContent).toBe('This task is no longer available to change.')
+    // It reads first, then says so.
+    await waitFor(() => expect(dialog.getByRole('status').textContent).toBe('This task is no longer available to change.'))
     await userEvent.click(dialog.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledOnce()
   })

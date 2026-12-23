@@ -42,7 +42,7 @@ const active: ThreadGoal = {
 describe('who set a goal, as a client reads it', () => {
   const read = Schema.decodeUnknownSync(ThreadGoal)
 
-  it('reads none from a home of an older release, and one a newer home says that it doesn’t know as unknown', () => {
+  it('reads none from a workspace of an older release, and one a newer workspace says that it doesn’t know as unknown', () => {
     expect(read(active)).not.toHaveProperty('setBy')
     expect(read({ ...active, setBy: 'anotherConnection' }).setBy).toBe('anotherConnection')
     expect(read({ ...active, setBy: 'automation' }).setBy).toBe('unknown')

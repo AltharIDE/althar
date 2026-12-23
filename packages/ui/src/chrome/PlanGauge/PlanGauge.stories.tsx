@@ -19,6 +19,7 @@ import {
   OPENCODE_GO_CONNECTED,
   OPENCODE_GO_SIGN_IN,
 } from '../../fixtures/home/plan'
+import { Brand } from '../../foundations/brands/brands'
 import { LOAD_BUSY, LOAD_SLOTS } from '../../fixtures/home/load'
 import { LoadMeter } from '../LoadMeter/LoadMeter'
 import { PlanGauge } from './PlanGauge'
@@ -129,7 +130,7 @@ export const Resets: Story = {
     const page = within(document.body)
     await userEvent.click(page.getByRole('button', { name: /^Claude Code/ }))
     await expect(page.getByTitle('Resets Fri 09:00 · in 1d 18h')).toBeInTheDocument()
-    await expect(page.getByTitle('Reset at 14:00 · not read since')).toBeInTheDocument()
+    await expect(page.getByTitle('Reset at 14:00 · not checked since')).toBeInTheDocument()
     await expect(page.getByText('no reset time')).toBeInTheDocument()
   },
 }
@@ -186,7 +187,7 @@ export const Unread: Story = {
   play: async ({ canvasElement }) => {
     const page = within(document.body)
     await expect(within(canvasElement).getByRole('button', { name: /^Plan usage: Codex has / })).toBeInTheDocument()
-    await expect(page.getByText('Not read since reset')).toBeInTheDocument()
+    await expect(page.getByText('Reset since last check')).toBeInTheDocument()
     await userEvent.click(page.getByRole('button', { name: /^Claude Code/ }))
     await expect(page.getByText('Last read 2 days ago')).toBeInTheDocument()
     await expect(page.getByText(/Sign-in expired/)).toBeInTheDocument()
@@ -197,7 +198,34 @@ export const Unread: Story = {
 export const AllUnread: Story = {
   args: { agents: [CLAUDE_UNREAD], defaultOpen: true },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('button', { name: 'Plan usage: Claude Code not read since reset' })).toBeInTheDocument()
+    await expect(within(canvasElement).getByRole('button', { name: 'Plan usage: Claude Code reset since last check' })).toBeInTheDocument()
+  },
+}
+
+/** Long names beside what stands in place of a figure, and beside Sign in again: each name wraps in its own column. */
+export const LongNames: Story = {
+  args: {
+    agents: [
+      { ...CODEX_PLENTY, name: 'Codex for Enterprise Teams (Europe, shared)' },
+      { ...CLAUDE_UNREAD, id: 'copilot', name: 'GitHub Copilot CLI for Business and Enterprise', brand: Brand.GitHubCopilot },
+      {
+        ...CLAUDE_UNREAD,
+        id: 'grok',
+        name: 'Grok Build for Business and Enterprise',
+        unread: undefined,
+        stopped: 'Signed out',
+        signIn: true,
+      },
+      { ...CLAUDE_UNREAD, id: 'opencode', name: 'AnUnbrokenAgentNameLongEnoughToFillTheWholeRowByItself', unread: 'Connected' },
+    ],
+    defaultOpen: true,
+    onSignIn: fn(),
+  },
+  play: async () => {
+    const page = within(document.body)
+    await expect(page.getByText('GitHub Copilot CLI for Business and Enterprise')).toBeInTheDocument()
+    await expect(page.getByText('Reset since last check')).toBeInTheDocument()
+    await expect(page.getByRole('button', { name: 'Sign in again' })).toBeInTheDocument()
   },
 }
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 
 import { Database, Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { ClientIdentities } from '../../../src/api/clients/identities'
 import { type RelayStanding, RelayReaches } from '../../../src/api/clients/relayReach'
@@ -41,7 +41,7 @@ const host = (reaches: RelayReaches['Service']) => {
   return { told, control }
 }
 
-describe('reaching a home from anywhere', () => {
+describe('reaching a workspace from anywhere', () => {
   it.effect('can’t be switched from a window where no host runs the relay', () =>
     Effect.gen(function* () {
       const reaches = yield* RelayReaches
@@ -69,6 +69,38 @@ describe('reaching a home from anywhere', () => {
     }).pipe(Effect.provide(env)),
   )
 
+  it.effect('asks again whether a switch may go once its turn comes, refusing one queued behind another as it went off', () =>
+    Effect.gen(function* () {
+      const reaches = yield* RelayReaches
+      const told: Array<boolean> = []
+      const first = yield* Deferred.make<void>()
+      let allowed = true
+      yield* reaches.switchable(
+        {
+          // The first switch waits at the host, as one writing what it keeps does.
+          set: (on) =>
+            Effect.andThen(
+              told.length === 0 ? Deferred.await(first) : Effect.void,
+              Effect.sync(() => void told.push(on)),
+            ),
+          newKey: Effect.void,
+        },
+        { on: false, state: 'off' },
+      )
+      const may = Effect.sync(() => allowed)
+      const one = yield* Effect.forkChild(reaches.set(true, may))
+      yield* Effect.yieldNow
+      const two = yield* Effect.forkChild(Effect.flip(reaches.set(false, may)))
+      yield* Effect.yieldNow
+      // Accounts go off while the second waits its turn.
+      allowed = false
+      yield* Deferred.succeed(first, undefined)
+      yield* Fiber.join(one)
+      assert.strictEqual((yield* Fiber.join(two)).reason, 'Forbidden')
+      assert.deepStrictEqual(told, [true])
+    }).pipe(Effect.provide(env)),
+  )
+
   it.effect('keeps why it stopped and what stands in its way', () =>
     Effect.gen(function* () {
       const reaches = yield* RelayReaches
@@ -79,7 +111,7 @@ describe('reaching a home from anywhere', () => {
     }).pipe(Effect.provide(env)),
   )
 
-  it.effect('says the last device that couldn’t reach the home from away, until the relay is on', () =>
+  it.effect('says the last device that couldn’t reach the workspace from away, until the relay is on', () =>
     Effect.gen(function* () {
       const reaches = yield* RelayReaches
       const identities = yield* ClientIdentities
@@ -96,7 +128,7 @@ describe('reaching a home from anywhere', () => {
       yield* reaches.missed(gone.deviceId, 2_000)
       yield* reaches.missed('device_unknown', 3_000)
       assert.strictEqual((yield* reaches.read()).missed?.name, 'Mara’s iPhone')
-      // On, it reaches the home now: nothing to say, and a try told while on is past.
+      // On, it reaches the workspace now: nothing to say, and a try told while on is past.
       yield* reaches.stands({ on: true, state: 'on' })
       assert.isUndefined((yield* reaches.read()).missed)
       yield* reaches.missed(phone.deviceId, 4_000)

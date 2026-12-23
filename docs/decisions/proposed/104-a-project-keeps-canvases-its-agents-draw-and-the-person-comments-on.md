@@ -157,7 +157,7 @@ can build on another's. Here are four examples:
   reviewer of its change reads and looks at it.
 - **An outlasting canvas.** A canvas outlives the task. When a finished
   task's folder is cleaned away
-  ([Finished tasks' folders](../workspaces-and-runs.md#finished-tasks-folders)),
+  ([Finished tasks' folders](../folders-and-runs.md#finished-tasks-folders)),
   its canvases stay, because their versions are in the artifact store, not
   in the folder.
 
@@ -382,6 +382,7 @@ entry reaches.
 | `.mmd` | Mermaid alone, with `securityLevel: 'strict'` and the window's theme | No |
 | `.svg` | As a picture (`<img>`), so its scripts never run | No |
 | `.png`, `.jpg`, `.gif`, `.webp` | As a picture, by its bytes, as ADR-020 tells | No |
+| A PDF, an Office file, a notebook, a CSV or TSV, `.avif`, `.heic`, a film or a sound (since 16 December 2026) | The window's viewer ([Files show as what they are](../desktop-app.md#files-show-as-what-they-are)). Its kind stays `picture` on the wire, for clients that know no other, and its entry's name tells them apart (`isFileEntry`) | No |
 | `.html` | The canvas view: a page of the canvas's own, sandboxed | Yes, in the view only |
 
 - **A group is a set of directions.** Canvases published with the same
@@ -709,7 +710,7 @@ shows on the board only while its chat works or asks the person something
 - **What it is.** A chat on Scratch, as an aside is (a conversation and a
   copy of the default branch, nothing installed, nothing leaving this
   computer), marked as an artifact's (`tasks.artifact_chat`) with the
-  canvas it is about (`tasks.artifact_canvas_id`). The home and the asides'
+  canvas it is about (`tasks.artifact_canvas_id`). The workspace and the asides'
   pills leave it out, and it never moves to the board as a task, whatever it
   writes. A canvas has one open chat; asked for again, the runtime
   answers with it (`StartTask` with `chat` and `artifact`), and the canvas's
@@ -955,7 +956,7 @@ and returns the picture and what went wrong.
 - **A project whose runtime lives on a host** (proposed in
   [ADR-103](103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md))
   works the same way:
-  - **Where things live.** Versions are in the project home's artifact
+  - **Where things live.** Versions are in the project workspace's artifact
     store, the working copy and its record are with the worker's folder,
     and each client draws.
   - **What crosses.** A version is files by digest, so a client fetches only
@@ -963,7 +964,7 @@ and returns the picture and what went wrong.
     main process from what it fetched.
   - **What each person keeps.** Each person's views, drafts and own state
     are theirs, on their client. What they send and what is shared is the
-    home's.
+    workspace's.
 
 ### MCP Apps
 

@@ -23,7 +23,7 @@ import { gitIn } from '../../support/elsewhereFixtures'
 import { repository } from '../../support/support'
 
 /*
- * The shapes other tools write, older and odder ones included, as each is read (docs/decisions/workspaces-and-runs.md,
+ * The shapes other tools write, older and odder ones included, as each is read (docs/decisions/folders-and-runs.md,
  * "Bringing in other tools' work"): what isn't the person's or the agent's words is left out, a store or file of an older
  * version is read for what it has, and anything that isn't a shape a tool writes is nothing, never a guess.
  */

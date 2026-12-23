@@ -62,7 +62,7 @@ const MENU_SHEET = (
  * it laid out to fit, so nothing on it is cut at the edges, and every
  * moment the same size, so the tour keeps one height as it turns.
  */
-function EdgeScreen({
+export function EdgeScreen({
   label,
   wallpaper,
   app,

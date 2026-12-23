@@ -1,6 +1,6 @@
 # Talk to Althar from a terminal
 
-Use the CLI to open a project and talk to its agent, or to join a home that's already running. A home can be on your computer or on a Linux server you reach over SSH. [Try a Linux home](../host/preview/README.md)
+Use the CLI to open a project and talk to its agent, or to join a workspace that's already running. A workspace can be on your computer or on a Linux server you reach over SSH. [Try a Linux workspace](../host/preview/README.md)
 
 ## Use it
 
@@ -33,41 +33,41 @@ This starts a local runtime and a task in its own worktree. Type a message and p
 
 If a command fails and says the log has the details, read `logs/cli.log` in the profile: it keeps the warnings and errors of the last week. If the Althar app already has that profile open, the CLI says so: use `inspect --profile` and `attach --profile` to join its work while it's open, or choose another profile for a separate local session.
 
-## Attach to a running home
+## Attach to a running workspace
 
-Use `attach` when the project and its agent are already on an Althar home. The home keeps its database and runs the agent, so your terminal can come and go.
+Use `attach` when the project and its agent are already on an Althar workspace. The workspace keeps its database and runs the agent, so your terminal can come and go.
 
-1. Open the checkout on the home first. For a server, check that `ssh my-vps` works with your SSH key. Use the name or alias that you normally connect with in place of `my-vps`.
-2. Inspect the home and compare its `homeId` with `althar-host status --json` on the server. Set `HOME_ID` to that value before you run the second command. For an unpacked preview, include `--remote-launcher /absolute/path/to/althar-host` on each SSH command. Use `--remote-profile` if you set up a custom profile.
+1. Open the checkout on the workspace first. For a server, check that `ssh my-vps` works with your SSH key. Use the name or alias that you normally connect with in place of `my-vps`.
+2. Inspect the workspace and compare its `homeId` with `althar-host status --json` on the server. Set `HOME_ID` to that value before you run the second command. For an unpacked preview, include `--remote-launcher /absolute/path/to/althar-host` on each SSH command. Use `--remote-profile` if you set up a custom profile.
 
    ```sh
    node dist/althar.js inspect --ssh my-vps
-   node dist/althar.js inspect --ssh my-vps --home "$HOME_ID"
+   node dist/althar.js inspect --ssh my-vps --workspace "$HOME_ID"
    ```
 
 3. Start a new task using a project ID from the list, or join a task using its existing thread ID. Set `PROJECT_ID` or `THREAD_ID` to the ID you looked up, then run the matching line.
 
    ```sh
-   node dist/althar.js attach --ssh my-vps --home "$HOME_ID" --project "$PROJECT_ID" --task "Retry checkout" --agent codex
-   node dist/althar.js attach --ssh my-vps --home "$HOME_ID" --thread "$THREAD_ID"
+   node dist/althar.js attach --ssh my-vps --workspace "$HOME_ID" --project "$PROJECT_ID" --task "Retry checkout" --agent codex
+   node dist/althar.js attach --ssh my-vps --workspace "$HOME_ID" --thread "$THREAD_ID"
    ```
 
-For a home on this machine, use `--profile /absolute/path/to/profile` in place of the SSH target. The Althar app listens for the CLI while it's open, unless you turned off **Let the command line reach Althar** in Settings › Work on this computer. You can also supply `--home` to verify the local identity. `--ssh-config` and `--ssh-port` are available for a different OpenSSH setup. [Host guide](../host/README.md#ssh-clients)
+For a workspace on this machine, use `--profile /absolute/path/to/profile` in place of the SSH target. The Althar app listens for the CLI while it's open, unless you turned off **Let the command line reach Althar** in Settings › Work on this computer. You can also supply `--workspace` to verify the local identity. `--ssh-config` and `--ssh-port` are available for a different OpenSSH setup. [Host guide](../host/README.md#ssh-clients)
 
-In an attached session, `/quit`, Ctrl-C and a closed terminal disconnect your view and let the home's work continue. Rejoin with the printed thread ID. Use `/stop` to stop the agent's session. SSH connections have a restricted role, so use a trusted desktop window for permission answers.
+In an attached session, `/quit`, Ctrl-C and a closed terminal disconnect your view and let the workspace's work continue. Rejoin with the printed thread ID. Use `/stop` to stop the agent's session. SSH connections have a restricted role, so use a trusted desktop window for permission answers.
 
 If the connection fails while creating a task, reuse the printed `--command-id cmd_…` with the same options to recover the creation receipt. For an existing task, use its thread ID. The terminal shows the latest 100 items, up to 65,536 characters each. Use the desktop for older history and files.
 
-## Connect a worker to the Desktop home
+## Connect a worker to the Desktop workspace
 
-The Desktop app can use the same Linux workers as a standalone Linux home.
-The worker connects to Desktop's built-in home, where your project and its task
+The Desktop app can use the same Linux workers as a standalone Linux workspace.
+The worker connects to Desktop's built-in workspace, where your project and its task
 history already live. Use a worker certificate issued by the CA you configure
-for this home. Keep the worker and home private keys on their respective machines.
+for this workspace. Keep the worker and workspace private keys on their respective machines.
 [Worker certificates and routes](../host/README.md#native-worker-diagnostic)
 
 Use the CLI under the same OS account and with the same profile and worktree
-paths as Desktop. Desktop lets the CLI look up that home's identity and
+paths as Desktop. Desktop lets the CLI look up that workspace's identity and
 projects while it's open, unless you turned off **Let the command line reach
 Althar** in Settings › Work on this computer.
 
@@ -79,14 +79,14 @@ node dist/althar.js workers enroll --certificate "$TLS/worker.pem" --project "$P
 ```
 
 Restart Desktop after changing the listener configuration. Enrollment prints
-the home and worker IDs for the worker's connection arguments. Use the name on
+the workspace and worker IDs for the worker's connection arguments. Use the name on
 the home certificate and port 6770 by default. The worker appears in **Run on**
 when a held plan can use it. To cut off a certificate, use
 `workers revoke --worker <id>`. To turn off the listener, use `workers disable`
 and restart Desktop. [Start an agent on the worker](../host/README.md#run-an-althar-task-on-a-separate-worker)
 
 For an outbound worker relay on both machines, give `workers configure` the
-home link file with `--relay <file>` and leave its address at the default
+workspace link file with `--relay <file>` and leave its address at the default
 `127.0.0.1`. The worker connects with its own relay credentials. [Relay setup](../../packages/worker-protocol/README.md#outbound-worker-relay)
 
 ## Work on it
@@ -109,15 +109,15 @@ While a worker task is running, you can bring back a build output or log by
 giving its path inside the task checkout. This works even for ignored or
 untracked files. Use the running Desktop profile and the thread ID printed by
 `attach`. You can also give `--project` and `--task`. For a secondary
-repository, add `--workspace` with that checkout's ID.
+repository, add `--folder` with that checkout's ID.
 
 ```sh
 node dist/althar.js workers fetch-file --thread "$THREAD_ID" \
   --path dist/report.json --out "$PWD/report.json"
 ```
 
-For a Linux home, add `--ssh my-vps --home "$HOME_ID"` with the home ID
-from `inspect`. Use any SSH options from [Attach to a running home](#attach-to-a-running-home).
+For a Linux workspace, add `--ssh my-vps --workspace "$HOME_ID"` with the workspace ID
+from `inspect`. Use any SSH options from [Attach to a running workspace](#attach-to-a-running-workspace).
 The output is saved on the computer that runs the CLI.
 
 The runner accepts regular files up to 16 MiB inside the checkout. It verifies
@@ -129,7 +129,7 @@ exists, choose another one.
 
 `workers test-copy` saves a fresh Git copy and runs the command you put
 after `--` in it. The copy includes staged and unstaged edits and untracked
-files. Use `--workspace` to choose a different repository in the task.
+files. Use `--folder` to choose a different repository in the task.
 
 ```sh
 node dist/althar.js workers test-copy --thread "$THREAD_ID" \

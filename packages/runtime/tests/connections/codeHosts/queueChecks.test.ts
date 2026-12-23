@@ -213,7 +213,7 @@ describe('the queue build, not the pull request head', () => {
       assert.deepStrictEqual(queueOwnFailures('checks', onMain), [])
       assert.strictEqual(
         leftQueueUnclaimed('checks', onMain, 'main'),
-        'Its lead wasn’t asked to fix anything: its failing test fails on main too. Put it back in the queue when you want, or ask its lead to look.',
+        'Its lead wasn’t asked to fix anything: its failing test fails on main too. Put it back in the queue when you want, or tell its lead to put it back or to look.',
       )
       assert.include(onMain.main, "Its failing test fails the same way on main's latest commit too.")
     }),
@@ -263,7 +263,7 @@ describe('the queue build, not the pull request head', () => {
       assert.deepStrictEqual(queueOwnFailures('checks', unconfirmed), [])
       assert.strictEqual(
         leftQueueUnclaimed('checks', unconfirmed, 'main'),
-        'Its lead wasn’t asked to fix anything: its host didn’t confirm which build was the queue’s, so Althar can’t say whose these failures are. Put it back in the queue when you want, or ask its lead to look.',
+        'Its lead wasn’t asked to fix anything: its host didn’t confirm which build was the queue’s, so Althar can’t say whose these failures are. Put it back in the queue when you want, or tell its lead to put it back or to look.',
       )
     }),
   )

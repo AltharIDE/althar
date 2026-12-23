@@ -1,5 +1,7 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { ListMotion } from '../../lib/motion/ListMotion'
 import { useReorder } from '../../lib/motion/useReorder'
@@ -29,24 +31,9 @@ import s from './NextLine.module.css'
  * menu may offer more than moves, after them (`more`).
  */
 
-export interface NextLineText {
-  /** The grip's name: what it moves. */
-  grip: (title: string) => string
-  menu: string
-  front: string
-  up: string
-  down: string
-  back: string
-}
+export type NextLineText = Words['kit']['board']['nextLine']
 
-export const nextLineText: NextLineText = {
-  grip: (title) => `Move ${title} in the line`,
-  menu: 'Move in the line',
-  front: 'Move to the front of the line',
-  up: 'Move up',
-  down: 'Move down',
-  back: 'Move to the back of the line',
-}
+export const nextLineText: NextLineText = words.kit.board.nextLine
 
 export interface NextLineRow {
   readonly id: string

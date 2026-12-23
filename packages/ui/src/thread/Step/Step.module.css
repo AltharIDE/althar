@@ -74,6 +74,7 @@
   text-decoration: underline dotted var(--line-3);
   text-underline-offset: 3px;
   cursor: default;
+  transition: color var(--fast) var(--ease);
 }
 .why:hover,
 .why:focus-visible {
@@ -88,12 +89,16 @@
   height: 20px;
   margin-left: -2px;
   border-radius: 5px;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .more:hover {
   background: var(--pressed-paper);
 }
 .more:active {
   background: var(--n-5);
+  transform: scale(var(--scale-press));
 }
 .line {
   flex: 1 1 16px;

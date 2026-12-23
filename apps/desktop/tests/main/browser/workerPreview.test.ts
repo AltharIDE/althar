@@ -10,7 +10,15 @@ import { describe, expect, it, vi } from 'vitest'
  */
 
 const made = vi.hoisted(() => ({
-  windows: [] as Array<{ options: Record<string, unknown>; loaded: string[]; emit: (event: string) => boolean }>,
+  windows: [] as Array<{
+    options: Record<string, unknown>
+    loaded: string[]
+    emit: (event: string) => boolean
+    close: () => boolean
+    webContents: { reload: ReturnType<typeof vi.fn> }
+  }>,
+  /** Owning windows a language change would reload. The preview itself is spared. */
+  owners: [] as Array<{ isDestroyed: () => boolean; webContents: { isDestroyed: () => boolean; reload: ReturnType<typeof vi.fn> } }>,
   /** What loading the run's page does: by default it loads. */
   load: async (_url: string) => {},
 }))
@@ -18,7 +26,12 @@ const made = vi.hoisted(() => ({
 vi.mock('electron', async () => {
   const { EventEmitter: Emitter } = await import('node:events')
   class FakeWindow extends Emitter {
-    readonly webContents = Object.assign(new Emitter(), { id: 2, setWindowOpenHandler: () => {}, isDestroyed: () => false })
+    readonly webContents = Object.assign(new Emitter(), {
+      id: 2,
+      setWindowOpenHandler: () => {},
+      isDestroyed: () => false,
+      reload: vi.fn(),
+    })
     constructor(readonly options: Record<string, unknown>) {
       super()
       made.windows.push(this)
@@ -34,7 +47,7 @@ vi.mock('electron', async () => {
     }
   }
   return {
-    BrowserWindow: FakeWindow,
+    BrowserWindow: Object.assign(FakeWindow, { getAllWindows: () => [...made.owners, ...made.windows] }),
     session: {
       fromPartition: () => ({
         setPermissionRequestHandler: () => {},
@@ -53,13 +66,13 @@ const address = `althar-preview://proc_${'a'.repeat(32)}.proj_${'b'.repeat(32)}/
 const owner = () =>
   Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
-    webContents: Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false }),
-  }) as unknown as Electron.BrowserWindow
+    webContents: Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false, reload: vi.fn() }),
+  }) as unknown as Electron.BrowserWindow & { webContents: Electron.WebContents & { reload: ReturnType<typeof vi.fn> } }
 
 describe('a worker run’s preview', () => {
   it('opens in a window of its own once the Althar window’s open handler has answered, once however often it’s pressed', async () => {
     made.windows.length = 0
-    // The home is never reached here: the preview's own connection waits.
+    // The workspace is never reached here: the preview's own connection waits.
     const show = workerPreviews(() => new Promise(() => {}))
     const window = owner()
     expect(show(window, 'https://example.com/')).toBe(false)
@@ -103,5 +116,26 @@ describe('a worker run’s preview', () => {
     } finally {
       made.load = async () => {}
     }
+  })
+
+  it('stays open when its owner loads again for a language change, and closes when the owner really navigates', async () => {
+    made.windows.length = 0
+    made.owners.length = 0
+    const show = workerPreviews(() => new Promise(() => {}))
+    const window = owner()
+    made.owners.push(window)
+    expect(show(window, address)).toBe(true)
+    await nextTurn()
+    const preview = made.windows[0]
+    expect(preview).toBeDefined()
+    const closed = vi.spyOn(preview!, 'close')
+    const { reloadWindowsForLanguage } = await import('../../../src/main/preferences/language')
+    reloadWindowsForLanguage()
+    expect(window.webContents.reload).toHaveBeenCalledOnce()
+    expect(preview?.webContents.reload).not.toHaveBeenCalled()
+    window.webContents.emit('did-start-navigation', {}, 'https://althar.local/', false, true)
+    expect(closed).not.toHaveBeenCalled()
+    window.webContents.emit('did-start-navigation', {}, 'https://althar.local/project', false, true)
+    expect(closed).toHaveBeenCalledOnce()
   })
 })

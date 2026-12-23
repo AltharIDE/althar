@@ -14,6 +14,8 @@ import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../../src/api/api'
 import { Folders } from '../../src/workspace/projects/folders'
+import { RelayReaches } from '../../src/api/clients/relayReach'
+import { CloudAccount } from '../../src/connections/cloudAccount'
 import { Secrets } from '../../src/connections/secrets'
 
 import { fakeAgents, fakeConnectors, repository, ROOMY } from '../support/support'
@@ -59,7 +61,7 @@ const connected = Effect.gen(function* () {
   const grant = (path: string) => Context.get(context, Folders).allow(path)
   const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
   const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Retry checkout' })
-  return { client, project, task }
+  return { client, project, task, context }
 })
 
 const idle = (thread: ThreadSnapshot) => thread.session !== null && !thread.session.turnRunning
@@ -72,6 +74,32 @@ const refused = <A, E>(effect: Effect.Effect<A, E>) =>
   })
 
 const SERVES = 'node -e "setInterval(() => {}, 1000)"'
+
+describe('reaching this computer from anywhere, behind the Accounts flag', () => {
+  it.live('reads as not switchable and refuses a switch before the host keeps it while accounts are off; on, the host has it', () =>
+    Effect.gen(function* () {
+      const { client, context } = yield* connected
+      // The desktop's host, which runs the relay, gives it a control, as it does whether or not accounts are on.
+      const told: Array<boolean | 'new-key'> = []
+      yield* Context.get(context, RelayReaches).switchable(
+        {
+          set: (on) => Effect.sync(() => void told.push(on)),
+          newKey: Effect.sync(() => void told.push('new-key')),
+        },
+        { on: true, state: 'signed_out' },
+      )
+      assert.deepStrictEqual(yield* client.GetRelayReach({}), { switchable: false, on: false, state: 'off' })
+      assert.strictEqual((yield* Effect.flip(client.SetRelayReach({ commandId: commandId(), on: true }))).reason, 'Forbidden')
+      assert.strictEqual((yield* Effect.flip(client.NewRelayKey({ commandId: commandId() }))).reason, 'Forbidden')
+      assert.deepStrictEqual(told, [])
+
+      yield* Context.get(context, CloudAccount).turn(true)
+      assert.include(yield* client.GetRelayReach({}), { switchable: true, on: true, state: 'signed_out' })
+      yield* client.SetRelayReach({ commandId: commandId(), on: false })
+      assert.deepStrictEqual(told, [false])
+    }).pipe(Effect.scoped),
+  )
+})
 
 describe('what a project runs, from the window', () => {
   it.live('keeps runnables in the person’s order, runs one and stops it, and clears a run that ended by itself', () =>

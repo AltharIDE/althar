@@ -99,7 +99,7 @@ const GITHUB_PRIVATE = '@users.noreply.github.com'
 
 /** Agents' own GitHub accounts, which aren't bots by name: Copilot's. */
 // oxlint-disable-next-line althar/no-agent-ids -- accounts on GitHub, any agent's, whether Althar runs it or not: no agent's difference.
-const AGENT_LOGINS = new Set(['copilot', 'claude', 'codex', 'cursoragent', 'devin-ai-integration'])
+export const AGENT_LOGINS: ReadonlySet<string> = new Set(['copilot', 'claude', 'codex', 'cursoragent', 'devin-ai-integration'])
 
 /** A bot named for the agent it is: google-labs-jules[bot], copilot-swe-agent[bot]; not campaign-roomba[bot]. */
 export const agentBot = (name: string, agents: ReadonlyArray<string>) => {

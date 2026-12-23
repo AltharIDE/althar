@@ -13,7 +13,7 @@
   transform: translateY(-6px);
   visibility: hidden;
   transition:
-    opacity 160ms var(--ease),
+    opacity var(--exit) var(--ease-out),
     transform var(--fold) var(--ease-fold),
     visibility 0s linear var(--fold);
 }
@@ -26,7 +26,7 @@
   transform: none;
   visibility: visible;
   transition:
-    opacity 240ms var(--ease) 60ms,
+    opacity var(--enter) var(--ease-out) 60ms,
     transform var(--fold) var(--ease-fold),
     visibility 0s;
 }

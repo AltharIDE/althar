@@ -158,9 +158,13 @@
 }
 .opens {
   cursor: pointer;
+  transition: background var(--fast) var(--ease);
 }
 .opens:hover {
   background: var(--hover-faint);
+}
+.opens:active {
+  background: var(--hover-paper);
 }
 .opens > :last-child {
   flex: none;
@@ -305,9 +309,13 @@ span.you {
   color: var(--t-1);
   text-align: left;
   cursor: pointer;
+  transition: background var(--fast) var(--ease);
 }
 .folder:hover {
   background: var(--hover-faint);
+}
+.folder:active {
+  background: var(--hover-paper);
 }
 .folder > :first-child {
   color: var(--t-3);

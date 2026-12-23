@@ -56,6 +56,21 @@ describe('the window’s own buttons', () => {
   })
 })
 
+describe('what the tabs belong to', () => {
+  it('puts it before the tabs, after the window’s buttons, and nothing where there is none', () => {
+    const { container } = renderTabs({ start: <button type="button">studio</button> })
+    const header = container.querySelector('header')!
+    const home = within(header).getByRole('button', { name: 'studio' })
+    const nav = within(header).getByRole('navigation', { name: 'Projects' })
+    expect(home.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const lights = header.querySelector('[class*="lights"]')!
+    expect(lights.compareDocumentPosition(home) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const none = renderTabs()
+    expect(none.container.querySelector('[class*="start"]')).toBeNull()
+  })
+})
+
 describe('the settings’ tab', () => {
   const nav = (container: HTMLElement) => within(container.querySelector<HTMLElement>('nav')!)
 

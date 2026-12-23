@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { BoardCall, BoardTask, ChangeSummary } from '@althar/contracts'
 import { TaskStatus, taskStatusText } from '@althar/ui/foundations'
 import { type StartedTone } from '@althar/ui/thread'
@@ -23,17 +24,8 @@ export interface Stands {
 }
 
 export const startedText = {
-  drafting: 'Drafting',
-  /** A held plan starts only when the person says. */
-  held: 'Held',
-  heldWhy: 'Starts when you say',
+  ...words.app.projects.started,
   needsYou: taskStatusText[TaskStatus.Yours],
-  merged: 'Merged',
-  kept: 'Kept for later',
-  /** Stopped, its work gone on in another task. */
-  folded: 'Folded in',
-  /** A task that settled, which the board's page doesn't hold any more. */
-  settled: 'Settled',
 }
 
 /** A pull request by name, with how it stands: #812 · All 4 checks passed. */
@@ -64,7 +56,7 @@ export const standsOf = (work: BoardTask, call: BoardCall | undefined, now: stri
     case 'held':
       return { tone: TaskStatus.Stopped, word: startedText.held, detail: startedText.heldWhy }
     case 'running': {
-      const card = runningCardOf(work, now, name)
+      const card = runningCardOf(work, name)
       return {
         tone: card.status ?? TaskStatus.Running,
         word: card.word,

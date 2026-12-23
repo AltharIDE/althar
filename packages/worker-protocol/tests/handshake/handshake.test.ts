@@ -12,7 +12,7 @@ import {
 } from '../../src/index.ts'
 
 const binding = {
-  homeId: 'home_0123456789abcdef0123456789abcdef',
+  workspaceId: 'home_0123456789abcdef0123456789abcdef',
   workerId: 'wrk_0123456789abcdef0123456789abcdef',
   sessionId: 'wsn_0123456789abcdef0123456789abcdef',
 }
@@ -43,14 +43,16 @@ const offer = (
     }),
   )
 
-test('selects version 1 from an overlapping range and binds the enrolled worker', () => {
+test('selects the newest version both speak from an overlapping range and binds the enrolled worker', () => {
   const reply = negotiateWorkerHello(offer(1, 3), binding)
   deepEqual(reply.payload, {
     case: 'hello',
     value: {
       $typeName: 'althar.worker.v1.HomeHello',
-      ...binding,
-      version: 1,
+      homeId: binding.workspaceId,
+      workerId: binding.workerId,
+      sessionId: binding.sessionId,
+      version: 2,
       supportsDiagnostics: false,
       supportsDiagnosticLeaseRenewal: false,
       supportsDiagnosticLogs: false,
@@ -119,28 +121,28 @@ test('rejects absent versions, inverted ranges and unsupported versions', () => 
     [0, 1],
     [1, 0],
     [3, 2],
-    [2, 3],
+    [3, 4],
   ] as const) {
     throws(() => negotiateWorkerHello(offer(min, max), binding), { reason: 'IncompatibleVersion' })
   }
 })
 
 test('says which side to update where it refuses a worker’s versions', () => {
-  throws(() => negotiateWorkerHello(offer(2, 3), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.home })
+  throws(() => negotiateWorkerHello(offer(3, 4), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.workspace })
   throws(() => negotiateWorkerHello(offer(0, 0), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.worker })
 })
 
 test('serves a worker a version behind its home as well as its own, and none further apart', () => {
-  // A home on version 2: the newest both speak, down to 1.
+  // A workspace on version 2: the newest both speak, down to 1.
   deepEqual([workerVersionOf(1, 1, 2), workerVersionOf(2, 2, 2), workerVersionOf(1, 3, 2), workerVersionOf(1, 2, 2)], [1, 2, 2, 2])
   // Further behind, or only ahead: none, and which side to update.
   deepEqual([workerVersionOf(1, 1, 3), workerVersionOf(3, 4, 2)], [undefined, undefined])
-  deepEqual([olderOf(1, 3), olderOf(3, 2)], ['worker', 'home'])
+  deepEqual([olderOf(1, 3), olderOf(3, 2)], ['worker', 'workspace'])
 })
 
 test('checks the worker claim against the authenticated transport', () => {
   throws(() => negotiateWorkerHello(offer(1, 1, 'wrk_ffffffffffffffffffffffffffffffff'), binding), { reason: 'WrongWorker' })
-  throws(() => negotiateWorkerHello(offer(1, 1), { ...binding, homeId: binding.homeId + '\n' }), { reason: 'InvalidIdentity' })
+  throws(() => negotiateWorkerHello(offer(1, 1), { ...binding, workspaceId: binding.workspaceId + '\n' }), { reason: 'InvalidIdentity' })
 })
 
 test('rejects missing, malformed and oversized first frames', () => {

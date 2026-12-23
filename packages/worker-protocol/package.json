@@ -2,7 +2,7 @@
   "name": "@althar/worker-protocol",
   "version": "0.0.0",
   "private": true,
-  "description": "The versioned Protobuf contract between an Althar home and its execution workers.",
+  "description": "The versioned Protobuf contract between an Althar workspace and its execution workers.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

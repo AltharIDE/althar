@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -24,33 +26,9 @@ import s from './ProjectNotes.module.css'
  * one.
  */
 
-export interface ProjectNotesText {
-  /** With none kept yet: what will be here. */
-  none: string
-  /** Under it: how one gets here. */
-  noneLine: string
-  /** The pencil that changes one, by what it says. */
-  edit: (note: string) => string
-  /** The × that takes one out, by what it says. */
-  remove: (note: string) => string
-  /** The field a note is changed in. */
-  field: string
-  save: string
-  cancel: string
-  /** Close to how long a note may be: how many characters are left. */
-  left: (n: number) => string
-}
+export type ProjectNotesText = Words['kit']['setup']['projectNotes']
 
-export const projectNotesText: ProjectNotesText = {
-  none: 'No notes yet',
-  noneLine: 'When you decide something with the coordinator that the code doesn’t show, it keeps a note of it here.',
-  edit: (note) => `Edit “${note}”`,
-  remove: (note) => `Remove “${note}”`,
-  field: 'Note',
-  save: 'Save',
-  cancel: 'Cancel',
-  left: (n) => (n === 1 ? '1 character left' : `${n} characters left`),
-}
+export const projectNotesText: ProjectNotesText = words.kit.setup.projectNotes
 
 /** A note as it is shown: its id, what it says, and who kept it and when. */
 export interface KeptNote {
@@ -183,8 +161,8 @@ function Editor({
 }) {
   const [draft, setDraft] = useState(body)
   const field = useRef<HTMLTextAreaElement>(null)
-  const words = said(draft)
-  const left = limit === undefined ? null : limit - words.length
+  const kept = said(draft)
+  const left = limit === undefined ? null : limit - kept.length
   useLayoutEffect(() => {
     const at = field.current
     if (at === null) return
@@ -199,7 +177,7 @@ function Editor({
     at.style.height = `${at.scrollHeight + 2}px`
   }, [draft])
   const save = () => {
-    if (words !== '') onSave(words)
+    if (kept !== '') onSave(kept)
   }
   return (
     <div className={s.editor}>
@@ -230,7 +208,7 @@ function Editor({
           <Button size="small" variant="quiet" onClick={onCancel}>
             {t.cancel}
           </Button>
-          <Button size="small" variant="ink" disabled={words === ''} onClick={save}>
+          <Button size="small" variant="ink" disabled={kept === ''} onClick={save}>
             {t.save}
           </Button>
         </span>

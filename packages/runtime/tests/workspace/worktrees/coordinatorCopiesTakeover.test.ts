@@ -8,25 +8,38 @@ import { SqlClient } from 'effect/sql'
 import { vi } from 'vitest'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
+import { Background } from '../../../src/kit/background/background'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
 import { Policies } from '../../../src/policy/policies'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
+import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
 import { knownModels } from '../../support/knownModels'
 import { repository, runtime, until } from '../../support/support'
 
-const fault = vi.hoisted(() => ({ armed: false, injected: 0, command: [] as ReadonlyArray<string> }))
+const refresh = vi.hoisted(() => ({
+  watch: false,
+  fail: false,
+  fetches: 0,
+  failures: 0,
+  holdRetry: undefined as Promise<void> | undefined,
+}))
 vi.mock('../../../src/kit/machine/spawner', async (original) => {
   const real = await original<typeof import('../../../src/kit/machine/spawner')>()
   return {
     ...real,
     startApart: (command: import('../../../src/kit/machine/spawner').Command, cap?: number) => {
-      if (!fault.armed || command.command !== 'git' || !command.args.includes('fetch')) return real.startApart(command, cap)
-      fault.armed = false
-      fault.injected += 1
-      fault.command = command.args
+      if (!refresh.watch || command.command !== 'git' || !command.args.includes('fetch') || !command.args.includes('--prune'))
+        return real.startApart(command, cap)
+      refresh.fetches += 1
+      if (refresh.fetches === 2 && refresh.holdRetry !== undefined) {
+        const started = real.startApart(command, cap)
+        return { ...started, result: Promise.all([started.result, refresh.holdRetry]).then(([result]) => result) }
+      }
+      if (!refresh.fail || refresh.failures > 0) return real.startApart(command, cap)
+      refresh.failures += 1
       return {
         result: Promise.resolve({
           code: 128,
@@ -42,12 +55,22 @@ vi.mock('../../../src/kit/machine/spawner', async (original) => {
   }
 })
 
-for (const rotate of [false, true])
+for (const { rotate, fail, move } of [
+  { rotate: false, fail: true, move: false },
+  { rotate: true, fail: true, move: false },
+  { rotate: true, fail: false, move: false },
+  { rotate: true, fail: true, move: true },
+])
   it.live(
-    `carries the coordinator to ${rotate ? 'its next account' : 'the next agent'} while its copies refresh with a failed fetch`,
+    move
+      ? 'rebuilds the copies before takeover when the host moved during its retry'
+      : fail
+        ? `carries the coordinator to ${rotate ? 'its next account' : 'the next agent'} while its copies refresh with a failed fetch`
+        : 'reuses the refresh already started when the coordinator moves to its next account',
     () => {
-      fault.armed = false
-      fault.injected = 0
+      let releaseRetry = () => {}
+      const held = move ? new Promise<void>((resolve) => (releaseRetry = resolve)) : undefined
+      Object.assign(refresh, { watch: false, fail, fetches: 0, failures: 0, holdRetry: held })
       const home = mkdtempSync(join(tmpdir(), 'althar-takeover-config-'))
       const work = join(home, 'work')
       mkdirSync(work)
@@ -65,6 +88,19 @@ for (const rotate of [false, true])
           body: 'Is the checkout slow?',
           disposition: 'after_current',
         })
+        if (held !== undefined) {
+          yield* until(
+            Effect.sync(() => refresh.fetches),
+            (fetches) => fetches >= 2,
+          )
+          yield* (yield* Sessions).hostMoved(project.projectId)
+          const work = yield* (yield* Background).running
+          assert.isFalse(
+            work.some((one) => one.name === 'Sessions.copiesMoved'),
+            'the retry owns the refresh',
+          )
+          releaseRetry()
+        }
         const sql = yield* SqlClient.SqlClient
         const seen = yield* until(
           Effect.gen(function* () {
@@ -76,8 +112,7 @@ for (const rotate of [false, true])
               turns: yield* sql`SELECT state, error_class FROM turn_deliveries WHERE thread_id = ${threadId}`,
               inputs: yield* sql`SELECT state, input_origin FROM user_inputs WHERE thread_id = ${threadId}`,
               notices: yield* sql`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'notice'`,
-              injected: fault.injected,
-              command: fault.command,
+              refresh: { ...refresh },
             }
           }),
           (one) => one.replies.length > 0,
@@ -86,21 +121,27 @@ for (const rotate of [false, true])
         assert.strictEqual(reply?.agentId, rotate ? 'claude-code' : 'codex')
         if (account !== undefined) assert.strictEqual(reply?.accountId, account.id)
         assert.include(reply?.content ?? '', 'Is the checkout slow?')
-        assert.strictEqual(fault.injected, 1)
+        assert.strictEqual(refresh.failures, fail ? 1 : 0)
+        assert.strictEqual(refresh.fetches, move ? 3 : fail ? 2 : 1)
       }).pipe(
         Effect.provide(
           Queries.layer.pipe(
             Layer.provideMerge(
               runtime(
                 ':memory:',
-                {},
+                {
+                  // Count the refreshes the replacement waited for, before its own turn can start another.
+                  promptAsked: () => {
+                    refresh.watch = false
+                  },
+                },
                 {
                   each: {
                     'claude-code@usual': {
                       outOfUsage: {
                         until: Date.now() + 3_600_000,
                         beforeLimit: async () => {
-                          fault.armed = true
+                          refresh.watch = true
                         },
                       },
                     },
@@ -112,7 +153,8 @@ for (const rotate of [false, true])
         ),
         Effect.ensuring(
           Effect.sync(() => {
-            fault.armed = false
+            refresh.watch = false
+            releaseRetry()
           }),
         ),
       )

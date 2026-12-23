@@ -1,11 +1,22 @@
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit } from 'effect'
 
-import { keeper, keeperName, keeperStartedAt } from '../../src/processes/keeper'
+import { keeper, keeperFinds, keeperName, keeperStartedAt } from '../../src/processes/keeper'
 
 /*
  * The keeper Althar builds on Windows with the .NET Framework's compiler,
@@ -102,5 +113,57 @@ describe('the keeper', () => {
     assert.isUndefined(await Effect.runPromise(keeperStartedAt(saying('garbled', "printf 'not a time'"), 42)))
     // A process that has exited: the keeper says so by its exit code.
     assert.isUndefined(await Effect.runPromise(keeperStartedAt(saying('gone', 'exit 3'), 42)))
+  })
+
+  scripted('says whether a file is the one beneath a folder, asked by their identities as Windows has them', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'althar-keeper-'))
+    const asked = join(folder, 'asked')
+    const finds = (name: string, code: number) =>
+      Effect.runPromise(
+        keeperFinds(
+          script(join(folder, name), `printf '%s\\n' "$@" > '${asked}'; exit ${code}`),
+          // Node says an id past half of 64 bits as one below zero.
+          { path: '/work', dev: 7n, ino: -1n },
+          ['docs', 'a b.pdf'],
+          { dev: -2n, ino: 9n },
+        ),
+      )
+    assert.isTrue(await finds('there', 0))
+    assert.deepStrictEqual(readFileSync(asked, 'utf8').trim().split('\n'), [
+      'beneath',
+      '/work',
+      '7',
+      '18446744073709551615',
+      '4294967294',
+      '9',
+      'docs',
+      'a b.pdf',
+    ])
+    assert.isFalse(await finds('not there', 3))
+  })
+
+  it.runIf(process.platform === 'win32')('finds a file on Windows from the folder it is beneath, and through no link', async () => {
+    const top = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-keeper-')))
+    for (const name of ['in', 'out']) {
+      mkdirSync(join(top, name, 'docs'), { recursive: true })
+      writeFileSync(join(top, name, 'docs', 'é 1.pdf'), name)
+    }
+    symlinkSync(join(top, 'in', 'docs'), join(top, 'in', 'link'), 'junction')
+    const at = (...names: ReadonlyArray<string>) => {
+      const path = join(top, ...names)
+      const { dev, ino } = statSync(path, { bigint: true })
+      return { path, dev, ino }
+    }
+    const file = at('in', 'docs', 'é 1.pdf')
+    const path = await Effect.runPromise(keeper())
+    const finds = (folder: ReturnType<typeof at>, names: ReadonlyArray<string>, one = file) =>
+      Effect.runPromise(keeperFinds(path, folder, names, one))
+    assert.isTrue(await finds(at('in'), ['docs', 'é 1.pdf']))
+    assert.isTrue(await finds(at('in', 'docs'), ['é 1.pdf']))
+    // Another file by that name, another folder at the path, a way through a link, and none there.
+    assert.isFalse(await finds(at('in'), ['docs', 'é 1.pdf'], at('out', 'docs', 'é 1.pdf')))
+    assert.isFalse(await finds({ ...at('in'), ino: at('out').ino }, ['docs', 'é 1.pdf']))
+    assert.isFalse(await finds(at('in'), ['link', 'é 1.pdf']))
+    assert.isFalse(await finds(at('in'), ['docs', 'gone.pdf']))
   })
 })

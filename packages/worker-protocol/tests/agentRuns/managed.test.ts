@@ -19,7 +19,7 @@ import {
 
 /*
  * What a run's worker runs in its folder beside the agent: the project's commands, helpers of another agent, and the
- * person's terminals. What the home asks the worker to start, send and stop, what it takes back, and what ends the
+ * person's terminals. What the workspace asks the worker to start, send and stop, what it takes back, and what ends the
  * stream where the worker answers wrongly.
  */
 
@@ -132,7 +132,7 @@ describe('a project’s command on a worker', () => {
     await expect(commands({ available: false }).managed.start({ id, directory, command: 'x', output })).rejects.toThrow(
       'Update this worker to start project commands.',
     )
-    const invalid = 'This command is too large or has an invalid workspace folder.'
+    const invalid = 'This command is too large or has an invalid folder.'
     for (const given of [
       { id: 'proc_1', directory, command: 'x' },
       { id, directory: 'a'.repeat(1_025), command: 'x' },
@@ -303,6 +303,35 @@ describe('a helper on a worker', () => {
     expect(kinds().at(-1)).toBe('helperInput')
   })
 
+  it('has as long to start as its worker gives a fetch from the code host, where its copy comes from there', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { managed, refused } = commands()
+    // Nothing sent: the copy is the host's commit, which the worker fetches with its hour for it.
+    const fetched: WorkerCheckout = {
+      ...checkoutOf([]),
+      size: 0,
+      remote: { url: 'https://github.com/meridian/api.git', have: ['a'.repeat(40)] },
+    }
+    const starting = managed.start({ id, directory, providerId, checkout: fetched, output: () => undefined })
+    await nextTurn()
+    // Far past the three minutes a send alone has: the worker is still within its hour for the fetch.
+    vi.advanceTimersByTime(45 * 60_000)
+    expect(refused).toEqual([])
+    managed.receive(ready())
+    await expect(starting).resolves.toBeDefined()
+  })
+
+  it('stops waiting for a helper whose copy it sent once the time a send has is past', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { managed, refused } = commands()
+    void managed
+      .start({ id, directory, providerId, checkout: checkoutOf([new Uint8Array(10)]), output: () => undefined })
+      .catch(() => undefined)
+    await nextTurn()
+    vi.advanceTimersByTime(4 * 60_000)
+    expect(refused).toEqual(['The worker did not confirm the managed command in time.'])
+  })
+
   it('ends the stream where its checkout isn’t the size it said, and is refused where it is too large', async () => {
     const shorter = commands()
     void shorter.managed.start({ id, directory, providerId, checkout: checkoutOf([new Uint8Array(1)], 2), output: () => undefined })
@@ -448,7 +477,7 @@ describe('a terminal on a worker', () => {
       'The worker no longer owns this checkout.',
     )
     await expect(commands({ release: { terminals: true } }).managed.terminal({ ...request, directory: 'a'.repeat(1_025) })).rejects.toThrow(
-      'This terminal has an invalid workspace folder.',
+      'This terminal has an invalid folder.',
     )
     const { managed } = commands({ release: { terminals: true, most: 1 } })
     void managed.terminal(request).catch(() => undefined)

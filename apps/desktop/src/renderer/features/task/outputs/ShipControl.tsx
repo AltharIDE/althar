@@ -1,5 +1,6 @@
 import type { ThreadSnapshot } from '@althar/contracts'
 import { ShipButton } from '@althar/ui/outputs'
+import { words } from '@althar/words'
 
 import { useModelNames } from '../../../shared/models/modelNames'
 import { commitsToShip } from '../../../shared/tasks/shipping'
@@ -12,16 +13,7 @@ import type { TaskModel } from '../useTask'
  * under way, the same button greyed at the stop it is at, from the press on (a task is a conversation plus parts).
  */
 
-export const text = {
-  commits: (n: number) => (n === 1 ? '1 commit' : `${n} commits`),
-  newPullRequest: 'a new pull request',
-  reviewing: 'Reviewing',
-  settling: 'Fixing what the review found',
-  pushing: (commits: string) => `Pushing ${commits}`,
-  markingReady: 'Marking ready',
-  merging: 'Merges once checks pass',
-  bent: 'Main here needs an approval from someone else, so it stops at Ready for review.',
-}
+export const text = words.app.task.shipControl
 
 /** A task's own route where the runtime doesn't say it: its plan's review, if it has one, and as far as its ending goes. */
 const ownOf = ({ task }: ThreadSnapshot) => {
@@ -35,7 +27,18 @@ export type ShipModel = Pick<
   'ship' | 'shipChoice' | 'chooseShipRoute' | 'shipPressed' | 'routeShip' | 'shipRerouted' | 'skipReview'
 >
 
-export function ShipControl({ snapshot, model, disabled = false }: { snapshot: ThreadSnapshot; model: ShipModel; disabled?: boolean }) {
+export function ShipControl({
+  snapshot,
+  model,
+  disabled = false,
+  waiting = false,
+}: {
+  snapshot: ThreadSnapshot
+  model: ShipModel
+  disabled?: boolean
+  /** At its merge stop, waiting on its checks: sunk into the card. */
+  waiting?: boolean
+}) {
   const { task } = snapshot
   const named = useModelNames()
   const mine = useShipRoute()
@@ -74,6 +77,7 @@ export function ShipControl({ snapshot, model, disabled = false }: { snapshot: T
         about={about}
         readyAlready={readyAlready}
         underWay={{ label, at: kitStop(under.at) }}
+        waiting={waiting && under.at === 'merge'}
         {...(task.skipReview === true ? { onSkipReview: () => void model.skipReview() } : {})}
       />
     )

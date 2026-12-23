@@ -23,7 +23,7 @@ interface Browser {
 const { document, location, navigator, Node } = globalThis as unknown as Browser
 
 /*
- * The page a home serves to confirm a permission with a security key, or to
+ * The page a workspace serves to confirm a permission with a security key, or to
  * register one, drawn and run as the browser would: its markup in the
  * document, its script against the broker's answers, the key's ceremony
  * answered here.
@@ -100,7 +100,7 @@ describe('the page that confirms a permission', () => {
     expect(document.querySelector('#scope code')?.textContent).toBe('api.example.com')
   })
 
-  it('shows that a never for a host refuses every host under it too, as the home says', async () => {
+  it('shows that a never for a host refuses every host under it too, as the workspace says', async () => {
     const host = { title: 'api.example.com', command: 'api.example.com', scope: 'exact', remembered: 'api.example.com' }
     await open(false, approval({ ...host, decision: 'reject', under: true }))
     expect(text('decision')).toBe('Never allow')
@@ -131,7 +131,7 @@ describe('the page that confirms a permission', () => {
 
 describe('the page that sets up a security key', () => {
   it('offers the public key, then what to check before installing it, and says it is not in use yet', async () => {
-    await open(true, { publicKey: {} }, { version: 1, homeId: 'home_1', origin: 'https://home.example', credentials: [] })
+    await open(true, { publicKey: {} }, { version: 1, workspaceId: 'home_1', origin: 'https://home.example', credentials: [] })
     expect(shown('check')).toBe(false)
     document.getElementById('confirm')?.click()
     await vi.waitFor(() => expect(text('status')).toBe('The public key is ready to download.'))
@@ -146,8 +146,8 @@ describe('the page that sets up a security key', () => {
         true,
       )
     })
-    expect(text('check')).toBe('Before you install it on the home, check that its SHA-256 matches:')
+    expect(text('check')).toBe('Before you install it on the workspace, check that its SHA-256 matches:')
     expect(text('fingerprint')).toMatch(/^[0-9a-f]{64}$/)
-    expect(text('then')).toContain('once it’s installed and the home’s service has restarted')
+    expect(text('then')).toContain('once it’s installed and the workspace’s service has restarted')
   })
 })

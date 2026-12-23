@@ -182,8 +182,8 @@ describe('a review, at its edges', () => {
       // A file where the review's folder in the project's folder of worktrees would go, so its copy can't be made there.
       const other = yield* (yield* Projects).createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId, title: 'Other' })
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${other.taskId}`
-      writeFileSync(join(dirname(dirname(workspace?.path ?? '')), 'review-1-send-back'), '')
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${other.taskId}`
+      writeFileSync(join(dirname(dirname(folder?.path ?? '')), 'review-1-send-back'), '')
       const started = yield* (yield* Reviews).start({
         envelope: yield* Runtime.envelope('review.start', {}),
         projectId,
@@ -195,7 +195,7 @@ describe('a review, at its edges', () => {
         (yield* notices(started.threadId)).map((notice) => notice.title),
         'Althar couldn’t make a copy of the pull request #1’s code to read.',
       )
-      const [copy] = yield* sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${started.taskId}`
+      const [copy] = yield* sql<{ state: string }>`SELECT state FROM folders WHERE task_id = ${started.taskId}`
       assert.strictEqual(copy?.state, 'failed')
       assert.lengthOf(yield* sql`SELECT id FROM provider_sessions WHERE thread_id = ${started.threadId}`, 0)
     }).pipe(Effect.provide(withQueries(github)))
@@ -255,7 +255,7 @@ describe('a review, at its edges', () => {
       })
       const sql = yield* SqlClient.SqlClient
       const [copy] = yield* sql<{ state: string; baseCommit: string | null }>`
-        SELECT state, base_commit FROM workspaces WHERE task_id = ${started.taskId}`
+        SELECT state, base_commit FROM folders WHERE task_id = ${started.taskId}`
       assert.deepStrictEqual(copy, { state: 'ready', baseCommit: main })
     }).pipe(Effect.provide(withQueries(github)))
   })
@@ -280,10 +280,10 @@ describe('a review, at its edges', () => {
         FROM external_links WHERE task_id = ${started.taskId} AND kind = 'review'`
       // Its head against where it met main before the merge: main's own later work is not part of the change.
       assert.deepStrictEqual([reviewed?.head, reviewed?.baseCommit], [head, base])
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${started.taskId}`
-      assert.strictEqual(git(workspace?.path ?? '', 'rev-parse', 'HEAD'), head)
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${started.taskId}`
+      assert.strictEqual(git(folder?.path ?? '', 'rev-parse', 'HEAD'), head)
       // Only what the pull request brought: main's own README change before the merge is not a reversion.
-      assert.deepStrictEqual(git(workspace?.path ?? '', 'diff', '--name-only', base).split('\n'), ['send.ts'])
+      assert.deepStrictEqual(git(folder?.path ?? '', 'diff', '--name-only', base).split('\n'), ['send.ts'])
     }).pipe(Effect.provide(withQueries(github)))
   })
 
@@ -352,10 +352,10 @@ describe('a review, at its edges', () => {
         FROM external_links WHERE task_id = ${started.taskId} AND kind = 'review'`
       // No merge commit: its head is read from the host's base before the fast-forward.
       assert.deepStrictEqual([reviewed?.head, reviewed?.baseCommit], [head, before])
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${started.taskId}`
-      assert.strictEqual(git(workspace?.path ?? '', 'rev-parse', 'HEAD'), head)
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${started.taskId}`
+      assert.strictEqual(git(folder?.path ?? '', 'rev-parse', 'HEAD'), head)
       // The commit main made after it is not part of the change.
-      assert.deepStrictEqual(git(workspace?.path ?? '', 'diff', '--name-only', before).split('\n'), ['send.ts'])
+      assert.deepStrictEqual(git(folder?.path ?? '', 'diff', '--name-only', before).split('\n'), ['send.ts'])
     }).pipe(Effect.provide(withQueries(github)))
   })
 })

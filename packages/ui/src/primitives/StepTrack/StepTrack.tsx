@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { TaskStatus, TrackStep } from '../../foundations/vocabulary'
 import { cssVars } from '../../lib/dom/cssVars'
 import { cx } from '../../lib/dom/cx'
@@ -18,20 +20,9 @@ export interface TrackItem {
   state: TrackStep
 }
 
-export interface StepTrackText {
-  label: string
-  state: Record<TrackStep, string>
-}
+export type StepTrackText = Words['kit']['primitives']['stepTrack']
 
-export const stepTrackText: StepTrackText = {
-  label: 'Steps',
-  state: {
-    [TrackStep.Done]: 'done',
-    [TrackStep.Now]: 'now',
-    [TrackStep.Seen]: 'reached, then sent back',
-    [TrackStep.Next]: 'to come',
-  },
-}
+export const stepTrackText: StepTrackText = words.kit.primitives.stepTrack
 
 export interface StepTrackProps {
   steps: readonly TrackItem[]

@@ -9,6 +9,7 @@ import {
   type ToolProjectView,
   type ToolSyncModel,
 } from '@althar/ui/setup'
+import { datesIn } from '@althar/words'
 
 import { serverBrand } from '../../../shared/calls/mcpServers'
 import { kitInk } from '../../../shared/words/inks'
@@ -103,7 +104,7 @@ export const filesOf = (detail: ServerDetail): ReadonlyArray<ToolFileView> =>
 /** When a line under What it changed happened, as the page says it. */
 export const sinceWhen = (at: string) => {
   const date = new Date(at)
-  return Number.isNaN(date.getTime()) ? at : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  return Number.isNaN(date.getTime()) ? at : date.toLocaleDateString(datesIn, { day: 'numeric', month: 'short' })
 }
 
 /** A sync switch as the tiles take it. */

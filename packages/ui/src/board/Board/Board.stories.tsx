@@ -507,7 +507,7 @@ export const Empty: Story = { args: { empty: true } }
 /** A busy board with nothing in Up next: the same words and the way to the coordinator, not a bare box. */
 export const UpNextEmpty: Story = { args: { upNextEmpty: true } }
 /**
- * Two of what runs on the home's workers, one gone offline: at rest the board looks as one all on the home does; a card
+ * Two of what runs on the workspace's workers, one gone offline: at rest the board looks as one all on the home does; a card
  * hovered or focused names its worker in a tag on its top edge.
  */
 export const RunningOnWorkers: Story = {

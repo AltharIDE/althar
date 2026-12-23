@@ -92,16 +92,16 @@ describe('a title being typed in, in its crumb', () => {
   })
 })
 
-describe('an aside tab', () => {
+describe('an aside’s pill', () => {
   it("types in a title an agent renamed, and shows another's at once", async () => {
     const { render, screen, act: actNow } = await import('@testing-library/react')
-    const { AsideTabs } = await import('../../../src/thread/Asides/Asides')
-    const tabs = (asides: Array<{ id: string; title: string; byAgent?: string | null }>) => (
-      <AsideTabs
+    const { AsidePill } = await import('../../../src/thread/Asides/Asides')
+    const pill = (current: string, asides: Array<{ id: string; title: string; byAgent?: string | null }>) => (
+      <AsidePill
         mark={null as never}
         asides={asides}
         older={[]}
-        current={null}
+        current={current}
         onPick={() => {}}
         onNew={() => {}}
         onClear={() => {}}
@@ -109,20 +109,26 @@ describe('an aside tab', () => {
       />
     )
     const view = render(
-      tabs([
+      pill('a', [
         { id: 'a', title: 'Fix login' },
         { id: 'b', title: 'Other' },
       ]),
     )
     view.rerender(
-      tabs([
+      pill('a', [
+        { id: 'a', title: 'Repair sessions', byAgent: 'Repair sessions' },
+        { id: 'b', title: 'Mine', byAgent: null },
+      ]),
+    )
+    expect(screen.queryByText('Repair sessions')).toBeNull()
+    actNow(() => void vi.advanceTimersByTime(5000))
+    expect(screen.queryByText('Repair sessions')).not.toBeNull()
+    view.rerender(
+      pill('b', [
         { id: 'a', title: 'Repair sessions', byAgent: 'Repair sessions' },
         { id: 'b', title: 'Mine', byAgent: null },
       ]),
     )
     expect(screen.queryByText('Mine')).not.toBeNull()
-    expect(screen.queryByText('Repair sessions')).toBeNull()
-    actNow(() => void vi.advanceTimersByTime(5000))
-    expect(screen.queryByText('Repair sessions')).not.toBeNull()
   })
 })

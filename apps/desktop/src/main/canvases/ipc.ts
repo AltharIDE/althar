@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 
 import {
@@ -142,10 +143,10 @@ export const handleCanvases = (
     try {
       const window = from(event)
       const request = downloadOf(value)
-      if (request === null) return { kind: 'failed', why: 'This canvas can’t be downloaded in that format.' }
+      if (request === null) return { kind: 'failed', why: words.main.app.canvases.format }
       return await download(window, request)
     } catch {
-      return { kind: 'failed', why: 'Couldn’t download this canvas.' }
+      return { kind: 'failed', why: words.main.app.canvases.failed }
     }
   })
 }

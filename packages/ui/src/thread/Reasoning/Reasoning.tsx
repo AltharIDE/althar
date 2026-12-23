@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
@@ -11,21 +12,9 @@ import { headingOf, thoughtSummary } from './summary'
 
 export { headingOf, thoughtSummary } from './summary'
 
-export interface ReasoningText {
-  thinking: string
-  thought: (duration: string) => string
-  /** Where how long it took isn't known, or was under a second. */
-  thoughtBriefly: string
-  /** Said once it has taken longer than an answer usually does. */
-  slow: string
-}
+export type ReasoningText = Words['kit']['thread']['reasoning']
 
-export const reasoningText: ReasoningText = {
-  thinking: 'Thinking',
-  thought: (d) => `Thought for ${d}`,
-  thoughtBriefly: 'Thought',
-  slow: 'longer than usual',
-}
+export const reasoningText: ReasoningText = words.kit.thread.reasoning
 
 export interface ThinkingProps {
   /** What it says it is doing, when it says. Otherwise, text.thinking. */
@@ -46,12 +35,12 @@ export interface ThinkingProps {
  */
 export function Thinking({ children, took, slow = false, text }: ThinkingProps) {
   const t = { ...reasoningText, ...text }
-  const words = children ?? t.thinking
+  const doing = children ?? t.thinking
   return (
     <div className={s.thinking} role="status">
       <span className={s.shimmer}>
-        {words}
-        {typeof words === 'string' && <Sheen words={words} />}
+        {doing}
+        {typeof doing === 'string' && <Sheen words={doing} />}
       </span>
       {took !== undefined && (
         <span className={s.took} aria-hidden="true">
@@ -102,8 +91,8 @@ export function Reasoning({
   // A thought seen thinking changes its line as it goes, by a fade; one read later is still.
   const [watched, setWatched] = useState(live)
   if (live && !watched) setWatched(true)
-  const words = source ?? ''
-  const heading = live ? headingOf(words) : null
+  const said = source ?? ''
+  const heading = live ? headingOf(said) : null
   const about = summary ?? (source === undefined ? '' : thoughtSummary(source))
   const label = live ? (heading ?? t.thinking) : took === undefined || took === '' ? t.thoughtBriefly : t.thought(took)
   return (

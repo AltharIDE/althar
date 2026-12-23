@@ -675,8 +675,8 @@
   const dyShown = new Float32Array(4).fill(0)
 
   function measure() {
-    const rb = root.getBoundingClientRect()
-    W = rb.width; H = rb.height; U = W / 100
+    // Layout pixels, as the cards' offsets are, so a zoomed or scaled frame still lines up.
+    W = root.offsetWidth; H = root.offsetHeight; U = W / 100
     if (!W || !H) return false
     dpr = Math.min(2, window.devicePixelRatio || 1)
     cv.width = Math.round(W * dpr)

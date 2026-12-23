@@ -25,9 +25,16 @@
   font: inherit;
   color: inherit;
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .home:hover {
   background: var(--line);
+}
+.home:active {
+  background: var(--line-2);
+  transform: scale(var(--scale-press));
 }
 .home:focus-visible {
   outline: 2px solid var(--signal-fill, currentColor);

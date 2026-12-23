@@ -54,7 +54,13 @@ export const storeFacts = (profile: string): Pick<RuntimeFacts, 'migrations' | '
       migrations: rows(db, 'SELECT migration_id AS id, name FROM schema_migrations ORDER BY migration_id').flatMap((row) =>
         typeof row.id === 'number' && typeof row.name === 'string' ? [{ id: row.id, name: row.name }] : [],
       ),
-      projects: texts(rows(db, 'SELECT name, slug FROM projects'), 'name', 'slug').flatMap((project) => [project.name, project.slug]),
+      // The person's projects first, the computer's place for chats after them, so each keeps its stand-in; a store from
+      // before places has no kind.
+      projects: texts(
+        [...rows(db, 'SELECT * FROM projects')].sort((a, b) => Number(a.kind === 'computer') - Number(b.kind === 'computer')),
+        'name',
+        'slug',
+      ).flatMap((project) => [project.name, project.slug]),
       repositories: repositoryNames({
         bindings: texts(
           rows(db, 'SELECT slug, display_name AS displayName, remote_fingerprints AS remoteFingerprints FROM repository_bindings'),

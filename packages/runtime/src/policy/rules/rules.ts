@@ -356,6 +356,13 @@ const destroys = (words: ReadonlyArray<string>): boolean => {
   return (program === 'fly' || program === 'flyctl') && sub === 'apps' && next === 'destroy'
 }
 
+/**
+ * Whether a line tears down, deletes or publishes what reaches past this computer, as the irreversible list says: never
+ * a step Althar runs with nobody asked, as a setup's teardown runs (workspace/launches/teardowns.ts).
+ */
+export const tearsDown = (line: string): boolean =>
+  parseCommandLine(line).commands.some((words) => commandsIn(unwrap(words)).some(destroys))
+
 /** Task runners whose targets name what they do: `make deploy`, `just publish-docs`. */
 const RUNNERS = ['make', 'just', 'task', 'rake', 'mage']
 

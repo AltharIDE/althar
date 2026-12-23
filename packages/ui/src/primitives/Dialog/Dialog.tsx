@@ -1,7 +1,11 @@
 import { Dialog as D } from 'radix-ui'
 import { type FormEvent, type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
+import { useModalExit } from '../../lib/motion/leaveBehind'
+import { SCALE } from '../../lib/motion/motion'
 import { IconButton } from '../IconButton/IconButton'
 import s from './Dialog.module.css'
 
@@ -9,18 +13,18 @@ import s from './Dialog.module.css'
  * A short modal question over the window: a title, a line or two on what
  * happens, what it needs, and its buttons, the one that does it last. Built
  * on Radix's dialog, which keeps focus inside and closes on Escape or a
- * click outside. Mount it to open it; closing gives focus back to what had it
+ * click outside. Mount it to open it, and unmount it to close it: it goes
+ * quicker than it came, a still picture of it fading as focus moves on.
+ * Closing gives focus back to what had it
  * as it opened, where that is still on the page, else to `returnFocus`. With `onSubmit` it is a
  * form: Enter in a field submits it. One that steps through pages of its
  * own, as a walk in to a service does, has a way back before its title,
  * which Escape takes first, and its pages bring their own buttons.
  */
 
-export interface DialogText {
-  back: string
-}
+export type DialogText = Words['kit']['primitives']['dialog']
 
-export const dialogText: DialogText = { back: 'Back' }
+export const dialogText: DialogText = words.kit.primitives.dialog
 
 export interface DialogProps {
   title: string
@@ -67,6 +71,11 @@ export function Dialog({
   const t = { ...dialogText, ...text }
   // What had focus as it opened: it has no trigger of Radix's to give focus back to, so it gives it back here.
   const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
+  // As it unmounts: the scrim fades, and the dialog goes back to where it grew from, with nothing to grow with less motion.
+  const { scrim, box } = useModalExit((reduced) => [
+    { opacity: 1, transform: 'translateX(-50%) scale(1)' },
+    { opacity: 0, transform: `translateX(-50%) scale(${reduced ? 1 : SCALE.pop})` },
+  ])
   const heading = <D.Title className={s.title}>{title}</D.Title>
   const body = (
     <>
@@ -91,8 +100,10 @@ export function Dialog({
       }}
     >
       <D.Portal>
-        <D.Overlay className={s.overlay} />
+        <D.Overlay ref={scrim} className={s.overlay} data-fade="" />
         <D.Content
+          ref={box}
+          data-fade=""
           className={cx('ch-root', s.dialog, tall && s.tall, className)}
           style={{ width: `min(${width}px, calc(100vw - 32px))` }}
           {...(description == null ? { 'aria-describedby': undefined } : {})}

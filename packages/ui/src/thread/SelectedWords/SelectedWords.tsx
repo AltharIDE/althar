@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
 import { scrollerOf } from '../../lib/dom/scroller'
@@ -7,12 +8,9 @@ import { Button } from '../../primitives/Button/Button'
 import { wordsSelected } from './selected'
 import s from './SelectedWords.module.css'
 
-export interface SelectedWordsText {
-  quote: string
-  ask: string
-}
+export type SelectedWordsText = Words['kit']['thread']['selectedWords']
 
-export const selectedWordsText: SelectedWordsText = { quote: 'Quote', ask: 'Ask in an aside' }
+export const selectedWordsText: SelectedWordsText = words.kit.thread.selectedWords
 
 /** The key that quotes the words selected, while nothing is being typed: the same on every system. */
 export const QUOTE_KEY = 'q'
@@ -67,14 +65,14 @@ export function SelectedWords({ within, onQuote, onAsk, text }: SelectedWordsPro
   const t = { ...selectedWordsText, ...text }
   const [at, setAt] = useState<{ readonly x: number; readonly y: number } | null>(null)
   // The words selected, as they were read once the selection settled: none where it holds none of an agent's here.
-  const words = useRef<string | null>(null)
+  const picked = useRef<string | null>(null)
   const offered = onQuote !== undefined || onAsk !== undefined
   // Where the sheet stands over them: nowhere while they are out of sight, or the selection went; there already, it isn't drawn again.
   const place = useEffectEvent(() => {
     const root = within.current
     const selection = document.getSelection()
-    if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) words.current = null
-    if (words.current === null || root === null || selection === null) return setAt(null)
+    if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) picked.current = null
+    if (picked.current === null || root === null || selection === null) return setAt(null)
     const range = selection.getRangeAt(0)
     const rect = range.getBoundingClientRect()
     const sight = sightOf(root, range.startContainer)
@@ -85,13 +83,13 @@ export function SelectedWords({ within, onQuote, onAsk, text }: SelectedWordsPro
   })
   // What is selected now, read once it settles.
   const look = useEffectEvent(() => {
-    words.current = offered ? wordsSelected(document.getSelection(), within.current) : null
+    picked.current = offered ? wordsSelected(document.getSelection(), within.current) : null
     place()
   })
   const done = (act: (words: string) => void, said: string) => {
     act(said)
     document.getSelection()?.removeAllRanges()
-    words.current = null
+    picked.current = null
     setAt(null)
   }
   // Q, with words selected here and nothing being typed: quoted, as the button does.
@@ -128,7 +126,7 @@ export function SelectedWords({ within, onQuote, onAsk, text }: SelectedWordsPro
   // Pressed, the selection stays until what it is pressed for takes the words.
   const keep = (event: { preventDefault: () => void }) => event.preventDefault()
   const press = (act: (words: string) => void) => () => {
-    if (words.current !== null) done(act, words.current)
+    if (picked.current !== null) done(act, picked.current)
   }
   return createPortal(
     <div className={cx('ch-root', s.sheet)} style={{ left: at.x, top: at.y }}>

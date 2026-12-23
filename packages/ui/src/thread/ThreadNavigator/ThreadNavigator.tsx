@@ -1,4 +1,5 @@
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -7,15 +8,9 @@ import { HoverCard, HoverCardProvider } from '../../primitives/HoverCard/HoverCa
 import { type ThreadStop, useThreadNavigation } from './navigation'
 import s from './ThreadNavigator.module.css'
 
-export interface ThreadNavigatorText {
-  label: string
-  jump: (position: number, prompt: string) => string
-}
+export type ThreadNavigatorText = Words['kit']['thread']['threadNavigator']
 
-export const threadNavigatorText: ThreadNavigatorText = {
-  label: 'Conversation navigation',
-  jump: (position, prompt) => `Go to message ${position}: ${prompt}`,
-}
+export const threadNavigatorText: ThreadNavigatorText = words.kit.thread.threadNavigator
 
 export type ThreadNavigatorProps = RootProps<
   'nav',

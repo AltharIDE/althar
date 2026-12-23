@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { scrollerOf } from '../../lib/dom/scroller'
@@ -26,21 +28,9 @@ export interface NotedFinding {
   readonly commit: string | null
 }
 
-export interface FindingNoteText {
-  weight: Record<FindingWeight, string>
-  fixed: string
-  kept: string
-  more: string
-  less: string
-}
+export type FindingNoteText = Words['kit']['thread']['findingNote']
 
-export const findingNoteText: FindingNoteText = {
-  weight: { blocking: 'Blocking', major: 'Major', minor: 'Minor', nit: 'Nit' },
-  fixed: 'Fixed',
-  kept: 'Kept',
-  more: 'More',
-  less: 'Less',
-}
+export const findingNoteText: FindingNoteText = words.kit.thread.findingNote
 
 /** Past this, a claim shows its first lines until opened. */
 const LONG = 280

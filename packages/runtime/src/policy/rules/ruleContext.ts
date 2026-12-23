@@ -11,7 +11,7 @@ import { posix, win32 } from 'node:path'
  *
  * The coordinator uses these same rules, with visible outside-folder writes
  * refused where no sandbox holds them. The strict reader below is reserved
- * for reviews, whose workspaces and tool lists are deferred to task-as-parts.
+ * for reviews, whose folders and tool lists are deferred to task-as-parts.
  */
 
 export type Verdict =
@@ -155,7 +155,7 @@ export interface RuleContext {
   /** Where the agent works: the task's worktree, a folder in it, or the task's folder that holds its worktrees. */
   readonly worktree: string
   /**
-   * The worker it runs on, by name, where it isn't the home (ADR-103): its lead installs what a setup lacks into its own
+   * The worker it runs on, by name, where it isn't the workspace (ADR-103): its lead installs what a setup lacks into its own
    * folders freely, and asks the person before running anything as root there (`sudo`), as what can't be undone does.
    */
   readonly worker?: string

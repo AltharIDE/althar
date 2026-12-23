@@ -103,7 +103,7 @@ export const worktreeOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [worktree] = yield* sql<{ slug: string; path: string }>`
-      SELECT b.slug, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${taskId}`
+      SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${taskId}`
     return { slug: worktree?.slug ?? '', path: worktree?.path ?? '' }
   })
 
@@ -265,6 +265,8 @@ export const hostOf = (
     readonly says?: () => boolean | undefined
     /** The branch the pull request goes into, where it isn't main (ADR-093). */
     readonly into?: string
+    /** Where its branches are pushed, where it isn't the bare repository's path: its address as a URL, say. */
+    readonly pushUrl?: string
   } = {},
 ) => {
   const tip = () => {
@@ -276,7 +278,7 @@ export const hostOf = (
     }
   }
   const github = makeFakeService({
-    pushUrl: () => bare,
+    pushUrl: () => more.pushUrl ?? bare,
     headOf: tip,
     conflictsOf: () => {
       const said = more.says?.()

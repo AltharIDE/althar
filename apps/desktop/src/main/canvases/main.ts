@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { words } from '@althar/words'
 import { shell, type WebContents } from 'electron'
 
 import { outsideOf } from '../browser/addresses'
@@ -15,7 +16,7 @@ import { type Canvases, startCanvases } from './views'
  * app is ready (ADR-104): each in its project's canvas partition, drawn from
  * the artifact store the runtime keeps in the profile, a canvas of boards on
  * Althar's own ground; reaching none of the ports Althar's runtime listens
- * on; and answering only Althar's own windows on this computer's home.
+ * on; and answering only Althar's own windows on this computer's workspace.
  */
 
 export interface CanvasesHere {
@@ -24,7 +25,7 @@ export interface CanvasesHere {
   readonly profile: string
   /** The ports Althar's runtime listens on, as it says once it is ready. */
   readonly listening: () => ReadonlySet<number>
-  /** Whether web contents are one of Althar's own windows on this computer's home. */
+  /** Whether web contents are one of Althar's own windows on this computer's workspace. */
   readonly mineLocal: (contents: WebContents) => boolean
 }
 
@@ -51,7 +52,7 @@ export const showCanvases = ({ here, profile, listening, mineLocal }: CanvasesHe
     // Drawn with the views' own sessions, once they're made.
     download: (window, request) =>
       canvases === undefined
-        ? Promise.resolve({ kind: 'failed', why: 'Couldn’t download this board.' })
+        ? Promise.resolve({ kind: 'failed', why: words.main.app.canvases.boardFailed })
         : downloadBoard(artifacts, canvases)(window, request),
   })
   handleCanvases(canvases, mineLocal, downloadCanvas(artifacts, canvases))

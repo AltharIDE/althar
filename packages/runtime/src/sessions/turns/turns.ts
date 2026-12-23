@@ -2,7 +2,7 @@ import type { PromptFile } from '@althar/provider-adapters'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
 import type { SessionEvent } from '@althar/provider-adapters'
-import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Schema, type Scope, Stream } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Option, Queue, type Schema, type Scope, Stream } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { acceptingOf } from '../input/admission'
@@ -22,6 +22,7 @@ import type { Limits, Out } from '../../agents/accounts/limits'
 import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
 import { localTimeWords, timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
+import { givesInstructions, instructionsChanged, instructionsInBrief } from '../../policy/instructions'
 import { change, fact, timestamp } from '../../store/records/records'
 import { filesForTurn } from '../input/sentFiles'
 import {
@@ -35,7 +36,6 @@ import {
   type ThreadContext,
   type Why,
   asTold,
-  compactedSpan,
   compactedWords,
   errorClassOf,
   foldersOf,
@@ -46,7 +46,7 @@ import {
   sentWithWords,
 } from '../state'
 import type { Setups } from '../../workspace/launches/setups'
-import { addItem, recorder } from '../../store/threads/threads'
+import { addItem, compactedSpan, recorder } from '../../store/threads/threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../threadGoals'
 import { toolClock } from './times'
 import type { BackgroundService } from '../../kit/background/background'
@@ -243,8 +243,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     string,
     {
       at: number | null
-      under: Fiber.Fiber<void> | undefined
-      refreshing: boolean
+      under: Deferred.Deferred<void> | undefined
       moved: number
       reading: boolean
       made: CoordinatorFolder | undefined
@@ -255,21 +254,55 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const copiesState = (projectId: string) => {
     const known = copiesOf.get(projectId)
     if (known !== undefined) return known
-    const made = { at: null, under: undefined, refreshing: false, moved: 0, reading: false, made: undefined, told: null }
+    const made = { at: null, under: undefined, moved: 0, reading: false, made: undefined, told: null }
     copiesOf.set(projectId, made)
     return made
   }
 
   /** The coordinator's copies made fresh, and known to be so, unless the host moved as they were made: its fetch may be from before. */
-  const freshCopies = (projectId: string) =>
+  const makeCopies = (projectId: string) =>
     Effect.gen(function* () {
       const state = copiesState(projectId)
       const moved = state.moved
+      state.at = null
       const folder = yield* coordinatorFolder(projectId, signedIn)
-      state.at = state.moved === moved ? yield* Clock.currentTimeMillis : null
+      const now = yield* Clock.currentTimeMillis
+      state.at = state.moved === moved ? now : null
       state.made = folder
       return folder
     })
+
+  /** Reserve the copies before starting a refresh, and release whoever is waiting once it ends. */
+  const claimRefresh = (state: ReturnType<typeof copiesState>) => {
+    const done = Deferred.makeUnsafe<void>()
+    state.under = done
+    return Effect.sync(() => {
+      state.under = undefined
+      Deferred.doneUnsafe(done, Exit.void)
+    })
+  }
+
+  /** Joins any refresh underway. A turn or usage takeover can use what that refresh made if it still holds. */
+  const freshCopies = (projectId: string, reuse = true) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const state = copiesState(projectId)
+        let now: number
+        for (;;) {
+          now = yield* Clock.currentTimeMillis
+          if (state.under === undefined) break
+          yield* restore(Deferred.await(state.under))
+        }
+        if (reuse && state.made !== undefined && state.at !== null && now - state.at <= COPIES_FRESH) return state.made
+        const done = claimRefresh(state)
+        const build = Effect.gen(function* () {
+          let folder = yield* makeCopies(projectId)
+          while (state.at === null) folder = yield* makeCopies(projectId)
+          return folder
+        })
+        return yield* restore(build).pipe(Effect.ensuring(done))
+      }),
+    )
 
   /**
    * The coordinator's copies made fresh in the background, while no turn reads them: again where the host moved as they
@@ -279,20 +312,20 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     Effect.gen(function* () {
       const state = copiesState(projectId)
       const moved = state.moved
-      yield* freshCopies(projectId).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)))
+      yield* makeCopies(projectId).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)))
       if (state.moved !== moved && !state.reading) yield* refreshed(projectId)
     })
 
   /** Starts making the copies fresh in the background, by name; a turn that comes before it is over waits for it. */
   const refreshing = (projectId: string, name: string) =>
-    Effect.gen(function* () {
-      const state = copiesState(projectId)
-      state.refreshing = true
-      const done = Effect.sync(() => {
-        state.refreshing = false
-      })
-      state.under = yield* background.fork(name, Effect.ensuring(refreshed(projectId), done), sessionsScope)
-    })
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        const state = copiesState(projectId)
+        if (state.under !== undefined) return Effect.void
+        const done = claimRefresh(state)
+        return Effect.asVoid(background.fork(name, Effect.ensuring(Effect.interruptible(refreshed(projectId)), done), sessionsScope))
+      }),
+    )
 
   /**
    * The project's code host moved, as Althar saw: a merge or a push it made or heard of. The coordinator's copies may be from
@@ -305,7 +338,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       state.moved += 1
       state.at = null
       const here = [...threads.values()].some((running) => running.thread.role === 'coordinator' && running.thread.projectId === projectId)
-      if (!here || state.reading || state.refreshing) return
+      if (!here || state.reading || state.under !== undefined) return
       yield* refreshing(projectId, 'Sessions.copiesMoved')
     })
 
@@ -314,12 +347,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     Effect.gen(function* () {
       const state = copiesState(projectId)
       state.reading = true
-      if (state.under !== undefined) yield* Fiber.await(state.under)
-      const now = yield* Clock.currentTimeMillis
-      if (state.at === null || now - state.at > COPIES_FRESH)
-        yield* freshCopies(projectId).pipe(
-          Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)),
-        )
+      yield* freshCopies(projectId).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)))
       state.at = null
     })
 
@@ -373,6 +401,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       ].join('\n\n')
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not brief an aside that became work', cause), null)))
 
+  /** Whether a move holds the thread now (`holdForMove`), read afresh after a wait. */
+  const movingNow = (running: Running) => running.moving === true
+
   const undoing = new Map<string, Deferred.Deferred<void>>()
 
   const idleDue = (running: Running) => Effect.map(Clock.currentTimeMillis, (now) => idleCompactionDue(running, now, compactionIdle))
@@ -385,8 +416,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const { thread } = running
       if ((yield* sql`SELECT 1 FROM turn_undo_recoveries WHERE thread_id = ${thread.threadId} AND state = 'prepared' LIMIT 1`).length > 0)
         return false
-      // A session being replaced takes no more turns. Keep queued inputs for the replacement.
-      if (running.stopping || running.handover === 'under_way' || threads.get(thread.threadId) !== running) return false
+      // A session being replaced takes no more turns. Keep queued inputs for the replacement. Nor while its task moves: what
+      // waits goes where the task is once the move is over (`holdForMove`).
+      if (running.stopping || running.handover === 'under_way' || running.moving === true || threads.get(thread.threadId) !== running)
+        return false
       const idleCanStart = Effect.gen(function* () {
         if (inputBatches.pending(thread.threadId) || !(yield* idleDue(running)) || (yield* inputWaiting(thread.threadId))) return false
         return thread.role !== 'task' || (yield* runnableGoal(thread.threadId)) === null
@@ -394,6 +427,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if (autoCompact && !(yield* idleCanStart)) return false
       // A model or effort chosen from here is kept for the turn after this one: it is the lead as it stands now that goes out.
       running.leadHeld = true
+      // A move held for while it got here (an idle compaction's look waits) takes it: nothing is delivered under it.
+      if (movingNow(running)) return false
       if (!autoCompact) yield* inputBatches.ready(thread.threadId)
       // From here to its prompt going out is the turn getting ready, which its timings keep (times.ts).
       const readying = yield* Clock.currentTimeMillis
@@ -573,8 +608,34 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         copiesNote !== null && (copiesNote !== copiesState(thread.projectId).told || brief !== undefined || records !== null)
           ? copiesNote
           : null
+      // A lead and the coordinator follow the person's own instructions from the turn after the person changes them
+      // (policy/instructions.ts): read as the turn is made, given whole with the brief, the records after a compaction or the
+      // brief of work an aside became, and otherwise first in the turn as they change. A brief made before they changed, as
+      // the coordinator's waiting for the person's first words, is told them too.
+      const instructionsBefore = running.instructionsTold
+      const instructionsNow =
+        knowsTime && !compacting
+          ? yield* instructionsInBrief({ projectId: thread.projectId }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.as(Effect.logWarning('Could not read the person’s instructions', cause), instructionsBefore),
+              ),
+            )
+          : undefined
+      const instructionsNews =
+        instructionsNow === undefined || records !== null || becameWork !== null
+          ? null
+          : brief !== undefined
+            ? givesInstructions(brief.text, instructionsNow)
+              ? null
+              : instructionsChanged(instructionsNow)
+            : instructionsNow === instructionsBefore || (instructionsBefore === undefined && instructionsNow === null)
+              ? null
+              : // Not told them since a compaction that gave no records (a review's lead), they're given as they stand.
+                instructionsBefore === undefined
+                ? instructionsNow
+                : instructionsChanged(instructionsNow)
       const withRecords = (...news: Array<string | null>) =>
-        [timeNews, records, copiesNews, ...news].filter((part) => part !== null).join('\n\n') || null
+        [timeNews, records, copiesNews, instructionsNews, ...news].filter((part) => part !== null).join('\n\n') || null
       const added = [setUp, asked === null ? null : sentWithWords(asked), knowsTime ? timeLine(timeNow, zone) : null].filter(
         (said) => said !== null && said !== '',
       )
@@ -681,7 +742,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at commits made by hand', cause)))
       // What the person says to a task's lead after its plan is a turn: where its worktrees stand is kept before the turn is
       // delivered (workflow/runs/runs.ts), so what it commits can wait for Ship, and its card says it works as soon as it is.
-      if (thread.role === 'task' && inputs.some((input) => input.shown === 1))
+      const persons = thread.role === 'task' && inputs.some((input) => input.shown === 1)
+      if (persons)
         yield* dependencies
           .personsTurn({ taskId: thread.taskId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId })
           .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause)))
@@ -690,9 +752,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         running.waitsForWords = undefined
         running.adoptedLead = undefined
         if (knowsTime && (brief !== undefined || timeNews !== null)) running.timeTold = { at: timeNow, zone }
+        if (instructionsNow !== undefined) running.instructionsTold = instructionsNow
       } else if (!autoCompact && contextFull(before, thread.role === 'task')) running.compactAttempted = true
       running.turnRunning = true
-      running.stoppedByPerson = false
+      running.stoppedBy = undefined
       running.turnStartedAt = yield* Clock.currentTimeMillis
       const ready = running.turnStartedAt - readying
       // The agent's first word, thought or call: how long the model took before it said anything.
@@ -809,6 +872,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         threadId: thread.threadId,
         sessionId: running.sessionId,
         deliveryId: turnId,
+        trail: (running.contextTrail ??= {}),
         folders: foldersOf(thread),
         sandboxed: running.requestContext.sandbox !== undefined,
         ...(thread.role === 'task' ? { lead: running.entry.definition.name, leadId: running.entry.definition.id } : {}),
@@ -886,8 +950,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       let prevented = false
       const streamed = yield* Effect.suspend(() => {
         // Preparation, the place's begun hook and the listening baseline can all yield. Ownership is checked at dispatch,
-        // so a stop or takeover during any of them never sends a prompt to the outgoing agent.
-        if (running.stopping || running.handover === 'under_way' || threads.get(thread.threadId) !== running) {
+        // so a stop or takeover during any of them never sends a prompt to the outgoing agent, nor a move that began meanwhile
+        // to the folder it is closing: what it would have read goes back to wait.
+        if (
+          running.stopping ||
+          running.handover === 'under_way' ||
+          running.moving === true ||
+          // Moved while it was readied: its prompt goes where the task is now, never to the connection it moved off.
+          running.moved ||
+          threads.get(thread.threadId) !== running
+        ) {
           prevented = true
           return Effect.void
         }
@@ -940,6 +1012,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             return
           }
           if (autoCompact) running.compactAttempted = true
+          // What is sent now may be said in it as it goes (`steering.ts`); not in a compaction, which is the agent's command.
+          running.steered = compacting ? undefined : { turnId, inputs: [], persons, split: false }
           return yield* Stream.runForEach(running.agent.prompt(prompt, parts, run(started)), (event) =>
             Effect.gen(function* () {
               if (event._tag === 'TurnEnded') ended = event
@@ -951,6 +1025,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               )
                 first = Math.max(0, heardAt - running.turnStartedAt)
               tools.heard(event, heardAt)
+              // What it says after something said in it as it went starts after that, where the thread shows it read.
+              if (running.steered?.split === true) {
+                running.steered.split = false
+                yield* items.flush.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record an agent message', cause)))
+              }
               // An agent may say its compaction failed in a call of its own, and end its turn as usual (Claude Code).
               // One that reports its compaction as such (ACP's `compaction_update`) says so there.
               if (
@@ -978,6 +1057,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       running.turnRunning = false
       running.promptSent = null
       running.goalRoundTurn = undefined
+      // What was said in it as it went goes back with its own; one still being said, as its end is written, too.
+      const steered = running.steered?.turnId === turnId ? running.steered : undefined
+      running.steered = undefined
+      const given = () => [...inputs, ...(steered?.inputs ?? [])]
       const endedAt = yield* Clock.currentTimeMillis
       if (!autoCompact || !prevented) running.turnEndedAt = endedAt
       // Its copies made fresh again for its next turn now, while the person reads and writes, rather than as they wait.
@@ -1026,8 +1109,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // Out of usage, or its service out of reach (ADR-060): nothing more goes to it until what carries the work on says so.
       const held = errorClass === 'usage_limit' || (!compacting && errorClass === 'transient')
       // Its service out of reach, what the person said in it waits for their own word (decisions: foundations, "A socket's
-      // message past what the person said and was held"). A usage limit's wait is the account's, which its reset ends.
-      const heldTheirs = !compacting && errorClass === 'transient' ? inputs.filter(personsWord).map((input) => input.id) : []
+      // message past what the person said and was held"). A usage limit's wait is the account's, which its reset ends. Read
+      // as its end is written, with what was said in it as it went.
+      let heldTheirs: ReadonlyArray<string> = []
       const state = prevented
         ? 'interrupted'
         : errorClass !== undefined
@@ -1049,6 +1133,18 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         ...(errorClass === undefined ? {} : { errorClass }),
         ...(errorClass === undefined || typeof said !== 'string' || said === '' ? {} : { failure: said }),
         ...(ended === undefined ? {} : { stopReason: ended.stopReason }),
+        // Who stopped it, as they named themselves stopping it, or the agent ending its turn itself (on a refusal, say);
+        // nobody where nothing said.
+        ...(state !== 'interrupted'
+          ? {}
+          : running.stoppedBy !== undefined
+            ? { stoppedBy: running.stoppedBy }
+            : !prevented && ended?.stoppedItself !== undefined
+              ? {
+                  stoppedBy: 'agent' as const,
+                  ...(ended.stoppedItself.refused === undefined ? {} : { refused: ended.stoppedItself.refused }),
+                }
+              : {}),
       }
       // What the turn did to its agent's context is in its thread before the turn reads as over, so one that reads the
       // thread once it is over reads that too: its compaction's line, settled and saying how far it took the context, or one
@@ -1110,7 +1206,20 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }
           // Refused, nothing was delivered. Out of usage, or its service out of reach, what the person said waits for the
           // agent that carries on; Althar's own prompts are given again by what carries the work on.
-          const back = prevented || refused ? inputs : lost ? inputs.filter((input) => input.body !== COMPACT) : held ? inputs : []
+          heldTheirs =
+            !compacting && errorClass === 'transient'
+              ? given()
+                  .filter(personsWord)
+                  .map((input) => input.id)
+              : []
+          const back =
+            prevented || refused
+              ? given()
+              : lost
+                ? given().filter((input) => !('body' in input) || input.body !== COMPACT)
+                : held
+                  ? given()
+                  : []
           for (const input of back) {
             // A note goes back to being one: it still starts no turn of its own. What the person said, out of reach, is held for
             // them, on the input: only their own word lets it go, whatever else starts or resumes the thread meanwhile.
@@ -1137,6 +1246,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if ((prevented || refused || held) && !compacting) {
         running.brief = brief
         running.timeTold = timeNews === null ? timeBefore : undefined
+        running.instructionsTold = instructionsBefore
       }
       // Refused, its prompt never went: what it spent before is the turn's that tries again.
       if (refused) running.before = spent
@@ -1189,13 +1299,13 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         Option.isSome(failure) && failure.value._tag === 'AgentRequestFailed' ? failure.value.resetsAt : ended?.failure?.resetsAt
       if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt)
       // The person stopped it: the thread says so where it stopped.
-      if (state === 'interrupted' && running.stoppedByPerson)
+      if (state === 'interrupted' && running.stoppedBy === 'person')
         yield* addItem(
           { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
           'notice',
           { source: 'runtime', severity: 'info', role: 'interrupted', title: INTERRUPTED },
         )
-      running.stoppedByPerson = false
+      running.stoppedBy = undefined
       if (
         compacted !== undefined &&
         running.compacted === compacted &&
@@ -1271,7 +1381,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         turnRunning: running?.turnRunning === true,
         handingOver: running?.handover === 'under_way',
         nextLead: running?.nextLead !== undefined,
-        moved: running?.moved === true,
+        moved: running?.moved === true || running?.moving === true,
         claimed: claimed !== undefined,
         compactQueued: yield* compactQueued(threadId),
         waitingForPlace: running === undefined && (waiting?.waits != null || busy !== undefined),

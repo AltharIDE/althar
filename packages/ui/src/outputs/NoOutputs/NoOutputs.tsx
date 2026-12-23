@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Light } from '../../foundations/Light/Light'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -16,13 +18,9 @@ import s from './NoOutputs.module.css'
  * lead works, still once it stops.
  */
 
-export interface NoOutputsText {
-  looked: (count: number) => string
-}
+export type NoOutputsText = Words['kit']['outputs']['noOutputs']
 
-export const noOutputsText: NoOutputsText = {
-  looked: (count) => (count === 1 ? 'Looked at 1 file' : `Looked at ${count} files`),
-}
+export const noOutputsText: NoOutputsText = words.kit.outputs.noOutputs
 
 export type NoOutputsProps = RootProps<
   'section',

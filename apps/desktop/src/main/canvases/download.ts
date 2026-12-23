@@ -3,12 +3,14 @@ import { constants } from 'node:fs'
 import { access, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 
+import { words } from '@althar/words'
 import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 
 import { CANVAS_LIMITS, canvasAddress, type CanvasDownload, type CanvasDownloaded, type CanvasFile, canvasKindOf } from '@althar/contracts'
 import { artifactPath, isDigest } from '@althar/runtime/artifacts'
 
 import { BOARD_SCALES, type BoardFormat, boardFileName, boardFormats, drawsAt, sized } from '../../overlay/boardDownload'
+import { spareFromLanguageReload } from '../preferences/language'
 import { BOARD_PRINT, boardOutputs, reserveFolder, safeName, safeStoredPath, storedBoards } from './downloadFiles'
 import { fileIn, manifestAt } from './serve'
 import { canvasNavigation, type CanvasTarget, type Canvases } from './views'
@@ -31,7 +33,7 @@ const saveAs = async (
 ): Promise<CanvasDownloaded> => {
   const chosen = await dialog.showSaveDialog(window, {
     defaultPath: join(app.getPath('downloads'), `${safeName(name)}.${extension}`),
-    filters: [{ name: `${extension.toUpperCase()} file`, extensions: [extension] }],
+    filters: [{ name: words.main.app.canvases.kind(extension.toUpperCase()), extensions: [extension] }],
   })
   if (chosen.canceled || chosen.filePath === undefined) return cancelled
   // Stage on the same filesystem so a failed write cannot replace a file the person already had.
@@ -44,7 +46,7 @@ const saveAs = async (
     return { kind: 'saved', path: chosen.filePath }
   } catch (error) {
     if (error instanceof DownloadProblem) throw error
-    throw new DownloadProblem('Couldn’t save that file.')
+    throw new DownloadProblem(words.main.app.canvases.saveFailed)
   } finally {
     if (staged !== undefined) await rm(staged, { recursive: true, force: true }).catch(() => undefined)
   }
@@ -65,18 +67,18 @@ const saveFolder = async (window: BrowserWindow, name: string, write: (path: str
   } catch (error) {
     if (folder !== undefined) await rm(folder, { recursive: true, force: true }).catch(() => undefined)
     if (error instanceof DownloadProblem) throw error
-    throw new DownloadProblem('Couldn’t write to that folder.')
+    throw new DownloadProblem(words.main.app.canvases.folderFailed)
   }
 }
 
 const localFile = (root: string, file: CanvasFile) => {
-  if (!isDigest(file.sha256)) throw new DownloadProblem('A file from this version is missing.')
+  if (!isDigest(file.sha256)) throw new DownloadProblem(words.main.app.canvases.fileMissing)
   return artifactPath(root, file.sha256)
 }
 
 const exportFiles = async (root: string, window: BrowserWindow, name: string, files: ReadonlyArray<CanvasFile>) => {
   const plan = files.map((file) => {
-    if (!safeStoredPath(file.path)) throw new DownloadProblem('A file in this canvas has a name that can’t be saved safely.')
+    if (!safeStoredPath(file.path)) throw new DownloadProblem(words.main.app.canvases.unsafeName)
     return { source: localFile(root, file), parts: file.path.split('/') }
   })
   return saveFolder(window, name, async (folder) => {
@@ -143,7 +145,7 @@ const svgSize = async (contents: WebContents, svg: string, draw: boolean) => {
     width: number
     height: number
   } | null
-  if (size === null) throw new DownloadProblem('This diagram isn’t an SVG drawing.')
+  if (size === null) throw new DownloadProblem(words.main.app.canvases.notSvg)
   return size
 }
 
@@ -177,7 +179,8 @@ const waitForPage = async (boards: number) => {
 
 const loadPage = async (contents: WebContents, address: string, boards = 0) => {
   await contents.loadURL(address)
-  if ((await evaluate(contents, `(${waitForPage.toString()})(${boards})`)) !== true) throw new DownloadProblem('A board couldn’t load.')
+  if ((await evaluate(contents, `(${waitForPage.toString()})(${boards})`)) !== true)
+    throw new DownloadProblem(words.main.app.canvases.boardNotLoaded)
 }
 
 const draw = async <T>(
@@ -214,6 +217,8 @@ const draw = async <T>(
       },
     })
     const contents = drawing.webContents
+    // A language change must not reload a canvas that is still being drawn.
+    spareFromLanguageReload(contents)
     const steer = (event: { preventDefault(): void; readonly url: string }) => {
       if (canvasNavigation(event.url, request) !== 'go') event.preventDefault()
     }
@@ -227,12 +232,12 @@ const draw = async <T>(
     return await Promise.race([
       render(contents),
       delay(DRAW_TIME, undefined, { signal: waiting.signal }).then(() => {
-        throw new DownloadProblem('The page took too long to draw.')
+        throw new DownloadProblem(words.main.app.canvases.tooSlow)
       }),
     ])
   } catch (error) {
     if (error instanceof DownloadProblem) throw error
-    throw new DownloadProblem('Couldn’t draw this canvas.')
+    throw new DownloadProblem(words.main.app.canvases.drawFailed)
   } finally {
     waiting.abort()
     try {
@@ -252,7 +257,7 @@ export const downloadCanvas =
       const manifest = await manifestAt(root, request.manifest)
       const entry = manifest === null ? null : fileIn(manifest, '')
       if (manifest === null || entry === null || canvasKindOf(manifest.entry) !== request.kind)
-        throw new DownloadProblem('Couldn’t find this version of the canvas.')
+        throw new DownloadProblem(words.main.app.canvases.noVersion)
       const { name, kind, format } = request
       const address = (path: string) => canvasAddress(request.canvasId, request.version, path)
       if (format === 'source') {
@@ -263,10 +268,10 @@ export const downloadCanvas =
 
       if (kind === 'svg' || kind === 'mermaid') {
         return await saveAs(window, name, format, async (path) => {
-          if (kind === 'svg' && entry.size > CANVAS_LIMITS.text) throw new DownloadProblem('This SVG is too large to draw.')
+          if (kind === 'svg' && entry.size > CANVAS_LIMITS.text) throw new DownloadProblem(words.main.app.canvases.svgTooLarge)
           const svg = kind === 'svg' ? await readFile(localFile(root, entry), 'utf8') : request.svg
-          if (svg === undefined) throw new DownloadProblem('The diagram hasn’t been drawn yet.')
-          if (kind === 'svg' && Buffer.byteLength(svg) > CANVAS_LIMITS.text) throw new DownloadProblem('This SVG is too large to draw.')
+          if (svg === undefined) throw new DownloadProblem(words.main.app.canvases.notDrawn)
+          if (kind === 'svg' && Buffer.byteLength(svg) > CANVAS_LIMITS.text) throw new DownloadProblem(words.main.app.canvases.svgTooLarge)
           const bytes = await draw(
             canvases,
             request,
@@ -274,7 +279,7 @@ export const downloadCanvas =
               const { width, height } = await svgSize(contents, svg, format === 'png')
               if (format === 'svg') return svg
               if (width < 1 || height < 1 || width * 2 > TALLEST || height * 2 > TALLEST || width * height > 25_000_000)
-                throw new DownloadProblem('This SVG is too large to draw.')
+                throw new DownloadProblem(words.main.app.canvases.svgTooLarge)
               await viewport(contents, width, height, 2)
               return screenshot(contents, width, height)
             },
@@ -289,7 +294,7 @@ export const downloadCanvas =
           const bytes = await draw(canvases, request, async (contents) => {
             await viewport(contents, PAGE_WIDTH, PAGE_HEIGHT)
             await access(localFile(root, entry)).catch(() => {
-              throw new DownloadProblem('The page from this version is missing.')
+              throw new DownloadProblem(words.main.app.canvases.pageMissing)
             })
             await loadPage(contents, address(''))
             if (format === 'pdf') return contents.printToPDF(DRAWN_PDF)
@@ -301,7 +306,7 @@ export const downloadCanvas =
       }
 
       const boards = await storedBoards(root, manifest)
-      if (boards === null) throw new DownloadProblem('Couldn’t read the boards in this canvas.')
+      if (boards === null) throw new DownloadProblem(words.main.app.canvases.boardsUnread)
       const print = address(BOARD_PRINT)
       const outputs = boardOutputs(boards)
       if (format === 'pdf') {
@@ -332,7 +337,7 @@ export const downloadCanvas =
         }
       })
     } catch (error) {
-      return { kind: 'failed', why: error instanceof DownloadProblem ? error.message : 'Couldn’t download this canvas.' }
+      return { kind: 'failed', why: error instanceof DownloadProblem ? error.message : words.main.app.canvases.failed }
     }
   }
 
@@ -354,16 +359,16 @@ export const downloadBoard =
   async (window: BrowserWindow, request: BoardDownload): Promise<CanvasDownloaded> => {
     try {
       const manifest = await manifestAt(root, request.manifest)
-      if (manifest === null) throw new DownloadProblem('Couldn’t find this version of the canvas.')
+      if (manifest === null) throw new DownloadProblem(words.main.app.canvases.noVersion)
       const boards = await storedBoards(root, manifest)
-      if (boards === null) throw new DownloadProblem('Couldn’t read the boards in this canvas.')
+      if (boards === null) throw new DownloadProblem(words.main.app.canvases.boardsUnread)
       const board = boards.pages[request.page]?.boards[request.board]
-      if (board === undefined) throw new DownloadProblem('That board isn’t in this version.')
+      if (board === undefined) throw new DownloadProblem(words.main.app.canvases.noBoard)
       const { format, scale } = request
-      if (!boardFormats(board.file).includes(format)) throw new DownloadProblem('This board can’t be downloaded in that format.')
+      if (!boardFormats(board.file).includes(format)) throw new DownloadProblem(words.main.app.canvases.boardFormat)
       if (sized(format) ? !(BOARD_SCALES as ReadonlyArray<number>).includes(scale) : scale !== 1)
-        throw new DownloadProblem('This board can’t be drawn at that size.')
-      if (!drawsAt(board, scale)) throw new DownloadProblem('This board is too large to draw at that size.')
+        throw new DownloadProblem(words.main.app.canvases.boardSize)
+      if (!drawsAt(board, scale)) throw new DownloadProblem(words.main.app.canvases.boardTooLarge)
       const name = boardFileName(board.name, format, scale)
       // Its place among every board of the canvas, as the page of them numbers it.
       const index = boards.pages.slice(0, request.page).reduce((n, page) => n + page.boards.length, 0) + request.board
@@ -371,7 +376,7 @@ export const downloadBoard =
 
       if (format === 'svg') {
         const file = manifest.files.find(({ path }) => path === board.file)
-        if (file === undefined) throw new DownloadProblem('The board’s file is missing.')
+        if (file === undefined) throw new DownloadProblem(words.main.app.canvases.boardMissing)
         const source = localFile(root, file)
         return await saveAs(window, name, 'svg', (path) => copyFile(source, path))
       }
@@ -393,6 +398,6 @@ export const downloadBoard =
         await writeFile(path, bytes)
       })
     } catch (error) {
-      return { kind: 'failed', why: error instanceof DownloadProblem ? error.message : 'Couldn’t download this board.' }
+      return { kind: 'failed', why: error instanceof DownloadProblem ? error.message : words.main.app.canvases.boardFailed }
     }
   }

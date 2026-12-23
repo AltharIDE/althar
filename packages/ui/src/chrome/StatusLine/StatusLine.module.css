@@ -32,7 +32,13 @@
   height: 22px;
   border-radius: var(--r);
   color: var(--t-2);
-  transition: background var(--fast) var(--ease);
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
+}
+/* pressed, the item gives a little; its × pressed doesn't move it */
+.item:has(> .press:active) {
+  transform: scale(var(--scale-press));
 }
 .item:hover,
 .item:focus-within,

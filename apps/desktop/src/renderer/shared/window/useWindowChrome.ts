@@ -40,6 +40,26 @@ export const useMaximized = (host: Pick<Host, 'maximized' | 'onMaximized'>): boo
   return maximized
 }
 
+/** Whether the window is in full screen, read once and kept current; never where the host can't say. */
+export const useFullScreen = (host: Pick<Host, 'fullScreen' | 'onFullScreen'>): boolean => {
+  const [full, setFull] = useState(false)
+  useEffect(() => {
+    let live = true
+    void host
+      .fullScreen?.()
+      .then((now) => {
+        if (live) setFull(now)
+      })
+      .catch(() => undefined)
+    const off = host.onFullScreen?.(setFull)
+    return () => {
+      live = false
+      off?.()
+    }
+  }, [host])
+  return full
+}
+
 /** What the desktop says, as main handed it to the window and as it changes; nothing where main said nothing. */
 export const useDesktopChrome = (host: Pick<Host, 'chrome' | 'onChrome'>): DesktopChrome | undefined => {
   const [chrome, setChrome] = useState(() => host.chrome?.())
@@ -73,11 +93,14 @@ export const controlsFor = (platform: string, chrome: DesktopChrome | undefined)
 
 /** The bar's buttons for a host's window, wired to it: for a screen shown before the window's services are, given the host itself. */
 export const useHostChrome = (
-  host: Pick<Host, 'platform' | 'chrome' | 'onChrome' | 'window' | 'maximized' | 'onMaximized'>,
+  host: Pick<Host, 'platform' | 'chrome' | 'onChrome' | 'window' | 'maximized' | 'onMaximized' | 'fullScreen' | 'onFullScreen'>,
 ): WindowChrome => {
   const maximized = useMaximized(host)
+  const full = useFullScreen(host)
   const chrome = useDesktopChrome(host)
   const { lights, controls } = controlsFor(host.platform, chrome)
+  // In full screen macOS draws no traffic lights: This Mac and the tabs move into their room.
+  if (lights === 'space' && full) return { lights: 'none' }
   if (lights !== 'drawn') return { lights }
   return {
     lights,

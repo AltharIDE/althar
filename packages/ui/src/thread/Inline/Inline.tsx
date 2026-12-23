@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -6,12 +7,9 @@ import { HoverCard, Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Inline.module.css'
 
-export interface FileRefText {
-  /** The button's name: where is the path and line. */
-  open: (where: string) => string
-}
+export type FileRefText = Words['kit']['thread']['fileRef']
 
-export const fileRefText: FileRefText = { open: (where) => `Open ${where} in the editor` }
+export const fileRefText: FileRefText = words.kit.thread.fileRef
 
 export interface FileRefProps {
   path: string
@@ -52,12 +50,9 @@ export function FileRef({ path, line, onOpen, className, text }: FileRefProps) {
   )
 }
 
-export interface CiteText {
-  /** The citation's name. */
-  source: (n: number) => string
-}
+export type CiteText = Words['kit']['thread']['cite']
 
-export const citeText: CiteText = { source: (n) => `Source ${n}` }
+export const citeText: CiteText = words.kit.thread.cite
 
 export interface CiteProps {
   n: number

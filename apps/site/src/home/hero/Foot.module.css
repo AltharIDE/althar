@@ -1,0 +1,18 @@
+/* The hero's foot, the agents' marks and names drifting slowly by. */
+
+.drift { margin-top: 80px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+.track { display: flex; width: max-content; animation: drift 70s linear infinite; }
+.drift:hover .track { animation-play-state: paused; }
+.row { display: flex; gap: 44px; margin: 0; padding: 0 44px 0 0; list-style: none; }
+.row li { display: flex; align-items: center; gap: 10px; font-size: 15.5px; font-weight: 500; white-space: nowrap; color: var(--t-1); }
+.row li.any { color: var(--t-3); }
+@keyframes drift { to { translate: -50% 0; } }
+
+@media (max-width: 699px) {
+  .drift { margin-top: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track { flex-wrap: wrap; justify-content: center; width: auto; animation: none; }
+  .row[aria-hidden] { display: none; }
+  .row { flex-wrap: wrap; justify-content: center; gap: 16px 32px; padding: 0; }
+}

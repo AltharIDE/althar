@@ -1,122 +1,19 @@
-/* An agent's accounts: one quiet line each. Its container query moves who
-   under the name where the list is narrow; as a container it can't take its
-   width from its lines, so it fills what it is in. */
+/* An agent's accounts, a module each (SettingItem): what is their own on top of the module. */
+
 .accounts {
-  container-type: inline-size;
-  width: 100%;
-  display: grid;
-  align-content: start;
-  gap: 6px;
+  min-width: 0;
 }
-.top {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.title {
-  font-size: 12.5px;
-  font-weight: 600;
+/* its place in the order work tries them, as its picture */
+.place {
+  font: 500 12px var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--t-2);
 }
-.order {
-  font-size: 12px;
-  color: var(--t-3);
-}
-/* the lines share their columns, so each one's word stands in one column just past who they are, not across the width */
-.list {
-  display: grid;
-  /* a long name gives way, never the controls at the end, and leaves room for who it is */
-  grid-template-columns: 14px fit-content(40%) minmax(0, max-content) minmax(max-content, 1fr) 28px;
-  column-gap: 12px;
-  margin: 0 -8px;
-  padding: 0;
-  list-style: none;
-}
-/* a line: number, name, who, a word at the start of the room left, its menu */
-.row,
-.line {
-  display: grid;
-  align-items: center;
-  column-gap: 12px;
-  min-height: 38px;
-  padding: 0 4px 0 8px;
-  border-radius: 8px;
-}
-.row {
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-}
-/* a sign-in's line (AccountSignIn), on its own: what it says reaches its close */
-.line {
-  grid-template-columns: 14px fit-content(60%) minmax(0, 1fr) auto 28px;
-}
-.row {
-  transition: background var(--fast) var(--ease);
-}
-/* one just removed, in its place for a moment: which, where its name was, and Undo where its state was */
-.removed:hover {
-  background: none;
-}
-.removedName {
-  grid-column: 2 / 4;
-  overflow: hidden;
-  font-size: 12.5px;
-  color: var(--t-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.row:hover {
-  background: var(--sunk);
-}
-.number {
-  grid-column: 1;
-  font: 400 11px var(--mono);
-  color: var(--t-3);
-  text-align: center;
-}
-.name {
-  grid-column: 2;
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--t-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.who {
-  grid-column: 3;
-  overflow: hidden;
-  font-size: 12.5px;
-  color: var(--t-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.end {
-  grid-column: 4;
-  font-size: 12px;
-  color: var(--t-3);
-  white-space: nowrap;
-}
-.menu {
-  grid-column: -2;
-  display: flex;
-  justify-content: flex-end;
-}
-/* the menu shows on the line it belongs to, as it is pointed at or reached */
-.more {
-  opacity: 0;
-  transition: opacity var(--fast) var(--ease);
-}
-.row:hover .more,
-.row:focus-within .more,
-.more[data-state='open'] {
-  opacity: 1;
-}
-.resting .name {
-  color: var(--t-2);
-}
-.yours .number {
+.yours .place {
   color: var(--signal);
+}
+.resting .place {
+  color: var(--t-4);
 }
 .until {
   display: inline-flex;
@@ -126,11 +23,16 @@
 .signedOut {
   color: var(--signal);
 }
+/* when its sign-in ends, before who it is: given only within its last days, in the signal's colour */
+.ends {
+  color: var(--signal);
+}
 /* an agent's providers, each with a sign-in of its own: its name, then how it is paid for */
 .providers {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px 14px;
 }
 .provider {
@@ -141,78 +43,85 @@
 .provider > span {
   color: var(--t-3);
 }
+/* the name, edited where it is: room for the field's ring */
 .rename {
-  grid-column: 2 / span 2;
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  padding: 3px;
+  margin-left: -3px;
 }
 .renameField {
   max-width: 240px;
   height: 28px;
 }
+/* A sign-in's line (AccountSignIn), wherever it is drawn: its place, its name, where the sign-in stands, a word, and Cancel. */
+.line {
+  display: grid;
+  grid-template-columns: 14px fit-content(60%) minmax(0, 1fr) auto 28px;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 38px;
+  padding: 0 4px 0 8px;
+  border-radius: 8px;
+}
+.number {
+  font: 400 11px var(--mono);
+  color: var(--t-3);
+  text-align: center;
+}
+.name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--t-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.who {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--t-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.end {
+  font-size: 12px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.menu {
+  display: flex;
+  justify-content: flex-end;
+}
 
-/* a sign-in under way, in the line it is for, across the list */
+/* a sign-in under way, in the module it is for: its place on the module's round, its steps in under its name */
 .signing {
-  grid-column: 1 / -1;
-  /* Its full-width form must not size the shared account columns from a long error or command. */
+  --under-start: 54px;
+  /* Its full-width form must not size the list from a long error or command. */
   contain: inline-size;
   min-width: 0;
-  margin: 2px 0 6px;
+  padding: 6px;
 }
-
-.add {
-  justify-self: start;
-  margin-top: 2px;
+.signing .line {
+  grid-template-columns: 32px fit-content(60%) minmax(0, 1fr) auto 28px;
+  min-height: 44px;
+  padding: 6px 4px 6px 10px;
 }
-
-@container (max-width: 380px) {
-  .list,
-  .line {
-    grid-template-columns: 14px minmax(0, 1fr) auto 28px;
-  }
-  .row,
-  .line {
-    row-gap: 1px;
-    padding-block: 6px;
-  }
-  .number {
-    grid-row: 1 / span 2;
-    align-self: start;
-    margin-top: 2px;
-  }
-  .name {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .who {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  .end {
-    grid-column: 3;
-    grid-row: 1 / span 2;
-    text-align: right;
-  }
-  .providers {
-    justify-content: flex-end;
-  }
-  /* its sign-in, lined up with the words' right edges rather than their left */
-  .end .endAction {
-    margin-inline: 0 calc(-1 * var(--action-pad));
-  }
-  .menu {
-    grid-column: 4;
-    grid-row: 1 / span 2;
-  }
+.signing .number {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2);
+  font: 500 12px var(--mono);
+  color: var(--t-2);
 }
-/* when its sign-in ends, before its one word: given only within its last days, in the signal's colour */
-.endsWith {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 12px;
-}
-.ends {
-  color: var(--signal);
+/* one just removed, in its place for a moment */
+.removed {
+  font-weight: 400;
+  color: var(--t-3);
 }

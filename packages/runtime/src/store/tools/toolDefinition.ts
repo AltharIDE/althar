@@ -41,6 +41,11 @@ interface ToolBase {
    * no helpers: it is refused every other tool (coordinator/helpers.ts guards the lead's), whatever is added later.
    */
   readonly inHelper?: boolean
+  /**
+   * Given to a chat with no project too, on the person's own computer: it is about no project, as a page, a picture or the
+   * computer is. Such a chat is refused every other tool (workflow/tasks/computerChats.ts guards it), whatever is added later.
+   */
+  readonly inChat?: boolean
   /** Leave potentially sensitive arguments out of Althar's tool-call observations. */
   readonly privateInput?: boolean
   /** Interrupt the call if the agent drops the connection. */

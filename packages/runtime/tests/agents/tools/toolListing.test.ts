@@ -104,7 +104,7 @@ const pullRequest = (at: { readonly working: string; readonly bare: string }, gi
 }
 
 describe('the tools agents are offered', () => {
-  it.live('are as tools.md has them, for the coordinator, a lead, a review’s lead, a reviewer and a helper', () => {
+  it.live('are as tools.md has them, for the coordinator, a lead, a review’s lead, a reviewer, a helper and a chat with no project', () => {
     const at = hosted()
     const github = makeFakeService({ pushUrl: () => at.bare })
     github.addRepository(['meridian', 'api'])
@@ -163,6 +163,19 @@ describe('the tools agents are offered', () => {
         startedAt: '2026-01-01T00:00:00.000Z',
       })}`
       sessions.push(['A lead’s helper', yield* offered({ ...lead, threadId: 'helper-thread' })])
+      // A chat with no project, in this computer's place for them: only Althar's tools about no project.
+      const [place] = yield* sql<{ id: string }>`SELECT id FROM projects WHERE kind = 'computer'`
+      const chat = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: place?.id ?? '',
+        title: 'Hi',
+        plain: true,
+        shelf: 'scratch',
+      })
+      sessions.push([
+        'A chat with no project, on the person’s own computer',
+        yield* offered({ ...lead, projectId: place?.id ?? '', threadId: chat.threadId, taskId: chat.taskId }),
+      ])
       yield* Effect.promise(() => expect(written(sessions)).toMatchFileSnapshot('../../../tools.md'))
     }).pipe(
       Effect.provide(
@@ -175,6 +188,8 @@ describe('the tools agents are offered', () => {
                 connectors: fakeConnectors({ github }),
                 // With this computer's apps to use, so the computer tool is served too.
                 computer: () => Effect.succeed({ text: 'Done.' }),
+                // The person's own, so it keeps a place for their chats with no project.
+                ownComputer: { name: 'Studio' },
               },
             ),
           ),

@@ -133,7 +133,7 @@ describe('a lead asked to review a pull request', () => {
       // Its lead attaches the review itself: a read-only copy of the pull request's head, beside its own folder.
       assert.include(yield* callTool(lead, 'add_review', { pull_request: `#${pull.number}` }), `reviews PR #${pull.number} now`)
       const [copy] = yield* sql<{ access: string; reviewing: string | null }>`
-        SELECT access, reviewing FROM workspaces WHERE task_id = ${task?.id ?? ''} AND reviewing IS NOT NULL`
+        SELECT access, reviewing FROM folders WHERE task_id = ${task?.id ?? ''} AND reviewing IS NOT NULL`
       assert.deepStrictEqual(copy, { access: 'read', reviewing: pull.url })
       // Its review is a draft card, nothing posted until the person posts it.
       assert.include(

@@ -89,7 +89,7 @@ export interface RulesModel {
 export const useRules = (projectId: string): RulesModel => {
   const { client, cache } = useServices()
   const read = reads(client)
-  // Not asked of a home that keeps them from this window: its section says so instead.
+  // Not asked of a workspace that keeps them from this window: its section says so instead.
   const rulesRead = useQuery({ ...read.rules(projectId), enabled: canCall(client, 'GetProjectRules') })
   const project = useQuery(read.projects()).data?.projects.find((each) => each.id === projectId)?.name ?? null
   const agents = useQuery(read.status()).data?.agents ?? []

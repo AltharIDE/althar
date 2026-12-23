@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { RepositoryScript, Runnable } from '@althar/contracts'
 import { useCallback, useState } from 'react'
 
@@ -18,11 +19,10 @@ import { draftKey, focusDraft, setDraftText } from '../../shared/composer/drafts
  */
 
 /** What the coordinator is asked, in the person's words, to work out what the project runs. */
-export const askText =
-  'Please work out what this project runs besides its default, and keep each thing worth running by hand, such as a dev server, Storybook, the app itself or the tests in watch mode. Then tell me what you kept.'
+export const askText = words.app.projects.runsAsk.ask
 
 /** The same, following on from what the person had written already. */
-export const askAfterText = `And p${askText.slice(1)}`
+export const askAfterText = words.app.projects.runsAsk.askAfter
 
 /**
  * The coordinator's draft with the ask in it: alone in an empty one; on a new line after what the person had written,

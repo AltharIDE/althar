@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import s from './MoveTask.module.css'
@@ -10,19 +12,9 @@ import s from './MoveTask.module.css'
  * place offers). The task moves once they say Move; Cancel leaves it where it runs.
  */
 
-export interface MoveTaskText {
-  title: (place: string) => string
-  says: (place: string, model: string) => string
-  cancel: string
-  move: string
-}
+export type MoveTaskText = Words['kit']['chrome']['moveTask']
 
-export const moveTaskText: MoveTaskText = {
-  title: (place) => `Move to ${place}`,
-  says: (place, model) => `${place} doesn’t offer ${model}. Its lead carries on there on:`,
-  cancel: 'Cancel',
-  move: 'Move',
-}
+export const moveTaskText: MoveTaskText = words.kit.chrome.moveTask
 
 export interface MoveTaskDialogProps {
   /** Where it moves, and the lead's model it can't run there, each by name. */

@@ -16,8 +16,8 @@ export const APP_ICONS = [
   'silent-night',
   'jumper',
   'fireside',
-  'gingerbread',
-  'cocoa',
+  'cranberry',
+  'spruce',
 ] as const
 export type AppIcon = (typeof APP_ICONS)[number]
 export const DEFAULT_APP_ICON: AppIcon = 'cobalt'
@@ -31,8 +31,8 @@ const ENDS: Partial<Record<AppIcon, Date>> = {
   'silent-night': CHRISTMAS_ENDS,
   jumper: CHRISTMAS_ENDS,
   fireside: CHRISTMAS_ENDS,
-  gingerbread: CHRISTMAS_ENDS,
-  cocoa: CHRISTMAS_ENDS,
+  cranberry: CHRISTMAS_ENDS,
+  spruce: CHRISTMAS_ENDS,
 }
 
 export const isAppIcon = (value: unknown): value is AppIcon =>

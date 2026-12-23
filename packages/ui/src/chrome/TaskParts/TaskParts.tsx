@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { Brand } from '../../foundations/brands/brands'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -117,13 +119,7 @@ export function PartLines({ lines, log = false }: { lines: ReadonlyArray<PartLin
   )
 }
 
-export const taskPartsText = {
-  label: 'This task’s parts',
-  parts: 'Parts',
-  add: 'Add',
-  back: 'Back',
-  stack: (count: number, waiting: boolean) => `Parts, ${count}${waiting ? ', something waits on you' : ''}`,
-}
+export const taskPartsText = words.kit.chrome.taskParts
 
 const isBrand = (icon: TaskPartModel['icon']): icon is Brand => (Object.values(Brand) as string[]).includes(icon)
 const glyph = (part: Pick<TaskPartModel, 'icon'>, size = 13) =>

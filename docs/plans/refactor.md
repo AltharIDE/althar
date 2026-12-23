@@ -79,7 +79,7 @@ Guard the wire and remove the busywork that made every later step expensive.
 - **0.3 A snapshot of the wire (M).** `packages/contracts/api.schema.json`
   holds every call's payload, success and error, its lane and whether a socket
   may call it, and a test fails on a diff nobody regenerated. Clients read a
-  newer home's unknown members (an open role, open watch and attention events,
+  newer workspace's unknown members (an open role, open watch and attention events,
   unknown thread items left out) where they failed before. The phone's own
   repository checks itself against althar's main every night.
 - **0.4 Counts that only fall (S).** `.github/measures.json`, checked against
@@ -118,7 +118,7 @@ Guard the wire and remove the busywork that made every later step expensive.
 - **1.3 Handlers by area (M).** Each area's handlers in `packages/runtime/src/api/<area>.ts`,
   taking only the services they use, on a small kit of what several share;
   `api/api.ts` composes them and checks the whole with `satisfies ApiHandlers`.
-- **1.4 Queries by screen (M, medium risk).** Items, thread, board, home,
+- **1.4 Queries by screen (M, medium risk).** Items, thread, board, workspace,
   standing and feed, behind the same service, with one watcher that writes
   cards. Landed: each screen's reads a module of `packages/runtime/src/read/queries/`
   on a kit of what several share, which `queries.ts` composes, under the size
@@ -131,7 +131,7 @@ Guard the wire and remove the busywork that made every later step expensive.
   read-only worker `ReadPriority` names, and a transaction, with every
   statement in it, to the writer. The screens' reads take it: a task's thread
   and the coordinator's, their items, output and documents, the board and its
-  older settled cards, the home and the projects, the tasks, a card, and the
+  older settled cards, the workspace and the projects, the tasks, a card, and the
   code a thread names, its diffs, findings and line comments; and so does the
   card watcher, whose cards they wait for. A full lane no longer refuses a
   statement as busy: past 32 it waits for room, in order, and never runs on
@@ -182,7 +182,7 @@ Guard the wire and remove the busywork that made every later step expensive.
   stays for the half-dozen calls that combine others; one feature at a time.
   Landed: the client makes a method of every call from the contract, and every
   feature calls the made methods with the contract's payload, a default the
-  contract leaves optional said at the call (the board's and the home's
+  contract leaves optional said at the call (the board's and the workspace's
   `cached`). Twelve stay written by hand, each doing more than pass its payload
   on: reading a thread's items in batches, two reads a signal gives up on
   (search, and what a place takes on disk), four that answer with part of what
@@ -193,7 +193,7 @@ Guard the wire and remove the busywork that made every later step expensive.
 - **1.7 Config by area, and a Host port (M).** The desktop's runtime host gets a
   small facade instead of reading internal services, and the CLI moves onto the
   API. Landed: `@althar/runtime/host` (`startHost` and its `Host`) is how the
-  desktop's utility process, the Linux home and the CLI start the runtime and
+  desktop's utility process, the Linux workspace and the CLI start the runtime and
   reach it, with the reads a host makes for itself in the runtime
   (`hostReads.ts`); the main entry keeps what a host gives it, and no service.
   The CLI's own task is a client of the API over a port with the window's role,
@@ -491,7 +491,7 @@ Its first slices start beside Phase 1.
   Run with forbidden moves refused, the 33 files of the runtime's tests that
   move these rows most take no edge beyond these, nor do the apps' tests
   that run a real runtime (the command line's local and workers, the
-  desktop's client and its home's pictures, the host's home and workers).
+  desktop's client and its home's pictures, the host's workspace and workers).
   Once every refusal failed its test however it was caught, 41 files across
   runs, reviews, helpers, Ship, changes, FollowUps, the coordinator and
   situations took none either. CI's whole run is the rest's check.
@@ -519,7 +519,7 @@ Its first slices start beside Phase 1.
   does an edge.
   The worker ledger, a file of its own on node:sqlite apart from the store,
   draws its attempts' and agent runs' lifecycles beside it
-  (`api/workerHome/ledgerStates.ts`), not in `@althar/domain`, where each
+  (`api/workerWorkspace/ledgerStates.ts`), not in `@althar/domain`, where each
   state would want a table of its words in the store. Its moves were fenced
   compare-and-sets already; each is now prepared through one writer
   (`moving`), from the states it names to one, and as a statement's edges are
@@ -536,7 +536,7 @@ Its first slices start beside Phase 1.
   Run with forbidden moves refused, 64 files of the runtime's tests across
   plans, reviews, issue drafts and issue changes, issues, the coordinator,
   helpers, questions, projects, runs, Ship, changes, tasks, automations and
-  the worker home took no edge beyond what is drawn, the lifecycles here being drawn
+  the worker workspace took no edge beyond what is drawn, the lifecycles here being drawn
   from what the code does: a draft filed again from failed or uncertain, a
   filing told to wait by its tracker waiting again, a draft waiting never
   sent failing, and a review not posted drafted again, pending once more.
@@ -853,41 +853,41 @@ process (3.7).
   read what each is. At none, a lint can refuse a read.
 
 - **3.5 Compatibility beyond the snapshot (M).** Landed: `API_VERSION` is the
-  wire's major version. A client and a home of one work together, whichever is
+  wire's major version. A client and a workspace of one work together, whichever is
   the newer; of another, each says which to update. The wire check
-  (`wire.py`) says what is a break: besides an older client on a newer home,
-  it now judges a newer client reading an older home's answer to a call both
+  (`wire.py`) says what is a break: besides an older client on a newer workspace,
+  it now judges a newer client reading an older workspace's answer to a call both
   have, and refuses a field added to an answer as required or made required, a
   member taken from a union that isn't open, and an answer narrowed, unless
   `API_VERSION` goes up; a raise it finds no break for it warns of. Run on the
   three changes to the wire since 0.3, it finds none. The handshake:
-  `GetConnectionInfo` says `has`, every call the home has, for every role,
+  `GetConnectionInfo` says `has`, every call the workspace has, for every role,
   beside a socket's `calls`; it is the read clients of another computer make
   first already, so nothing waits on another round trip, and a window on its
   own runtime makes none. A client refuses a call its home doesn't list before
-  it goes (`refusingCalls`, `HomeLacks`): the window's client and the command
+  it goes (`refusingCalls`, `WorkspaceLacks`): the window's client and the command
   line's do, and a part of the window that needs one says the Althar on the
-  home is older than this one, and to update it. A home from before `has` is
+  workspace is older than this one, and to update it. A workspace from before `has` is
   taken to have every call, as before. Wherever a client meets its home's
   version (a local endpoint, an HTTPS challenge, an SSH host, which now says
-  the version it serves, a pairing code, the desktop's check of an SSH home,
-  the runtime's refusal of a client's first call), another one says This home
+  the version it serves, a pairing code, the desktop's check of an SSH workspace,
+  the runtime's refusal of a client's first call), another one says This workspace
   runs a newer (or older)
-  Althar than this one, and which to update, where it said the home couldn't be
-  trusted, the code was invalid, or to update both; a home's window says it
-  under the home's name, not on the page for its own runtime. A nudge's kind
+  Althar than this one, and which to update, where it said the workspace couldn't be
+  trusted, the code was invalid, or to update both; a workspace's window says it
+  under the workspace's name, not on the page for its own runtime. A nudge's kind
   and a notice's step are open: a nudge of a kind the desktop doesn't know is
   told as a call, and a step it doesn't know is drawn as Althar's own line.
   Left: the check compares neighbouring snapshots only, so a change can pass
   each step and break across two releases of one major (a field dropped and
   added again of another type, a union opened, cut and closed again); comparing
   the snapshot at each release tag of the same major would close it, once the
-  check fetches tags. A newer client's payload to an older home, where it
+  check fetches tags. A newer client's payload to an older workspace, where it
   takes more (a new literal or optional field), is refused or dropped there
   and the check doesn't judge it, which wants a call's payload to say what it
   added, or a new call; the phone reads `has` and says which to update once its pin
   moves, as it says another version today; a socket's handshake itself, where
-  a home of another version closes without saying which (the local endpoint
+  a workspace of another version closes without saying which (the local endpoint
   and the SSH host say it before); and a product elsewhere than in
   `ListConnections`, a task's phase and the literals inside a tool call, each
   closed until someone decides what the window draws for one it doesn't know
@@ -896,21 +896,21 @@ process (3.7).
 - **3.6 Codes across the wire and words at home (M).** Landed, its first slice: an
   `ApiError` carries `code` where it has one (`ErrorCode`, in the contract's
   `errorCodes.ts`), an open union of stable names, each with the facts its words
-  need and never words; a code a newer home adds reads as `Unknown`, a fact a
+  need and never words; a code a newer workspace adds reads as `Unknown`, a fact a
   client doesn't know as `unknown`, and a code that doesn't read at all, its facts
   of another shape, as `Unknown` too (`HeardCode`), so a code never costs a
   client the error. An error is made only of a code that can be sent (`SentCode`),
   and a command's goes, and is kept, without one it can't (`sendable`), as one a
   newer runtime kept. The window (`messageOf`) and the command line
   say an error from its code in their own release's words (`errorWords`), else by
-  the home's message, else that Althar couldn't do it, never as nothing. `message`
+  the workspace's message, else that Althar couldn't do it, never as nothing. `message`
   stays, for clients already released: the runtime and the contract make it of
   the same words a client says of the code (`codeWords`), so a released client
   reads word for word what it did, which a test holds for every code, each of
   its whys and each shape of its facts, read from the contract's schema, and one
-  sentence is read by it, an agent and the window. 22 codes: the version and home
-  refusals (`ApiVersionMismatch`, `HomeLacks`, the window's `HomeKeeps`), the
-  permission refusals the home makes itself (`PersonRequired`, `Forbidden`), what
+  sentence is read by it, an agent and the window. 22 codes: the version and workspace
+  refusals (`ApiVersionMismatch`, `WorkspaceLacks`, the window's `WorkspaceKeeps`), the
+  permission refusals the workspace makes itself (`PersonRequired`, `Forbidden`), what
   isn't there any more (`NotFound`, by the interface's word for it), the
   refusals of a task's presses (`TaskRefused`, `ShipRefused`, `CantMerge`,
   `NoChangeToOpen`, `ChangedSinceSeen`), of a thread's (`SessionRunning`,
@@ -920,7 +920,7 @@ process (3.7).
   code in `errorCodes.ts`, and a handler refuses with `codedError`; a branch
   missing on this computer keeps the runtime's words, which name it. Errors the
   runtime sends with no code are a measure. Along the way, the places in the
-  window that showed a home's words as they were (a code host's refusal, git's, a
+  window that showed a workspace's words as they were (a code host's refusal, git's, a
   token refused, a name taken, a folder changed) and pairing a phone say an error
   through `messageOf` or `errorWords` too, so each takes the window's words once
   its error has a code.
@@ -936,11 +936,11 @@ process (3.7).
   `SignOutFailed`, `AccountRefused`, `OutwardUncertain`, and the drafts'
   `DraftClosed`, `DraftUntitled`, `ChangesClosed`, `ReviewDraftClosed`,
   `ReviewDraftIncomplete`), the rules' and the record's (`RuleOnAnotherList`,
-  `CommandIdReused`), the home's own (`SnapshotRequired`, `RequestFailed`,
+  `CommandIdReused`), the workspace's own (`SnapshotRequired`, `RequestFailed`,
   `ConnectionClosed`, `DatabaseInUse`, the receipts' `CommandRefused`,
   `DeviceRefused`, `ConnectionRefused`, `PairingRefused`, the desktop's
   `PhonesRefused`, `ApprovalRefused`, `OpenElsewhere`,
-  `WorkersOff`, `WorkerRefused`, `WorkspaceSnapshotRefused`,
+  `WorkersOff`, `WorkerRefused`, `FolderSnapshotRefused`,
   `AgentConnectionRefused`, `GoalRefused`, `CoordinatorUnavailable`, an agent's
   `OptionUnavailable` and `TurnInProgress`, and `NotFound` and `Forbidden` for
   what its workers and windows elsewhere ask of it), and a task's work
@@ -949,25 +949,25 @@ process (3.7).
   `AttachRefused`, `ReviewRefused`, `LaunchRefused`, `PlacementRefused`). The
   refusals that carried their own sentence carry their code whole now, made as
   they are refused, and their message is its words. Where a sentence names the
-  home's computer, or passes on what another part said (git, a host, a worker,
+  workspace's computer, or passes on what another part said (git, a host, a worker,
   the merge line, an agent's file, the agents' catalog), the code says what
-  was refused and the home says the rest, as a branch missing here did. Each
+  was refused and the workspace says the rest, as a branch missing here did. Each
   message is what a released client read before, word for word: every new
   sentence is pinned in the contract's testing module (86 codes), the runtime's
   tests hold its errors to them, and a corpus of 7,428 of the runtime's errors,
   said before and after, differs only where an error was made by hand in a
   shape the runtime doesn't make. Errors the runtime sends with no code fall
   from 102 to 14, now counting every error words.ts says and the desktop's
-  own part of the home. The window, its main process and the command line decide by
+  own part of the workspace. The window, its main process and the command line decide by
   an error's code (`refusalOf`, `refusedAs`) wherever a screen acts on one:
   a name taken, a sign-in to make again, a push behind, a merge that conflicts,
   undo's files, a document too large, a picture or a run not kept, pairing's
-  final refusals, a snapshot to read again, a connection closed. A home of an
+  final refusals, a snapshot to read again, a connection closed. A workspace of an
   older release, which sends no code, is read in that one place by what it
   sent: its reason, which names the code or one it was renamed to, its why,
   and else its words, where they are the code's own sentence for a why; a test
   holds every refusal the release before made by hand, and every pinned one,
-  to the code a home of this release sends for it, never with another why.
+  to the code a workspace of this release sends for it, never with another why.
   Decisions by an error's words fall from 40 to none, a measure that only
   falls.
   Left: the 14 errors still said only in their words, each worded elsewhere:
@@ -1003,7 +1003,7 @@ process (3.7).
   holds its own and takes what it uses (seventeen new, and the holders of
   updates and the edge beside what they hold); what the runtime says reaches
   the part it is for by its type. Left: the messages between main and its
-  utility processes (the runtime's parent port, the speech process, a home's
+  utility processes (the runtime's parent port, the speech process, a workspace's
   connection) are still loose shapes read by hand; the arguments main checks
   by hand could be the channels' own schemas, once a schema can stay out of
   the preload's bundle; and what main answers the window is typed in two
@@ -1095,14 +1095,14 @@ work in flight follows, rather than a refactor under it.
   that name the agent with a way of its own, native Copilot's own names, and
   the desktop's and the host's comparisons.
 - **3.5** has landed (above): `API_VERSION` is a major version, the wire check
-  judges a newer client on an older home too, every client is told what its
+  judges a newer client on an older workspace too, every client is told what its
   home has, and one of another major says which to update. Left from it: a
-  newer client's payload to an older home, the phone's side once its pin
+  newer client's payload to an older workspace, the phone's side once its pin
   moves, and the three unions still closed.
 - **3.6** has its second slice (above): every refusal the runtime makes and
   every reason the person can put right carries a code, in the words a
   released client read, and the window and the command line decide by codes,
-  reading an older home by what it sent, in one place. Left from it: 14 errors
+  reading an older workspace by what it sent, in one place. Left from it: 14 errors
   worded elsewhere (an agent's, an install's, the keychain's, the skills
   package's, the agents' tools', the fast lane's and automations'), the
   window's own, and the phone.

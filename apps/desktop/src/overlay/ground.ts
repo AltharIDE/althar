@@ -1,3 +1,7 @@
+import './groundLocale'
+
+import { words } from '@althar/words'
+
 import type { Box, Picked } from '../main/browser/picked'
 import { BOARD_SCALES, type BoardFormat, boardFormats, drawsAt, pixelsOf } from './boardDownload'
 import { controlsIn } from './controls'
@@ -522,7 +526,7 @@ const install = (): Ground => {
       element === one.frame || !(one.frame instanceof HTMLIFrameElement) || one.frame.contentWindow === null
         ? {
             selector: ':root',
-            label: 'the board',
+            label: words.main.processes.overlay.wholeBoard,
             text: '',
             rect: { x: 0, y: 0, width: one.def.width, height: one.def.height },
             font: '',

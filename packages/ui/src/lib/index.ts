@@ -1,9 +1,11 @@
 /*
  * The kit's helpers a consumer uses too, @althar/ui/lib: a thread that
  * follows its end, its virtual list, text paced as it streams, a command at
- * a glance, list motion, the kit's timings and a title as it is typed.
+ * a glance, list motion, the kit's timings, a title as it is typed and a
+ * sentence that places elements.
  */
 
+export { inOrder } from './dom/inOrder'
 export { useStickToBottom } from './dom/stick'
 export { bringItemIntoView, virtualThreadIn, type VirtualStop, type VirtualThread } from './dom/virtual'
 export { Pacer, usePacedText } from './motion/pace'

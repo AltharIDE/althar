@@ -8,6 +8,7 @@ import {
   type AutomationDefinition,
   GOAL_LENGTH,
   GOAL_ROUNDS,
+  isTimed,
   NOTE_LENGTH,
   Schedule,
   scheduleInLine,
@@ -16,7 +17,7 @@ import {
 } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
 import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
-import type { SecureRandom } from 'effect/crypto'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { thisDevice } from '../store/words/device'
@@ -24,7 +25,7 @@ import { Background } from '../kit/background/background'
 import { Busy } from '../workflow/busy/busy'
 import type { Connections } from '../connections/connections'
 import { Errands } from '../connections/errands/errands'
-import { postCard, touchCard } from '../store/threads/cards'
+import { cardIn, postCard, touchCard } from '../store/threads/cards'
 import { Changes } from '../workflow/changes/changes'
 import { endWords, modelNamer, teamOf, withEffort } from '../sessions/briefs/coordinatorNews'
 import { words } from '../store/words/words'
@@ -90,7 +91,7 @@ import { localTakenFor, worksLocal } from '../workspace/worktrees/local'
 import { Projects } from '../workspace/projects/projects'
 import { Helpers } from './helpers'
 import { ReviewRefused, Reviews } from '../workflow/reviews/reviews'
-import { shelve } from '../workspace/tasks/scratch'
+import { asideFact, shelve } from '../workspace/tasks/scratch'
 import { asidesAmong, findTasks, foundWords } from '../workspace/tasks/search'
 import { changeOf, diffWords, touchedWords } from '../workspace/worktrees/otherTasks'
 import { taskFindingsOf } from '../workspace/worktrees/taskFindings'
@@ -116,6 +117,7 @@ import { Tasks } from '../workflow/tasks/tasks'
 import { setToward } from '../workspace/projects/towards'
 import { addItem, transcript } from '../store/threads/threads'
 import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
+import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
 import { upNextWords } from './upNextWords'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
@@ -138,6 +140,17 @@ import {
   type WrittenPick,
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
+import {
+  ChangedAutomation,
+  DAY_NAMES,
+  type EndsIn,
+  NamedAutomation,
+  newPushes,
+  ProposedAutomation,
+  reviewRequested,
+  type When,
+  whenOn,
+} from './automationAsks'
 import { describeModels, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
@@ -149,15 +162,15 @@ import { waitFor } from '../workspace/tasks/waits'
 export const LEAD_STARTS = { turn: 3, all: 10 } as const
 
 /** What a task's lead is told of starting tasks, in each tool that starts one. */
-/** Where a task's plan runs, as an agent named it: a worker's id, `auto` for any free one, or null for the home; and its name. */
+/** Where a task's plan runs, as an agent named it: a worker's id, `auto` for any free one, or null for the workspace; and its name. */
 interface Placing {
   readonly runsOn: string | null
   readonly name: string
 }
 
-/** Where a task runs, as draft_task, propose_plan and start_task take it, and change_part's workspace part later. */
+/** Where a task runs, as draft_task, propose_plan and start_task take it, and change_part's folder part later. */
 const RUNS_ON =
-  "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+  "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
 const LEAD_STARTING = ` From a task's lead: for work the person asked for that your task shouldn't do itself, such as a review's findings into a fix, never for work your brief covers, and never to change your own task's shape or approach: prototyping or exploring designs for its work, or building what it prototyped, happens on your task itself, on its branch and pull request, with change_part (preset Prototype, or Change). It records your task as where it came from: its card says it was started by your task, and your thread has a line linking to it. You may start ${LEAD_STARTS.turn} in a turn and ${LEAD_STARTS.all} from your task in all.`
 
 /*
@@ -224,7 +237,7 @@ const Where = {
   works_in: Schema.optional(Schema.Literals(['local', 'worktree'])),
   works_in_why: Schema.optional(Schema.String),
   toward: Schema.optional(Schema.String),
-  /* Where it runs once it starts: the home, any free worker, or one of the home's workers by name or id (store/plans/workerLookup.ts). */
+  /* Where it runs once it starts: the workspace, any free worker, or one of the workspace's workers by name or id (store/plans/workerLookup.ts). */
   runs_on: Schema.optional(Schema.String),
 }
 const Drafted = Schema.Struct({
@@ -352,43 +365,6 @@ const ToReview = Schema.Struct({
   lead: Schema.Struct({ ...StepPick.fields, reason: Schema.optional(Schema.String) }),
 })
 const Named = Schema.Struct({ task: Schema.String })
-/* When an automation runs, as the coordinator says it: on days of the week at a time, or every hour at a minute past. */
-const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
-const When = Schema.Struct({
-  days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
-  at: Schema.optional(Schema.String),
-  every_hour_at: Schema.optional(Schema.Int),
-})
-/* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
-const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
-const reviewRequested = {
-  type: 'boolean',
-  description: 'For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request.',
-} as const
-/* An automation the coordinator proposes. */
-const ProposedAutomation = Schema.Struct({
-  name: Schema.String,
-  prompt: Schema.String,
-  when: When,
-  lead: StepPick,
-  review: Schema.optional(Schema.NullOr(StepPick)),
-  ends_in: EndsIn,
-  review_requested: Schema.optional(Schema.Boolean),
-  minutes: Schema.optional(Schema.Int),
-})
-/* A change to an automation: what changes, the rest as it is. */
-const ChangedAutomation = Schema.Struct({
-  automation: Schema.String,
-  name: Schema.optional(Schema.String),
-  prompt: Schema.optional(Schema.String),
-  when: Schema.optional(When),
-  lead: Schema.optional(StepPick),
-  review: Schema.optional(Schema.NullOr(StepPick)),
-  ends_in: Schema.optional(EndsIn),
-  review_requested: Schema.optional(Schema.Boolean),
-  minutes: Schema.optional(Schema.Int),
-})
-const NamedAutomation = Schema.Struct({ automation: Schema.String })
 /* A task, by its slug or id, and the title it is given now. */
 const Retitled = Schema.Struct({ task_id: Schema.String, title: Schema.String })
 /* A quick task made a change, as its lead names it: what it does now, the model that reviews it or none, and its pull request. */
@@ -421,7 +397,6 @@ const DiffAsked = Schema.Struct({
 })
 const Noted = Schema.Struct({ note: Schema.String })
 const Dropped = Schema.Struct({ id: Schema.String })
-const Passed = Schema.Struct({ task: Schema.String, message: Schema.String, now: Schema.optional(Schema.Boolean) })
 /** A why a move only says in the threads, passed over where it isn't text (saidOn), never refused. */
 const Why = { why: Schema.optional(Schema.Unknown) }
 const Relead = Schema.Struct({
@@ -486,8 +461,8 @@ export class Coordinator extends Context.Service<
       /** Written by Althar for the person, such as an answer to a question the coordinator asked before it went: not shown as their message. */
       readonly quiet?: boolean
     }): Effect.Effect<void, unknown>
-    /** The person held a task while it was drafted, by its draft's key: its plan comes held, or is held where it came already. */
-    holdDraft(threadId: string, key: string, actorId: ActorId): Effect.Effect<void, unknown>
+    /** The person held a task while it was drafted, by its draft's key or its task: its plan comes held, or is held now. */
+    holdDraft(threadId: string, key: string, actorId: ActorId, taskId?: string): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/Coordinator') {
   static readonly layer: Layer.Layer<Coordinator, never, Store> = Layer.effect(
@@ -716,7 +691,7 @@ export class Coordinator extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const places = yield* sql<{ taskId: string; state: string; kind: string | null; branch: string; branched: number }>`
             SELECT w.task_id, k.state, w.kind, w.branch, w.branched_at IS NOT NULL AS branched
-            FROM workspaces w JOIN tasks k ON k.id = w.task_id JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN tasks k ON k.id = w.task_id JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id IN ${sql.in([...taskIds])} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
             ORDER BY b.created_at, b.rowid`
           const open = [...new Set(places.filter((place) => place.state === 'open').map((place) => place.taskId))]
@@ -773,9 +748,9 @@ export class Coordinator extends Context.Service<
           }>`
             SELECT k.id, k.slug, k.title, k.state,
               EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = k.id AND p.state IN ('proposed', 'accepted')) AS planned,
-              (SELECT group_concat(DISTINCT w.toward) FROM workspaces w WHERE w.task_id = k.id AND w.toward IS NOT NULL) AS toward,
+              (SELECT group_concat(DISTINCT w.toward) FROM folders w WHERE w.task_id = k.id AND w.toward IS NOT NULL) AS toward,
               (SELECT r.state FROM runs r WHERE r.task_id = k.id ORDER BY r.created_at DESC LIMIT 1) AS run,
-              EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = k.id AND w.access = 'write' AND w.branched_at IS NULL) AS unbranched,
+              EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.access = 'write' AND w.branched_at IS NULL) AS unbranched,
               (SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
                 WHERE t.task_id = k.id AND t.kind = 'task' ORDER BY s.started_at DESC LIMIT 1) AS lead
             FROM tasks k WHERE k.project_id = ${access.projectId} AND NOT ${sql.unsafe(asideIn('k'))}
@@ -820,16 +795,16 @@ export class Coordinator extends Context.Service<
           const task = yield* taskOf(access, reference)
           const results = yield* sql<{ content: string }>`
             SELECT content FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'step_result' ORDER BY sequence`
-          const workspaces = yield* sql<{ branch: string; path: string; name: string; branched: number; goesInto: string | null }>`
+          const folders = yield* sql<{ branch: string; path: string; name: string; branched: number; goesInto: string | null }>`
             SELECT w.branch, w.path, b.display_name AS name, w.branched_at IS NOT NULL AS branched,
               w.toward AS goes_into
-            FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+            FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${task.id} AND w.device_id = ${instance.deviceId} ORDER BY b.created_at, b.rowid`
           // Each branch's head now: what accepting it merges up to, named back as the head read.
-          const heads = yield* Effect.forEach(workspaces, (workspace) =>
-            workspace.branched === 1 ? Effect.map(commitsOf(workspace.path, ['HEAD']), ([head]) => head ?? null) : Effect.succeed(null),
+          const heads = yield* Effect.forEach(folders, (folder) =>
+            folder.branched === 1 ? Effect.map(commitsOf(folder.path, ['HEAD']), ([head]) => head ?? null) : Effect.succeed(null),
           )
-          const branches = workspaces.map((workspace, index) => ({ ...workspace, head: heads[index] ?? null }))
+          const branches = folders.map((folder, index) => ({ ...folder, head: heads[index] ?? null }))
           const seen = yield* pullRequests(task.id)
           const found = task.state === 'done' && seen !== undefined ? { ...seen, unmerged: 0 } : seen
           // What it built, as its lead last said it: what to tell the person it delivered, without reading every round.
@@ -851,10 +826,7 @@ export class Coordinator extends Context.Service<
             branches.length === 1
               ? `${upper(branchWords(branches[0]))}, in ${branches[0]?.path ?? ''}.${headWords(branches[0])}${towardWords(branches[0])}`
               : branches
-                  .map(
-                    (workspace) =>
-                      `${workspace.name}: ${branchWords(workspace)}, in ${workspace.path}.${headWords(workspace)}${towardWords(workspace)}`,
-                  )
+                  .map((folder) => `${folder.name}: ${branchWords(folder)}, in ${folder.path}.${headWords(folder)}${towardWords(folder)}`)
                   .join('\n'),
             yield* stuckWords(task.id),
             yield* checkoutWaitWords(task.id),
@@ -923,13 +895,13 @@ export class Coordinator extends Context.Service<
        * A task's branch in a repository, and the branch its work goes into (ADR-093), or that it has none yet: a plain task whose
        * lead hasn't changed the repository.
        */
-      const branchWords = (workspace: { readonly branch: string; readonly branched: number } | undefined) =>
-        workspace === undefined || workspace.branched === 1
-          ? `branch ${workspace?.branch ?? ''}`
+      const branchWords = (folder: { readonly branch: string; readonly branched: number } | undefined) =>
+        folder === undefined || folder.branched === 1
+          ? `branch ${folder?.branch ?? ''}`
           : 'no branch yet: its lead has changed nothing in the repository'
       /** Where a branch's head is now: what accepting its task merges up to, named back as the head read. */
-      const headWords = (workspace: { readonly head: string | null } | undefined) =>
-        workspace?.head == null ? '' : ` Its head is at ${workspace.head}.`
+      const headWords = (folder: { readonly head: string | null } | undefined) =>
+        folder?.head == null ? '' : ` Its head is at ${folder.head}.`
 
       /** A task's step stuck on the person, as its card says it, and how the coordinator answers it on their word. */
       const stuckWords = (taskId: string) =>
@@ -944,8 +916,8 @@ export class Coordinator extends Context.Service<
           return `Its ${info.step} step is stuck, waiting on the person: ${info.why.replaceAll('_', ' ')}${who === '' ? '' : ` (${who})`}${info.detail === null ? '' : `: ${info.detail}`}. answer_stuck_step answers its card on their word.`
         })
       /** What a repository's work goes into, where it isn't the default branch (ADR-093). */
-      const towardWords = (workspace: { readonly goesInto: string | null } | undefined) =>
-        workspace?.goesInto == null ? '' : ` It works toward ${workspace.goesInto}, not the default branch.`
+      const towardWords = (folder: { readonly goesInto: string | null } | undefined) =>
+        folder?.goesInto == null ? '' : ` It works toward ${folder.goesInto}, not the default branch.`
       const upper = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 
       /** Each issue a task came from, where it stands as last seen, whether it does only part of it, and whether Althar moved it to In Progress as the task started. */
@@ -1276,7 +1248,8 @@ export class Coordinator extends Context.Service<
             const tool = call.althar
             if (tool !== 'draft_task' && tool !== 'propose_plan') return
             if ((yield* coordinatorProject(threadId)) === null) return
-            yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool))
+            const key = `${call.toolCallId}@${yield* (yield* SecureRandom.SecureRandom).uuidV7()}`
+            yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool, key))
           } else if (draftsBy.get(threadId)?.calls.has(call.toolCallId) !== true) return
           const projectId = yield* coordinatorProject(threadId)
           if (projectId === null) return
@@ -1373,10 +1346,10 @@ export class Coordinator extends Context.Service<
             WHERE e.aggregate_type = 'task' AND e.aggregate_id = ${taskId} AND e.type = 'task.draft_placed'
               AND NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = ${taskId})
             ORDER BY e.sequence DESC LIMIT 1`
-          return row === undefined ? undefined : ({ runsOn: row.runsOn, name: row.name ?? 'the home' } satisfies Placing)
+          return row === undefined ? undefined : ({ runsOn: row.runsOn, name: row.name ?? 'the workspace' } satisfies Placing)
         })
 
-      /** Where an agent said a task runs, as its plan keeps it (Plans.place): a worker's id, `auto`, or null for the home; refused with why. */
+      /** Where an agent said a task runs, as its plan keeps it (Plans.place): a worker's id, `auto`, or null for the workspace; refused with why. */
       const placingOf = (projectId: string, said: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1385,8 +1358,8 @@ export class Coordinator extends Context.Service<
           switch (place.kind) {
             case 'refused':
               return yield* new ToolRefused({ message: place.message })
-            case 'home':
-              return { runsOn: null, name: 'the home' } satisfies Placing
+            case 'workspace':
+              return { runsOn: null, name: 'the workspace' } satisfies Placing
             case 'any':
               return { runsOn: 'auto', name: 'any free worker' } satisfies Placing
             case 'worker':
@@ -1410,14 +1383,15 @@ export class Coordinator extends Context.Service<
       /** What keeps a plan just placed from starting there, where something does, in its card's words. */
       const placedProblem = (planId: string, placing: Placing | undefined) =>
         placing === undefined || placing.runsOn === null ? Effect.succeed(undefined) : plans.problem(planId)
-      const holdDraft = (threadId: string, key: string, actorId: ActorId) =>
+      const holdDraft = (threadId: string, key: string, actorId: ActorId, task?: string) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
-          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds.
+          // Its task: the live draft's, or, its turn over, the one it became; or, the home past that, the window's, if its card is here.
           const live = draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)
-          const taskId =
-            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ?? (key.startsWith('task:') ? key.slice(5) : null)
-          if (taskId === null) return
+          const known = live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId
+          const taskId = known ?? (yield* cardIn(threadId, task ?? (key.startsWith('task:') ? key.slice(5) : undefined)))
+          // Nothing to hold, which the window is told, so it shows the card as it was.
+          if (taskId === null) return live === undefined ? yield* new NotFound({ kind: 'draft', id: key }) : undefined
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
           const proposed = yield* sql<{ id: string }>`
@@ -1544,22 +1518,23 @@ export class Coordinator extends Context.Service<
             worksIn,
             ...(drafted.works_in_why === undefined ? {} : { worksInWhy: drafted.works_in_why }),
             // Placed on a worker, it runs there: nothing of it still goes up when it is done.
-            ...(placing === undefined || placing.runsOn === null ? {} : { runsOn: placing.runsOn, homeOnly: false }),
+            ...(placing === undefined || placing.runsOn === null ? {} : { runsOn: placing.runsOn, workspaceOnly: false }),
           })
           const runsLine = placing === undefined ? '' : ` It runs on ${placing.name}.`
           if (byLead) {
             const problem = yield* placedProblem(planId, placing)
             if (problem !== undefined)
-              return `Planned ${created.slug}, started from this task, on ${placing?.name ?? 'the home'}, which can't take it now, so it is held for the person rather than starting: ${problem}`
+              return `Planned ${created.slug}, started from this task, on ${placing?.name ?? 'the workspace'}, which can't take it now, so it is held for the person rather than starting: ${problem}`
             return `Planned ${created.slug}, started from this task: its lead starts in 25 seconds unless the person holds it, with no review, and nothing goes outside the project when it is done.${runsLine} The person sees it as a card, started by this task; say in a sentence what it does.`
           }
           // A chat: it sits on Scratch, off the board's lanes, until it takes a worktree or an output (a task is a conversation plus
           // parts, "Asides"). Made there; one this session drafted before, under the same title, is put there now.
           yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
+          yield* asideFact(created.taskId, 'task.started_at_once')
           // Placed where it can't start now, it stays held for the person, its card saying why.
           const problem = yield* placedProblem(planId, placing)
           if (problem !== undefined)
-            return `Made ${created.slug} on ${placing?.name ?? 'the home'}, but it can't start there now, so it is held for the person: ${problem}`
+            return `Made ${created.slug} on ${placing?.name ?? 'the workspace'}, but it can't start there now, so it is held for the person: ${problem}`
           const started = yield* plans.start(planId, instance.coordinatorId)
           if (started === 'waiting' && worksIn === 'checkout') {
             const taken = yield* localTakenFor(created.taskId)
@@ -2016,7 +1991,7 @@ export class Coordinator extends Context.Service<
           }
           if (task.state !== 'draft')
             return yield* new ToolRefused({
-              message: `${task.slug} has started already; message its lead instead${proposed.runs_on === undefined ? '' : ', or move it with change_part (workspace, runs_on)'}.`,
+              message: `${task.slug} has started already; message its lead instead${proposed.runs_on === undefined ? '' : ', or move it with change_part (folder, runs_on)'}.`,
             })
           // Where it runs: as said now, else as it was drafted; found before anything changes, so a worker that can't be used plans nothing.
           const placing =
@@ -2494,13 +2469,15 @@ export class Coordinator extends Context.Service<
           return `${task.slug} comes from ${added.key} too${part}: ${added.title}. Its card and thread show it, its pull request names it, and as it merges Althar ${asked.part_of === true ? 'comments on it with what landed and leaves it open' : 'closes it, where the project moves issues'}.${begun === undefined ? '' : ' Althar moves it to In Progress now, where the project moves issues.'}`
         })
 
-      const message = (access: ToolAccess, { task: reference, message: body, now }: typeof Passed.Type) =>
+      const message = (access: ToolAccess, { task: reference, message: body, now, answers_question: answers }: typeof Passed.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, reference)
           if (task.id === access.taskId)
             return yield* new ToolRefused({ message: `${task.slug} is your own task: there is nobody else to pass this to.` })
           // From a lead, signed with its task's title, so the other lead knows who asks.
           const from = yield* ownTitle(access)
+          const { answered, open } = yield* passAnswer(access, task, passedOn(body, from), answers === true)
+          if (answered) return `Passed the person's answer on to ${task.slug}'s lead: its question is closed, and it carries on.`
           const lead = yield* sessions.running(task.threadId)
           // Its thread says it once the lead has it: a lead mid-turn reads it only once that turn ends (sessions/sessions.ts).
           yield* sessions.send({
@@ -2512,7 +2489,7 @@ export class Coordinator extends Context.Service<
           })
           const started = Option.isNone(lead) && (yield* sessions.startLast(task.threadId))
           return Option.isSome(lead) || started
-            ? `Passed on to ${task.slug}'s lead.`
+            ? `Passed on to ${task.slug}'s lead.${open}`
             : `No lead is running on ${task.slug}, so nobody reads this yet; its lead will when one starts. Tell the person.`
         })
 
@@ -2624,23 +2601,25 @@ export class Coordinator extends Context.Service<
           Effect.fail(error instanceof AutomationRefused ? new ToolRefused({ message: error.message }) : error),
         )
 
-      /** When it runs, from what the coordinator says: days at a time, or every hour at a minute past. */
+      /** When it runs, from what the coordinator says: days at a time, every hour at a minute past, or an event. */
       const scheduleOf = (when: typeof When.Type) =>
         Effect.gen(function* () {
           const asked =
-            when.every_hour_at !== undefined
-              ? { every: 'hour', minute: when.every_hour_at }
-              : {
-                  every: 'week',
-                  days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
-                  at: /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? ''),
-                }
+            when.on !== undefined
+              ? { every: when.on, ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}) }
+              : when.every_hour_at !== undefined
+                ? { every: 'hour', minute: when.every_hour_at }
+                : {
+                    every: 'week',
+                    days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
+                    at: /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? ''),
+                  }
           return yield* Schema.decodeUnknownEffect(Schedule)(asked).pipe(
             Effect.mapError(
               () =>
                 new ToolRefused({
                   message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), or as every_hour_at, the minutes past the hour.',
+                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, or as on, an event (on issueLabeled with its label).',
                 }),
             ),
           )
@@ -2655,11 +2634,23 @@ export class Coordinator extends Context.Service<
         }))
 
       /** What each run does, from what it ends in and its reviewer. Any agent may lead a review. */
-      const workOf = (projectId: string, endsIn: typeof EndsIn.Type, review: typeof StepPick.Type | null, requested: boolean | undefined) =>
+      const workOf = (
+        projectId: string,
+        endsIn: typeof EndsIn.Type,
+        review: typeof StepPick.Type | null,
+        asked: { readonly requested: boolean | undefined; readonly pushes: boolean | undefined },
+      ) =>
         Effect.gen(function* () {
-          if (endsIn === 'reviews') return requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const)
-          if (requested !== undefined)
-            return yield* new ToolRefused({ message: 'Only an automation that reviews pull requests can filter by requested reviewer.' })
+          if (endsIn === 'reviews')
+            return {
+              kind: 'review',
+              ...(asked.requested ? { reviewRequested: true as const } : {}),
+              ...(asked.pushes ? { newPushes: true as const } : {}),
+            } as const
+          if (asked.requested !== undefined || asked.pushes !== undefined)
+            return yield* new ToolRefused({
+              message: 'Only an automation that reviews pull requests can filter by requested reviewer or review new pushes.',
+            })
           return {
             kind: 'task',
             review: review === null ? null : yield* keptStep(projectId, review, 'its reviewer'),
@@ -2682,17 +2673,18 @@ export class Coordinator extends Context.Service<
       const automationLine = (one: AutomationSummary) => {
         const stands =
           one.state === 'on'
-            ? `on${one.nextAt === null ? '' : `, next at ${one.nextAt}`}`
+            ? `on${one.nextAt !== null ? `, next at ${one.nextAt}` : isTimed(one.schedule) ? '' : ', looking every few minutes'}`
             : one.state === 'paused'
               ? one.pausedBy === 'itself'
                 ? `paused itself: ${one.pauseReason ?? ''}`
                 : 'paused by the person'
               : 'waiting for the person to turn it on'
         const last = one.latest[0]
-        const work = one.reviewRequested
-          ? 'reviews only pull requests asking for your review'
-          : one.work === 'review'
-            ? 'a review of each new pull request'
+        const work =
+          one.work === 'review'
+            ? isTimed(one.schedule) || one.schedule.every === 'pullRequestOpened'
+              ? `${one.reviewRequested ? 'reviews only pull requests asking for your review' : 'a review of each new pull request'}${one.newPushes ? ', again once new commits are pushed' : ''}`
+              : 'a review of the pull request it happened to'
             : 'a task from its prompt'
         return `- “${one.name}” (${one.id}): ${scheduleInLine(one.schedule)}, ${work}; ${stands}${last === undefined ? '' : `; last run ${last.state}${last.reason === null ? '' : `: ${last.reason}`}`}`
       }
@@ -2709,7 +2701,10 @@ export class Coordinator extends Context.Service<
           const name = yield* nameChecked(asked.name)
           const schedule = yield* scheduleOf(asked.when)
           const lead = yield* keptStep(access.projectId, asked.lead, 'its lead')
-          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, asked.review_requested)
+          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, {
+            requested: asked.review_requested,
+            pushes: asked.new_pushes,
+          })
           const definition: AutomationDefinition = {
             name,
             prompt: asked.prompt.trim(),
@@ -2721,12 +2716,14 @@ export class Coordinator extends Context.Service<
             minutes: yield* minutesOf(asked.minutes),
             late: AUTOMATION_DEFAULTS.late,
           }
-          yield* automations.propose({
-            projectId: access.projectId as ProjectId,
-            threadId: access.threadId,
-            definition,
-            actorId: instance.coordinatorId,
-          })
+          yield* toldOf(
+            automations.propose({
+              projectId: access.projectId as ProjectId,
+              threadId: access.threadId,
+              definition,
+              actorId: instance.coordinatorId,
+            }),
+          )
           return `Proposed the automation “${name}”, ${scheduleInLine(schedule)}. Nothing runs until the person turns it on from its card, where they can change it first or try it once; they see it there, so don't repeat it. Say in a sentence what each run will do.`
         })
 
@@ -2746,6 +2743,7 @@ export class Coordinator extends Context.Service<
                     ...(now.definition.work.review.model === null ? {} : { model: now.definition.work.review.model }),
                   }
                 : null
+          const kept = now.definition.work.kind === 'review' ? now.definition.work : undefined
           const definition: AutomationDefinition = {
             ...now.definition,
             name: asked.name === undefined ? now.definition.name : yield* nameChecked(asked.name),
@@ -2753,23 +2751,20 @@ export class Coordinator extends Context.Service<
             schedule: asked.when === undefined ? now.definition.schedule : yield* scheduleOf(asked.when),
             lead,
             work:
-              asked.ends_in === undefined && asked.review === undefined && asked.review_requested === undefined
+              asked.ends_in === undefined &&
+              asked.review === undefined &&
+              asked.review_requested === undefined &&
+              asked.new_pushes === undefined
                 ? now.definition.work
-                : yield* workOf(
-                    access.projectId,
-                    endsIn,
-                    reviewer,
-                    asked.review_requested ??
-                      (endsIn === 'reviews' && now.definition.work.kind === 'review' ? now.definition.work.reviewRequested : undefined),
-                  ),
+                : yield* workOf(access.projectId, endsIn, reviewer, {
+                    requested: asked.review_requested ?? (endsIn === 'reviews' ? kept?.reviewRequested : undefined),
+                    pushes: asked.new_pushes ?? (endsIn === 'reviews' ? kept?.newPushes : undefined),
+                  }),
             minutes: asked.minutes === undefined ? now.definition.minutes : yield* minutesOf(asked.minutes),
           }
-          const { again } = yield* automations.changeFor({
-            automationId: now.id,
-            threadId: access.threadId,
-            definition,
-            actorId: instance.coordinatorId,
-          })
+          const { again } = yield* toldOf(
+            automations.changeFor({ automationId: now.id, threadId: access.threadId, definition, actorId: instance.coordinatorId }),
+          )
           return again
             ? `Changed “${definition.name}”. It reaches further than before, so it waits for the person to turn it on again from its card, which shows what changed, with Undo.`
             : `Changed “${definition.name}”: it holds from its next run. Its card shows what changed, with Undo; there's no need to repeat it.`
@@ -3459,7 +3454,7 @@ export class Coordinator extends Context.Service<
         defineTool({
           name: 'start_task',
           roles: POOL,
-          description: `Starts something small at once, without a plan: trying something out, checking how something behaves, a quick look that needs the project's tools. One lead you pick, as list_models writes it, and an effort it lists where it matters; no review, nothing published, and no wait. Give it a title (at most ${TITLE_LENGTH} characters) and what the lead needs to know. It starts with no branch; if its lead changes the repository, Althar puts that on a branch of its own, which stays on ${thisDevice()}. Should the person want what it made as a real change, reviewed and in a pull request, they ask its lead, which makes it one; pass that on with message_lead. A change worth reviewing, or that should end in a pull request from the start, is draft_task and propose_plan instead; to try what a task has built, ask its lead with message_lead. One a task's lead starts goes through the countdown, as a plan does, so the person can hold it.${LEAD_STARTING}`,
+          description: `Starts something small at once, without a plan: trying something out, checking how something behaves, a quick look that needs the project's tools. One lead you pick, as list_models writes it, and an effort it lists where it matters; no review, nothing published, and no wait. Give it a title (at most ${TITLE_LENGTH} characters) and what the lead needs to know. It starts as an aside, with nothing installed and no branch; where its lead needs an install, a build or a run, it becomes a task by itself. If its lead changes the repository, Althar puts that on a branch of its own, which stays on ${thisDevice()}. Should the person want what it made as a real change, reviewed and in a pull request, they ask its lead, which makes it one; pass that on with message_lead. A change worth reviewing, or that should end in a pull request from the start, is draft_task and propose_plan instead; to try what a task has built, ask its lead with message_lead. One a task's lead starts goes through the countdown, as a plan does, so the person can hold it.${LEAD_STARTING}`,
           input: {
             type: 'object',
             properties: {
@@ -3569,7 +3564,7 @@ export class Coordinator extends Context.Service<
           name: 'list_automations',
           roles: POOL,
           description:
-            "The project's automations on this computer: work Althar starts by itself on a schedule. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
+            "The project's automations on this computer: work Althar starts by itself on a schedule, or on an event. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
           input: nothing,
           call: (_, access) => listAutomations(access),
         }),
@@ -3577,7 +3572,7 @@ export class Coordinator extends Context.Service<
           name: 'propose_automation',
           roles: POOL,
           description:
-            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
+            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or on an event ("review each pull request as it opens", "when checks fail on a pull request, fix them", "when an issue is labelled bug, look into it"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often; or on an event, a run for each thing it happens to after it is turned on); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (on a schedule or pullRequestOpened, one review of each pull request opened by anyone but the person and not reviewed yet; on another pull request’s event, one of the pull request it happened to; its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
           input: {
             type: 'object',
             properties: {
@@ -3585,7 +3580,7 @@ export class Coordinator extends Context.Service<
               prompt: { type: 'string', description: "What each run's lead is asked, as the person would say it." },
               when: {
                 type: 'object',
-                description: 'Days and a time, or every hour at a minute past.',
+                description: 'Days and a time, every hour at a minute past, or an event.',
                 properties: {
                   days: {
                     type: 'array',
@@ -3599,6 +3594,7 @@ export class Coordinator extends Context.Service<
                     maximum: 59,
                     description: 'Instead of days and a time: every hour, at these minutes past.',
                   },
+                  ...whenOn,
                 },
               },
               lead: {
@@ -3614,6 +3610,7 @@ export class Coordinator extends Context.Service<
               },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
               review_requested: reviewRequested,
+              new_pushes: newPushes,
               minutes: { type: 'integer', minimum: 5, maximum: 240, description: 'How long a run may work at most; 45 when left out.' },
             },
             required: ['name', 'prompt', 'when', 'lead', 'ends_in'],
@@ -3638,12 +3635,14 @@ export class Coordinator extends Context.Service<
                   days: { type: 'array', items: { type: 'string', enum: [...DAY_NAMES] } },
                   at: { type: 'string' },
                   every_hour_at: { type: 'integer', minimum: 0, maximum: 59 },
+                  ...whenOn,
                 },
               },
               lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
               review_requested: reviewRequested,
+              new_pushes: newPushes,
               minutes: { type: 'integer', minimum: 5, maximum: 240 },
             },
             required: ['automation'],
@@ -3698,11 +3697,7 @@ export class Coordinator extends Context.Service<
           roles: POOL,
           description:
             "Passes a message to a task's lead, starting it if it stopped: after its current turn, or at once with now. It waits for an agent place and available usage. From a task's lead, it is signed with your task's title, and its thread says it came from you: for what another task should know or change, such as a task you started.",
-          input: {
-            type: 'object',
-            properties: { task: { type: 'string' }, message: { type: 'string' }, now: { type: 'boolean' } },
-            required: ['task', 'message'],
-          },
+          input: PASSED_INPUT,
           decode: Passed,
           call: (asked, access) => message(access, asked),
         }),
@@ -3941,7 +3936,8 @@ export class Coordinator extends Context.Service<
           defineTool({
             name: 'stop_helper',
             roles: 'lead',
-            description: 'Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again.',
+            description:
+              'Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again. One that ended, kept to be asked more, is let go: its agent and its copy go, and it can’t be asked any more.',
             input: { type: 'object', properties: { helper: { type: 'string' } }, required: ['helper'] },
             decode: StopAsked,
             call: (asked, access) => stopHelper(access, asked),
@@ -3985,7 +3981,7 @@ export class Coordinator extends Context.Service<
         thread: (projectId) => provide(thread(projectId)),
         suggested: (projectId) => provide(suggested(projectId)),
         say: (input) => provide(say(input)),
-        holdDraft: (threadId, key, actorId) => provide(holdDraft(threadId, key, actorId)),
+        holdDraft: (threadId, key, actorId, taskId) => provide(holdDraft(threadId, key, actorId, taskId)),
         reading: (read) =>
           Effect.sync(() => {
             pullRequests = read

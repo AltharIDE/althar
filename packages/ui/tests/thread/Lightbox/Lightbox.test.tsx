@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../../../src/fixtures/thread/shots'
 import { Shots } from '../../../src/thread/Shots/Shots'
@@ -21,6 +21,30 @@ function Host({ items }: { items: ReadonlyArray<ImageRef & { id: string }> }) {
 }
 
 describe('Lightbox', () => {
+  it('gives the picture the height its caption leaves, as the caption stands, and stops watching as it closes', () => {
+    let resized = () => {}
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback
+        }
+        observe = () => resized()
+        disconnect = disconnect
+      },
+    )
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => (run(), 1))
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(96)
+    const { unmount } = render(<Lightbox images={[SHOT_AFTER]} onClose={() => {}} />)
+    const figure = screen.getByRole('dialog').querySelector('figure')
+    expect(figure?.style.getPropertyValue('--caption')).toBe('96px')
+    unmount()
+    expect(disconnect).toHaveBeenCalled()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
   it('opens a GIF paused, plays its original bytes on request and stops when another image opens', async () => {
     const user = userEvent.setup()
     const gif = {

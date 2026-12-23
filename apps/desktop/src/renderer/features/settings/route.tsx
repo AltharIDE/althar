@@ -16,7 +16,7 @@ export interface SettingsSearch {
   readonly agent?: string
   /** A setting to bring into view and light for a moment: the task folders' row, from About's Free up space. */
   readonly focus?: SettingsFocus
-  /** A computer opened out in Computers: the home, or a worker by its id, as the load popover's row opens one. */
+  /** A computer opened out in Computers: the workspace, or a worker by its id, as the load popover's row opens one. */
   readonly worker?: string
 }
 
@@ -61,7 +61,7 @@ function Settings() {
   )
 }
 
-/** Althar's settings, as a tab of the window beside the home's, on one section: /settings/this-mac. */
+/** Althar's settings, as a tab of the window beside the workspace's, on one section: /settings/this-mac. */
 export const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings/$section',

@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-/** Git can switch branches before the workspace transaction commits. Its journal keeps unpublished work across retries. */
+/** Git can switch branches before the folder transaction commits. Its journal keeps unpublished work across retries. */
 export const ShipBranchMove = Schema.Struct({
   fromBranch: Schema.String,
   fromHead: Schema.String,

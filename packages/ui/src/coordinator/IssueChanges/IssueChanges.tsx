@@ -1,5 +1,7 @@
 import { useId, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { IssueChangesState, unreachable } from '../../foundations/vocabulary'
@@ -81,87 +83,9 @@ export interface IssueChangesIssue {
   error?: string
 }
 
-export interface IssueChangesText {
-  /** What it is and where: Issue changes · Linear. */
-  kicker: (sources: readonly string[]) => string
-  /** A change, as what it changes and what to: [Status, Done], [Labels, +perf −bug], [Close, null]. */
-  parts: (change: IssueChange) => readonly [string, string | null]
-  /** A change, in a few words: Status → Done, Labels +perf −bug; a status or a close from where it stood, In Progress → Done. */
-  change: (change: IssueChange, from?: string | null, became?: string | null) => string
-  /** Where a closed issue goes, before its tracker says. */
-  closedTo: string
-  applying: string
-  /** Beside the buttons, where not all of it applied. */
-  failed: string
-  /** On an issue that applied, while others didn't. */
-  appliedOne: string
-  discard: string
-  apply: string
-  applyAgain: string
-  /** Applies this one, and has every later change to an issue made at once, without a card. */
-  alwaysAtOnce: string
-  /** On changes made at once: have each later one wait on a card again. */
-  alwaysAsk: string
-  /** Before the issues, where the change isn't a status moving from one place to another; none where it is. */
-  changed: string
-  commented: string
-  linked: string
-  discarded: string
-  /** Read after a link that opens a new tab. */
-  newTab: string
-}
+export type IssueChangesText = Words['kit']['coordinator']['issueChanges']
 
-const CHANGE_PARTS = {
-  status: (to: string | null) => ['Status', to ?? 'none'],
-  close: () => ['Close', null],
-  priority: (to: string | null) => ['Priority', to ?? 'none'],
-  assignee: (to: string | null) => (to === null ? ['Unassign', null] : ['Assignee', to]),
-  project: (to: string | null) => (to === null ? ['Out of its project', null] : ['Project', to]),
-  milestone: (to: string | null) => (to === null ? ['Out of its milestone', null] : ['Milestone', to]),
-  cycle: (to: string | null) => (to === null ? ['Out of its cycle', null] : ['Cycle', to]),
-  parent: (to: string | null) => (to === null ? ['Out of its parent', null] : ['Part of', to]),
-  estimate: (to: string | null) => ['Estimate', to ?? 'none'],
-  type: (to: string | null) => ['Type', to ?? 'none'],
-  components: (to: string | null) => ['Components', to === null || to === '' ? 'none' : to],
-  due: (to: string | null) => (to === null ? ['No due date', null] : ['Due', to]),
-  title: (to: string | null) => ['Title', `“${to ?? ''}”`],
-  description: () => ['New description', null],
-  comment: () => ['Comment', null],
-  link: () => ['Link the pull request', null],
-} satisfies Record<string, (to: string | null) => readonly [string, string | null]>
-
-const partsOf = (change: IssueChange): readonly [string, string | null] =>
-  'add' in change
-    ? [
-        change.field === 'labels' ? 'Labels' : 'Assignees',
-        [...change.add.map((one) => `+${one}`), ...change.remove.map((one) => `−${one}`)].join(' '),
-      ]
-    : CHANGE_PARTS[change.field](change.to)
-
-export const issueChangesText: IssueChangesText = {
-  kicker: (sources) => (sources.length === 0 ? 'Issue changes' : `Issue changes · ${sources.join(', ')}`),
-  parts: partsOf,
-  change: (change, from, became) => {
-    if (from && (change.field === 'status' || change.field === 'close'))
-      return `${from} → ${change.field === 'close' ? (became ?? issueChangesText.closedTo) : (change.to ?? 'none')}`
-    const [what, to] = partsOf(change)
-    return to === null ? what : `${what}${change.field === 'labels' || change.field === 'assignees' ? ' ' : ' → '}${to}`
-  },
-  closedTo: 'Done',
-  applying: 'Applying…',
-  failed: 'Not all of it applied.',
-  appliedOne: 'Applied',
-  discard: 'Discard',
-  apply: 'Apply',
-  applyAgain: 'Apply again',
-  alwaysAtOnce: 'Always change at once',
-  alwaysAsk: 'Always ask first',
-  changed: 'Changed',
-  commented: 'Commented on',
-  linked: 'Linked the pull request to',
-  discarded: 'Issue changes discarded',
-  newTab: '(opens in a new tab)',
-}
+export const issueChangesText: IssueChangesText = words.kit.coordinator.issueChanges
 
 export type IssueChangesProps = RootProps<
   'article',
@@ -245,7 +169,7 @@ export function IssueChanges({
                   <Key issue={issue} t={t} />
                   {only?.field === 'comment' || only?.field === 'link'
                     ? null
-                    : ` ${issue.changes.map((change) => t.change(change, issue.from, issue.became)).join(', ')}`}
+                    : ` ${t.changes(issue.changes.map((change) => t.change(change, issue.from, issue.became)))}`}
                 </span>
               ))}
               {note && state === IssueChangesState.Applied && (

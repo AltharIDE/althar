@@ -6,34 +6,57 @@
   background: var(--n-2);
 }
 
-/* the side gives way first: on a smaller window it narrows and the margins close, so the sheet keeps the room */
+/* the side gives way first: on a smaller window it narrows and the margins close, so the page keeps the room */
 .columns {
   display: grid;
-  grid-template-columns: clamp(208px, 20vw, 256px) minmax(0, 1fr);
+  grid-template-columns: clamp(196px, 18vw, 232px) minmax(0, 1fr);
   align-items: start;
-  gap: clamp(16px, 2.2vw, 32px);
-  max-width: var(--page-width);
+  gap: clamp(20px, 3.2vw, 56px);
+  max-width: 1180px;
   margin: 0 auto;
-  padding: clamp(16px, 2vw, 28px) var(--page-inline) 72px;
+  padding: 28px var(--page-inline) 96px;
 }
 
-/* the side stays in sight while a long section scrolls */
+/* the side stays in sight while a long page scrolls */
 .side {
   position: sticky;
-  top: clamp(16px, 2vw, 28px);
+  top: 28px;
   display: grid;
   gap: 20px;
 }
 .main {
   min-width: 0;
 }
+.sheet {
+  max-width: 760px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin: 0 0 22px;
+}
+.title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--t-1);
+}
+.action {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
 .body {
   display: grid;
-  gap: 16px;
-  padding: 0 22px 20px;
+  gap: 30px;
+  min-width: 0;
 }
 
-/* narrow, the side goes over the section */
+/* narrow, the side goes over the page */
 @media (width < 820px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);

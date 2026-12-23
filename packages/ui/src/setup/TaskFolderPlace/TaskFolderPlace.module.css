@@ -15,7 +15,11 @@
   cursor: pointer;
   transition:
     background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
+}
+.place:active:not(:disabled) {
+  transform: scale(var(--scale-press));
 }
 .place:hover,
 .place[data-state='open'] {

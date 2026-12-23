@@ -22,8 +22,10 @@
   color: var(--t-2);
   white-space: nowrap;
   transition:
+    background var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .chip:hover,
 .chip[aria-expanded='true'] {
@@ -34,6 +36,7 @@
 }
 .chip:active {
   background: var(--hover-paper);
+  transform: scale(var(--scale-press));
 }
 .chip:focus-visible {
   outline-offset: 2px;

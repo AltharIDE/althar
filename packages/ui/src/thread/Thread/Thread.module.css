@@ -31,6 +31,10 @@
 .thread > [data-rhythm='line'] + [data-rhythm='line'] {
   margin-top: 4px;
 }
+/* after a turn, the row its actions wait in, empty until it is hovered, is the space already */
+.thread > :has(> [data-turn-actions]) + [data-rhythm='line'] {
+  margin-top: 0;
+}
 .thread > * + [data-rhythm='live'] {
   margin-top: 16px;
 }

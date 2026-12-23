@@ -9,7 +9,7 @@ export const structure = {
     {
       path: 'index.ts',
       purpose:
-        "The package's main entry: waiting, times, paths, git and refused moves for a test; its other entries point into the folders",
+        "The package's main entry: waiting, times, paths, ports, git and refused moves for a test; its other entries point into the folders",
     },
   ],
   folders: [
@@ -21,7 +21,7 @@ export const structure = {
     {
       path: 'setup',
       purpose:
-        "What a package's tests run under: Vitest's shared settings, the setup file, git kept to the test's folder, the runtime's refused moves, and paths",
+        "What a package's tests run under: Vitest's shared settings, the setup file, git kept to the test's folder, the runtime's refused moves, paths, and a port of a test's own",
     },
     { path: 'reporters', purpose: "Vitest's reporter, Playwright's, and the timings both write" },
     {

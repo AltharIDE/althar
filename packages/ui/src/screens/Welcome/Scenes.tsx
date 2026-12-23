@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
+import { words } from '@althar/words'
+
 import { PullChip } from '../../board/BoardCard/Chips'
 import { TaskCard } from '../../coordinator/TaskCard/TaskCard'
 import { Brand } from '../../foundations/brands/brands'
@@ -194,10 +196,10 @@ export function CoordinatorScene({ live, instant }: SceneProps) {
     <div className={s.coordinator}>
       <div className={s.threadHead}>
         <Icon name="agents" size={13} />
-        Coordinator
+        {words.kit.screens.welcomeDemo.coordinator}
       </div>
       <div className={s.thread}>
-        <You at="now">{ASKED.said}</You>
+        <You at={words.kit.screens.welcomeDemo.now}>{ASKED.said}</You>
         <p className={s.reply}>
           {shown > 0 &&
             REPLY.split(' ').map((word, i) => (
@@ -214,7 +216,7 @@ export function CoordinatorScene({ live, instant }: SceneProps) {
             steps={STEPS}
             at={at}
             now={DOING[at]}
-            started="just now"
+            started={words.kit.screens.welcomeDemo.justNow}
             lead={OPUS}
             fresh={shown > 1 && !instant}
           />
@@ -283,7 +285,7 @@ export function ReviewScene({ live, instant }: SceneProps) {
         reviewers={[read ? { model: GPT } : { model: GPT, state: ToolState.Running, meta: REVIEWING }]}
         state={read ? StepState.Done : StepState.Running}
         findings={findings}
-        {...(read ? { verdict: Verdict.Changes, took: '3m 10s' } : {})}
+        {...(read ? { verdict: Verdict.Changes, took: words.kit.screens.welcomeDemo.took } : {})}
         open={read}
       />
       <div className={s.sealed} data-shown={sealed || undefined} aria-hidden={!sealed || undefined}>

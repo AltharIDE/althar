@@ -110,7 +110,7 @@ const reviewOf = (projectId: ProjectId, coordinator: ToolAccess, number: number)
     const sql = yield* SqlClient.SqlClient
     const [task] = yield* sql<{ id: string; threadId: string; path: string }>`
       SELECT k.id, t.id AS thread_id, w.path FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-      JOIN workspaces w ON w.task_id = k.id AND w.access = 'read'
+      JOIN folders w ON w.task_id = k.id AND w.access = 'read'
       JOIN external_links l ON l.task_id = k.id AND l.kind = 'review'
       WHERE k.project_id = ${projectId} AND l.url LIKE ${`%/pull/${number}`}`
     const found = task ?? assert.fail('no review task')
@@ -171,7 +171,7 @@ describe('Run it, at its edges', () => {
       const review = yield* reviewOf(projectId, coordinator, 1)
       const elsewhere = `dev_${'e'.repeat(32)}`
       yield* sql`INSERT INTO devices (id, name, created_at) VALUES (${elsewhere}, 'Other Mac', '2026-01-01T00:00:00.000Z')`
-      yield* sql`UPDATE workspaces SET device_id = ${elsewhere} WHERE task_id = ${review.taskId}`
+      yield* sql`UPDATE folders SET device_id = ${elsewhere} WHERE task_id = ${review.taskId}`
       assert.strictEqual(
         yield* refusal(reviews.runIt({ taskId: review.taskId, how: 'safe' })),
         'The pull request’s copy isn’t on this computer, so it can’t run here.',
@@ -312,7 +312,7 @@ describe('a task’s review of a related pull request, at its edges', () => {
       const added = yield* reviews.reviewIn({ taskId: own.taskId, pullRequest: '#1', actorId })
       assert.deepInclude(added, { name: 'PR #1', already: false })
       const [copy] = yield* sql<{ path: string; branch: string }>`
-        SELECT path, branch FROM workspaces WHERE task_id = ${own.taskId} AND access = 'read'`
+        SELECT path, branch FROM folders WHERE task_id = ${own.taskId} AND access = 'read'`
       assert.strictEqual(copy?.path, added.path)
       assert.isTrue(existsSync(join(added.path, 'retry.ts')))
       // The fork's branch, by its owner.
@@ -338,7 +338,7 @@ describe('a task’s review of a related pull request, at its edges', () => {
       const added = yield* (yield* Reviews).reviewIn({ taskId: review.taskId, pullRequest: '#2', actorId: (yield* Instance).personId })
       assert.strictEqual(dirname(added.path), dirname(dirname(review.copy)))
       const [copy] = yield* sql<{ baseCommit: string }>`
-        SELECT base_commit FROM workspaces WHERE task_id = ${review.taskId} AND path = ${added.path}`
+        SELECT base_commit FROM folders WHERE task_id = ${review.taskId} AND path = ${added.path}`
       assert.strictEqual(copy?.baseCommit, git(at.bare, 'rev-parse', 'main'))
     }).pipe(Effect.provide(withQueries(github)))
   })
@@ -443,9 +443,9 @@ describe('moving a running task, and pointing it at another branch, as the perso
       assert.deepStrictEqual(yield* move('worktree'), { kind: 'waits', why: 'Moves to a worktree once its lead’s turn ends.' })
       // Called off, nothing waits to move it once the turn is over.
       yield* runs.dropMove({ envelope: yield* Runtime.envelope('task.move', { taskId: task.taskId }), taskId: task.taskId })
-      const [workspace] = yield* (yield* SqlClient.SqlClient)<{ movingTo: string | null }>`
-        SELECT moving_to FROM workspaces WHERE task_id = ${task.taskId}`
-      assert.isNull(workspace?.movingTo)
+      const [folder] = yield* (yield* SqlClient.SqlClient)<{ movingTo: string | null }>`
+        SELECT moving_to FROM folders WHERE task_id = ${task.taskId}`
+      assert.isNull(folder?.movingTo)
       place.open('[lead:wait]')
     }).pipe(Effect.provide(withQueries(github, { holds: place })))
   })
@@ -465,22 +465,26 @@ describe('moving a running task, and pointing it at another branch, as the perso
       const sql = yield* SqlClient.SqlClient
       const task = yield* planned(at.working)
       yield* callTool(task.lead, 'start_change', { name: 'Docs' })
-      const [, docs] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId} ORDER BY created_at, rowid`
+      const [, docs] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} ORDER BY created_at, rowid`
       const path = docs?.path ?? assert.fail('no change')
       // Its own release notes, nothing of it pushed: they conflict with the release branch's.
       writeFileSync(join(path, 'RELEASE.md'), 'Docs for the retry\n')
       git(path, 'add', 'RELEASE.md')
       git(path, ...as, 'commit', '-q', '-m', 'Docs')
-      const said = yield* (yield* Runs).workToward({ taskId: task.taskId, toward: 'release/0.8.0', change: 'Docs' })
-      assert.lengthOf(said, 1)
-      assert.include(said[0] ?? '', 'works toward release/0.8.0 now, but rebasing onto it stopped on conflicts in RELEASE.md.')
+      // Answered at once; moved behind the call, as its lead isn't at work.
+      assert.deepStrictEqual(yield* (yield* Runs).workToward({ taskId: task.taskId, toward: 'release/0.8.0', change: 'Docs' }), [
+        'Moving to work toward release/0.8.0: the task’s thread says how it went.',
+      ])
       // Stopped there, for the lead, who is told what to resolve and how to carry on.
+      const [told] = yield* until(
+        sql<{ body: string }>`
+          SELECT body FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'The task works toward another branch now%'`,
+        (rows) => rows.length === 1,
+      )
       assert.strictEqual(git(path, 'diff', '--name-only', '--diff-filter=U'), 'RELEASE.md')
-      const [told] = yield* sql<{ body: string }>`
-        SELECT body FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'The task works toward another branch now%'`
-      assert.strictEqual(
-        told?.body,
-        `The task works toward another branch now (${said[0] ?? ''}) Resolve the conflicts in RELEASE.md, then carry on: where a rebase stopped, \`git add\` them and \`git rebase --continue\`.`,
+      assert.match(
+        told?.body ?? '',
+        /^The task works toward another branch now \(\S+ works toward release\/0\.8\.0 now, but rebasing onto it stopped on conflicts in RELEASE\.md\.\) Resolve the conflicts in RELEASE\.md, then carry on: where a rebase stopped, `git add` them and `git rebase --continue`\.$/,
       )
     }).pipe(Effect.provide(withQueries(github)))
   })

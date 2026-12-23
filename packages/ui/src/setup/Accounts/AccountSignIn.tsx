@@ -1,5 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { SignInWay, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -125,58 +127,11 @@ export interface AccountSignInText {
   tryAgain: string
 }
 
-export const accountSignInText: AccountSignInText = {
-  fresh: 'New account',
-  signingIn: (name) => `Signing ${name} in`,
-  cancel: 'Cancel signing in',
-  leave: 'Cancel',
-  continueWith: (plan) => `Continue with ${plan}`,
-  inTerminalWay: 'Sign in from a terminal',
-  terminal: 'In a terminal',
-  signInAs: (who) => `Sign in as ${who}`,
-  signInAgain: 'Sign in again',
-  or: 'or',
-  code: 'A code',
-  key: (name) => name,
-  console: (name) => name,
-  folder: `A folder on ${device.this}`,
-  holds: (who) => `The browser may still be signed in as ${who}: use another profile, or a code.`,
-  approveOn: (host) => `Approve on ${host} in your browser`,
-  copyLink: 'Copy the link',
-  pasteCode: 'Paste a code',
-  pasteField: (host) => `The code ${host} showed`,
-  continue: 'Continue',
-  emptyPaste: 'Paste the code first',
-  another: 'Another way',
-  inTerminal: 'Finish signing in from the terminal',
-  runIt: 'Run this in a terminal to sign in',
-  notYet: 'Not signed in yet.',
-  unclear: 'Couldn’t tell if it signed in.',
-  checkingAgain: 'Checking…',
-  terminalAgain: 'Open the terminal again',
-  checkAgain: 'Check again',
-  finishTerminal: 'Then come back here.',
-  enterAt: (page) => `Enter the code at ${page}`,
-  waitingCode: 'Waiting for the code',
-  copyCode: 'Copy the code',
-  openPage: 'Open the page',
-  lasts: (time) => `lasts ${time}`,
-  keyField: (name) => name,
-  addKey: 'Add key',
-  emptyKey: 'Paste the key first',
-  keyBilled: 'Billed per use to the key’s account',
-  choose: 'Another folder…',
-  addIt: 'Add it',
-  checking: (agent) => `Checking who ${agent} signed in as…`,
-  checkingKey: 'Checking the key…',
-  nameField: 'Name this account',
-  emptyName: 'Give it a name',
-  add: 'Add account',
-  done: 'Done',
-  same: (name) => `That’s ${name} again`,
-  sameHow: 'Use another browser profile, or a code.',
-  tryAgain: 'Try again',
-}
+const said = words.kit.setup.accountSignIn
+
+export const accountSignInText: AccountSignInText = { ...said, folder: said.folder(device.this) }
+
+const gitHub = words.kit.setup.gitHubChoice
 
 export interface AccountSignInProps {
   /** The agent's name. */
@@ -523,14 +478,11 @@ function GitHubChoice({
       <div className={s.under}>
         <div className={s.row}>
           <Button size="small" icon={way === SignInWay.Terminal ? 'terminal' : 'external'} onClick={() => onWay(way)}>
-            Continue with GitHub
+            {gitHub.continue}
           </Button>
-          <LinkButton onClick={() => setEnterprise(true)}>Use a GitHub Enterprise address…</LinkButton>
+          <LinkButton onClick={() => setEnterprise(true)}>{gitHub.useEnterprise}</LinkButton>
         </div>
-        <p className={s.hint}>
-          {way === SignInWay.Terminal ? 'Your terminal opens to sign in with GitHub.' : 'GitHub will ask you to authorize Althar.'} Usage is
-          on your Copilot subscription.
-        </p>
+        <p className={s.hint}>{way === SignInWay.Terminal ? gitHub.inTerminal : gitHub.inBrowser}</p>
       </div>
     )
   return (
@@ -546,8 +498,8 @@ function GitHubChoice({
         <Field
           ref={field}
           value={host}
-          placeholder="company.ghe.com"
-          aria-label="GitHub Enterprise address"
+          placeholder={gitHub.placeholder}
+          aria-label={gitHub.address}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -560,15 +512,11 @@ function GitHubChoice({
           }}
         />
         <Button size="small" type="submit">
-          Continue
+          {gitHub.submit}
         </Button>
-        <LinkButton onClick={() => setEnterprise(false)}>Use github.com</LinkButton>
+        <LinkButton onClick={() => setEnterprise(false)}>{gitHub.useGitHub}</LinkButton>
       </div>
-      {empty || step.error ? (
-        <FieldError id={errorId}>{step.error ?? 'Enter your GitHub Enterprise address.'}</FieldError>
-      ) : (
-        <p className={s.hint}>Use the address where you sign in to GitHub, such as company.ghe.com.</p>
-      )}
+      {empty || step.error ? <FieldError id={errorId}>{step.error ?? gitHub.empty}</FieldError> : <p className={s.hint}>{gitHub.hint}</p>}
     </form>
   )
 }

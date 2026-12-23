@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Problem } from '../../primitives/Problem/Problem'
 import {
@@ -16,11 +18,9 @@ import {
  * kit's own; this is only the dialog they sit in.
  */
 
-export interface AddSkillDialogText {
-  title: string
-}
+export type AddSkillDialogText = Words['kit']['setup']['addSkillDialog']
 
-export const addSkillDialogText: AddSkillDialogText = { title: 'Add a skill from GitHub' }
+export const addSkillDialogText: AddSkillDialogText = words.kit.setup.addSkillDialog
 
 export interface AddSkillDialogProps {
   found: SkillInstallProps['found']

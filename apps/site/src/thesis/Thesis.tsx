@@ -4,7 +4,7 @@ import { DATE } from '../content/sheet'
 import { useCurrent } from '../lib/useCurrent'
 import { useNarrow } from '../home/bodies/kit/narrow'
 import { Footer } from '../shared/footer/Footer'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
 import { block, compile } from './prose'
 import s from './Thesis.module.css'
@@ -38,7 +38,7 @@ export function Thesis() {
 
   return (
     <div className={s.page}>
-      <SiteNav />
+      <Nav dark />
 
       <main id="main" tabIndex={-1}>
         <Night head>

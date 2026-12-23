@@ -1,4 +1,5 @@
 import { Button, LinkButton } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 import { useState } from 'react'
 
 import type { ErrorMore } from './useTask'
@@ -14,11 +15,7 @@ import s from './Task.module.css'
  * own action, so it isn't offered here again.
  */
 
-export const failureText = {
-  retry: 'Try again',
-  details: 'Details',
-  hideDetails: 'Hide details',
-}
+export const failureText = words.app.task.failure
 
 export function Failure({
   message,

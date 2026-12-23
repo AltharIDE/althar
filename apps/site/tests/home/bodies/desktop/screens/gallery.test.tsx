@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vite-plus/test'
 
 import { SCREENS } from '../../../../../src/home/bodies/desktop/screens/list'
 import SIZES from '../../../../../src/home/bodies/desktop/screens/sizes.json'
-import { Story } from '../../../../../src/home/story/Story'
+import { Gallery } from '../../../../../src/home/gallery/Gallery'
 
 const screens = resolve(import.meta.dirname, '../../../../../src/home/bodies/desktop/screens')
 const brand = resolve(import.meta.dirname, '../../../../../../../brand/export/screenshots')
@@ -24,12 +24,12 @@ describe('the gallery', () => {
   })
 
   it('shows every screen in the home page’s row, named, with its line and what it shows', () => {
-    const html = renderToString(<Story />)
+    const html = renderToString(<Gallery />)
     for (const screen of SCREENS) {
       expect(html).toContain(`<b>${screen.name}</b>`)
       expect(html).toContain(screen.line)
       // The canvas is drawn in the page (CanvasScreen), a picture by its label; the rest are the brand pack's screenshots.
-      // A phone shows a picture of that same card in its place (story/canvas-signin.webp).
+      // A phone shows a picture of that same card in its place (gallery/canvas-signin.webp).
       if (screen.file === 'canvas') {
         expect(html).toContain(`role="img" aria-label="${screen.alt}"`)
         expect(html).toContain(`alt="${screen.alt}"`)

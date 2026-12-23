@@ -40,6 +40,12 @@ const aside: BoardTask = {
   here: [],
 }
 
+/** Opens an aside from the pill over the conversation: its menu lists them all. */
+const openAside = async (name: string | RegExp) => {
+  await userEvent.click(await screen.findByRole('tab', { name: 'Coordinator', selected: true }))
+  await userEvent.click(await screen.findByRole('option', { name: typeof name === 'string' ? new RegExp(`^${name}`) : name }))
+}
+
 describe('asides in the project’s conversation', () => {
   it.each([Room.Both, Room.Talk])('opens a file from the selected aside in layout %s', async (room) => {
     const file: CodeFound = {
@@ -68,7 +74,7 @@ describe('asides in the project’s conversation', () => {
       })),
     })
     withServices(<Project room={room} />, client)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Retry' }))
+    await openAside('Retry')
     await userEvent.click(await screen.findByRole('button', { name: 'Open index.md' }))
     expect(screen.getByRole('complementary', { name: 'index.md' })).toBeTruthy()
     await userEvent.click(screen.getByRole('tab', { name: 'Coordinator' }))
@@ -162,7 +168,7 @@ describe('asides in the project’s conversation', () => {
     expect(onTask).not.toHaveBeenCalled()
   })
 
-  it('opens an existing aside, clears it immediately, and restores a refused clear on its tab', async () => {
+  it('opens an existing aside, clears it immediately, and restores a refused clear in the pill’s menu', async () => {
     const { promise, reject } = Promise.withResolvers<void>()
     const { client } = fakeClient({
       getBoard: vi.fn(async () => ({ cursor: 1, tasks: [aside], calls: [], settledTotal: 0 })),
@@ -173,13 +179,15 @@ describe('asides in the project’s conversation', () => {
       markTaskDone: vi.fn(() => promise),
     })
     withServices(<Project />, client)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Retry' }))
+    await openAside('Retry')
     await screen.findByText('The aside answered.')
     await userEvent.click(screen.getByRole('button', { name: 'Clear Retry' }))
     expect(screen.queryByRole('tab', { name: 'Retry' })).toBeNull()
     expect(screen.queryByText('The aside answered.')).toBeNull()
     await act(async () => reject(new ApiError({ reason: 'conflict', message: 'Still at work.' })))
-    expect(await screen.findByRole('tab', { name: 'Retry' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('tab', { name: 'Coordinator', selected: true }))
+    expect(await screen.findByRole('option', { name: /^Retry/ })).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Couldn’t clear “Retry”. Still at work. Dismiss')
   })
 })

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ComputerState } from '@althar/runtime/computerBridge'
 import { chord, ComputerPhase, keys, unreachable } from '@althar/ui/foundations'
 import { type ComputerAnswer, type ComputerAsk, type ComputerLatest, ComputerUse as ComputerCard, computerUseText } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { useServices, type Host } from '../../../data/Services'
 
@@ -88,11 +89,11 @@ function ComputerControls({
       (taken) => {
         if (taken) return
         rollback()
-        setError('The computer session changed. Check its current state and try again.')
+        setError(words.app.task.computerUse.changed)
       },
       () => {
         rollback()
-        setError('Althar could not reach the computer session.')
+        setError(words.app.task.computerUse.unreached)
       },
     )
   }
@@ -110,7 +111,8 @@ function ComputerControls({
     const { preview: _preview, ...previous } = state
     const optimistic: ComputerState = { ...previous, phase }
     setState(optimistic)
-    setPending(action === 'pause' ? 'Taking over…' : action === 'resume' ? 'Resuming…' : 'Stopping…')
+    const { takingOver, resuming, stopping } = words.app.task.computerUse
+    setPending(action === 'pause' ? takingOver : action === 'resume' ? resuming : stopping)
     send(
       () => computer.control(taskId, action),
       () => {

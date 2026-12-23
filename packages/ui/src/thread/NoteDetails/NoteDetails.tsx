@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import s from './NoteDetails.module.css'
 
-export interface NoteDetailsText {
-  label: string
-}
+export type NoteDetailsText = Words['kit']['thread']['noteDetails']
 
-export const noteDetailsText: NoteDetailsText = { label: 'Details' }
+export const noteDetailsText: NoteDetailsText = words.kit.thread.noteDetails
 
 /**
  * What a line of the thread is built on, kept under it: a host's raw answer, or failed checks' logs. Folded until asked for;

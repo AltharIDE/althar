@@ -1,5 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { commandGlance } from '../../lib/code/commandGlance'
 import { cx } from '../../lib/dom/cx'
@@ -52,12 +54,9 @@ export interface NeedAnswer {
   denied?: boolean
 }
 
-export interface NeedLineText {
-  /** Read before the task's number. */
-  task: string
-}
+export type NeedLineText = Words['kit']['home']['needLine']
 
-export const needLineText: NeedLineText = { task: 'Task' }
+export const needLineText: NeedLineText = words.kit.home.needLine
 
 export type NeedLineProps = RootProps<
   'article',
@@ -151,11 +150,7 @@ export function NeedLine({
       </div>
       <span className={s.whose}>
         {lines.whose && <ProjectWord project={project} />}
-        {task && (
-          <VisuallyHidden>
-            , {t.task} {task}
-          </VisuallyHidden>
-        )}
+        {task && <VisuallyHidden>{t.taskRead(t.task, task)}</VisuallyHidden>}
       </span>
       {answer !== undefined ? (
         <div className={s.actions}>

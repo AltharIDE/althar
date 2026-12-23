@@ -13,8 +13,10 @@
   color: var(--t-2);
   white-space: nowrap;
   transition:
+    background var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .ref svg {
   color: var(--t-3);
@@ -25,6 +27,7 @@
 }
 .ref:active {
   background: var(--n-3);
+  transform: scale(var(--scale-press));
 }
 /* a reference nothing opens: no pointer states */
 .still,
@@ -34,6 +37,7 @@
   background: none;
   box-shadow: inset 0 0 0 1px var(--line-2);
   cursor: auto;
+  transform: none;
 }
 .line {
   color: var(--t-3);
@@ -52,6 +56,9 @@
   color: var(--t-2);
   cursor: default;
   vertical-align: 4px;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
 }
 .cite:hover,
 .cite:focus-visible {

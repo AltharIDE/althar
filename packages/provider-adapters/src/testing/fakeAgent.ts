@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import * as acp from '@agentclientprotocol/sdk'
@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import type { InProcessAgent } from '../connection/agentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../connection/background'
+import { type SteerRequest, type SteerResponse, steeringMethod } from '../connection/steering'
 import { REFUSAL_META } from '../registry/registry'
 import { recorded } from './recorded'
 import { type Role, roleOf, type Script, type Turn } from './script'
@@ -115,6 +116,8 @@ export const scenarios = {
   planUsage: 'plan-usage',
   /** One chunk, then waits until cancelled. */
   slow: 'slow',
+  /** One chunk, then waits for words steered into its turn (`steers`), and says them back before it ends. */
+  steered: 'steered',
   /** Fails with Claude Code's usage-limit message. */
   usageLimit: 'usage-limit',
   /** Fails because the user is not signed in. */
@@ -239,6 +242,11 @@ export const scenarios = {
    * (`chosen=allow_once,allow_once`).
    */
   runEach: 'run each ',
+  /**
+   * Followed by files of its folder apart by `; `, `points at plan.pdf; numbers.xlsx`: hands each back as a link in what it
+   * says, as an agent points at what it made.
+   */
+  pointsAt: 'points at ',
 } as const
 
 /** A 480 × 300 PNG of a page, as a screenshot tool hands it back. */
@@ -289,6 +297,7 @@ const fileEditOptions: Array<acp.PermissionOption> = [
 export const codexLikeMeanings = {
   rejectAndContinue: ['decline'],
   rejectAndStop: ['cancel'],
+  carryOn: 'decline',
   allowScopes: { allow_once: 'once' as const },
 }
 
@@ -407,6 +416,13 @@ export interface FakeAgentOptions {
   /** Whether it says it takes a file's words in a prompt, as Claude Code and Codex do. False unless true. */
   readonly embeddedContext?: boolean
   /**
+   * Whether it says it takes words steered into a turn (`_session/steering`), as Claude Code's adapter does. False unless
+   * true. It takes them only in a turn a test scripted, which says what it does with them (`steered`), and in
+   * `scenarios.steered`; at any other, as at none, it says no turn could take them, so what the person sends now stops
+   * that turn and goes in the next.
+   */
+  readonly steers?: boolean
+  /**
    * How many of each session's first prompts end at once, having said nothing
    * and used no tokens, as Claude Code's do while another of its processes
    * renews the sign-in they share, or which, by their number from 1, or
@@ -501,6 +517,17 @@ interface SessionState {
   prompts: number
   /** What the prompts it did nothing with said (`blank`). */
   unread: string
+  /** The scripted turn it is at, while it is at one, for words steered into it (`steers`). */
+  turn: SteeredTurn | undefined
+}
+
+/** What a scripted turn was told as it went on (`steers`): words it has yet to take, and how it answers a steer. */
+interface SteeredTurn {
+  readonly steered: Array<string>
+  /** Refuses each steer, as an adapter does whose turn ended as the words came (`{ steered: 'refuses' }`). */
+  refuses: boolean
+  /** How many steers it refused. */
+  refused: number
 }
 
 /** What a lead's brief says where it is started again on a task that settled (the runtime's sessions/sessions.ts). */
@@ -1059,12 +1086,18 @@ const playTurn = async (
     readonly gone: () => void
     /** Sends a session update of its own, such as a tool call. */
     readonly update: (update: Record<string, unknown>) => Promise<void>
+    /** Leaves `bun dev` running in the background, as Claude Code does. */
+    readonly serve: () => Promise<void>
     /** Asks permission for a tool call: the option chosen, or `cancelled` or `withdrawn`. */
     readonly ask: (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => Promise<string>
   },
 ): Promise<acp.PromptResponse> => {
   script.given.push({ role, prompt: given })
   const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
+  // Words steered into it go in, for a `steered` act to take; those none took it answers before it ends, as claude-agent-acp
+  // settles a turn only once a result answers them.
+  const steering: SteeredTurn = { steered: [], refuses: false, refused: 0 }
+  session.turn = steering
   let asked = 0
   try {
     for (const act of turn) {
@@ -1105,7 +1138,44 @@ const playTurn = async (
         script.answered.push({ role, call: act.call, answer, refused })
         if (refused !== (act.refused === true))
           script.wrong.push(`The ${role}'s ${act.call} was ${refused ? `refused: ${answer}` : 'answered, not refused'}`)
-      } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
+      } else if ('run' in act) {
+        const toolCall = {
+          toolCallId: `codex-command-${++asked}`,
+          title: act.run,
+          kind: 'execute' as const,
+          rawInput: { command: act.run },
+        }
+        await aloud.update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+        const chosen = await aloud.ask(toolCall, [
+          { optionId: 'allow_once', name: 'Yes, proceed', kind: 'allow_once' },
+          {
+            optionId: 'accept_execpolicy_amendment',
+            name: `Yes, and don't ask again for commands that start with \`${act.run}\``,
+            kind: 'allow_always',
+          },
+          { optionId: 'cancel', name: 'No, and tell Codex what to do differently', kind: 'reject_once' },
+        ])
+        const allowed = chosen.startsWith('allow') || chosen.startsWith('accept')
+        await aloud.update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: allowed ? 'completed' : 'failed' })
+        script.answered.push({ role, call: act.run, answer: chosen, refused: !allowed })
+        if (allowed === (act.refused === true))
+          script.wrong.push(`The ${role}'s \`${act.run}\` was ${allowed ? 'allowed, not refused' : `refused: ${chosen}`}`)
+        // Its cancel aborts its turn, as Codex's does; withdrawn, the turn was cancelled. Declined, it carries on.
+        if (chosen === 'cancel' || chosen === 'cancelled' || chosen === 'withdrawn') return { stopReason: 'cancelled' }
+      } else if ('steered' in act) {
+        steering.refuses = act.steered === 'refuses'
+        const refused = steering.refused
+        while (
+          !session.cancelled &&
+          !session.closed &&
+          (act.steered === 'refuses' ? steering.refused === refused : steering.steered.length === 0)
+        )
+          await pause(10)
+        steering.refuses = false
+        if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
+        for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
+      } else if ('serve' in act) await aloud.serve()
+      else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'gone') {
@@ -1118,6 +1188,8 @@ const playTurn = async (
     }
     return { stopReason: 'end_turn' }
   } finally {
+    if (session.turn === steering) session.turn = undefined
+    for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
     await client?.close()
   }
 }
@@ -1337,6 +1409,14 @@ const playRole = async (
           }
         }
         if (text.includes('[lead:canvas-list]')) return await told('canvas_list', {})
+        // Asked for a file of its folder (`[lead:canvas-file plan.pdf]`), it publishes that file as it is.
+        const given = /\[lead:canvas-file ([^\]]+)\]/.exec(text)?.[1]
+        if (given !== undefined) {
+          const name = given.replace(/\.\w+$/, '')
+          mkdirSync(join(session.cwd, '.althar', 'canvases', name), { recursive: true })
+          writeFileSync(join(session.cwd, '.althar', 'canvases', name, given), readFileSync(join(session.cwd, given)))
+          return await told('canvas_publish', { name })
+        }
         // Asked for boards (`[lead:canvas-boards]`), it lays out a canvas of boards: two pages of designs side by side, each
         // board a page of the canvas at its own size, sharing one stylesheet.
         if (text.includes('[lead:canvas-boards]')) {
@@ -1912,7 +1992,7 @@ const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(reso
 export const fakeAgent = (options: FakeAgentOptions = {}): InProcessAgent => ({ _tag: 'InProcessAgent', app: fakeAgentApp(options) })
 
 /**
- * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the home writes to it, and what
+ * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the workspace writes to it, and what
  * it reads of it. Its folder is the one each session is opened in, as on the worker.
  */
 export const fakeAgentStreams = (options: FakeAgentOptions = {}) => {
@@ -1988,7 +2068,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             },
             authMethods: [],
             agentInfo: { name: 'fake-agent', version: '0.0.0' },
-            _meta: { steering: { supported: true } },
+            ...(options.steers === true ? { _meta: { steering: { supported: true } } } : {}),
           }
     })
     .onRequest(acp.methods.agent.session.new, async ({ params, client }) => {
@@ -2029,6 +2109,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         served: 0,
         prompts: 0,
         unread: '',
+        turn: undefined,
         allowAll: options.allowAll,
         allowAllStuck: false,
         leftForGood: false,
@@ -2138,6 +2219,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return { stopped: true }
       },
     )
+    .onRequest(steeringMethod, { parse: (params) => params as SteerRequest }, async ({ params }): Promise<SteerResponse> => {
+      // As claude-agent-acp takes them, asked for `promptRequired`: into the turn it is at, or, at none, not at all.
+      const session = sessionOf(params.sessionId)
+      const { turn } = session
+      if (options.steers !== true || turn === undefined || session.cancelled || turn.refuses) {
+        if (turn !== undefined) turn.refused += 1
+        return { outcome: 'promptRequired' }
+      }
+      turn.steered.push(params.prompt.map((block) => (block.type === 'text' ? block.text : '')).join(''))
+      return { outcome: 'injected' }
+    })
     .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
       const session = sessionOf(params.sessionId)
       session.cancelled = true
@@ -2252,6 +2344,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           ...aloud,
           ask,
           gone: () => connections.get(shared(client))?.close(),
+          serve: () => leaveRunning(params.sessionId, session, client, 'claude'),
         })
       // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).
       if (role !== undefined && script?.given.some((one) => one.role === role) === true)
@@ -2560,7 +2653,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           ? scenarios.runEach
           : text.startsWith(scenarios.run)
             ? scenarios.commandChoices
-            : text
+            : text.startsWith(scenarios.pointsAt)
+              ? scenarios.pointsAt
+              : text
 
       switch (scenario) {
         case scenarios.silentEndTurn:
@@ -2901,6 +2996,19 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say('Starting')
           await untilStopped(session, scenarios.slow)
           return { stopReason: session.cancelled ? 'cancelled' : 'end_turn' }
+        case scenarios.steered: {
+          const steering: SteeredTurn = { steered: [], refuses: false, refused: 0 }
+          session.turn = steering
+          try {
+            await say('Starting')
+            while (!session.cancelled && !session.closed && steering.steered.length === 0) await pause(10)
+            if (steering.steered.length === 0) return { stopReason: 'cancelled' }
+            await say(`Told: ${steering.steered.join(' ')}`)
+            return ended()
+          } finally {
+            session.turn = undefined
+          }
+        }
         case scenarios.usageLimit:
           throw new acp.RequestError(-32603, USAGE_LIMIT_MESSAGE)
         case scenarios.auth:
@@ -3034,6 +3142,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           })
           await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: SCREENSHOT_PNG, mimeType: 'image/png' } })
           await say('\n\n| Endpoint | Budget |\n| --- | --: |\n| charges | 600 |\n| refunds | shared |\n')
+          return ended()
+        }
+        case scenarios.pointsAt: {
+          await say('Here they are. ')
+          for (const name of text.slice(scenarios.pointsAt.length).split('; ')) {
+            const file = join(session.cwd, name)
+            await update({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'resource_link', uri: pathToFileURL(file).href, name, size: statSync(file).size },
+            })
+          }
           return ended()
         }
         case scenarios.streams: {

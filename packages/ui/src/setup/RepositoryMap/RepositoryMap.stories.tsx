@@ -1,11 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { MAP_HALYARD, MAP_HOSTS, MAP_KESTREL } from '../../fixtures/setup/setup'
 import { device } from '../../foundations/device'
 import { Brand } from '../../foundations/brands/brands'
-import { ChangeTarget, HostReach, RepositoryRole } from '../../foundations/vocabulary'
+import { HostReach } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { RepositoryMap } from './RepositoryMap'
 
@@ -13,318 +12,148 @@ const meta = {
   title: 'Setup/RepositoryMap',
   component: RepositoryMap,
   parameters: { layout: 'padded' },
-  decorators: [(Story) => <div style={{ maxWidth: 1044, background: 'var(--n-2)', padding: '8px 0' }}>{Story()}</div>],
-  args: {
-    repositories: MAP_KESTREL,
-    hosts: MAP_HOSTS,
-    worktrees: '~/Althar/kestrel',
-    onTowardChange: fn(),
-    onTowardCreate: fn(),
-    onTargetChange: fn(),
-    onLeaveOut: fn(),
-    onOpen: fn(),
-    onConnect: fn(),
-    text: { leaveOut: 'Leave out of Kestrel' },
-  },
+  // On a settings page's canvas, at the width its sections take.
+  decorators: [(Story) => <div style={{ maxWidth: 760, background: 'var(--n-2)', padding: '8px 0' }}>{Story()}</div>],
+  args: { repositories: MAP_KESTREL, hosts: MAP_HOSTS, onOpen: fn(), onConnect: fn() },
 } satisfies Meta<typeof RepositoryMap>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Three folders: two on GitHub, which Althar is connected to, and one on GitLab, which it isn't, so its wire is dashed. */
+/** Three folders: two fanning into GitHub, which Althar is connected to, and one into GitLab, which it isn't, its wire dashed. */
 export const Kestrel: Story = {
-  play: async ({ canvasElement }) => {
+  play: async ({ args, canvasElement }) => {
     const map = within(canvasElement)
-    await expect(map.getByRole('list', { name: `On ${device.this}` }).querySelectorAll('li')).toHaveLength(3)
+    await expect(within(map.getByRole('list', { name: `On ${device.this}` })).getAllByRole('listitem')).toHaveLength(3)
     await expect(map.getByRole('region', { name: 'GitHub' })).toHaveTextContent('Connected as balazs')
     await expect(map.getByRole('region', { name: 'GitLab' })).toHaveTextContent('Not connected')
     // Each card says where its work goes, as the wires draw it.
     await expect(map.getByText('Its work goes to kestrel-ops/infra on GitLab.')).toBeInTheDocument()
     await expect(canvasElement.querySelectorAll('svg g')).toHaveLength(3)
+    // A card opens the repository's own page.
+    await userEvent.click(map.getByRole('button', { name: /^kestrel-api/ }))
+    await expect(args.onOpen).toHaveBeenCalledWith('api')
   },
 }
 
-/** A fork: it pushes to yours, and its pull requests open on theirs, or on yours. */
+/** A fork: one wire to its host, and said in full where its pushes and its pull requests go. */
 export const Fork: Story = {
-  args: { repositories: MAP_HALYARD, worktrees: '~/Althar/halyard' },
-  play: async ({ args, canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.getByText('Your fork')).toBeVisible()
-    await expect(map.getByText('The repository it forks')).toBeVisible()
-    // The only one stays: its menu opens it on GitHub, and nothing more.
-    await userEvent.click(map.getByRole('button', { name: 'More for halyard-api' }))
-    const page = within(document.body)
-    await expect(page.queryByRole('menuitem', { name: /Leave out/ })).toBeNull()
-    await userEvent.click(await page.findByRole('menuitem', { name: 'Open on GitHub' }))
-    await expect(args.onOpen).toHaveBeenCalledWith('https://github.com/balazs/halyard-api')
-  },
-}
-
-/** Where a fork's pull requests open, changed: its pull requests' wire goes there, and its card says so. */
-export const ChangingTarget: Story = {
-  args: Fork.args,
-  render: function Changing(args) {
-    const [repositories, setRepositories] = useState(args.repositories)
-    return (
-      <RepositoryMap
-        {...args}
-        repositories={repositories}
-        onTargetChange={(id, target) => {
-          args.onTargetChange(id, target)
-          setRepositories((now) => now.map((one) => (one.id === id && one.fork ? { ...one, fork: { ...one.fork, target } } : one)))
-        }}
-      />
-    )
-  },
-  play: async ({ args, canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.getByText('pull requests')).toBeInTheDocument()
-    await expect(map.getByText('It pushes to balazs/halyard-api on GitHub, and its pull requests open on halyard/api.')).toBeInTheDocument()
-    await userEvent.click(map.getByRole('combobox', { name: 'Where halyard-api’s pull requests open' }))
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'balazs/halyard-api' }))
-    await expect(args.onTargetChange).toHaveBeenCalledWith('halyard', ChangeTarget.Fork)
-    // One wire now, to the fork, which it pushes to and opens its pull requests on.
-    await expect(await map.findByText('pushes, pull requests')).toBeInTheDocument()
-    await expect(canvasElement.querySelectorAll('svg g')).toHaveLength(1)
+  args: { repositories: MAP_HALYARD },
+  play: async ({ canvasElement }) => {
     await expect(
-      map.getByText('It pushes to balazs/halyard-api on GitHub, and its pull requests open on balazs/halyard-api.'),
+      within(canvasElement).getByText('It pushes to balazs/halyard-api on GitHub, and its pull requests open on halyard/api.'),
     ).toBeInTheDocument()
   },
 }
 
-const forkWith = (fork: { target: ChangeTarget; canPush?: boolean; remote?: string | null }) =>
-  MAP_HALYARD.map((one) => (one.fork === undefined ? one : { ...one, fork: { ...one.fork, ...fork } }))
-
-/** The host says the person can't push to the repository it forks: there's no such choice, and it says so. */
-export const ForkWithoutPushAccess: Story = {
-  args: { repositories: forkWith({ target: ChangeTarget.Upstream, canPush: false }), worktrees: '~/Althar/halyard' },
-  play: async ({ canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.getByText('You can’t push to halyard/api yet. Its owners can give you access.')).toBeVisible()
-    await userEvent.click(map.getByRole('combobox', { name: 'Where halyard-api’s pull requests open' }))
-    const page = within(document.body)
-    await expect(await page.findByRole('option', { name: 'halyard/api' })).toBeInTheDocument()
-    await expect(page.queryByRole('option', { name: 'halyard/api, branches too' })).toBeNull()
-    await userEvent.keyboard('{Escape}')
-  },
-}
-
-/** The host says the person can push there: its branches can go there too. */
-export const ForkWithPushAccess: Story = {
-  args: { repositories: forkWith({ target: ChangeTarget.Upstream, canPush: true }), worktrees: '~/Althar/halyard' },
-  play: async ({ args, canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.queryByText(/You can’t push/)).toBeNull()
-    await userEvent.click(map.getByRole('combobox', { name: 'Where halyard-api’s pull requests open' }))
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'halyard/api, branches too' }))
-    await expect(args.onTargetChange).toHaveBeenCalledWith('halyard', ChangeTarget.UpstreamBranch)
-  },
-}
-
-/** Its branches chosen to go there: one wire, to the repository it forks, which takes both. */
-export const ForkPushingUpstream: Story = {
-  args: { repositories: forkWith({ target: ChangeTarget.UpstreamBranch, canPush: true }), worktrees: '~/Althar/halyard' },
-  play: async ({ canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(await map.findByText('pushes, pull requests')).toBeInTheDocument()
-    await expect(canvasElement.querySelectorAll('svg g')).toHaveLength(1)
-    await expect(map.getByText('It pushes to halyard/api on GitHub, and its pull requests open on halyard/api.')).toBeInTheDocument()
-  },
-}
-
-/** Its host says it is a fork, and its clone calls the repository it forks `base`: the map says so. */
-export const ForkParentNamedOtherwise: Story = {
-  args: { repositories: forkWith({ target: ChangeTarget.Upstream, remote: 'base' }), worktrees: '~/Althar/halyard' },
-  play: async ({ canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.getByText('The repository it forks, as base')).toBeVisible()
-    await expect(map.queryByRole('button', { name: 'Add remote' })).toBeNull()
-  },
-}
-
-/** Its host says it is a fork, and none of its clone's remotes is the repository it forks: adding it is offered there. */
-export const ForkParentNotARemote: Story = {
-  args: { repositories: forkWith({ target: ChangeTarget.Upstream, remote: null }), worktrees: '~/Althar/halyard', onAddRemote: fn() },
-  play: async ({ args, canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.getByText('Your clone has no remote for it.')).toBeVisible()
-    await userEvent.click(map.getByRole('button', { name: 'Add remote' }))
-    await expect(args.onAddRemote).toHaveBeenCalledWith('halyard')
-  },
-}
-
-/** Chosen, and its access since taken away: it says so, and the wires show its branches on the fork, where they go. */
-export const ForkPushingUpstreamAccessGone: Story = {
-  args: { repositories: forkWith({ target: ChangeTarget.UpstreamBranch, canPush: false }), worktrees: '~/Althar/halyard' },
-  play: async ({ canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.getByText('You can’t push to halyard/api yet. Its owners can give you access.')).toBeVisible()
-    await expect(map.getByText('It pushes to balazs/halyard-api on GitHub, and its pull requests open on halyard/api.')).toBeInTheDocument()
-  },
-}
-
-/** A long folder being read: whole leading folders give way, the last kept, as where it is read. */
-export const ReadingALongFolder: Story = {
-  args: {
-    repositories: MAP_KESTREL.slice(0, 2),
-    reading: [{ id: 'reading', name: 'payments', where: '~/Projects/northwind/platform/services/payments-service' }],
-  },
-}
-
-/** A third folder being read, waiting under the others until its repositories are known. */
-export const Reading: Story = {
-  args: {
-    repositories: MAP_KESTREL.slice(0, 2),
-    reading: [{ id: 'reading', name: 'kestrel-infra', where: '~/code/kestrel-infra' }],
-  },
-}
-
-/** A host whose sign-in stopped working: dashed until it is signed in again. */
+/** GitHub's sign-in stopped working: in violet, with the way to sign in again on its card. */
 export const SignInAgain: Story = {
   args: { hosts: MAP_HOSTS.map((host) => (host.id === 'github' ? { ...host, reach: HostReach.SignInAgain } : host)) },
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Sign in to GitHub again' }))
+    const map = within(canvasElement)
+    await expect(map.getByRole('region', { name: 'GitHub' })).toHaveTextContent('Its sign-in stopped working')
+    await userEvent.click(map.getByRole('button', { name: 'Sign in to GitHub again' }))
     await expect(args.onConnect).toHaveBeenCalledWith('github')
+    await userEvent.click(map.getByRole('button', { name: 'Connect GitLab' }))
+    await expect(args.onConnect).toHaveBeenLastCalledWith('gitlab')
   },
 }
 
-/** Connecting GitLab, from beside what connecting adds. */
-export const Connecting: Story = {
-  play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Connect GitLab' }))
-    await expect(args.onConnect).toHaveBeenCalledWith('gitlab')
+/** One whose work stays on this computer: last, with no wire. */
+export const StaysHere: Story = {
+  args: { repositories: [...MAP_KESTREL.slice(0, 1), { id: 'notes', name: 'kestrel-notes', where: '~/code/kestrel-notes' }] },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(`Its work stays on ${device.this}.`)).toBeInTheDocument()
+    await expect(canvasElement.querySelectorAll('svg g')).toHaveLength(1)
   },
 }
 
-/**
- * The edges: a host Althar doesn't know, by its address; a company's own
- * GitLab; a repository not on this device; and one with no remote, whose
- * work stays here, unwired.
- */
+/** Nothing goes anywhere yet: the folders alone, across, with no hosts and no wires. */
+export const NowhereYet: Story = {
+  args: { repositories: [{ id: 'notes', name: 'kestrel-notes', where: '~/code/kestrel-notes' }], hosts: [] },
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelectorAll('svg g')).toHaveLength(0)
+  },
+}
+
+/** One that isn't on this computer, on a company's own GitLab. */
 export const Elsewhere: Story = {
   args: {
-    hosts: [
-      { id: 'forge', name: 'git.kestrel.dev', reach: HostReach.Unknown },
-      {
-        id: 'gitlab-own',
-        name: 'GitLab',
-        instance: 'gitlab.kestrel.dev',
-        brand: Brand.GitLab,
-        reach: HostReach.Connected,
-        account: 'ops',
-      },
-    ],
-    repositories: [
-      {
-        id: 'tools',
-        name: 'kestrel-tools',
-        where: '~/code/kestrel-tools',
-        branch: 'main',
-        role: RepositoryRole.Library,
-        tasks: 0,
-        remote: { host: 'forge', path: 'platform/kestrel-tools' },
-      },
-      { id: 'deploy', name: 'deploy', role: RepositoryRole.Infrastructure, tasks: 1, remote: { host: 'gitlab-own', path: 'ops/deploy' } },
-      { id: 'notes', name: 'kestrel-notes', where: '~/code/kestrel-notes', role: RepositoryRole.Docs, tasks: 0 },
-    ],
+    repositories: [{ id: 'infra', name: 'kestrel-infra', remote: { host: 'gitlab', path: 'kestrel-ops/infra' } }],
+    hosts: [{ id: 'gitlab', name: 'GitLab', brand: Brand.GitLab, instance: 'git.kestrel.dev', reach: HostReach.Connected }],
   },
   play: async ({ canvasElement }) => {
     const map = within(canvasElement)
     await expect(map.getByText(`Not on ${device.this}`)).toBeVisible()
-    await expect(map.getByText(`Stays on ${device.this}`)).toBeVisible()
-    await expect(map.getByText(`Its work stays on ${device.this}.`)).toBeInTheDocument()
-    await expect(map.getByRole('region', { name: 'git.kestrel.dev' })).toHaveTextContent('Not a host Althar connects to')
-    // Althar can't connect a host it doesn't know.
-    await expect(map.queryByRole('button', { name: /Connect/ })).toBeNull()
+    await expect(map.getByRole('region', { name: 'GitLab' })).toHaveTextContent('git.kestrel.dev')
   },
 }
 
-/** Long names and paths stay on one line, cut short. */
-export const LongNames: Story = {
+/** A host Althar doesn't connect to: by its address, with a globe for a mark, and nothing to press. */
+export const UnknownHost: Story = {
+  args: {
+    repositories: [{ id: 'ops', name: 'ops', where: '~/code/ops', remote: { host: 'git.northwind.io', path: 'ops/infra' } }],
+    hosts: [{ id: 'git.northwind.io', name: 'git.northwind.io', reach: HostReach.Unknown }],
+  },
+  play: async ({ canvasElement }) => {
+    const host = within(within(canvasElement).getByRole('region', { name: 'git.northwind.io' }))
+    await expect(host.getByText('Not a host Althar connects to')).toBeVisible()
+    await expect(host.queryByRole('button')).toBeNull()
+  },
+}
+
+/** Each folder on a host of its own: the hosts keep apart, none over the one above. */
+export const ManyHosts: Story = {
+  args: {
+    repositories: [
+      { id: 'app', name: 'kestrel-app', where: '~/code/kestrel-app', remote: { host: 'github', path: 'kestrel/app' } },
+      { id: 'infra', name: 'kestrel-infra', where: '~/code/kestrel-infra', remote: { host: 'gitlab', path: 'kestrel-ops/infra' } },
+      { id: 'site', name: 'kestrel-site', where: '~/code/kestrel-site', remote: { host: 'bitbucket', path: 'kestrel/site' } },
+    ],
+    hosts: [...MAP_HOSTS, { id: 'bitbucket', name: 'Bitbucket', brand: Brand.Bitbucket, reach: HostReach.Connected, account: 'balazs' }],
+  },
+  play: async ({ canvasElement }) => {
+    const tops = [...canvasElement.querySelectorAll<HTMLElement>('section')].map((host) => Number.parseFloat(host.style.top))
+    for (const [at, top] of tops.entries()) if (at > 0) await expect(top - (tops[at - 1] ?? 0)).toBeGreaterThanOrEqual(64 + 8)
+  },
+}
+
+/** A folder picked, being read: it waits at the foot, until its repositories are known. */
+export const Reading: Story = {
+  args: { repositories: MAP_KESTREL.slice(0, 2), reading: [{ id: 'reading', name: 'kestrel-infra', where: '~/code/kestrel-infra' }] },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Reading…')).toBeVisible()
+  },
+}
+
+/** Long names and deep folders: cut short, the cards keeping their height. */
+export const Long: Story = {
   args: {
     repositories: [
       {
-        ...MAP_KESTREL[0],
-        id: 'long',
-        name: 'kestrel-customer-facing-refund-and-chargeback-dashboard',
-        where: '~/code/clients/kestrel/customer-facing/refund-and-chargeback-dashboard',
-        branch: 'feature/KES-1288-refund-banner-shows-pending-chargebacks-with-dates',
-        role: RepositoryRole.Frontend,
-        tasks: 0,
-        remote: { host: 'github', path: 'kestrel-payments-platform/customer-facing-refund-and-chargeback-dashboard' },
+        id: 'payments',
+        name: 'northwind-payments-service-reconciliation-worker',
+        where: '~/Projects/northwind/platform/services/payments-service',
+        remote: { host: 'github', path: 'northwind-platform/payments-service-reconciliation-worker' },
       },
-      ...MAP_KESTREL.slice(1),
     ],
   },
 }
 
-/** At the window's least width: the gap narrows, the columns hold. */
-export const Narrow: Story = {
-  decorators: [(Story) => <div style={{ width: 784, background: 'var(--n-2)' }}>{Story()}</div>],
-}
-
-/** Before the project has had a task, its worktrees' folder isn't made. */
-export const NoWorktreesYet: Story = { args: { worktrees: undefined } }
-
-/** Without the consumer's ways to open, leave out or connect, none are offered. */
+/** Without the consumer's ways to open or connect, the cards are only said, and no host offers anything. */
 export const ReadOnly: Story = {
-  args: { onLeaveOut: undefined, onOpen: undefined, onConnect: undefined },
+  args: { onOpen: undefined, onConnect: undefined },
   play: async ({ canvasElement }) => {
     const map = within(canvasElement)
-    await expect(map.queryByRole('button', { name: /More for/ })).toBeNull()
-    await expect(map.queryByRole('button', { name: /Connect/ })).toBeNull()
+    await expect(map.queryByRole('button')).toBeNull()
   },
 }
 
-export const LeavingOut: Story = {
-  play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for kestrel-app' }))
-    const item = await within(document.body).findByRole('menuitem', { name: /Leave out of Kestrel/ })
-    await expect(item).toHaveTextContent('The 2 tasks using it keep it')
-    await userEvent.click(item)
-    await expect(args.onLeaveOut).toHaveBeenCalledWith('app')
-  },
-}
+/** In the dark. */
+export const Dark: Story = { globals: { theme: 'dark' } }
 
-/** One with nothing under way says nothing in its folder changes; one task keeps it. */
-export const LeavingOutQuietly: Story = {
-  play: async ({ canvasElement }) => {
-    const map = within(canvasElement)
-    const page = within(document.body)
-    await userEvent.click(map.getByRole('button', { name: 'More for kestrel-infra' }))
-    await expect(await page.findByRole('menuitem', { name: /Leave out/ })).not.toHaveTextContent(/keep/)
-    await userEvent.keyboard('{Escape}')
-    await userEvent.click(map.getByRole('button', { name: 'More for kestrel-api' }))
-    await expect(await page.findByRole('menuitem', { name: /Leave out/ })).toHaveTextContent('The task using it keeps it')
-  },
-}
-
-/** The branch new tasks work toward, said on each card: pointed at, a picker that says what changing it does. */
-export const ChangingTheBranch: Story = {
-  play: async ({ args, canvasElement }) => {
-    const page = within(document.body)
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Branch new tasks in kestrel-api work toward: main' }))
-    await expect(await page.findByText(/New tasks start from this branch and open their pull requests into it/)).toBeVisible()
-    await userEvent.click(page.getByRole('option', { name: /release\/2\.4/ }))
-    await expect(args.onTowardChange).toHaveBeenCalledWith('api', 'release/2.4')
-  },
-}
-
-/** No role to pick, and no line saying Althar opens the pull requests where it does. */
-export const Quiet: Story = {
-  play: async ({ canvasElement }) => {
-    const map = within(canvasElement)
-    await expect(map.queryByRole('combobox', { name: /Role of/ })).toBeNull()
-    await expect(map.queryByText('Althar opens the pull requests')).toBeNull()
-  },
-}
-
-/** The menu's button at rest, hovered and focused, and the map in each of its looks; long names and no actions are their own stories. */
+/** A card at rest, pointed at (its wire lit), focused and pressed, and the map in each of its kinds. */
 export const AllStates: Story = {
-  parameters: statesOn({
-    hover: 'li:first-child button',
-    focus: 'li:first-child button',
-    pressed: 'li:first-child button',
-  }),
+  parameters: statesOn({ hover: 'li:first-child button', focus: 'li:first-child button', pressed: 'li:first-child button' }),
   render: (args) => (
     // A whole map to a cell: a half-width cell is narrower than any page it is set on.
     <States
@@ -333,10 +162,17 @@ export const AllStates: Story = {
         { state: 'rest', node: <RepositoryMap {...args} /> },
         { state: 'hover', node: <RepositoryMap {...args} /> },
         { state: 'focus', node: <RepositoryMap {...args} /> },
+        { state: 'pressed', node: <RepositoryMap {...args} /> },
         { state: 'fork', node: <RepositoryMap {...args} {...Fork.args} /> },
-        { state: 'reading', node: <RepositoryMap {...args} {...Reading.args} /> },
         { state: 'sign in again', node: <RepositoryMap {...args} {...SignInAgain.args} /> },
+        { state: 'stays here', node: <RepositoryMap {...args} {...StaysHere.args} /> },
+        { state: 'nowhere yet', node: <RepositoryMap {...args} {...NowhereYet.args} /> },
         { state: 'elsewhere', node: <RepositoryMap {...args} {...Elsewhere.args} /> },
+        { state: 'unknown host', node: <RepositoryMap {...args} {...UnknownHost.args} /> },
+        { state: 'many hosts', node: <RepositoryMap {...args} {...ManyHosts.args} /> },
+        { state: 'reading', node: <RepositoryMap {...args} {...Reading.args} /> },
+        { state: 'long', node: <RepositoryMap {...args} {...Long.args} /> },
+        { state: 'dark', dark: true, node: <RepositoryMap {...args} /> },
       ]}
     />
   ),

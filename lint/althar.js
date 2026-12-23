@@ -14,6 +14,7 @@ import { pressAtOnce } from './press.js'
 import { oneRemoval } from './removal.js'
 import { structure } from './structure.js'
 import { offTheThread } from './thread.js'
+import { worded } from './worded.js'
 import { statusWords } from './words.js'
 
 /* Althar's own lint rules, one file each; vite.config.ts says where each applies. */
@@ -33,6 +34,7 @@ export default definePlugin({
     'calls-in-areas': callsInAreas,
     'call-rules': callRules,
     'status-words': statusWords,
+    worded,
     'no-host-names': noHostNames,
     'no-agent-ids': noAgentIds,
     'file-names': fileNames,

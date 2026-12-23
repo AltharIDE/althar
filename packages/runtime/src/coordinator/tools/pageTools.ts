@@ -401,6 +401,7 @@ export class PageTools extends Context.Service<
           return defineTool({
             name,
             roles: POOL,
+            inChat: true,
             description,
             input: { type: 'object', properties: properties ?? {}, ...(required === undefined ? {} : { required }) },
             // What it asks of the page, or why it asks nothing (pageCallOf).

@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 
 import type { CodeFile, CodeFound, CodeText } from '@althar/contracts'
 import { Effect } from 'effect'
@@ -469,6 +469,21 @@ export const codeRootOf = (place: CodeRoots, path: string) => {
   const several = place.roots.length > 1
   const root = several ? place.roots.find((one) => path.startsWith(`${one.slug}/`)) : place.roots[0]
   return root === undefined ? null : { root, path: several ? path.slice(root.slug.length + 1) : path }
+}
+
+/**
+ * A path as its place names it, where it is given whole, as a file an agent handed back is: from its repository's folder,
+ * under the repository's name where there are several. Any other is as it was given.
+ */
+export const namedIn = (place: CodeRoots, path: string): string => {
+  if (!isAbsolute(path)) return path
+  for (const root of place.roots)
+    for (const folder of [root.editor, ...root.seen])
+      if (path.startsWith(`${folder}${sep}`)) {
+        const within = relative(folder, path).split(sep).join('/')
+        return place.roots.length > 1 ? `${root.slug}/${within}` : within
+      }
+  return path
 }
 
 /**

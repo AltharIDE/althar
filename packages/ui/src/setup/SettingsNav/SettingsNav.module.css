@@ -66,6 +66,9 @@
   background: var(--line);
   color: var(--t-1);
 }
+.section:active:not(.open, .danger) {
+  background: var(--pressed-paper);
+}
 .section:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: -2px;
@@ -114,6 +117,9 @@
 .danger:hover {
   background: var(--danger-dim);
   color: var(--danger);
+}
+.danger:active {
+  background: var(--danger-hover);
 }
 
 @media (prefers-reduced-motion: reduce) {

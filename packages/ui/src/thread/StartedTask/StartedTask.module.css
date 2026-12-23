@@ -22,6 +22,9 @@
 .chip:hover {
   box-shadow: inset 0 0 0 1px var(--line-3);
 }
+.chip:not(.you):active {
+  background: var(--pressed-paper);
+}
 /* waits on you: violet, like every ask */
 .you {
   background: var(--signal-paper);

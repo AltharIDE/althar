@@ -54,5 +54,5 @@ function Sinking() {
   )
 }
 
-/** Told to sink, it lies down from the edges in, from wherever it stood, as when work starts on a home at rest. */
+/** Told to sink, it lies down from the edges in, from wherever it stood, as when work starts on a workspace at rest. */
 export const Sink: Story = { render: () => <Sinking /> }

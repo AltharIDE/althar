@@ -60,18 +60,26 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     await page.keyboard.press('Escape')
     await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
-    // A live lead holds the place; three reviews and a task wait for it.
+    const conversation = page.getByRole('region', { name: 'Conversation' })
+    const cardOf = (title: string) =>
+      conversation.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
+    const waiting = /^Waiting · 1 agent busy$/
+    const JUMP = 'Try the double jump'
+    const reviews = PULLS.map((title, index) => `Review #${index + 1}: ${title}`)
+
+    // A live lead holds the place; wait on each card's own status so a previous review can't satisfy this one's assertion.
     await startTask(page, 'Check checkout', '[lead:wait]')
     await expect(page.getByRole('article', { name: 'Check checkout', exact: true })).toContainText('Running')
-    for (const [index] of PULLS.entries()) {
+    for (const [index, title] of reviews.entries()) {
       await say(page, `Review https://github.test/kestrel/api/pull/${index + 1} [coordinator:review]`)
       // A review starts from a plan of its lead alone: started at once, not after its countdown.
-      await page.getByRole('button', { name: 'Start now' }).last().click()
-      await expect(page.getByText(/^Waiting · 1 agent busy$/)).toHaveCount(index + 1)
+      const card = cardOf(title)
+      await card.getByRole('button', { name: 'Start now', exact: true }).click()
+      await expect(card.getByText(waiting)).toBeVisible()
     }
     // Planned work waits for a task place; an aside from start_task would start outside this line.
-    await startTask(page, 'Try the double jump', '[lead:wait]')
-    await expect(page.getByText(/^Waiting · 1 agent busy$/)).toHaveCount(4)
+    await startTask(page, JUMP, '[lead:wait]')
+    await expect(cardOf(JUMP).getByText(waiting)).toBeVisible()
 
     await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
@@ -82,7 +90,7 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
     // Each waits up next, in the order it started, none of them in Running.
     await expect(rows).toHaveCount(4)
     for (const [index, title] of PULLS.entries()) await expect(rows.nth(index)).toContainText(title)
-    await expect(rows.nth(3)).toContainText('Try the double jump')
+    await expect(rows.nth(3)).toContainText(JUMP)
     await expect(rows.nth(0)).toContainText('Next in line')
     await expect(rows.nth(3)).toContainText('4th in line')
     await expect(running.getByRole('article')).toHaveCount(1)
@@ -103,7 +111,6 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
           return shown.toSorted((a, b) => a.y - b.y).map(({ text }) => titles.find((title) => text.includes(title)) ?? text)
         })
         .toEqual(titles)
-    const JUMP = 'Try the double jump'
 
     // The person drags the task by its grip to the front: the rows make room, and once let go it says it is next.
     await rows.nth(3).hover()
@@ -142,8 +149,6 @@ test('lists reviews and a task waiting for an agent in Up next, and starts them 
       for (let step = 1; step <= 10; step++)
         await page.mouse.move(from.x + ((to.x - from.x) * step) / 10, from.y + ((to.y - from.y) * step) / 10)
     }
-    const reviews = PULLS.map((title, index) => `Review #${index + 1}: ${title}`)
-
     // Down across the whole line: it goes to the back. The line shows an order put until the runtime's list says it, then the
     // runtime's (NextLine's tests show it does); that the runtime keeps the order put shows at the end, as the line starts in it.
     const bottom = await rows.nth(3).boundingBox()

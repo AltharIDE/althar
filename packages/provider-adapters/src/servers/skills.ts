@@ -50,6 +50,44 @@ export const skillsAmong = (
   return seen.length === 0 ? undefined : seen.filter((skill) => !AGENTS_OWN.test(skill.path))
 }
 
+/**
+ * One of the commands an agent says it has, as the composer's `/` lists it (DEV-276): one of the person's skills, a skill
+ * an MCP server offers (`server:skill`, as the agent names it), or a command of the agent's own.
+ */
+export interface AgentCommand {
+  /** What the person picks it by, without the `/` or Codex's `$`. */
+  readonly name: string
+  /** How a message names it to this agent: `/name`, or Codex's `$name` for a skill. */
+  readonly said: string
+  /** What it does, in a line, where the agent says. */
+  readonly description?: string
+  /** A skill, rather than a command of the agent's own. */
+  readonly skill: boolean
+}
+
+/**
+ * Every command an agent says it has, skills and its own alike, as it names them: a skill where it says its file or that
+ * it is one, or names it with Codex's `$`. Nothing of Althar's.
+ */
+export const commandsAmong = (
+  commands: ReadonlyArray<{ readonly name: string; readonly description?: string | null; readonly _meta?: unknown }>,
+): ReadonlyArray<AgentCommand> =>
+  commands.flatMap((command) => {
+    const name = command.name.replace(/^[$/]/, '').trim()
+    if (name === '') return []
+    const air = airOf(command._meta)
+    const dollar = command.name.startsWith('$')
+    const description = command.description?.trim()
+    return [
+      {
+        name,
+        said: dollar ? `$${name}` : `/${name}`,
+        ...(description ? { description } : {}),
+        skill: dollar || typeof air?.skillPath === 'string' || air?.kind === 'skill',
+      },
+    ]
+  })
+
 /** The skill a tool call says it loads: Claude Code's by its `_meta`; OpenCode's by its title, `name` in 1.x and `id` in 2.x. */
 export const skillLoadedBy = (update: {
   readonly title?: string | null | undefined
@@ -65,18 +103,21 @@ export const skillLoadedBy = (update: {
   return typeof name === 'string' && name !== '' ? name : undefined
 }
 
-/** The name in a `SKILL.md`'s frontmatter, which an agent loads a skill by; without one, it loads none. */
-const nameIn = (skill: string): string | undefined => {
+/** A field of a `SKILL.md`'s frontmatter, on its one line, unquoted. */
+const fieldIn = (skill: string, field: 'name' | 'description'): string | undefined => {
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skill)?.[1]
-  const name =
+  const value =
     frontmatter === undefined
       ? undefined
-      : /^name:(.*)$/m
+      : new RegExp(`^${field}:(.*)$`, 'm')
           .exec(frontmatter)?.[1]
           ?.trim()
           .replace(/^(["'])(.*)\1$/, '$2')
-  return name === '' ? undefined : name
+  return value === '' ? undefined : value
 }
+
+/** The name in a `SKILL.md`'s frontmatter, which an agent loads a skill by; without one, it loads none. */
+const nameIn = (skill: string): string | undefined => fieldIn(skill, 'name')
 
 /** More than a frontmatter's `name` and `description` come to, as it is at the top of the file. */
 const TOP_OF_A_SKILL = 64 * 1024
@@ -99,8 +140,23 @@ const topOf = (path: string): string | undefined => {
 }
 
 /** The skills in these folders, each a folder with a `SKILL.md` in it: the first of a name, as folders may repeat one. */
-export const skillsIn = (folders: ReadonlyArray<string>): ReadonlyArray<SeenSkill> => {
-  const found = new Map<string, SeenSkill>()
+export const skillsIn = (folders: ReadonlyArray<string>): ReadonlyArray<SeenSkill> =>
+  foundIn(folders).map(({ name, path }) => ({ name, path }))
+
+/**
+ * The skills in these folders as the composer's `/` lists them before the agent says what it has: each named to it as its
+ * commands are, or with `$` where it names skills so (`AgentStrategy.skillsSaidBy`).
+ */
+export const skillsFoundIn = (folders: ReadonlyArray<string>, saidBy: '/' | '$' = '/'): ReadonlyArray<AgentCommand> =>
+  foundIn(folders).map(({ name, description }) => ({
+    name,
+    said: `${saidBy}${name}`,
+    ...(description === undefined ? {} : { description }),
+    skill: true,
+  }))
+
+const foundIn = (folders: ReadonlyArray<string>): ReadonlyArray<SeenSkill & { readonly description?: string }> => {
+  const found = new Map<string, SeenSkill & { readonly description?: string }>()
   for (const folder of folders) {
     let names: ReadonlyArray<string>
     try {
@@ -113,7 +169,8 @@ export const skillsIn = (folders: ReadonlyArray<string>): ReadonlyArray<SeenSkil
       try {
         const top = topOf(path)
         const name = top === undefined ? undefined : nameIn(top)
-        if (name !== undefined && !found.has(name)) found.set(name, { name, path })
+        const description = top === undefined ? undefined : fieldIn(top, 'description')
+        if (name !== undefined && !found.has(name)) found.set(name, { name, path, ...(description === undefined ? {} : { description }) })
       } catch {
         // Not a skill: a file, or a folder with none in it.
       }

@@ -1,5 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { useControlled } from '../../lib/dom/controlled'
 import { Button } from '../../primitives/Button/Button'
 import { Choices } from '../../primitives/Choices/Choices'
@@ -22,20 +24,9 @@ export interface CallOption {
   note?: string
 }
 
-export interface CallPeekText {
-  choice: string
-  knows: string
-  record: string
-  /** Said when Record is pressed with nothing chosen. */
-  missing: string
-}
+export type CallPeekText = Words['kit']['dock']['callPeek']
 
-export const callPeekText: CallPeekText = {
-  choice: 'Your choice',
-  knows: 'What the project knows',
-  record: 'Record decision',
-  missing: 'Choose one first',
-}
+export const callPeekText: CallPeekText = words.kit.dock.callPeek
 
 export interface CallPeekProps {
   title: string

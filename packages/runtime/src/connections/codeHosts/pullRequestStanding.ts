@@ -211,8 +211,8 @@ const checkSection = (change: ChangeSummary): string | null => {
 const divergedWords = (change: ChangeSummary): string | null => {
   if (change.diverged === null) return null
   if (change.diverged.kind === 'rewritten')
-    return `The task's branch was rewritten since it was pushed: ${plural(change.diverged.local, 'commit')} in place of ${plural(Number(change.diverged.onPullRequest), 'commit')} on the ${change.noun}, so it takes no plain push. The person replaces its commits from the task's outputs, or has the lead merge instead.`
-  return `The ${change.noun} has commits pushed from elsewhere that the task's branch doesn't, so it takes no plain push. The person has the lead merge them in, from the task's outputs.`
+    return `The task's branch was rewritten since it was pushed: ${plural(change.diverged.local, 'commit')} in place of ${plural(Number(change.diverged.onPullRequest), 'commit')} on the ${change.noun}, so it takes no plain push. The person has the lead merge what was pushed, from the task's card.`
+  return `The ${change.noun} has commits pushed from elsewhere that the task's branch doesn't, so it takes no plain push. The person has the lead merge them in, from the task's card.`
 }
 
 /** Whether it conflicts with the branch it merges into, as its host last said; not known where the host hasn't worked it out, or doesn't say. */

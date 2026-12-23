@@ -1,0 +1,84 @@
+/* The person's instructions: one field, as tall as what is in it, then how long they may be with Save and Cancel beside it. */
+.instructions {
+  display: grid;
+  gap: 8px;
+}
+
+.field {
+  min-height: 0;
+  max-height: 480px;
+  resize: none;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+/* Kept as tall as a button, so Save and Cancel coming and going move nothing. */
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.length {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+.buttons {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/*
+ * On a settings page: the section's white panel, as its rows' are, the field bare in it and the foot inside its edge.
+ * The panel takes the field's ring as the field takes the focus, or says what is wrong.
+ */
+.panel {
+  display: grid;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+.panel:focus-within {
+  box-shadow:
+    0 0 0 1.5px var(--signal),
+    var(--lift-card);
+}
+.panel[data-invalid] {
+  box-shadow:
+    0 0 0 1.5px var(--danger),
+    var(--lift-card);
+}
+.panel .field,
+.panel .field:hover,
+.panel .field:focus {
+  padding: 13px 16px 4px;
+  border-radius: 12px 12px 0 0;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+}
+.panel .foot {
+  padding: 0 10px 8px 16px;
+}
+.panel .length {
+  color: var(--t-4);
+}
+
+/* Only to be read here: the words as they were written, in a quiet panel. */
+.shown {
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--t-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

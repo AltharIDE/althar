@@ -67,6 +67,7 @@ export interface RunCapacityDependencies {
     by?: Order,
     sender?: MessageSender,
     about?: 'limit' | 'stall',
+    missed?: Readonly<Record<string, unknown>>,
   ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   readonly connectivity: Connectivity['Service']
   readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
@@ -915,7 +916,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         // Retrying what fails on this computer, as Codex does five times a turn, never helps: the step stops for it (DEV-285).
         // Its turn is stopped only where this stopped the step: one stopped meanwhile, as its turn ended, is left as it is.
         const stops = yield* stopsHere(on, live.value.agentId, said)
-        if (stops === 'stopped') return yield* Effect.ignore(sessions.interrupt(threadId))
+        if (stops === 'stopped') return yield* Effect.ignore(sessions.interrupt(threadId, 'connection'))
         if (stops === 'already') return
         const service = yield* serviceOf(live.value.agentId)
         if (yield* connectivity.answers(service?.url)) return
@@ -926,7 +927,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           tries,
           failure: said,
         })
-        if (held) yield* Effect.ignore(sessions.interrupt(threadId))
+        if (held) yield* Effect.ignore(sessions.interrupt(threadId, 'connection'))
       }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not look into a step’s connection', cause),

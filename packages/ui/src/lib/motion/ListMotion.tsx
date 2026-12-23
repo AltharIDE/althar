@@ -94,6 +94,8 @@ interface Stood {
   readonly el: HTMLElement
   /** Where it showed, a move of ours under way included. */
   readonly rect: DOMRect
+  /** How big it is laid out, in its own px: what a copy of it is laid out at, once it's gone. */
+  readonly size: Size
   /** The list it is in, past a list item wrapping it alone: a gone item fades only while this still shows. */
   readonly list: Element | null
   /** The rooms the page sets (`steady`) it was in. */
@@ -178,6 +180,7 @@ export class ListMotion extends Component<ListMotionProps> {
       stood.set(el.dataset.move!, {
         el,
         rect: running.get(el)?.shown() ?? el.getBoundingClientRect(),
+        size: sizeOf(el),
         list: listOf(el),
         rooms: rooms.filter((one) => one.root.contains(el)).map((one) => one.root),
       })
@@ -233,7 +236,8 @@ export class ListMotion extends Component<ListMotionProps> {
     }
     if (came.length <= FRESH) for (const el of came) if (!seen(el)) enter(el, this.props.enter ?? 'rise', reduced)
     if (went.length <= FRESH)
-      for (const was of went) if (!was.el.isConnected && was.list?.isConnected === true) leave(this.own, was.el, was.rect, reduced)
+      for (const was of went)
+        if (!was.el.isConnected && was.list?.isConnected === true) leave(this.own, was.el, was.rect, was.size, reduced)
   }
 
   override render() {
@@ -301,6 +305,12 @@ const scaleOf = (el: HTMLElement, r: DOMRect) => ({
   y: el.offsetHeight > 0 ? r.height / el.offsetHeight : 1,
 })
 
+interface Size {
+  readonly w: number
+  readonly h: number
+}
+const sizeOf = (el: HTMLElement): Size => ({ w: el.offsetWidth, h: el.offsetHeight })
+
 /* ——— Where copies are drawn: above the page, below its dialogs, to the eye alone ——— */
 
 let shelf: HTMLElement | null = null
@@ -315,21 +325,31 @@ const layer = () => {
   return shelf
 }
 
-/** Lays it in the layer where `at` is, keyed by nothing and naming nothing. */
-const lay = (el: HTMLElement, at: DOMRect) => {
+/**
+ * Lays it in the layer where `at` is, keyed by nothing and naming nothing, and says how much it is scaled there. Drawn
+ * smaller than it is laid out (a picture of the app, scaleOf), it is laid out at its own size, `size`, and scaled about
+ * its middle to `at`: laid out at `at`'s, its words would wrap and its parts be cut as they never are where it lands.
+ */
+const lay = (el: HTMLElement, at: DOMRect, size: Size) => {
   el.removeAttribute('data-move')
   for (const named of [el, ...el.querySelectorAll('[id]')]) named.removeAttribute('id')
+  const k = { x: size.w > 0 ? at.width / size.w : 1, y: size.h > 0 ? at.height / size.h : 1 }
+  // Laid out as it shows, to the px's rounding: the app's own, at 1.
+  const drawn = Math.abs(k.x - 1) >= 0.02 || Math.abs(k.y - 1) >= 0.02
+  const w = drawn ? size.w : at.width
+  const h = drawn ? size.h : at.height
   Object.assign(el.style, {
     position: 'absolute',
-    left: `${at.left}px`,
-    top: `${at.top}px`,
-    width: `${at.width}px`,
-    height: `${at.height}px`,
+    left: `${at.left + (at.width - w) / 2}px`,
+    top: `${at.top + (at.height - h) / 2}px`,
+    width: `${w}px`,
+    height: `${h}px`,
     margin: '0',
     boxSizing: 'border-box',
+    ...(drawn ? { scale: `${k.x} ${k.y}` } : {}),
   })
   layer().append(el)
-  return el
+  return drawn ? k : { x: 1, y: 1 }
 }
 
 /* ——— What it does ——— */
@@ -399,7 +419,8 @@ const slide = (own: Own, el: HTMLElement, from: DOMRect, to: DOMRect, above: boo
 
 /** Travels from where it stood, as a copy above the page, while it waits unseen in its new place. */
 const travel = (own: Own, el: HTMLElement, from: DOMRect, to: DOMRect) => {
-  const twin = lay(el.cloneNode(true) as HTMLElement, to)
+  const twin = el.cloneNode(true) as HTMLElement
+  lay(twin, to, sizeOf(el))
   if (clear(getComputedStyle(el).backgroundColor)) twin.style.background = backdrop(el)
   const hidden = el.style.visibility
   el.style.visibility = 'hidden'
@@ -417,13 +438,15 @@ const enter = (el: HTMLElement, how: ListEnter, reduced: boolean) => {
 }
 
 /** Fades where it stood: no longer the page's, it is its own copy. */
-const leave = (own: Own, el: HTMLElement, at: DOMRect, reduced: boolean) => {
+const leave = (own: Own, el: HTMLElement, at: DOMRect, size: Size, reduced: boolean) => {
   // A move of ours under way puts back what it changed now, not later over the copy.
   running.get(el)?.stop()
   for (const one of el.getAnimations()) one.cancel()
-  lay(el, at)
+  const k = lay(el, at, size)
+  // It shrinks a little as it goes, from the scale it is drawn at.
+  const pop = k.x === 1 && k.y === 1 ? String(SCALE.pop) : `${k.x * SCALE.pop} ${k.y * SCALE.pop}`
   const one = el.animate(
-    reduced ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 0, scale: String(SCALE.pop) }],
+    reduced ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 0, scale: pop }],
     reduced ? { duration: MOTION.exit.duration, easing: 'linear' } : MOTION.exit,
   )
   const gone = () => {

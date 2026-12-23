@@ -11,7 +11,7 @@ import { privateDirectory, readPrivate } from '../config/privateFiles'
 const unavailable = () =>
   new HostError({
     code: 'HostUnavailable',
-    message: 'This home is not ready or its private API is unavailable. Check the host service and its journal.',
+    message: 'This workspace is not ready or its private API is unavailable. Check the host service and its journal.',
   })
 
 export const hostStatus = (profile: string, wait = false, projectId?: string) => {
@@ -30,21 +30,21 @@ export const hostStatus = (profile: string, wait = false, projectId?: string) =>
         catch: (error) => (error instanceof HostError && error.code === 'UnsafePermissions' ? error : unavailable()),
       })
       const port = yield* openApiSocket(endpoint.address).pipe(Effect.mapError(unavailable))
-      const identity = yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret }).pipe(
+      const identity = yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret }).pipe(
         Effect.mapError(unavailable),
       )
       const protocol = yield* Layer.build(clientProtocol(port))
       const api = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
       const info = yield* api.GetConnectionInfo({}).pipe(Effect.mapError(unavailable))
-      if (info.identity.homeId !== identity.homeId || info.identity.role !== 'socket') return yield* unavailable()
+      if (info.identity.workspaceId !== identity.workspaceId || info.identity.role !== 'socket') return yield* unavailable()
       if (projectId !== undefined) {
         const { projects } = yield* api.ListProjects().pipe(Effect.mapError(unavailable))
         if (!projects.some(({ id }) => id === projectId))
-          return yield* new HostError({ code: 'InvalidConfig', message: 'Choose a project registered on this home' })
+          return yield* new HostError({ code: 'InvalidConfig', message: 'Choose a project registered on this workspace' })
       }
       return {
         state: 'ready' as const,
-        homeId: info.identity.homeId,
+        workspaceId: info.identity.workspaceId,
         hostDeviceId: info.hostDeviceId,
         apiVersion: info.apiVersion,
         version: info.appVersion,

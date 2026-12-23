@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { FileChips } from '../../board/BoardCard/Chips'
 import { AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
@@ -32,49 +34,9 @@ export interface CheckoutUntracked {
   folders: readonly string[]
 }
 
-export interface CheckoutAskText {
-  kicker: string
-  who: string
-  /** Its changes not committed, on what branch (null: detached). */
-  changes: (repository: string, branch: string | null) => string
-  /** In the middle of a step of git's, on what branch (null: detached). */
-  midway: (repository: string, step: CheckoutMidway, branch: string | null) => string
-  /** On a branch of the person's own, which it goes back to. */
-  branch: (repository: string, branch: string) => string
-  /** Its untracked files, counted, which hold nothing back. */
-  untracked: (untracked: CheckoutUntracked) => string
-  wait: string
-  /** Waiting for a merge or a rebase under way: nothing is to be committed. */
-  waitFinished: string
-  worktree: string
-  switch: string
-  fromBranch: (branch: string) => string
-}
+export type CheckoutAskText = Words['kit']['thread']['checkoutAsk']
 
-/** Folders in a sentence, each as a folder: `dist/ and build/`. */
-const folders = (names: readonly string[]) => {
-  const shown = names.map((name) => `${name}/`)
-  return shown.length <= 1 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
-}
-
-const on = (branch: string | null) => (branch === null ? '' : ` on ${branch}`)
-
-export const checkoutAskText: CheckoutAskText = {
-  kicker: 'Local',
-  who: 'Before it starts',
-  changes: (repository, branch) => `${repository} has uncommitted changes${on(branch)}.`,
-  midway: (repository, step, branch) => `${repository} is in the middle of a ${step === 'am' ? 'git am' : step}${on(branch)}.`,
-  branch: (repository, branch) => `${repository} is on ${branch}, and goes back to it when you settle this task.`,
-  untracked: ({ count, folders: most }) =>
-    count === 1
-      ? '1 untracked file stays as it is.'
-      : `${count} untracked files${most.length === 0 ? '' : `, mostly in ${folders(most)},`} stay as they are.`,
-  wait: 'Wait until they’re committed',
-  waitFinished: 'Wait until it’s finished',
-  worktree: 'Start in a worktree',
-  switch: 'Check out its branch',
-  fromBranch: (branch) => `Start from ${branch}`,
-}
+export const checkoutAskText: CheckoutAskText = words.kit.thread.checkoutAsk
 
 export interface CheckoutAskProps {
   repository: string

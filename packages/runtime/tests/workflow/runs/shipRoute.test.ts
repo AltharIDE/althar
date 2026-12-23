@@ -132,9 +132,9 @@ const opened = (working: string, markers = '[review:pass]', ends?: 'none') =>
     const card = ready ?? assert.fail('no card')
     yield* idle(card.threadId)
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     const [turns] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM turn_deliveries WHERE thread_id = ${card.threadId}`
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', turns: turns?.n ?? 0 }
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', turns: turns?.n ?? 0 }
   })
 
 /** A commit on the task's branch, as the person makes one by hand: it waits for Ship, ahead of its pull request. */
@@ -156,7 +156,7 @@ const say = (threadId: string, body: string) =>
 const heldAt = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${taskId}`
+    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${taskId}`
     return row?.heldAt ?? null
   })
 
@@ -243,13 +243,13 @@ describe('how far a Ship goes', () => {
       const task = yield* opened(working, '[coordinator:plan-no-review]')
       const changes = yield* Changes
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
       const pushed = git(bare, 'rev-parse', BRANCH)
       const old = git(task.path, 'rev-parse', 'HEAD^')
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       commitIn(task.path, 'This commit has not been accepted for Ship')
       assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId, undefined, {}), [])
-      assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId, undefined, { [workspace!.id]: old }), [])
+      assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId, undefined, { [folder!.id]: old }), [])
       assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
       const waiting = yield* changes.aheadOfOpen(task.taskId)
       assert.lengthOf(waiting, 1)
@@ -264,7 +264,7 @@ describe('how far a Ship goes', () => {
       const changes = yield* Changes
       const sql = yield* SqlClient.SqlClient
       const pushed = git(bare, 'rev-parse', BRANCH)
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       commitIn(task.path, 'An edit of the task’s own')
       assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
       assert.deepInclude(yield* Effect.flip(changes.sendBaseOnly(task.taskId)), { _tag: 'ShipRefused', why: 'working' })
@@ -283,20 +283,20 @@ describe('how far a Ship goes', () => {
     }).pipe(Effect.provide(withHost(github)))
   })
 
-  it.live('skips stored pull requests whose workspace is unavailable or whose pull request is closed', () => {
+  it.live('skips stored pull requests whose folder is unavailable or whose pull request is closed', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working, '[coordinator:plan-no-review]')
       const changes = yield* Changes
       const sql = yield* SqlClient.SqlClient
       const pushed = git(bare, 'rev-parse', BRANCH)
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       commitIn(task.path, 'A follow-up that stays local')
-      yield* sql`UPDATE workspaces SET path = ${join(task.path, 'unavailable-checkout')} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET path = ${join(task.path, 'unavailable-checkout')} WHERE task_id = ${task.taskId}`
       assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId), [])
       assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
       assert.deepStrictEqual(yield* changes.sendBaseOnly(task.taskId), [])
-      yield* sql`UPDATE workspaces SET path = ${task.path} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET path = ${task.path} WHERE task_id = ${task.taskId}`
       yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.state', 'closed'), state = 'closed' WHERE task_id = ${task.taskId}`
       assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId), [])
       assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
@@ -313,7 +313,7 @@ describe('how far a Ship goes', () => {
       const sql = yield* SqlClient.SqlClient
       const [run] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${task.taskId} LIMIT 1`
       yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.keptOpen', 1) WHERE task_id = ${task.taskId}`
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       const pushed = git(bare, 'rev-parse', BRANCH)
       commitIn(task.path, 'A direction explored after the draft opened')
       assert.isTrue(yield* changes.keptOpen(task.taskId))
@@ -345,7 +345,8 @@ describe('how far a Ship goes', () => {
       git(working, 'switch', '-q', 'main')
       // An existing name from an earlier retarget must also survive the refusal.
       git(task.path, 'branch', `${BRANCH}-2`, before)
-      const refused = yield* Effect.flip(changes.retarget(task.taskId, 'release'))
+      const asked = yield* changes.askToward(task.taskId, 'release', null, (yield* Instance).personId)
+      const refused = yield* Effect.flip(changes.retarget(task.taskId, null, { ask: asked?.id ?? '', commitLeft: false, fetched: false }))
       assert.match(String(refused), /still works toward main: its commits conflict with release in change.txt/)
       assert.strictEqual(git(task.path, 'branch', '--show-current'), BRANCH)
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), before)
@@ -362,7 +363,7 @@ describe('how far a Ship goes', () => {
     return Effect.gen(function* () {
       const task = yield* opened(working, '[review:always] [lead:set-aside]')
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       const pushed = git(bare, 'rev-parse', BRANCH)
       commitIn(task.path, 'Follow-up sent with findings awaiting a person')
       yield* ship(task.taskId, { review: true, far: 'merge' })
@@ -484,11 +485,12 @@ describe('how far a Ship goes', () => {
 
       yield* ship(task.taskId, { review: false, far: 'merge' })
       yield* wentUp(bare, task.path, pushed)
-      const [waiting] = yield* until(
-        Effect.map(header(task.threadId), (seen) => [seen.shipping] as const),
-        ([shipping]) => shipping?.at === 'merge',
+      // At its merge stop, it names the pull request whose merge waits on its checks: its card's one wait.
+      const [waiting, url] = yield* until(
+        Effect.map(header(task.threadId), (seen) => [seen.shipping, seen.changes[0]?.url] as const),
+        ([shipping]) => shipping?.at === 'merge' && (shipping.waiting?.length ?? 0) > 0,
       )
-      assert.deepStrictEqual(waiting, { route: { review: false, far: 'merge' }, at: 'merge' })
+      assert.deepStrictEqual(waiting, { route: { review: false, far: 'merge' }, at: 'merge', waiting: [url ?? ''] })
       yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
       // Its card says the stop, not the opening of a pull request.
       const [card] = yield* cards(task.projectId)
@@ -558,6 +560,30 @@ describe('how far a Ship goes', () => {
 })
 
 describe('a Ship at its stops past its push, where its host says otherwise', () => {
+  it.live('takes its pull request out of the merge queue, which locks its branch, before it pushes to it, and says so', () => {
+    const { working, bare, github } = onGitHub()
+    github.mergeQueue()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      // Put in main's merge queue on GitHub's site while its lead kept working.
+      github.enqueueByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(header(task.threadId), (seen) => seen.changes[0]?.queued === true)
+      // Its lead kept working: what it committed waits for Ship.
+      yield* say(task.threadId, 'Make it retry twice. [lead:commit]')
+      yield* until(heldAt(task.taskId), (at) => at !== null)
+      yield* idle(task.threadId)
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.include(github.calls, 'leaveQueue')
+      assert.isTrue(
+        (yield* titles(task.threadId)).some((one) => one.startsWith('Took PR #1 out of main’s merge queue, which locks its branch')),
+      )
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('says why where its host refuses the merge, and is over at ready', () => {
     const { working, bare, github } = onGitHub(requires('test'))
     return Effect.gen(function* () {
@@ -929,7 +955,7 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
       mainMovesOn(bare, task.path)
       git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'merge', '-q', '--no-edit', 'origin/main')
       // Held for Ship, as the person's commits are.
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       yield* ship(task.taskId, { review: false, far: 'ready' })
       yield* wentUp(bare, task.path, pushed)
       yield* until(
@@ -950,7 +976,7 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
       const pushed = git(bare, 'rev-parse', BRANCH)
       mainMovesOn(bare, task.path)
       git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'merge', '-q', '--no-edit', 'origin/main')
-      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
       yield* ship(task.taskId, { review: false, far: 'merge' })
       yield* wentUp(bare, task.path, pushed)
       yield* until(
@@ -1361,8 +1387,16 @@ describe('a route’s parts, read alone', () => {
         }),
         'publish',
       ),
-      { route: { review: false, far: 'merge' }, at: 'merge' },
+      { route: { review: false, far: 'merge' }, at: 'merge', waiting: [] },
     )
+    // At its merge stop, what it waits on, as kept; never at another stop.
+    const at = (stop: 'ready' | 'merge') =>
+      shipUnderWayOf(
+        JSON.stringify({ steps: [], ships: { route: { review: false, far: 'merge' }, at: stop, waiting: ['https://x/pull/2'] } }),
+        'publish',
+      )?.waiting
+    assert.deepStrictEqual(at('merge'), ['https://x/pull/2'])
+    assert.isUndefined(at('ready'))
   })
 
   it.live('gives a task it doesn’t know no review, and goes no further than a push', () => {

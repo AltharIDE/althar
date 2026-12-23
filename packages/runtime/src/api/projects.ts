@@ -1,7 +1,7 @@
 import { NEW_PROJECT_DEFAULTS, type ApiHandlers, type ProjectRulesView } from '@althar/contracts'
 import { parseRemote } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
-import type { Commands, Ledger } from '@althar/persistence-sqlite'
+import { type Commands, Database, type Ledger } from '@althar/persistence-sqlite'
 import { Clock, Duration, Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
@@ -13,7 +13,7 @@ import { publishRepository } from '../workflow/changes/publish'
 import { refreshRemotes } from '../connections/codeHosts/recordedRemotes'
 import { Connections } from '../connections/connections'
 import { Folders } from '../workspace/projects/folders'
-import { homeFolders } from './clients/homeFolders'
+import { grantedFolder, workspaceFolders } from './clients/workspaceFolders'
 import { vocabulary } from '../workspace/projects/vocabulary'
 import { conventionsOnBase } from '../policy/conventions'
 import { Instance } from '../store/instance/instance'
@@ -72,7 +72,7 @@ const PARENT_RETRY = 5 * 60_000
  * Making, opening and removing a project, and what it is made of: folders, repositories, its mark and tracker.
  * Its rules, notes and vocabulary; what other tools left there; the code host's repositories and owners to clone or publish.
  */
-export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit) =>
+export const projectsHandlers = ({ actorId, api, positioned, envelope, personHome }: ApiKit) =>
   Effect.gen(function* () {
     const projects = yield* Projects
     const sessions = yield* Sessions
@@ -87,6 +87,8 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
     const elsewhere = yield* Elsewhere
     const instance = yield* Instance
     const sql = yield* SqlClient.SqlClient
+    // What a screen reads, on the store's readers, off the thread that answers the person.
+    const readers = (yield* Database.ReadLane).client
     // What writes a project's notes needs, as the services have it.
     const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     // What bringing a task's removed folder back needs (ADR-056).
@@ -125,7 +127,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
           .pipe(Effect.mapError(() => new CloneRefused({ reason: 'not_found', remote, host: ref.host })))
         return { remote, host: ref.host, folder: cloneFolderOf(ref.path), target: yield* found.host.pushTarget(repository) }
       })
-    const onHome = homeFolders((path, kind) => folders.allow(path, kind), personHome)
+    const onHome = workspaceFolders((path, kind) => folders.allow(path, kind), personHome)
     const connections = yield* Connections
     const pullRequests = yield* Changes
     const screenshots = yield* PullRequestScreenshots
@@ -235,9 +237,14 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
       })
     /** A list Althar works out that the person hasn't changed. */
     const UNEDITED = { added: [], removed: [] }
-    /** A project's rules as its rules screen shows them, with what each of its repositories says on its default branch. */
+    /**
+     * A project's rules as its rules screen shows them, with what each of its repositories says on its default branch. Read
+     * on the store's readers: a project's tab reads it as it is pointed at, and the window reads every open project's at
+     * start, so none of it may hold the thread that answers the person.
+     */
     const rulesView = (projectId: string, { rules, revision }: { readonly rules: ProjectRules; readonly revision: number }) =>
       Effect.gen(function* () {
+        const sql = readers
         const repositories = yield* sql<{ name: string; path: string; base: string | null }>`
           SELECT b.display_name AS name, l.path, b.default_base_ref AS base FROM repository_bindings b
           JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
@@ -312,7 +319,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
       }
     }
     return {
-      ListProjects: () => api(queries.projects),
+      ListProjects: () => api(positioned(queries.projects)),
       FindProjects: ({ named }) => api(queries.projectsNamed(named)),
       LookElsewhere: ({ projectId, grant }) =>
         api(
@@ -340,7 +347,8 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             return { ...reading, repositories: [...reading.repositories] }
           }),
         ),
-      FindHomeFolders: () => api(onHome),
+      FindWorkspaceFolders: () => api(onHome),
+      GrantWorkspaceFolder: ({ path }) => api(grantedFolder((at) => folders.allow(at), path, personHome)),
       PlaceRepository: ({ grant, name }) => api(Effect.flatMap(folders.place(grant), (parent) => placeRepository(parent, name))),
       MakeRepository: ({ grant, name }) =>
         api(
@@ -411,7 +419,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             return published
           }),
         ),
-      OpenProject: ({ commandId, grant, name, repositories, projectId, ink }) =>
+      OpenProject: ({ commandId, grant, name, repositories, projectId, bringBack, ink }) =>
         api(
           Effect.gen(function* () {
             const path = yield* folders.path(grant)
@@ -426,6 +434,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
               ...(name === undefined ? {} : { name }),
               ...(roots === undefined ? {} : { repositories: roots }),
               ...(projectId === undefined ? {} : { projectId }),
+              ...(bringBack === undefined ? {} : { bringBack }),
               ...(ink === undefined ? {} : { ink }),
             })
             const { projects: all } = yield* queries.projects
@@ -585,6 +594,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             return yield* rulesView(projectId, yield* policies.current(project.id))
           }),
         ),
+      GetProjectPulse: ({ projectId }) => api(queries.pulse(projectId)),
       GetProjectNotes: ({ projectId }) =>
         api(
           Effect.gen(function* () {

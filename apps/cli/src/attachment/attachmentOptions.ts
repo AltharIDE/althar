@@ -1,20 +1,21 @@
 import { isAbsolute } from 'node:path'
 
-import { CommandId, HomeId } from '@althar/contracts'
+import { CommandId, WorkspaceId } from '@althar/contracts'
 import type { SshTarget } from '@althar/transport-node'
 import { Schema } from 'effect'
 
 export const ATTACH_USAGE = `althar inspect (--profile <absolute folder> | --ssh <host>) [--json]
-althar attach (--profile <absolute folder> | --ssh <host> --home <home_id>) --thread <thr_id>
-althar attach (--profile <absolute folder> | --ssh <host> --home <home_id>) --project <proj_id> --task <title> [--agent <id>] [--model <id>] [--command-id <cmd_id>]
+althar attach (--profile <absolute folder> | --ssh <host> --workspace <workspace_id>) --thread <thr_id>
+althar attach (--profile <absolute folder> | --ssh <host> --workspace <workspace_id>) --project <proj_id> --task <title> [--agent <id>] [--model <id>] [--command-id <cmd_id>]
 SSH options: --ssh-config <absolute file>, --ssh-port <port>, --remote-launcher <absolute path>, --remote-profile <absolute path>
-inspect prints the running home's identity and projects. Verify the home before using it in attach.
+inspect prints the running workspace's identity and projects. Verify the workspace before using it in attach.
+--home, the name --workspace had before 0.13, still works.
 Attached mode: /quit, EOF and Ctrl-C disconnect; remote work continues. /stop stops the session.
 Permissions and questions are answered in the Althar window.`
 
 export type AttachmentTarget =
-  | { readonly kind: 'local'; readonly profile: string; readonly homeId?: string }
-  | { readonly kind: 'ssh'; readonly ssh: SshTarget; readonly homeId?: string }
+  | { readonly kind: 'local'; readonly profile: string; readonly workspaceId?: string }
+  | { readonly kind: 'ssh'; readonly ssh: SshTarget; readonly workspaceId?: string }
 export type AttachmentOptions = { readonly target: AttachmentTarget } & (
   | { readonly command: 'inspect'; readonly json: boolean }
   | {
@@ -33,6 +34,7 @@ export type AttachmentOptions = { readonly target: AttachmentTarget } & (
 const values = new Set([
   'profile',
   'ssh',
+  'workspace',
   'home',
   'thread',
   'project',
@@ -53,14 +55,20 @@ export const attachmentTarget = (found: ReadonlyMap<string, string>): Attachment
   const profile = found.get('profile')
   const ssh = found.get('ssh')
   if ((profile === undefined) === (ssh === undefined)) return invalid('Choose exactly one of --profile or --ssh.')
-  const homeId = found.get('home')
-  if (homeId !== undefined && !Schema.is(HomeId)(homeId)) return invalid('--home must be a home identity.')
+  // --home is the flag's name from before 0.13, which scripts still give; --workspace was a task's folder then (ws_…).
+  const named = found.get('workspace')
+  const before = found.get('home')
+  if (named !== undefined && before !== undefined) return invalid('Give the workspace once, with --workspace: --home is its old name.')
+  const workspaceId = named ?? before
+  if (workspaceId?.startsWith('ws_') === true)
+    return invalid('--workspace takes a workspace’s id (home_…) since Althar 0.13. A ws_ id is a task’s folder: give it with --folder.')
+  if (workspaceId !== undefined && !Schema.is(WorkspaceId)(workspaceId)) return invalid('--workspace must be a workspace identity.')
   if (profile !== undefined && !isAbsolute(profile)) return invalid('--profile must be absolute.')
   const sshOnly = ['ssh-config', 'ssh-port', 'remote-launcher', 'remote-profile']
   if (ssh === undefined && sshOnly.some((key) => found.has(key))) return invalid('SSH options require --ssh.')
   const target: AttachmentTarget =
     profile !== undefined
-      ? { kind: 'local', profile, ...(homeId === undefined ? {} : { homeId }) }
+      ? { kind: 'local', profile, ...(workspaceId === undefined ? {} : { workspaceId }) }
       : {
           kind: 'ssh',
           ssh: {
@@ -70,14 +78,14 @@ export const attachmentTarget = (found: ReadonlyMap<string, string>): Attachment
             ...(found.has('remote-launcher') ? { launcher: found.get('remote-launcher')! } : {}),
             ...(found.has('remote-profile') ? { profile: found.get('remote-profile')! } : {}),
           },
-          ...(homeId === undefined ? {} : { homeId }),
+          ...(workspaceId === undefined ? {} : { workspaceId }),
         }
   return target
 }
 
-export const requireVerifiedHome = (target: AttachmentTarget): void => {
-  if (target.kind === 'ssh' && target.homeId === undefined)
-    return invalid('SSH attachment requires --home. Use inspect to discover it first.')
+export const requireVerifiedWorkspace = (target: AttachmentTarget): void => {
+  if (target.kind === 'ssh' && target.workspaceId === undefined)
+    return invalid('SSH attachment requires --workspace. Use inspect to discover it first.')
 }
 
 export const parseAttachmentOptions = (args: ReadonlyArray<string>): AttachmentOptions => {
@@ -105,7 +113,7 @@ export const parseAttachmentOptions = (args: ReadonlyArray<string>): AttachmentO
     return { command, target, json }
   }
   if (json) return invalid('--json is only available for inspect.')
-  requireVerifiedHome(target)
+  requireVerifiedWorkspace(target)
   const threadId = found.get('thread')
   if (threadId !== undefined) {
     if (!/^thr_[0-9a-f]{32}$/.test(threadId) || selectionKeys.slice(1).some((key) => found.has(key)))

@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
+import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
@@ -7,38 +9,8 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import s from './UndoTurnDialog.module.css'
 
-export interface UndoTurnText {
-  title: string
-  description: string
-  draft: string
-  whatStays: string
-  stays: string
-  showFull: string
-  showLess: string
-  reviewEdits: string
-  newerEdits: string
-  stagedEdits: string
-  keepEdits: string
-  unstage: string
-  cancel: string
-  undo: string
-}
-export const undoTurnText: UndoTurnText = {
-  title: 'Undo from here?',
-  description: 'Restore files and remove this message and later replies.',
-  draft: 'The prompt returns to your draft.',
-  whatStays: 'What stays',
-  stays: 'Other edits, Git history, and actions outside these files. Restored files become local changes.',
-  showFull: 'Show full message',
-  showLess: 'Show less',
-  reviewEdits: 'Review edits',
-  newerEdits: 'Newer edits in',
-  stagedEdits: 'Staged changes in',
-  keepEdits: 'Keep or move them before undoing.',
-  unstage: 'Unstage them before undoing.',
-  cancel: 'Cancel',
-  undo: 'Undo from here',
-}
+export type UndoTurnText = Words['kit']['thread']['undoTurn']
+export const undoTurnText: UndoTurnText = words.kit.thread.undoTurn
 
 export interface UndoTurnDialogProps {
   prompt: string
@@ -75,7 +47,7 @@ export function UndoTurnDialog({
   const blocked = error != null && onReviewEdits !== undefined
   const files = errorFiles.map((path, index) => (
     <span key={path}>
-      {index > 0 && ', '}
+      {index > 0 && t.fileSeparator}
       <code>{path}</code>
     </span>
   ))
@@ -127,9 +99,7 @@ export function UndoTurnDialog({
         >
           {errorKind !== undefined && errorFiles.length > 0 ? (
             <>
-              <span className={s.problemTitle}>
-                {errorKind === 'edited' ? t.newerEdits : t.stagedEdits} {files}.
-              </span>
+              <span className={s.problemTitle}>{inOrder((errorKind === 'edited' ? t.newerEdits : t.stagedEdits)(files))}</span>
               <span className={s.problemHelp}>{errorKind === 'edited' ? t.keepEdits : t.unstage}</span>
             </>
           ) : (

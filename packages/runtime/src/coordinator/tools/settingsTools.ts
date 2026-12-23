@@ -21,7 +21,7 @@ import {
   type SettingChanger,
   UsageLimit,
   WorksIn,
-  type HomeWorker,
+  type WorkspaceWorker,
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
@@ -36,17 +36,19 @@ import { ownOf, workerAtOnceKey } from '../../kit/machine/workerAtOnce'
 import { CanvasSaves } from '../canvases/canvasSaves'
 import type { Changes } from '../../workflow/changes/changes'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
+import { CloudAccount } from '../../connections/cloudAccount'
 import { Connections } from '../../connections/connections'
 import { BranchNotFound } from '../../kit/errors/errors'
 import { coAuthorOn, setCoAuthor } from '../../connections/codeHosts/credit'
 import { FolderCleanup } from '../../workflow/tasks/folderCleanup'
-import { homeWorkers } from '../../workspace/workers/homeWorkers'
+import { workspaceWorkers } from '../../workspace/workers/workspaceWorkers'
 import { Instance } from '../../store/instance/instance'
 import { Models } from '../../agents/models/models'
 import type { PlanUsage } from '../../agents/accounts/planUsage'
 import type { Sessions } from '../../sessions/sessions'
 import { turnAgentOff } from '../../sessions/turningOff'
 import { notesOf } from '../../store/threads/notes'
+import { instructionsOf } from '../../policy/instructions'
 import type { Permissions } from '../../policy/permissions/permissions'
 import { newProjectDefaultsOf, plansAndReviewsOf, setNewProjectDefaults, setPlansAndReviews } from '../../policy/plansAndReviews'
 import {
@@ -136,6 +138,7 @@ interface Section {
 
 type Needs =
   | SqlClient.SqlClient
+  | CloudAccount
   | Ledger
   | SecureRandom.SecureRandom
   | Instance
@@ -751,6 +754,14 @@ export class SettingsTools extends Context.Service<
             }),
         },
         {
+          id: 'project/instructions',
+          title: 'Instructions',
+          scope: 'project',
+          note: "The person's own instructions for this project, in their words, which every brief gives after those for every project (althar/instructions). Only the person changes them, in the project's settings.",
+          fields: {},
+          read: (projectId) => Effect.map(instructionsOf(projectId), (set) => ({ instructions: set.body })),
+        },
+        {
           id: 'project/notes',
           title: 'Notes',
           scope: 'project',
@@ -879,6 +890,14 @@ export class SettingsTools extends Context.Service<
             }),
         },
         {
+          id: 'althar/instructions',
+          title: 'Instructions',
+          scope: 'althar',
+          note: "The person's own instructions for every project, in their words, which every brief gives before the project's (project/instructions). Only the person changes them, in Settings.",
+          fields: {},
+          read: () => Effect.map(instructionsOf(null), (set) => ({ instructions: set.body })),
+        },
+        {
           id: 'althar/code-hosts',
           title: 'Code hosts and trackers',
           scope: 'althar',
@@ -898,7 +917,7 @@ export class SettingsTools extends Context.Service<
           id: 'althar/computers',
           title: 'Computers',
           scope: 'althar',
-          note: "Where the home's agents run: the home, and the workers it runs tasks on, as many side by side as each takes. Adding a worker and removing one are the person's.",
+          note: "Where the workspace's agents run: the workspace, and the workers it runs tasks on, as many side by side as each takes. Adding a worker and removing one are the person's.",
           fields: {
             workersAtOnce: field(
               'Agents at once, on each worker',
@@ -908,21 +927,21 @@ export class SettingsTools extends Context.Service<
           },
           read: () =>
             Effect.gen(function* () {
-              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers, yield* (yield* Busy).workers)
-              const projects = (worker: HomeWorker) =>
+              const { enabled, workers } = yield* workspaceWorkers((yield* RuntimeConfig).workers, yield* (yield* Busy).workers)
+              const projects = (worker: WorkspaceWorker) =>
                 worker.projects.length === 0 ? 'no projects' : worker.projects.map(({ name }) => name).join(', ')
-              const tasks = (worker: HomeWorker) => {
+              const tasks = (worker: WorkspaceWorker) => {
                 const all = worker.tasks ?? (worker.task === null ? [] : [worker.task])
                 return all.length === 0 ? '' : `: ${all.map((task) => `${task.title} (${task.project})`).join(', ')}`
               }
-              const where = (worker: HomeWorker) => {
+              const where = (worker: WorkspaceWorker) => {
                 if (!worker.connected) return 'offline'
                 const running = (worker.tasks ?? (worker.task === null ? [] : [worker.task])).length
                 // One that runs tasks side by side, against its own number; an older release, one at a time.
                 const of = worker.atOnce === undefined ? 'one at a time' : `${running} of ${worker.atOnce.count} at once`
                 return `${running === 0 ? 'free' : worker.busy ? 'full' : 'at work'}, ${of}${tasks(worker)}`
               }
-              // Every worker the home enrolled, connected or not, with its own number as kept, or null at its default: what a
+              // Every worker the workspace enrolled, connected or not, with its own number as kept, or null at its default: what a
               // change takes, so its Undo puts back what it was, across a worker going offline and back too.
               const kept = yield* (yield* SqlClient.SqlClient)<{ key: string; value: string }>`
                 SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
@@ -935,7 +954,7 @@ export class SettingsTools extends Context.Service<
                 ),
                 workers: enabled
                   ? workers.map((worker) => `${worker.workerId}: ${where(worker)}; may work on ${projects(worker)}`)
-                  : 'This home takes no workers.',
+                  : 'This workspace takes no workers.',
               }
             }),
           write: (_projectId, change) =>
@@ -944,7 +963,7 @@ export class SettingsTools extends Context.Service<
               if (asked === undefined) return
               const known = new Set(((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map((one) => one.workerId))
               const unknown = Object.keys(asked).filter((workerId) => !known.has(workerId))
-              if (unknown.length > 0) return yield* Effect.fail(new Error(`This home has no worker ${unknown.join(', ')}.`))
+              if (unknown.length > 0) return yield* Effect.fail(new Error(`This workspace has no worker ${unknown.join(', ')}.`))
               const busy = yield* Busy
               for (const [workerId, count] of Object.entries(asked)) yield* busy.setWorker(workerId, count)
             }),
@@ -1093,16 +1112,20 @@ export class SettingsTools extends Context.Service<
         },
       ]
 
-      const sectionOf = (id: string | undefined) => {
+      // The person's Althar account is a section only while accounts are on (a feature flag, off until they ship).
+      const cloud = Context.get(context, CloudAccount)
+      const shownSections = Effect.map(cloud.on, (on) => (on ? SECTIONS : SECTIONS.filter((one) => one.id !== 'althar/account')))
+
+      const sectionOf = (id: string | undefined, among: ReadonlyArray<Section> = SECTIONS) => {
         const wanted = (id ?? '').trim().toLowerCase().replace(/^\//, '')
-        const found = SECTIONS.find((one) => one.id === wanted || one.id.endsWith(`/${wanted}`))
+        const found = among.find((one) => one.id === wanted || one.id.endsWith(`/${wanted}`))
         if (found !== undefined || wanted.startsWith('project/')) return found
         // An old address of Althar's own, from a change recorded before the sections moved: where its settings went.
         const moved = settingsSectionOf(wanted.replace(/^althar\//, ''))
-        return moved === undefined ? undefined : SECTIONS.find((one) => one.id === `althar/${moved}`)
+        return moved === undefined ? undefined : among.find((one) => one.id === `althar/${moved}`)
       }
-      const unknownSection = (id: string) =>
-        new ToolRefused({ message: `There is no section ${id}. The sections: ${SECTIONS.map((one) => one.id).join(', ')}.` })
+      const unknownSection = (id: string, among: ReadonlyArray<Section> = SECTIONS) =>
+        new ToolRefused({ message: `There is no section ${id}. The sections: ${among.map((one) => one.id).join(', ')}.` })
 
       /** A section in words: each setting with its key, its words, its value, what it takes and how it loosens. */
       const described = (section: Section, values: Values) => {
@@ -1122,12 +1145,13 @@ export class SettingsTools extends Context.Service<
 
       const readSettings = (access: ToolAccess, asked: typeof Reading.Type) =>
         Effect.gen(function* () {
+          const shown = yield* shownSections
           if (asked.section !== undefined) {
-            const section = sectionOf(asked.section)
-            if (section === undefined) return yield* unknownSection(asked.section)
+            const section = sectionOf(asked.section, shown)
+            if (section === undefined) return yield* unknownSection(asked.section, shown)
             return described(section, yield* section.read(access.projectId))
           }
-          const all = yield* Effect.forEach(SECTIONS, (section) =>
+          const all = yield* Effect.forEach(shown, (section) =>
             Effect.map(
               Effect.orElseSucceed(section.read(access.projectId), () => null),
               (values) => (values === null ? `${section.id} — ${section.title}: Althar couldn't read it now.` : described(section, values)),
@@ -1531,7 +1555,7 @@ export class SettingsTools extends Context.Service<
           defineTool({
             name: 'read_settings',
             roles: POOL,
-            description: `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/notes) and Althar's own (althar/agents, althar/skills, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
+            description: `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/instructions, project/notes) and Althar's own (althar/agents, althar/skills, althar/instructions, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
             input: {
               type: 'object',
               properties: {
@@ -1596,7 +1620,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   renameProject: 'project/general.name',
   setProjectInk: 'project/general.ink',
   createBranch: 'person: makes a branch on the code host, for Work toward; workToward names one that is there',
-  removeProject: "person: removing the project can't be undone",
+  removeProject: 'person: removing the project stops its agents, and only adding its folder again brings it back',
   // project/code
   setProjectTracker: 'project/code.tracker',
   setRepository: 'project/code.repositories',
@@ -1608,6 +1632,8 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   addParentRemote: 'person: adds a remote to the person’s clone, for the repository a fork came from; never done for them',
   // project/rules
   setProjectRules: 'project/rules.never',
+  // project/instructions and althar/instructions
+  setInstructions: "person: the person's own instructions are their words, which no agent changes (project/instructions says so)",
   // project/notes
   editProjectNote: 'tool:keep_note',
   dropProjectNote: 'tool:drop_note',
@@ -1649,9 +1675,9 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   // althar/code-hosts
   disconnect: 'person: connections and their sign-ins',
   // althar/computers
-  removeWorker: "person: taking a worker out of the home revokes its certificate, the person's (althar/computers says so)",
-  addWorker: "person: adding a worker installs a service on a machine of the person's own and lets it into the home",
-  createWorkerCode: "person: a worker's one-time code lets a machine into the home, the person's to hand over",
+  removeWorker: "person: taking a worker out of the workspace revokes its certificate, the person's (althar/computers says so)",
+  addWorker: "person: adding a worker installs a service on a machine of the person's own and lets it into the workspace",
+  createWorkerCode: "person: a worker's one-time code lets a machine into the workspace, the person's to hand over",
   setWorkerProjects: "person: which projects a worker works on grants that machine their code, the person's to give",
   setWorkerAgentsAtOnce: 'althar/computers.workersAtOnce',
   updateWorker: "person: updating a worker restarts its service between its runs, the person's to time (althar/computers' updates)",
@@ -1695,11 +1721,12 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   lastSound: 'window: kept in the window on this computer',
   appearance: 'window: kept in the window on this computer',
   accent: 'window: kept in the window on this computer',
+  language: 'window: kept in the window on this computer',
   editor: 'window: kept in the window on this computer',
   browserLinks: 'window: kept in the window on this computer',
   browserCookies: 'window: kept in the window on this computer',
   usageData: 'window: kept in the window on this computer',
   crashReports: 'window: kept in the window on this computer',
   openInEditor: 'window: opens a file in the person’s editor; no setting',
-  placeInTask: 'window: where a task’s file is on its home, for an editor here to open it; no setting',
+  placeInTask: 'window: where a task’s file is on its workspace, for an editor here to open it; no setting',
 }

@@ -9,6 +9,7 @@ import {
   SHOT_LOADING,
   SHOT_NOT_KEPT,
   SHOT_PORTRAIT,
+  SHOT_RECORDING,
   SHOT_RUN,
   SHOT_SMALL,
   SHOT_UNSIZED,
@@ -41,6 +42,42 @@ const loadedAt = (img: HTMLElement, width: number, height: number) => {
   Object.defineProperty(img, 'naturalWidth', { value: width, configurable: true })
   Object.defineProperty(img, 'naturalHeight', { value: height, configurable: true })
   img.dispatchEvent(new Event('load'))
+}
+
+/** A small recording with a long caption, late in a long set, over a busy page: the caption wraps under it, and nothing behind reads through. */
+export const LongCaption: Story = {
+  args: {
+    images: Array.from({ length: 27 }, (_, i) => ({ ...SHOT_RECORDING, id: `recording-${i}` })),
+    defaultIndex: 23,
+    onSave: fn(() => Promise.resolve({ kind: 'saved' as const })),
+    onOpen: undefined,
+  },
+  decorators: [
+    (Story) => (
+      <>
+        <div aria-hidden="true" style={{ font: '600 64px/1.3 var(--font)', padding: 24 }}>
+          {Array.from({ length: 12 }, (_, i) => (
+            <div key={i}>Wherever you are, still in reach.</div>
+          ))}
+        </div>
+        <Story />
+      </>
+    ),
+  ],
+}
+
+/** A caption longer than three lines: cut there, with the whole of it on hover, and the rest of the bar as it was. */
+export const CutCaption: Story = {
+  args: {
+    images: [
+      {
+        ...SHOT_RECORDING,
+        label: `${SHOT_RECORDING.label}. Then the same move with the copy made once the card has landed, at the same speed, so the two can be told apart: the column’s count, the card’s own words and the pull request chip under it each change once, in that order, and nothing snaps into place after the move has ended`,
+      },
+    ],
+    onSave: fn(() => Promise.resolve({ kind: 'saved' as const })),
+    onOpen: undefined,
+  },
 }
 
 /** No size given: the frame stays as it was while the picture arrives, so nothing moves. */

@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { DictationPill, type DictationPillPhase } from '@althar/ui/composer'
+import { words } from '@althar/words'
 
 import { useServices } from '../../data/Services'
 import { draftOf, draftSent, setDraftDictated, setDraftText, useDraftOf } from '../composer/drafts'
@@ -13,7 +14,7 @@ import { cancelIn, keptAway, SHORTCUT, stopIn, writeIn } from './useDictation'
 /*
  * Dictation carried with the person once they leave its composer (ADR-017,
  * `sessions.ts`). It shows over the composer on screen, above all that floats
- * there, so it covers none of it; where no composer shows (the home, the
+ * there, so it covers none of it; where no composer shows (the workspace, the
  * board), at the window's foot. It says whose it is, and stops, throws away,
  * and once written, sends it there, or moves it into the composer on screen
  * instead. Sending from here says it as its composer would when nothing else
@@ -21,11 +22,7 @@ import { cancelIn, keptAway, SHORTCUT, stopIn, writeIn } from './useDictation'
  * its own composer, which starts one; so is a draft with images.
  */
 
-export const carriedText = {
-  didntSend: "Didn't send.",
-  /** Dictation said from anywhere, with no composer to say it to: where it goes is chosen once it is written. */
-  place: 'Place it in…',
-}
+export const carriedText = words.app.conversation.carried
 
 /** Goes back to a thread's composer: the window's router, given by its frame. */
 export const CarriedBack = createContext<(back: Destination['back']) => void>(() => {})

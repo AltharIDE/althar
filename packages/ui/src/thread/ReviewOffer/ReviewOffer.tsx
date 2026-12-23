@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import s from './ReviewOffer.module.css'
@@ -8,24 +10,9 @@ import s from './ReviewOffer.module.css'
  * is up, its review starts at once; No thanks turns it down, and it isn't offered again. Answered, the line says what came of it.
  */
 
-export interface ReviewOfferText {
-  ask: string
-  /** Putting the reviewer named on: Add GPT-6.1 Sol. */
-  add: (who: string) => string
-  decline: string
-  /** Once added: who reviews it. */
-  added: (who: string) => string
-  /** Once turned down, or no longer the task's to take. */
-  declined: string
-}
+export type ReviewOfferText = Words['kit']['thread']['reviewOffer']
 
-export const reviewOfferText: ReviewOfferText = {
-  ask: 'Add a review?',
-  add: (who) => `Add ${who}`,
-  decline: 'No thanks',
-  added: (who) => `${who} reviews it.`,
-  declined: 'No review.',
-}
+export const reviewOfferText: ReviewOfferText = words.kit.thread.reviewOffer
 
 export interface ReviewOfferProps {
   /** Who would review it: the model, as its picker names it. */

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { elapsedOf, statusOf, text } from '../../../../src/renderer/features/task/TaskView'
 import { clock } from '../../../../src/renderer/shared/words/time'
-import { snapshot } from '../../../fixtures'
+import { change, snapshot } from '../../../fixtures'
 
 /*
  * Where a task stands, as its header says it, in the cases its screen's
@@ -49,5 +49,23 @@ describe('what the lead is asked when merging here conflicts', () => {
     ).toMatch(
       /^The default branches have moved on, and merging this task's branches into them conflicts: in the repository, main conflicts in README\.md; in web, develop conflicts in src\/app\.ts\. Bring each branch up to date/,
     )
+  })
+
+  it('says a merge waiting on checks in the same words, whether its Ship or Merge when checks pass waits', () => {
+    const base = snapshot()
+    const running = { ...base, session: null }
+    const ship = {
+      ...base.task,
+      phase: 'running' as const,
+      step: 'publish',
+      shipping: { route: { review: true, far: 'merge' as const }, at: 'merge' as const },
+    }
+    expect(statusOf({ ...running, task: ship }).state).toBe('Merges once checks pass')
+    const open = change({ draft: false, whenGreen: { state: 'waiting' } })
+    const line = { ...base.task, phase: 'running' as const, step: 'checks_running', changes: [open] }
+    expect(statusOf({ ...running, task: line }).state).toBe('Merges once checks pass')
+    // Called off, it no longer says it merges.
+    const off = { ...ship, shipping: { route: { review: true, far: 'ready' as const }, at: 'merge' as const } }
+    expect(statusOf({ ...running, task: off }).state).not.toBe('Merges once checks pass')
   })
 })

@@ -12,7 +12,7 @@ export type FolderKind = typeof FolderKind.Type
  * up: changes in it not committed, something running from it, opened in an
  * editor from Althar within the day, or git couldn't say what is in it. The
  * person can still remove it by hand, but while something runs from it.
- * `unpushed`, a change's commits pushed nowhere, is a home's from before
+ * `unpushed`, a change's commits pushed nowhere, is a workspace's from before
  * those stopped holding a folder (they stay on its branch): read, never sent.
  */
 export const FolderHold = Schema.Literals(['uncommitted', 'unpushed', 'running', 'opened', 'unreadable'])
@@ -81,8 +81,9 @@ export const FoldersApi = RpcGroup.make(
   call('GetTaskFolders', {}, TaskFolders, { socket: true }),
   /**
    * What a place Althar keeps data in takes on disk, as the same walk counts what removing task folders frees. Kept for the session; `refresh` measures again, for longer. Giving up on the call (About closed) stops the walk when no one else waits on it.
+   * This computer's own disk, as About's: only a window on it (`here`).
    */
-  call('GetStorageSize', { place: PlaceId, refresh: Schema.Boolean }, StorageSize),
+  call('GetStorageSize', { place: PlaceId, refresh: Schema.Boolean }, StorageSize, { here: true }),
   /** Removes every finished task's folder nothing holds, whatever its wait; their branches stay, and each comes back when its task needs it. */
   command('CleanUpFolders', {}, FoldersFreed, { socket: true }),
   /**

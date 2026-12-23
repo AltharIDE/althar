@@ -72,8 +72,8 @@ describe('the pack and the repository', () => {
       'silent-night',
       'jumper',
       'fireside',
-      'gingerbread',
-      'cocoa',
+      'cranberry',
+      'spruce',
     ]) {
       expect(read(`brand/export/app-icon/${name}.svg`), name).toBe(read(`apps/desktop/resources/icons/${name}.svg`))
     }

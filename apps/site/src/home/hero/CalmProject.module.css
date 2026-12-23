@@ -1,0 +1,35 @@
+/* The calm project's window, laid out as the desktop lays a project out (apps/desktop's ProjectView; the kit's ProjectHome story). */
+
+.wrap { position: relative; }
+.frame { overflow: hidden; border-radius: 12px; }
+
+.window { display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--n-2); overflow: hidden; }
+.rooms { position: relative; display: flex; flex: 1; min-height: 0; }
+
+/* The conversation, raised off the page, its newest at the foot over the composer. */
+.talk {
+  --face-surface: var(--n-1);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 560px;
+  min-width: 0;
+  padding: 24px 32px 22px;
+  background: var(--n-1);
+  border-right: 1px solid var(--line);
+}
+.thread { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.list { display: flex; flex-direction: column; gap: 16px; will-change: transform; }
+.composer { flex: none; margin-top: 16px; }
+
+/* The board takes the rest, Up next folded to its rail. */
+.board { --lane-min: 210px; display: flex; flex: 1; flex-direction: column; min-width: 0; overflow: clip; padding: 14px 0 0 16px; }
+
+/* Sent, the message rises into the conversation; the answer and the plan come in under it. Opacity and a short lift, nothing more. */
+.sent { animation: rise 360ms var(--ease) both; transform-origin: 100% 100%; }
+.arrive { animation: rise 320ms var(--ease) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  .sent, .arrive { animation-name: fade; }
+  @keyframes fade { from { opacity: 0; } }
+}

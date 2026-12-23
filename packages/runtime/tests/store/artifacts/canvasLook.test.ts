@@ -64,6 +64,7 @@ describe('a look at a canvas', () => {
     assert.include(why(drawnOf([{ path: 'README.md', bytes: bytes('# Hi') }], 'README.md', NONE)), 'read its words')
     assert.include(why(drawnOf([{ path: 'a.html', bytes: bytes('') }], null, NONE)), 'Say which file to draw')
     assert.include(why(drawnOf([{ path: 'flow.mmd', bytes: bytes('graph LR') }], 'flow.mmd', NONE)), 'a Mermaid diagram')
+    assert.include(why(drawnOf([{ path: 'plan.pdf', bytes: bytes('%PDF') }], 'plan.pdf', NONE)), 'read the file itself')
     assert.include(why(drawnOf(files, 'gone.html', NONE)), 'gone.html isn’t in the canvas.')
     assert.include(
       why(drawnOf([{ path: 'canvas.json', bytes: bytes('{') }], null, NONE)),

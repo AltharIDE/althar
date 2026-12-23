@@ -91,6 +91,10 @@
   border-radius: 99px;
   background: none;
   cursor: pointer;
+  transition: transform var(--press) var(--ease-out);
+}
+.picturePress:active {
+  transform: scale(var(--scale-press));
 }
 .picturePress:focus-visible {
   outline: 2px solid var(--signal);
@@ -278,10 +282,14 @@
   cursor: pointer;
   transition:
     background var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease);
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .card:hover {
   background: var(--paper);
+}
+.card:active {
+  transform: scale(var(--scale-press));
 }
 .card:focus-visible {
   outline: 2px solid var(--signal);

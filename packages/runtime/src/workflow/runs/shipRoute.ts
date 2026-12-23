@@ -120,6 +120,7 @@ const UnderWay = Schema.Struct({
     route: Schema.optional(ShipRoute),
     merges: Schema.optional(Schema.Boolean),
     at: Schema.optional(Schema.Literals(['ready', 'merge'])),
+    waiting: Schema.optional(Schema.Array(Schema.String)),
     reviewOnly: Schema.optional(Schema.Boolean),
   }),
 })
@@ -132,9 +133,12 @@ const decodeUnderWay = Schema.decodeUnknownOption(Schema.fromJsonString(UnderWay
 export const shipUnderWayOf = (parameters: string, step: string | null): ShipUnderWay | undefined => {
   const run = Option.getOrUndefined(decodeUnderWay(parameters))
   if (run === undefined || run.ships.reviewOnly === true) return undefined
+  const at = shipStopOf({ at: run.ships.at, step: step ?? undefined, reviewing: reviewsBeforeShip(run) })
   return {
     route: routeOfShip(run.ships, run.steps, run.end),
-    at: shipStopOf({ at: run.ships.at, step: step ?? undefined, reviewing: reviewsBeforeShip(run) }),
+    at,
+    // What its merge stop waits on, there only.
+    ...(at === 'merge' ? { waiting: run.ships.waiting ?? [] } : {}),
   }
 }
 

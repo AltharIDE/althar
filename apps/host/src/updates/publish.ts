@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { WORKER_PROTOCOL_VERSION } from '@althar/worker-protocol'
 import { c } from 'tar'
 
 import type { HostOptions } from '../config/options'
@@ -159,8 +160,9 @@ export const packageRelease = async (options: HostOptions, dependencies: Publish
         archive: { url: new URL(file, base).href, bytes: size, sha256 },
         files: counts.files,
         unpackedBytes: counts.bytes,
-        // A home's manifest says nothing of what it is, as before workers had their own: older verifiers take it as one.
-        ...(product === 'worker' ? { product } : {}),
+        // A workspace's manifest says nothing of what it is, as before workers had their own: older verifiers take it as one.
+        // A worker's says the protocol it speaks, which its updater holds to its workspace's.
+        ...(product === 'worker' ? { product, workerProtocol: WORKER_PROTOCOL_VERSION } : {}),
       }
       const payload = Buffer.from(JSON.stringify(manifest))
       const envelope = Buffer.from(
@@ -205,7 +207,7 @@ export const packageRelease = async (options: HostOptions, dependencies: Publish
     (folder) => (dependencies.assemble ?? assembleBundle)(dependencies.source, folder),
     (folder) => checkCandidate(folder, info, dependencies.execute),
   )
-  // A worker's own release, where this one has a worker to carry: published beside the home's, signed by the same key.
+  // A worker's own release, where this one has a worker to carry: published beside the workspace's, signed by the same key.
   const worker =
     dependencies.source.workerEntry === undefined
       ? undefined

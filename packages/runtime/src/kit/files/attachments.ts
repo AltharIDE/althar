@@ -22,7 +22,7 @@ import { MESSAGE_FILES } from '@althar/contracts'
  * the thread's agent reads. Pure Node, shared with the app's main process,
  * which measures what is dropped before the window shows it, so the window
  * says at once what is too large. A folder is walked without following a
- * link in it, and stops being walked as soon as it is over: a dropped home
+ * link in it, and stops being walked as soon as it is over: a dropped workspace
  * folder costs no more than the limit to refuse.
  *
  * The copies are kept in `.althar/attachments` in the folder the agent

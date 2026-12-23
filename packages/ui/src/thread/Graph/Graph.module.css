@@ -131,9 +131,12 @@
   left: 0;
   bottom: 0;
   height: 2px;
-  width: calc(var(--left) * 100%);
+  width: 100%;
   background: var(--t-3);
-  transition: width 1s linear;
+  /* a second a step, at an even pace: linear, as time runs */
+  transform: scaleX(var(--left));
+  transform-origin: left;
+  transition: transform 1s linear;
 }
 .left {
   margin-left: 6px;

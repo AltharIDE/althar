@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -10,7 +12,7 @@ import { change, fact } from '../../store/records/records'
 import { startOf } from './startsFrom'
 
 /*
- * The branch a task works toward (ADR-093). Each of a task's workspaces has
+ * The branch a task works toward (ADR-093). Each of a task's folders has
  * one, `toward`, null for its repository's default branch: it starts from
  * it, its pull request goes into it, and keeping it current, its conflicts,
  * its checks, its diff and Run go by it. A project has a default for new
@@ -18,7 +20,7 @@ import { startOf } from './startsFrom'
  * null for the default branch as well.
  *
  * Until its first step starts, a task can be pointed at another: its
- * workspaces say so at once, and a worktree made with its draft moves to the
+ * folders say so at once, and a worktree made with its draft moves to the
  * new start, unused, as the first step begins (`retarget`, workspace/worktrees/local.ts), as a
  * worktree goes when the task starts Local instead.
  */
@@ -42,19 +44,33 @@ export const setToward = (taskId: string, toward: string | null) =>
       const { remote } = yield* startOf({ ...spot, toward: branch })
       if (!(yield* hasBranch(spot.repository, branch, remote))) return yield* new BranchNotFound({ branch, repository: spot.name })
     }
+    // An ask still waiting to be moved to (workflow/runs/runCheckouts.ts) is a folder about to move: this word takes its
+    // place in the same order, as a later ask of its own, even where it names what the task works toward now, so the
+    // waiting one can never move it after. Any other is pointed at once.
+    const asks = new Map(
+      (yield* sql<{ id: string; towardAskedId: string | null }>`SELECT id, toward_asked_id FROM folders WHERE task_id = ${taskId}`).map(
+        (row) => [row.id, row.towardAskedId] as const,
+      ),
+    )
     yield* sql.withTransaction(
       Effect.forEach(
-        next.filter(({ spot, toward: branch }) => branch !== spot.toward),
+        next.filter(({ spot, toward: branch }) => branch !== spot.toward || (asks.get(spot.id) ?? null) !== null),
         ({ spot, toward: branch }) =>
           Effect.gen(function* () {
-            const revision = yield* change('workspaces', spot.id, { toward: branch })
+            const waiting = (asks.get(spot.id) ?? null) !== null
+            const ask = waiting ? randomUUID() : null
+            const revision = yield* change(
+              'folders',
+              spot.id,
+              ask === null ? { toward: branch } : { towardAsked: branch === null ? '' : `refs/heads/${branch}`, towardAskedId: ask },
+            )
             yield* fact({
               projectId: spot.projectId,
-              aggregateType: 'workspace',
+              aggregateType: 'folder',
               aggregateId: spot.id,
               revision,
-              type: 'workspace.toward_set',
-              payload: { toward: branch },
+              type: ask === null ? 'folder.toward_set' : 'folder.toward_asked',
+              payload: ask === null ? { toward: branch } : { toward: branch, ask },
               actorId: instance.systemId,
             })
           }),

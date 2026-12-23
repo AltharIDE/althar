@@ -36,6 +36,9 @@
   text-align: left;
   color: var(--t-1);
 }
+.opens {
+  transition: background var(--fast) var(--ease);
+}
 .opens:hover {
   background: var(--n-1);
 }

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
@@ -32,25 +33,7 @@ import { type BoardModel, headVersion } from './useBoard'
  * pull request. Anything else shows its steps, and its task is a click away.
  */
 
-export const text = {
-  label: 'Beside the board',
-  phase: {
-    drafting: 'Being planned',
-    planned: 'Up next',
-    held: 'Up next',
-    running: 'Running',
-    waiting: 'Running',
-    stopped: 'Stopped',
-    ready: 'Ready',
-    kept: 'Kept for later',
-    settled: 'Settled',
-  } satisfies Record<BoardTask['phase'], string>,
-  openTask: 'Open the task',
-  review: 'Review the changes',
-  openChange: 'Open a pull request',
-  openNewChange: 'Open a new pull request',
-  stepNote: { now: 'now', done: 'done' },
-}
+export const text = words.app.projects.dockView
 
 /** A task's steps, as the dock lists them: done, the one it is on, and those to come. */
 const stepsOf = (task: BoardTask): ReadonlyArray<PeekStep> => {

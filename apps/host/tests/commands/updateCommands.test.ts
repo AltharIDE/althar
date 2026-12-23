@@ -9,11 +9,11 @@ import { describe, expect, it } from 'vitest'
 
 import { runCommand } from '../../src/commands/commands'
 import { parseOptions } from '../../src/config/options'
-import { initializeHome } from '../../src/home/home'
+import { initializeWorkspace } from '../../src/workspace/workspace'
 import { reserveDatabase } from '../../src/updates/reservation'
 import { recoverBeforeStart, runUpdateQueue } from '../../src/updates/controller'
-import { loadInstallation, processStamp, readState, saveState, writeJSON, type Transaction } from '../../src/updates/store'
-import { fixtureFiles, updateFixture, NEXT_VERSION } from '../updates/updateFixture'
+import { loadInstallation, processStamp, readState, saveState, type Transaction } from '../../src/updates/store'
+import { fixtureFiles, updateFixture, NEXT_VERSION, OTHER_API_VERSION, writeUpdates } from '../updates/updateFixture'
 
 const ioFor = (root: string) => {
   const output: string[] = []
@@ -79,7 +79,7 @@ describe('operator update commands', () => {
     expect(failed).toMatchObject({ code: 'UpdateFailed' })
     expect(String(failed)).not.toContain('private material')
   })
-  it('configures a real home and repairs a leftover committed reservation on managed service startup', async () => {
+  it('configures a real workspace and repairs a leftover committed reservation on managed service startup', async () => {
     const at = await updateFixture()
     rmSync(at.database)
     const args = [
@@ -109,8 +109,8 @@ describe('operator update commands', () => {
       agents: Layer.succeed(Agents, Agents.from([])),
       agentConfigs: { homeDir: at.directory, folder: join(at.directory, 'agent-sync') },
     }
-    const home = await Effect.runPromise(initializeHome(parse(['init']), dependencies))
-    await writeJSON(join(at.root, 'updates.json'), { ...at.config, homeId: home.homeId })
+    const workspace = await Effect.runPromise(initializeWorkspace(parse(['init']), dependencies))
+    await writeUpdates(at.root, { ...at.config, workspaceId: workspace.workspaceId })
     const { io, output } = ioFor(at.root)
     const commands = {
       ...io,
@@ -139,7 +139,7 @@ describe('operator update commands', () => {
     await saveState(at.root, { ...settled, transaction: preparation })
     await reserveDatabase(await loadInstallation(at.root), preparation)
     await Effect.runPromise(runCommand(parse(['prepare-update', '--json']), commands, dependencies))
-    expect(JSON.parse(output.pop() ?? '')).toEqual({ homeId: home.homeId })
+    expect(JSON.parse(output.pop() ?? '')).toEqual({ homeId: workspace.workspaceId })
     expect(
       await Effect.runPromise(
         Effect.flip(runCommand(parse(['prepare-update']), { ...commands, entry: join(at.directory, 'missing-entry') }, dependencies)),
@@ -189,7 +189,7 @@ describe('operator update commands', () => {
   })
 
   it('reports refusals and rejects running the queue outside its service lock', async () => {
-    const at = await updateFixture({ apiVersion: 2 })
+    const at = await updateFixture({ apiVersion: OTHER_API_VERSION })
     const { io } = ioFor(at.root)
     const parse = (args: string[]) => parseOptions([...args, '--installation', at.root], {}, at.directory)
     const services = { ...at.services, kick: async () => runUpdateQueue(at.root, at.dependencies) }

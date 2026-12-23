@@ -14,3 +14,6 @@ export const radixSide = (p: OverlayPlacement) => (p === 'above' ? 'top' : p ===
  * without it.
  */
 export const OverlayBoundary = createContext<Element | null>(null)
+
+/** Something is open over the page, positioned by Radix or a dialog, which Escape closes first. */
+export const overlaid = () => document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"]') !== null

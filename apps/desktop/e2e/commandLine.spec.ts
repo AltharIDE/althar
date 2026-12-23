@@ -10,7 +10,7 @@ import { repository } from '../tests/repository'
 import { launch, openFirstProject, still } from './support'
 
 /*
- * The command line reaches the desktop's home while Althar is open, as nothing has to be set for it (ADR-048): on a
+ * The command line reaches the desktop's workspace while Althar is open, as nothing has to be set for it (ADR-048): on a
  * fresh profile its private socket listens from the start, a client on it lists the projects as `althar inspect
  * --profile` does, and one without this launch's secret is refused, as is a call only the person may make, and one
  * only their own clients may, as letting a phone in. Turned off in Settings › Work on this computer, the socket shuts
@@ -40,7 +40,7 @@ const rowOf = (page: Page) =>
     .filter({ hasText: SWITCH })
     .last()
 
-/** What a client on the socket reads of the home, as `althar inspect --profile` does: its projects, by name. */
+/** What a client on the socket reads of the workspace, as `althar inspect --profile` does: its projects, by name. */
 const projectsOver = (profile: string) =>
   Effect.runPromise(
     Effect.scoped(
@@ -69,7 +69,7 @@ test('the command line reaches Althar from the start, until the person turns it 
       Effect.scoped(
         Effect.flip(
           Effect.flatMap(openApiSocket(endpoint.address), (port) =>
-            authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: '0'.repeat(64) }),
+            authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: '0'.repeat(64) }),
           ),
         ),
       ),

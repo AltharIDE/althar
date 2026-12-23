@@ -5,6 +5,7 @@ import { PR_416, GITHUB } from '../../fixtures/work/outputs'
 import { OPUS } from '../../fixtures/world/models'
 import { ChangeState, CheckState } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
+import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { MergeButton } from '../../primitives/MergeButton/MergeButton'
 import type { ChangeCheck } from '../../primitives/Checks/Checks'
 import { ChangeSet } from './ChangeSet'
@@ -168,6 +169,42 @@ export const OnTheCard: StoryObj<typeof ChangeSet> = {
       onReviewDiff={fn()}
     />
   ),
+}
+
+/** Its branch really parted from it: one crossed line among the rest, with the one press that puts it right. */
+const PARTED: MergeNeed[] = [
+  { kind: 'pushed', state: 'unmet', have: 0 },
+  { kind: 'checks', state: 'met', have: 1, need: 1, required: ['test'] },
+  { kind: 'changes_requested', state: 'met' },
+  { kind: 'approvals', state: 'met', have: 1, need: 1, who: ['Dana'] },
+  { kind: 'conflicts', state: 'met' },
+]
+
+/** On the card as the person sees it: the parted line first, its action at its end, nothing under the card. */
+export const Parted: StoryObj<typeof ChangeSet> = {
+  render: () => (
+    <ChangeSet
+      state={ChangeState.Draft}
+      host={GITHUB}
+      prs={PR_416}
+      checks={PASSED.slice(0, 1)}
+      needs={PARTED}
+      target="main"
+      needActions={{ pushed: <LinkButton onClick={fn()}>Ask the lead to merge</LinkButton> }}
+      actions={
+        <Button variant="signal" onClick={fn()}>
+          Accept and merge
+        </Button>
+      }
+      onReviewDiff={fn()}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Its branch has parted from it')).toBeVisible()
+    await expect(c.getAllByRole('button', { name: 'Ask the lead to merge' })).toHaveLength(1)
+    await expect(c.queryByText(/rewritten/)).not.toBeInTheDocument()
+  },
 }
 
 /** Alone on the page, wide. */

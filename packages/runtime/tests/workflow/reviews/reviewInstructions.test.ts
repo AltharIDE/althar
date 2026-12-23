@@ -76,7 +76,7 @@ describe('a change’s reviewer', () => {
       // Its brief gave main's rules, quoted as the repository's, just before what to look for; not the line the lead added.
       const brief = agent.given.find((one) => one.role === 'reviewer')?.prompt ?? assert.fail('no reviewer brief')
       assert.include(brief, "The repository's own instructions for its reviewers, as the team wrote them on the default branch")
-      assert.include(brief, 'REVIEW.md on main:\n> Every migration needs a down step.\n\nLook for what would make the change wrong')
+      assert.include(brief, 'REVIEW.md on main:\n> Every migration needs a down step.\n\nStart from what the task asks')
       assert.notInclude(brief, '> REVIEW.md')
 
       // Its report names what it was given, as the task's thread reads it.

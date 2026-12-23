@@ -87,11 +87,11 @@ export const modelsHandlers = ({
                     ...(dictated === true ? { dictated: true } : {}),
                   }
             // Written to again with the switch, a task kept for later is back, as when it is sent on its own.
-            if (message !== undefined) {
-              const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId} AND kind = 'task'`
-              if (thread?.taskId != null) yield* tasks.bringBack(thread.taskId)
-            }
-            const sessionId = yield* sessions.switchAgent({
+            const [thread] =
+              message === undefined
+                ? []
+                : yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId} AND kind = 'task'`
+            const switched = sessions.switchAgent({
               threadId,
               agentId,
               ...(model === undefined ? {} : { model }),
@@ -100,6 +100,7 @@ export const modelsHandlers = ({
               // The person's switch: its first turn goes on at once (ADR-037).
               byPerson: sender.kind === 'window' || sender.kind === 'paired_device',
             })
+            const sessionId = yield* thread?.taskId == null ? switched : tasks.writtenTo(thread.taskId, switched)
             // Links in what the person said unfurl on their message, as when it is sent on its own.
             if (message !== undefined) yield* Effect.forkDetach(issues.unfurlInput(message.envelope.commandId))
             return sessionId

@@ -190,6 +190,8 @@ describe('images in the thread', () => {
       meta: '640 × 400 · 2 KB',
       src: 'data:image/png;base64,BBBB',
       thumb: 'data:image/png;base64,BBBB',
+      // Saved from the store, whatever the window drew it from.
+      original: `althar-picture://shot/${'0'.repeat(64)}`,
       width: 640,
       height: 400,
     })

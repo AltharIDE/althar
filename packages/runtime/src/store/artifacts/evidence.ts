@@ -309,12 +309,18 @@ export const evidenceFiles = (read: ReadonlyArray<{ readonly found: Found | null
 const handedPictures = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+    // Each kind by its own index (thread_items_gallery_reports, thread_items_pictures): a card reads this as it is worked
+    // out, and the two kinds together, which no index holds, read every item of the thread, thousands in a long one.
     const rows = yield* sql<{ path: string | null; worktree: string | null; artifactId: string | null }>`
       SELECT DISTINCT json_extract(e.value, '$.path') AS path, json_extract(e.value, '$.worktree') AS worktree,
         json_extract(e.value, '$.picture.artifactId') AS artifact_id
-      FROM thread_items i JOIN threads t ON t.id = i.thread_id AND t.kind = 'task',
-        json_each(i.content, CASE i.kind WHEN 'pictures' THEN '$.pictures' ELSE '$.evidence' END) e
-      WHERE t.task_id = ${taskId} AND i.kind IN ('step_result', 'pictures')`
+      FROM (
+        SELECT i.content, '$.evidence' AS at FROM threads t JOIN thread_items i ON i.thread_id = t.id AND i.kind = 'step_result'
+        WHERE t.task_id = ${taskId} AND t.kind = 'task'
+        UNION ALL
+        SELECT i.content, '$.pictures' FROM threads t JOIN thread_items i ON i.thread_id = t.id AND i.kind = 'pictures'
+        WHERE t.task_id = ${taskId} AND t.kind = 'task'
+      ) handed, json_each(handed.content, handed.at) e`
     return rows.flatMap((row) => (row.path === null ? [] : [{ path: row.path, worktree: row.worktree, kept: row.artifactId !== null }]))
   })
 
@@ -475,7 +481,16 @@ const fileName = (name: string) => basename(name).replace(/[^\w.-]+/g, '-') || '
  * picture from the store, and each output whole as it was kept, written to
  * `folder` (made again each time), and in words, with where each is.
  */
-export const evidenceForReview = (taskThreadId: string, folder: string) =>
+/** What of an output a brief says itself: its last lines, as many as fit. */
+const clipped = (whole: string, most = 4_000) =>
+  (whole.length <= most ? whole : `…${whole.slice(whole.length - most)}`).replaceAll('```', "'''")
+
+export const evidenceForReview = (
+  taskThreadId: string,
+  folder: string,
+  /** Where the reviewer may run on the task's worker, which can't open what is written here: each output said in the brief. */
+  away = false,
+) =>
   Effect.gen(function* () {
     const artifacts = yield* Artifacts
     const { evidence, unverified } = yield* taskShown(taskThreadId)
@@ -492,7 +507,7 @@ export const evidenceForReview = (taskThreadId: string, folder: string) =>
       if (bytes !== null) {
         const path = join(folder, `${n}-${fileName(piece.picture?.name ?? 'screenshot.png')}`)
         yield* Effect.promise(() => writeFile(path, bytes))
-        at = `: ${path}`
+        at = away ? `: ${path}, on the workspace (where you run on the task's worker, you can't open it)` : `: ${path}`
       } else if (piece.text !== null) {
         const path = join(folder, `${n}-${piece.kind}.txt`)
         const whole = [
@@ -502,7 +517,7 @@ export const evidenceForReview = (taskThreadId: string, folder: string) =>
           ...(piece.exit === null ? [] : [`(exit ${piece.exit})`]),
         ].join('\n')
         yield* Effect.promise(() => writeFile(path, whole))
-        at = `: ${path}`
+        at = away ? `:\n\n\`\`\`\n${clipped(whole)}\n\`\`\`\n` : `: ${path}`
       } else if (piece.picture !== null) at = ' (not kept)'
       lines.push(`- ${KIND_WORDS[piece.kind]}: ${piece.caption}${ran}${at}`)
     }

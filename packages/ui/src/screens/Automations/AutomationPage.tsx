@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -14,7 +16,7 @@ import { Problem } from '../../primitives/Problem/Problem'
 import { Select, type SelectOption } from '../../primitives/Select/Select'
 import { Switch } from '../../primitives/Switch/Switch'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
-import { AutomationChip, type AutomationRunMark, type AutomationTone, RunMark } from './Marks'
+import { AutomationChip, type AutomationRunMark, type AutomationTone, type AutomationTrigger, RunMark } from './Marks'
 import p from './AutomationPage.module.css'
 
 /*
@@ -25,82 +27,18 @@ import p from './AutomationPage.module.css'
  * stands, with a dot; a violet band when it paused itself, saying why and
  * what to do; then what it does (its card, the same as in the conversation,
  * which is how it is changed), its limits, and its runs, each opening its
- * task where it has one. A new one is this page blank: its name a field,
+ * task where it has one. Where the page is wide, its limits stand in a
+ * column of their own beside what it does and its runs, each control under
+ * its words. A new one is this page blank: its name a field the size of the
+ * title,
  * its prompt ready to type, and Save, which keeps it off, or Turn on; once
  * saved it can be tried once. What a new one is missing is said under its
  * field, and the first such field takes focus.
  */
 
-export interface AutomationPageText {
-  back: string
-  name: string
-  namePlaceholder: string
-  nameMissing: string
-  runNow: string
-  openRun: string
-  tryOnce: string
-  /** Keeps a new one, off. */
-  save: string
-  turnOn: string
-  /** The on/off switch's name. */
-  on: string
-  more: string
-  rename: string
-  delete: string
-  deleteTitle: (name: string) => string
-  deleteNote: string
-  deleteConfirm: string
-  cancel: string
-  /** The band, when it paused itself: the reason follows. */
-  pausedItself: string
-  runItNow: string
-  turnBackOn: string
-  does: string
-  doesNote: string
-  limits: string
-  runs: string
-  noRuns: string
-  /** What came of a run, said with its row to a screen reader. */
-  said: Readonly<Record<AutomationRunState, string>>
-}
+export type AutomationPageText = Words['kit']['screens']['automationPage']
 
-export const automationPageText: AutomationPageText = {
-  back: 'Automations',
-  name: 'Name',
-  namePlaceholder: 'Name it',
-  nameMissing: 'Give it a name first',
-  runNow: 'Run now',
-  openRun: 'Open run',
-  tryOnce: 'Try it once now',
-  save: 'Save',
-  turnOn: 'Turn on',
-  on: 'On',
-  more: 'More',
-  rename: 'Rename',
-  delete: 'Delete…',
-  deleteTitle: (name) => `Delete ${name}?`,
-  deleteNote: 'The tasks its runs made stay.',
-  deleteConfirm: 'Delete',
-  cancel: 'Cancel',
-  pausedItself: 'It paused itself.',
-  runItNow: 'Run it now',
-  turnBackOn: 'Turn it back on',
-  does: 'What it does',
-  doesNote: 'Changes apply to future runs.',
-  limits: 'Limits',
-  runs: 'Runs',
-  noRuns: 'No runs yet.',
-  said: {
-    [AutomationRunState.Starting]: 'Starting',
-    [AutomationRunState.Running]: 'Running',
-    [AutomationRunState.NeedsYou]: 'Needs you',
-    [AutomationRunState.Made]: 'Made something',
-    [AutomationRunState.Nothing]: 'Nothing to do',
-    [AutomationRunState.Failed]: 'Failed',
-    [AutomationRunState.Missed]: 'Missed',
-    [AutomationRunState.Skipped]: 'Skipped',
-  },
-}
+export const automationPageText: AutomationPageText = words.kit.screens.automationPage
 
 /** One of its limits: a switch, a choice, or what holds, in words. */
 export type AutomationLimit = { id: string; title: string; note?: string } & (
@@ -127,6 +65,8 @@ export type AutomationPageProps = RootProps<
     statusTone: 'on' | 'off' | 'yours'
     tone: AutomationTone
     paused: boolean
+    /** What starts it, for its chip: a time, or pull requests as they come in. */
+    trigger?: AutomationTrigger
     /** Not turned on yet: Try it once now (once it is made) and Turn on, in place of Run now and the switch. */
     proposed: boolean
     on: boolean
@@ -164,10 +104,22 @@ export type AutomationPageProps = RootProps<
   }
 >
 
-function Section({ title, note, level, children }: { title: string; note?: string; level: HeadingLevel; children: ReactNode }) {
+function Section({
+  title,
+  note,
+  level,
+  className,
+  children,
+}: {
+  title: string
+  note?: string
+  level: HeadingLevel
+  className?: string
+  children: ReactNode
+}) {
   const id = useId()
   return (
-    <section className={p.section} aria-labelledby={id}>
+    <section className={cx(p.section, className)} aria-labelledby={id}>
       <header className={p.sectionHead}>
         <Heading level={level} id={id} className={p.sectionTitle}>
           {title}
@@ -185,7 +137,7 @@ function Limit({ limit }: { limit: AutomationLimit }) {
   const titleId = `${id}-t`
   const noteId = limit.note === undefined ? undefined : `${id}-n`
   return (
-    <div className={p.limit}>
+    <div className={cx(p.limit, limit.kind === 'switch' && p.limitSwitch)}>
       <div className={p.limitWords}>
         <span id={titleId} className={p.limitTitle}>
           {limit.title}
@@ -205,7 +157,14 @@ function Limit({ limit }: { limit: AutomationLimit }) {
             {...(noteId === undefined ? {} : { describedBy: noteId })}
           />
         ) : limit.kind === 'select' ? (
-          <Select variant="filled" width={300} label={limit.title} value={limit.value} options={limit.options} onChange={limit.onChange} />
+          <Select
+            variant="filled"
+            className={p.select}
+            label={limit.title}
+            value={limit.value}
+            options={limit.options}
+            onChange={limit.onChange}
+          />
         ) : (
           <span className={p.plain}>{limit.words}</span>
         )}
@@ -297,7 +256,7 @@ function Name({
           invalid={missing}
           aria-describedby={missing ? errorId : undefined}
           onChange={(event) => onNameChange?.(event.target.value)}
-          className={p.nameField}
+          className={p.naming}
         />
         {missing && <FieldError id={errorId}>{t.nameMissing}</FieldError>}
       </>
@@ -318,6 +277,7 @@ export function AutomationPage({
   statusTone,
   tone,
   paused,
+  trigger = 'time',
   proposed,
   on,
   onSwitch,
@@ -465,7 +425,7 @@ export function AutomationPage({
       </div>
       <div className={p.column}>
         <header className={p.head}>
-          <AutomationChip tone={tone} paused={paused} size={44} />
+          <AutomationChip tone={tone} paused={paused} trigger={trigger} size={44} />
           <div className={p.headWords}>
             <Name
               name={name}
@@ -505,49 +465,51 @@ export function AutomationPage({
             )}
           </div>
         )}
-        <Section title={t.does} {...(making ? {} : { note: t.doesNote })} level={inner}>
-          {card}
-        </Section>
-        {/* no limits to set, no heading over nothing */}
-        {limits.length > 0 && (
-          <Section title={t.limits} level={inner}>
-            <div className={p.sheet}>
-              {limits.map((limit) => (
-                <Limit key={limit.id} limit={limit} />
-              ))}
-            </div>
+        <div className={cx(p.body, limits.length > 0 && p.split)}>
+          <Section title={t.does} {...(making ? {} : { note: t.doesNote })} level={inner} className={p.does}>
+            {card}
           </Section>
-        )}
-        {runs !== undefined && (
-          <Section title={t.runs} level={inner}>
-            <div className={p.sheet}>
-              {runs.length === 0 && <p className={p.noRuns}>{t.noRuns}</p>}
-              {runs.map((run) => {
-                const words = (
-                  <>
-                    <RunMark state={run.state} />
-                    <span className={p.runAt}>{run.at}</span>
-                    <span className={cx(p.runWords, run.state === AutomationRunState.Nothing && p.runQuiet)}>
-                      <VisuallyHidden>{t.said[run.state]}: </VisuallyHidden>
-                      {run.words}
-                    </span>
-                  </>
-                )
-                return run.opens && onOpenRun !== undefined ? (
-                  <button key={run.id} type="button" className={p.run} onClick={() => onOpenRun(run.id)}>
-                    {words}
-                    <Icon name="chevron" size={12} className={p.runChevron} />
-                  </button>
-                ) : (
-                  <div key={run.id} className={p.run}>
-                    {words}
-                    <span />
-                  </div>
-                )
-              })}
-            </div>
-          </Section>
-        )}
+          {/* no limits to set, no heading over nothing */}
+          {limits.length > 0 && (
+            <Section title={t.limits} level={inner} className={p.limits}>
+              <div className={p.sheet}>
+                {limits.map((limit) => (
+                  <Limit key={limit.id} limit={limit} />
+                ))}
+              </div>
+            </Section>
+          )}
+          {runs !== undefined && (
+            <Section title={t.runs} level={inner} className={p.runs}>
+              <div className={p.sheet}>
+                {runs.length === 0 && <p className={p.noRuns}>{t.noRuns}</p>}
+                {runs.map((run) => {
+                  const words = (
+                    <>
+                      <RunMark state={run.state} />
+                      <span className={p.runAt}>{run.at}</span>
+                      <span className={cx(p.runWords, run.state === AutomationRunState.Nothing && p.runQuiet)}>
+                        <VisuallyHidden>{t.said[run.state]}: </VisuallyHidden>
+                        {run.words}
+                      </span>
+                    </>
+                  )
+                  return run.opens && onOpenRun !== undefined ? (
+                    <button key={run.id} type="button" className={p.run} onClick={() => onOpenRun(run.id)}>
+                      {words}
+                      <Icon name="chevron" size={12} className={p.runChevron} />
+                    </button>
+                  ) : (
+                    <div key={run.id} className={p.run}>
+                      {words}
+                      <span />
+                    </div>
+                  )
+                })}
+              </div>
+            </Section>
+          )}
+        </div>
       </div>
       {deleting && onDelete !== undefined && (
         <Dialog

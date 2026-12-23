@@ -303,4 +303,8 @@ export const draftKey = {
   artifact: (id: string) => `artifact:${id}`,
   /** What was dictated with no composer to say it to, until it is placed (`renderer/shared/dictation/Loose.tsx`). */
   loose: 'dictation:loose',
+  /** What the person asks on the home, before it goes to a project's coordinator or starts a chat. */
+  home: 'home:ask',
+  /** A chat started from the home, by its task, while its thread is made: what is written there goes to its thread's once it is. */
+  chat: (taskId: string) => `chat:${taskId}`,
 }

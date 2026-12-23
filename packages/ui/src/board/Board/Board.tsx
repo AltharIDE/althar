@@ -14,6 +14,8 @@ import {
   useState,
 } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BoardLane, unreachable } from '../../foundations/vocabulary'
 import { boardLaneText } from '../../foundations/vocabularyText'
@@ -45,33 +47,9 @@ import s from './Board.module.css'
  * that keeps a card from moving out from under the person's hand.
  */
 
-export interface BoardText {
-  lane: Record<BoardLane, string>
-  /** The chevron on a lane's head, by the lane's name. */
-  collapse: (lane: string) => string
-  /** A collapsed lane's rail, by the lane's name and how many it holds. */
-  expand: (lane: string, count: number) => string
-  /** The chevron on Needs you's head while something waits in it. */
-  stays: string
-  /** The button on a lane's head that chooses its order, by the lane's name. */
-  sort: (lane: string) => string
-  /** What an empty lane says, where its consumer doesn't say more: what will be here, then how it gets here. */
-  empty: Record<BoardLane, { title: string; how: string }>
-}
+export type BoardText = Words['kit']['board']['board'] & { lane: Record<BoardLane, string> }
 
-export const boardText: BoardText = {
-  lane: boardLaneText,
-  collapse: (lane) => `Collapse ${lane}`,
-  expand: (lane, count) => `Expand ${lane}, ${count}`,
-  stays: 'Needs you stays open while something waits on you',
-  sort: (lane) => `Sort ${lane}`,
-  empty: {
-    [BoardLane.Next]: { title: 'Nothing queued', how: 'The tasks the coordinator plans line up here.' },
-    [BoardLane.Running]: { title: 'Nothing running', how: 'A task shows here while an agent works on it.' },
-    [BoardLane.Yours]: { title: 'Nothing needs you', how: 'Questions, permissions and finished work wait here.' },
-    [BoardLane.Settled]: { title: 'Nothing settled yet', how: 'Merged and finished tasks are kept here.' },
-  },
-}
+export const boardText: BoardText = { lane: boardLaneText, ...words.kit.board.board }
 
 /** What the person chose about the lanes: those they collapsed, and those they opened from a rail, kept open while another collapses instead. */
 export interface BoardFolds {

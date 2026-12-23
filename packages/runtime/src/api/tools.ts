@@ -23,7 +23,7 @@ const withSync = (step: (io: mcpSync.SyncIo & skillSync.SkillIo) => Promise<unkn
  * The person's MCP servers and tools: which roles and projects get each, a server's detail, checking, adding and removing.
  * Syncing them across agents' own files, and a server's sign-in.
  */
-export const toolsHandlers = ({ api, skillAct }: ApiKit) =>
+export const toolsHandlers = ({ api, skillAct, settingLogged }: ApiKit) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
@@ -34,16 +34,22 @@ export const toolsHandlers = ({ api, skillAct }: ApiKit) =>
       SetToolRoles: ({ commandId, kind, name, roles, projectId, repository }) =>
         api(
           kind === 'server'
-            ? setToolRoles(kind, name, roles, projectId, repository ?? null)
-            : // A skill added from GitHub is on while any role gets it, which turns it on or off in the store, as a switch there did.
-              Effect.gen(function* () {
-                const turned = yield* setSkillRoles(config.skills, name, roles, projectId, repository ?? null)
-                if (turned !== undefined)
-                  yield* skillAct(commandId, turned.id, turned.active ? 'turned_on' : 'turned_off', { treeHash: turned.treeHash })
-              }),
+            ? settingLogged('agentTools')(setToolRoles(kind, name, roles, projectId, repository ?? null))
+            : // A skill added from GitHub is on while any role gets it, which turns it on or off in the store, as a switch there
+              // did: its files are written as it is, so it is said after.
+              settingLogged(
+                'agentTools',
+                'after',
+              )(
+                Effect.gen(function* () {
+                  const turned = yield* setSkillRoles(config.skills, name, roles, projectId, repository ?? null)
+                  if (turned !== undefined)
+                    yield* skillAct(commandId, turned.id, turned.active ? 'turned_on' : 'turned_off', { treeHash: turned.treeHash })
+                }),
+              ),
         ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetToolInProject: ({ kind, name, projectId, on }) =>
-        api(setToolInProject(kind, name, projectId, on)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        api(settingLogged('agentTools')(setToolInProject(kind, name, projectId, on))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       GetServerDetail: ({ name, repository }) =>
         api(serverDetail(name, repository)).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),

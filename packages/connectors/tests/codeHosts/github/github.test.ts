@@ -239,8 +239,6 @@ describe('GitHub as a code host', () => {
       const open = yield* host.change(repository, 12)
       yield* host.merge(repository, open, { method: 'merge' })
       assert.deepStrictEqual(sent.find((request) => request.method === 'PUT')?.body, { merge_method: 'merge', sha: 'abc' })
-      // GitHub's own auto-merge isn't how Althar merges.
-      assert.strictEqual((yield* Effect.flip(host.merge(repository, open, { auto: true }))).reason, 'rejected')
       enabled = true
       assert.deepStrictEqual(yield* host.mergeWays(repository, 'main'), { queue: 'merge_queue', autoMerge: false, server: null })
       assert.deepStrictEqual(variablesOf(sent.at(-1)), { owner: 'meridian', name: 'api', branch: 'main' })
@@ -254,6 +252,73 @@ describe('GitHub as a code host', () => {
       assert.isNull((yield* none.host.mergeWays(repository, 'main')).queue)
       const server = github([['POST', `${API}/graphql`, { json: { errors: [{ message: "Field 'mergeQueue' doesn't exist" }] } }]])
       assert.isNull((yield* server.host.mergeWays(repository, 'main')).queue)
+    }),
+  )
+
+  it.effect('merges with GitHub’s own auto-merge where the repository allows it, as gh pr merge --auto does', () =>
+    Effect.gen(function* () {
+      let state = 'BLOCKED'
+      let allowed = true
+      let autoMerge: unknown = null
+      const { host, sent } = github([
+        ['PUT', `${REPO}/pulls/12/merge`, { json: { merged: true } }],
+        ['GET', `${REPO}/pulls/12`, () => ({ json: pull({ draft: false, auto_merge: autoMerge }) })],
+        [
+          'POST',
+          `${API}/graphql`,
+          (request) => {
+            const query = JSON.stringify(request.body)
+            if (query.includes('mergeQueue(branch')) return { json: { data: { repository: { autoMergeAllowed: true, mergeQueue: null } } } }
+            if (query.includes('enablePullRequestAutoMerge')) {
+              autoMerge = { enabled_by: { login: 'you' }, merge_method: 'squash' }
+              return { json: { data: { enablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: { enabledAt: 'now' } } } } } }
+            }
+            if (query.includes('disablePullRequestAutoMerge')) {
+              autoMerge = null
+              return { json: { data: { disablePullRequestAutoMerge: { pullRequest: { id: 'PR_1' } } } } }
+            }
+            if (query.includes('mergeStateStatus'))
+              return {
+                json: {
+                  data: {
+                    repository: {
+                      autoMergeAllowed: allowed,
+                      pullRequest: { mergeStateStatus: state, autoMergeRequest: autoMerge === null ? null : { enabledAt: 'now' } },
+                    },
+                  },
+                },
+              }
+            return queueAnswer()
+          },
+        ],
+      ])
+      // A branch with no queue, in a repository that allows auto-merge, has it; one that doesn't allow it has none.
+      assert.deepStrictEqual(yield* host.mergeWays(repository, 'main'), { queue: null, autoMerge: true, server: null })
+      const off = github([['POST', `${API}/graphql`, { json: { data: { repository: { autoMergeAllowed: false, mergeQueue: null } } } }]])
+      assert.isFalse((yield* off.host.mergeWays(repository, 'main')).autoMerge)
+      // Waiting on GitHub's rules (a required check that hasn't reported, a review): auto-merge on, at the head read, by the
+      // method asked, and nothing merged by Althar.
+      const open = yield* host.change(repository, 12)
+      assert.isFalse(open.autoMerge)
+      assert.deepInclude(yield* host.merge(repository, open, { method: 'squash', auto: true }), { state: 'open', autoMerge: true })
+      const enabling = sent.find((request) => (JSON.stringify(request.body) ?? '').includes('enablePullRequestAutoMerge'))
+      assert.deepStrictEqual(variablesOf(enabling), { id: 'PR_1', head: 'abc', method: 'SQUASH' })
+      assert.isFalse(sent.some((request) => request.method === 'PUT'))
+      // Read back, it says so; leaving the line turns it off.
+      assert.isTrue((yield* host.change(repository, 12)).autoMerge)
+      assert.deepInclude(yield* host.leaveQueue(repository, open), { autoMerge: false })
+      assert.isTrue(sent.some((request) => (JSON.stringify(request.body) ?? '').includes('disablePullRequestAutoMerge')))
+      assert.isFalse((yield* host.change(repository, 12)).autoMerge)
+      // One GitHub would merge now merges at once, at its head, as GitHub refuses auto-merge for it.
+      state = 'CLEAN'
+      assert.strictEqual((yield* host.merge(repository, open, { method: 'squash', auto: true })).state, 'merged')
+      assert.deepStrictEqual(sent.find((request) => request.method === 'PUT')?.body, { merge_method: 'squash', sha: 'abc' })
+      assert.strictEqual(sent.filter((request) => (JSON.stringify(request.body) ?? '').includes('enablePullRequestAutoMerge')).length, 1)
+      // Turned off in the repository since it was read: refused, and not merged plainly instead.
+      allowed = false
+      const puts = sent.filter((request) => request.method === 'PUT').length
+      assert.strictEqual((yield* Effect.flip(host.merge(repository, open, { auto: true }))).reason, 'rejected')
+      assert.strictEqual(sent.filter((request) => request.method === 'PUT').length, puts)
     }),
   )
 
@@ -287,6 +352,35 @@ describe('GitHub as a code host', () => {
       // The target moved on before the merge landed: a later head of it, still on it, is Althar's merge too; a branch off it isn't.
       assert.isTrue(yield* host.madeFrom!(repository, { ...open, headSha: 'later' }, 'abc', 'tip'))
       assert.isFalse(yield* host.madeFrom!(repository, { ...open, headSha: 'other' }, 'abc', 'tip'))
+    }),
+  )
+
+  it.effect('says who made a commit: the account GitHub links its author to, else an app by its address, else a person', () =>
+    Effect.gen(function* () {
+      const author = (name: string, email: string) => ({ author: { name, email, date: '2026-12-07T09:00:00Z' } })
+      const { host } = github([
+        [
+          'GET',
+          `${REPO}/commits/fixed`,
+          {
+            json: {
+              author: { id: 209825114, login: 'claude[bot]', type: 'Bot' },
+              commit: author('claude[bot]', '209825114+claude[bot]@users.noreply.github.com'),
+            },
+          },
+        ],
+        ['GET', `${REPO}/commits/mine`, { json: { author: { id: 5, login: 'you', type: 'User' }, commit: author('You', 'you@x') } }],
+        [
+          'GET',
+          `${REPO}/commits/unlinked`,
+          { json: { author: null, commit: author('autofix', '114827586+autofix-ci[bot]@users.noreply.github.com') } },
+        ],
+        ['GET', `${REPO}/commits/stranger`, { json: { author: null, commit: author('Dana', 'dana@x') } }],
+      ])
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'fixed'), { id: '209825114', login: 'claude[bot]', name: null, bot: true })
+      assert.isFalse((yield* host.madeBy(repository, 'mine'))?.bot)
+      assert.deepInclude(yield* host.madeBy(repository, 'unlinked'), { login: 'autofix', bot: true })
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'stranger'), { id: 'dana@x', login: 'Dana', name: 'Dana', bot: false })
     }),
   )
 
@@ -1620,6 +1714,7 @@ const listed = (overrides: Record<string, unknown> = {}) => ({
   headRepositoryOwner: { login: 'meridian' },
   author: { __typename: 'User', login: 'you', databaseId: 5, name: 'You' },
   reviewDecision: null,
+  mergeable: 'UNKNOWN',
   commits: { nodes: [{ commit: { statusCheckRollup: { state: 'PENDING' } } }] },
   ...overrides,
 })
@@ -1641,6 +1736,7 @@ const SEARCHED = {
           headRepositoryOwner: { login: 'ninemate' },
           author: { __typename: 'User', login: 'ninemate', databaseId: 10, name: null },
           reviewDecision: 'CHANGES_REQUESTED',
+          mergeable: 'CONFLICTING',
           commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
         }),
         listed({
@@ -1650,6 +1746,7 @@ const SEARCHED = {
           isDraft: false,
           author: { __typename: 'Bot', login: 'dependabot', databaseId: 49699333 },
           reviewDecision: 'APPROVED',
+          mergeable: 'MERGEABLE',
           commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
         }),
         listed({
@@ -1658,6 +1755,7 @@ const SEARCHED = {
           state: 'MERGED',
           isDraft: false,
           reviewDecision: 'REVIEW_REQUIRED',
+          mergeable: undefined,
           author: null,
           commits: { nodes: [] },
         }),
@@ -1715,14 +1813,18 @@ describe('GitHub listing pull requests', () => {
           change.forkOwner,
           change.reviewDecision,
           change.checks,
+          change.conflicts,
         ]),
         [
-          [12, 'open', true, 'you', null, null, 'running'],
-          [13, 'open', false, 'ninemate', 'ninemate', 'changes_requested', 'failed'],
-          [14, 'open', false, 'dependabot[bot]', null, 'approved', null],
-          [9, 'merged', false, undefined, null, 'review_required', null],
+          // Whether it conflicts is left out while GitHub works it out, or doesn't say.
+          [12, 'open', true, 'you', null, null, 'running', undefined],
+          [13, 'open', false, 'ninemate', 'ninemate', 'changes_requested', 'failed', true],
+          [14, 'open', false, 'dependabot[bot]', null, 'approved', null, false],
+          [9, 'merged', false, undefined, null, 'review_required', null, undefined],
         ],
       )
+      assert.isFalse('conflicts' in (list.changes[0] ?? {}))
+      assert.match(JSON.stringify(sent[0]?.body), /reviewDecision mergeable/)
       assert.deepInclude(list.changes[1], {
         title: 'Send back won’t restart a dead lead',
         url: 'https://github.com/meridian/api/pull/13',
@@ -1795,6 +1897,7 @@ describe('GitHub as a tracker', () => {
     assignees: [{ id: 5, login: 'you' }],
     labels: ['bug', { name: 'payments' }, { name: null }],
     updated_at: '2026-10-01T08:00:00Z',
+    created_at: '2026-09-28T14:02:11Z',
     ...overrides,
   })
 
@@ -2127,6 +2230,7 @@ describe('GitHub as a tracker', () => {
         labels: ['bug', 'payments'],
         container: 'meridian/api',
         updatedAt: '2026-10-01T08:00:00Z',
+        createdAt: '2026-09-28T14:02:11Z',
       })
       const done = yield* host.issue('meridian/api#13')
       assert.strictEqual(done.status.category, 'done')

@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HomeCall, HomeSnapshot, HomeTask, ProjectSummary } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
+import { GATHER } from '../../../../src/renderer/data/feed'
 import { draftsOf } from '../../../../src/renderer/features/newProject/draft'
 import { TabsFrame, useLastRoom, useNewTab, useVisit } from '../../../../src/renderer/features/tabs/TabsFrame'
 import { glanceOf, memoryOf } from '../../../../src/renderer/features/tabs/useLoad'
@@ -23,7 +24,7 @@ import { afterClosing, beside, byNumber, firstOpen, keptFrom, whereOf } from '..
 import type { Host } from '../../../../src/renderer/data/Services'
 import { forgetHiddenUpdates } from '../../../../src/renderer/features/updates/hidden'
 import { forgetPressed } from '../../../../src/renderer/shared/computers/workerUpdates'
-import { card, changed, fakeClient, fakeHost, home, load, onLinuxHome, project, remoteConnection } from '../../../fixtures'
+import { card, changed, fakeClient, fakeHost, home, load, onLinuxWorkspace, project, remoteConnection } from '../../../fixtures'
 import { withServices } from '../../../render'
 
 const halyard: ProjectSummary = { ...project, id: 'p2', name: 'halyard', slug: 'halyard', running: 0, working: 0, yours: 0 }
@@ -242,8 +243,10 @@ describe('the window’s tabs', () => {
     emit(changed('card', 't9'))
     await waitFor(() => expect(tab('halyard, 3 calls wait on you')).toBeTruthy())
     // What changes elsewhere doesn't read them again.
+    const read = vi.mocked(client.listProjects).mock.calls.length
     emit(changed('thread_item', 'i1'))
-    expect(client.listProjects).toHaveBeenCalledTimes(2)
+    await act(() => new Promise((resolve) => setTimeout(resolve, GATHER * 2)))
+    expect(client.listProjects).toHaveBeenCalledTimes(read)
   })
 
   it('keep a project’s dot dark while its work is running, though the projects list counts it ready', async () => {
@@ -321,10 +324,10 @@ describe('the window’s tabs', () => {
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Projects' })).toBeNull())
   })
 
-  it('open New project where another window’s Manage homes asks for it', async () => {
+  it('open New project where another window’s Manage workspaces asks for it', async () => {
     let asked: () => void = () => {}
-    const homes = { onProject: () => () => {}, onNewProject: (listener: () => void) => ((asked = listener), () => {}) }
-    const { client } = windowAt('/projects/p1', [project], fakeHost({ homes: homes as unknown as Host['homes'] }))
+    const workspaces = { onProject: () => () => {}, onNewProject: (listener: () => void) => ((asked = listener), () => {}) }
+    const { client } = windowAt('/projects/p1', [project], fakeHost({ workspaces: workspaces as unknown as Host['workspaces'] }))
     await waitFor(() => expect(names()).toEqual(['Home', 'Althar', 'kestrel, work running']))
     act(() => asked())
     await waitFor(() => expect(where()).toBe('/new'))
@@ -384,14 +387,23 @@ describe('the window’s tabs', () => {
     act(() => drafts.change(id, (now) => ({ ...now, name: 'Northwind', ink: 'umber' })))
     const northwind: ProjectSummary = { ...halyard, id, name: 'Northwind', slug: 'northwind', ink: 'umber' }
     vi.mocked(client.listProjects).mockResolvedValue({ cursor: 4, projects: [project, halyard, tessera, northwind] })
+    const read = vi.mocked(client.listProjects).mock.calls.length
     emit(changed('project', id))
-    await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(client.listProjects).mock.calls.length).toBeGreaterThan(read))
     await userEvent.click(screen.getByRole('button', { name: 'Made' }))
     await waitFor(() => expect(where()).toBe(`/projects/${id}`))
     // No view is named: a project with none kept opens on Home.
     expect(router.state.location.search).toEqual({})
     expect(drafts.get()).toBeNull()
-    expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'kestrel, work running', 'tessera, 2 calls wait on you', 'Northwind'])
+    await waitFor(() =>
+      expect(names()).toEqual([
+        'Home, 2 calls wait on you',
+        'Althar',
+        'kestrel, work running',
+        'tessera, 2 calls wait on you',
+        'Northwind',
+      ]),
+    )
     expect(tab('Northwind').getAttribute('aria-current')).toBe('page')
   })
 
@@ -471,7 +483,7 @@ describe('the window’s tabs', () => {
     expect(row().textContent).toContain('hermes-box can update to 0.3.0')
     await userEvent.click(within(row()).getByRole('button', { name: 'Update' }))
     expect(client.updateWorker).toHaveBeenCalledWith({ workerId: 'wrk_hermes' })
-    // Asked, it shows at once, before the home says.
+    // Asked, it shows at once, before the workspace says.
     expect(row().textContent).toContain('Updating hermes-box')
   })
 
@@ -644,8 +656,10 @@ describe('how hard the Mac works, in the bar', () => {
     const load = await peek()
     expect(await load.findByRole('heading', { name: 'Workers' })).toBeTruthy()
     expect(load.getByRole('heading', { name: 'Running on This Mac' })).toBeTruthy()
-    expect(load.getByRole('button', { name: /^Linux worker 222222/ }).textContent).toContain('1 of 1 at work · 12.4 GB free')
-    expect(load.getByRole('button', { name: /^Linux worker 111111/ }).textContent).toContain('12.4 GB memory free')
+    const atWork = load.getByRole('button', { name: /^Linux worker 222222/ }).textContent
+    expect(atWork).toContain('At work')
+    expect(atWork).not.toContain('Fix the login redirect')
+    expect(load.getByRole('button', { name: /^Linux worker 111111/ }).textContent).toContain('Free')
     expect(load.getByRole('button', { name: /^Linux worker 333333/ }).textContent).toContain('Offline')
 
     await userEvent.click(load.getByRole('button', { name: /^Linux worker 111111/ }))
@@ -655,7 +669,7 @@ describe('how hard the Mac works, in the bar', () => {
   })
 
   it('in a window on a Linux home, goes by that home’s name, says which agents run on its workers, and opens one in Computers there', async () => {
-    const studio = onLinuxHome('studio')
+    const studio = onLinuxWorkspace('studio')
     const worker = {
       workerId: `wrk_${'2'.repeat(32)}`,
       connected: true,
@@ -664,7 +678,7 @@ describe('how hard the Mac works, in the bar', () => {
       projects: [],
       task: { taskId: 't1', threadId: 'th1', title: 'Fix the login redirect', project: 'kestrel' },
     }
-    const { router } = windowAt('/projects/p2', undefined, fakeHost({ homes: studio.homes }), undefined, {
+    const { router } = windowAt('/projects/p2', undefined, fakeHost({ workspaces: studio.workspaces }), undefined, {
       connection: studio.connection,
       getPlaces: vi.fn(async () => ({ busy: 1, configured: 4, atOnce: 4, why: null, waiting: 0, onWorkers: 1 })),
       getWorkers: vi.fn(async () => ({ enabled: true, workers: [worker] })),
@@ -704,6 +718,7 @@ describe('how hard the Mac works, in the bar', () => {
       '300 MB',
       '1 MB',
     ])
+    expect(memoryOf(0)).toBe('0 MB')
     const glance = glanceOf(load)
     expect(glance).toMatchObject({ cpu: 0.42, memory: 12.5 / 32, memoryUsed: '12.5 GB', memoryTotal: '32 GB', pressure: 'normal' })
     // Althar itself counts in its part, as a row of its own among its work's by its CPU, which opens nothing.
@@ -723,6 +738,15 @@ describe('how hard the Mac works, in the bar', () => {
     expect(unknown).toMatchObject({ work: null, workMemory: null, rows: null, pressure: null, memory: 0 })
     expect(glanceOf({ ...load, pressure: 'critical' }).pressure).toBe('critical')
     expect(glanceOf({ ...load, pressure: 'warning' }).pressure).toBe('warning')
+    // Swap only where the workspace says it has some: absent from a computer with none, and from an older home.
+    expect('swap' in glance).toBe(false)
+    expect(glanceOf({ ...load, swap: { used: 2 * 1024 ** 3, total: 8 * 1024 ** 3 } }).swap).toEqual({
+      share: 0.25,
+      used: '2 GB',
+      total: '8 GB',
+    })
+    expect(glanceOf({ ...load, swap: { used: 0, total: 512 * 1024 ** 2 } }).swap).toEqual({ share: 0, used: '0 MB', total: '512 MB' })
+    expect('swap' in glanceOf({ ...load, swap: { used: 0, total: 0 } })).toBe(false)
   })
 })
 

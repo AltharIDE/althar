@@ -250,9 +250,9 @@ test('its review, its lead and where it works change both ways on the person’s
     await expect(shown(page, /changed the lead to .+\. It takes over from its next turn/).first()).toBeVisible()
 
     // Local, in the person's checkout, once its turn ends; and back to a worktree of its own.
-    await tell(page, `Work in my checkout. ${call('change_part', { part: 'workspace', to: 'checkout' })}`)
+    await tell(page, `Work in my checkout. ${call('change_part', { part: 'folder', to: 'checkout' })}`)
     await expect(shown(page, /works Local|moves once it can/).first()).toBeVisible()
-    await tell(page, `Back to a worktree. ${call('change_part', { part: 'workspace', to: 'worktree' })}`)
+    await tell(page, `Back to a worktree. ${call('change_part', { part: 'folder', to: 'worktree' })}`)
     await expect(shown(page, /works in a worktree of its own|moves once it can/).last()).toBeVisible()
   } finally {
     await electronApp.close()

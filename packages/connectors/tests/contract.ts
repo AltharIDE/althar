@@ -176,12 +176,17 @@ export const mergeContract = (subject: MergeSubject) =>
           assert.notStrictEqual(out.queued, true)
           return
         }
-        if (ways.autoMerge) {
-          const auto = yield* host.merge(repository, change, { auto: true, ...(method === undefined ? {} : { method }) })
+        // Auto-merge turns on, or, where the host would merge the change now and won't turn it on for it (GitHub's, as
+        // `gh pr merge --auto` merges a clean pull request at once), merges it at the head given.
+        const auto = ways.autoMerge
+          ? yield* host.merge(repository, change, { auto: true, ...(method === undefined ? {} : { method }) })
+          : null
+        if (auto !== null && auto.state !== 'merged') {
           assert.deepInclude(auto, { state: 'open', autoMerge: true })
           assert.isFalse((yield* host.leaveQueue(repository, auto)).autoMerge ?? false)
-        } else assert.strictEqual((yield* Effect.flip(host.merge(repository, change, { auto: true }))).reason, 'rejected')
-        const merged = yield* host.merge(repository, change, method === undefined ? {} : { method })
+        }
+        if (!ways.autoMerge) assert.strictEqual((yield* Effect.flip(host.merge(repository, change, { auto: true }))).reason, 'rejected')
+        const merged = auto?.state === 'merged' ? auto : yield* host.merge(repository, change, method === undefined ? {} : { method })
         // A merge that takes long lands later: it is done only once a read shows it.
         if (merged.state === 'merged') {
           const after = yield* host.branchHead(repository, repository.defaultBranch)

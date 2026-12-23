@@ -18,11 +18,11 @@ const LABS = [
   'conversation-bar',
   'ship',
   'blockers',
-  'homes',
+  'workspaces',
   'import',
   'issue-part',
   'whole-team',
-  'connect-home',
+  'connect-workspace',
   'design',
   'clone-panel',
 ]

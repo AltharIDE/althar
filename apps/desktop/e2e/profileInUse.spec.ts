@@ -117,8 +117,8 @@ test('a second launch on the same profile brings the first forward and ends, whi
     expect(runtimeLines(home).started).toBe(1)
 
     // Another profile is another Althar: both are open together.
-    const otherHome = mkdtempSync(join(tmpdir(), 'althar-beside-'))
-    const beside = await launch(otherHome)
+    const otherWorkspace = mkdtempSync(join(tmpdir(), 'althar-beside-'))
+    const beside = await launch(otherWorkspace)
     try {
       await pastTheTour(beside.page)
       await expect(beside.page.getByText('Claude Code').first()).toBeVisible()

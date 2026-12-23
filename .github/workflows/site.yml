@@ -9,6 +9,7 @@ on:
       [
         'apps/site/**',
         'packages/ui/**',
+        'packages/words/**',
         'package.json',
         'bun.lock',
         'vite.config.ts',
@@ -22,6 +23,7 @@ on:
       [
         'apps/site/**',
         'packages/ui/**',
+        'packages/words/**',
         'package.json',
         'bun.lock',
         'vite.config.ts',

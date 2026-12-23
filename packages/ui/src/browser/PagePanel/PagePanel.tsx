@@ -1,6 +1,8 @@
 import { type ReactNode, type Ref, useState } from 'react'
 import { flushSync } from 'react-dom'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -31,53 +33,9 @@ export interface PageViewportOption<V extends string> {
   hint?: string
 }
 
-export interface PagePanelText {
-  /** The panel's name, for assistive technology. */
-  label: string
-  back: string
-  forward: string
-  reload: string
-  stop: string
-  address: string
-  session: string
-  viewport: string
-  comment: string
-  outside: string
-  tab: string
-  beside: string
-  close: string
-  /** The session's facts, in its popover. */
-  sessionTitle: string
-  sessionApart: string
-  sessionKept: (keep: string) => string
-  change: string
-  sessionNever: string
-  sessionSignIns: string
-  clear: string
-}
+export type PagePanelText = Words['kit']['browser']['pagePanel']
 
-export const pagePanelText: PagePanelText = {
-  label: 'Page',
-  back: 'Back',
-  forward: 'Forward',
-  reload: 'Reload',
-  stop: 'Stop loading',
-  address: 'Address',
-  session: 'Its own session',
-  viewport: 'Viewport',
-  comment: 'Comment',
-  outside: 'Open in your browser',
-  tab: 'Open as a tab',
-  beside: 'Back beside the conversation',
-  close: 'Close',
-  sessionTitle: 'This task’s own session',
-  sessionApart: 'Cookies and storage of its own, apart from Althar, your browser and other tasks.',
-  sessionKept: (keep) => `Cookies kept ${keep}.`,
-  change: 'Change',
-  sessionNever: 'Never the camera, microphone, location or notifications.',
-  sessionSignIns: 'Sign-ins open in your browser.',
-  clear: 'Clear its cookies and storage',
-}
+export const pagePanelText: PagePanelText = words.kit.browser.pagePanel
 
 export interface PagePanelProps<V extends string> {
   /** What the address field shows at rest: the address without what goes without saying. */
@@ -258,7 +216,7 @@ export function PagePanel<V extends string>({
               size="small"
               icon="viewport"
               className={s.viewport}
-              aria-label={`${t.viewport}: ${chosen?.label ?? ''}`}
+              aria-label={t.viewportChosen(t.viewport, chosen?.label ?? '')}
             >
               {chosen?.hint ?? chosen?.label}
             </Button>
@@ -308,25 +266,36 @@ export function PagePanel<V extends string>({
   )
 }
 
+/** Something the person can do about what the line says. */
+export interface PageLineAction {
+  label: string
+  onAction: () => void
+}
+
 export interface PageLineProps {
   icon: IconName
   /** What happened, in a short sentence. */
   children: ReactNode
-  /** What the person can do about it, as a link after the words. */
-  action?: { label: string; onAction: () => void }
+  /** What the person can do about it, as a link after the words; or a few, in the order they're likeliest to help. */
+  action?: PageLineAction | ReadonlyArray<PageLineAction>
   /** Takes the line away. */
   onDismiss?: () => void
   text?: Partial<{ dismiss: string }>
 }
 
-/** The one quiet line under the bar: an address refused, a sign-in sent out, a permission refused, a download offered. */
+/** The one quiet line under the bar: an address refused, a sign-in sent out, a permission refused, a download offered, a run stopped. */
 export function PageLine({ icon, children, action, onDismiss, text }: PageLineProps) {
-  const t = { dismiss: 'Dismiss', ...text }
+  const t = { ...words.kit.browser.pageLine, ...text }
+  const actions: ReadonlyArray<PageLineAction> = action === undefined ? [] : 'label' in action ? [action] : action
   return (
     <output className={s.line}>
       <Icon name={icon} size={13} className={s.lineIcon} />
       <span className={s.lineWords}>{children}</span>
-      {action !== undefined && <LinkButton onClick={action.onAction}>{action.label}</LinkButton>}
+      {actions.map((one) => (
+        <LinkButton key={one.label} onClick={one.onAction}>
+          {one.label}
+        </LinkButton>
+      ))}
       {onDismiss !== undefined && <IconButton icon="close" label={t.dismiss} size="small" className={s.lineDismiss} onClick={onDismiss} />}
     </output>
   )

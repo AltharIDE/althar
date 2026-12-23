@@ -1,4 +1,4 @@
-import { HomePrint, printSeed, wordsOf } from '@althar/ui/setup'
+import { WorkspacePrint, printSeed, wordsOf } from '@althar/ui/setup'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { PHONE_APP } from '../content/phone'
@@ -140,7 +140,7 @@ export function PairPage({ hash, platform, left }: { hash: string; platform: Pla
           <>
             <h1 className={s.title}>Pair this phone with {code.host}</h1>
             <div className={s.home}>
-              <HomePrint seed={code.seed} size={64} />
+              <WorkspacePrint seed={code.seed} size={64} />
               <span className={s.homeWords}>
                 <span>Your computer shows this print</span>
                 <span className={s.words}>{wordsOf(code.seed)}</span>

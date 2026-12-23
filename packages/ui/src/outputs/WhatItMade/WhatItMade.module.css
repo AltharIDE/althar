@@ -74,6 +74,10 @@
   background: var(--paper);
   box-shadow: 0 0 0 1px var(--line-2);
   cursor: zoom-in;
+  transition: transform var(--press) var(--ease-out);
+}
+button.image:active {
+  transform: scale(var(--scale-press));
 }
 .frame {
   display: block;

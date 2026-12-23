@@ -95,3 +95,9 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+/* Settings: the services to connect, after those connected, under a quiet word */
+.offeredLabel {
+  margin: 10px 0 -4px 16px;
+  font-size: 12px;
+  color: var(--t-3);
+}

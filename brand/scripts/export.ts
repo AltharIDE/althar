@@ -42,8 +42,8 @@ if (only === undefined || only === 'drawings') {
     'silent-night',
     'jumper',
     'fireside',
-    'gingerbread',
-    'cocoa',
+    'cranberry',
+    'spruce',
   ]) {
     const svg = await readFile(resolve(icons, `icons/${name}.svg`), 'utf8')
     await write(`app-icon/${name}.svg`, svg)

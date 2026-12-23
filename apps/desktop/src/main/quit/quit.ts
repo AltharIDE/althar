@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { app, Notification } from 'electron'
 
 import type { EdgeState } from '../edge/edgeWindows'
@@ -27,7 +28,14 @@ import type { Windows } from '../windows/windows'
  */
 
 /** What Althar says the first time closing its last window leaves it in the system tray. */
-export const inTrayText = { title: 'Althar is still working', body: 'It’s in the system tray.' }
+export const inTrayText = {
+  get title() {
+    return words.main.app.quit.inTray.title
+  },
+  get body() {
+    return words.main.app.quit.inTray.body
+  },
+}
 
 const NOT_COUNTED: Work = { leads: 0, reviews: 0, runs: 0, left: 0, terminals: 0 }
 const QUIT_ASK_WAIT = 4_000

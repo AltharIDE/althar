@@ -5,7 +5,6 @@ import { DOC_GROUPS, DOC_PAGES, docPage, groupOf, type DocPage } from '../conten
 import { pathOf } from '../content/pages'
 import { cx } from '../lib/cx'
 import { Pathname } from '../lib/pathname'
-import { Bar } from '../shared/Bar'
 import { Footer } from '../shared/footer/Footer'
 import { Nav, NavSpace } from '../shared/Nav'
 import { Out } from '../shared/Out'
@@ -30,11 +29,8 @@ export function Docs() {
   const [contents, setContents] = useState(false)
   return (
     <div className={s.page}>
-      <Bar />
-      <div className={s.narrow}>
-        <Nav />
-        <NavSpace />
-      </div>
+      <Nav />
+      <NavSpace />
 
       <div className={s.phoneBar}>
         <button type="button" className={s.contentsButton} onClick={() => setContents(true)} aria-haspopup="dialog">

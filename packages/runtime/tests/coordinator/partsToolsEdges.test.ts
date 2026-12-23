@@ -100,7 +100,7 @@ const aTask = (working: string) =>
     return { ...task, projectId: project.projectId, coordinator, lead }
   })
 
-const workspacesOf = (taskId: string) =>
+const foldersOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{
@@ -113,7 +113,7 @@ const workspacesOf = (taskId: string) =>
       reviewing: string | null
       waitsFor: string | null
     }>`
-      SELECT id, name, branch, toward, state, kind, reviewing, waits_for FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+      SELECT id, name, branch, toward, state, kind, reviewing, waits_for FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
 const shelfOf = (taskId: string) =>
@@ -146,7 +146,7 @@ describe('adding a part', () => {
         'Every task has its Access: running an outside author’s code is the person’s word alone (Run it). Suggest it to them.',
       )
       // Nothing changed: its one worktree, as it was.
-      assert.lengthOf(yield* workspacesOf(task.taskId), 1)
+      assert.lengthOf(yield* foldersOf(task.taskId), 1)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -155,19 +155,19 @@ describe('adding a part', () => {
     return Effect.gen(function* () {
       const task = yield* aTask(working)
       assert.strictEqual(
-        yield* callTool(task.lead, 'add_part', { part: 'workspace', why: 'To write the fix.' }),
+        yield* callTool(task.lead, 'add_part', { part: 'folder', why: 'To write the fix.' }),
         `${task.slug} has a worktree with its branch already: to start another change beside it, give it a name.`,
       )
       assert.match(
-        yield* callTool(task.coordinator, 'add_part', { task: task.slug, part: 'workspace', name: 'Docs', why: 'Docs ship apart.' }),
+        yield* callTool(task.coordinator, 'add_part', { task: task.slug, part: 'folder', name: 'Docs', why: 'Docs ship apart.' }),
         new RegExp(`^Started a change of ${task.slug}, “Docs”: its worktree is .*, on althar/docs, working toward main\\.`),
       )
       assert.match(
-        yield* callTool(task.lead, 'add_part', { part: 'workspace', name: 'Notes' }),
+        yield* callTool(task.lead, 'add_part', { part: 'folder', name: 'Notes' }),
         new RegExp(`^Started a change of ${task.slug}, “Notes”`),
       )
       assert.deepStrictEqual(
-        (yield* workspacesOf(task.taskId)).map((one) => one.name),
+        (yield* foldersOf(task.taskId)).map((one) => one.name),
         [null, 'Docs', 'Notes'],
       )
       // The thread marks each as a step, with why where it was given, and who split it.
@@ -201,7 +201,7 @@ describe('adding a part', () => {
         new RegExp(`^${task.slug} reviews PR #${reviewed.number} already: its copy is in .+\\.$`),
       )
       assert.deepStrictEqual(
-        (yield* workspacesOf(task.taskId)).map((one) => one.reviewing),
+        (yield* foldersOf(task.taskId)).map((one) => one.reviewing),
         [null, reviewed.url],
       )
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -245,23 +245,38 @@ describe('changing a part', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
-  it.live('asks where a workspace moves, and leaves one working toward its branch already as it is', () => {
+  it.live('reads the folder part by the name a session started before 0.13 knows it by, workspace', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* aTask(working)
       assert.strictEqual(
         yield* callTool(task.lead, 'change_part', { part: 'workspace', why: 'Elsewhere.' }),
-        'Say where it moves (to: worktree or checkout; runs_on: the home or a worker), or what it works toward (toward).',
+        'Say where it moves (to: worktree or checkout; runs_on: the workspace or a worker), or what it works toward (toward).',
       )
       assert.strictEqual(
-        yield* callTool(task.lead, 'change_part', { part: 'workspace', toward: null, why: 'The default branch.' }),
+        yield* callTool(task.lead, 'add_part', { part: 'workspace', why: 'To write the fix.' }),
+        `${task.slug} has a worktree with its branch already: to start another change beside it, give it a name.`,
+      )
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('asks where a folder moves, and leaves one working toward its branch already as it is', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* aTask(working)
+      assert.strictEqual(
+        yield* callTool(task.lead, 'change_part', { part: 'folder', why: 'Elsewhere.' }),
+        'Say where it moves (to: worktree or checkout; runs_on: the workspace or a worker), or what it works toward (toward).',
+      )
+      assert.strictEqual(
+        yield* callTool(task.lead, 'change_part', { part: 'folder', toward: null, why: 'The default branch.' }),
         `${task.slug} works toward that already: nothing changed.`,
       )
       assert.strictEqual(
         yield* callTool(task.lead, 'change_part', { part: 'access', why: 'Run it.' }),
         'Running an outside author’s code is the person’s word alone (Run it). Suggest it to them.',
       )
-      assert.isNull((yield* workspacesOf(task.taskId))[0]?.toward ?? null)
+      assert.isNull((yield* foldersOf(task.taskId))[0]?.toward ?? null)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -269,12 +284,12 @@ describe('changing a part', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* aTask(working)
-      const move = (to: 'worktree' | 'checkout') => callTool(task.lead, 'change_part', { part: 'workspace', to, why: 'To try it.' })
+      const move = (to: 'worktree' | 'checkout') => callTool(task.lead, 'change_part', { part: 'folder', to, why: 'To try it.' })
       assert.strictEqual(yield* move('checkout'), `${task.slug} works Local, in the person’s checkout now; its lead starts afresh there.`)
-      assert.strictEqual((yield* workspacesOf(task.taskId))[0]?.kind, 'checkout')
+      assert.strictEqual((yield* foldersOf(task.taskId))[0]?.kind, 'checkout')
       assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), task.branch)
       assert.strictEqual(yield* move('worktree'), `${task.slug} works in a worktree of its own now; its lead starts afresh there.`)
-      assert.isNull((yield* workspacesOf(task.taskId))[0]?.kind ?? null)
+      assert.isNull((yield* foldersOf(task.taskId))[0]?.kind ?? null)
       assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main')
       // The person's file, staged and not committed, holds the move out, and is never touched. Untracked, it would hold nothing (DEV-322).
       writeFileSync(join(working, 'Board.tsx'), 'export {}\n')
@@ -283,7 +298,7 @@ describe('changing a part', () => {
         yield* move('checkout'),
         `${task.slug} moves once it can: Moves to Local once Board.tsx is committed in ${basename(working)}’s checkout.`,
       )
-      assert.isNull((yield* workspacesOf(task.taskId))[0]?.kind ?? null)
+      assert.isNull((yield* foldersOf(task.taskId))[0]?.kind ?? null)
       assert.strictEqual(git(working, 'status', '--porcelain'), 'A  Board.tsx')
       // The task's header says the move waits, and why.
       assert.deepStrictEqual((yield* (yield* Queries).thread(task.threadId)).task.moving, {
@@ -299,10 +314,10 @@ describe('changing a part', () => {
       const task = yield* aTask(working)
       git(working, 'switch', '-q', '-c', 'my-spike')
       assert.strictEqual(
-        yield* callTool(task.lead, 'change_part', { part: 'workspace', to: 'checkout', why: 'To try it.' }),
+        yield* callTool(task.lead, 'change_part', { part: 'folder', to: 'checkout', why: 'To try it.' }),
         "The person’s checkout is on my-spike, a branch of theirs: they answer from the task's header whether to switch it.",
       )
-      assert.isNull((yield* workspacesOf(task.taskId))[0]?.kind ?? null)
+      assert.isNull((yield* foldersOf(task.taskId))[0]?.kind ?? null)
       assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'my-spike')
       // The task's header asks it, for the checkout as it was seen.
       assert.deepStrictEqual((yield* (yield* Queries).thread(task.threadId)).task.moving, {
@@ -327,7 +342,7 @@ describe('removing a part', () => {
         yield* remove({ pull_request: `#${reviewed.number}` }),
         `${task.slug}'s draft review was never posted: removing it would lose it. Ask the person to post or discard it first.`,
       )
-      const reviewing = () => Effect.map(workspacesOf(task.taskId), (all) => all.filter((one) => one.reviewing !== null))
+      const reviewing = () => Effect.map(foldersOf(task.taskId), (all) => all.filter((one) => one.reviewing !== null))
       assert.strictEqual((yield* reviewing())[0]?.state, 'ready')
       // Posted, its copy goes, and the review stays.
       const sql = yield* SqlClient.SqlClient
@@ -427,7 +442,7 @@ describe('starting another change', () => {
         `Nothing changed for ${task.slug}: A change of the task is on notes already.`,
       )
       assert.deepStrictEqual(
-        (yield* workspacesOf(task.taskId)).map((one) => [one.name, one.branch]),
+        (yield* foldersOf(task.taskId)).map((one) => [one.name, one.branch]),
         [
           [null, task.branch],
           ['Docs', 'althar/docs'],
@@ -460,7 +475,7 @@ describe('starting another change', () => {
       )
       // By its name, whatever its case.
       assert.include(yield* start({ name: 'Release notes', waits_for: 'fix MAIN' }), '“Release notes”')
-      const all = yield* workspacesOf(task.taskId)
+      const all = yield* foldersOf(task.taskId)
       assert.strictEqual(all.find((one) => one.name === 'Backport')?.toward, 'release/0.8.0')
       assert.strictEqual(all.find((one) => one.name === 'Release notes')?.waitsFor, all.find((one) => one.name === 'Fix main')?.id)
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -496,7 +511,7 @@ describe('a task’s other buttons', () => {
         "Kept “Notes” together with “Docs”: its commits are on that change's branch, its folder went, and its branch stays.",
       )
       assert.deepStrictEqual(
-        (yield* workspacesOf(task.taskId)).map((one) => [one.name, one.state]),
+        (yield* foldersOf(task.taskId)).map((one) => [one.name, one.state]),
         [
           [null, 'ready'],
           ['Docs', 'ready'],

@@ -18,16 +18,16 @@ import { ComputerItems, Into, nameOf, needsOf, ownText, ProjectScreen, waitingOf
 import s from './workbench.module.css'
 
 /*
- * B: every home in one window. Nothing to switch: projects from every
+ * B: every workspace in one window. Nothing to switch: projects from every
  * computer sit side by side, in one strip of tabs and on one Home. A
- * project on a home carries a small mark of where it is on its tab (named in
+ * project on a workspace carries a small mark of where it is on its tab (named in
  * full on hover); the Home's calls say where their project is, and its
- * projects are listed by computer, each home with how its connection stands.
+ * projects are listed by computer, each workspace with how its connection stands.
  * A new project asks where it goes: each computer's list has its own +. The
  * bar's end keeps the Computers menu.
  */
 
-/** A tab's id, by its computer and its project: two homes may each have a project of one name. */
+/** A tab's id, by its computer and its project: two workspaces may each have a project of one name. */
 const tabId = (computer: ComputerId, project: string) => `${computer}/${project}`
 
 export function DirectionB({ computers, links, onReconnect, answers, onAnswer, menu, onMenu }: DirectionProps) {
@@ -106,7 +106,7 @@ export function DirectionB({ computers, links, onReconnect, answers, onAnswer, m
             </span>
           }
         />
-        {/* Where each project on a home is: a small mark on its tab, said in full on hover. */}
+        {/* Where each project on a workspace is: a small mark on its tab, said in full on hover. */}
         <Into
           within={bar}
           selector="li[data-move] > button"
@@ -131,9 +131,9 @@ export function DirectionB({ computers, links, onReconnect, answers, onAnswer, m
       </div>
       <div className={s.body}>
         {at === undefined ? (
-          <div className={s.everyHome} ref={stream}>
+          <div className={s.everyWorkspace} ref={stream}>
             <Home
-              className={s.homeWithout}
+              className={s.workspaceWithout}
               needs={needs.flatMap(({ need }) => needsOf([need], answers, onAnswer, () => undefined))}
               waiting={waitingOf(
                 needs.map(({ need }) => need),
@@ -144,7 +144,7 @@ export function DirectionB({ computers, links, onReconnect, answers, onAnswer, m
               looked="3 h ago"
               projects={[]}
             />
-            {/* The Home's calls each say where their project is, where it is on a home. */}
+            {/* The Home's calls each say where their project is, where it is on a workspace. */}
             <Into
               within={stream}
               selector="main h3"

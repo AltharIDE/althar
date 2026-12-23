@@ -181,7 +181,7 @@ describe('size does not choose after-merge review', () => {
       })
       const preset = yield* savePreset({
         name: 'Quick fix',
-        parts: { workspace: 'worktree', checked: 'after', end: 'draft', shelf: 'board', lead: null, reviewer: null, brief: '' },
+        parts: { folder: 'worktree', checked: 'after', end: 'draft', shelf: 'board', lead: null, reviewer: null, brief: '' },
         projectId: null,
         fromTaskId: null,
         actorId: instance.personId,

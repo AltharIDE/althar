@@ -4,7 +4,7 @@ import { SqlClient } from 'effect/sql'
 import { Busy, type Holder } from '../workflow/busy/busy'
 import { RuntimeConfig } from '../store/instance/config'
 import { automatedTasks } from '../workspace/tasks/automated'
-import { enrolledName } from '../workspace/workers/homeWorkers'
+import { enrolledName } from '../workspace/workers/workspaceWorkers'
 import { Sessions } from '../sessions/sessions'
 
 /** A list as a sentence says it: a, b and c. */
@@ -63,7 +63,7 @@ export const upNextWords = (task: { readonly id: string; readonly projectId: str
       if (load !== undefined && !load.sideBySide && there === 0 && load.holds !== undefined && load.holds !== task.id)
         return `${place}, waiting for ${name}, an older release that runs one task at a time: ${
           load.holds === null
-            ? "it says it is busy, though with none of this home's tasks"
+            ? "it says it is busy, though with none of this workspace's tasks"
             : `it still holds ${nameOf(load.holds)}'s folder, until that task's run ends`
         }. It starts there once ${name} lets it go.`
       const atOnce = load?.atOnce.count ?? 1

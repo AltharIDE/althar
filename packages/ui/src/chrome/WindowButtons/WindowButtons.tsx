@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import s from './WindowButtons.module.css'
@@ -45,19 +47,9 @@ export interface WindowControls {
 /** Althar's own: the dots, at the start, as a Mac has them; what a bar draws where it isn't told. */
 export const dotControls: WindowControls = { look: 'dots', start: ['close', 'minimize', 'maximize'], end: [] }
 
-export interface WindowButtonsText {
-  close: string
-  minimize: string
-  maximize: string
-  restore: string
-}
+export type WindowButtonsText = Words['kit']['chrome']['windowButtons']
 
-export const windowButtonsText: WindowButtonsText = {
-  close: 'Close the window',
-  minimize: 'Minimize the window',
-  maximize: 'Maximize the window',
-  restore: 'Restore the window',
-}
+export const windowButtonsText: WindowButtonsText = words.kit.chrome.windowButtons
 
 /** Which buttons each look shows where it isn't told: a Mac's order for the dots, close last for the others. */
 export const defaultButtons = (look: WindowButtonsLook): readonly WindowButtonName[] =>

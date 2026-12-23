@@ -1,5 +1,7 @@
 import { useId, type Ref } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -34,40 +36,9 @@ export const AsideState = {
 } as const
 export type AsideState = (typeof AsideState)[keyof typeof AsideState]
 
-export interface AsideCardText {
-  kicker: string
-  state: Record<AsideState, string>
-  open: string
-  answer: string
-  /** Its result while it has none to say: failed, with nothing from its lead. */
-  noResult: Record<AsideState, string | undefined>
-}
+export type AsideCardText = Words['kit']['coordinator']['asideCard']
 
-export const asideCardText: AsideCardText = {
-  kicker: 'Aside on Scratch',
-  state: {
-    [AsideState.Running]: 'Running',
-    [AsideState.Yours]: 'Needs you',
-    [AsideState.Waiting]: 'Waiting',
-    [AsideState.Paused]: 'Paused',
-    [AsideState.Ready]: 'Ready',
-    [AsideState.Kept]: 'Kept for later',
-    [AsideState.Failed]: 'Failed',
-    [AsideState.Stopped]: 'Stopped',
-  },
-  open: 'Open aside',
-  answer: 'Answer',
-  noResult: {
-    [AsideState.Running]: undefined,
-    [AsideState.Yours]: undefined,
-    [AsideState.Waiting]: undefined,
-    [AsideState.Paused]: undefined,
-    [AsideState.Ready]: undefined,
-    [AsideState.Kept]: undefined,
-    [AsideState.Failed]: 'It ended before it finished. Open it to try again.',
-    [AsideState.Stopped]: undefined,
-  },
-}
+export const asideCardText: AsideCardText = words.kit.coordinator.asideCard
 
 /** The glyph beside each state, as a task's: a failure is its own mark. */
 const GLYPH: Record<Exclude<AsideState, 'failed'>, TaskStatus> = {

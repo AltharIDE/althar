@@ -1,4 +1,5 @@
 import type { ThreadItem, TurnTime } from '@althar/contracts'
+import { words } from '@althar/words'
 
 /*
  * Where a turn's time went (a task is a conversation plus parts, "Where a
@@ -28,10 +29,11 @@ const NAMED_FROM = 10_000
 /** How long, as a turn's line says it: "12s", "3m 5s", "1h 4m". */
 export const duration = (ms: number): string => {
   const seconds = Math.max(0, Math.round(ms / 1000))
-  if (seconds < 60) return `${seconds}s`
+  const said = words.app.conversation.turnTime
+  if (seconds < 60) return said.seconds(seconds)
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+  if (minutes < 60) return said.minutes(minutes, seconds % 60)
+  return said.hours(Math.floor(minutes / 60), minutes % 60)
 }
 
 /** The runtime's turns, by id, as a snapshot carries them. */
@@ -68,38 +70,41 @@ export const spentOf = (turns: Iterable<string>, kept: ReadonlyMap<string, TurnT
 
 /** Where the time went, a few words each part that took a second or more, in the order the turn spent it. */
 export const spentWords = (spent: Spent): ReadonlyArray<string> => {
-  const parts: Array<readonly [number, string]> = [
-    [spent.place, 'waiting for a place'],
-    [spent.session, spent.handover ? 'handing over' : 'starting'],
-    [spent.work - spent.tools, 'thinking and writing'],
-    [spent.tools, 'running tools'],
+  const said = words.app.conversation.turnTime
+  const parts: Array<readonly [number, (time: string) => string]> = [
+    [spent.place, said.place],
+    [spent.session, spent.handover ? said.handover : said.starting],
+    [spent.work - spent.tools, said.thinking],
+    [spent.tools, said.tools],
   ]
-  return parts.filter(([ms]) => ms >= 1000).map(([ms, words]) => `${duration(ms)} ${words}`)
+  return parts.filter(([ms]) => ms >= 1000).map(([ms, part]) => part(duration(ms)))
 }
 
 /** Where its commits went, in a task of several changes: "2 commits to Lane heights", "2 commits to Lane heights, 1 to Card sizes". */
 export const wentWords = (spent: Spent): string | undefined => {
   const [first, ...rest] = spent.went
   if (first === undefined) return undefined
-  const commits = (n: number) => (n === 1 ? '1 commit' : `${n} commits`)
-  return [`${commits(first.commits)} to ${first.name}`, ...rest.map((one) => `${one.commits} to ${one.name}`)].join(', ')
+  const said = words.app.conversation.turnTime
+  return said.went([said.commitsTo(first.commits, first.name), ...rest.map((one) => said.moreTo(one.commits, one.name))])
 }
 
 /** What a turn's line says after its total: the part that took most, where one did, and where its commits went. */
 export const lineOf = (spent: Spent): string | undefined => {
-  const words = [mostOf(spent), wentWords(spent)].filter((one) => one !== undefined)
-  return words.length === 0 ? undefined : words.join(' · ')
+  const line = [mostOf(spent), wentWords(spent)].filter((one) => one !== undefined)
+  return line.length === 0 ? undefined : line.join(' · ')
 }
 
 /** The part that took most, where one did and it wasn't the agent's thinking and writing: what its line names after the total. */
 export const mostOf = (spent: Spent): string | undefined => {
-  const parts: Array<readonly [number, string]> = [
-    [spent.place, 'waiting for a place'],
-    [spent.session, spent.handover ? 'handing over' : 'starting'],
-    [spent.tools, 'running tools'],
-    [spent.work - spent.tools, ''],
+  const said = words.app.conversation.turnTime
+  // Thinking and writing is never named.
+  const parts: Array<readonly [number, ((time: string) => string) | null]> = [
+    [spent.place, said.place],
+    [spent.session, spent.handover ? said.handover : said.starting],
+    [spent.tools, said.tools],
+    [spent.work - spent.tools, null],
   ]
-  const [ms, words] = parts.reduce((most, part) => (part[0] > most[0] ? part : most))
-  if (words === '' || ms < NAMED_FROM || ms * 4 < spent.total) return undefined
-  return `${duration(ms)} ${words}`
+  const [ms, named] = parts.reduce((most, part) => (part[0] > most[0] ? part : most))
+  if (named === null || ms < NAMED_FROM || ms * 4 < spent.total) return undefined
+  return named(duration(ms))
 }

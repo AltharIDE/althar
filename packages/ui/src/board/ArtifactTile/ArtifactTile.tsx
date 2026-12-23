@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -17,9 +19,7 @@ import s from './ArtifactTile.module.css'
  * board's own card stands for it, said to be an artifact.
  */
 
-export const artifactTileText = {
-  answer: (choice: string) => `Answer ${choice}`,
-}
+export const artifactTileText = words.kit.board.artifactTile
 
 export interface ArtifactTileQuestion {
   readonly text: string

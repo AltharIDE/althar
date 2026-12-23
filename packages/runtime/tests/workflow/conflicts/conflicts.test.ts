@@ -349,7 +349,7 @@ describe('rounds an earlier launch left under way', () => {
             title,
           })
           yield* until(
-            sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${task.taskId}`,
+            sql<{ state: string }>`SELECT state FROM folders WHERE task_id = ${task.taskId}`,
             (rows) => rows[0]?.state === 'ready',
           )
           const { slug, path } = yield* worktreeOf(task.taskId)

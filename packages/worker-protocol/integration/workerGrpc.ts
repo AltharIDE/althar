@@ -17,7 +17,7 @@ import { MAX_HELLO_BYTES, WorkerControlService } from '../src/index.ts'
 const run = promisify(execFile)
 const binary = process.platform === 'win32' ? 'worker_grpc.exe' : 'worker_grpc'
 const probe = fileURLToPath(new URL(`../../../target/debug/examples/${binary}`, import.meta.url))
-const homeId = `home_${'1'.repeat(32)}`
+const workspaceId = `home_${'1'.repeat(32)}`
 const workerId = `wrk_${'2'.repeat(32)}`
 const differentWorker = `wrk_${'3'.repeat(32)}`
 
@@ -30,14 +30,14 @@ void test('the Rust worker negotiates over mTLS only with a matching enrollment'
   const fingerprint = createHash('sha256').update(certificate.raw).digest('hex')
   const enrolled = new Map([[fingerprint, workerId]])
   const home = await bindWorkerHandshake('127.0.0.1:0', {
-    homeId,
+    workspaceId,
     certificateAuthorityPem: readFileSync(path('home-ca.pem')),
     certificatePem: readFileSync(path('home.pem')),
     privateKeyPem: readFileSync(path('home.key')),
     workerForCertificate: (key) => enrolled.get(key),
   })
   t.after(home.close)
-  const connect = (client: string, id = workerId, expectedHome = homeId, ca = 'home-ca') =>
+  const connect = (client: string, id = workerId, expectedHome = workspaceId, ca = 'home-ca') =>
     run(probe, [`https://localhost:${home.port}`, expectedHome, id, path(`${ca}.pem`), path(`${client}.pem`), path(`${client}.key`)], {
       timeout: 10_000,
       maxBuffer: 4096,
@@ -47,7 +47,7 @@ void test('the Rust worker negotiates over mTLS only with a matching enrollment'
   await rejects(connect('unenrolled'), { stderr: /Unauthenticated/ })
   await rejects(connect('enrolled', differentWorker), { stderr: /PermissionDenied/ })
   await rejects(connect('enrolled', workerId, `home_${'4'.repeat(32)}`), { stderr: /WrongPeer/ })
-  await rejects(connect('enrolled', workerId, homeId, 'other-ca'), { stderr: /UnknownIssuer/ })
+  await rejects(connect('enrolled', workerId, workspaceId, 'other-ca'), { stderr: /UnknownIssuer/ })
 
   const authorityPem = readFileSync(path('home-ca.pem'))
   const enrolledCredentials = credentials.createSsl(authorityPem, readFileSync(path('enrolled.key')), readFileSync(path('enrolled.pem')))
@@ -80,7 +80,7 @@ void test('the Rust worker negotiates over mTLS only with a matching enrollment'
 })
 
 void test(
-  'a worker handed in as the relay brings one meets the same mutual TLS, and is told through only as a worker the home has',
+  'a worker handed in as the relay brings one meets the same mutual TLS, and is told through only as a worker the workspace has',
   { timeout: 30_000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'althar-worker-grpc-'))
@@ -90,7 +90,7 @@ void test(
     const certificate = new X509Certificate(readFileSync(path('enrolled.pem')))
     const fingerprint = createHash('sha256').update(certificate.raw).digest('hex')
     const home = await bindWorkerHandshake('127.0.0.1:0', {
-      homeId,
+      workspaceId,
       certificateAuthorityPem: readFileSync(path('home-ca.pem')),
       certificatePem: readFileSync(path('home.pem')),
       privateKeyPem: readFileSync(path('home.key')),
@@ -104,16 +104,16 @@ void test(
     t.after(() => relayed.close())
     const port = (relayed.address() as AddressInfo).port
     const connect = (client: string) =>
-      run(probe, [`https://localhost:${port}`, homeId, workerId, path('home-ca.pem'), path(`${client}.pem`), path(`${client}.key`)], {
+      run(probe, [`https://localhost:${port}`, workspaceId, workerId, path('home-ca.pem'), path(`${client}.pem`), path(`${client}.key`)], {
         timeout: 10_000,
         maxBuffer: 4096,
       })
 
     equal((await connect('enrolled')).stdout.trim(), 'Authenticated')
-    // Each connection the worker opens is told through once its certificate is one the home has (it opens more than one).
+    // Each connection the worker opens is told through once its certificate is one the workspace has (it opens more than one).
     ok(verified > 0)
     const certified = verified
-    // One whose certificate is the home's authority's but no worker's the home has now, as one it removed: its TLS is
+    // One whose certificate is the workspace's authority's but no worker's the workspace has now, as one it removed: its TLS is
     // through and the listener answers it, refused, but it isn't told through, so the relay's door keeps it to the limits
     // of one not through and lets it go there.
     await rejects(connect('unenrolled'), { stderr: /Unauthenticated/ })

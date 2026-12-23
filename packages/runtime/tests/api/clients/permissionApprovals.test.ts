@@ -8,7 +8,7 @@ import { until } from '@althar/testing/effect'
 import {
   apiClient,
   createDeviceKey,
-  homeHttpsAgent,
+  workspaceHttpsAgent,
   openHttpsConnection,
   preparePermissionApproval,
   prepareApprovalKeyEnrollment,
@@ -34,7 +34,7 @@ import { workerTestDirectory } from '../../support/workerTestFiles'
 
 const origin = new URL('https://my-home.example:6771')
 const identity: ClientIdentity = {
-  homeId: `home_${'1'.repeat(32)}`,
+  workspaceId: `home_${'1'.repeat(32)}`,
   actorId: `act_${'2'.repeat(32)}`,
   deviceId: `dev_${'3'.repeat(32)}`,
   role: 'socket',
@@ -83,7 +83,7 @@ const fixture = () => {
     header[32] = 0x45 // User present, verified, with attested credential data.
     header.writeUInt16BE(credential.length, 53)
     const data = Buffer.concat([header, credential, cose])
-    // A test-only WebAuthn "none" attestation. The home only exports it for an administrator to inspect and install.
+    // A test-only WebAuthn "none" attestation. The workspace only exports it for an administrator to inspect and install.
     const attestationObject = Buffer.concat([
       Buffer.from('a363666d74646e6f6e656761747453746d74a068617574684461746158', 'hex'),
       Buffer.from([data.length]),
@@ -100,7 +100,7 @@ const fixture = () => {
       },
     }
   }
-  return { id, registration, response, enroll, approvals: makePermissionApprovals(origin, identity.homeId, [registration]) }
+  return { id, registration, response, enroll, approvals: makePermissionApprovals(origin, identity.workspaceId, [registration]) }
 }
 
 describe('protected permission approvals', () => {
@@ -164,22 +164,22 @@ describe('protected permission approvals', () => {
   it('bounds pending challenges and rejects incompatible origins and duplicated key identities', () => {
     const { registration } = fixture()
     for (const address of ['http://my-home.example', 'https://127.0.0.1', 'https://[::1]'])
-      expect(() => makePermissionApprovals(new URL(address), identity.homeId, [registration])).toThrow()
-    expect(() => makePermissionApprovals(origin, identity.homeId, [registration, registration])).toThrow()
+      expect(() => makePermissionApprovals(new URL(address), identity.workspaceId, [registration])).toThrow()
+    expect(() => makePermissionApprovals(origin, identity.workspaceId, [registration, registration])).toThrow()
     const devices = Array.from({ length: 17 }, (_, number) => ({
       ...registration,
       deviceId: `dev_${number.toString(16).padStart(32, '0')}`,
       credentialId: randomBytes(32).toString('base64url'),
     }))
     expect(() =>
-      makePermissionApprovals(origin, identity.homeId, [registration, { ...devices[0]!, credentialId: registration.credentialId }]),
+      makePermissionApprovals(origin, identity.workspaceId, [registration, { ...devices[0]!, credentialId: registration.credentialId }]),
     ).toThrow()
-    expect(() => makePermissionApprovals(origin, identity.homeId, [{ ...registration, publicKey: 'AB' }])).toThrow()
-    const approvals = makePermissionApprovals(origin, identity.homeId, devices)
+    expect(() => makePermissionApprovals(origin, identity.workspaceId, [{ ...registration, publicKey: 'AB' }])).toThrow()
+    const approvals = makePermissionApprovals(origin, identity.workspaceId, devices)
     const [first, ...rest] = devices
     if (first === undefined) throw new Error('Expected a test device')
     const same = { ...identity, deviceId: first.deviceId }
-    expect(() => approvals.begin({ ...same, homeId: `home_${'6'.repeat(32)}` }, action, 'Run', null, 0)).toThrow()
+    expect(() => approvals.begin({ ...same, workspaceId: `home_${'6'.repeat(32)}` }, action, 'Run', null, 0)).toThrow()
     expect(() => approvals.begin({ ...same, role: 'window' }, action, 'Run', null, 0)).toThrow()
     const one = approvals.begin(same, action, 'Run\u202e now', null, 0)
     expect(approvals.view(one, 1).title).toBe('Run\\u{202e} now')
@@ -233,12 +233,12 @@ describe('protected permission approvals', () => {
       })
       const target = {
         origin: `https://localhost:${port}`,
-        homeId: instance.homeId,
+        workspaceId: instance.workspaceId,
         deviceId: paired.deviceId,
         tlsKeyPin: tlsPublicKeyPin(certificate),
         tlsCertificate: new X509Certificate(certificate).raw.toString('base64url'),
       }
-      const agent = yield* homeHttpsAgent(target.origin, target)
+      const agent = yield* workspaceHttpsAgent(target.origin, target)
       const sign = (message: string) => signDeviceMessage(key.privateKey, message)
       const { api, info } = yield* apiClient(yield* openHttpsConnection(target, sign))
       expect(info.identity.role).toBe('socket')
@@ -346,7 +346,7 @@ describe('protected permission approvals', () => {
       expect(finished.status).toBe(200)
       expect(JSON.parse(finished.body)).toEqual({
         version: 1,
-        homeId: target.homeId,
+        homeId: target.workspaceId,
         origin: target.origin,
         credentials: [{ ...proposed.registration, deviceId: target.deviceId }],
       })

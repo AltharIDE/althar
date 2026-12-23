@@ -1,7 +1,7 @@
 //! A terminal in a run's folder: the person's shell in a pseudo-terminal, as a terminal on the home opens one.
 //!
-//! It runs as each managed command does, in a unit of its own beside the run's, held by the run's lease: the unit's
-//! guardian (`run_terminal_unit`) owns the pseudo-terminal, starts the shell on it, and passes on what it prints, in
+//! It runs as each managed command does, in a unit of its own beside the run's, for as long as its worker holds it: the
+//! unit's guardian (`run_terminal_unit`) owns the pseudo-terminal, starts the shell on it, and passes on what it prints, in
 //! frames, with what runs in front of it as that changes. What the home sends comes on its input as the other units'
 //! does, with two frames more: a new size, and holding what it prints while the home can't keep up.
 
@@ -28,14 +28,12 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::unix::pipe::{Receiver, Sender},
     process::Command,
-    sync::watch,
     time::{MissedTickBehavior, interval, timeout},
 };
 
 use crate::{
-    agent::{CHUNK_BYTES, LOST_LEASE, READY_MARKER, UNIT_INPUT, UNIT_LEASE, lease_expiry},
+    agent::{CHUNK_BYTES, ORPHANED, READY_MARKER, UNIT_INPUT, permitted},
     agent_setup::{install_given_tools, worker_environment},
-    project::monotonic_ms,
 };
 
 /// A terminal's new size: its columns, then its rows, each two bytes.
@@ -123,7 +121,7 @@ fn printed(read: io::Result<usize>) -> io::Result<Option<usize>> {
     }
 }
 
-/// The guardian of a terminal's unit: as a command's guardian, held by its lease, with a pseudo-terminal for its shell.
+/// The guardian of a terminal's unit: as a command's guardian, held by its worker, with a pseudo-terminal for its shell.
 pub async fn run_terminal_unit(cols: u16, rows: u16, shell: &Path) -> io::Result<ExitCode> {
     let mut permit = Receiver::from_owned_fd(io::stdin().as_fd().try_clone_to_owned()?)?;
     {
@@ -132,11 +130,9 @@ pub async fn run_terminal_unit(cols: u16, rows: u16, shell: &Path) -> io::Result
         stdout.write_all(&[READY_MARKER])?;
         stdout.flush()?;
     }
-    let until = timeout(Duration::from_secs(8), permit.read_u64_le()).await??;
-    if monotonic_ms() >= until {
-        return Ok(ExitCode::from(LOST_LEASE));
+    if !permitted(&mut permit).await {
+        return Ok(ExitCode::from(ORPHANED));
     }
-    let (deadline, expiry) = watch::channel(until);
     // The tools its run's setup installed, found in it as its agent finds them.
     install_given_tools().await;
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
@@ -178,7 +174,7 @@ pub async fn run_terminal_unit(cols: u16, rows: u16, shell: &Path) -> io::Result
     }
     let mut child = command.spawn()?;
     drop(follower);
-    // Read and written as a pipe is: both ends wait without blocking the guardian, which keeps its lease meanwhile.
+    // Read and written as a pipe is: both ends wait without blocking the guardian, which hears its worker meanwhile.
     ioctl_fionbio(&master, true)?;
     let mut from_shell = Receiver::from_owned_fd_unchecked(master.try_clone()?)?;
     let mut to_shell = Sender::from_owned_fd_unchecked(master.try_clone()?)?;
@@ -192,16 +188,11 @@ pub async fn run_terminal_unit(cols: u16, rows: u16, shell: &Path) -> io::Result
     let ended = loop {
         tokio::select! {
             biased;
-            _ = lease_expiry(expiry.clone()) => return Ok(ExitCode::from(LOST_LEASE)),
-            kind = permit.read_u8() => match kind? {
-                UNIT_LEASE => {
-                    let until = permit.read_u64_le().await?;
-                    if monotonic_ms() >= *deadline.borrow() || until <= monotonic_ms() {
-                        return Ok(ExitCode::from(LOST_LEASE));
-                    }
-                    deadline.send_replace(until);
-                }
-                UNIT_INPUT => {
+            // Its worker let it go: the pipe from it closed.
+            kind = permit.read_u8() => match kind {
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(ExitCode::from(ORPHANED)),
+                Err(error) => return Err(error),
+                Ok(UNIT_INPUT) => {
                     let size = usize::from(permit.read_u16_le().await?);
                     if size == 0 || size > input.len() {
                         return Err(invalid("Invalid terminal input frame"));
@@ -209,15 +200,15 @@ pub async fn run_terminal_unit(cols: u16, rows: u16, shell: &Path) -> io::Result
                     permit.read_exact(&mut input[..size]).await?;
                     to_shell.write_all(&input[..size]).await?;
                 }
-                UNIT_SIZE => {
+                Ok(UNIT_SIZE) => {
                     let cols = permit.read_u16_le().await?;
                     let rows = permit.read_u16_le().await?;
                     let winsize = Winsize { ws_row: rows.max(1), ws_col: cols.max(1), ws_xpixel: 0, ws_ypixel: 0 };
                     // A shell that ended in between has no size to change.
                     let _ = tcsetwinsize(&master, winsize);
                 }
-                UNIT_FLOW => held = permit.read_u8().await? != 0,
-                _ => return Err(invalid("Invalid terminal unit control frame")),
+                Ok(UNIT_FLOW) => held = permit.read_u8().await? != 0,
+                Ok(_) => return Err(invalid("Invalid terminal unit control frame")),
             },
             read = from_shell.read(&mut buffer), if !held => match printed(read)? {
                 Some(count) => frame(&mut out, PRINTED, &buffer[..count]).await?,
@@ -248,7 +239,7 @@ pub async fn run_terminal_unit(cols: u16, rows: u16, shell: &Path) -> io::Result
     };
     let code = status
         .code()
-        .filter(|code| *code != i32::from(LOST_LEASE) && *code != 244)
+        .filter(|code| *code != i32::from(ORPHANED) && *code != 244)
         .and_then(|code| u8::try_from(code).ok())
         .unwrap_or(1);
     Ok(ExitCode::from(code))

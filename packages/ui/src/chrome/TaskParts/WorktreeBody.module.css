@@ -94,6 +94,13 @@
 
 button.target {
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
+}
+
+button.target:active {
+  transform: scale(var(--scale-press));
 }
 
 button.target > svg {
@@ -111,6 +118,12 @@ button.target[aria-expanded='true'] {
   flex: none;
   margin-left: auto;
   opacity: 0;
+  /* it fades in, keeping the button's own press and hover */
+  transition:
+    opacity var(--fast) var(--ease),
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .flow:hover .copy,
@@ -181,6 +194,10 @@ button.target[aria-expanded='true'] {
 
 .stat:hover {
   background: var(--line);
+}
+
+.stat:active {
+  background: var(--line-2);
 }
 
 .statCount {

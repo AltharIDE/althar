@@ -4,6 +4,7 @@ import type { IssueChangeLine, IssuePriority, IssueDraftState as State } from '@
 import { IssueDraft } from '@althar/ui/coordinator'
 import { IssueDraftState } from '@althar/ui/foundations'
 import { Markdown } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { productBrand } from '../words/products'
 import type { IssueDraftContent } from '../thread/thread'
@@ -38,30 +39,14 @@ export interface DraftActions {
 
 /** What else an issue is filed with, as its card says it: Project: Q4 launch, Assignees: Sam, Ana. */
 export const detailOf = (line: IssueChangeLine): string => {
-  if ('add' in line) return `${line.field === 'labels' ? 'Labels' : 'Assignees'}: ${line.add.join(', ')}`
-  const named: Partial<Record<IssueChangeLine['field'], string>> = {
-    status: 'Status',
-    assignee: 'Assignee',
-    project: 'Project',
-    milestone: 'Milestone',
-    cycle: 'Cycle',
-    parent: 'Part of',
-    estimate: 'Estimate',
-    type: 'Type',
-    components: 'Components',
-    due: 'Due',
-  }
-  return `${named[line.field] ?? line.field}: ${line.to ?? 'none'}`
+  const said = words.app.conversation.draftCard
+  if ('add' in line) return said.detail(line.field === 'labels' ? said.names.labels : said.names.assignees, said.values(line.add))
+  const named: Partial<Record<IssueChangeLine['field'], string>> = said.names
+  return said.detail(named[line.field] ?? line.field, line.to ?? said.none)
 }
 
 /** A priority as trackers show it; none shows nothing. */
-const PRIORITIES: Readonly<Record<IssuePriority, string | null>> = {
-  urgent: 'Urgent',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  none: null,
-}
+const PRIORITIES: Readonly<Record<IssuePriority, string | null>> = { ...words.app.conversation.draftCard.priorities, none: null }
 
 /** The kit's state, from the runtime's. */
 const STATES: Readonly<Record<State, IssueDraftState>> = {

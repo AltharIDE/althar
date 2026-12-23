@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { plate } from '../../src/home/hero/plate'
-import { bodiesAt, nameBox, placeNames, unnamed } from '../../src/home/hero/system'
+import { plate } from '../../src/og/orrery/plate'
+import { bodiesAt, nameBox, placeNames, unnamed } from '../../src/og/orrery/system'
 import { frameOf, MOMENT, ZOOM } from '../../src/og/Card'
 
 /** The card, and where its band's words begin, as the browser lays them out (`/og?page=home`): every card's headline is two lines. */

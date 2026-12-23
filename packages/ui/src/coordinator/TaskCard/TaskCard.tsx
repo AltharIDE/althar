@@ -1,5 +1,7 @@
 import { useId, type ReactNode, type Ref } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus } from '../../foundations/vocabulary'
@@ -21,21 +23,11 @@ import { Rhythm } from '../../lib/dom/rhythm'
  * card, and the old one folds into a TaskMark where it was.
  */
 
-export interface TaskCardText {
-  status: Record<TaskStatus, string>
-  lead: string
-  /** For a question: who answered it, where a task has a lead. */
-  answeredBy: string
-  open: string
-  answer: string
-}
+export type TaskCardText = Words['kit']['coordinator']['taskCard'] & { status: Record<TaskStatus, string> }
 
 export const taskCardText: TaskCardText = {
+  ...words.kit.coordinator.taskCard,
   status: { ...taskStatusText, [TaskStatus.Stopped]: stoppedByYou },
-  lead: 'Lead',
-  answeredBy: 'Answered by',
-  open: 'Open task',
-  answer: 'Answer',
 }
 
 export type TaskCardProps = RootProps<
@@ -181,17 +173,9 @@ export function TaskCard({
   )
 }
 
-export interface TaskMarkText {
-  task: (task: string) => string
-  now: (step: string) => string
-  jump: string
-}
+export type TaskMarkText = Words['kit']['coordinator']['taskMark']
 
-export const taskMarkText: TaskMarkText = {
-  task: (task) => `Task ${task}`,
-  now: (step) => `Now: ${step}`,
-  jump: 'Go to the live card',
-}
+export const taskMarkText: TaskMarkText = words.kit.coordinator.taskMark
 
 export interface TaskMarkProps {
   task: string

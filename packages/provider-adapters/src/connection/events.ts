@@ -5,7 +5,7 @@ import type { ToolKind } from '@althar/domain'
 
 import type { BackgroundEvent } from './background'
 import type { Classified } from '../failures/failures'
-import { type SeenSkill, skillLoadedBy, skillsAmong } from '../servers/skills'
+import { type AgentCommand, commandsAmong, type SeenSkill, skillLoadedBy, skillsAmong } from '../servers/skills'
 import type { SyncedAgent } from '../servers/agentServers'
 import { serverOfCall, serverStatusOf, type ServerStatus } from '../servers/serverStatus'
 import { claudeRateLimitWindows, record, type UsageWindow } from '../usage/usage'
@@ -162,6 +162,11 @@ export type SessionEvent =
   /** The skills it could see, as it says, whole each time (`servers/skills.ts`). */
   | { readonly _tag: 'SkillsSeen'; readonly skills: ReadonlyArray<SeenSkill> }
   /**
+   * The commands it says it has, whole each time, skills and its own alike, for the composer's `/` (`commandsAmong`); and
+   * the skills it could see among them, where it says which are (`skillsAmong`), as `SkillsSeen` has them.
+   */
+  | { readonly _tag: 'CommandsSeen'; readonly commands: ReadonlyArray<AgentCommand>; readonly skills?: ReadonlyArray<SeenSkill> }
+  /**
    * The agent compacting its context (ACP's `compaction_update`, which it
    * sends only to a client that says it takes them): how it stands, the
    * summary it kept, whole, where it says one, and why it failed. Its
@@ -233,7 +238,17 @@ export type SessionEvent =
    * structured form, even if the turn itself ended normally, as Claude does
    * when its account runs out.
    */
-  | { readonly _tag: 'TurnEnded'; readonly stopReason: StopReason; readonly usage?: TokenUsage; readonly failure?: Classified }
+  | {
+      readonly _tag: 'TurnEnded'
+      readonly stopReason: StopReason
+      readonly usage?: TokenUsage
+      readonly failure?: Classified
+      /**
+       * The agent ended its turn as cancelled though Althar asked no stop, as Codex does on a refusal it was given its
+       * `cancel` for: never the person's interruption. `refused` is the refusal it stopped on, said for the person.
+       */
+      readonly stoppedItself?: { readonly refused?: string }
+    }
 
 const COMPACTION_STATUSES = ['in_progress', 'completed', 'failed', 'cancelled'] as const
 
@@ -503,7 +518,7 @@ export const normalize = (update: acp.SessionUpdate): SessionEvent => {
       }
     case 'available_commands_update': {
       const skills = skillsAmong(update.availableCommands)
-      return skills === undefined ? { _tag: 'Other', update: update.sessionUpdate, raw: update } : { _tag: 'SkillsSeen', skills }
+      return { _tag: 'CommandsSeen', commands: commandsAmong(update.availableCommands), ...defined('skills', skills) }
     }
     case 'user_message_chunk':
     case 'plan_update':

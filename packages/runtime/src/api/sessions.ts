@@ -17,6 +17,7 @@ import { Coordinator } from '../coordinator/coordinator'
 import { Runs } from '../workflow/runs/runs'
 import { Tasks } from '../workflow/tasks/tasks'
 import { Sessions } from '../sessions/sessions'
+import { Queries } from '../read/queries/queries'
 import { askToFix } from '../agents/installs/startCause'
 import { cancelWaitingTurn } from '../workflow/busy/upNextMoves'
 import type { ApiKit } from './kit'
@@ -25,7 +26,7 @@ import type { ApiKit } from './kit'
  * A thread's agent session and its turns: starting and stopping it, interrupting, trying again, compacting, undoing a turn.
  * The answers the person gives an agent: permissions, questions, a stuck step, a held step, a checkout.
  */
-export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, identity }: ApiKit) =>
+export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId, api, envelope, identity }: ApiKit) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
     const sessions = yield* Sessions
@@ -42,6 +43,7 @@ export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, 
     const pullRequests = yield* Changes
     const busy = yield* Busy
     const automations = yield* Automations
+    const queries = yield* Queries
     return {
       StartSession: ({ threadId, agentId, model, effort }) =>
         api(
@@ -53,6 +55,7 @@ export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, 
             waitsAside: true,
           }),
         ),
+      ListAgentCommands: ({ threadId, agentId }) => api(queries.agentCommands(threadId, agentId)),
       // Interrupted by the person, a conflict its lead was resolving is theirs (ADR-030): handed over first, so the turn's end doesn't ask the lead again.
       // A lead between turns, a turn Althar asked of it waiting for a place up next: that turn is let go (stop_task with turn).
       Interrupt: ({ threadId }) =>
@@ -98,8 +101,8 @@ export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, 
               envelope: yield* envelope('attention.answer_stuck', { attentionId, answer }, commandId),
               attentionId,
               answer,
-              sender,
-              from: answersFrom,
+              sender: yield* callSender,
+              from: yield* callAnswersFrom,
             })
           }),
         ),
@@ -142,6 +145,7 @@ export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, 
         api(
           Effect.gen(function* () {
             const said = yield* envelope('attention.answer_question', { attentionId, answers }, commandId)
+            const answersFrom = yield* callAnswersFrom
             const [on] = yield* sql<{ kind: string | null; automationId: string | null; state: string }>`
                 SELECT t.kind, q.state, json_extract(q.payload, '$.automationId') AS automation_id FROM attention_requests q
                 LEFT JOIN threads t ON t.id = q.thread_id
@@ -186,7 +190,7 @@ export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, 
           Effect.gen(function* () {
             yield* permissions.answer({
               envelope: yield* envelope('attention.answer', { attentionId, decision, reason, always }, commandId),
-              sender: answersFrom,
+              sender: yield* callAnswersFrom,
               attentionId,
               decision,
               ...(reason === undefined ? {} : { reason }),

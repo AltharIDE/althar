@@ -1,5 +1,6 @@
 import { NOTE_LENGTH, type ProjectNote } from '@althar/contracts'
 import { type KeptNote, ProjectNotes } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { PartPending, pendingText } from '../../shared/window/Pending'
 import { ago } from '../../shared/words/time'
@@ -12,9 +13,7 @@ import type { ProjectSettingsModel } from './useProjectSettings'
  * why, where that didn't hold.
  */
 
-export const text = {
-  kept: { coordinator: 'Kept by the coordinator', person: 'Kept by you' } satisfies Record<ProjectNote['keptBy'], string>,
-}
+export const text = words.app.settings.notes
 
 /** A note as its card shows it. */
 export const keptOf = (note: ProjectNote, now: Date = new Date()): KeptNote => ({

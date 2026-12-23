@@ -1,18 +1,12 @@
+import { type Words, words } from '@althar/words'
+
 import { Problem } from '../../primitives/Problem/Problem'
 import { Terminal } from '../Terminal/Terminal'
 import s from './FailedLogs.module.css'
 
-export interface FailedLogsText {
-  /** Why a check's log couldn't be read: its host's refusal, in plain words. */
-  missing: (why: string) => string
-  /** The way to the check's own page, where its log can't be read here. */
-  open: string
-}
+export type FailedLogsText = Words['kit']['thread']['failedLogs']
 
-export const failedLogsText: FailedLogsText = {
-  missing: (why) => `Couldn’t read its log: ${why}.`,
-  open: 'Open its page',
-}
+export const failedLogsText: FailedLogsText = words.kit.thread.failedLogs
 
 export interface FailedLog {
   /** The check's name, as its host gives it. */

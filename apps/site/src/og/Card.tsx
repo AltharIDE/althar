@@ -3,9 +3,9 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { AGENTS } from '../content/agents'
 import { BRAND, HERO } from '../content/home'
-import { heldAt } from '../home/hero/clock'
-import { Orrery } from '../home/hero/Orrery'
-import { type Frame, type Plate, plate } from '../home/hero/plate'
+import { heldAt } from './orrery/clock'
+import { Orrery } from './orrery/Orrery'
+import { type Frame, type Plate, plate } from './orrery/plate'
 import { CARDS, type OgPage } from './cards'
 import s from './Og.module.css'
 

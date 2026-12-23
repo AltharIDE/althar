@@ -65,7 +65,7 @@ const real = (path: string) => {
 /** Whether `path` is too wide to be a project: the disk's root, the home folder, or a folder the home folder is in. */
 const tooWide = (path: string) => {
   const home = real(homedir())
-  // By the system's separator: on Windows a folder the home is in is `C:\Users`, followed by a backslash.
+  // By the system's separator: on Windows a folder the workspace is in is `C:\Users`, followed by a backslash.
   return path === parse(path).root || path === home || home.startsWith(path.endsWith(sep) ? path : `${path}${sep}`)
 }
 
@@ -236,7 +236,7 @@ export const cloneRepository = (input: {
     if (input.folder === '' || input.folder === '.' || input.folder === '..' || dirname(path) !== parent)
       return yield* new FolderRefused({ reason: 'taken', path })
     if (!free(path)) return yield* new FolderRefused({ reason: 'taken', path })
-    // The place itself is made where it isn't there yet, as a home's first place for projects is.
+    // The place itself is made where it isn't there yet, as a workspace's first place for projects is.
     yield* Effect.sync(() => mkdirSync(parent, { recursive: true }))
     yield* landWhole(
       path,

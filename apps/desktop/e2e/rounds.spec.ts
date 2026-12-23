@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, SHIP_ON_CARD, showPanes, toConversation } from './support'
+import { connectGitHub, launch, openFirstProject, say, SHIP_ON_CARD, showPanes, toConversation, worktreeOf } from './support'
 
 /*
  * A task goes back to work, and ships again (ADR-034), in a real window
@@ -51,6 +51,11 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await page.getByRole('button', { name: 'Start now' }).click()
     await expect(page.getByText('PR #1')).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
+    // Its outputs, where Mark ready is: the task opens on them only once it is ready, which may come a moment after its PR.
+    await page
+      .getByRole('radiogroup', { name: 'Face' })
+      .getByRole('radio', { name: /Outputs/ })
+      .click()
     await page.getByRole('button', { name: 'Mark ready for review' }).click()
     await page.getByRole('button', { name: 'Accept and merge' }).click()
     squashMerge(remote, branch)
@@ -105,22 +110,6 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
   }
 })
 
-/** The worktree Althar made for a repository of a task, by the task's slug and the repository's name: a folder with its `.git`, under the task's folder. */
-const worktreeOf = (home: string, task: string, name: string): string => {
-  const look = (path: string, depth: number, inTask: boolean): string | undefined => {
-    if (depth > 6 || !existsSync(path)) return undefined
-    for (const entry of readdirSync(path, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      const inside = join(path, entry.name)
-      if (inTask && entry.name === name && existsSync(join(inside, '.git')) && statSync(join(inside, '.git')).isFile()) return inside
-      const found = look(inside, depth + 1, inTask || entry.name === task)
-      if (found !== undefined) return found
-    }
-    return undefined
-  }
-  return look(join(home, 'worktrees'), 0, false) ?? ''
-}
-
 const commitIn = (path: string, message: string) => {
   appendFileSync(join(path, 'retry.txt'), `${message}\n`)
   git(path, 'add', '-A')
@@ -170,6 +159,8 @@ test('a task of two repositories: one’s pull request open beside the other’s
     await page.getByRole('button', { name: 'Start now' }).click()
     await expect(page.getByText('PR #1')).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
+    // Its outputs, where Mark ready is: the task opens on them only once it is ready, which may come a moment after its PR.
+    await outputs()
     await page.getByRole('button', { name: /^Mark (api )?ready for review$/ }).click()
     await page.getByRole('button', { name: /^Accept and merge/ }).click()
     squashMerge(remotes.api ?? '', branch)

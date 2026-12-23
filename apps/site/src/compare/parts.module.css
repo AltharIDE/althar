@@ -1,0 +1,87 @@
+/* What a comparison and a guide share: the page's paper and its measure (the home page's), the heading with its beat,
+   and the parts they end on: bringing work over, the day checked, and the download. */
+
+.page {
+  --wrap: 1272px;
+  --gut: 64px;
+  --head: 'Instrument Sans Variable', 'Inter Variable', system-ui, sans-serif;
+  --beat: 'Instrument Serif', Georgia, serif;
+  --ink: var(--t-1);
+  --ink-2: var(--t-2);
+  --ink-3: var(--t-3);
+  --ink-4: var(--t-4);
+  --hair: rgba(20, 20, 23, 0.08);
+  --hair-2: rgba(20, 20, 23, 0.14);
+  --cell: #faf9f6;
+  --accent: var(--cobalt);
+  min-height: 100vh;
+  background: var(--n-2);
+  color: var(--ink);
+}
+@media (max-width: 900px) { .page { --gut: 22px; } }
+
+/* Only its sides: the page sets the room above and below, whichever stylesheet loads last. */
+.wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin-inline: auto; padding-inline: var(--gut); }
+.label { font: 500 13px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+.title { font-family: var(--head); font-size: clamp(34px, 4vw, 58px); font-weight: 600; line-height: 1.02; letter-spacing: -0.04em; text-wrap: balance; }
+.title b {
+  font-family: var(--beat);
+  font-size: 1.14em;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.015em;
+  color: var(--accent);
+  -webkit-text-stroke: 0.018em currentColor;
+}
+.h2 { font-family: var(--head); font-size: clamp(28px, 2.6vw, 38px); font-weight: 600; line-height: 1.08; letter-spacing: -0.03em; text-wrap: balance; }
+.lead { max-width: 34em; font-size: 20px; line-height: 1.5; letter-spacing: -0.01em; color: var(--ink-2); text-wrap: pretty; }
+
+/* A tool the kit has no mark for: its first letter, on a tile. */
+.initial { flex: none; display: grid; place-items: center; border-radius: 22%; background: var(--hair-2); font: 600 0.6em/1 var(--font); letter-spacing: 0; text-transform: uppercase; color: var(--ink); }
+
+/* Whether a tool does a thing: a check, half a disc, or a dash. */
+.has { flex: none; display: block; overflow: visible; }
+.has[data-has='yes'] { color: var(--ink); }
+.has[data-has='part'] { color: var(--ink-2); }
+.has[data-has='no'] { color: var(--ink-4); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- bringing work over: its words, and how it goes, in mono ---- */
+.move { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 64px; align-items: center; }
+.move p { margin-top: 16px; }
+.path { display: grid; gap: 0; margin: 0; padding: 22px 26px; border-radius: 18px; background: var(--cell); box-shadow: inset 0 0 0 1px var(--hair); list-style: none; font: 14px/1.5 var(--mono); color: var(--ink-2); }
+.path li { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 9px 0; }
+.path li + li { border-top: 1px solid var(--hair); }
+.path svg { flex: none; }
+.path b { font-weight: 500; color: var(--ink); }
+.path span { min-width: 0; overflow-wrap: anywhere; }
+
+/* ---- the day checked, and against what ---- */
+.checked { font-size: 14.5px; line-height: 1.55; color: var(--ink-3); text-wrap: pretty; }
+.checked a { color: var(--ink-2); text-underline-offset: 4px; text-decoration-color: var(--hair-2); }
+.checked a:hover { color: var(--ink); text-decoration-color: currentColor; }
+
+/* ---- the download, as the page's last word before the footer ---- */
+.end { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 64px; align-items: end; }
+.endGet { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; min-width: 0; }
+/* The first screen's two buttons: the download in cobalt, the repository beside it. */
+.ctas { display: flex; flex-wrap: wrap; gap: 12px; }
+.get, .star { display: inline-flex; align-items: center; height: 52px; padding: 0 24px; border-radius: 999px; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; text-decoration: none; transition: background var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.get { background: var(--cobalt); color: #fff; }
+.get:hover { background: #1f35c8; }
+.star { color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair-2); }
+.star:hover { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.install { display: flex; align-items: center; gap: 16px; box-sizing: border-box; min-width: 0; max-width: 100%; height: 52px; margin-top: 14px; padding: 0 20px; border-radius: 14px; background: var(--chrome); }
+.install code { min-width: 0; font: 14px var(--mono); color: var(--t-1); white-space: nowrap; }
+.install .label { color: var(--t-3); }
+
+@media (max-width: 900px) {
+  .lead { font-size: 17px; }
+  .move, .end { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+}
+@media (max-width: 700px) {
+  /* As the first screen's is on a phone: Install over the command, the command sized to the screen so it isn't cut off. */
+  .install { display: grid; gap: 4px; width: 100%; height: auto; padding: 12px 14px 14px; }
+  .install code { font-size: min(14px, calc((100vw - 76px) / 25.5)); }
+}

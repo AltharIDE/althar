@@ -26,6 +26,7 @@ import {
   fakeHost,
   fakePagesHost,
   items,
+  project,
   streamed,
 } from '../../../fixtures'
 import { servicesFor, useSettingsOf, withServices } from '../../../render'
@@ -177,6 +178,8 @@ describe('the Talk room’s model, once the thread is read', () => {
         { ...items.tool({ title: 'git fetch', toolKind: 'execute', status: 'in_progress' }), sequence: 3 + PAGE },
       ]
       getCoordinator.mockResolvedValue(coordinatorSnapshot({ session: { ...session, turnRunning: true }, items: newer, earlier: true }))
+      // The workspace says so, and the store reads it: the screen shows it as it shows again, its head read again with it.
+      act(() => emit(changed('thread_item', newer[0]!.id, 'thc')))
       mode = 'visible'
       rerender()
       await act(async () => services.cache.refetchQueries({ queryKey: keys.coordinator('p1') }))
@@ -212,16 +215,18 @@ describe('the Talk room’s model, once the thread is read', () => {
       expect(await screen.findByText('I’ve planned it as you asked. A small indicator app')).toBeTruthy()
       // The person goes to a task while it says the rest; meanwhile a page more is said, then their new message, and a turn on it.
       rerender(shown('hidden'))
+      const newer = [
+        { ...items.you('The coordinator should be able to also accept and merge tasks'), sequence: 2 + PAGE },
+        { ...items.tool({ title: 'git fetch', toolKind: 'execute', status: 'in_progress' }), sequence: 3 + PAGE },
+      ]
       getCoordinator.mockResolvedValue(
         coordinatorSnapshot({
           session: { ...session, turnRunning: true, turnStartedAt: new Date().toISOString() },
-          items: [
-            { ...items.you('The coordinator should be able to also accept and merge tasks'), sequence: 2 + PAGE },
-            { ...items.tool({ title: 'git fetch', toolKind: 'execute', status: 'in_progress' }), sequence: 3 + PAGE },
-          ],
+          items: newer,
           earlier: true,
         }),
       )
+      act(() => emit(changed('thread_item', newer[0]!.id, 'thc')))
       rerender(shown('visible'))
       await act(async () => services.cache.refetchQueries({ queryKey: keys.coordinator('p1') }))
       await screen.findByText('The coordinator should be able to also accept and merge tasks')
@@ -240,7 +245,8 @@ describe('the Talk room’s model, once the thread is read', () => {
     act(() => emit(streamed('m', 'Hello', 'thc')))
     expect(result.current.streaming.read().has('m')).toBe(true)
     getCoordinator.mockResolvedValue(coordinatorSnapshot({ items: [{ ...items.says('Hello there', 'claude-code', 'm'), sequence: 1 }] }))
-    await act(async () => services.cache.refetchQueries({ queryKey: keys.coordinator('p1') }))
+    // Said in full: the store reads it as the workspace says so.
+    act(() => emit(changed('thread_item', 'm', 'thc')))
     await waitFor(() => expect(result.current.streaming.read().has('m')).toBe(false))
   })
 
@@ -285,7 +291,9 @@ describe('the Talk room’s model, once the thread is read', () => {
   })
 
   it('releases an accepted idle send when no coordinator session appears, even before its stored copy arrives', async () => {
-    const { client, emit, result } = read({ accepting: 'now', session: null })
+    const first = coordinatorSnapshot({ accepting: 'now', session: null })
+    const { client, emit } = fakeClient({ getCoordinator: vi.fn(async () => first) })
+    const { result } = modelOf(client)
     await waitFor(() => expect(result.current.coordinator).not.toBeNull())
     expect(await act(async () => result.current.say('No session', null))).toBe(true)
     const optimistic = result.current.coordinator!.items.at(-1)!
@@ -293,7 +301,8 @@ describe('the Talk room’s model, once the thread is read', () => {
     await waitFor(() => expect(locallyReading(optimistic)).toBe(false))
     await waitFor(() => expect(result.current.coordinator?.items.at(-1)).toMatchObject({ input: { claimed: false } }))
     const stored = { ...items.you('No session', { state: 'queued', interrupting: false }), id: 'not-started', sequence: 1 }
-    vi.mocked(client.getThreadItem).mockResolvedValue(stored)
+    // The workspace's conversation has it, as the store reads it.
+    vi.mocked(client.getCoordinator).mockResolvedValue({ ...first, items: [...first.items, stored] })
     act(() => emit(changed('thread_item', stored.id, 'thc', 'p1')))
     await waitFor(() => expect(result.current.coordinator?.items.some((item) => item.id === stored.id)).toBe(true))
     const head = result.current.coordinator!
@@ -326,6 +335,12 @@ describe('the Talk room’s model, once the thread is read', () => {
 })
 
 describe('a task’s card in the Talk room', () => {
+  /**
+   * The projects as the workspace lists them, naming the project's coordinator's thread: the store reads that conversation
+   * again, its cards with it, as the project's tasks move.
+   */
+  const listed = () => vi.fn(async () => ({ cursor: 0, projects: [{ ...project, coordinatorThreadId: 'thc' }] }))
+
   const talking = async (...cards: ReadonlyArray<ReturnType<typeof card>>) => {
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: cards.map((one, i) => items.card(one, `c${i}`)) })),
@@ -365,15 +380,19 @@ describe('a task’s card in the Talk room', () => {
     const why = 'OpenRouter is out of credit: both evals get 402 Payment Required.'
     const { client, emit } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(asking, 'c0')] })),
+      listProjects: listed(),
     })
     withServices(<Project />, client)
     const theCard = async () => within(await screen.findByRole('article', { name: 'Add a retry' }))
     // Its step waits on the person: it asks, and the card answers it.
     expect((await theCard()).getByText('Needs you')).toBeTruthy()
     expect((await theCard()).getByRole('button', { name: /Answer/ })).toBeTruthy()
-    // Answered, it went on to its checks, which its lead brought to the person as nothing it can fix: the card reads it again.
-    vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId: id }) =>
-      items.card(card({ phase: 'ready', step: 'review', plan: null, change: change({ draft: false }), checksBack: why }), id),
+    // Answered, it went on to its checks, which its lead brought to the person as nothing it can fix: the store reads the
+    // coordinator's conversation again, the card with it.
+    vi.mocked(client.getCoordinator).mockImplementation(async () =>
+      coordinatorSnapshot({
+        items: [items.card(card({ phase: 'ready', step: 'review', plan: null, change: change({ draft: false }), checksBack: why }), 'c0')],
+      }),
     )
     act(() => emit(changed('task', 't1', 'th1', 'p1')))
     await waitFor(async () => expect((await theCard()).queryByText('Needs you')).toBeNull())
@@ -388,6 +407,7 @@ describe('a task’s card in the Talk room', () => {
     const asking = card({ phase: 'waiting', step: 'review', plan: null, change: change({ draft: false }) })
     const { client, emit } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(asking, 'c0')] })),
+      listProjects: listed(),
     })
     withServices(<Project />, client)
     const theCard = async () => within(await screen.findByRole('article', { name: 'Add a retry' }))
@@ -399,8 +419,12 @@ describe('a task’s card in the Talk room', () => {
       at: { readonly phase: 'ready' | 'running'; readonly step: string } = { phase: 'ready', step: 'review' },
       more: Partial<ReturnType<typeof change>> = {},
     ) => {
-      vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId: id }) =>
-        items.card(card({ ...at, plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks, ...more }) }), id),
+      vi.mocked(client.getCoordinator).mockImplementation(async () =>
+        coordinatorSnapshot({
+          items: [
+            items.card(card({ ...at, plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks, ...more }) }), 'c0'),
+          ],
+        }),
       )
       act(() => emit(changed('task', 't1', 'th1', 'p1')))
       await waitFor(async () => expect((await theCard()).queryByText(gone)).toBeNull())
@@ -570,28 +594,23 @@ describe('a task’s card in the Talk room', () => {
   it('shows the plan as the runtime has it once its copy comes back changed', async () => {
     const plan = card().plan!
     const kept = items.card(card({ plan }), 'c0')
-    const { client, emit } = fakeClient({
-      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [kept] })),
-      // The runtime kept the review after all, and gave it to Claude Code: its copy of the card has the plan so.
-      getThreadItem: vi.fn(async () =>
-        items.card(
-          card({
-            plan: { ...plan, steps: plan.steps.map((step) => (step.key === 'review' ? { ...step, agentId: 'claude-code' } : step)) },
-          }),
-          'c0',
-        ),
-      ),
-    })
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [kept] }))
+    const { client, emit } = fakeClient({ getCoordinator })
     withServices(<Project />, client)
     // Skipping the review is in its dropdown.
     await userEvent.click(await screen.findByRole('button', { name: /^Review: gpt-5\.2-codex/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Skip the review' }))
     await waitFor(() => expect(client.changePlan).toHaveBeenCalledTimes(1))
     expect(await screen.findByRole('button', { name: 'Add back: Review' })).toBeTruthy()
-    // Its copy shows once it is read again: the review kept, by Claude Code.
+    // The runtime kept the review after all, and gave it to Claude Code: its copy of the card has the plan so, and shows
+    // once the store reads it again.
+    const keptBy = card({
+      plan: { ...plan, steps: plan.steps.map((step) => (step.key === 'review' ? { ...step, agentId: 'claude-code' } : step)) },
+    })
+    getCoordinator.mockResolvedValue(coordinatorSnapshot({ items: [items.card(keptBy, 'c0')] }))
     act(() => emit(changed('thread_item', 'c0', 'thc')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'c0' }))
     expect(await screen.findByRole('button', { name: /^Review: Claude Code/ })).toBeTruthy()
+    expect(client.getThreadItem).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Add back: Review' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Review: gpt-5\.2-codex/ })).toBeNull()
   })

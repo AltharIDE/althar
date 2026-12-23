@@ -227,9 +227,9 @@ export interface PublishInput {
    * tweak waits for Ship"); without it, publishing refuses one.
    */
   readonly ships?: boolean | undefined
-  /** Accepted committed endpoints for Ship, by workspace. A missing workspace is outside this Ship. */
+  /** Accepted committed endpoints for Ship, by folder. A missing folder is outside this Ship. */
   readonly heads?: Readonly<Record<string, string>> | undefined
-  /** Only these workspaces: a change pointed at another branch opens its new pull request alone. */
+  /** Only these folders: a change pointed at another branch opens its new pull request alone. */
   readonly only?: ReadonlyArray<string> | undefined
 }
 
@@ -239,7 +239,7 @@ export interface PublishRow {
   readonly name: string
   readonly slug: string
   readonly threadId: string
-  readonly workspaceId: string
+  readonly folderId: string
   readonly path: string
   readonly branch: string
   /** 0 for a plain task's worktree with no branch yet, which has nothing to publish. */
@@ -265,7 +265,7 @@ export interface PublishRow {
  * after its plan waits on its branch, and nothing pushes it but Ship.
  */
 export interface Held {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly path: string
   readonly branch: string
   /** When the hold began: the end of the first turn that left commits on the branch. */
@@ -279,7 +279,7 @@ export interface Held {
  * (ADR-034).
  */
 export interface Unshipped {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly path: string
   readonly branch: string
   readonly name: string

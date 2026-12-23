@@ -7,5 +7,5 @@
   pointer-events: none;
   mask-image: linear-gradient(to right, transparent 30%, rgba(0, 0, 0, 0.5) 62%, #000 100%);
   opacity: 0.75;
-  transition: opacity 240ms var(--ease);
+  transition: opacity var(--fast) var(--ease);
 }

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ThreadDivider } from '@althar/ui/thread'
+import { words } from '@althar/words'
 import { messageOf } from '../../data/client'
 import s from './EarlierTurns.module.css'
 
@@ -108,11 +109,11 @@ export function EarlierTurns({
   return (
     <div ref={sentinel} className={s.sentinel}>
       {failed ? (
-        <ThreadDivider icon="up" action="Retry" onAction={() => void request()}>
+        <ThreadDivider icon="up" action={words.app.conversation.earlierTurns.retry} onAction={() => void request()}>
           {failed}
         </ThreadDivider>
       ) : loading ? (
-        <ThreadDivider icon="up">Loading…</ThreadDivider>
+        <ThreadDivider icon="up">{words.app.conversation.earlierTurns.loading}</ThreadDivider>
       ) : null}
     </div>
   )

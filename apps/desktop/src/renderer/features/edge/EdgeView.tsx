@@ -9,6 +9,7 @@ import { DEFAULT_ANSWER, needLineOf } from '../home/needs'
 import s from './Edge.module.css'
 import type { EdgeModel } from './useEdge'
 import { useModelNames } from '../../shared/models/modelNames'
+import { placeRefs, useChatPlace } from '../../shared/computers/chatPlace'
 
 /*
  * Althar at the edge of the screen, while the person works in another app:
@@ -49,8 +50,10 @@ export function EdgeView({ model, shown }: { model: EdgeModel; shown: EdgePlaceS
   const named = useModelNames()
   const name = (id: string | null) => model.agents.find((agent) => agent.id === id)?.name ?? id ?? ''
   // What waits and what is in progress, as the home reads it (`homeGlanceOf`), and as each board's lanes put them.
+  const place = useChatPlace()
   const glance = homeGlanceOf(home, {
     answered: model.answered,
+    places: placeRefs(place),
     agentName: name,
     modelName: (agentId, model) => named(agentId, model).name,
   })

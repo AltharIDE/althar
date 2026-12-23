@@ -88,12 +88,20 @@ describe('questions an agent asks the person', () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const queries = yield* Queries
-      const { task: created } = yield* task()
+      const { project, task: created } = yield* task()
+      const working = Effect.map(
+        Effect.orDie(queries.projects),
+        (list) => list.projects.find((one) => one.id === project.projectId)?.working,
+      )
       const sessionId = yield* lead(created.threadId)
       yield* say(created.threadId, scenarios.questions)
       const question = yield* openQuestion(created.threadId)
       assert.strictEqual(question.payload.sessionId, sessionId)
       assert.strictEqual(yield* sessionState(sessionId), 'waiting_approval')
+      // Its turn open on the question, its lead waits on the person: its project's ring doesn't turn.
+      const sessions = yield* Sessions
+      assert.isTrue(Option.exists(yield* sessions.running(created.threadId), (running) => running.turnRunning))
+      assert.strictEqual(yield* working, 0)
 
       // In the thread, where it was asked, standing for the agent's tool call; and as a call on the task.
       const [asked] = yield* shown(created.threadId)
@@ -127,6 +135,11 @@ describe('questions an agent asks the person', () => {
       yield* until(replies(created.threadId), (said) => said.some((text) => text.startsWith('answer=')))
       assert.include(yield* replies(created.threadId), 'answer={"question_0_custom":"DuckDB","question_1":["Unit tests","Lint"]}')
       assert.strictEqual(yield* sessionState(sessionId), 'active')
+      // At work again, in a turn no one waits on, it turns.
+      yield* say(created.threadId, '[lead:wait]')
+      yield* until(sessions.running(created.threadId), (running) => Option.exists(running, (one) => one.turnRunning))
+      assert.strictEqual(yield* working, 1)
+      yield* sessions.stop(created.threadId)
 
       // Every window hears the question's item changed, and reads it again.
       const [heard] = yield* sql<{ n: number }>`

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 
 import { NOTCH } from '../../src/fixtures/home/edge'
 import { HALYARD, KESTREL } from '../../src/fixtures/home/home'
-import { HomeRest } from '../../src/home/HomeRest/HomeRest'
 import { Island } from '../../src/home/Island/Island'
 import { NeedLine } from '../../src/home/NeedLine/NeedLine'
 import { type ProjectListItem, ProjectList, QUIET_FOLD } from '../../src/home/ProjectList/ProjectList'
@@ -36,11 +35,6 @@ describe('Home’s parts', () => {
   it('says which task something happened to', () => {
     render(<SinceRow icon="pr" task="418" what="Pull request #1191 opened" at="12:58" />)
     expect(screen.getByText('418')).toHaveTextContent('Task 418')
-  })
-
-  it('lies down when it leaves, still, with nothing listening for when it has', () => {
-    render(<HomeRest title="Nothing needs you" motion="still" leaving />)
-    expect(screen.getByRole('heading', { name: 'Nothing needs you' }).closest('section')).toHaveClass('leaving')
   })
 })
 

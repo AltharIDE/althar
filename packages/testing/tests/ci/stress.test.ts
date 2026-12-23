@@ -70,14 +70,15 @@ describe('the stress plan', () => {
     expect(plan(many).specs.shards).toEqual(['1/4', '2/4', '3/4', '4/4'])
   })
 
-  it('runs a slow file at night as many times as fit in its share of the time, never fewer than three, never more than planned', () => {
+  it('runs a slow file as many times as fit in its share of the time, never more than planned', () => {
     // One file of 220 s, alone: ten runs fit in forty minutes, not twenty.
     expect(1 + moreRuns(20, 220, 2400)).toBe(10)
     // A fast one runs as many times as planned.
     expect(1 + moreRuns(20, 2, 2400)).toBe(20)
-    // One slower than its whole share still runs three times, as on a pull request.
-    expect(1 + moreRuns(20, 3000, 2400)).toBe(3)
+    // One slower than its whole share runs once, which the unit tests ran already: the time is the others'.
+    expect(1 + moreRuns(20, 3000, 2400)).toBe(1)
     expect(1 + moreRuns(3, 220, 900)).toBe(3)
+    expect(1 + moreRuns(3, 400, 450)).toBe(1)
     expect(1 + moreRuns(20, 0, 2400)).toBe(20)
   })
 })
@@ -140,6 +141,41 @@ describe('the stress run', () => {
     ])
     expect(out.at(-1)).toBe(
       '::error::A changed test failed in one of its runs, in apps/cli, packages/ui. It fails sometimes: find why before it lands.\n',
+    )
+  })
+
+  it('shares out what is left of the time, starts nothing once it is spent, and says what had fewer runs and what none', () => {
+    // A clock that moves only as the tests run: a first run of `first` seconds a package, and each run after it ten.
+    let clock = 0
+    const first: Record<string, number> = { 'apps/cli': 600, 'packages/ui': 10, 'packages/runtime': 400, 'apps/host': 1 }
+    const ran: Array<string> = []
+    const limits: Array<number> = []
+    const runs = (args: ReadonlyArray<string>, cwd: string, seconds: number) => {
+      const repeats = Number((args.find((arg) => arg.startsWith('--repeats=')) ?? '').slice('--repeats='.length))
+      ran.push(`${cwd} --repeats=${repeats}`)
+      limits.push(seconds)
+      clock += repeats === 0 && !ran.slice(0, -1).some((line) => line.startsWith(`${cwd} `)) ? (first[cwd] ?? 0) : 10 * (repeats + 1)
+      return 0
+    }
+    const parts = ['apps/cli', 'packages/ui', 'packages/runtime', 'apps/host'].map((dir) => ({ dir, files: ['tests/a.test.ts'] }))
+    expect(command(['run'], { PLAN: JSON.stringify({ parts, runs: 3, seconds: 900 }) }, undefined, runs, () => clock)).toBe(true)
+    // The first takes more than its quarter, so runs once; the second has a third of what is left, and runs three times;
+    // the third has half of the rest, which its first run outlasts; and the fourth has none, so doesn't start.
+    expect(ran).toEqual(['apps/cli --repeats=0', 'packages/ui --repeats=0', 'packages/ui --repeats=1', 'packages/runtime --repeats=0'])
+    // Each run may go on until ten minutes past the budget, and no further.
+    expect(limits).toEqual([1500, 900, 890, 870])
+    expect(out).toContain(
+      "::warning::The stress run's 15 minutes went before every changed test had its runs. Fewer runs: apps/cli (1), packages/runtime (1). Not run here: apps/host; their tests ran once in the unit tests.\n",
+    )
+  })
+
+  it('says a package stopped at its deadline as not run, not failed', () => {
+    const parts = ['apps/cli', 'packages/ui'].map((dir) => ({ dir, files: ['tests/a.test.ts'] }))
+    const runs = (_args: ReadonlyArray<string>, cwd: string) => (cwd === 'apps/cli' ? ('late' as const) : 0)
+    expect(command(['run'], { PLAN: JSON.stringify({ parts, runs: 3, seconds: 900 }) }, undefined, runs, () => 0)).toBe(true)
+    expect(out).toContain('packages/ui: 3 runs in all.\n')
+    expect(out.at(-1)).toBe(
+      "::warning::The stress run's 15 minutes went before every changed test had its runs. Not run here: apps/cli; their tests ran once in the unit tests.\n",
     )
   })
 

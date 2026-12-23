@@ -1,6 +1,8 @@
 import { Dialog } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
@@ -45,46 +47,9 @@ export interface FoundRow {
   matched?: readonly FoundPart[]
 }
 
-export interface FinderText {
-  /** The dialog's name, for screen readers. */
-  title: string
-  /** The field's placeholder and name: where it searches. */
-  search: string
-  /** The list's name, once something is typed. */
-  results: string
-  /** What the list is with nothing typed. */
-  recent: string
-  none: (query: string) => string
-  /** Said as an answer arrives. */
-  count: (n: number) => string
-  state: Record<FoundState, string>
-  keys: { up: string; down: string; enter: string }
-  move: string
-  open: string
-}
+export type FinderText = Words['kit']['chrome']['finder']
 
-export const finderText: FinderText = {
-  title: 'Find a task',
-  search: 'Find a task',
-  results: 'Tasks found',
-  recent: 'Recent',
-  none: (query) => `No tasks match “${query}”`,
-  count: (n) => (n === 1 ? '1 task' : `${n} tasks`),
-  state: {
-    [FoundState.Planned]: 'Planned',
-    [FoundState.Running]: 'Running',
-    [FoundState.Yours]: 'Needs you',
-    [FoundState.Ready]: 'Ready',
-    [FoundState.Kept]: 'Kept for later',
-    [FoundState.Stopped]: 'Stopped',
-    [FoundState.Merged]: 'Merged',
-    [FoundState.Done]: 'Done',
-    [FoundState.Abandoned]: 'Abandoned',
-  },
-  keys: { up: '↑', down: '↓', enter: '↵' },
-  move: 'move',
-  open: 'open',
-}
+export const finderText: FinderText = words.kit.chrome.finder
 
 export interface FinderProps {
   /** What was found for the words, or with none typed the tasks changed last; null before the first answer. */

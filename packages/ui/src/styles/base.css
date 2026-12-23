@@ -62,12 +62,27 @@
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 
+/* With less motion nothing travels or grows; what comes and goes only fades
+   (DESIGN.md, Motion). Everything is still, but for what an overlay does as
+   it opens and shuts: with nothing to grow from, that is only a fade, so it
+   keeps its time. An element whose animation is only a fade once nothing
+   grows says so with data-fade. */
 @media (prefers-reduced-motion: reduce) {
+  .ch-root {
+    --scale-pop: 1;
+    --scale-press: 1;
+  }
   .ch-root *,
   .ch-root *::before,
   .ch-root *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+  }
+  .ch-root :is([data-radix-popper-content-wrapper] > *, [data-fade]) {
+    animation-duration: var(--enter) !important;
+  }
+  .ch-root :is([data-radix-popper-content-wrapper] > *, [data-fade])[data-state='closed'] {
+    animation-duration: var(--exit) !important;
   }
 }

@@ -752,21 +752,16 @@ describe('a role that only reads', () => {
 
     it('lets no file name the shell expands become a flag of a program whose flags it reads closely', () => {
       // A file named `--pre=./run.sh` among them would have rg run it.
-      refused(
-        [
-          'rg retry *',
-          'rg retry src/*',
-          'sort *.txt',
-          'sed -n 1p *.md',
-          'git diff HEAD src/*',
-          'fd {a,b}',
-          "rg $'--pre=./run.sh' x",
-          'rg x $X',
-        ],
-        'The shell would expand',
-      )
-      // Quoted, after `--`, or for a program with no flag that runs anything, it is only a name.
+      refused(['rg retry *', 'sort *.txt', 'sed -n 1p *.md', 'rg x {-x,a}', "rg $'--pre=./run.sh' x", 'rg x $X'], 'The shell would expand')
+      // Quoted, after `--`, or for a program with no flag that runs anything, it is only a name; and so is one whose
+      // first character the glob or brace keeps, as every name it makes starts with that and not a dash.
       allowed([
+        'rg retry src/*',
+        'git diff HEAD src/*',
+        'fd {a,b}',
+        'rg -n x packages/runtime/src/{irreversible,rules}.ts',
+        'file ../.evidence/*.png',
+        'rg -n x ../.evidence/{5,6}-test_run.txt',
         'rg retry -- src/*',
         "rg 'a*b' src",
         'rg "a[bc]" src',
@@ -2857,9 +2852,9 @@ describe('the asks and refusals left once the sandbox is the boundary (DEV-185)'
       ['awk -f prog.awk a', '`awk -f`'],
       ['[[ n -eq 1 ]]', '`[[ -eq`'],
       ['echo "${X:=y}"', 'An expansion'],
-      ['git branch -r --format x newbranch', '`git branch` can change'],
+      ['git branch -r --format x newbranch', '`git branch` with a name makes a branch'],
       // `show` lists for `git remote`; to `git branch` or `git tag` it names one to make.
-      ['git branch show', '`git branch` can change'],
+      ['git branch show', '`git branch` with a name makes a branch'],
       ['git tag show', '`git tag`'],
     ] as const)
       assert.include(reason(command), said, command)

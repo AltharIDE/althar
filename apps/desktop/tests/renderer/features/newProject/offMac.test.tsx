@@ -77,7 +77,7 @@ describe('the first screen off a Mac', () => {
   })
 })
 
-describe('the home off a Mac', () => {
+describe('the workspace off a Mac', () => {
   it('names Ctrl+N for a new project', async () => {
     function Home() {
       return <HomeView model={useHome()} start={useStart()} onProject={vi.fn()} onTalk={vi.fn()} onTask={vi.fn()} />

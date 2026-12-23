@@ -2,7 +2,7 @@ name: access
 
 # The access rules (packages/access/core): formatting, Clippy and the crate's tests, among them every answer the
 # TypeScript rules gave that they replaced (tests/vectors.json), measured by cargo-llvm-cov, which fails under 90% of
-# the crate's lines. Then the WebAssembly the homes run, built again and compared with the one checked in, with the
+# the crate's lines. Then the WebAssembly the workspaces run, built again and compared with the one checked in, with the
 # catalog, roles and limits generated from it: a change to the Rust that isn't built into the package fails here. The
 # package's TypeScript tests run in harness.yml.
 on:

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { readinessOf } from '../../src/agentRuns/agentRuns.ts'
 import { AgentWorkerReadinessSchema } from '../../src/gen/althar/worker/v1/control_pb.ts'
 
-/* What a worker says its check found, kept by the home to what it can show and trust. */
+/* What a worker says its check found, kept by the workspace to what it can show and trust. */
 
 describe('a worker’s check, as its home keeps it', () => {
   it('keeps its sandbox, its fix to copy, its tools and its agents’ models', () => {
@@ -84,7 +84,13 @@ describe('the slot that receives a run, by its own check', () => {
     expect(unreadyOf({ ...ready, sandbox: { starts: false, problem: 'NoUserNamespaces' } }, 'codex')).toBe(
       'The worker’s agents’ sandbox can’t start there.',
     )
-    expect(unreadyOf(ready, 'claude-code')).toBe('This agent isn’t ready on the worker. See Settings › Computers.')
-    expect(unreadyOf({ ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'x' }] }, 'codex')).toBeDefined()
+    expect(unreadyOf(ready, 'claude-code')).toBe('The worker hasn’t started this agent once yet.')
+    // Why, in the agent's own words, where its check said.
+    expect(unreadyOf({ ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'Not logged in.' }] }, 'codex')).toBe(
+      'This agent couldn’t start on the worker: Not logged in.',
+    )
+    expect(unreadyOf({ ...ready, agents: [{ providerId: 'codex', starts: false }] }, 'codex')).toBe(
+      'This agent couldn’t start on the worker.',
+    )
   })
 })

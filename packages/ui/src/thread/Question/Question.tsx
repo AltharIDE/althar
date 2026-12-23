@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -52,55 +54,9 @@ export interface QuestionPick {
 /** Every question's answer, by the question's id. */
 export type QuestionAnswer = Readonly<Record<string, QuestionPick>>
 
-export interface QuestionText {
-  /** What kind of ask it is. */
-  kicker: string
-  /** After the kicker, where there are several questions. */
-  count: (n: number) => string
-  /** Beside a question that takes several picks. */
-  many: string
-  /** The option that is the person's own words, and its field. */
-  other: string
-  otherField: string
-  /** The field of a question answered in words only. */
-  wordsField: string
-  answer: string
-  /** Said under a question left unanswered when Answer is pressed: one pick, or words. */
-  missing: string
-  /** The same, for a question that takes several picks. */
-  missingMany: string
-  /** For one with no words offered. */
-  missingPick: string
-  missingManyPick: string
-  /** For one answered in words only. */
-  missingWords: string
-  /** Several things said to one question, as one phrase: A, B and C. */
-  join: (said: readonly string[]) => string
-  /** A question withdrawn before it was answered. */
-  notAnswered: string
-  /** Under what was said, where it was said elsewhere than here: on a phone the person paired, say. */
-  answeredFrom: (where: string) => string
-  undo: string
-}
+export type QuestionText = Words['kit']['thread']['question']
 
-export const questionText: QuestionText = {
-  kicker: 'Needs your answer',
-  count: (n) => `${n} questions`,
-  many: 'Pick any that apply',
-  other: 'Something else',
-  otherField: 'Something else, in your words',
-  wordsField: 'Your answer',
-  answer: 'Answer',
-  missing: 'Pick one, or write your own',
-  missingMany: 'Pick at least one, or write your own',
-  missingPick: 'Pick one',
-  missingManyPick: 'Pick at least one',
-  missingWords: 'Write your answer',
-  join: (said) => (said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1] ?? ''}`),
-  notAnswered: 'Not answered',
-  answeredFrom: (where) => `Answered from ${where}`,
-  undo: 'Undo',
-}
+export const questionText: QuestionText = words.kit.thread.question
 
 export type QuestionProps = RootProps<
   'div',

@@ -279,7 +279,7 @@ describe('a clone', () => {
     }),
   )
 
-  it.effect('makes the place it goes in where it isn’t there yet, as a home’s first place for projects is', () =>
+  it.effect('makes the place it goes in where it isn’t there yet, as a workspace’s first place for projects is', () =>
     Effect.gen(function* () {
       const bare = bareWith({ 'README.md': '# Tidepool' })
       const parent = join(temp(), 'projects')

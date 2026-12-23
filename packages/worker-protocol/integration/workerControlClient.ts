@@ -4,7 +4,7 @@ import { Client, credentials } from '@grpc/grpc-js'
 
 import { HomeFrameSchema, WorkerControlService, WorkerFrameSchema } from '../src/index.ts'
 
-/** A worker speaking the control protocol (diagnostics, project runs) to a home's listener, with the stream open for `open` ms. */
+/** A worker speaking the control protocol (diagnostics, project runs) to a workspace's listener, with the stream open for `open` ms. */
 export const testControlWorker = (port: number, path: (file: string) => string, certificate = 'enrolled', open = 10_000) => {
   const read = (file: string) => readFileSync(path(file))
   const tls = credentials.createSsl(read('home-ca.pem'), read(certificate + '.key'), read(certificate + '.pem'))
@@ -15,7 +15,7 @@ export const testControlWorker = (port: number, path: (file: string) => string, 
   const messages = call[Symbol.asyncIterator]()
   const send = (frame: MessageInitShape<typeof WorkerFrameSchema>) =>
     call.write(Buffer.from(toBinary(WorkerFrameSchema, create(WorkerFrameSchema, frame))))
-  /** The home's next frame; undefined once it ends the stream. */
+  /** The workspace's next frame; undefined once it ends the stream. */
   const next = async () => {
     const message = await messages.next()
     return message.done === true ? undefined : fromBinary(HomeFrameSchema, message.value as Buffer).payload

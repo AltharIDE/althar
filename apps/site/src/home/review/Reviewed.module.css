@@ -1,0 +1,23 @@
+/*
+ * Copy and pasting, no more (Reviewed.tsx): the drawn graph under its words, on the page's paper.
+ * Its colours, which its steps and their drawings read too (Steps, Iso).
+ */
+
+.review {
+  --r-ink: #141417; --r-ink2: #45454c; --r-beat: #2b3bff; --r-frame: rgba(48, 36, 18, 0.045); --r-paper: #fffdf9; --r-track: rgba(20, 20, 28, 0.1);
+  --r-lift: #ffffff; --r-shade: #3a2c16;
+  --r-amber: #b8791c; --r-green: #2e8c46; --r-violet: #7a3ff0;
+  position: relative; padding: var(--above) 0 var(--below); color: var(--r-ink);
+}
+
+.words { display: grid; justify-items: center; gap: 20px; max-width: 820px; margin: 0 auto; text-align: center; }
+.review .title { color: var(--r-ink); }
+.review .title b { color: var(--r-beat); white-space: nowrap; }
+.lead { max-width: 34em; font-size: 18px; line-height: 1.5; letter-spacing: -0.01em; color: var(--r-ink2); text-wrap: pretty; }
+/* The graph on a flat tint, as the features' drawings are framed. */
+.frame { margin-top: 52px; padding: 26px 30px 30px; border-radius: 22px; background: var(--r-frame); }
+
+@media (max-width: 699px) {
+  .lead { font-size: 16px; }
+  .frame { margin: 36px calc(-1 * var(--gut) / 2) 0; padding: 18px 14px 20px; border-radius: 18px; }
+}

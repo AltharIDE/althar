@@ -73,7 +73,7 @@ export const leftQueueNote = (name: string, why: ChangeRequest['leftQueue']) => 
  * the plan, and a merge of it that settles nothing is none of the task's work.
  */
 export const sendBackHint = (target: string) =>
-  `Where it only needs ${target} brought in, call update_branch for it, or leave putting it back in the queue to the person: don't redo the plan's steps. A merge of ${target} that settles no conflict goes up to the pull request as it is and starts no review.`
+  `Where it only needs ${target} brought in, call update_branch for it: don't redo the plan's steps. It goes back in the queue only on the person's word: where they tell you to, merge_pull_request on their message puts it back, at the head you read. A merge of ${target} that settles no conflict goes up to the pull request as it is and starts no review.`
 
 /** One job the queue's build failed, as the sendback reports it: its page, its log's end, or why its log couldn't be read. */
 export interface QueueJob {
@@ -220,12 +220,12 @@ export const leftQueueUnclaimed = (why: ChangeRequest['leftQueue'], detail: Queu
         : why === 'checks'
           ? 'Althar couldn’t read which jobs failed'
           : 'the host gave no reason'
-  return `Its lead wasn’t asked to fix anything: ${because}. Put it back in the queue when you want, or ask its lead to look.`
+  return `Its lead wasn’t asked to fix anything: ${because}. Put it back in the queue when you want, or tell its lead to put it back or to look.`
 }
 
-/** What its lead reads, with its next turn, of a send-back nothing names it in: what happened, and that the person has it. */
+/** What its lead reads, with its next turn, of a send-back nothing names it in: what happened, that the person has it, and that their word to put it back is the lead's to act on. */
 export const leftQueueNoteForLead = (name: string, why: ChangeRequest['leftQueue'], detail: QueueDetail | null | undefined) =>
-  `${leftQueueForLead(name, why, detail)}\n\nNothing in the queue's build names ${name}, so Althar told the person rather than you: change nothing for it unless they ask.`
+  `${leftQueueForLead(name, why, detail)}\n\nNothing in the queue's build names ${name}, so Althar told the person rather than you: change nothing for it unless they ask. Where they tell you to put it back in the queue, it's yours to do: merge_pull_request on their message, at the head you read.`
 
 /**
  * How the default branch stands on the jobs the merge queue failed, from its

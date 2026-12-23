@@ -667,7 +667,7 @@ describe('a worker’s models (ADR-103)', () => {
     })
     expect(there.agents.map((agent) => agent.id)).toEqual(['claude-code'])
     expect(there.known[0]?.models.map((model) => model.id)).toEqual(['sonnet', 'haiku'])
-    // What the home knows of a model it has too stays with it.
+    // What the workspace knows of a model it has too stays with it.
     expect(there.known[0]?.models[0]?.efforts).toEqual([{ id: 'high', name: 'High' }])
   })
 
@@ -711,7 +711,7 @@ describe('a worker’s models (ADR-103)', () => {
     expect(shown.runtimes.map((runtime) => runtime.id)).toEqual(['claude-code'])
   })
 
-  it('offers models the home hasn’t seen and leaves out agents the worker hasn’t checked', async () => {
+  it('offers models the workspace hasn’t seen and leaves out agents the worker hasn’t checked', async () => {
     const { onWorker } = await import('../../../../src/renderer/shared/models/models')
     const agents = [
       { id: 'claude-code', name: 'Claude Code' },
@@ -738,14 +738,14 @@ describe('a worker’s models (ADR-103)', () => {
         models: [{ providerId: 'codex', models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }] }],
       },
     })
-    // Codex, which the home hasn't read: the worker's own list.
+    // Codex, which the workspace hasn't read: the worker's own list.
     expect(there.known.find((one) => one.agentId === 'codex')).toMatchObject({
       models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }],
       model: 'gpt-6.2-sol',
     })
     // Claude Code has no startup check, so it isn't offered even as a default.
     expect(there.known.find((one) => one.agentId === 'claude-code')).toBeUndefined()
-    // Where the worker offers the model the home is on, it stays on it, at its effort.
+    // Where the worker offers the model the workspace is on, it stays on it, at its effort.
     const same = onWorker([{ ...home[0]!, effort: 'high' }], agents, {
       providers: ['claude-code'],
       readiness: {

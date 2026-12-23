@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { AttentionRequest } from '@althar/contracts'
 import { LinkButton } from '@althar/ui/primitives'
 import { Permission, type PermissionFocus, Permissions } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { permissionOf, type Reply, replyOf, waitedWords } from '../../../shared/calls/permissions'
 
@@ -15,12 +16,7 @@ import { permissionOf, type Reply, replyOf, waitedWords } from '../../../shared/
  * has one: allowing everything on the task (ADR-043), or the rules.
  */
 
-export const text = {
-  /** Under a card the project always asks about, whatever else would answer. */
-  held: (project: string) => `${project} always asks about this.`,
-  allowEverything: 'Allow everything on this task',
-  rules: 'Change it in Rules',
-}
+export const text = words.app.task.permission
 
 /** The ways out of what the project always asks about, where the screen offers them. */
 export interface WayOut {

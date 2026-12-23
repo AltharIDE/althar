@@ -1,6 +1,6 @@
-import { type AppPreferences, DEFAULT_PREFERENCES, doNotTrack, isPreferenceKey, OWN_CONTROL, type PreferenceKey } from './appPreferences'
+import { type AppPreferences, DEFAULT_PREFERENCES, isPreferenceKey, OWN_CONTROL, type PreferenceKey } from './appPreferences'
 import { claimOnce } from './claimOnce'
-import { crashConsent } from './crashConsent'
+import { crashConsent, doNotTrack } from './crashConsent'
 import { answer } from '../ipc/ipc'
 import { readAppPreferences, writeAppPreference } from './preferences'
 
@@ -34,7 +34,7 @@ export const holdPreferences = ({ profile, read, changed }: PreferencesOptions) 
     read(kept)
   })
 
-  // Homes are still experimental: said once for the profile, claimed here so windows asking together never both say it.
+  // Workspaces are still experimental: said once for the profile, claimed here so windows asking together never both say it.
   const claimHomesExperimental = claimOnce(
     async () => {
       await reading

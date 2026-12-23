@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -38,17 +40,9 @@ export interface AgentsAwayText {
   tryAgainNamed: (name: string, size: string) => string
 }
 
-export const agentsAwayText: AgentsAwayText = {
-  title: `Not on ${device.this}`,
-  label: `Agents not on ${device.this}`,
-  downloadNamed: (name, size) => `Download ${name}, ${size}`,
-  downloadFrom: (pinned) => (pinned === undefined ? 'Its latest release, from GitHub' : `${pinned.version}, from ${pinned.from}`),
-  downloading: (size) => `Downloading, ${size}…`,
-  install: 'How to install',
-  installNamed: (name) => `How to install ${name}`,
-  tryAgain: 'Try again',
-  tryAgainNamed: (name, size) => `Try again to download ${name}, ${size}`,
-}
+const said = words.kit.setup.agentsAway
+
+export const agentsAwayText: AgentsAwayText = { ...said, title: said.title(device.this), label: said.label(device.this) }
 
 export interface AgentsAwayProps extends Pick<RuntimesProps, 'onInstall' | 'onHelp'> {
   /** The agents not on this computer: missing, or downloading. */

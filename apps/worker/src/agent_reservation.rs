@@ -101,10 +101,30 @@ fn runs(directory: &Path) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-/// A run's hold on this login, kept while its process serves it, through its home's stream ending where it is kept.
+/// A run's hold on this login, kept while its process serves it, through its home's stream ending where it is kept: and
+/// on its task's own folder, where it has one (`hold`).
 pub(crate) struct Reservation {
     _record: File,
     _shared: File,
+    _folder: Option<File>,
+}
+
+impl Reservation {
+    /// Holds its task's folder as long as the run: no other run opens it meanwhile, nor does its home let it go.
+    pub(crate) fn hold(&mut self, folder: File) {
+        self._folder = Some(folder);
+    }
+}
+
+/// Holds a task's own folder (cleanup.rs), locked: none where another run, or a letting go, holds it now. A folder that
+/// isn't there says so, as `NotFound`.
+pub(crate) fn hold_folder(path: &Path) -> io::Result<Option<File>> {
+    let folder = File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    Ok(try_lock(&folder, FlockOperation::NonBlockingLockExclusive)?.then_some(folder))
 }
 
 fn reserve_in(directory: &Path, run_id: &str) -> io::Result<Reservation> {
@@ -133,6 +153,7 @@ fn reserve_in(directory: &Path, run_id: &str) -> io::Result<Reservation> {
     Ok(Reservation {
         _record: record,
         _shared: shared,
+        _folder: None,
     })
 }
 

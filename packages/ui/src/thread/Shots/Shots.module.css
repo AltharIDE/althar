@@ -14,6 +14,9 @@
 .one {
   grid-template-columns: minmax(0, 560px);
 }
+.shots > li {
+  position: relative;
+}
 .shot {
   position: relative;
   display: flex;
@@ -23,6 +26,7 @@
   border-radius: 10px;
   background: var(--paper);
   text-align: left;
+  transition: transform var(--press) var(--ease-out);
 }
 /* its edge drawn over the picture, so a picture, or the place of one that couldn't be shown, never covers it */
 .shot::after {
@@ -32,12 +36,13 @@
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px var(--line-2);
   pointer-events: none;
+  transition: box-shadow var(--fast) var(--ease);
 }
 .shot:hover::after {
   box-shadow: inset 0 0 0 1px var(--line-3);
 }
 .shot:active {
-  transform: translateY(1px);
+  transform: scale(var(--scale-press));
 }
 .image {
   display: block;

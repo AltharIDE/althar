@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useEffect, useState } from 'react'
 import { Button } from '@althar/ui/primitives'
 import s from './one.module.css'
@@ -26,10 +27,10 @@ export function SearchNotice() {
           notice.retry()
         }}
       >
-        Try again
+        {words.app.projects.searchNotice.tryAgain}
       </Button>
       <Button size="small" variant="quiet" onClick={() => setNotice(null)}>
-        Dismiss
+        {words.app.projects.searchNotice.dismiss}
       </Button>
     </div>
   )

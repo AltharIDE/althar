@@ -3,6 +3,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
 import { type CommentFact, type ComposerComment, putBack } from '@althar/ui/composer'
 import { lineCommentsText } from '@althar/ui/outputs'
+import { words } from '@althar/words'
 
 import { DEVICES, isViewport, type Viewport } from '../../../main/browser/devices'
 import { pickedOf, type Picked } from '../../../main/browser/picked'
@@ -452,37 +453,12 @@ export const cropOf = async (dataUrl: string | null, n: number, shrink: Shrink =
 }
 
 export const text = {
-  element: 'Element',
-  text: 'Text',
-  size: 'Size',
-  font: 'Font',
-  colour: 'Colour',
-  background: 'Background',
-  page: 'Page',
-  selector: 'Selector',
+  ...words.app.conversation.comments,
   sized,
-  at: (address: string, size: string) => `${address} at ${size}`,
-  /** What the lead reads before them. */
-  heading: (count: number) => (count === 1 ? 'A comment on a page:' : `${count} comments on pages:`),
-  /** What the lead reads before them, where some are on canvases. */
-  headingCanvas: (count: number) => (count === 1 ? 'A comment on a canvas:' : `${count} comments:`),
-  canvas: 'Canvas',
-  passage: 'On',
-  wholeCanvas: 'Whole canvas',
-  area: 'An area of it',
-  canvasLine: (name: string, version: number, place: string) => `On canvas ${name} v${version}: ${place}`,
-  canvasVersion: (name: string, version: number) => `${name} v${version}`,
-  board: 'Board',
-  onBoard: (label: string, board: string) => `${label} on ${board}`,
-  boardLine: (board: string, page: string | undefined, size: string) =>
-    `Board: ${board}${page === undefined ? '' : ` on the page ${page}`}, ${size}`,
-  boardOf: (board: string, page: string | undefined) => (page === undefined ? board : `${board} · ${page}`),
   on: onLine,
   selectorLine,
-  pageLine: (address: string, size: string, device: string | null) => `Page: ${address} at ${size}${device === null ? '' : ` (${device})`}`,
-  pictureLine: (n: number) => `Picture ${n} of those attached.`,
-  devices: { desktop: 'desktop', laptop: 'laptop', tablet: 'tablet', phone: 'phone' } as Readonly<Record<Exclude<Viewport, 'fit'>, string>>,
-} as const
+  devices: words.app.conversation.comments.devices as Readonly<Record<Exclude<Viewport, 'fit'>, string>>,
+}
 
 const sizeOf = (spot: PageSpot) => sizeLine(spot.picked)
 const pageSize = (spot: PageSpot) => {
@@ -492,7 +468,7 @@ const pageSize = (spot: PageSpot) => {
 
 /** A comment as its chip and card show it in the composer: its number is its place. */
 export const composerComment = (comment: GatheredComment, n: number): ComposerComment => {
-  const status = [comment.earlier === true ? 'On an earlier version' : '', comment.cropLost === true ? 'Crop is gone' : '']
+  const status = [comment.earlier === true ? text.earlierVersion : '', comment.cropLost === true ? text.cropGone : '']
     .filter(Boolean)
     .join(' · ')
   const chipStatus = status === '' ? {} : { status }
@@ -506,8 +482,8 @@ export const composerComment = (comment: GatheredComment, n: number): ComposerCo
       place: `${line.path} · ${where}`,
       ...chipStatus,
       facts: [
-        { label: 'File', value: line.path, kind: 'code' },
-        { label: 'On', value: where },
+        { label: text.file, value: line.path, kind: 'code' },
+        { label: text.lines, value: where },
       ],
     }
   }

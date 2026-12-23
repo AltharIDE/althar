@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
@@ -13,6 +14,7 @@ import { draftActions, draftsOf, inkOf } from '../newProject/draft'
 import { FIRST_SECTION, type Section } from '../settings/setting/sections'
 import { originStoreOf } from '../task/origin'
 import { useWelcoming } from '../start/welcome'
+import { keptStoreOf } from './kept'
 import { arrived, closed, moved, settingsClosed, settingsOn, tabsStoreOf } from './store'
 import { afterClosing, firstOpen, type Place, tabOf, whereOf } from './tabs'
 import { useWarmHome, useWarmTabs } from './warm'
@@ -31,10 +33,7 @@ import { useWarmHome, useWarmTabs } from './warm'
  * it was on.
  */
 
-export const text = {
-  /** A new project's tab, before it is named. */
-  newProject: 'New project',
-}
+export const text = words.app.projects.projectTabs
 
 const EMPTY_PLACES: Readonly<Record<string, Place>> = {}
 
@@ -60,7 +59,8 @@ export interface TabsModel {
   /** A project's tab moves before another's, or to the end: the order is kept. */
   readonly reorder: (id: string, beforeId: string | null) => void
   /** Starts a new project in a tab of its own, or goes to the one being made; folders dropped are added to it. */
-  readonly newProject: (files?: ReadonlyArray<File>) => void
+  /** New project, with folders dropped on the window, or a folder on the workspace by its path, as main hands a distro's window one. */
+  readonly newProject: (files?: ReadonlyArray<File>, path?: string) => void
   /** The new project was made: its tab is the project's own, open on Home, as a project with no kept view is. */
   readonly made: (projectId: string) => void
   /** The new project's tab closes, and nothing is made. */
@@ -129,9 +129,14 @@ export const useTabs = (): TabsModel => {
     if (section !== undefined && seeded) store.change(settingsOn(section))
   }, [store, section, seeded])
 
+  const onHome = where.kind === 'home'
   const go = useCallback(
     (id: string | null, places: Readonly<Record<string, Place>>): Promise<void> => {
-      if (id === null) return navigate({ to: '/' })
+      if (id === null) {
+        // Back to the home as it was left, a chat open in it; from the home itself, the home bare: the way back from its chat.
+        const chat = onHome ? undefined : keptStoreOf(client).homeChat()
+        return navigate({ to: '/', ...(chat === undefined ? {} : { search: { chat } }) })
+      }
       const at = places[id] ?? { kind: 'project' }
       switch (at.kind) {
         case 'project':
@@ -142,7 +147,7 @@ export const useTabs = (): TabsModel => {
           return navigate({ to: '/threads/$threadId', params: { threadId: at.threadId } })
       }
     },
-    [navigate, origins],
+    [navigate, origins, onHome, client],
   )
 
   const byId = useMemo(() => new Map((projects ?? []).map((project) => [project.id, project])), [projects])
@@ -236,10 +241,11 @@ export const useTabs = (): TabsModel => {
       store.change((was) => ({ ...was, open: was.open.includes(id) ? was.open : [...was.open, id] }))
       void go(id, places)
     },
-    newProject: (files) => {
+    newProject: (files, path) => {
       drafts.start()
       void navigate({ to: '/new' })
       if (files !== undefined && files.length > 0) void draftActions(services).drop(files)
+      if (path !== undefined) void draftActions(services).addPath(path)
     },
     made: (projectId) => {
       store.change(arrived(projectId, { kind: 'project' }))

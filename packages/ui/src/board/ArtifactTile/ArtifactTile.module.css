@@ -129,11 +129,15 @@
   cursor: pointer;
   transition:
     background-color var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .choice:hover {
   background: var(--signal-fill);
   color: var(--on-signal);
+}
+.choice:active:not(:disabled) {
+  transform: scale(var(--scale-press));
 }
 .choice:focus-visible {
   outline: 2px solid var(--signal);

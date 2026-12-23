@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 
+import { words } from '@althar/words'
+
 import { readPreferences, writePreference } from '../preferences/preferences'
 
 /*
@@ -203,9 +205,9 @@ export const markFile = (platform: NodeJS.Platform, dark: boolean, yours: boolea
 export type TrayItem = { readonly label: string; readonly action: 'open' | 'quit' } | { readonly separator: true }
 
 export const trayItems = (waiting: number): readonly TrayItem[] => {
-  const open = { label: 'Open Althar', action: 'open' } as const
-  const quit = { label: 'Quit Althar', action: 'quit' } as const
+  const open = { label: words.main.app.edge.open, action: 'open' } as const
+  const quit = { label: words.main.app.edge.quit, action: 'quit' } as const
   if (waiting === 0) return [open, { separator: true }, quit]
-  const label = waiting === 1 ? '1 thing waiting on you' : `${waiting} things waiting on you`
+  const label = words.main.app.edge.waiting(waiting)
   return [open, { label, action: 'open' }, { separator: true }, quit]
 }

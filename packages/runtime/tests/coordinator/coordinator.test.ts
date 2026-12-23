@@ -197,21 +197,21 @@ describe('the coordinator loop', () => {
       assert.strictEqual(run?.state, 'succeeded')
       // Each round read a copy of the work as it stood, and the record keeps which code that was; the lead's branch is untouched.
       const snapshots = yield* sql<{ commitSha: string; nodeKey: string }>`
-        SELECT s.commit_sha, n.node_key FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+        SELECT s.commit_sha, n.node_key FROM folder_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
         JOIN nodes n ON n.id = a.node_id ORDER BY s.taken_at`
       assert.deepStrictEqual(
         snapshots.map((snapshot) => snapshot.nodeKey),
         ['review', 'review'],
       )
-      const [workspace] = yield* sql<{ path: string; baseCommit: string }>`SELECT path, base_commit FROM workspaces`
+      const [folder] = yield* sql<{ path: string; baseCommit: string }>`SELECT path, base_commit FROM folders`
       // Beside the task's folder, not in it: `<project>/.review/<task>/<repository>`.
-      const taskFolder = dirname(workspace?.path ?? '')
-      const copy = join(dirname(taskFolder), '.review', basename(taskFolder), basename(workspace?.path ?? ''))
+      const taskFolder = dirname(folder?.path ?? '')
+      const copy = join(dirname(taskFolder), '.review', basename(taskFolder), basename(folder?.path ?? ''))
       const head = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd }).toString().trim()
       assert.strictEqual(head(copy), snapshots.at(-1)?.commitSha)
       // Althar commits nothing on the lead's branch: what is there, the lead committed.
       assert.deepStrictEqual(
-        execFileSync('git', ['log', '--format=%an %s', `${workspace?.baseCommit}..HEAD`], { cwd: workspace?.path })
+        execFileSync('git', ['log', '--format=%an %s', `${folder?.baseCommit}..HEAD`], { cwd: folder?.path })
           .toString()
           .trim()
           .split('\n'),
@@ -281,7 +281,7 @@ describe('the coordinator loop', () => {
       // built: without it, Althar asks.
       const [leadSession] = yield* sql<{ id: string }>`
         SELECT id FROM provider_sessions WHERE thread_id = ${ready?.threadId ?? ''} ORDER BY started_at DESC, rowid DESC LIMIT 1`
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${ready?.taskId ?? ''} LIMIT 1`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${ready?.taskId ?? ''} LIMIT 1`
       writeFileSync(join(worktree?.path ?? '', 'AGAIN.md'), 'Again.\n')
       execFileSync('git', ['-C', worktree?.path ?? '', 'add', 'AGAIN.md'])
       execFileSync('git', [
@@ -540,7 +540,7 @@ describe('the coordinator loop', () => {
       const task = yield* projects.createTask({
         envelope: yield* Runtime.envelope('task.create', {}),
         projectId,
-        title: 'Settle later [lead:finish] [lead:edit]',
+        title: 'Settle later [lead:finish] [lead:edit] [review:wait]',
         draft: true,
       })
       const planId = yield* plans.propose({
@@ -554,13 +554,16 @@ describe('the coordinator loop', () => {
         actorId: actor,
       })
       yield* plans.start(planId, actor)
-      // The review is under way (or, as this reviewer never reports on its own, waiting on the person), and the lead has stopped.
-      yield* until(
-        sql<{ id: string }>`
-          SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-          WHERE n.node_key = 'review' AND a.state IN ('running', 'waiting_attention')`,
-        (rows) => rows.length === 1,
-      )
+      // The review is under way, its reviewer at work until the test reports for it (`[review:wait]`: one that ended its
+      // turn without its report would be reminded, then handed on, racing the report), and the lead has stopped.
+      const reviewing = (iteration: number) =>
+        until(
+          sql<{ id: string }>`
+            SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            WHERE n.node_key = 'review' AND n.iteration = ${iteration} AND a.state = 'running'`,
+          (rows) => rows.length === 1,
+        )
+      yield* reviewing(0)
       yield* sessions.stop(task.threadId)
       yield* until(
         Effect.map(sessions.running(task.threadId), (running) => (running._tag === 'None' ? [running] : [])),
@@ -575,6 +578,12 @@ describe('the coordinator loop', () => {
         }),
         /^Althar has your review\. The lead settles/,
       )
+      // The lead settles, and the review of its fixes passes; its reviewer, at work until then, stops.
+      yield* reviewing(1)
+      assert.match(yield* callTool(reviewer, 'report_review', { verdict: 'pass', summary: 'The change holds.' }), /The change passes/)
+      const [reviewThread] = yield* sql<{ id: string }>`
+        SELECT id FROM threads WHERE task_id = ${task.taskId} AND kind = 'step' AND node_key = 'review'`
+      yield* sessions.stop(reviewThread?.id ?? '')
       const [card] = yield* until(cardsOf(projectId), (cards) => cards[0]?.phase === 'ready')
       assert.deepStrictEqual(
         (yield* results(card?.threadId ?? '')).map((step) => step.step),
@@ -1981,7 +1990,7 @@ describe('a step whose agent stalls or goes round in circles', () => {
         severity: 'warning',
         title: 'Fake codex went quiet again after a fresh start. Stopped.',
         description: 'Start the lead again to carry on.',
-        // The home reads it as something the loop dealt with.
+        // The workspace reads it as something the loop dealt with.
         about: 'stall',
       })
       yield* until(

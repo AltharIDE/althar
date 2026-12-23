@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { words } from '@althar/words'
+
 import type { Assembled, Picture } from './bundle'
 import { readable } from './bundle'
 import { zip } from './zip'
@@ -63,7 +65,7 @@ const refusal = async (response: Response) => {
   } catch {
     // Not JSON.
   }
-  return `It answered ${response.status}.`
+  return words.main.processes.report.answered(response.status)
 }
 
 /** Posts the report to the Worker. */
@@ -81,12 +83,12 @@ export const post = async (
   }).catch((cause: unknown) => {
     throw new NotDelivered(
       cause instanceof Error && cause.name === 'TimeoutError'
-        ? 'Althar’s reports service didn’t answer.'
-        : 'Althar couldn’t reach its reports service.',
+        ? words.main.processes.report.noAnswer
+        : words.main.processes.report.unreachable,
     )
   })
-  if (response.status === 429) throw new NotDelivered('Too many reports in the last minute. Try again in a minute.')
-  if (!response.ok) throw new NotDelivered(`Althar’s reports service didn’t take it. ${await refusal(response)}`)
+  if (response.status === 429) throw new NotDelivered(words.main.processes.report.tooMany)
+  if (!response.ok) throw new NotDelivered(words.main.processes.report.notTaken(await refusal(response)))
   return { kind: 'sent' }
 }
 
@@ -103,14 +105,14 @@ export const zipName = (folder: string, at: Date): string => {
 /** The mail the person sends the zip with: to Althar's address, with what they wrote, cut to what a mailto link holds. */
 export const mailto = (to: string, report: Assembled, file: string): string => {
   const said = report.json.text.length > 1_500 ? `${report.json.text.slice(0, 1_500)}…` : report.json.text
-  const subject = `Althar: ${
+  const subject = words.main.processes.report.subject(
     said
       .split('\n')
       .find((line) => line.trim() !== '')
       ?.trim()
-      .slice(0, 80) ?? 'a problem'
-  }`
-  const body = `${said}\n\n(The report from Althar is in Downloads as ${file}. Attach it to this message.)\n`
+      .slice(0, 80),
+  )
+  const body = `${said}\n\n${words.main.processes.report.attach(file)}\n`
   // An address as it is, where it is a plain one; anything else encoded, so it can't add to the link.
   const address = /^[\w.+-]+@[\w.-]+$/.test(to) ? to : encodeURIComponent(to)
   return `mailto:${address}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`

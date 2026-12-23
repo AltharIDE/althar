@@ -268,10 +268,11 @@ export const freshCopy = (
     const stamp = stampOf(repository, from)
     const asked = yield* Clock.currentTimeMillis
     // Every branch of the remote, so the copy's `git fetch` has them all as of this turn. Pruned only as the person's own git
-    // prunes (`fetch.prune`): the remote's branches here are theirs, and Althar's own reads go by them too.
+    // prunes (`fetch.prune`): the remote's branches here are theirs, and Althar's own reads go by them too. Their FETCH_HEAD
+    // stays theirs: a fetch of Althar's never rewrites it under a `git checkout FETCH_HEAD` of theirs.
     const fetched =
       hosted &&
-      (yield* gitWithin(within, repository, 'fetch', '--quiet', remote).pipe(
+      (yield* gitWithin(within, repository, 'fetch', '--quiet', '--no-write-fetch-head', remote).pipe(
         Effect.as(true),
         Effect.catch((failed) =>
           Effect.as(Effect.logWarning(`Could not fetch ${remote} for the coordinator's copy`, Cause.fail(failed)), false),

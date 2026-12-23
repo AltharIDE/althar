@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { app, autoUpdater as squirrel, BrowserWindow, dialog } from 'electron'
 import updater from 'electron-updater'
 
@@ -83,17 +84,39 @@ export const startUpdates = (
 
 /** The words of the app menu's check, as a dialog says what it found. */
 export const checkText = {
-  current: 'Althar is up to date',
-  currentDetail: (version: string) => `${version} is the newest version.`,
-  downloading: (version: string) => `Althar ${version} is downloading`,
-  downloadingDetail: 'When it’s ready, a line in the window’s bar says so. It installs when you restart Althar or quit it.',
-  ready: (version: string) => `Althar ${version} is ready`,
-  readyDetail: 'Restart now to use it. Otherwise it installs when you quit Althar.',
-  readyWorking: 'Work is running, so Althar won’t restart now. It installs when you quit Althar, or restart once the work is done.',
-  restart: 'Restart',
-  later: 'Later',
-  ok: 'OK',
-  failed: 'Althar couldn’t check for updates',
+  get current() {
+    return words.main.app.updates.current
+  },
+  get currentDetail() {
+    return words.main.app.updates.currentDetail
+  },
+  get downloading() {
+    return words.main.app.updates.downloading
+  },
+  get downloadingDetail() {
+    return words.main.app.updates.downloadingDetail
+  },
+  get ready() {
+    return words.main.app.updates.ready
+  },
+  get readyDetail() {
+    return words.main.app.updates.readyDetail
+  },
+  get readyWorking() {
+    return words.main.app.updates.readyWorking
+  },
+  get restart() {
+    return words.main.app.updates.restart
+  },
+  get later() {
+    return words.main.app.updates.later
+  },
+  get ok() {
+    return words.main.app.updates.ok
+  },
+  get failed() {
+    return words.main.app.updates.failed
+  },
 }
 
 /** The app menu's Check for Updates…: checks now, and says in a dialog what it found, with Restart where an update is ready and nothing runs. */

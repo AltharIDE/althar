@@ -32,10 +32,11 @@ const mark = (brand: Brand) => (
 )
 
 /** The canvas: Tally's sign-in page as the lead drew it in the carousel (CanvasAtWork.tsx), at its second version, split with the brand on its left, the one before it behind, the comment that asked for it answered on it. */
-export function CanvasDrawing() {
+export function CanvasDrawing({ light = false }: { light?: boolean } = {}) {
   return (
     <Stage
       size="mid"
+      light={light}
       label="Tally's sign-in page the lead drew on the canvas, at version 2, split with its brand on the left, with the comment that asked for it answered"
     >
       <div className={s.under} />
@@ -68,9 +69,9 @@ export function CanvasDrawing() {
 
 const WORDS = ['and', 'add', 'Google', 'sign-in', 'next', 'to', 'GitHub']
 
-export function VoiceDrawing() {
+export function VoiceDrawing({ light = false }: { light?: boolean } = {}) {
   return (
-    <Stage size="small" label="Dictating to the coordinator: the words appear as they are said, transcribed on this computer">
+    <Stage size="small" light={light} label="Dictating to the coordinator: the words appear as they are said, transcribed on this computer">
       <div className={s.under} />
       <span className={s.to}>To the coordinator · Tally</span>
       <div className={cx(s.card, s.composer)}>
@@ -107,9 +108,9 @@ const QUEUE = [
   { no: '3', repo: 'docs', pr: '#131', title: 'Document signing in', st: 'Merges after frontend' },
 ]
 
-export function QueueDrawing() {
+export function QueueDrawing({ light = false }: { light?: boolean } = {}) {
   return (
-    <Stage size="small" label="Three changes in merge order: engine in the merge queue, frontend and docs merging after it">
+    <Stage size="small" light={light} label="Three changes in merge order: engine in the merge queue, frontend and docs merging after it">
       <div className={s.under} />
       <div className={s.queue}>
         <span className={s.rail}>
@@ -184,9 +185,9 @@ const FILES = [
   { name: 'opencode.json', line: '"linear": { … }' },
 ]
 
-export function ServersDrawing() {
+export function ServersDrawing({ light = false }: { light?: boolean } = {}) {
   return (
-    <Stage size="small" label="The Linear MCP server, added once, written into each agent's own config file">
+    <Stage size="small" light={light} label="The Linear MCP server, added once, written into each agent's own config file">
       <div className={s.under} />
       <div className={cx(s.card, s.hub, s.lit)}>
         {mark(Brand.Linear)}
@@ -233,9 +234,9 @@ function Meter({ name, value, of, share }: { name: string; value: string; of: st
   )
 }
 
-export function LoadDrawing() {
+export function LoadDrawing({ light = false }: { light?: boolean } = {}) {
   return (
-    <Stage size="small" label="This computer's load: CPU at 63 percent and memory at 19.5 of 32 GB, and what each task takes">
+    <Stage size="small" light={light} label="This computer's load: CPU at 63 percent and memory at 19.5 of 32 GB, and what each task takes">
       <div className={s.under} />
       <div className={cx(s.card, s.load)}>
         <div className={s.meters}>
@@ -263,9 +264,9 @@ const FOLDERS = [
   { name: 'Document the retry contract', why: 'not pushed · kept', size: '2.3 GB', kept: true },
 ]
 
-export function StorageDrawing() {
+export function StorageDrawing({ light = false }: { light?: boolean } = {}) {
   return (
-    <Stage size="small" label="Task folders: 9.5 GB can go now, 7 GB held back because it is not pushed yet">
+    <Stage size="small" light={light} label="Task folders: 9.5 GB can go now, 7 GB held back because it is not pushed yet">
       <div className={s.under} />
       <div className={cx(s.card, s.disk)}>
         <div className={s.diskHead}>

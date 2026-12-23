@@ -113,7 +113,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
   // Only what the settings say of the list, this project and the inks others took: another's change of name draws nothing here.
   const listed = useQuery({ ...read.projects(), select: useCallback((list: ProjectList) => settingsOf(list, projectId), [projectId]) }).data
   const project = listed?.project ?? null
-  // What a home keeps from this window isn't asked of it: its sections say so instead.
+  // What a workspace keeps from this window isn't asked of it: its sections say so instead.
   const rulesRead = useQuery({ ...read.rules(projectId), enabled: canCall(client, 'GetProjectRules') })
   const notes = useQuery({ ...read.notes(projectId), enabled: canCall(client, 'GetProjectNotes') }).data ?? null
 

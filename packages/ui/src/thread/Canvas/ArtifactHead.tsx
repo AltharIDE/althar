@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { BackCrumb } from '../../chrome/BackCrumb/BackCrumb'
 import { TitleBar } from '../../chrome/TitleBar/TitleBar'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -18,22 +20,9 @@ import s from './ArtifactHead.module.css'
  * puts there. The canvas keeps only what floats on it.
  */
 
-export interface ArtifactHeadText {
-  back: string
-  /** The menu of the project's artifacts its name opens. */
-  others: string
-  /** One its chat is still drawing the first version of. */
-  drawing: string
-  /** One whose chat stopped before publishing a first version. */
-  undrawn: string
-}
+export type ArtifactHeadText = Words['kit']['thread']['artifactHead']
 
-export const artifactHeadText: ArtifactHeadText = {
-  back: 'Artifacts',
-  others: 'The project’s artifacts',
-  drawing: 'Drawing',
-  undrawn: 'Not drawn yet',
-}
+export const artifactHeadText: ArtifactHeadText = words.kit.thread.artifactHead
 
 export interface ArtifactHeadArtifact {
   readonly id: string

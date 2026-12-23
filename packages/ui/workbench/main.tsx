@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { Workbench } from './Workbench'
 
 /*
- * A prototype, not the app: three ways for a home to open inside the window
+ * A prototype, not the app: three ways for a workspace to open inside the window
  * rather than in one of its own, drawn from the kit's real components and
  * screens on the demo projects. The bar at the foot swaps them in place.
  * Delete this folder once a direction is picked to build (DESIGN.md).

@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, ModelList, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus } from '../../foundations/vocabulary'
@@ -17,20 +19,11 @@ import s from './WorkCard.module.css'
  * counted at the foot, so a graph that grew on its own says so.
  */
 
-export interface WorkCardText {
-  status: Record<TaskStatus, string>
-  task: (task: string) => string
-  of: (step: number, steps: number) => string
-  lead: string
-  added: (n: number) => string
-}
+export type WorkCardText = Words['kit']['board']['workCard'] & { status: Record<TaskStatus, string> }
 
 export const workCardText: WorkCardText = {
+  ...words.kit.board.workCard,
   status: { ...taskStatusText, [TaskStatus.Stopped]: stoppedByYou },
-  task: (task) => `Task ${task}`,
-  of: (step, steps) => `${step} of ${steps}`,
-  lead: 'Lead',
-  added: (n) => (n === 1 ? '1 step added by rule' : `${n} steps added by rule`),
 }
 
 export interface WorkCardProps {

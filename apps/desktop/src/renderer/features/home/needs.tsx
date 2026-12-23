@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { ReactNode } from 'react'
 
 import { type HomeCall, type HomeTask, issuesWordOf } from '@althar/contracts'
@@ -25,6 +26,7 @@ import {
   readyWordOf,
   shipText,
   standingText,
+  waitsToComeBack,
 } from '../../shared/tasks/standing'
 import { text as stuckText } from '../task/calls/StuckCall'
 import type { ActionFailure } from '../board/useWorkActions'
@@ -43,37 +45,7 @@ import type { ActionFailure } from '../board/useWorkActions'
  * quiet, with what was said where its answers were, until the place is left.
  */
 
-export const needText = {
-  /** A call answered here, as its line then says it: which way, and in a word what was said. */
-  settled: {
-    allowed: 'Allowed',
-    denied: 'Denied',
-    once: 'Once',
-    always: 'Always',
-    never: 'Never',
-    /** Where an always or a never was kept. */
-    keptIn: (project: string) => `kept in ${project}’s rules`,
-    answeredIn: (project: string) => `in ${project}`,
-  },
-  allow: 'Allow once',
-  deny: 'Deny',
-  look: 'Open',
-  review: 'Review',
-  /** A stuck step whose agent is signed out: Settings, at its sign-in, started. */
-  signIn: 'Sign in again',
-  /** An agent's question, opened where it was asked to answer it. */
-  answer: 'Answer',
-  /** A change on its branch alone, by its size. */
-  onBranch: 'On its branch',
-  /** Commits after its last pull request, in none yet, and how big they are. */
-  inNone: (commits: number, add: number, del: number) =>
-    `${commits === 1 ? '1 commit' : `${commits} commits`} in no pull request · +${add} −${del}`,
-  branchSize: (files: number, add: number, del: number) =>
-    files === 0 ? 'Nothing changed on its branch' : `On its branch: ${files === 1 ? '1 file' : `${files} files`}, +${add} −${del}`,
-  /** A review drafted, in a line: whose pull request, and what the draft found. */
-  by: (author: string) => `by ${author}`,
-  findings: (n: number) => (n === 0 ? 'no findings' : n === 1 ? '1 finding' : `${n} findings`),
-}
+export const needText = words.app.projects.needs
 
 /** Something that waits on the person, said once for every place that lists it. */
 export interface Need {
@@ -182,15 +154,25 @@ const unsentBriefOf = (task: HomeTask): string | undefined => {
     : `${change.repository.slice(change.repository.lastIndexOf('/') + 1)} ${change.prefix}${change.number} · ${task.conflictUnsent}`
 }
 
-/** The one next thing a ready task's open pull request needs, where it has one: none for a review, a plain task, a conflict handed back, or checks its lead brought to the person. */
+/**
+ * The one next thing a ready task's open pull request needs, where it has one: none for a review, a plain task, a conflict
+ * handed back, checks its lead brought to the person, or its lead's last work still on its worker.
+ */
 export const nextOf = (task: HomeTask): Next | null =>
   task.afterMerge?.state === 'found'
     ? { kind: 'fix_after_merge', words: task.afterMerge.words }
-    : task.held !== undefined && task.kind !== 'review'
-      ? { kind: 'ship', commits: task.held.commits }
-      : task.kind !== 'change' || task.handedBack != null || task.checksBack != null || task.change === null || task.change.state !== 'open'
-        ? null
-        : standingOf(task.change).next
+    : // Neither Ship nor Merge until its lead's last work comes home from its worker, which its brief says.
+      waitsToComeBack(task)
+      ? null
+      : task.held !== undefined && task.kind !== 'review'
+        ? { kind: 'ship', commits: task.held.commits }
+        : task.kind !== 'change' ||
+            task.handedBack != null ||
+            task.checksBack != null ||
+            task.change === null ||
+            task.change.state !== 'open'
+          ? null
+          : standingOf(task.change).next
 
 /**
  * The calls first, then the tasks that wait on issues to file, those whose lead stopped, then the tasks ready to accept; any in
@@ -272,7 +254,7 @@ export const needsOf = ({
             brief:
               stuck.step === 'publish' && stuck.why !== 'not_connected'
                 ? stuckText.publishing(stuck)
-                : stuckText.what(stuck, agentName(stuck.agentId) || 'The agent'),
+                : stuckText.what(stuck, agentName(stuck.agentId) || needText.theAgent),
             ...((stuck.why === 'signed_out' || stuck.why === 'sign_in_ended') && stuck.agentId !== null ? { signIn: stuck.agentId } : {}),
           },
     ]
@@ -307,7 +289,8 @@ export const needsOf = ({
     if (project === undefined) return []
     const next = nextOf(task)
     // Its conflict not asked of its lead (the person turned that off, say): why, beside the button, never the button alone.
-    const brief = task.checksBack ?? task.handedBack ?? unsentBriefOf(task) ?? briefOf(task)
+    const brief =
+      task.checksBack ?? task.handedBack ?? unsentBriefOf(task) ?? (waitsToComeBack(task) ? task.notInWorkspace : null) ?? briefOf(task)
     const word = readyWordOf(task)
     return [
       {

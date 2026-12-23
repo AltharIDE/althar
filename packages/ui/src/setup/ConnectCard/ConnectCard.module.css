@@ -168,7 +168,7 @@
   text-align: left;
   transition:
     box-shadow var(--fast) var(--ease),
-    transform var(--fast) var(--ease);
+    transform var(--press) var(--ease-out);
 }
 .way:hover {
   box-shadow:

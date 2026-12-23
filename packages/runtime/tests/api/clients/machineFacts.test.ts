@@ -6,9 +6,9 @@ import { removeTreeSync } from '@althar/testing'
 import { Effect } from 'effect'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { machineFacts } from '../../../src/api/clients/homeFolders'
+import { machineFacts } from '../../../src/api/clients/workspaceFolders'
 
-/* What a home's machine says it is, on each system Althar's runtime may run on: a home's welcome shows it. */
+/* What a workspace's machine says it is, on each system Althar's runtime may run on: a workspace's welcome shows it. */
 
 const home = mkdtempSync(join(tmpdir(), 'althar-machine-'))
 afterAll(() => removeTreeSync(home))

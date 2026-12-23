@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -13,25 +15,9 @@ import s from './SignInEnds.module.css'
  * Only the soonest shows; nothing shows while every sign-in is far from its end.
  */
 
-export interface SignInEndsText {
-  /** Whose sign-in ends, and by when as the person reads it, the latest its agent gives: Claude Code’s sign-in ends by Mon 14:00. */
-  ends: (whose: string, when: string) => string
-  ended: (whose: string) => string
-  /** The same, shorter, where the window is narrow and the bar holds other lines too: its account named only in the tooltip. */
-  endsShort: (when: string) => string
-  endedShort: string
-  signIn: string
-  dismiss: string
-}
+export type SignInEndsText = Words['kit']['chrome']['signInEnds']
 
-export const signInEndsText: SignInEndsText = {
-  ends: (whose, when) => `${whose}’s sign-in ends by ${when}`,
-  ended: (whose) => `${whose}’s sign-in has ended`,
-  endsShort: (when) => `Sign-in ends by ${when}`,
-  endedShort: 'Sign-in has ended',
-  signIn: 'Sign in again',
-  dismiss: 'Dismiss',
-}
+export const signInEndsText: SignInEndsText = words.kit.chrome.signInEnds
 
 export type SignInEndsProps = RootProps<
   'output',

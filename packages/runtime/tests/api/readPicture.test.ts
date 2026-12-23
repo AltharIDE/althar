@@ -18,7 +18,7 @@ import { fakeAgents, fakeConnectors, ROOMY } from '../support/support'
 
 /*
  * A picture a thread shows, read by its digest through the API: how a window
- * on another computer, or a phone, draws what the home keeps (`ReadPicture`).
+ * on another computer, or a phone, draws what the workspace keeps (`ReadPicture`).
  */
 
 /** The runtime serving the API over a channel, with an artifact store of the test's own, and a client on the other end. */
@@ -63,7 +63,7 @@ const connected = Effect.gen(function* () {
 })
 
 describe('reading a picture a thread shows', () => {
-  it.live('gives a kept picture’s bytes by its digest, and is a call a home’s other windows and phones may make', () =>
+  it.live('gives a kept picture’s bytes by its digest, and is a call a workspace’s other windows and phones may make', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, keep } = yield* connected

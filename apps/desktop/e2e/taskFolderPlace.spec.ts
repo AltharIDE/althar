@@ -73,7 +73,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     const database = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
     try {
       const path = database
-        .prepare(`SELECT w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id WHERE k.title = ? AND w.kind IS NULL`)
+        .prepare(`SELECT w.path FROM folders w JOIN tasks k ON k.id = w.task_id WHERE k.title = ? AND w.kind IS NULL`)
         .get(TITLE)?.path
       expect(String(path).startsWith(realpathSync(join(drive, 'Althar')))).toBe(true)
     } finally {

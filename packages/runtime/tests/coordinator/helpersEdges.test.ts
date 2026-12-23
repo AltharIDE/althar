@@ -19,6 +19,7 @@ import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import * as Runtime from '../../src/runtime'
 import { Sessions } from '../../src/sessions/sessions'
+import { Tasks } from '../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, settle, until } from '../support/support'
 
@@ -26,7 +27,8 @@ import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, set
  * The edges of a lead's helpers (ADR-087): what start_helper refuses, and
  * why; a writing helper that changes nothing, or leaves its work
  * uncommitted; a result that wakes a lead that stopped, or says nothing;
- * one stopped by the person, said in the thread; and one that
+ * one stopped by the person, said in the thread; one done kept, though its
+ * lead can't be told, until its task settles; and one that
  * can't go on, as its agent won't start, is out of usage, goes before it is
  * done, or can't start again after a restart, its lead hearing at once and
  * woken where it had stopped.
@@ -77,7 +79,7 @@ const opened = (working: string) =>
     const sql = yield* SqlClient.SqlClient
     const [lead] = yield* sql<{ id: string }>`
       SELECT id FROM provider_sessions WHERE thread_id = ${card.threadId} ORDER BY started_at DESC LIMIT 1`
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     const access: ToolAccess = {
       role: 'lead',
       projectId: project.projectId,
@@ -85,7 +87,7 @@ const opened = (working: string) =>
       sessionId: lead?.id ?? '',
       taskId: card.taskId,
     }
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', access }
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', access }
   })
 
 const helperOf = (taskId: string, name: string) =>
@@ -174,7 +176,7 @@ describe('starting a lead’s helper', () => {
       // A change whose folder went has nothing to copy.
       yield* callTool(task.access, 'start_change', { name: 'Gone' })
       const sql = yield* SqlClient.SqlClient
-      const [gone] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId} AND name = 'Gone'`
+      const [gone] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} AND name = 'Gone'`
       git(working, 'worktree', 'remove', '--force', gone?.path ?? '')
       assert.strictEqual(
         yield* callTool(task.access, 'start_helper', { name: 'Copy', brief: 'Look.', change: 'Gone', in_copy: true }),
@@ -183,7 +185,7 @@ describe('starting a lead’s helper', () => {
       assert.lengthOf(yield* helperOf(task.taskId, 'Copy'), 0)
       // The task's first change dropped, there is no worktree to hand one without a change named.
       yield* callTool(task.access, 'stop_helper', { helper: 'Helper' })
-      yield* callTool(task.access, 'remove_part', { part: 'workspace', name: 'althar/add-a-retry', why: 'Done with it.' })
+      yield* callTool(task.access, 'remove_part', { part: 'folder', name: 'althar/add-a-retry', why: 'Done with it.' })
       assert.strictEqual(
         yield* callTool(task.access, 'start_helper', { name: 'First', brief: 'Look.' }),
         'This task has no worktree to hand a helper: take one with add_part first.',
@@ -310,7 +312,10 @@ describe('stopping a lead’s helper', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
-      assert.strictEqual(yield* callTool(task.access, 'stop_helper', { helper: 'Nobody' }), 'No helper "Nobody" is at work on this task.')
+      assert.strictEqual(
+        yield* callTool(task.access, 'stop_helper', { helper: 'Nobody' }),
+        'No helper "Nobody" is at work on this task, or kept to be asked more.',
+      )
       yield* callTool(task.access, 'start_helper', { name: 'Explorer', brief: 'Look around. [lead:explore]' })
       const explorer = yield* helperIn(task.taskId, 'Explorer', 'working')
       // Its turn interrupted, it is still at work: the person stops it.
@@ -352,7 +357,7 @@ describe('a helper’s result', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
-  it.live('ends its agent’s session, though its lead can’t be told', () => {
+  it.live('is kept, its agent’s session with it, though its lead can’t be told, and ends it once its task settles', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -363,9 +368,12 @@ describe('a helper’s result', () => {
         BEGIN SELECT RAISE(ABORT, 'The store refused it.'); END`
       yield* start(task, { name: 'Untold', inCopy: true })
       const untold = yield* helperIn(task.taskId, 'Untold', 'done')
-      yield* until(sessions.running(untold.threadId), Option.isNone, 'its agent’s session to end')
       yield* settle()
       assert.lengthOf(yield* sql`SELECT id FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'Helper "Untold"%'`, 0)
+      // Done, it is kept to be asked more, until its task settles, though its lead never heard of it.
+      assert.isTrue(Option.isSome(yield* sessions.running(untold.threadId)))
+      yield* (yield* Tasks).abandon({ envelope: yield* Runtime.envelope('task.abandon', {}), taskId: task.taskId })
+      yield* until(sessions.running(untold.threadId), Option.isNone, 'its agent’s session to end')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

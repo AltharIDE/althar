@@ -117,7 +117,7 @@ const reasonOf = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.map(Effect.flip(effect), (error) => (error instanceof ApiError ? error.reason : ''))
 
 const LOCAL: PresetParts = {
-  workspace: 'local',
+  folder: 'local',
   checked: 'before',
   end: 'ready',
   shelf: 'board',
@@ -126,7 +126,7 @@ const LOCAL: PresetParts = {
   brief: 'Keep it small.',
 }
 
-const CAREFUL: PresetParts = { ...LOCAL, workspace: 'worktree', end: 'draft', lead: null, brief: '' }
+const CAREFUL: PresetParts = { ...LOCAL, folder: 'worktree', end: 'draft', lead: null, brief: '' }
 
 describe('presets, through the API', () => {
   it.live('lists the built-in ones, and saves the person’s own from a task or from parts, kept to its project or every one', () =>
@@ -168,7 +168,7 @@ describe('presets, through the API', () => {
           ],
         )
         assert.deepStrictEqual(own[0]?.parts, {
-          workspace: 'worktree',
+          folder: 'worktree',
           checked: 'none',
           shelf: 'board',
           lead: null,
@@ -223,7 +223,7 @@ describe('presets, through the API', () => {
         const tuned = yield* prototype
         assert.deepInclude(tuned, { name: 'Prototype', builtin: true, tuned: true })
         assert.deepInclude(tuned?.parts, {
-          workspace: 'worktree',
+          folder: 'worktree',
           checked: 'none',
           end: 'none',
           lead: 'codex/large',
@@ -335,7 +335,7 @@ describe('presets, through the API', () => {
         assert.strictEqual((yield* client.ListPresets({}))[0]?.name, 'Chat')
         // Parts written by another version, which this one can't read, leave it out of the list rather than fail it.
         yield* store(
-          Effect.flatMap(SqlClient.SqlClient, (sql) => sql`UPDATE presets SET parts = '{"workspace":"moon"}' WHERE name = 'Garbled'`),
+          Effect.flatMap(SqlClient.SqlClient, (sql) => sql`UPDATE presets SET parts = '{"folder":"moon"}' WHERE name = 'Garbled'`),
         )
         assert.deepStrictEqual(
           (yield* mine).map((one) => one.name),
@@ -407,7 +407,7 @@ describe('a preset a task’s card offers', () => {
         const [third] = yield* started(made, made.personId, CODEX_ALONE, ['Fix c'], null, 'checkout')
         const offer = yield* offerOn(made, third ?? '')
         assert.deepInclude(offer, { name: 'Local, no review' })
-        assert.deepInclude(offer?.parts, { workspace: 'local', checked: 'none', lead: 'codex/large' })
+        assert.deepInclude(offer?.parts, { folder: 'local', checked: 'none', lead: 'codex/large' })
         // Its ending was the project's, so the preset follows the project's.
         assert.isUndefined(offer?.parts.end)
 
@@ -475,12 +475,12 @@ describe('a preset a task’s card offers', () => {
           assert.deepInclude(offer, { name: 'No review, ready PR' })
 
           // Kept under a name another preset has: refused, and that preset stays as it was.
-          const other = { workspace: 'local', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' } as const
+          const other = { folder: 'local', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' } as const
           yield* client.SavePreset({ commandId: commandId(), name: 'Mine', parts: other })
           const taken = { commandId: commandId(), name: 'mine', parts: offer?.parts, taskId: mine[2], asNew: true }
           assert.strictEqual(yield* refused(client.SavePreset(taken)), 'Another preset is called mine.')
           const listed = yield* client.ListPresets({})
-          assert.deepInclude(listed.find((one) => one.name === 'Mine')?.parts, { workspace: 'local', checked: 'before' })
+          assert.deepInclude(listed.find((one) => one.name === 'Mine')?.parts, { folder: 'local', checked: 'before' })
           assert.isUndefined((yield* offered(mine[2] ?? ''))?.kept)
 
           // Kept by a name of its own: its card says so.
@@ -508,7 +508,7 @@ describe('a preset a task’s card offers', () => {
         yield* made.client.SavePreset({
           commandId: commandId(),
           name: 'Sonnet alone',
-          parts: { workspace: 'worktree', checked: 'none', end: 'none', shelf: 'board', lead: 'codex/small', reviewer: null, brief: '' },
+          parts: { folder: 'worktree', checked: 'none', end: 'none', shelf: 'board', lead: 'codex/small', reviewer: null, brief: '' },
         })
         const small = [{ key: 'implement', agentId: 'codex', model: 'small', skipped: false }] as const
         const held = yield* started(made, made.personId, small, ['Tidy a', 'Tidy b', 'Tidy c'])
@@ -575,7 +575,7 @@ describe('a task’s menu, through the API, with nothing for it to act on', () =
   it.live('moves a task with nothing at work to Local at once, works toward its default branch or one that exists, and drops no move', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, task } = yield* connected
+        const { client, task, store } = yield* connected
         assert.deepStrictEqual(
           yield* client.MoveTask({
             commandId: commandId(),
@@ -594,9 +594,21 @@ describe('a task’s menu, through the API, with nothing for it to act on', () =
         // Nothing waits to move, so there is nothing to call off.
         yield* client.DropMove({ commandId: commandId(), taskId: task.id })
         assert.deepStrictEqual(yield* client.WorkToward({ commandId: commandId(), taskId: task.id, toward: null }), [])
+        // Answered at once, the branch looked for behind the call: the task's thread says why it stays.
+        assert.deepStrictEqual(yield* client.WorkToward({ commandId: commandId(), taskId: task.id, toward: 'release' }), [
+          'Moving to work toward release: the task’s thread says how it went.',
+        ])
+        const notices = store(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ content: string }>`
+              SELECT i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id WHERE t.task_id = ${task.id} AND i.kind = 'notice'`,
+          ),
+        )
+        const said = yield* until(notices, (rows) => rows.some((row) => row.content.includes('Didn’t move')))
         assert.match(
-          yield* refused(client.WorkToward({ commandId: commandId(), taskId: task.id, toward: 'release' })),
-          /has no branch release, on its remote or here\.$/,
+          said.map((row) => String((JSON.parse(row.content) as { title?: unknown }).title)).join('\n'),
+          /^Didn’t move to work toward release: \S+ has no branch release, on its remote or here\.$/m,
         )
       }),
     ),
@@ -801,7 +813,7 @@ describe('an aside, started by the person', () => {
             SqlClient.SqlClient,
             (sql) =>
               sql<{ plain: number; here: number | null }>`
-                SELECT (SELECT count(*) FROM workspaces w WHERE w.task_id = k.id AND w.branched_at IS NOT NULL) = 0 AS plain,
+                SELECT (SELECT count(*) FROM folders w WHERE w.task_id = k.id AND w.branched_at IS NOT NULL) = 0 AS plain,
                   (SELECT json_extract(p.parameters, '$.here') FROM task_plans p WHERE p.task_id = k.id) AS here
                 FROM tasks k WHERE k.id = ${aside.id}`,
           ),
@@ -1017,7 +1029,7 @@ describe('a preset’s parts, on a plan', () => {
     assert.deepStrictEqual(
       planFromPreset(
         proposed({ steps: [LEAD], end: 'none', here: true }),
-        parts({ workspace: 'local', lead: 'claude-code/default', reviewer: 'opencode' }),
+        parts({ folder: 'local', lead: 'claude-code/default', reviewer: 'opencode' }),
       ),
       {
         steps: [
@@ -1038,7 +1050,7 @@ describe('a preset’s parts, on a plan', () => {
       model: null,
       skipped: true,
     })
-    assert.deepStrictEqual(planFromPreset(proposed({ steps: [] }), parts({ checked: 'after', workspace: 'copy' })), {
+    assert.deepStrictEqual(planFromPreset(proposed({ steps: [] }), parts({ checked: 'after', folder: 'copy' })), {
       steps: [{ key: 'review', agentId: 'claude-code', model: null, skipped: true }],
       end: 'draft',
       endChosen: true,

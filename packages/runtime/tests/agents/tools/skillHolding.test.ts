@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { readInstalls, withInstall, writeInstalls } from '@althar/skills'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { install, run } from '../../../../skills/tests/support'
 
@@ -18,8 +18,10 @@ import {
   setToolRoles,
 } from '../../../src/agents/tools/agentTools'
 import { Sessions } from '../../../src/sessions/sessions'
+import { Queries } from '../../../src/read/queries/queries'
+import { Agents, type AgentEntry } from '../../../src/store/instance/config'
 import { turnSkillsOn } from '../../../src/agents/tools/skillSync'
-import { items, lastSession, runtime, sessionMetas, sessionsAsked, task, until } from '../../support/support'
+import { fakeAgents, items, lastSession, runtime, sessionMetas, sessionsAsked, task, until } from '../../support/support'
 
 /*
  * The person's skills as one list, from each place they are kept, and which roles
@@ -267,6 +269,46 @@ describe('the roles and projects a skill is given in', () => {
         // Pressed out in one project only; and another project has no repository skill of this one's.
         assert.deepStrictEqual((yield* heldSkillsFor('coordinator', 'another-project')).agent, [])
       }),
+    ),
+  )
+
+  it.live('lists none turned off for a thread’s role in its composer, by what its SKILL.md calls it as by its folder', () =>
+    Effect.flatMap(
+      Effect.promise(() => setUp()),
+      (paths) => {
+        // Codex keeps the person's in ~/.agents/skills, where `write-docs` calls itself `docs-writer`.
+        const keeping = (entry: AgentEntry): AgentEntry => ({
+          ...entry,
+          definition: { ...entry.definition, skillsKeptIn: () => [join(paths.home, '.agents', 'skills')] },
+        })
+        const agents = Layer.effect(
+          Agents,
+          Effect.gen(function* () {
+            const all = yield* Agents
+            return Agents.of({ list: all.list.map(keeping), get: (id) => Effect.map(all.get(id), keeping) })
+          }),
+        ).pipe(Layer.provide(fakeAgents()))
+        return Effect.gen(function* () {
+          const { task: made } = yield* task()
+          const queries = yield* Queries
+          const listed = Effect.map(queries.agentCommands(made.threadId, 'codex'), (one) => one.commands.map((command) => command.said))
+          assert.deepStrictEqual(yield* listed, ['$docs-writer'])
+          yield* setToolRoles('skill', 'write-docs', ['reviewer'], null)
+          assert.deepStrictEqual(yield* listed, [])
+        }).pipe(
+          Effect.provide(
+            Queries.layer.pipe(
+              Layer.provideMerge(
+                runtime(
+                  ':memory:',
+                  {},
+                  { agentConfigs: { homeDir: paths.home, folder: paths.folder, env: {} }, skills: { root: paths.store }, agents },
+                ),
+              ),
+            ),
+          ),
+        )
+      },
     ),
   )
 

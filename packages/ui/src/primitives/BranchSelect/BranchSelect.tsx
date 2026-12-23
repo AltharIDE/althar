@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type MouseEvent, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -20,26 +22,9 @@ import s from './BranchSelect.module.css'
 export const branchNameable = (name: string) =>
   /^[A-Za-z0-9._/-]+$/.test(name) && !/(^[-/.]|[/.]$|\.\.|\/\/|@\{|\.lock$)/.test(name) && name !== 'HEAD'
 
-export interface BranchSelectText {
-  find: string
-  /** Beside the default branch in the list. */
-  defaultBranch: string
-  /** The last row, for a name the list doesn't have: Create release/0.9.0 from main. */
-  create: string
-  from: (branch: string) => string
-  /** In that row's place, for a name git wouldn't take. */
-  unnameable: string
-  none: (typed: string) => string
-}
+export type BranchSelectText = Words['kit']['primitives']['branchSelect']
 
-export const branchSelectText: BranchSelectText = {
-  find: 'Find or name a branch',
-  defaultBranch: 'default',
-  create: 'Create',
-  from: (branch) => `from ${branch}`,
-  unnameable: 'A branch’s name can’t have spaces, or end in / or .',
-  none: (typed) => `No branch called “${typed}”`,
-}
+export const branchSelectText: BranchSelectText = words.kit.primitives.branchSelect
 
 export interface BranchSelectProps {
   /** What the branch is for; the button's and the list's accessible name: Work toward. */
@@ -143,7 +128,7 @@ export function BranchSelect({
         <button
           type="button"
           // Named with its value, as a list's button is read: Work toward: release/0.8.0.
-          aria-label={`${label}: ${value}`}
+          aria-label={t.named(label, value)}
           disabled={disabled}
           data-state={open ? 'open' : 'closed'}
           className={cx(variant !== 'bare' && s.trigger, variant !== 'bare' && s[variant], s.button, className)}

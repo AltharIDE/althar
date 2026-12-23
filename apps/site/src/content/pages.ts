@@ -98,12 +98,30 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
+  '/docs/asides': {
+    path: '/docs/asides',
+    name: 'Asides',
+    title: 'Asides · Althar docs',
+    description:
+      'Quick side conversations beside a project’s coordinator: starting one, searching across them, how they run off the board, and making one a task.',
+    image: '/og/home.jpg',
+    index: true,
+  },
   '/docs/tasks': {
     path: '/docs/tasks',
     name: 'Tasks and their lead',
     title: 'Tasks and their lead · Althar docs',
     description:
       'What a task is, the lead that owns it, its steps and review, talking to it while it works, the calls it raises, and accepting its work.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/ship': {
+    path: '/docs/ship',
+    name: 'Ship',
+    title: 'Ship · Althar docs',
+    description:
+      'Sending waiting commits up from a task: reviewing only what’s new, choosing how far Ship goes, from push to ready to merged, and shipping stacked changes.',
     image: '/og/home.jpg',
     index: true,
   },
@@ -142,6 +160,26 @@ export const PAGE_META = {
       'What the Althar apps and this site collect, who gets it, how long it’s kept and how to delete it. No accounts, no cookies, no advertising.',
     image: '/og/home.jpg',
     index: true,
+  },
+  '/compare/t3-code': {
+    path: '/compare/t3-code',
+    name: 'Althar vs T3 Code',
+    title: 'Althar vs T3 Code · Althar',
+    description:
+      'T3 Code gives you threads to run; Althar gives you work back, reviewed. What differs and what’s the same, checked against T3 Code’s docs.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  /** A guide: its title and description are its post's own (content/posts/conductorAlternatives.md). */
+  '/compare/conductor-alternatives': {
+    path: '/compare/conductor-alternatives',
+    name: 'The best Conductor alternatives in 2026',
+    title: 'The best Conductor alternatives in 2026 · Althar',
+    description:
+      'Eight apps that run Claude Code, Codex and other agents side by side, each in a worktree of its own: what each does, what it costs, and how to move.',
+    image: '/og/home.jpg',
+    index: true,
+    type: 'article',
   },
   /** What a phone's camera opens from the pairing QR in Althar on a computer, where the phone has no Althar yet: linked from nowhere, kept out of search. */
   '/pair': {

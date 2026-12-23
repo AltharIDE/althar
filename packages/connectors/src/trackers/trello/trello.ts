@@ -142,22 +142,30 @@ const labelsOf = (labels: Card['labels']): ReadonlyArray<string> =>
 const dayOf = (due: string | null | undefined): string | null =>
   due == null || Number.isNaN(Date.parse(due)) ? null : new Date(due).toISOString().slice(0, 10)
 
+/** When a card was made: its id's first eight hex digits are the Unix seconds; undefined for an id that isn't one of Trello's. */
+export const madeAt = (id: string): string | undefined =>
+  /^[0-9a-f]{24}$/i.test(id) ? new Date(Number.parseInt(id.slice(0, 8), 16) * 1000).toISOString() : undefined
+
 /** A card, on its list and board. */
-const issueOf = (card: Card, list: List, board: Board): Issue => ({
-  id: card.id,
-  ref: card.shortLink,
-  key: card.shortLink,
-  title: card.name,
-  body: card.desc ?? '',
-  url: card.url,
-  status: { name: list.name, category: cardCategory(card, list, board) },
-  priority: null,
-  assignees: (card.members ?? []).map(personOf),
-  labels: labelsOf(card.labels),
-  container: board.name,
-  updatedAt: card.dateLastActivity,
-  due: dayOf(card.due),
-})
+const issueOf = (card: Card, list: List, board: Board): Issue => {
+  const createdAt = madeAt(card.id)
+  return {
+    id: card.id,
+    ref: card.shortLink,
+    key: card.shortLink,
+    title: card.name,
+    body: card.desc ?? '',
+    url: card.url,
+    status: { name: list.name, category: cardCategory(card, list, board) },
+    priority: null,
+    assignees: (card.members ?? []).map(personOf),
+    labels: labelsOf(card.labels),
+    container: board.name,
+    updatedAt: card.dateLastActivity,
+    ...(createdAt === undefined ? {} : { createdAt }),
+    due: dayOf(card.due),
+  }
+}
 
 /** The status a search narrows to by a list's name: the one name asked, alone; any other narrowing of status is Althar's, after. */
 const oneList = (status: IssueQuery['status']): string | undefined =>
@@ -658,6 +666,7 @@ export const makeTrello = (options: AdapterOptions): Tracker => {
             labels: labelsOf(card.labels),
             container: null,
             updatedAt: card.dateLastActivity ?? new Date(now).toISOString(),
+            createdAt: madeAt(card.id) ?? new Date(now).toISOString(),
             due: dayOf(card.due),
           })),
         )

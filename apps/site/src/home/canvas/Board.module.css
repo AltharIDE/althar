@@ -1,0 +1,81 @@
+/* The canvas's pieces (Board.tsx): boards, cursors, a sticky note, chips, arrows drawn by hand, the floor. */
+
+.board, .cursor, .note, .chip, .scrawl { position: absolute; }
+.cursor, .chip, .scrawl { pointer-events: none; }
+
+/* A board: white, a hairline round it and a soft shadow under it, laid down a little turned, drifting as the phone's notes do.
+   Pointed at, it comes into focus and shows its other way where it has one; the pointer sliding over it pushes it as a card on a desk (push.ts), and the one pushed stays on top. */
+.board { z-index: 2; margin: 0; transform: rotate(var(--turn, 0deg)); filter: blur(var(--blur, 0px)); animation: drift 9s ease-in-out infinite; transition: filter 300ms var(--ease-out); }
+.board[data-pushed], .note[data-pushed] { z-index: 7; }
+.sheet { position: relative; overflow: hidden; container-type: inline-size; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.07), 0 4px 10px -6px rgba(20, 24, 60, 0.14), 0 22px 44px -22px rgba(20, 24, 60, 0.36); }
+.picture { display: block; width: 100%; height: auto; object-fit: cover; object-position: top; }
+.then { position: absolute; inset: 0; opacity: 0; transition: opacity var(--enter) var(--ease); }
+@keyframes drift { 50% { translate: 0 -6px; } }
+@media (hover: hover) and (pointer: fine) {
+  .board:hover { z-index: 6; filter: none; }
+  .board:hover .then { opacity: 1; }
+}
+
+/* Selected: a cobalt line round it, a handle at each corner, its name over it. */
+.board[data-selected] .sheet, .board[data-selected]:hover .sheet { box-shadow: 0 0 0 1.5px var(--cobalt), 0 4px 10px -6px rgba(20, 24, 60, 0.14), 0 22px 44px -22px rgba(20, 24, 60, 0.36); }
+.handles i { position: absolute; width: 9px; height: 9px; border: 1.5px solid var(--cobalt); border-radius: 2.5px; background: #fff; }
+.handles i:nth-child(1) { top: -4.5px; left: -4.5px; }
+.handles i:nth-child(2) { top: -4.5px; right: -4.5px; }
+.handles i:nth-child(3) { bottom: -4.5px; left: -4.5px; }
+.handles i:nth-child(4) { right: -4.5px; bottom: -4.5px; }
+.label { position: absolute; bottom: calc(100% + 9px); left: -1px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 8px; font-size: 13px; font-weight: 600; letter-spacing: -0.005em; white-space: nowrap; color: #fff; background: var(--cobalt); box-shadow: 0 8px 18px -10px rgba(30, 40, 160, 0.6); }
+
+/* A cursor: its arrow in its owner's colour, their name under it; wandering a little while it rests. */
+.cursor { --who: #141417; z-index: 8; width: 0; height: 0; animation: wander 8s ease-in-out infinite; }
+/* Yours follows the pointer over the wall (Wall.tsx), and goes back to where it rested once the pointer leaves. */
+.cursor[data-who='you'] { transition: transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.cursor[data-follow] { z-index: 9; animation: none; transition: none; }
+.cursor[data-who='ana'] { --who: #7a3ff0; }
+.cursor[data-who='agent'] { --who: var(--cobalt); }
+.cursor svg { position: absolute; top: -3px; left: -4px; width: 26px; height: 26px; overflow: visible; filter: drop-shadow(0 2px 3px rgba(10, 10, 30, 0.22)); }
+.cursor path { fill: var(--who); stroke: #fff; stroke-width: 1.7; stroke-linejoin: round; }
+.name { position: absolute; top: 21px; left: 15px; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; white-space: nowrap; color: #fff; background: var(--who); box-shadow: 0 6px 14px -8px rgba(10, 10, 30, 0.5); }
+.name svg { position: static; flex: none; width: 15px; height: 15px; padding: 2px; border-radius: 50%; background: #fff; filter: none; }
+@keyframes wander {
+  30% { translate: 7px -5px; }
+  65% { translate: -6px 6px; }
+}
+
+/* A sticky note, in cobalt, signed. */
+.note { z-index: 3; display: grid; align-content: space-between; aspect-ratio: 1; margin: 0; padding: 18px 18px 14px; border-radius: 8px; color: #fff; background: var(--cobalt); box-shadow: 0 3px 8px -4px rgba(20, 30, 120, 0.25), 0 24px 44px -22px rgba(20, 30, 160, 0.55); transform: rotate(var(--turn, 0deg)); filter: blur(var(--blur, 0px)); animation: drift 9s ease-in-out infinite; }
+@media (hover: hover) and (pointer: fine) {
+  .note:hover { z-index: 6; }
+}
+.note p { font-size: clamp(14px, 1.2vw, 17px); font-weight: 600; line-height: 1.3; letter-spacing: -0.012em; text-wrap: balance; }
+.note figcaption { justify-self: end; font-size: 13px; font-weight: 500; opacity: 0.82; }
+
+/* A comment, as a chip in its author's colour. */
+.chip { --c: #fff; --bg: var(--cobalt); z-index: 4; padding: 7px 12px; border-radius: 9px; font-size: clamp(13px, 1.1vw, 15.5px); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; white-space: nowrap; color: var(--c); background: var(--bg); box-shadow: 0 10px 20px -12px rgba(20, 20, 40, 0.4); transform: rotate(var(--turn, 0deg)); filter: blur(var(--blur, 0px)); }
+.chip[data-tone='lilac'] { --c: #4f23c9; --bg: #e7e0ff; }
+.chip[data-tone='sand'] { --c: #6e4508; --bg: #f5e6c4; }
+.chip[data-tone='mint'] { --c: #1d6334; --bg: #d9efdf; }
+
+/* An arrow drawn by hand, in ink. */
+.scrawl { z-index: 3; overflow: visible; transform: rotate(var(--turn, 0deg)); filter: blur(var(--blur, 0px)); }
+.scrawl path { fill: none; stroke: var(--t-1); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.scrawl marker path { stroke-width: 2.4; }
+
+/* The floor: rounded diamonds in rows, fading out at its edges. */
+.floor { position: absolute; inset: 0; z-index: 0; pointer-events: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='56'%3E%3Cg fill='%23e8e4da' stroke='%23e8e4da' stroke-width='9' stroke-linejoin='round'%3E%3Cpath d='M48 11 81 28 48 45 15 28Z'/%3E%3Cpath d='M0 -17 33 0 0 17 -33 0Z'/%3E%3Cpath d='M96 -17 129 0 96 17 63 0Z'/%3E%3Cpath d='M0 39 33 56 0 73 -33 56Z'/%3E%3Cpath d='M96 39 129 56 96 73 63 56Z'/%3E%3C/g%3E%3C/svg%3E"); background-position: center; background-size: 96px 56px; -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 35%, transparent 100%); mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 35%, transparent 100%); }
+
+/* The type a direction is set in, and the colours it keeps. */
+.swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px; }
+.swatches span { display: grid; gap: 2px; }
+.swatches i { aspect-ratio: 1 / 1.15; margin-bottom: 4px; border-radius: 7px; background: var(--sw); box-shadow: inset 0 0 0 1px rgba(20, 20, 28, 0.08); }
+.swatches b { font-size: 11.5px; font-weight: 600; color: var(--t-1); }
+.swatches code { font: 10.5px var(--mono); color: var(--t-3); }
+/* On a narrow board, the swatches stand in rows, each its colour beside its name. */
+@container (max-width: 190px) {
+  .swatches { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .swatches span { grid-template-columns: 30px minmax(0, 1fr); column-gap: 9px; align-items: center; }
+  .swatches i { grid-row: span 2; aspect-ratio: 1; margin: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board, .note, .cursor { animation: none; transition: none; }
+}

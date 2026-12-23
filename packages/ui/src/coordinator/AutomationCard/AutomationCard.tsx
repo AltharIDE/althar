@@ -1,5 +1,8 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -36,6 +39,10 @@ export interface AutomationChoice {
   label: string
   /** Quieter words after it in the menu. */
   hint?: string
+  /** The group it is drawn in, under a small heading of this name, the groups in the order they first come; those in none come first, under the menu's own name. */
+  group?: string
+  /** Picking it asks for a label first, in place under the row, which it is chosen with (`onLabelChange`); the menu never shows it as the one it is on. */
+  asks?: 'label'
 }
 
 /** Days of the week and a time, as "Another time…" sets them: days as ISO numbers them, 1 for Monday; the time on a 24-hour clock, 09:00. */
@@ -51,99 +58,9 @@ export interface AutomationPick {
   owner: string
 }
 
-export interface AutomationCardText {
-  /** What it is, and whose: Automation · Kestrel, or Automation, changed · Kestrel. */
-  kicker: (project: string, changed: boolean) => string
-  promptLabel: string
-  /** In the prompt's place while it says nothing yet. */
-  promptPlaceholder: string
-  /** Under the prompt, where it says nothing and must. */
-  promptMissing: string
-  edit: string
-  done: string
-  when: string
-  lead: string
-  review: string
-  ends: string
-  /** The menus' names. */
-  whenMenu: string
-  endsMenu: string
-  /** The When menu's last item: days and a time of the person's own. */
-  another: string
-  days: string
-  /** Each day's toggle, from Monday, and its whole name. */
-  dayShort: readonly string[]
-  dayNames: readonly string[]
-  at: string
-  time: string
-  set: string
-  cancel: string
-  noDays: string
-  /** When's note: when it runs next. */
-  next: (next: string) => string
-  /** Said before an old value, struck through, to a screen reader. */
-  was: string
-  none: string
-  addReviewer: string
-  skip: string
-  leadOwner: string
-  reviewOwner: string
-  /** The foot, proposed: nothing runs yet. */
-  proposed: string
-  /** The foot, changed while on: from when the change holds, where that is known. */
-  holds: (next: string | null) => string
-  /** The foot, changed in a way that needs turning on again. */
-  again: string
-  limits: string
-  hideLimits: string
-  tryOnce: string
-  turnOn: string
-  /** The button on a changed card: the automation exists, so it is updated. */
-  update: string
-  undo: string
-  open: string
-}
+export type AutomationCardText = Words['kit']['coordinator']['automationCard']
 
-export const automationCardText: AutomationCardText = {
-  kicker: (project, changed) => `Automation${changed ? ', changed' : ''} · ${project}`,
-  promptLabel: 'What each run is asked',
-  promptPlaceholder: 'What should each run do?',
-  promptMissing: 'Say what each run should do first.',
-  edit: 'Edit',
-  done: 'Done',
-  when: 'When',
-  lead: 'Lead',
-  review: 'Review',
-  ends: 'Ends in',
-  whenMenu: 'When it runs',
-  endsMenu: 'What each run ends in',
-  another: 'Another time…',
-  days: 'Days',
-  dayShort: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-  dayNames: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
-  at: 'at',
-  time: 'Time',
-  set: 'Done',
-  cancel: 'Cancel',
-  noDays: 'Pick a day first',
-  next: (next) => `next ${next}`,
-  was: 'was',
-  none: 'None',
-  addReviewer: 'Add a reviewer',
-  skip: 'Skip',
-  leadOwner: 'Lead for each run',
-  reviewOwner: 'Reviewer for each run',
-  proposed: 'Off',
-  holds: (next) => (next === null ? 'Holds from its next run.' : `Holds from its next run, ${next}.`),
-  again: 'Off until you update it',
-  limits: 'Its limits',
-  hideLimits: 'Hide its limits',
-  tryOnce: 'Try it once now',
-  turnOn: 'Turn on',
-  update: 'Update',
-  undo: 'Undo',
-  open: 'Open in Automations',
-}
+export const automationCardText: AutomationCardText = words.kit.coordinator.automationCard
 
 /** A row's review: none, or a reviewer in the picker; added and skipped where the consumer can. */
 export interface AutomationReview {
@@ -185,6 +102,10 @@ export type AutomationCardProps = RootProps<
     /** Days and a time of the person's own, from "Another time…", starting from these. Without it, the menu doesn't offer one. */
     time?: AutomationTime
     onTimeChange?: (time: AutomationTime) => void
+    /** The label a choice that asks for one (`asks`) starts from: the one it is on. */
+    label?: string
+    /** A choice that asks for a label, chosen with the label set. Without it, the menu doesn't offer those choices. */
+    onLabelChange?: (value: string, label: string) => void
     /** Who leads each run, and reviews it: the consumer's model picker. */
     picker: (pick: AutomationPick) => ReactNode
     leadWas?: string
@@ -209,12 +130,6 @@ export type AutomationCardProps = RootProps<
 >
 
 const DAYS = [1, 2, 3, 4, 5, 6, 7] as const
-
-/** When it runs next, without the time When already says: "tonight at 2:00" under "Every night at 2:00" is "tonight". */
-function nextWithout(next: string, when: string): string {
-  const at = / at \d{1,2}:\d{2}$/.exec(next)?.[0]
-  return at !== undefined && when.endsWith(at) ? next.slice(0, -at.length) : next
-}
 
 /** An old value, struck through, said as what it was. */
 function Was({ value, t }: { value: string; t: AutomationCardText }) {
@@ -241,7 +156,17 @@ function Row({ icon, label, who, why, act }: { icon: IconName; label: string; wh
   )
 }
 
-/** One of a few words, from a menu drawn as the plan card's pickers are; without a way to change it, the words alone. */
+/** A menu's choices by their group, the groups in the order they first come: those in none first. */
+const groupsOf = (options: readonly AutomationChoice[]) => {
+  const groups = new Map<string | undefined, AutomationChoice[]>([[undefined, []]])
+  for (const option of options) groups.set(option.group, [...(groups.get(option.group) ?? []), option])
+  return [...groups].flatMap(([name, choices]) => (choices.length === 0 ? [] : [{ name, choices }]))
+}
+
+/**
+ * One of a few words, from a menu drawn as the plan card's pickers are; without a way to change it, the words alone.
+ * Choices in groups are drawn under a small heading each, apart; one that asks for more, at the end of its group.
+ */
 function Pick({
   label,
   value,
@@ -249,23 +174,30 @@ function Pick({
   onChange,
   another,
   onAnother,
+  onAsk,
 }: {
   label: string
   value: string
   options: readonly AutomationChoice[]
   onChange?: (value: string) => void
-  /** A last item that opens something of its own. */
+  /** A last item of those in no group, that opens something of its own. */
   another?: string
   onAnother?: () => void
+  /** A choice that asks for more was picked: by its value. Without it, those choices aren't offered. */
+  onAsk?: (value: string) => void
 }) {
-  const shown = options.find((option) => option.value === value)?.label ?? value
-  // Picking "Another time…" takes focus on to what it opens, not back to the button.
+  const shown = options.find((option) => option.value === value && option.asks === undefined)?.label ?? value
+  // Picking "Another time…", or a choice that asks for more, takes focus on to what it opens, not back to the button.
   const away = useRef(false)
   if (onChange === undefined) return <span className={s.plain}>{shown}</span>
+  const opens = (open: () => void) => () => {
+    away.current = true
+    open()
+  }
   return (
     <Menu
       label={label}
-      width={300}
+      width={320}
       returnFocus={() => {
         const back = !away.current
         away.current = false
@@ -277,26 +209,29 @@ function Pick({
         </ActionButton>
       }
     >
-      <MenuRadioGroup label={label} value={value} onChange={onChange}>
-        {options.map((option) => (
-          <MenuRadioItem key={option.value} value={option.value} {...(option.hint === undefined ? {} : { hint: option.hint })}>
-            {option.label}
-          </MenuRadioItem>
-        ))}
-      </MenuRadioGroup>
-      {another !== undefined && onAnother !== undefined && (
-        <>
-          <MenuSeparator />
-          <MenuItem
-            onSelect={() => {
-              away.current = true
-              onAnother()
-            }}
-          >
-            {another}
-          </MenuItem>
-        </>
-      )}
+      {groupsOf(options).map(({ name, choices }, i) => (
+        <Fragment key={name ?? ''}>
+          {i > 0 && <MenuSeparator />}
+          <MenuRadioGroup label={name ?? label} value={value} onChange={onChange}>
+            {choices.map((option) =>
+              option.asks === undefined ? (
+                <MenuRadioItem key={option.value} value={option.value} {...(option.hint === undefined ? {} : { hint: option.hint })}>
+                  {option.label}
+                </MenuRadioItem>
+              ) : (
+                onAsk !== undefined && (
+                  <MenuItem key={option.value} onSelect={opens(() => onAsk(option.value))}>
+                    {option.label}
+                  </MenuItem>
+                )
+              ),
+            )}
+            {name === undefined && another !== undefined && onAnother !== undefined && (
+              <MenuItem onSelect={opens(onAnother)}>{another}</MenuItem>
+            )}
+          </MenuRadioGroup>
+        </Fragment>
+      ))}
     </Menu>
   )
 }
@@ -376,6 +311,79 @@ function AnotherTime({
       {missing && (
         <span className={s.anotherError}>
           <FieldError id={errorId}>{t.noDays}</FieldError>
+        </span>
+      )}
+    </li>
+  )
+}
+
+/** A label of the person's own, for a choice that asks one, set in place under When: the label, and Done. */
+function AnotherLabel({
+  start,
+  onSet,
+  onCancel,
+  t,
+}: {
+  start: string
+  onSet: (label: string) => void
+  onCancel: () => void
+  t: AutomationCardText
+}) {
+  const [label, setLabel] = useState(start)
+  const [missing, setMissing] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+  useEffect(() => {
+    field.current?.focus()
+  }, [])
+  const set = () => {
+    if (label.trim() === '') {
+      setMissing(true)
+      field.current?.focus()
+      return
+    }
+    onSet(label.trim())
+  }
+  return (
+    <li
+      className={s.another}
+      /* its Escape, not a panel's round it */
+      data-own-escape=""
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }}
+    >
+      <Field
+        ref={field}
+        aria-label={t.label}
+        placeholder={t.label}
+        className={s.labelField}
+        value={label}
+        maxLength={100}
+        invalid={missing}
+        aria-describedby={missing ? errorId : undefined}
+        onChange={(event) => {
+          setLabel(event.target.value)
+          if (event.target.value.trim() !== '') setMissing(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return
+          event.preventDefault()
+          set()
+        }}
+      />
+      <span className={s.anotherEnd}>
+        <LinkButton onClick={onCancel}>{t.cancel}</LinkButton>
+        <Button size="small" onClick={set}>
+          {t.set}
+        </Button>
+      </span>
+      {missing && (
+        <span className={s.anotherError}>
+          <FieldError id={errorId}>{t.noLabel}</FieldError>
         </span>
       )}
     </li>
@@ -510,6 +518,8 @@ export function AutomationCard({
   whenWas,
   time,
   onTimeChange,
+  label,
+  onLabelChange,
   picker,
   leadWas,
   review,
@@ -529,7 +539,9 @@ export function AutomationCard({
 }: AutomationCardProps) {
   const t = { ...automationCardText, ...text }
   const [limitsShown, setLimitsShown] = useState(false)
+  // What opens in place under When: days and a time, or a label for the choice that asks one, by its value.
   const [another, setAnother] = useState(false)
+  const [asking, setAsking] = useState<string | null>(null)
   const kept = stage === 'kept'
   return (
     <div className={cx(l.launch, s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
@@ -562,14 +574,30 @@ export function AutomationCard({
               value={whenValue}
               options={when}
               {...(onWhenChange === undefined ? {} : { onChange: onWhenChange })}
-              {...(onTimeChange === undefined || time === undefined ? {} : { another: t.another, onAnother: () => setAnother(true) })}
+              {...(onTimeChange === undefined || time === undefined
+                ? {}
+                : {
+                    another: t.another,
+                    onAnother: () => {
+                      setAsking(null)
+                      setAnother(true)
+                    },
+                  })}
+              {...(onLabelChange === undefined
+                ? {}
+                : {
+                    onAsk: (value: string) => {
+                      setAnother(false)
+                      setAsking(value)
+                    },
+                  })}
             />
           }
           why={
             whenWas !== undefined ? (
               <Was value={whenWas} t={t} />
             ) : next !== undefined ? (
-              t.next(nextWithout(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))
+              t.next(t.untimed(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))
             ) : undefined
           }
         />
@@ -581,6 +609,17 @@ export function AutomationCard({
             onSet={(chosen) => {
               setAnother(false)
               onTimeChange(chosen)
+            }}
+          />
+        )}
+        {asking !== null && onLabelChange !== undefined && (
+          <AnotherLabel
+            start={label ?? ''}
+            t={t}
+            onCancel={() => setAsking(null)}
+            onSet={(chosen) => {
+              setAsking(null)
+              onLabelChange(asking, chosen)
             }}
           />
         )}
@@ -665,24 +704,9 @@ export function AutomationCard({
 
 /* ---- once it is on: a line ----------------------------------------------------------------- */
 
-export interface AutomationNoteText {
-  /** After its name: it is on, and when it runs next where that is known. */
-  on: (next: string | null) => string
-  paused: string
-  deleted: string
-  open: string
-  turnOff: string
-  turnOn: string
-}
+export type AutomationNoteText = Words['kit']['coordinator']['automationNote']
 
-export const automationNoteText: AutomationNoteText = {
-  on: (next) => (next === null ? 'is on.' : `is on. It runs next ${next}.`),
-  paused: 'is paused.',
-  deleted: 'was deleted.',
-  open: 'Open in Automations',
-  turnOff: 'Turn off',
-  turnOn: 'Turn on',
-}
+export const automationNoteText: AutomationNoteText = words.kit.coordinator.automationNote
 
 export type AutomationNoteProps = RootProps<
   'p',
@@ -703,13 +727,12 @@ export type AutomationNoteProps = RootProps<
 /** An automation the conversation made, once it is on, paused or deleted: one line, with what can still be done to it. */
 export function AutomationNote({ name, state, next, onOpen, onTurnOff, onTurnOn, text, className, ...rest }: AutomationNoteProps) {
   const t = { ...automationNoteText, ...text }
-  const words = state === 'on' ? t.on(next ?? null) : state === 'paused' ? t.paused : t.deleted
+  const named = <b className={cx(s.name, state === 'deleted' && s.gone)}>{name}</b>
+  const line = state === 'on' ? t.on(named, next ?? null) : state === 'paused' ? t.paused(named) : t.deleted(named)
   return (
     <p className={cx(s.folded, className)} data-rhythm={Rhythm.Fold} {...rest}>
       <Icon name="automation" size={14} className={s.glyph} />
-      <span>
-        <b className={cx(s.name, state === 'deleted' && s.gone)}>{name}</b> {words}
-      </span>
+      <span>{inOrder(line)}</span>
       {state !== 'deleted' && onOpen !== undefined && <LinkButton onClick={onOpen}>{t.open}</LinkButton>}
       {state === 'on' && onTurnOff !== undefined && <LinkButton onClick={onTurnOff}>{t.turnOff}</LinkButton>}
       {state === 'paused' && onTurnOn !== undefined && <LinkButton onClick={onTurnOn}>{t.turnOn}</LinkButton>}
@@ -719,25 +742,9 @@ export function AutomationNote({ name, state, next, onOpen, onTurnOff, onTurnOn,
 
 /* ---- the coordinator asks: resume it, or run it now ----------------------------------------- */
 
-export interface AutomationAskText {
-  kicker: (project: string) => string
-  resume: (name: ReactNode) => ReactNode
-  run: (name: ReactNode) => ReactNode
-  resumeButton: string
-  runButton: string
-  resumed: string
-  started: string
-}
+export type AutomationAskText = Words['kit']['coordinator']['automationAsk']
 
-export const automationAskText: AutomationAskText = {
-  kicker: (project) => `Automation · ${project}`,
-  resume: (name) => <>Resume {name}?</>,
-  run: (name) => <>Run {name} now?</>,
-  resumeButton: 'Resume',
-  runButton: 'Run now',
-  resumed: 'Resumed.',
-  started: 'Started a run.',
-}
+export const automationAskText: AutomationAskText = words.kit.coordinator.automationAsk
 
 export type AutomationAskProps = RootProps<
   'div',
@@ -792,7 +799,7 @@ export function AutomationAsk({
     <AskCard
       icon="automation"
       kicker={t.kicker(project)}
-      what={ask === 'resume' ? t.resume(named) : t.run(named)}
+      what={inOrder(ask === 'resume' ? t.resume(named) : t.run(named))}
       className={className}
       data-rhythm={Rhythm.Card}
       {...rest}

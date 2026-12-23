@@ -5,7 +5,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 import { States } from '../../storybook/States'
 import { type UpdateKind, type UpdateRow, Updates } from './Updates'
 
-/* Althar's own update, a home's and its workers', as the window's bar gathers them under one glyph. */
+/* Althar's own update, a workspace's and its workers', as the window's bar gathers them under one glyph. */
 
 const restart = fn()
 const ALTHAR: UpdateRow = {
@@ -17,7 +17,7 @@ const ALTHAR: UpdateRow = {
   hides: true,
 }
 const HOME: UpdateRow = {
-  kind: 'home',
+  kind: 'workspace',
   tone: 'offer',
   title: 'runner-1 can update to 0.3.0',
   line: 'runner-1 restarts once, in a minute or two.',
@@ -74,10 +74,10 @@ export const Open: Story = {
   },
 }
 
-/** In a window on another computer's home: that home's update too, between Althar's and its workers'. */
-export const OnAHome: Story = { args: { rows: [ALTHAR, HOME, WORKERS], open: true } }
+/** In a window on another computer's workspace: that workspace's update too, between Althar's and its workers'. */
+export const OnAWorkspace: Story = { args: { rows: [ALTHAR, HOME, WORKERS], open: true } }
 
-/** Under way: the glyph turns; the home's steps, the workers' count. */
+/** Under way: the glyph turns; the workspace's steps, the workers' count. */
 export const UnderWay: Story = {
   args: {
     open: true,
@@ -121,6 +121,31 @@ export const TasksRunningHere: Story = {
   },
 }
 
+/**
+ * Told, its worker said it waits, with no task of its workspace's there: never "Getting", which it isn't; what it waits for, and
+ * Update anyway, which stops it.
+ */
+export const WaitsOnItsWorker: Story = {
+  args: {
+    open: true,
+    rows: [
+      {
+        ...WORKERS,
+        tone: 'quiet',
+        title: 'hermes-box updates once it’s free',
+        line: 'Something still runs on it.',
+        who: 'hermes-box',
+        end: { kind: 'press', label: 'Update anyway', onPress: fn() },
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await expect(body.queryByText(/Getting/u)).toBeNull()
+    await expect(body.getByRole('button', { name: 'Update anyway' })).toBeTruthy()
+  },
+}
+
 /** What stopped leads, in the danger colour, each with Try again; the glyph is the problem mark. */
 export const Failed: Story = {
   args: {
@@ -145,7 +170,7 @@ export const Failed: Story = {
   },
 }
 
-/** A home's restart stops its tasks: asked in its row first. */
+/** A workspace's restart stops its tasks: asked in its row first. */
 export const AsksFirst: Story = {
   args: {
     open: true,

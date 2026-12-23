@@ -40,6 +40,9 @@
 .row:hover {
   background: var(--hover-paper);
 }
+.row:has(> .open:active:not(:disabled)) {
+  background: var(--pressed-paper);
+}
 .row:has(> .open:focus-visible) {
   box-shadow: inset 0 0 0 1.5px var(--focus, currentColor);
 }
@@ -99,7 +102,12 @@
 .act {
   flex: none;
   opacity: 0;
-  transition: opacity var(--fast) var(--ease);
+  /* the button's own hover and press kept beside the fade */
+  transition:
+    opacity var(--fast) var(--ease),
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .row:hover > .act,
 .row:focus-within > .act {

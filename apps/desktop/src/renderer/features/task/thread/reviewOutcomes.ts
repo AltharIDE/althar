@@ -1,6 +1,7 @@
 import { useQueries } from '@tanstack/react-query'
 
 import type { TaskFinding, ThreadItem } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { useServices } from '../../../data/Services'
 
@@ -11,11 +12,7 @@ import { useServices } from '../../../data/Services'
  * as settling a review changes them.
  */
 
-export const outcomeText = {
-  fixed: (n: number) => `${n} fixed`,
-  declined: (n: number) => `${n} declined`,
-  open: (n: number) => `${n} open`,
-}
+export const outcomeText = words.app.task.reviewOutcomes
 
 /** A review's findings, settled, in words: none until the lead has settled one, then what became of each, and what is left open. */
 export const outcomeOf = (findings: ReadonlyArray<Pick<TaskFinding, 'state'>>): string | undefined => {
@@ -24,11 +21,11 @@ export const outcomeOf = (findings: ReadonlyArray<Pick<TaskFinding, 'state'>>): 
   const declined = count('set_aside')
   const open = count('open')
   if (fixed + declined === 0) return undefined
-  return [
+  return outcomeText.all([
     ...(fixed > 0 ? [outcomeText.fixed(fixed)] : []),
     ...(declined > 0 ? [outcomeText.declined(declined)] : []),
     ...(open > 0 ? [outcomeText.open(open)] : []),
-  ].join(', ')
+  ])
 }
 
 /** The reviews in a task's thread that found something, by their report: whose findings may have been settled. */

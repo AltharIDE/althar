@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { applyStaged, commitReadyRelease, recoverBeforeStart } from '../../src/updates/controller'
 import { assertReservation, databasePermit, releaseReservation, reserveDatabase } from '../../src/updates/reservation'
 import { loadInstallation, readState, saveState, snapshotDatabase, type Transaction } from '../../src/updates/store'
-import { HOME_ID, updateFixture } from './updateFixture'
+import { WORKSPACE_ID, updateFixture } from './updateFixture'
 
 const transactionFor = async (root: string, phase: Transaction['phase']): Promise<Transaction> => {
   const state = await readState(root)
@@ -76,6 +76,6 @@ describe('database update reservation', () => {
     expect(at.calls).not.toContain(`start:${at.oldId}`)
     expect(existsSync(join(at.profile, 'althar.sqlite.maintenance'))).toBe(true)
     await expect(commitReadyRelease(at.root, 'home_wrong', at.nextInfo)).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
-    await expect(commitReadyRelease(at.root, HOME_ID, at.nextInfo)).rejects.toMatchObject({ code: 'UpdateBusy' })
+    await expect(commitReadyRelease(at.root, WORKSPACE_ID, at.nextInfo)).rejects.toMatchObject({ code: 'UpdateBusy' })
   })
 })

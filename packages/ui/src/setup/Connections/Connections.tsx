@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -11,8 +13,9 @@ import s from './Connections.module.css'
  * you are signed in as there, or the one press that connects it. Connecting
  * is a walk of its own (ConnectCard), which the consumer opens: Connect for
  * a service, Sign in again for a connection whose sign-in stopped working,
- * Add a server for a company's own, and Add a workspace for another of a
- * service whose sign-in reaches one, once the service has a connection.
+ * Add a server for a company's own, and Add another Linear workspace (the
+ * service's name in it) for another of a service whose sign-in reaches one,
+ * once the service has a connection.
  * A service's connections sit in one soft group under its name, a row
  * each: where it reaches, who it signs in as, and its own Disconnect.
  */
@@ -44,31 +47,9 @@ export interface ServiceConnection {
   needsSignIn?: boolean
 }
 
-export interface ConnectionsText {
-  notConnected: string
-  signedInAs: (account: string) => string
-  connect: string
-  signInAgain: string
-  addServer: string
-  addWorkspace: string
-  disconnect: string
-  /** Disconnect's name for a screen reader, saying which it disconnects: Disconnect Blushh. */
-  disconnectOne: (which: string) => string
-  /** Sign in again's, the same way: Sign in again to Blushh. */
-  signInAgainTo: (which: string) => string
-}
+export type ConnectionsText = Words['kit']['setup']['connections']
 
-export const connectionsText: ConnectionsText = {
-  notConnected: 'Not connected',
-  signedInAs: (account) => `Signed in as ${account}`,
-  connect: 'Connect',
-  signInAgain: 'Sign in again',
-  addServer: 'Add a server',
-  addWorkspace: 'Add a workspace',
-  disconnect: 'Disconnect',
-  disconnectOne: (which) => `Disconnect ${which}`,
-  signInAgainTo: (which) => `Sign in again to ${which}`,
-}
+export const connectionsText: ConnectionsText = words.kit.setup.connections
 
 export interface ConnectionsProps {
   /** What the list is, for a screen reader: Code hosts and trackers. */
@@ -151,7 +132,7 @@ export function Connections({
               {mine.length > 0 && service.selfHosted !== true && service.workspaces === true && onAddWorkspace !== undefined && (
                 <span className={s.actions}>
                   <ActionButton icon="plus" flush="end" onClick={() => onAddWorkspace(service.id)}>
-                    {t.addWorkspace}
+                    {t.addWorkspace(service.name)}
                   </ActionButton>
                 </span>
               )}

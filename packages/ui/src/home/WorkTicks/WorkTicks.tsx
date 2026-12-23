@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { TaskStatus } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -11,11 +13,9 @@ import s from './WorkTicks.module.css'
  * there are is read out, not the ticks.
  */
 
-export interface WorkTicksText {
-  label: (n: number) => string
-}
+export type WorkTicksText = Words['kit']['home']['workTicks']
 
-export const workTicksText: WorkTicksText = { label: (n) => (n === 1 ? '1 in progress' : `${n} in progress`) }
+export const workTicksText: WorkTicksText = words.kit.home.workTicks
 
 export type WorkTicksProps = RootProps<
   'span',

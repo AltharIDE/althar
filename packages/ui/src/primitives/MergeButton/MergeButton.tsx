@@ -1,5 +1,7 @@
 import { type MouseEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button, type ButtonProps } from '../Button/Button'
@@ -10,36 +12,9 @@ import { SplitButton } from '../SplitButton/SplitButton'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
 import s from './MergeButton.module.css'
 
-export interface MergeButtonText {
-  merge: string
-  more: string
-  options: string
-  withoutQueue: string
-  bypassNote: string
-  merging: string
-  queued: string
-  merged: string
-  /** While its checks still run: merged by Althar's merge line once they pass. */
-  whenGreen: string
-  /** Pressed, waiting for its checks. */
-  waiting: string
-  /** Takes it out again, before it merges. */
-  leave: string
-}
+export type MergeButtonText = Words['kit']['primitives']['mergeButton']
 
-export const mergeButtonText: MergeButtonText = {
-  merge: 'Merge',
-  more: 'Other ways to merge',
-  options: 'Merge options',
-  withoutQueue: 'Merge without queue',
-  bypassNote: 'Merge directly using your permission to bypass branch protections.',
-  merging: 'Merging',
-  queued: 'In the queue',
-  merged: 'Merged',
-  whenGreen: 'Merge when checks pass',
-  waiting: 'Merges after checks',
-  leave: 'Don’t merge',
-}
+export const mergeButtonText: MergeButtonText = words.kit.primitives.mergeButton
 
 /**
  * Where a merge stands once pressed: shown in the button's place, so it can't be pressed again. `waiting`: Merge when checks

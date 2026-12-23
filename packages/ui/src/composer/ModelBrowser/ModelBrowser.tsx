@@ -1,6 +1,8 @@
 import { Dialog, RadioGroup, Toggle } from 'radix-ui'
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { modKey, commandDown } from '../../foundations/keys'
 import { unreachable } from '../../foundations/vocabulary'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
@@ -8,6 +10,8 @@ import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { cx } from '../../lib/dom/cx'
+import { useModalExit } from '../../lib/motion/leaveBehind'
+import { SCALE } from '../../lib/motion/motion'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { Select } from '../../primitives/Select/Select'
@@ -24,63 +28,9 @@ export interface RuntimeInfo {
   brand?: Brand
 }
 
-export interface ModelBrowserText {
-  title: string
-  search: string
-  filters: string
-  all: string
-  pinned: string
-  connected: string
-  connect: string
-  columns: { model: string; runtime: string; context: string; effort: string }
-  /** The list's name, and what a screen reader hears as the search narrows it. */
-  count: (n: number) => string
-  use: (model: string, inUse: boolean) => string
-  defaultEffort: (model: string) => string
-  pin: (model: string) => string
-  pinTitle: (pinned: boolean) => string
-  block: (model: string) => string
-  blockTitle: (blocked: boolean) => string
-  /** A context window, in thousands of tokens. */
-  context: (k: number) => string
-  /** A model whose runtime doesn't say its context window. */
-  noContext: string
-  empty: (query: string) => string
-  keys: { escape: string; up: string; down: string; enter: string; pin: string }
-  move: string
-  choose: string
-  pinVerb: string
-  foot: string
-  /** Offered beside a change that didn't go through. */
-  retry: string
-}
+export type ModelBrowserText = ReturnType<Words['kit']['composer']['modelBrowser']>
 
-export const modelBrowserText: ModelBrowserText = {
-  title: 'Models',
-  search: 'Search models',
-  filters: 'Filter models',
-  all: 'All models',
-  pinned: 'Pinned',
-  connected: 'Connected',
-  connect: 'Connect a runtime',
-  columns: { model: 'Model', runtime: 'Runtime', context: 'Context', effort: 'Default effort' },
-  count: (n) => `${n} models`,
-  use: (model, inUse) => `Use ${model}${inUse ? ', in use' : ''}`,
-  defaultEffort: (model) => `Default effort for ${model}`,
-  pin: (model) => `Pin ${model}`,
-  pinTitle: (pinned) => (pinned ? 'Unpin' : 'Pin'),
-  block: (model) => `Don’t use ${model}`,
-  blockTitle: (blocked) => (blocked ? 'Use again' : 'Don’t use'),
-  context: (k) => (k >= 1000 ? `${k / 1000}M` : `${k}k`),
-  noContext: '—',
-  empty: (q) => `No model matches “${q}”.`,
-  keys: { escape: 'esc', up: '↑', down: '↓', enter: '↵', pin: modKey('P') },
-  move: 'move',
-  choose: 'use',
-  pinVerb: 'pin',
-  foot: 'Pinned models show in every picker',
-  retry: 'Try again',
-}
+export const modelBrowserText: ModelBrowserText = words.kit.composer.modelBrowser(modKey('P'))
 
 export interface ModelBrowserProps {
   models: readonly ModelInfo[]
@@ -239,6 +189,11 @@ export function ModelBrowser({
     }
   }
 
+  // As it unmounts it goes back to its middle, quicker than it came, with nothing to grow with less motion.
+  const { scrim, box } = useModalExit((reduced) => [
+    { opacity: 1, transform: 'translateX(-50%) scale(1)' },
+    { opacity: 0, transform: `translateX(-50%) scale(${reduced ? 1 : SCALE.pop})` },
+  ])
   const rail: { filter: Filter; name: string; n: number; icon: IconName }[] = [
     { filter: { kind: 'all' }, name: t.all, n: models.length, icon: 'work' },
     { filter: { kind: 'pinned' }, name: t.pinned, n: pins.length, icon: 'pin' },
@@ -255,9 +210,11 @@ export function ModelBrowser({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className={s.overlay} />
+        <Dialog.Overlay ref={scrim} className={s.overlay} data-fade="" />
         {/* the ch-root class carries type into the portal */}
         <Dialog.Content
+          ref={box}
+          data-fade=""
           className={cx('ch-root', s.dialog)}
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {

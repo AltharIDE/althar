@@ -33,6 +33,6 @@ export const useRunOutside = (): RunOutsideModel | null => {
     [change, client],
   )
 
-  // Trusting outside code is the person's own word: a home on another computer keeps it from its window, which shows none.
+  // Trusting outside code is the person's own word: a workspace on another computer keeps it from its window, which shows none.
   return settings === undefined || !canCall(client, 'SetRunOutside') ? null : { to: settings.runOutside ?? 'ask', failed, set }
 }

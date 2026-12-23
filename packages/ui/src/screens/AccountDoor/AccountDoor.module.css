@@ -108,14 +108,15 @@
   cursor: pointer;
   transition:
     background var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease);
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .tile:hover {
   background: var(--hover-paper);
   box-shadow: inset 0 0 0 1px var(--line-3);
 }
-.tile:active {
-  transform: scale(var(--scale-press, 0.99));
+.tile:active:not(:disabled) {
+  transform: scale(var(--scale-press));
 }
 .tile:focus-visible {
   outline: 2px solid var(--signal);

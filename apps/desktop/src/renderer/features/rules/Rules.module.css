@@ -1,4 +1,36 @@
-/* What didn't hold, above the sentences. */
+/* A project's rules: what didn't hold, above the page; a command's words; a list opened in place; the tally's line. */
+
 .error {
   margin: 0;
+}
+
+.pattern {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--t-1);
+}
+
+/* a sandbox list opened in place: on a panel */
+.drilled {
+  padding: 14px 18px 16px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+
+.figures {
+  padding: 14px 16px;
+}
+
+.none {
+  margin: 0;
+  padding: 14px 16px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+.figures .none {
+  padding: 0;
 }

@@ -1,4 +1,4 @@
-import { ApiError, type HeardEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
+import { ApiError, type FeedPosition, type FeedPositions, type HeardEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Stream } from 'effect'
@@ -19,8 +19,32 @@ const reading = (...itemIds: ReadonlyArray<string>) => {
   out.read(thread({ items: itemIds.map((id) => ({ id, kind: 'agent_message', sequence: 0, content: { text: '' } })) }))
   return out
 }
-const changed = (cursor: number, threadId: string | null = 't') =>
-  ({ _tag: 'Changed', cursor, aggregateType: 'thread_item', aggregateId: 'x', projectId: null, threadId }) as WatchEvent
+/** The workspace, whose id names its own log, and a project's log. */
+const HOME = `home_${'1'.repeat(32)}`
+const PROJECT = `proj_${'2'.repeat(32)}`
+/** A place in a log: the workspace's own, unless another is named. */
+const place = (sequence: number, log = HOME): FeedPosition => ({
+  log,
+  sequence,
+  checkpoint: sequence === 0 ? null : String(sequence % 10).repeat(32),
+})
+/** The workspace's places, as a read says them. */
+const positions = (...logs: ReadonlyArray<FeedPosition>): FeedPositions => ({ workspaceId: HOME, logs })
+/** Places never read afresh: the workspace refuses none of the watches. */
+const unread = Effect.die('read afresh')
+/** The change at a place in a log, of a thread. */
+const changed = (sequence: number, threadId: string | null = 't', log = HOME) =>
+  ({
+    _tag: 'Changed',
+    cursor: sequence,
+    log,
+    sequence,
+    checkpoint: String(sequence % 10).repeat(32),
+    aggregateType: 'thread_item',
+    aggregateId: 'x',
+    projectId: null,
+    threadId,
+  }) as WatchEvent
 
 describe('following the thread', () => {
   it.live('prints what it heard after a change once the change is read, and reads changes in a row once', () =>
@@ -340,21 +364,21 @@ describe('following the thread', () => {
   it.live('watches again from the last change it heard, saying once that it stopped and once that it is back', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const since: Array<number> = []
+        const since: Array<number | undefined> = []
         const steps: Array<Step> = []
-        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The workspace went.' })
         // It hears a change and breaks; breaks again at once; then hears again and stays.
         const runs: ReadonlyArray<Stream.Stream<HeardEvent, ApiError>> = [
           Stream.concat(Stream.make(changed(4), changed(5, 'other')), Stream.fail(gone)),
           Stream.fail(gone),
           Stream.concat(Stream.make(streaming('m', 'Hi'), changed(6)), Stream.never),
         ]
-        const watch = (from: number) => {
-          since.push(from)
+        const watch = (from: FeedPositions) => {
+          since.push(from.logs.find((at) => at.log === HOME)?.sequence)
           return runs[since.length - 1] ?? Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, 3, 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(3)), unread, 't', (step) => steps.push(step), messageOf, {
             first: Duration.millis(1),
             most: Duration.millis(2),
             steady: Duration.seconds(30),
@@ -368,7 +392,7 @@ describe('following the thread', () => {
         assert.deepStrictEqual(since, [3, 5, 5])
         assert.deepStrictEqual(steps, [
           { _tag: 'Changed' },
-          { _tag: 'Said', text: '! The watch of the thread stopped (ConnectionClosed: The home went.); watching it again.' },
+          { _tag: 'Said', text: '! The watch of the thread stopped (ConnectionClosed: The workspace went.); watching it again.' },
           // Back once it hears a change.
           { _tag: 'Heard', event: streaming('m', 'Hi') },
           { _tag: 'Said', text: '● Watching the thread again.' },
@@ -378,17 +402,117 @@ describe('following the thread', () => {
     ),
   )
 
+  it.live('reads the thread again for a log the workspace can’t go on with, or one that went on without it, then watches from there', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const watched: Array<FeedPositions> = []
+        const steps: Array<Step> = []
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The workspace went.' })
+        // The project's log is read again from its ninth change; then the workspace's goes on past its next; an archived
+        // project's log, which it holds no place in, begins where it is heard; and the watch breaks.
+        const archived = `proj_${'3'.repeat(32)}`
+        const runs: ReadonlyArray<Stream.Stream<HeardEvent, ApiError>> = [
+          Stream.concat(
+            Stream.make(
+              { _tag: 'SnapshotRequired', log: PROJECT, why: 'too_old', position: place(9, PROJECT) } as HeardEvent,
+              changed(4, 'other'),
+              changed(7, 'other'),
+              changed(10, 'other', PROJECT),
+              changed(6, 'other', archived),
+            ),
+            Stream.fail(gone),
+          ),
+        ]
+        const watch = (from: FeedPositions) => {
+          watched.push(from)
+          return runs[watched.length - 1] ?? Stream.never
+        }
+        yield* Effect.forkScoped(
+          watching(watch, positions(place(3), place(2, PROJECT)), unread, 't', (step) => steps.push(step), messageOf, {
+            first: Duration.millis(1),
+            most: Duration.millis(2),
+            steady: Duration.seconds(30),
+          }),
+        )
+        yield* until(
+          Effect.sync(() => watched.length),
+          (count) => count === 2,
+          'the watch to start again',
+        )
+        // Read again for each, not for another thread's change that follows its last, nor for the archived project's.
+        assert.deepStrictEqual(steps.slice(0, 3), [
+          { _tag: 'Changed' },
+          { _tag: 'Changed' },
+          { _tag: 'Said', text: '! The watch of the thread stopped (ConnectionClosed: The workspace went.); watching it again.' },
+        ])
+        assert.deepStrictEqual(watched[1], positions(place(7), place(10, PROJECT), place(6, archived)))
+      }),
+    ),
+  )
+
+  it.live(
+    'reads where each log stands afresh where the workspace refuses the whole watch, and the thread again, then watches from there',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const watched: Array<FeedPositions> = []
+          const steps: Array<Step> = []
+          let read = 0
+          // The store was replaced under it: the workspace refuses its places, then those read afresh once, then takes them.
+          const refused = new ApiError({ reason: 'SnapshotRequired', message: 'restored' })
+          const runs: ReadonlyArray<Stream.Stream<HeardEvent, ApiError>> = [
+            Stream.fail(refused),
+            Stream.fail(refused),
+            Stream.concat(Stream.make(changed(3)), Stream.never),
+          ]
+          const watch = (from: FeedPositions) => {
+            watched.push(from)
+            return runs[watched.length - 1] ?? Stream.never
+          }
+          const afresh = Effect.sync(() => {
+            read += 1
+            return positions(place(read), place(read, PROJECT))
+          })
+          yield* Effect.forkScoped(
+            watching(watch, positions(place(30), place(20, PROJECT)), afresh, 't', (step) => steps.push(step), messageOf, {
+              first: Duration.millis(1),
+              most: Duration.millis(2),
+              steady: Duration.seconds(30),
+            }),
+          )
+          yield* until(
+            Effect.sync(() => steps.length),
+            (count) => count === 5,
+            'the watch to come back',
+          )
+          // At once from what was read afresh; after the pause from what was read again, the places refused never again.
+          assert.deepStrictEqual(watched, [
+            positions(place(30), place(20, PROJECT)),
+            positions(place(1), place(1, PROJECT)),
+            positions(place(2), place(2, PROJECT)),
+          ])
+          assert.deepStrictEqual(steps, [
+            { _tag: 'Changed' },
+            { _tag: 'Changed' },
+            { _tag: 'Said', text: '! The watch of the thread stopped (SnapshotRequired: restored); watching it again.' },
+            { _tag: 'Said', text: '● Watching the thread again.' },
+            { _tag: 'Changed' },
+          ])
+        }),
+      ),
+  )
+
   it.effect('waits twice as long each time the watch breaks again, up to its most', () =>
     Effect.scoped(
       Effect.gen(function* () {
         let watched = 0
-        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The workspace went.' })
         const watch = () => {
           watched += 1
           return Stream.fail(gone)
         }
         yield* Effect.forkScoped(
-          watching(watch, 0, 't', () => undefined, messageOf, {
+          watching(watch, positions(place(0)), unread, 't', () => undefined, messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -420,7 +544,7 @@ describe('following the thread', () => {
           return Stream.concat(Stream.make(drafting), Stream.fail(gone))
         }
         yield* Effect.forkScoped(
-          watching(watch, 0, 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(0)), unread, 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),
@@ -442,13 +566,13 @@ describe('following the thread', () => {
       Effect.gen(function* () {
         let watched = 0
         const steps: Array<Step> = []
-        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The workspace went.' })
         const watch = () => {
           watched += 1
           return watched === 1 ? Stream.fail(gone) : Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, 0, 't', (step) => steps.push(step), messageOf, {
+          watching(watch, positions(place(0)), unread, 't', (step) => steps.push(step), messageOf, {
             first: Duration.seconds(1),
             most: Duration.seconds(4),
             steady: Duration.seconds(30),

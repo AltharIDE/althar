@@ -1,9 +1,11 @@
+import { words } from '@althar/words'
+
 import type { ChangeSummary, TaskPhase } from '../api/shared'
 import { isBlocked, pushResolves, standingOf } from './standing'
 
 /*
  * What waits on the person, the one rule every place counts and says it by:
- * the board's Needs you and its tabs, the home, the edge of the screen, the
+ * the board's Needs you and its tabs, the workspace, the edge of the screen, the
  * bar's preview, a task's header, and the runtime's Dock badge, menu bar
  * count and notifications. A task's card says where it stands (its phase);
  * from its cards and the calls that wait, `waitingOn` places each task, and
@@ -11,43 +13,63 @@ import { isBlocked, pushResolves, standingOf } from './standing'
  * off it but for a call of theirs.
  */
 
-/** What waits on the person, by kind, in the words every place uses for it (docs/glossary.md): one word a kind. */
+/**
+ * What waits on the person, by kind, in the words every place uses for it (docs/glossary.md): one word a kind.
+ * Each is read as it is asked for, since a process chooses its locale after this module loads.
+ */
 export const kindWords = {
-  /** A call asking whether an agent may do something. */
-  permission: 'Permission',
-  /** A call for a step that can't go on without the person. */
-  stuck: 'Stuck',
-  /** A lead that ended its turn to wait for the person's answer. */
-  waiting: 'Waiting on you',
-  /** A question an agent asks the person. */
-  question: 'Question',
-  /** What Althar asks before a Local task takes the person's checkout (ADR-091). */
-  checkout: 'Local',
-  /** A call for a step a usage limit stopped, which the person moves on or holds for the reset. */
-  limit: 'Out of usage',
-  /** Work done, waiting to be accepted. */
-  ready: 'Ready to accept',
-  /** A change its lead finished with nothing on its branch and no pull request: nothing to accept; the person settles it, answers, or discards it. */
-  nothingBuilt: 'Nothing built',
-  /** Work done with commits after its last pull request, in none yet: a new pull request is the person's to open. */
-  unshipped: 'Ready for a new pull request',
-  /** A review of someone else's pull request, drafted, waiting to be posted. */
-  drafted: 'Review drafted',
-  /** A task that isn't a change, its lead done: the person settles it (Done) or keeps it for later. */
-  finished: 'Finished',
-  /** What the person's turns with its lead committed waits on its branch for Ship (a task is a conversation plus parts). */
-  notShipped: 'Not shipped',
-  /** Its lead answered the person, who hasn't read it yet: it waits in Needs you until they open it. */
-  replied: 'Replied',
-  /** A task whose lead stopped with no agent on it: held Up next until the person resumes it. */
-  stopped: 'Stopped',
-  /** A plan waiting for another task that was abandoned (tasks wait for their blockers): the person starts it anyway, reopens that one, or stops waiting. */
-  abandoned: 'Blocker abandoned',
-  /** Issues its lead drafted, for the person to file. */
-  issues: 'Issues to file',
-  /** Changes its lead proposed to its issue, for the person to apply. */
-  issueChanges: 'Issue changes to apply',
-} as const
+  get permission() {
+    return words.errors.work.waiting.permission
+  },
+  get stuck() {
+    return words.errors.work.waiting.stuck
+  },
+  get waiting() {
+    return words.errors.work.waiting.waiting
+  },
+  get question() {
+    return words.errors.work.waiting.question
+  },
+  get checkout() {
+    return words.errors.work.waiting.checkout
+  },
+  get limit() {
+    return words.errors.work.waiting.limit
+  },
+  get ready() {
+    return words.errors.work.waiting.ready
+  },
+  get nothingBuilt() {
+    return words.errors.work.waiting.nothingBuilt
+  },
+  get unshipped() {
+    return words.errors.work.waiting.unshipped
+  },
+  get drafted() {
+    return words.errors.work.waiting.drafted
+  },
+  get finished() {
+    return words.errors.work.waiting.finished
+  },
+  get notShipped() {
+    return words.errors.work.waiting.notShipped
+  },
+  get replied() {
+    return words.errors.work.waiting.replied
+  },
+  get stopped() {
+    return words.errors.work.waiting.stopped
+  },
+  get abandoned() {
+    return words.errors.work.waiting.abandoned
+  },
+  get issues() {
+    return words.errors.work.waiting.issues
+  },
+  get issueChanges() {
+    return words.errors.work.waiting.issueChanges
+  },
+}
 
 /** What a task's lead left for the person on a tracker, in a word: issues to file first, else changes to its issue. */
 export const issuesWordOf = (issues: { readonly drafts: number; readonly changes: number } | undefined): string =>
@@ -55,24 +77,25 @@ export const issuesWordOf = (issues: { readonly drafts: number; readonly changes
 
 /** A ready change's word, where it isn't plainly ready to accept. */
 export const readyText = {
-  /** A conflict its lead couldn't resolve, or that wasn't asked of it, or the checks on the merge it couldn't fix: the person's now. */
-  mergeConflict: 'Merge conflict',
-  /** A pull request with a conflict or a failed check in its way: not yet ready to accept. */
-  blocked: 'Not ready to accept',
-  /** A conflict the commits waiting to be pushed resolve: ready once the person pushes them. */
-  readyOnPush: 'Ready once pushed',
-  /**
-   * Its checks still run after Althar gave up waiting on them (they ran too long, or it can't read them), with no merge of
-   * the person's carrying it: what they are asked is to look at them. Checks merely running are never the person's: the
-   * task is under way, and with a merge asked for, Althar merges it once they pass.
-   */
-  checksStuck: 'Look at its checks',
-  /** Its checks run on what is up, and commits only the person pushes wait here: pushing them is what is asked. */
-  toPush: 'Push its commits',
+  get mergeConflict() {
+    return words.errors.work.ready.mergeConflict
+  },
+  get blocked() {
+    return words.errors.work.ready.blocked
+  },
+  get readyOnPush() {
+    return words.errors.work.ready.readyOnPush
+  },
+  get checksStuck() {
+    return words.errors.work.ready.checksStuck
+  },
+  get toPush() {
+    return words.errors.work.ready.toPush
+  },
 }
 
 /** What a review after a merge found, in a word: how many. */
-export const foundWords = (n: number) => `Review found ${n}`
+export const foundWords = (n: number) => words.errors.work.found(n)
 
 /** What a review task's card knows of its review: whether it was posted, whether a draft waits since, and whether it ever had one. */
 export type Reviewing =
@@ -105,6 +128,7 @@ export interface ReadyTask {
   readonly reviewing?: Reviewing
   readonly handedBack?: string | null | undefined
   readonly conflictUnsent?: string | null | undefined
+  readonly notInWorkspace?: string | null | undefined
   readonly unshipped?: unknown
   readonly nothingBuilt?: boolean | undefined
   readonly held?: unknown
@@ -113,42 +137,108 @@ export interface ReadyTask {
 }
 
 /**
- * A ready task in a word, as its card, its header, the home, the edge, the
- * bar and a notification all say it. What a review after a merge found
- * comes first; then a review drafted; what waits for Ship; a task that isn't
- * a change, finished. A change: its lead's answer, unread, where no open pull
- * request says more; a conflict that is the person's (its lead couldn't
- * resolve it, or wasn't asked); nothing built; commits for a new pull
- * request; its open pull request with something in its way, or what a push
- * puts right, or checks still running that Althar gave up waiting on; else
- * ready to accept. Each says what the person is asked, never a state alone:
- * its lead's answer, unread, comes before checks that only run.
+ * Whether a ready task's Ship or Merge waits for its lead's last work on its worker to come back: a change, or commits
+ * held for Ship, whose card says it hasn't. A task with nothing to ship or merge waits on nothing.
  */
-export const readyWordOf = (task: ReadyTask): string => {
-  if (task.afterMerge?.state === 'found') return foundWords(task.afterMerge.findings)
-  if (task.kind === 'review' && !isAnswered(task.reviewing)) return kindWords.drafted
-  if (task.held !== undefined) return kindWords.notShipped
-  if (task.kind === 'plain' || task.kind === 'review') return kindWords.finished
+export const waitsToComeBack = (task: Pick<ReadyTask, 'kind' | 'notInWorkspace' | 'held'>): boolean =>
+  task.notInWorkspace != null && task.kind !== 'review' && (task.kind !== 'plain' || task.held !== undefined)
+
+/** Which word `readyWordOf` says, so a notification can say the same one in the window's language. */
+export type ReadyKind = { readonly key: 'found'; readonly findings: number } | { readonly key: Exclude<ReadyWord, 'found'> }
+
+/** Each word a ready task may be in, as `ReadyKind` names it. */
+export const READY_WORDS = [
+  'found',
+  'drafted',
+  'blocked',
+  'notShipped',
+  'finished',
+  'replied',
+  'mergeConflict',
+  'nothingBuilt',
+  'unshipped',
+  'ready',
+  'readyOnPush',
+  'toPush',
+  'checksStuck',
+] as const
+export type ReadyWord = (typeof READY_WORDS)[number]
+
+/**
+ * Which word a ready task is in, as its card, its header, the workspace, the edge, the
+ * bar and a notification all say it. What a review after a merge found
+ * comes first; then a review drafted; a change, or what waits for Ship,
+ * whose lead's last work on its worker hasn't come back; what waits for
+ * Ship; a task that isn't a change, finished. A change: its lead's answer,
+ * unread, where no open pull request says more; a conflict that is the
+ * person's (its lead couldn't resolve it, or wasn't asked); nothing built;
+ * commits for a new pull request; its open pull request with something in
+ * its way, or what a push puts right, or checks still running that Althar
+ * gave up waiting on; else ready to accept. Each says what the person is
+ * asked, never a state alone: its lead's answer, unread, comes before checks
+ * that only run.
+ */
+export const readyKindOf = (task: ReadyTask): ReadyKind => {
+  if (task.afterMerge?.state === 'found') return { key: 'found', findings: task.afterMerge.findings }
+  if (task.kind === 'review' && !isAnswered(task.reviewing)) return { key: 'drafted' }
+  // Its lead's last work still on its worker: nothing of it ships or merges until it comes back.
+  if (waitsToComeBack(task)) return { key: 'blocked' }
+  if (task.held !== undefined) return { key: 'notShipped' }
+  if (task.kind === 'plain' || task.kind === 'review') return { key: 'finished' }
   const latest = task.change ?? null
   const change = task.unshipped == null || latest?.state === 'open' ? latest : null
-  if (task.replied !== undefined && latest?.state !== 'open' && task.unshipped == null) return kindWords.replied
+  if (task.replied !== undefined && latest?.state !== 'open' && task.unshipped == null) return { key: 'replied' }
   // Its lead's answer, unread, beside an open pull request whose checks only run: reading it is what is asked, not the checks.
   const blockers = latest?.state === 'open' ? standingOf(latest).blockers : []
   const quiet = blockers.some((one) => one.kind === 'running') && blockers.every((one) => one.kind === 'running' || one.kind === 'going')
-  if (task.replied !== undefined && quiet && task.handedBack == null && task.conflictUnsent == null) return kindWords.replied
-  if (task.handedBack != null || task.conflictUnsent != null) return readyText.mergeConflict
-  if (task.nothingBuilt === true) return kindWords.nothingBuilt
-  if (change === null && task.unshipped != null) return kindWords.unshipped
-  if (change?.state !== 'open') return kindWords.ready
+  if (task.replied !== undefined && quiet && task.handedBack == null && task.conflictUnsent == null) return { key: 'replied' }
+  if (task.handedBack != null || task.conflictUnsent != null) return { key: 'mergeConflict' }
+  if (task.nothingBuilt === true) return { key: 'nothingBuilt' }
+  if (change === null && task.unshipped != null) return { key: 'unshipped' }
+  if (change?.state !== 'open') return { key: 'ready' }
   const standing = standingOf(change)
-  if (isBlocked(standing)) return readyText.blocked
-  if (pushResolves(standing)) return readyText.readyOnPush
+  if (isBlocked(standing)) return { key: 'blocked' }
+  if (pushResolves(standing)) return { key: 'readyOnPush' }
   // Its checks still run: commits the person pushes come first, as pushing runs them again; else Althar gave up waiting on
   // them, the person's to look at. Never "Ready to accept", nor a state alone.
   if (standing.blockers.some((one) => one.kind === 'running'))
-    return standing.next?.kind === 'push' ? readyText.toPush : readyText.checksStuck
-  return kindWords.ready
+    return standing.next?.kind === 'push' ? { key: 'toPush' } : { key: 'checksStuck' }
+  return { key: 'ready' }
 }
+
+/** A ready task's word, by its kind, in the language in use. */
+export const readyKindWord = (kind: ReadyKind): string => {
+  switch (kind.key) {
+    case 'found':
+      return foundWords(kind.findings)
+    case 'drafted':
+      return kindWords.drafted
+    case 'blocked':
+      return readyText.blocked
+    case 'notShipped':
+      return kindWords.notShipped
+    case 'finished':
+      return kindWords.finished
+    case 'replied':
+      return kindWords.replied
+    case 'mergeConflict':
+      return readyText.mergeConflict
+    case 'nothingBuilt':
+      return kindWords.nothingBuilt
+    case 'unshipped':
+      return kindWords.unshipped
+    case 'ready':
+      return kindWords.ready
+    case 'readyOnPush':
+      return readyText.readyOnPush
+    case 'toPush':
+      return readyText.toPush
+    case 'checksStuck':
+      return readyText.checksStuck
+  }
+}
+
+export const readyWordOf = (task: ReadyTask): string => readyKindWord(readyKindOf(task))
 
 /** The pull request a task's card shows, out of all of them: the first still open, else the latest. */
 export const shownChangeOf = <C extends { readonly state: string }>(changes: ReadonlyArray<C>): C | null =>
@@ -282,7 +372,7 @@ export const waitingOn = <T extends Placed, C extends Asked>(
   }
 }
 
-/** How many things wait on the person, each once: what the board's Needs you, its tab, the home, the edge and the Dock count. */
+/** How many things wait on the person, each once: what the board's Needs you, its tab, the workspace, the edge and the Dock count. */
 export const waitingCount = (on: Omit<WaitingOn<unknown, unknown>, 'unread'>): number =>
   on.waiting.length + on.issues.length + on.calls.length + on.ready.length + on.abandoned.length
 

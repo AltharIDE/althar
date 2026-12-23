@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cssVars } from '../../lib/dom/cssVars'
 import { cx } from '../../lib/dom/cx'
 import { Path } from '../Path/Path'
@@ -16,11 +18,9 @@ export interface ChangedFile {
   del: number
 }
 
-export interface FileChangesText {
-  open: (path: string) => string
-}
+export type FileChangesText = Words['kit']['primitives']['fileChanges']
 
-export const fileChangesText: FileChangesText = { open: (path) => `Open the diff of ${path}` }
+export const fileChangesText: FileChangesText = words.kit.primitives.fileChanges
 
 export interface FileChangesProps {
   files: readonly ChangedFile[]

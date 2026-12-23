@@ -3,6 +3,7 @@ import type { AllowedBy, AlwaysScope, AttentionRequest, RuleKind } from '@althar
 import { titleOf } from './callCommand'
 import { Decision, PermissionScope } from '@althar/ui/foundations'
 import { type PermissionAnswer, type PermissionRequest } from '@althar/ui/thread'
+import { datesIn, words } from '@althar/words'
 
 import { serverBrand } from './mcpServers'
 
@@ -15,11 +16,9 @@ import { serverBrand } from './mcpServers'
  */
 
 export const text = {
+  ...words.app.conversation.permissions,
   /** Each kind of request, as the scope of an always: "Yes, and always allow ___ in kestrel". */
   kinds: ruleKindWords satisfies Record<RuleKind, string>,
-  /** A rule that let a request through, as its receipt says it. */
-  prefix: (pattern: string) => `commands starting “${pattern}”`,
-  exact: 'this exact command',
 }
 
 const toScope = (scope: AlwaysScope): PermissionScope => {
@@ -120,7 +119,7 @@ export const ruleWordsOf = (rule: AllowedBy): string =>
 export const waitedFor = (since: string, now: number): string => {
   const minutes = Math.max(1, Math.floor((now - Date.parse(since)) / 60_000))
   const hours = Math.floor(minutes / 60)
-  return hours === 0 ? `${minutes} min` : minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`
+  return hours === 0 ? text.minutes(minutes) : minutes % 60 === 0 ? text.hours(hours) : text.hoursMinutes(hours, minutes % 60)
 }
 
 /**
@@ -129,6 +128,6 @@ export const waitedFor = (since: string, now: number): string => {
  */
 export const waitedWords = (request: Pick<AttentionRequest, 'createdAt' | 'reached'>, now: number): string | undefined => {
   if (request.reached === undefined) return undefined
-  const at = new Date(request.reached.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-  return `Waiting ${waitedFor(request.createdAt, now)} · sent to your ${request.reached.device} at ${at}`
+  const at = new Date(request.reached.at).toLocaleTimeString(datesIn, { hour: '2-digit', minute: '2-digit', hour12: false })
+  return text.waiting(waitedFor(request.createdAt, now), request.reached.device, at)
 }

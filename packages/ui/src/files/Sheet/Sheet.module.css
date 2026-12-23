@@ -1,0 +1,108 @@
+.name {
+  flex: none;
+  min-width: 56px;
+  font: 11px var(--mono);
+  color: var(--t-2);
+}
+.value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-1);
+}
+.sheet {
+  flex: 1;
+  position: relative;
+  display: flex;
+  min-height: 0;
+}
+/* a sheet is white in the dark too: its colours were chosen for white */
+.grid {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #fff;
+  color-scheme: light;
+  outline: 0;
+  user-select: none;
+  touch-action: pan-x pan-y;
+}
+.grid:focus-visible {
+  box-shadow: inset 0 0 0 2px #6b3fe0;
+}
+.space {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+/* the canvas stays where the box is, and draws what it is scrolled to */
+.pinned {
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+.cells {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+}
+.trouble {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: var(--r);
+  background: var(--float);
+  box-shadow: var(--lift-pop);
+  font-size: 12px;
+  color: var(--t-1);
+}
+.none {
+  margin: 0;
+  padding: 18px;
+  font-size: 13px;
+  color: var(--t-3);
+}
+.tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--line);
+}
+.tab {
+  flex: none;
+  max-width: 200px;
+  height: 24px;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font-size: 12px;
+  color: var(--t-2);
+}
+.tab:hover {
+  background: var(--hover-faint);
+  color: var(--t-1);
+}
+.tab[aria-selected='true'] {
+  background: var(--chosen);
+  color: var(--t-1);
+}

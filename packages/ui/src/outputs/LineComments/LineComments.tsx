@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -97,54 +99,9 @@ export const pickedLines = (lines: readonly DiffLine[], pick: DiffPick): Comment
   return { side: 'old', start: Math.min(...olds), end: Math.max(...olds), under, code }
 }
 
-export interface LineCommentsText {
-  /** Where a comment is: `Lines 12–14`, `Removed line 3`. */
-  lines: (side: CommentSide, start: number, end: number) => string
-  /** The box's name, for assistive technology: `Comment on lines 12–14`. */
-  label: (lines: string) => string
-  placeholder: string
-  add: string
-  save: string
-  cancel: string
-  edit: string
-  remove: string
-  /** Each state, as a comment's note says it. */
-  draft: string
-  earlier: string
-  sent: string
-  addressed: string
-  /** Its lines aren't in the change any more. */
-  gone: string
-  /** The place a sent comment is on, which opens the diff there. */
-  open: (path: string, lines: string) => string
-  /** What a long quote leaves out. */
-  more: (count: number) => string
-}
+export type LineCommentsText = Words['kit']['outputs']['lineComments']
 
-export const lineCommentsText: LineCommentsText = {
-  lines: (side, start, end) =>
-    side === 'old'
-      ? start === end
-        ? `Removed line ${start}`
-        : `Removed lines ${start}–${end}`
-      : start === end
-        ? `Line ${start}`
-        : `Lines ${start}–${end}`,
-  label: (lines) => `Comment on ${lines.charAt(0).toLowerCase()}${lines.slice(1)}`,
-  placeholder: 'What should change here?',
-  add: 'Comment',
-  save: 'Save',
-  cancel: 'Cancel',
-  edit: 'Edit',
-  remove: 'Remove',
-  draft: 'Not sent',
-  earlier: 'On an earlier version',
-  sent: 'Sent',
-  addressed: 'Addressed',
-  gone: 'Its lines aren’t in the change any more.',
-  open: (path, lines) => `Open ${path}, ${lines.charAt(0).toLowerCase()}${lines.slice(1)}, in the diff`,
-  more: (count) => (count === 1 ? '1 more line' : `${count} more lines`),
-}
+export const lineCommentsText: LineCommentsText = words.kit.outputs.lineComments
 
 const textOf = (text?: Partial<LineCommentsText>): LineCommentsText => ({ ...lineCommentsText, ...text })
 
@@ -272,8 +229,9 @@ export function LineCommentNote({ comment, current = false, showPath = false, on
           </span>
         )}
         <span className={s.where}>
-          {showPath && <>{comment.path} · </>}
-          {t.lines(comment.side, comment.start, comment.end)}
+          {showPath
+            ? t.inFile(comment.path, t.lines(comment.side, comment.start, comment.end))
+            : t.lines(comment.side, comment.start, comment.end)}
         </span>
         {draft && (onEdit !== undefined || onRemove !== undefined) && (
           <span className={s.ways}>

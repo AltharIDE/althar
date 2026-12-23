@@ -64,7 +64,6 @@ const show = (snap: ThreadSnapshot, onPostScreenshots?: (url: string, leftOut: R
       onOpenFile={vi.fn()}
       onPushBranch={vi.fn()}
       onConnect={vi.fn()}
-      onReplace={vi.fn()}
       onBringIn={vi.fn()}
       {...(onPostScreenshots === undefined ? {} : { onPostScreenshots })}
     />,

@@ -9,11 +9,16 @@
   font-weight: 560;
   letter-spacing: -0.012em;
   color: var(--t-1);
-  transition: background var(--fast) var(--ease);
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .trigger:hover,
 .trigger[aria-expanded='true'] {
   background: var(--n-3);
+}
+.trigger:active {
+  transform: scale(var(--scale-press));
 }
 .triggerName {
   max-width: 220px;

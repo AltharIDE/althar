@@ -22,7 +22,7 @@ describe('the door before the welcome', () => {
     const brings = within(screen.getByRole('list', { name: 'What an Althar account brings' }))
     expect(brings.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       expect.stringContaining('This computer, from anywhere'),
-      expect.stringContaining('Cloud homes'),
+      expect.stringContaining('Cloud workspaces'),
       expect.stringContaining('Cloud sandboxes'),
       expect.stringContaining('Teams and multiplayer'),
     ])

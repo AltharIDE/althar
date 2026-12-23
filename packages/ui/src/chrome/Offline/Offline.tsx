@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -10,13 +12,9 @@ import s from './Offline.module.css'
  * start stays waiting, so there is nothing to do but know (ADR-060).
  */
 
-export interface OfflineText {
-  offline: string
-}
+export type OfflineText = Words['kit']['chrome']['offline']
 
-export const offlineText: OfflineText = {
-  offline: 'Offline',
-}
+export const offlineText: OfflineText = words.kit.chrome.offline
 
 export type OfflineProps = RootProps<'output', { text?: Partial<OfflineText> }>
 

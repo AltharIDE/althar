@@ -19,9 +19,12 @@ import type { ProjectSearch } from '../project/search'
 /** How many screens of each kind are kept, the one on show among them. */
 export const KEEP = { home: 1, project: 4, thread: 3 } as const
 
-/** A place whose screen is kept: the home, a project, with what its address last asked of it, or a task's thread. */
+/**
+ * A place whose screen is kept: the home, with the chat it has open, by its task; a project, with what its address last
+ * asked of it; or a task's thread.
+ */
 export type KeptPlace =
-  | { readonly kind: 'home' }
+  | { readonly kind: 'home'; readonly chat?: string }
   | { readonly kind: 'project'; readonly projectId: string; readonly search: ProjectSearch }
   | { readonly kind: 'thread'; readonly threadId: string }
 
@@ -52,6 +55,10 @@ export interface KeptStore {
   readonly keepOnly: (keeps: (place: KeptPlace) => boolean) => void
   /** The person reaches for a place: its screen is drawn ahead, hidden, in place of any drawn ahead before, unless it is kept. */
   readonly prepare: (place: KeptPlace) => void
+  /** The chat the home had open when it was last shown, which the Home tab opens it on again; none once it is let go. */
+  readonly homeChat: () => string | undefined
+  /** The home's open chat let go while the home isn't shown (it was made a task elsewhere): the Home tab opens the home bare. */
+  readonly leaveHomeChat: () => void
 }
 
 export const keyOf = (place: KeptPlace) =>
@@ -101,6 +108,16 @@ const make = (): KeptStore => {
       if (state.ahead?.key === key || state.screens.some((screen) => screen.key === key)) return
       set({ ...state, ahead: { key, place, visit: 0 } })
     },
+    homeChat: () => {
+      const home = state.screens.find((screen) => screen.place.kind === 'home')?.place
+      return home?.kind === 'home' ? home.chat : undefined
+    },
+    leaveHomeChat: () => {
+      const home = state.screens.find((screen) => screen.place.kind === 'home')
+      if (home === undefined || home.place.kind !== 'home' || home.place.chat === undefined) return
+      const bare: KeptScreen = { ...home, place: { kind: 'home' } }
+      set({ ...state, screens: state.screens.map((screen) => (screen === home ? bare : screen)) })
+    },
   }
 }
 
@@ -119,11 +136,11 @@ export const keptStoreOf = (client: Client): KeptStore => {
 export const useShown = (place: KeptPlace) => {
   const store = keptStoreOf(useServices().client)
   const key = keyOf(place)
-  const search = place.kind === 'project' ? place.search : null
+  const search = place.kind === 'project' ? place.search : place.kind === 'home' ? (place.chat ?? null) : null
   // Before the frame is painted, so the screen that shows is never a frame behind the address.
   useLayoutEffect(() => {
     store.show(place)
     return () => store.hide(key)
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the place is its key and, for a project, what its address asks
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the place is its key and, for a project or the home, what its address asks
   }, [store, key, search])
 }

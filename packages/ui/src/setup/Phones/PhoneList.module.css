@@ -54,12 +54,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Remove, on hover, over the row's end */
+/* A row with its approvals under its name: its icon and what is on hover at its first line */
+.row[data-tall] {
+  align-items: flex-start;
+}
+.row[data-tall] .share {
+  align-items: start;
+}
+.row[data-tall] .icon {
+  margin-top: 2px;
+}
+.row[data-tall] .remove {
+  top: 7px;
+}
+/* Stop approvals and Remove, on hover, over the row's end */
 .remove {
   position: absolute;
   right: 8px;
   display: flex;
   align-items: center;
+  gap: 12px;
   padding-left: 16px;
   background: linear-gradient(to right, transparent, var(--paper) 14px);
   opacity: 0;
@@ -86,5 +100,32 @@
 @media (prefers-reduced-motion: reduce) {
   .row[data-fresh] {
     animation: none;
+  }
+}
+
+/* No phone yet: a tile to pair one, half the page wide, as a worker's */
+.empty {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.pair.pair {
+  grid-column: span 1;
+  min-height: 82px;
+}
+.pairWords {
+  display: grid;
+  gap: 3px;
+}
+.pairLine {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--t-3);
+  text-overflow: ellipsis;
+}
+@container (width < 640px) {
+  .pair.pair {
+    grid-column: 1 / -1;
   }
 }

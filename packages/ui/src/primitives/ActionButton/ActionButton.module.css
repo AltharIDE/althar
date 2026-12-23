@@ -12,6 +12,7 @@
   transition:
     background var(--fast) var(--ease),
     color var(--fast) var(--ease),
+    opacity var(--fast) var(--ease),
     transform var(--press) var(--ease-out);
 }
 .small {

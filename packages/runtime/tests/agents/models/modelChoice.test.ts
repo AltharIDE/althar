@@ -605,7 +605,10 @@ describe('a plan that names models', () => {
         yield* callTool(access, 'propose_plan', { task: 'tidy-last', lead: { agent: 'codex', model: 'mystery-9' } }),
         offers,
       )
-    }).pipe(Effect.provide(runtime(':memory:', {}, { perUse: ['codex'] }))),
+      // These cases only propose plans. Starting them would fork Git and leads while the remaining MCP calls are in flight.
+      const sql = yield* SqlClient.SqlClient
+      assert.isEmpty(yield* sql`SELECT id FROM runs`)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { perUse: ['codex'], countdown: Duration.minutes(5) }))),
   )
 
   it.live(

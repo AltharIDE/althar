@@ -10,6 +10,7 @@ on:
     paths:
       - 'apps/host/**'
       - 'packages/contracts/**'
+      - 'packages/words/**'
       - 'packages/transport-node/**'
       - 'packages/worker-protocol/**'
       - 'packages/domain/**'
@@ -34,6 +35,7 @@ on:
     paths:
       - 'apps/host/**'
       - 'packages/contracts/**'
+      - 'packages/words/**'
       - 'packages/transport-node/**'
       - 'packages/worker-protocol/**'
       - 'packages/domain/**'

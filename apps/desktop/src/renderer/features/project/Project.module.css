@@ -41,6 +41,12 @@
 }
 
 .talk {
+  /*
+   * the asides pill floats over the thread's top edge, 8px down and 30px high: the thread starts 16px clear of it, and
+   * what scrolls under it is gone by its middle
+   */
+  --thread-under: 24px;
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -55,7 +61,6 @@
   /* as wide as it was dragged, set on the element itself (ProjectView) */
   width: 560px;
   background: var(--n-1);
-  border-right: 1px solid var(--line);
 }
 
 .board {
@@ -70,16 +75,9 @@
 .board > .failure {
   padding: 16px 16px 0 0;
 }
-/* Swapped, the conversation on the right: the board first, the conversation's line on its left edge. */
+/* Swapped, the conversation on the right: the board first. */
 .both.swapped {
   flex-direction: row-reverse;
-}
-.both.swapped .talk {
-  border-right: 0;
-  border-left: 1px solid var(--line);
-}
-.both.swapped .board {
-  padding: 0 16px 0 0;
 }
 
 /* The conversation hidden: its composer under the board, across it on a hairline, the composer at its reading width. */
@@ -98,6 +96,19 @@
 /* Beside the conversation, the lanes narrow, then collapse to rails, before the board scrolls. */
 .both .board {
   --lane-min: 186px;
+  /* no line where the board meets the conversation: their grounds part them, and the divider shows when pointed at */
+  --board-start-line: 0px;
+  /* nor an inset, which without the line would widen the lane beside it; what doesn't fill the room stays at the far end */
+  --board-justify: start;
+  padding: 0;
+}
+.both .board > .failure {
+  padding-left: 16px;
+}
+.both.swapped .board {
+  --board-start-line: 1px;
+  --board-end-line: 0px;
+  --board-justify: safe end;
 }
 
 

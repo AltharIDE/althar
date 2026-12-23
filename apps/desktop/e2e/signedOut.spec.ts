@@ -56,7 +56,7 @@ test('a signed-out coordinator leads to its sign-in in Settings, and back to try
     const accounts = page.getByRole('list', { name: /accounts$/ })
     await expect(accounts.getByRole('button', { name: 'Cancel signing in' })).toBeVisible()
     await still(page)
-    await shoot(page.getByRole('tabpanel', { name: /Claude Code/ }), 'settings')
+    await shoot(page.getByRole('main'), 'settings')
 
     // Back on the project, where it was, Try again sends what the person said again.
     await page

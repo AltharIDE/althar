@@ -73,4 +73,42 @@ describe('the nav’s glass drop', () => {
     expect(drop.style.transform).toContain(at(1))
     lens.stop()
   })
+
+  it('stays under what it is on when the row is laid out again, as the home page’s nav gathers into the lens', () => {
+    // With motion: it would glide, so only a drop that goes with the row is under the page at once.
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false }),
+      addEventListener() {},
+      removeEventListener() {},
+      devicePixelRatio: 1,
+    })
+    const relaid: Array<() => void> = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(on: () => void) {
+          relaid.push(on)
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const { row, items, drop } = rig()
+    const lens = glassDrop(row as unknown as HTMLElement, drop as unknown as HTMLElement)
+    lens.point(items[1] as unknown as Element)
+    run()
+    expect(drop.style.transform).toContain('translate3d(180.00px, 0, 0)')
+
+    // The row narrows: every page now stands 300px further left.
+    for (const one of items) one.offsetLeft -= 300
+    for (const on of relaid) on()
+    run()
+    expect(drop.style.transform).toContain('translate3d(-120.00px, 0, 0)')
+
+    // Pointed at another after, it goes to where that one stands now.
+    lens.point(items[2] as unknown as Element)
+    for (let n = 0; n < 10; n++) run()
+    expect(drop.style.transform).toContain('translate3d(-40.00px, 0, 0)')
+    lens.stop()
+  })
 })

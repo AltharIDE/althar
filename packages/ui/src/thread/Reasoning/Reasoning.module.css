@@ -5,7 +5,7 @@
   gap: 8px;
   min-height: calc(var(--prose-size) * var(--prose-lh));
   font-size: 13px;
-  animation: appear 240ms var(--ease) 300ms both;
+  animation: appear var(--enter) var(--ease-out) 300ms both;
 }
 @keyframes appear {
   from {
@@ -83,6 +83,7 @@
   font-size: 12.5px;
   color: var(--t-3);
   text-align: left;
+  transition: color var(--fast) var(--ease);
 }
 .row:hover {
   color: var(--t-1);
@@ -112,6 +113,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--t-4);
+  transition: color var(--fast) var(--ease);
 }
 .row:hover .about {
   color: var(--t-3);

@@ -1,6 +1,8 @@
 import { Select as S } from 'radix-ui'
 import { type KeyboardEvent, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Field } from '../Field/Field'
@@ -40,12 +42,9 @@ export interface SelectProps<V extends string> {
   text?: Partial<SelectText>
 }
 
-export interface SelectText {
-  search: string
-  none: string
-}
+export type SelectText = Words['kit']['primitives']['select']
 
-export const selectText: SelectText = { search: 'Search', none: 'Nothing matches' }
+export const selectText: SelectText = words.kit.primitives.select
 
 /**
  * One value from a list, in a field that opens the list. Built on Radix's

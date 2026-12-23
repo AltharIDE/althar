@@ -2,12 +2,18 @@ import type { AgentStatus, HeldForConnection, HeldForExternal, Queued } from '@a
 import { freesUpWords, heldBackWords } from '@althar/ui/chrome'
 import { Brand } from '@althar/ui/foundations'
 import { type PinnedDownload } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { device } from '../words/device'
 
 /** A quiet wait names the condition and when it will next be checked, without an idle work clock. */
 export const externalWaitWords = (wait: HeldForExternal, clock: (at: string) => string) =>
-  `Waiting: ${wait.reason}. ${wait.lastCheck === null ? 'Not checked yet' : `Last checked ${clock(wait.lastCheck)}`}; next check ${clock(wait.nextCheck)}.${wait.error === null ? '' : ` ${wait.error}`}`
+  words.app.conversation.agents.externalWait(
+    wait.reason,
+    wait.lastCheck === null ? null : clock(wait.lastCheck),
+    clock(wait.nextCheck),
+    wait.error,
+  )
 
 /*
  * How an agent is drawn: its mark, and its words. Who works is named by
@@ -34,7 +40,8 @@ const BRANDS: Readonly<Record<string, Brand>> = {
 export const brandOf = (agentId: string): Brand | undefined => BRANDS[agentId]
 
 /** The work a step held for a usage limit stopped, as a card and the task's header say it: what waits. */
-const heldWork: Readonly<Record<string, string>> = { review: 'The review waits', settle: 'The fixes wait' }
+const heldWork = (step: string | null | undefined): 'alone' | 'review' | 'settle' | 'work' =>
+  step === undefined ? 'alone' : step === 'review' || step === 'settle' ? step : 'work'
 
 /**
  * What a step held for a usage limit waits for: the agent that ran out, and
@@ -44,9 +51,8 @@ const heldWork: Readonly<Record<string, string>> = { review: 'The review waits',
  * out), it says it waits for the agent, which isn't out yet.
  */
 export const waitsWords = (agent: string, at: string, step?: string | null, left?: number) => {
-  if (left !== undefined && left > 0)
-    return step === undefined ? `Waiting for ${agent} until ${at}` : `${heldWork[step ?? ''] ?? 'The work waits'} for ${agent} until ${at}`
-  return `${step === undefined ? '' : `${heldWork[step ?? ''] ?? 'The work waits'}: `}${agent} is out of usage until ${at}`
+  const said = words.app.conversation.agents
+  return (left !== undefined && left > 0 ? said.waitsFor : said.outOfUsage)[heldWork(step)](agent, at)
 }
 
 /**
@@ -58,10 +64,10 @@ export const waitsWords = (agent: string, at: string, step?: string | null, left
 export const reconnectsWords = (held: HeldForConnection, at: (iso: string) => string) =>
   // Waiting on what stops its agent on this computer, as another task's card says it (DEV-285): never the provider's failure.
   held.local !== undefined
-    ? `Can't start: ${held.local.replaceAll('`', '')}`
+    ? words.app.conversation.agents.cantStart(held.local.replaceAll('`', ''))
     : held.offline || held.next === null
-      ? 'Waiting for the connection'
-      : `${held.service} failed: trying again at ${at(held.next)}`
+      ? words.app.conversation.agents.waitingForConnection
+      : words.app.conversation.agents.tryingAgain(held.service, at(held.next))
 
 /**
  * What work waiting for a free agent waits for (ADR-032): every agent this
@@ -71,56 +77,40 @@ export const reconnectsWords = (held: HeldForConnection, at: (iso: string) => st
  * CPU lets fewer work than the number, it says so and until when: a count of
  * busy agents under the number would read as room to spare.
  */
-export const queuedWords = (queued: Queued, where: string = device.this) =>
+export const queuedWords = (queued: Queued, _where: string = device.this) =>
   queued.worker !== undefined
     ? workerWaitWords(queued.worker, queued)
     : queued.held === undefined
-      ? `Waiting · ${busyWords(queued, where)}`
+      ? words.app.conversation.agents.queued(queued.busy, queued.atOnce)
       : heldBackWords(queued.held)
 
 /**
- * Work placed on one of the home's workers waits for that worker, and for nothing of this computer's: only while it is at
+ * Work placed on one of the workspace's workers waits for that worker, and for nothing of this computer's: only while it is at
  * its own number, as many at work there as it runs at once (an older release runs one). Said with how busy it is against
  * that number: Waits for build-box · 3 of 3 at work.
  */
 export const workerWaitWords = (worker: string, load?: Pick<Queued, 'busy' | 'atOnce'>) =>
-  load === undefined ? `Waits for ${worker}` : `Waits for ${worker} · ${load.busy} of ${load.atOnce} at work`
+  load === undefined
+    ? words.app.conversation.agents.waitsForWorker(worker)
+    : words.app.conversation.agents.waitsForBusyWorker(worker, load.busy, load.atOnce)
 
 /** Why a task is held back, at length, for a hover: This Mac lets 1 agent work at a time, of your 4, until memory frees up. */
 export const heldWhyWords = ({ atOnce, configured, held }: Queued, where: string = device.This): string | undefined =>
-  held === undefined
-    ? undefined
-    : `${where} lets ${atOnce} ${atOnce === 1 ? 'agent' : 'agents'} work at a time${configured === undefined ? '' : `, of your ${configured}`}, ${freesUpWords(held)}.`
+  held === undefined ? undefined : words.app.conversation.agents.heldWhy(where, atOnce, configured, freesUpWords(held))
 
 /** How many may work for now, of the person's number, as Up next says it over what is held back: 1 of 4 at a time. */
 export const atOnceWords = ({ atOnce, configured }: Queued) =>
-  configured === undefined ? `${atOnce} at a time` : `${atOnce} of ${configured} at a time`
-
-/** 1 → Next, 2 → 2nd, 3 → 3rd, 11 → 11th. */
-const ordinal = (n: number) => {
-  if (n === 1) return 'Next'
-  const tens = n % 100
-  const suffix = tens >= 11 && tens <= 13 ? 'th' : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'
-  return `${n}${suffix}`
-}
+  configured === undefined ? words.app.conversation.agents.atOnce(atOnce) : words.app.conversation.agents.atOnceOf(atOnce, configured)
 
 /** Where a task waiting for a free agent stands in its project's line: Next in line, 2nd in line. */
-export const inLineWords = (place: number) => `${ordinal(place)} in line`
+export const inLineWords = (place: number) => words.app.conversation.agents.inLine(place)
 
 /** Where a task waiting for a free agent stands in its project's line, as the chip over its composer says it: First in Up next, 2nd in Up next. */
-export const upNextWords = (place: number) => `${place === 1 ? 'First' : ordinal(place)} in Up next`
+export const upNextWords = (place: number) => words.app.conversation.agents.upNext(place)
 
 /** How busy this computer's agents are, as work that waits for one says it: a count, never the tasks. */
 export const busyWords = ({ busy, atOnce, worker }: Queued, _where: string = device.this) =>
-  worker !== undefined
-    ? workerWaitWords(worker, { busy, atOnce })
-    : busy > atOnce
-      ? `${busy} agents busy, ${atOnce} at a time`
-      : `${busy} ${busy === 1 ? 'agent' : 'agents'} busy`
-
-/** What a task kept only by what it left running left there, by name: one or two, else how many commands. */
-const leftWords = (left: ReadonlyArray<string>) =>
-  left.length === 0 ? 'what it' : left.length <= 2 ? left.join(' and ') : `${left.length} commands`
+  worker !== undefined ? workerWaitWords(worker, { busy, atOnce }) : words.app.conversation.agents.busy(busy, atOnce)
 
 /**
  * Which tasks hold the agents, for a hover or a click on the wait line, a task kept only by what it left running with
@@ -137,32 +127,26 @@ export const holdersWords = ({ holders }: Queued): string | undefined => {
   }
   const names = [...tasks.values()].map((task) =>
     task.left !== undefined
-      ? `${task.title}: ${leftWords(task.left)} left running`
+      ? words.app.conversation.agents.leftRunning(task.title, task.left)
       : task.count > 1
-        ? `${task.title} (${task.count})`
+        ? words.app.conversation.agents.holding(task.title, task.count)
         : task.title,
   )
   return names.length ? names.join('\n') : undefined
 }
 
 /** How many of a project's tasks wait, where they wait for different things: 2 waiting. */
-export const queuedCountWords = (n: number) => (n === 1 ? 'Waiting' : `${n} waiting`)
+export const queuedCountWords = (n: number) => words.app.conversation.agents.queuedCount(n)
 
 /**
  * The same, short, for a project's tasks on the home, which is this
  * computer's anyway: how many wait, and for what, in the line under the
  * project's name.
  */
-export const queuedOfWords = (n: number, { busy, atOnce, held, worker }: Queued) =>
-  `${n === 1 ? 'Waiting' : `${n} waiting`} · ${
-    worker !== undefined
-      ? `for ${worker}`
-      : held !== undefined
-        ? `held back ${freesUpWords(held)}`
-        : busy > atOnce
-          ? `${busy} agents busy, ${atOnce} at a time`
-          : `${busy} ${busy === 1 ? 'agent' : 'agents'} busy`
-  }`
+export const queuedOfWords = (n: number, { busy, atOnce, held, worker }: Queued) => {
+  const of = words.app.conversation.agents.queuedOf
+  return worker !== undefined ? of.forWorker(n, worker) : held !== undefined ? of.heldBack(n, freesUpWords(held)) : of.busy(n, busy, atOnce)
+}
 
 /** What an agent signs in to in the browser, as the window names it: the plan, and the site that asks. */
 const SIGN_IN: Readonly<Record<string, { readonly plan: string; readonly host: string }>> = {
@@ -173,23 +157,23 @@ const SIGN_IN: Readonly<Record<string, { readonly plan: string; readonly host: s
 }
 
 export const signInWordsOf = (agentId: string): { readonly plan: string; readonly host: string } =>
-  SIGN_IN[agentId] ?? { plan: 'your account', host: 'the sign-in page' }
+  SIGN_IN[agentId] ?? { plan: words.app.conversation.agents.signInAccount, host: words.app.conversation.agents.signInPage }
 
 /** What an agent's maker puts on signing in from an app such as Althar, said before the person signs in (ADR-050). */
 const CAUTIONS: Readonly<Record<string, string>> = {
-  antigravity: 'Google’s terms may count signing in to Antigravity from another app as a breach, which can suspend the account.',
+  antigravity: words.app.conversation.agents.antigravityCaution,
 }
 
 export const signInCautionOf = (agentId: string): string | undefined => CAUTIONS[agentId]
 
 /**
  * The agents whose sign-in in the browser comes back as a code to paste (Claude Code's page shows one), rather than to a
- * port on the computer the agent runs on: from a window on another computer's home, only theirs can finish in this one's
- * browser. The rest sign in there by a one-time code, where they have one, or in a terminal on the home.
+ * port on the computer the agent runs on: from a window on another computer's workspace, only theirs can finish in this one's
+ * browser. The rest sign in there by a one-time code, where they have one, or in a terminal on the workspace.
  */
 const PASTES_BACK: ReadonlySet<string> = new Set(['claude-code'])
 
-/** The ways an agent signs in from this window: on another computer's home, a browser way only where it comes back as a code. */
+/** The ways an agent signs in from this window: on another computer's workspace, a browser way only where it comes back as a code. */
 export const waysFrom = (agent: Pick<AgentStatus, 'id' | 'ways'>, remote: boolean): AgentStatus['ways'] =>
   remote ? agent.ways.filter((way) => way !== 'browser' || PASTES_BACK.has(agent.id)) : agent.ways
 

@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import s from './NotBroughtIn.module.css'
@@ -9,17 +11,9 @@ import s from './NotBroughtIn.module.css'
  * still didn't come in, if anything.
  */
 
-export interface NotBroughtInText {
-  tryAgain: string
-  trying: string
-  tried: string
-}
+export type NotBroughtInText = Words['kit']['thread']['notBroughtIn']
 
-export const notBroughtInText: NotBroughtInText = {
-  tryAgain: 'Try again',
-  trying: 'Trying again…',
-  tried: 'Tried again.',
-}
+export const notBroughtInText: NotBroughtInText = words.kit.thread.notBroughtIn
 
 export interface NotBroughtInProps {
   /** What it says: Not everything picked from other tools came in. */
@@ -53,10 +47,7 @@ export function NotBroughtIn({ title, missed, onTryAgain, tried, error, text }: 
           {missed.map((one, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- Two picked can share a name; the list never reorders.
             <li key={index}>
-              <span className={s.name}>
-                {one.name}
-                {one.why === '' ? '' : ':'}
-              </span>
+              <span className={s.name}>{one.why === '' ? one.name : t.named(one.name)}</span>
               {one.why === '' ? '' : ` ${one.why}`}
             </li>
           ))}

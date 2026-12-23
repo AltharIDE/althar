@@ -118,6 +118,9 @@
   color: var(--t-3);
   text-align: left;
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
 }
 .fold:hover {
   background: var(--hover-paper);

@@ -8,7 +8,7 @@ import { Changes } from '../workflow/changes/changes'
 import { NotFound } from '../kit/errors/errors'
 import { Busy } from '../workflow/busy/busy'
 import { RuntimeConfig } from '../store/instance/config'
-import { withLoads } from '../workspace/workers/homeWorkers'
+import { withLoads } from '../workspace/workers/workspaceWorkers'
 import { placementRefused, workerRefusalOf, type Placement } from '../workspace/workers/taskPlaces'
 import { Instance } from '../store/instance/instance'
 import { Issues } from '../connections/issues/issues'
@@ -36,7 +36,7 @@ export const text = {
  * A task's plan before and as it starts: starting, holding, changing it, and a draft the coordinator holds.
  * Issues: the drafts and changes the coordinator makes to them, the issues on trackers, and which part of one a task does.
  */
-export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiKit) =>
+export const plansHandlers = ({ callSender, actorId, api, envelope, issueFor }: ApiKit) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
     const projects = yield* Projects
@@ -153,7 +153,7 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
       StartPlan: ({ planId, workerId }) => api(Effect.asVoid(plans.start(planId, actorId, workerId))),
       HoldPlan: ({ planId }) => api(plans.hold(planId, actorId)),
       PlacePlan: ({ planId, workerId, chosenAt }) => api(plans.place(planId, workerId, actorId, chosenAt)),
-      HoldDraft: ({ threadId, key }) => api(coordinator.holdDraft(threadId, key, actorId)),
+      HoldDraft: ({ threadId, key, taskId }) => api(coordinator.holdDraft(threadId, key, actorId, taskId)),
       ChangePlan: ({ planId, steps, end, worksIn, toward }) => api(plans.change(planId, steps, actorId, end, worksIn, toward)),
       ChangeIssueDraft: ({ draftId, title, body, labels, priority }) =>
         api(
@@ -183,7 +183,7 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
               threadId: home.id,
               body,
               disposition: 'after_current',
-              sender,
+              sender: yield* callSender,
             })
             // A task's lead, where it was said on its card, hears it now: its brief had the notes as they were.
             if (thread.kind === 'task' && thread.taskId !== null) {

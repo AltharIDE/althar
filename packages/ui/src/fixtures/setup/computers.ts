@@ -5,10 +5,10 @@ import type { ComputerWorker } from '../../setup/Computers/Computers'
 import type { WorkerReachView } from '../../setup/Computers/WorkerReachStrip'
 
 /*
- * The home's workers on a Tuesday afternoon: a build box at work on two of
+ * The workspace's workers on a Tuesday afternoon: a build box at work on two of
  * the six tasks it takes at once, a spare one free, one out of disk space, and one that
  * hasn't connected since the weekend. And Althar Cloud's use this month, for
- * when a home has it. Every number is made up, and the same on every run.
+ * when a workspace has it. Every number is made up, and the same on every run.
  */
 
 const codex = { name: 'Codex', mark: Brand.Codex }
@@ -103,14 +103,50 @@ export const WORKER_NEVER: ComputerWorker = {
   away: { never: true, line: 'Can’t reach This Mac', reach: REACH_OTHER_NETWORK },
 }
 
+/**
+ * Set up by its home, Claude Code signed in there, but its check couldn't start it: its only agent, so it takes no task
+ * until it's signed in again, or its check finds it starts.
+ */
+export const WORKER_NOT_READY: ComputerWorker = {
+  id: 'wrk_6d2e91f0b7a34c58a1d9e0f2b3c46d2e',
+  name: 'hermes-box',
+  kind: 'Linux · x64 · 8 cores',
+  state: 'unready',
+  tasks: [],
+  atOnce: { count: 3, own: false, machine: { count: 3, memory: 16, cores: 8 } },
+  memoryFree: '13.8 GB',
+  diskFree: '91 GB',
+  agents: [{ id: 'claude-code', ...claude, signedIn: true, started: false, problem: 'Invalid API key · Please run /login' }],
+  projects: ['Meridian'],
+  managed: true,
+  reachable: true,
+}
+
 export const WORKERS = [WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE]
 
 /** The same workers, as the load popover lists them. */
 export const LOAD_WORKERS: LoadWorker[] = [
-  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: '2 of 6 at work · 41.2 GB free' },
-  { id: WORKER_FREE.id, name: WORKER_FREE.name, state: 'free', detail: '12.4 GB memory free' },
-  { id: WORKER_OFFLINE.id, name: WORKER_OFFLINE.name, state: 'offline', detail: 'Not connected' },
+  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', agents: { running: 2, atOnce: 6 }, cpu: 0.46, memory: 0.52 },
+  { id: WORKER_FREE.id, name: WORKER_FREE.name, state: 'free', agents: { running: 0, atOnce: 4 }, cpu: 0.03, memory: 0.18 },
+  { id: WORKER_OFFLINE.id, name: WORKER_OFFLINE.name, state: 'offline', agents: { running: 0, atOnce: 4 }, away: '12m ago' },
+  {
+    id: WORKER_NOT_READY.id,
+    name: WORKER_NOT_READY.name,
+    state: 'unready',
+    agents: { running: 0, atOnce: 2 },
+    why: 'Claude Code couldn’t start',
+  },
 ]
+
+/** A worker with all its places taken, its CPU near its whole. */
+export const LOAD_WORKER_FULL: LoadWorker = {
+  id: 'wkr_full',
+  name: 'build-box',
+  state: 'working',
+  agents: { running: 4, atOnce: 4 },
+  cpu: 0.93,
+  memory: 0.84,
+}
 
 const NOVEMBER = { days: 30, today: 22, name: 'November', first: '1 Nov', last: '30 Nov', next: '1 December' }
 
@@ -121,7 +157,7 @@ const dailyOf = (spent: number) => {
   return SHAPE.map((one) => (spent * one) / sum)
 }
 
-/** A home's use of Althar Cloud this month: two tasks running there, well under its $40. */
+/** A workspace's use of Althar Cloud this month: two tasks running there, well under its $40. */
 export const CLOUD_USE: CloudUse = {
   spent: 12.4,
   limit: 40,

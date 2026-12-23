@@ -4,20 +4,23 @@ import { createRootRouteWithContext, Outlet, useNavigate, useRouter } from '@tan
 import { useEffect } from 'react'
 
 import type { Client } from './data/client'
+import type { Synced } from './data/synced'
 import { useReadOnIntent } from './data/intent'
 import { useServices } from './data/Services'
 import { staysInPlace } from './features/project/asked'
 import { useOrigins } from './features/task/origin'
+import { FeatureFlagsMenu } from './features/featureFlags/FeatureFlagsMenu'
 import { KeptScreens } from './features/tabs/KeptScreens'
 import { TabsFrame } from './features/tabs/TabsFrame'
 
 /*
  * The route every feature's routes hang from, under the window's tabs, with
- * the home's, projects' and tasks' screens the window keeps beside them: the
+ * the workspace's, projects' and tasks' screens the window keeps beside them: the
  * home's, a project's or a task's route says which shows. A notification the person clicked
  * opens its thread, wherever the window was. One provider for every
  * tooltip in the window: the first waits, and the next, while the pointer
- * moves along a row of them, shows at once.
+ * moves along a row of them, shows at once. In a build from source, the
+ * Feature flags menu, by its shortcut.
  */
 function Root() {
   const { host } = useServices()
@@ -41,14 +44,17 @@ function Root() {
         <Outlet />
         <KeptScreens />
       </TabsFrame>
+      {/* A build from source's own: the feature flags, by ⌘⌥⇧F. */}
+      <FeatureFlagsMenu />
     </HoverCardProvider>
   )
 }
 
-/** What each route reads with before it shows: the runtime's client, and the window's cache of what it read. */
+/** What each route reads with before it shows: the runtime's client, the window's cache of what it read, and its store. */
 export interface RouterContext {
   readonly client: Client
   readonly cache: QueryClient
+  readonly synced: Synced
 }
 
 export const rootRoute = createRootRouteWithContext<RouterContext>()({ component: Root })

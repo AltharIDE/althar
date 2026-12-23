@@ -1,3 +1,5 @@
+import { posix } from 'node:path'
+
 import { codeWords } from '@althar/contracts'
 import { productInfo } from '@althar/connectors'
 import {
@@ -11,6 +13,7 @@ import {
 import { sendSizeWords } from '@althar/worker-protocol/agent-runs'
 import { Cause, Option } from 'effect'
 
+import type { LeftOut } from '../../agents/tools/workerMcp'
 import { thisDevice } from './device'
 import { redact } from '../artifacts/diagnostics'
 import { codeOf, lastLine } from '../../kit/errors/errorCodes'
@@ -91,17 +94,49 @@ export const modelGoneWords = (model: string, within: string) =>
 /** An agent that couldn't start where the folder it starts in is gone: deleted by hand, or a Local task's checkout moved. */
 export const folderGoneWords = (path: string) => `Its folder isn't there any more: ${path}.`
 
-/** The quiet line for MCP servers a worker doesn't have, in the worker's name as Settings shows it. */
-export const missingMcpWords = (worker: string, names: ReadonlyArray<string>) =>
-  names.length === 1
-    ? { title: `${names[0]} isn’t on ${worker}.`, description: null }
-    : { title: `${names.length} of its MCP servers aren’t on ${worker}.`, description: names.join(', ') }
+/** A program as the line names it: an absolute path of the person's computer by its name alone. */
+const programName = (program: string) => posix.basename(program) || program
 
-/** What a start lacked on its worker, to compare with the last: the worker's id and the sorted names; null where nothing was. */
-export const missingMcpKey = (workerId: string, names: ReadonlyArray<string>): string | null =>
-  names.length === 0 ? null : JSON.stringify([workerId, [...names].sort()])
+/** Why an MCP server isn't on a worker, a sentence naming it, as `@althar/words`' `mcpWhy` says it. */
+const mcpWhy = (left: LeftOut, worker: string): string => {
+  switch (left.why) {
+    case 'update':
+      return `Update ${worker} to give its leads ${left.name}.`
+    case 'missing':
+      return `${left.name} starts ${programName(left.program)}, which isn’t installed on ${worker}.`
+    case 'checking':
+      return `${worker} is still getting ${programName(left.program)} ready for ${left.name}.`
+    case 'unreachable':
+      return `${left.name} can’t be reached from ${worker}.`
+  }
+}
 
-/** What the home sent a worker as a task started there, for the thread: its size, and what it carried. */
+/**
+ * The quiet line for MCP servers a lead started without on a worker, each with why, in the worker's name as Settings shows
+ * it. The window says it in its language by its key (`mcpLeftOut`), with each server's name, why and program as JSON;
+ * the title and description are the English an older window shows.
+ */
+export const missingMcpWords = (worker: string, left: ReadonlyArray<LeftOut>) => ({
+  title: left.length === 1 ? `${left[0]?.name} isn’t on ${worker}.` : `${left.length} of its MCP servers aren’t on ${worker}.`,
+  description: left.map((one) => mcpWhy(one, worker)).join(' '),
+  copy: {
+    key: 'mcpLeftOut',
+    with: {
+      worker,
+      servers: JSON.stringify(
+        left.map((one) => ({ name: one.name, why: one.why, ...('program' in one ? { program: programName(one.program) } : {}) })),
+      ),
+    },
+  },
+})
+
+/** What a start lacked on its worker, to compare with the last: the worker's id, and each server's name and why, sorted; null where nothing was. */
+export const missingMcpKey = (workerId: string, left: ReadonlyArray<LeftOut>): string | null =>
+  left.length === 0
+    ? null
+    : JSON.stringify([workerId, left.map(({ name, why }) => [name, why]).sort(([a], [b]) => (a! < b! ? -1 : a! > b! ? 1 : 0))])
+
+/** What the workspace sent a worker as a task started there, for the thread: its size, and what it carried. */
 export const sentWords = (sent: { readonly bytes: number; readonly thin: boolean; readonly keeps: boolean }, worker: string): string => {
   const size = sendSizeWords(sent.bytes)
   if (sent.thin) return `Sent ${size} to ${worker}: only what’s new to the history it keeps.`
@@ -272,9 +307,9 @@ const pushFailed = (error: unknown): string | undefined => (tagOf(error) === 'Pu
 const gitFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'GitFailed' ? sentence(gitSummary(error as GitFailure)) : undefined
 
-/** A disk without room for a task's folder, in the words a client says it by. */
+/** A disk without room for a task's folder, or a task's work its worker couldn't push, in the words a client says it by. */
 const noRoom = (error: unknown): string | undefined => {
-  const code = tagOf(error) === 'NoRoom' ? codeOf(error) : undefined
+  const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotInWorkspace' ? codeOf(error) : undefined
   return code === undefined ? undefined : codeWords(code)
 }
 
@@ -543,6 +578,7 @@ export const expected = new Set([
   'DraftChanged',
   'NoRoom',
   'CantMerge',
+  'NotInWorkspace',
   'NoChangeToOpen',
   'TaskRefused',
   'NotConnected',
@@ -579,3 +615,20 @@ export const expected = new Set([
   'AlreadyDelivered',
   'CommandIdReused',
 ])
+
+/**
+ * What an agent's tool says of a failure on a task (coordinator/taskActions.ts), in the words the window says it in: that
+ * nothing changed where that is certain, as for a refusal the person can put right or one a call made in the window's own
+ * words (`ApiError`); only the refusal's words where a call's outcome isn't confirmed (api/clients/apiCommands.ts), or where a
+ * move off a worker may have stopped what ran there before it was refused (workspace/workers/taskPlaces.ts). None for
+ * a failure of Althar's own, which goes on as it came.
+ */
+export const toolRefusalWords = (error: unknown, slug: string): string | undefined => {
+  const said = words(error, (agentId) => agentId)
+  if (tagOf(error) === 'ApiError' && ['CommandOutcomeUnknown', 'CommandUnavailable'].includes(text(error, 'reason'))) return said.message
+  // A move whose worker couldn't bring its work back may have stopped what ran there first: its own words say where it stays.
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error ? (error.code as { _tag?: unknown; why?: unknown }) : undefined
+  if (code?._tag === 'PlacementRefused' && code.why === 'close_failed') return said.message
+  return expected.has(said.reason) || tagOf(error) === 'ApiError' ? `Nothing changed for ${slug}: ${said.message}` : undefined
+}

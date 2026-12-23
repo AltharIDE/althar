@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -12,22 +14,9 @@ import s from './UpdateReady.module.css'
  * says why, as a problem, with Restart beside it to try again.
  */
 
-export interface UpdateReadyText {
-  ready: (version: string) => string
-  restart: string
-  restarting: string
-  /** Said while there is no Restart: work runs. */
-  onQuit: string
-  failed: (why: string) => string
-}
+export type UpdateReadyText = Words['kit']['chrome']['updateReady']
 
-export const updateReadyText: UpdateReadyText = {
-  ready: (version) => `Althar ${version} is ready`,
-  restart: 'Restart',
-  restarting: 'Restarting…',
-  onQuit: 'Installs when you quit',
-  failed: (why) => `Couldn’t restart: ${why}`,
-}
+export const updateReadyText: UpdateReadyText = words.kit.chrome.updateReady
 
 export type UpdateReadyProps = RootProps<
   'output',

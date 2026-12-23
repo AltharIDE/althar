@@ -1,6 +1,6 @@
 import { CURRENT } from '../content/changelog'
 import { Footer } from '../shared/footer/Footer'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Night, night as n, Panes, Readout, Window } from '../shared/night/Night'
 import s from './NotFound.module.css'
 
@@ -15,7 +15,7 @@ export function NotFound() {
   const latest = CURRENT
   return (
     <div className={s.page}>
-      <SiteNav />
+      <Nav dark />
       <Night className={s.main}>
         <Window
           deck={
@@ -42,7 +42,7 @@ export function NotFound() {
             ways={[
               { href: '/', name: 'Althar', note: 'What it is, and how it runs your agents' },
               { href: '/changelog', name: 'Changelog', note: 'What each release brought, and what’s next' },
-              { href: '/shifts', name: 'Shifts', note: 'What changed for people who code with agents' },
+              { href: '/docs', name: 'Docs', note: 'How to install it, and how each part of it works' },
             ]}
           />
         </Window>

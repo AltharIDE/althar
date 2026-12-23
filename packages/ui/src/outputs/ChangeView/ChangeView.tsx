@@ -1,8 +1,11 @@
 import { Dialog } from 'radix-ui'
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { formatOf, isShownFormat, isWrittenFormat } from '../../lib/files/formats'
 import { Path } from '../../primitives/Path/Path'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
@@ -46,6 +49,10 @@ import s from './ChangeView.module.css'
  * with nothing marked, and Source is its diff, as any file's. M goes through
  * them. A finding's line is in the source, so the file a finding is
  * jumped to opens there.
+ *
+ * A file the host shows itself (a picture, a PDF, a workbook) is shown as it was
+ * and as it is, in place of a line that says it isn't text; one kept as text too,
+ * a drawing, a table or a notebook, has its diff beside that.
  *
  * With a review's findings, each is a note under the line it is about, and
  * the files they name come first, worst finding first, each saying how many
@@ -104,92 +111,14 @@ export type FileView =
       whole?: boolean
     }
 
-export interface ChangeViewText {
-  title: string
-  close: string
-  closeKey: string
-  files: (count: number) => string
-  /** Where the change goes: `branch into main`. */
-  into: (branch: string, base: string) => string
-  status: Record<Exclude<ChangedFileStatus, 'modified'>, string>
-  movedFrom: (from: string) => string
-  uncommitted: string
-  uncommittedNote: string
-  binary: string
-  moved: (from: string) => string
-  empty: string
-  loading: string
-  failed: string
-  tryAgain: string
-  truncated: string
-  list: string
-  /** Where generated files are listed, after the rest. */
-  generatedList: string
-  generated: (add: number, del: number) => string
-  showGenerated: string
-  /** What became of a review's findings: `3 open, 2 fixed, 1 kept`. */
-  findingsSum: (open: number, fixed: number, kept: number) => string
-  findingCount: (count: number) => string
-  /** Where findings about no file of the change are. */
-  loose: string
-  untouched: string
-  /** Sends the comments waiting to go, to the lead in one message. */
-  send: (count: number) => string
-  commentCount: (count: number) => string
-  /** Comments whose lines are gone from the file. */
-  commentsGone: string
+/** The view's words, with the slots a consumer fills. */
+export type ChangeViewText = Words['kit']['outputs']['changeView'] & {
   comments: Partial<LineCommentsText>
-  /** A markdown file's ways to show: as a page; as a page with its change marked; or as its diff. */
-  show: string
-  rendered: string
-  renderedTip: string
-  changes: string
-  changesTip: string
-  source: string
-  sourceTip: string
-  /** The key between them. */
+  /** The key between a markdown file's ways to show. */
   showKey: string
 }
 
-export const changeViewText: ChangeViewText = {
-  title: 'Changes',
-  close: 'Close',
-  closeKey: 'esc',
-  files: (count) => (count === 1 ? '1 file' : `${count} files`),
-  into: (branch, base) => `${branch} into ${base}`,
-  status: { added: 'New', deleted: 'Deleted', renamed: 'Moved' },
-  movedFrom: (from) => `from ${from}`,
-  uncommitted: 'Not committed',
-  uncommittedNote: 'Not committed yet. Althar pushes commits only, so this part isn’t in what it pushes.',
-  binary: 'A binary file. Its contents aren’t shown.',
-  moved: (from) => `Moved from ${from}, with nothing else changed.`,
-  empty: 'Nothing has changed yet.',
-  loading: 'Reading the diff',
-  failed: 'Althar couldn’t read this file’s diff.',
-  tryAgain: 'Try again',
-  truncated: 'Cut short here. The rest is in the file.',
-  list: 'Changed files',
-  generatedList: 'Generated',
-  generated: (add, del) => `Made by a tool, not written: ${add} lines added, ${del} removed. Its diff is folded.`,
-  showGenerated: 'Show the diff',
-  findingsSum: (open, fixed, kept) =>
-    [open > 0 && `${open} open`, fixed > 0 && `${fixed} fixed`, kept > 0 && `${kept} kept`].filter(Boolean).join(', '),
-  findingCount: (count) => (count === 1 ? '1 finding' : `${count} findings`),
-  loose: 'Not in the code',
-  untouched: 'Unchanged',
-  send: (count) => (count === 1 ? 'Send 1 comment' : `Send ${count} comments`),
-  commentCount: (count) => (count === 1 ? '1 comment' : `${count} comments`),
-  commentsGone: 'Their lines aren’t in this file’s change any more.',
-  comments: {},
-  show: 'Show',
-  rendered: 'Rendered',
-  renderedTip: 'As a page',
-  changes: 'Changes',
-  changesTip: 'As a page, with what changed marked',
-  source: 'Source',
-  sourceTip: 'The diff',
-  showKey: 'm',
-}
+export const changeViewText: ChangeViewText = { ...words.kit.outputs.changeView, comments: {}, showKey: 'm' }
 
 /** What the host gives a markdown file's images and links: the files it names beside it, by their paths as the list names them. */
 export interface ChangeViewMarkdown {
@@ -237,6 +166,8 @@ export interface ChangeViewProps {
   actions?: ReactNode
   /** What a markdown file's images and links need of the host. */
   markdown?: ChangeViewMarkdown
+  /** Draws a file of a kind the host shows itself, as it was and as it is; null for one it doesn't. Without it, a binary file is only named. */
+  viewer?: (file: ViewedFile) => ReactNode
   /**
    * space: the system draws its lights over the window's top row, as on
    * macOS, so the view stays below that row; none: it may reach the top.
@@ -277,6 +208,7 @@ export function ChangeView({
   sendingComments = false,
   actions,
   markdown,
+  viewer,
   lights = 'none',
   text,
 }: ChangeViewProps) {
@@ -327,12 +259,19 @@ export function ChangeView({
     markdownFile && view.state === 'ready' && view.whole === true && view.truncated !== true && view.lines.length > 0
       ? markChanges(view.lines)
       : null
+  // A drawing, a table or a notebook, as the host shows it: a file that is text, so its diff is a press away.
+  const shownFile =
+    current !== undefined && isWrittenFormat(current.path) && current.binary !== true && current.untouched !== true
+      ? (viewer?.(current) ?? null)
+      : null
+  const looks = shownFile !== null
   // Its change marked, where it has one to mark: a file that is new is only a page, and one that is gone only what it took out.
-  const ways: readonly PageWay[] = !hasMarks(marked)
-    ? ['rendered', 'source']
-    : current?.status === 'deleted'
-      ? ['changes', 'source']
-      : ['rendered', 'changes', 'source']
+  const ways: readonly PageWay[] =
+    looks || !hasMarks(marked)
+      ? ['rendered', 'source']
+      : current?.status === 'deleted'
+        ? ['changes', 'source']
+        : ['rendered', 'changes', 'source']
   const commentedPath = comments.find((one) => one.id === comment)?.path
   const [openedComment, setOpenedComment] = useState(comment)
   if (openedComment !== comment) {
@@ -342,7 +281,11 @@ export function ChangeView({
   const wanted =
     current === undefined
       ? undefined
-      : (chosen.get(current.path) ?? (current.path === commentedPath || notes.some((note) => note.key === finding) ? 'source' : 'changes'))
+      : (chosen.get(current.path) ??
+        (current.path === commentedPath || notes.some((note) => note.key === finding) || (looks && formatOf(current.path) === 'table')
+          ? // What changed in a table is in its lines: its diff says which, the table doesn't.
+            'source'
+          : 'changes'))
   const way = wanted === undefined ? undefined : ways.includes(wanted) ? wanted : ways[0]
   const page = marked === null || way === 'source' ? null : way === 'changes' ? marked : unmarked(marked)
   const show = (next: PageWay) => {
@@ -393,7 +336,7 @@ export function ChangeView({
     else if (event.key === 'k' || event.key === 'ArrowUp') step(-1)
     else if (event.key === ']' && findings.length > 0) goFinding(1)
     else if (event.key === '[' && findings.length > 0) goFinding(-1)
-    else if (event.key === t.showKey && marked !== null && way !== undefined) show(nextWay(ways, way))
+    else if (event.key === t.showKey && (marked !== null || looks) && way !== undefined) show(nextWay(ways, way))
     else return
     event.preventDefault()
   }
@@ -491,7 +434,7 @@ export function ChangeView({
                           <Delta {...counts(file.add, file.del)} className={s.delta} />
                           {(status !== null || file.uncommitted) && (
                             <span className={s.meta}>
-                              {[status, file.uncommitted ? t.uncommitted : null].filter((part) => part !== null).join(' · ')}
+                              {t.meta([status, file.uncommitted ? t.uncommitted : null].filter((part) => part !== null))}
                             </span>
                           )}
                           {here.length > 0 && <FindingMark here={here} t={t} />}
@@ -524,7 +467,7 @@ export function ChangeView({
                   <div className={s.fileHead}>
                     <span className={s.filePath}>{current.path}</span>
                     {current.from && <span className={s.from}>{t.movedFrom(current.from)}</span>}
-                    {marked !== null && (
+                    {(marked !== null || looks) && (
                       <Segmented<PageWay>
                         label={t.show}
                         value={way ?? 'rendered'}
@@ -534,7 +477,8 @@ export function ChangeView({
                           value: one,
                           label: t[one],
                           tooltip: {
-                            label: one === 'rendered' ? t.renderedTip : one === 'changes' ? t.changesTip : t.sourceTip,
+                            label:
+                              one === 'rendered' ? (looks ? t.shownTip : t.renderedTip) : one === 'changes' ? t.changesTip : t.sourceTip,
                             kbd: t.showKey,
                           },
                         }))}
@@ -552,6 +496,13 @@ export function ChangeView({
                     comment={comment}
                     next={nextCommentNumber ?? waiting.length + 1}
                     page={page}
+                    shown={
+                      looks && way !== 'source'
+                        ? shownFile
+                        : current.binary === true || isShownFormat(current.path)
+                          ? (viewer?.(current) ?? null)
+                          : null
+                    }
                     {...(markdown === undefined ? {} : { markdown })}
                     onOpen={pick}
                     has={(path) => files.some((file) => file.path === path && file.untouched !== true)}
@@ -590,6 +541,7 @@ function FileBody({
   comment,
   next,
   page,
+  shown: viewed,
   markdown,
   onOpen,
   has,
@@ -608,6 +560,8 @@ function FileBody({
   next: number
   /** A markdown file as a page, with what of its change is marked; null where it shows as its diff. */
   page: MarkedMarkdown | null
+  /** The file as the host shows it; null where it shows as its diff, or is only named. */
+  shown: ReactNode
   markdown?: ChangeViewMarkdown
   /** Picks a file of the change, where a markdown page links to it. */
   onOpen: (path: string) => void
@@ -730,6 +684,14 @@ function FileBody({
       ))}
     </div>
   )
+  if (viewed !== null && viewed !== undefined)
+    return (
+      <>
+        {gone}
+        {alone}
+        <div className={s.viewer}>{viewed}</div>
+      </>
+    )
   if (file.binary)
     return (
       <>

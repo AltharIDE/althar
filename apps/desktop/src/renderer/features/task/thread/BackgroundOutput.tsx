@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { ActionButton, Dialog } from '@althar/ui/primitives'
 import { Terminal } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../../data/client'
 import { useServices } from '../../../data/Services'
@@ -13,10 +14,7 @@ import { linesOf } from '../../../shared/items/handed'
  * Read again while it is open, as the command keeps printing.
  */
 
-export const text = {
-  close: 'Close',
-  title: (name: string) => `Output of ${name}`,
-}
+export const text = words.app.task.backgroundOutput
 
 /** How often what it printed is read again while it is shown. */
 const EVERY = 1_500

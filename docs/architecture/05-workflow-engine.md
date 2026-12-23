@@ -58,7 +58,7 @@ Keep the executable vocabulary small:
     and exit-condition limits.
 
 Arbitrary shell is not a graph-control primitive. A command may execute inside
-a constrained action/verification node with explicit workspace, environment,
+a constrained action/verification node with explicit folder, environment,
 timeout, output, and approval policy.
 
 ## Typed inputs and outputs
@@ -417,7 +417,7 @@ committed that aren't evidence it handed (its scratch folder git ignores).
 With either, it makes the task's branch there (`git switch -c` in each of its
 worktrees, the first free of the planned name), so commits made with no
 branch and changes not committed are on it; under the task's lock, one at a
-time with publishing it. It records `workspace.branched` (`from: null`),
+time with publishing it. It records `folder.branched` (`from: null`),
 says so in the thread, and reads the task's card and search row again.
 Nothing else changes: the step, the lead's session and its folder are the
 same, the task is still plain, and its run ends without publishing anything,
@@ -541,7 +541,7 @@ every running turn instead, every 30 seconds.
   of another agent that is free, by the rules a usage limit hands work on by
   (room, a plan, a review away from the lead's maker), briefed from the
   thread so far; the thread says who missed and who takes over, and the
-  home counts it as something Althar dealt with. Only with no other agent
+  workspace counts it as something Althar dealt with. Only with no other agent
   free, or handed on for this once already in the step's round, is the
   person asked, the call saying it was handed on. An automation's run goes
   the same way. Each miss is in the record (`node_attempt.no_report`, by
@@ -727,7 +727,7 @@ Other agents fall back to the person. At most two judgments run at once, and
 none waits for the coordinator's conversation to become idle. Readers
 remain read-only. Invalid, uncertain, failed or timed-out judgments go to the
 person. Each answer records its reason, cost when reported, token usage and
-latency; the thread shows who decided, and the home counts coordinator answers.
+latency; the thread shows who decided, and the workspace counts coordinator answers.
 
 Existing modes remain: allow what no rule keeps, ask the person, or allow
 everything subject to never rules ([ADR-013](../decisions/what-agents-may-do.md#the-persons-rules)).
@@ -779,7 +779,7 @@ and makers do not outrank substantially stronger scored models. An agent
 with only its own default is eligible unless that default is blocked.
 
 Either way the new session takes the work over from a brief in the same
-workspace (03, Switching model or agent): the step's brief, commit subjects,
+folder (03, Switching model or agent): the step's brief, commit subjects,
 changes and recent thread. The thread shows one line per move naming the
 agent, model and reason; a same-maker review fallback is said as such, not
 as an agent reviewing its own work. The replacement finishes the current
@@ -829,7 +829,7 @@ showing the pending line in the meantime.
 several reviewers, possibly on different models, feeding an aggregation step.
 That step merges duplicate findings and reports agreement, then joins under the
 default all-required policy. Disagreement a rule cannot settle becomes an
-attention request. Parallel writers wait for per-branch workspaces and an
+attention request. Parallel writers wait for per-branch folders and an
 explicit merge or select step.
 
 **Lead recommendation.** The coordinator ([04](04-coordinator.md)) recommends
@@ -848,7 +848,7 @@ session can't be loaded, or when its context is full. One provider session can
 therefore span several node attempts.
 
 **Verification runs the project's own checks, with no agent.** A verification
-node runs the project's check command in the task's workspace after the lead
+node runs the project's check command in the task's folder after the lead
 changes code. Later steps, such as review, receive its result.
 
 **Review and settling loop, within a bound.** After a review, the lead settles
@@ -868,9 +868,9 @@ has new evidence; then it says which earlier finding it repeats, and why the
 evidence is new. Because the reviewer's thread spans rounds, it may also keep
 its session, but the brief carries the lead's responses either way.
 
-**Reviewers are read-only.** A reviewer works in the task's workspace but may
+**Reviewers are read-only.** A reviewer works in the task's folder but may
 run only read-only commands (diff, search, log). Running tests belongs to
-verification: tests write caches and snapshots into the workspace, and would
+verification: tests write caches and snapshots into the folder, and would
 duplicate it.
 
 **The default reviewer** follows the person's preferences first (GPT-6.1
@@ -938,7 +938,7 @@ Interrupting a chat turn is not any of these cancellation scopes.
 | Skill is revoked mid-run | Stop new nodes using it; active node follows security policy; snapshot remains historical |
 | Credential expires mid-node | Pause/reconcile; reauth never silently changes principal |
 | Integration connection is revoked | No new calls; reconcile pending effects and retain evidence |
-| Repository moves after preflight | Fail before action or use already-prepared managed workspace |
+| Repository moves after preflight | Fail before action or use already-prepared managed folder |
 | Fan-out partially succeeds | Apply declared join/compensation policy; show per-child outcomes |
 | Join times out | Durable timeout outcome; do not forget late external effects |
 | Graph patch races another patch | Expected revision conflict; regenerate proposal |
@@ -949,7 +949,7 @@ Interrupting a chat turn is not any of these cancellation scopes.
 | User redirects the lead while a later step is pending | Interrupt and continue; lead proposes a patch for pending nodes; obsolete attempts are cancelled, not deleted |
 | User messages the lead while another agent's step runs | Lead answers without disturbing the step; forwards a steer or cancels the attempt only if the message concerns it |
 | Review finding rests on missing business context | User dismisses the finding with a reason; the decision reaches the lead and is a knowledge candidate |
-| Lead's runtime hits a usage limit mid-node | Attempt interrupted; a new attempt on another agent takes over from a brief, in the same workspace |
+| Lead's runtime hits a usage limit mid-node | Attempt interrupted; a new attempt on another agent takes over from a brief, in the same folder |
 | User switches the lead to another agent mid-task | The current session is superseded; a new attempt on the new agent takes over everything from a brief |
 | Parallel reviewers disagree | Aggregation reports the disagreement; a rule settles it or it becomes an attention request |
 
@@ -982,7 +982,7 @@ LangGraph is the closest match for dynamic agent graphs, checkpointing,
 interrupts, retries, and command-based routing. It could later implement
 agent-owned subgraphs. It does not supply Althar's project/repository
 authority, integration reconciliation, skill policy, multi-repository
-workspaces, or product record.
+folders, or product record.
 
 Recommendation: borrow semantics and keep an engine port. Do not introduce it
 into the MVP unless the fixed workflow proves custom checkpointing would exceed
