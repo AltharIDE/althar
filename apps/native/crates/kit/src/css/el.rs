@@ -3232,7 +3232,8 @@ impl Build {
             .is_some_and(|(ground, _)| ground.is_some())
             .then(|| {
                 let mut bare = look.clone();
-                bare.background = None;
+                // None at all would leave it the rule's own, over the gradients.
+                bare.background = Some(gpui_kit::transparent_black());
                 if let Some(shadows) = &mut bare.shadows {
                     shadows.0.retain(|shadow| shadow.inset);
                 }
@@ -4270,6 +4271,32 @@ mod tests {
         frame(cx);
         let max = handle.max_offset();
         assert_eq!((f32::from(max.x), f32::from(max.y)), (0., 30.));
+    }
+
+    /// A box that scrolls has its colour under its gradient, once: over it, the gradient wouldn't be seen.
+    #[test]
+    fn a_scrolling_box_paints_its_colour_once_under_its_gradient() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            (El::new().id("scroller"))
+                .style("overflow-y", "auto")
+                .style("height", "200px")
+                .style("width", "100px")
+                .style(
+                    "background",
+                    "radial-gradient(circle, #000, transparent), #fff",
+                )
+                .child(El::new().style("height", "50px"))
+                .into_any_element()
+        });
+        frame(cx);
+        let white = Some(gpui_kit::rgb(0xffffff).into());
+        let grounds = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .filter(|quad| quad.background.as_solid() == white)
+                .count()
+        });
+        assert_eq!(grounds, 1);
     }
 
     /// A custom property set above a component is what the component reads (`--signal: var(--signal-on-ink)`), and the
