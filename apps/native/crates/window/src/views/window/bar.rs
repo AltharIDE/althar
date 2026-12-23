@@ -324,6 +324,14 @@ impl WindowView {
         false
     }
 
+    /// How many wait on the person in a project: its board's count from the press of a merge on, else the runtime's.
+    fn yours_in(&self, project: &ProjectSummary) -> u32 {
+        match self.waiting.get(&project.id) {
+            Some(count) => *count as u32,
+            None => project.yours.get() as u32,
+        }
+    }
+
     /// The project whose tab has the window: the one on show, or a task's.
     pub(super) fn current_tab(&self) -> Option<String> {
         let asked = self.navigator.asked();
@@ -351,7 +359,7 @@ impl WindowView {
                     .and_then(|project| thread_kit::named(project.ink.as_str()))
                     .unwrap_or(ProjectInk::Clay),
                 running: project.is_some_and(|project| project.working.get() > 0.0),
-                yours: project.map_or(0, |project| project.yours.get() as u32),
+                yours: project.map_or(0, |project| self.yours_in(project)),
                 fixed: false,
             }
         };
@@ -379,10 +387,7 @@ impl WindowView {
             home: self.home_shows(&open),
             current: (self.current_tab().map(Into::into))
                 .or_else(|| making_id.clone().filter(|_| on_new)),
-            yours: projects
-                .iter()
-                .map(|project| project.yours.get() as u32)
-                .sum(),
+            yours: projects.iter().map(|project| self.yours_in(project)).sum(),
             others,
             settings: settings.then_some(SettingsTab {
                 current: on_settings,
