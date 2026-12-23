@@ -362,7 +362,7 @@ Most tools give you a faster way to talk to one agent at a time. Althar coordina
   </tr>
 </table>
 
-See the full side-by-side breakdown on [althar.ai/compare/t3-code](https://althar.ai/compare/t3-code).
+See the full side-by-side breakdowns on [althar.ai/compare/t3-code](https://althar.ai/compare/t3-code) and [althar.ai/compare/conductor](https://althar.ai/compare/conductor), or the [Conductor alternatives guide](https://althar.ai/compare/conductor-alternatives).
 
 ## Today and next
 

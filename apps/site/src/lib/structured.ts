@@ -202,7 +202,7 @@ const webPage =
 
 /** A comparison: a page about Althar and another tool, as of the day the other's facts were checked. */
 const comparison =
-  (path: '/compare/t3-code') =>
+  (path: '/compare/t3-code' | '/compare/conductor') =>
   (origin: string): object[] => {
     const page = PAGE_META[path]
     const url = urlOf(origin, page.path)
@@ -274,6 +274,7 @@ const BY_PATH: Partial<Record<PagePath, (origin: string) => object[]>> = {
   '/docs/homes': webPage('/docs/homes'),
   '/docs/workers': webPage('/docs/workers'),
   '/compare/t3-code': comparison('/compare/t3-code'),
+  '/compare/conductor': comparison('/compare/conductor'),
   '/compare/conductor-alternatives': guide('/compare/conductor-alternatives'),
 }
 

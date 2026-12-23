@@ -1,181 +1,184 @@
 ---
 slug: conductor-alternatives
 title: The best Conductor alternatives in 2026
-description: Eight apps that run Claude Code, Codex and other agents side by side, each in a worktree of its own: what each does, what it costs, and how to move.
-updated: 2026-12-07
+description: Eight apps that run Claude Code, Codex and other coding agents in parallel: how each handles coordination, review and worktrees, and how to move.
+updated: 2026-12-13
 topic: Conductor alternatives
 ---
 
 # The best Conductor alternatives in 2026
 
-Conductor runs Claude Code, Codex and other agents side by side on a Mac, each in a git worktree of its own. Eight other apps do that job too, and some do more of it for you. Here is what each does, what it costs, and how to bring your workspaces across.
+Conductor made running several coding agents at once feel natural on a Mac: one git worktree per task, your own Claude or ChatGPT login, and a clean diff viewer before you open a pull request. Eight other tools cover that ground today, and a few go further so you aren’t left acting as the go-between across half a dozen chats. Here is how each one works, where it falls short, and how to bring existing workspaces across.
 
 ## The short answer
 
-> **Paradev, Orca and T3 Code work most like Conductor; Orca and T3 Code also run on Windows and Linux. If you’re a design engineer tired of keeping a chat going for every agent and checking each one’s work, try Althar: say what you want, and get back a body of work, reviewed by another lab’s model, on one board.**
+> **If you want Conductor’s exact workflow on more platforms or under an open-source licence, look at T3 Code, Orca or Paradev. If you’re tired of keeping separate chats going, relaying context between agents and checking every diff first-hand, try Althar: describe the goal once, let a model from another lab review each task, and review finished work on one calm board.**
 
 ## At a glance
 
 | Tool | Runs on | Price | Licence | Phone |
 | --- | --- | --- | --- | --- |
-| Conductor | macOS | Free; Cloud on paid plans | Proprietary | iOS |
-| Althar | macOS, Windows, Linux | Free | Apache 2.0 | In beta |
+| Conductor | macOS; Cloud microVMs | Free locally; Cloud on paid plans | Proprietary | iOS |
+| Althar | macOS, Windows, Linux | Free | Apache 2.0 | iOS & Android in beta |
 | T3 Code | macOS, Windows, Linux, browser | Free | MIT | iOS, Android |
-| Paradev | macOS; Linux experimental | Free; Pro from $20 a month | MIT | iOS, Android, with Pro |
+| Paradev | macOS; Linux experimental | Free; Pro from $20/mo | MIT | iOS, Android (Pro) |
 | Orca | macOS, Windows, Linux | Free | MIT | iOS, Android |
 | Emdash Classic | macOS, Windows, Linux | Free | Apache 2.0 | — |
-| Nimbalyst | macOS, Windows, Linux | Free; Teams $20 a user a month | MIT | iOS |
-| Claude Squad | macOS, Linux; Windows through WSL | Free | AGPL-3.0 | — |
-| cmux | macOS | Free; paid plans from $15 a month | GPL-3.0 | iOS, in beta |
+| Nimbalyst | macOS, Windows, Linux | Free solo; Teams $20/user/mo | MIT | iOS |
+| Claude Squad | macOS, Linux; Windows via WSL | Free | AGPL-3.0 | — |
+| cmux | macOS | Free; paid plans from $15/mo | GPL-3.0 | iOS in beta |
 
-## Why people look for an alternative
+## Why people look past Conductor
 
-Conductor has joined Meta. Its announcement says Conductor will keep working as normal and will still be developed, and that there will be “something new for you to use early next year”. People who look elsewhere tend to have one of three reasons:
+Conductor joined Meta in November 2026, reversed its initial wind-down plan a week later, and continues shipping updates as Conductor from Meta. Engineers evaluating alternatives usually run into one of three limits:
 
-- It runs only on a Mac. Its docs say it isn’t available for Windows or Linux yet.
-- Its code isn’t open. Its terms call it proprietary.
-- They’re tired of being the go-between: keeping a chat going for each agent, telling one what another did, and checking every result themselves.
+- **Platform and ownership.** Conductor’s desktop app is macOS-only, requires an account, and is proprietary. Teams across macOS, Linux and Windows, or engineers who want open-source local tooling with no vendor sign-in, need something else.
+- **Chat-by-chat overhead.** Opening a workspace per branch solves file collisions, not attention. Once four or five agents run at once, you become the router: checking which chat stalled, pasting one model’s critique into another’s prompt, and reviewing unvetted diffs.
+- **Quota interruptions.** Heavy parallel sessions hit five-hour and weekly plan windows quickly. In Conductor, a chat stops until that provider’s quota resets unless you step in and switch models yourself.
 
 ## The alternatives
 
 ### Althar
 
-Althar is built for design engineers. Say what you want, and you get back a body of work, not a pile of chats: tasks across your repositories, on one board. Each task is reviewed by another lab’s model and comes back with screenshots of it working, and they merge one at a time, in your order. Ask for a design, and you get boards side by side, a version for each comment. And it’s beautiful and uncluttered: only what you act on is on screen, and every click responds instantly.
+Althar is an open-source desktop IDE built for engineers and design engineers who care how their tools look and want to direct parallel work without babysitting threads. Instead of opening a chat per branch, you tell a project’s coordinator what needs to happen across your repositories. It plans the tasks, runs each lead in an isolated worktree, pairs it with a reviewer from another lab (such as Codex reviewing Claude Code, guided by your `REVIEW.md`), and interrupts you only when a decision or irreversible action is yours to make.
 
-- **Runs on:** macOS, Windows and Linux; a phone app is in beta
-- **Price:** Free, on the plans you already pay for
-- **Agents:** Ten built in, among them Claude Code, Codex, GitHub Copilot, OpenCode and Junie
+Finished changes wait in **Needs you** with a step graph, browser screenshots and an honest note on anything left unverified, then merge one at a time in your order. Leads also draw side-by-side design canvases beside the chat when you want to compare UI directions first. Today Althar handles roughly ten concurrent local tasks comfortably; remote Linux workers and persistent server homes are in early access, the iOS and Android app is in beta, and automated incoming issue triage is still ahead.
+
+- **Runs on:** macOS, Windows and Linux; iOS and Android in beta
+- **Price:** Free, using the subscriptions and API keys you already pay for
+- **Agents:** Eleven built in (including Claude Code, Codex, GitHub Copilot, OpenCode, Junie, Grok Build and Antigravity), plus ACP agents, with automatic account failover
 - **Licence:** Apache 2.0
 - **Site:** [althar.ai](https://althar.ai)
 
-**Pick it if** you’re a design engineer, and want work back reviewed rather than chats to keep up with.
+**Pick it if** you want a calm, cohesive workspace that coordinates tasks and reviews diffs across labs before pulling you in.
 
 ### T3 Code
 
-T3 Code calls itself “the open-source control plane for coding agents”. You start each thread and pick its agent, and each works in a worktree of its own, with a terminal and a browser built in. It runs as a desktop app, in a browser and on your phone, and can reach agents on another machine of yours. Work can start on a schedule, from a webhook or from an issue.
+T3 Code calls itself “the open-source control plane for coding agents”. A local server on your computer or remote host drives the agent CLIs you already have installed, and desktop, web (`npx t3` or `app.t3.codes`) and shipped iOS and Android apps all show the same threads. You start each thread, pick its agent and permission mode, and inspect work through a built-in browser, live mobile simulators, and inline HTML visuals. Work can also start from schedules, webhooks or issue triggers.
 
 - **Runs on:** macOS, Windows, Linux and the browser; iOS and Android
 - **Price:** Free
-- **Agents:** Nine built in, and any agent that speaks ACP
+- **Agents:** Nine built in, plus any agent that speaks ACP
 - **Licence:** MIT
 - **Site:** [t3.codes](https://t3.codes)
 
-**Pick it if** you want Conductor’s way of working on every computer, your phone and a browser.
+**Pick it if** you want to steer individual threads across desktop, browser, phone and remote SSH or Tailscale hosts today.
 
 ### Paradev
 
-Paradev, called Superset until October 2026, is “the open-source workspace for Claude Code, Codex, and any agent”, on your computer or in its cloud. It runs agents in parallel in git worktrees, and the agent you’re talking to can coordinate others. Automations start work from GitHub, Slack, Linear, Sentry, Notion, Microsoft Teams or a webhook, and one of them has an agent review a pull request when your review is requested.
+Paradev, called Superset until October 2026, is “the open-source workspace for Claude Code, Codex, and any agent”, locally or in its managed cloud. It isolates parallel agents in git worktrees, lets the session you’re talking to spin up sub-agents, and connects event automations from GitHub, Slack, Linear, Sentry, Notion, Microsoft Teams or webhooks, including automatic agent reviews when your review is requested on a pull request.
 
 - **Runs on:** macOS; Linux is experimental; iOS and Android with Pro
-- **Price:** Free; Pro $20 a user a month; Team $60 a user a month, with cloud hours
+- **Price:** Free locally; Pro $20 a user a month; Team $60 a user a month with cloud compute
 - **Agents:** Any command-line agent; its docs list more than 16
 - **Licence:** MIT
 - **Site:** [paradev.com](https://paradev.com)
 
-**Pick it if** you want cloud workspaces beside local ones, as Conductor Cloud had.
+**Pick it if** you want managed cloud workspaces alongside local worktrees, closest to Conductor Cloud.
 
 ### Orca
 
-Orca is “the open-source Agent Development Environment” for running Claude Code, Codex, Gemini and Cursor CLI in parallel across git worktrees. Notes you leave on a diff’s changed lines go back to its agent. Its bots take work from Slack and Gmail and can review a pull request when your review is requested, and an experimental orchestration lets one agent split a big task across workers. Agents can run over SSH, on a server of yours, or on a machine in your own cloud account.
+Orca is “the open-source Agent Development Environment” for running Claude Code, Codex, Gemini and Cursor CLI across git worktrees on macOS, Windows and Linux. Inline notes you leave on changed diff lines go straight back to that workspace’s agent. Its background bots pick up tasks from Slack and Gmail or review pull requests when requested, and remote sessions run over SSH on your own servers or cloud accounts.
 
 - **Runs on:** macOS, Windows and Linux; iOS and Android
 - **Price:** Free
-- **Agents:** Any command-line agent; its README lists about 35
+- **Agents:** Any command-line agent; its README lists around 35
 - **Licence:** MIT
 - **Site:** [orca.dev](https://orca.dev)
 
-**Pick it if** you want a free app on every system, with your agents on the machines you choose.
+**Pick it if** you want a free cross-platform workspace that runs agents over SSH on machines you already own, with a shipped mobile app.
 
 ### Emdash Classic
 
-Emdash’s desktop app, now called Emdash Classic, is “the open-source desktop app for running coding agents in parallel”. It stays open source and keeps getting fixes, while new work has moved to Emdash 2.0, a cloud product for teams in early access. Classic takes issues from a long list of trackers, Linear, Jira, GitHub, GitLab and Notion among them, and runs agents on remote machines over SSH.
+Emdash Classic is “the open-source desktop app for running coding agents in parallel”. It remains maintained under Apache 2.0 while the team builds Emdash 2.0, a hosted team product in early access. Classic pulls issues from a wide range of trackers, including Linear, Jira, GitHub, GitLab, Asana, Monday.com, Plane and Notion, and runs remote sessions over SSH.
 
 - **Runs on:** macOS, Windows and Linux
 - **Price:** Free
-- **Agents:** More than 25, among them Claude Code, Codex, Cursor and Copilot
+- **Agents:** More than 25, including Claude Code, Codex, Cursor and Copilot
 - **Licence:** Apache 2.0
 - **Site:** [emdash.com](https://emdash.com)
 
-**Pick it if** your issues are in Asana, Monday.com, Plane or Notion.
+**Pick it if** your team’s issues live in Asana, Monday.com, Plane or Notion and you want direct tracker intake.
 
 ### Nimbalyst
 
-Nimbalyst is “the visual workspace for Codex and Claude Code”. Each session can work in a worktree of its own, and you approve or reject its changes in red and green diffs. Agent Teams split one session’s work across teammate agents, and it keeps a tracker of its own beside GitHub’s issues. Remote sessions run in a Cloudflare sandbox of your own.
+Nimbalyst is “the visual workspace for Codex and Claude Code”. Sessions run in isolated worktrees where you accept or reject hunks in red-and-green diffs, Agent Teams divide one session’s job across teammate agents, and a built-in issue board sits beside GitHub Issues. Remote runs execute inside your own Cloudflare sandboxes.
 
 - **Runs on:** macOS, Windows and Linux; iOS
-- **Price:** Free for one person; Teams $20 a user a month, free while in beta
+- **Price:** Free for individuals; Teams $20 a user a month (free during beta)
 - **Agents:** Claude Code and Codex; OpenCode and Copilot in alpha
 - **Licence:** MIT
 - **Site:** [nimbalyst.com](https://nimbalyst.com)
 
-**Pick it if** you mostly use Claude Code and Codex, and want a visual workspace around them.
+**Pick it if** you live in Claude Code and Codex and want hunk-by-hunk visual diff approval.
 
 ### Claude Squad
 
-Claude Squad manages “multiple AI terminal agents like Claude Code, Codex, OpenCode, and Amp” from your terminal. Each session gets a worktree and a branch of its own, with a tab for its diff.
+Claude Squad manages parallel terminal sessions of Claude Code, Codex, OpenCode, Gemini, Aider and Amp from a single terminal interface, giving each session its own git worktree, branch and diff tab without opening a graphical app.
 
 - **Runs on:** macOS and Linux; Windows through WSL
 - **Price:** Free
-- **Agents:** Claude Code, Codex, Gemini, Aider, OpenCode and Amp, or any command
+- **Agents:** Claude Code, Codex, Gemini, Aider, OpenCode, Amp, or any CLI command
 - **Licence:** AGPL-3.0
 - **Site:** [github.com/smtg-ai/claude-squad](https://github.com/smtg-ai/claude-squad)
 
-**Pick it if** you’d rather stay in the terminal than open an app.
+**Pick it if** you want worktree isolation without leaving the terminal.
 
 ### cmux
 
-cmux is a terminal for macOS, built on Ghostty, with vertical tabs and notifications for coding agents. It runs any terminal agent, and shows Claude Code’s and Codex’s own teams as panes. It doesn’t make worktrees: “we don’t want to impose worktrees on everyone”, its makers write. There is a diff viewer with review comments, workspaces over SSH, and cloud machines on its paid plans.
+cmux is a macOS terminal built on Ghostty with vertical tabs, agent completion alerts, an inline diff viewer and SSH workspaces. By choice, it doesn’t create worktrees automatically so your checkout layout stays untouched, and it renders Claude Code’s and Codex’s native sub-agents as split panes.
 
-- **Runs on:** macOS; iOS in beta, with Pro
-- **Price:** Free; paid plans from $15 a month
+- **Runs on:** macOS; iOS in beta with Pro
+- **Price:** Free; paid plans from $15 a month with cloud VMs
 - **Agents:** Any terminal agent
 - **Licence:** GPL-3.0 for the app
 - **Site:** [cmux.com](https://cmux.com)
 
-**Pick it if** you want a better terminal for your agents, and will keep their branches apart yourself.
+**Pick it if** you prefer a fast native Mac terminal with agent notifications and manage branches yourself.
 
-## What to look for
+## What actually separates them in daily work
 
-- **Beautiful, not cluttered.** You’ll look at it all day. Many agent IDEs fill the screen with panels, tabs and buttons. Althar keeps it calm: only what you act on is on screen, and a card’s actions show when you hover it.
-- **A board, not a pile of chats.** Five agents in five chats leave you to keep up with each. In Althar, what you ask for comes back as a body of work: tasks on one board. In the others, each agent works in a session of its own, a thread, a workspace or a terminal, though Orca can show your GitHub Projects board beside them.
-- **Work that comes back checked.** Otherwise you check every result yourself. Althar has a model from another lab review each task, and hands it back with screenshots of it working. Paradev, Orca and Nimbalyst can have an agent review a pull request when you ask or when your review is requested.
-- **Merging that keeps main working.** A dozen branches landing together is where agent work breaks. Althar merges one at a time, in your order or through your host’s merge queue, and sends conflicts back to their lead. T3 Code merges stacks of pull requests through merge queues too.
-- **Work across repositories.** A feature often touches more than one. Althar and T3 Code both take projects with several repositories.
-- **Designs before code.** Althar draws designs as boards side by side, with a version for each comment. T3 Code’s agents render a mockup in their reply.
-- **A plan that runs out mid-task.** Althar carries on with another account or agent, on the same branch.
+Running many agents in parallel creates a context-switching problem across the whole industry, not in any single app. When weighing these tools, look past the worktree checklist to how each handles attention and verification:
 
-## Moving your work off Conductor
+- **Coordinating work vs. relaying prompts.** In most parallel agent apps, you split the feature into branches, pick an agent for each, and carry answers from one chat to the next. Althar’s coordinator plans the tasks across your repositories and routes messages to their leads so you aren’t acting as the proxy.
+- **Independent review before your eyes hit the diff.** Reading five raw agent diffs is where velocity stalls. Althar runs an automatic review-and-fix loop with a model from another lab and surfaces browser screenshots alongside what couldn’t be verified. Paradev and Orca can trigger agent PR reviews from GitHub requests; T3 Code offers an on-demand PR walkthrough guide in beta.
+- **When a tool interrupts you.** Constant permission popups train you to click allow without reading. Althar lets routine work run inside the task’s boundary and pulls you into **Needs you** only for genuine choices or irreversible actions like force-pushing or merging.
+- **Staying coherent as you switch.** Jumping between six active sessions shouldn’t lose your scroll position, terminal state or half-written prompt. Look for one board that separates what is running from what needs your call, rather than an undifferentiated list of chats.
+- **Surviving usage limits and landing cleanly.** Althar fails over to your next signed-in account or model mid-task on the same branch, and merges approved pull requests one at a time in order (or via your host’s merge queue) while leads resolve their own conflicts. T3 Code and Orca also integrate with GitHub merge queues and stacked PRs.
+- **Where scale and mobile stand today.** If you need twenty remote sessions from your phone this afternoon, T3 Code, Orca and Paradev already ship store-ready mobile apps and remote host setups. Althar’s desktop experience is built for daily work up to roughly ten local tasks, while its Linux workers, remote homes, mobile app and incoming triage are still in early access or active development.
 
-Conductor keeps each workspace as a git worktree, usually under `~/conductor/workspaces/<repo>/<workspace>`, so its branch is on your computer for any of these tools to open.
+## Moving your workspaces off Conductor
 
-1. In Conductor, bring any cloud workspace to your computer: right-click it, then Transfer to local.
-2. Export an archive of your Conductor data, from Settings → Account → Export data.
-3. In Althar, bring in Conductor’s worktrees: Althar finds them on your computer, and each becomes a task, with its Claude Code or Codex conversation as its history. Paradev’s docs have a guide to bringing them into Paradev. In the other tools, open the repository and check out each workspace’s branch.
+Conductor stores local workspaces as standard git worktrees, typically under `~/conductor/workspaces/<repo>/<workspace>` (or `<repo>/.conductor/` on older repositories), alongside setup scripts in `conductor.json` or `.conductor/settings.toml` and copied env files in `.worktreeinclude`.
+
+1. If you use Conductor Cloud, move any active cloud workspace back to your Mac first: right-click the workspace and choose **Transfer to local**.
+2. Optionally export an archive of your account history from **Settings → Account → Export data**.
+3. Open your repository in Althar. Althar detects Conductor’s worktrees, setup commands (`$CONDUCTOR_ROOT_PATH` variables and `.worktreeinclude` files included) and the Claude Code or Codex sessions that ran in them, and imports them onto the board read-only without modifying Conductor’s folders. Paradev also documents a dedicated Conductor migration path, and any git-based tool can open the branches directly.
 
 ## Questions
 
 ### Is Conductor shutting down?
 
-No. Conductor has joined Meta, and its announcement says it will keep working as normal and will still be developed. Conductor Cloud was to shut down, but that line has since been struck through.
+No. Conductor announced on 4 November 2026 that it was joining Meta and winding down, then reversed the shutdown on 12–13 November. Both the macOS app and Conductor Cloud remain active under Meta.
 
-### Does Conductor work on Windows or Linux?
+### Does Conductor run on Windows or Linux?
 
-Not yet: its docs say it isn’t available for either. Althar, T3 Code, Orca, Emdash Classic and Nimbalyst run on macOS, Windows and Linux.
+No. Conductor’s desktop app runs only on macOS, paired with an iOS app and cloud workspaces. Althar, T3 Code, Orca, Emdash Classic and Nimbalyst run natively on macOS, Windows and Linux.
 
 ### Is Conductor open source?
 
-No; its terms call it proprietary. Every other tool in this guide publishes its code, under the licences in the table above.
+No; Conductor is proprietary software owned by Meta. Every alternative in this guide publishes its source code under an open-source licence (Apache 2.0 for Althar and Emdash Classic, MIT for T3 Code, Paradev, Orca and Nimbalyst).
 
-### What happens to my data now Conductor is part of Meta?
+### Can I try Althar without deleting my Conductor setup?
 
-Its announcement says: “We have never sold or trained on Conductor user data, and we still won’t.”
+Yes. Althar’s import is strictly read-only: it links your existing worktrees, translates `conductor.json` setup scripts and attaches your local Claude Code and Codex transcripts without altering Conductor’s files, so you can try both side by side.
 
 ## Sources
 
-Each tool’s facts are from its own pages, read on 7 December 2026.
+Each tool’s facts were checked against its own documentation and changelogs on 13 December 2026.
 
-- Conductor: [announcement](https://conductor.build/announcement), [installation](https://conductor.build/docs/installation), [worktrees](https://conductor.build/docs/concepts/git-worktrees), [FAQ](https://conductor.build/docs/faq), [terms](https://conductor.build/terms)
-- Althar: [README](https://github.com/AltharIDE/althar)
+- Conductor: [docs](https://conductor.build/docs), [changelog](https://conductor.build/changelog), [announcement](https://conductor.build/announcement), [worktrees](https://conductor.build/docs/concepts/git-worktrees), [terms](https://conductor.build/terms)
+- Althar: [README](https://github.com/AltharIDE/althar), [docs](https://althar.ai/docs)
 - T3 Code: [README](https://github.com/pingdotgg/t3code), [docs](https://github.com/pingdotgg/t3code/tree/main/docs/user), [browser](https://github.com/pingdotgg/t3code/blob/main/docs/user/browser.md), [visual replies](https://github.com/pingdotgg/t3code/blob/main/docs/user/html-renders.md), [source control](https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md)
 - Paradev: [site](https://paradev.com), [pricing](https://paradev.com/pricing), [install](https://docs.paradev.com/install), [orchestration](https://docs.paradev.com/orchestration), [migrate from Conductor](https://docs.paradev.com/migrate-from-conductor), [Superset is now Paradev](https://paradev.com/blog/superset-is-now-paradev)
 - Orca: [README](https://github.com/stablyai/orca), [ways to run](https://orca.dev/docs/ways-to-run), [bots](https://orca.dev/docs/bots/use-cases), [GitHub](https://orca.dev/docs/review/github)
