@@ -10,7 +10,6 @@
 
 use std::cell::Cell;
 use std::path::Path;
-use std::time::Duration;
 
 use althar_kit_chrome::title_bar::Lights;
 use althar_kit_chrome::window_buttons::{
@@ -18,7 +17,8 @@ use althar_kit_chrome::window_buttons::{
 };
 use althar_kit_chrome::window_drag::BarDoubleClick;
 use althar_shell::windows::chrome::{
-    DesktopLook, FollowedChrome, SystemOptions, chrome_of, follow_desktop_chrome, system_sources,
+    DesktopLook, FIRST_CHROME_WAIT, FollowedChrome, SystemOptions, chrome_of,
+    follow_desktop_chrome, system_sources,
 };
 use althar_shell::windows::desktop::{
     ButtonsLook, ButtonsTone, ChromeKind, DesktopChrome, WindowButton, decide_chrome,
@@ -30,8 +30,6 @@ use gpui_kit::{
     ResizeEdge, Size, Styled, TitlebarOptions, Window, WindowDecorations, canvas, div, point, px,
 };
 
-/// How long the first window waits for the desktop's word, as Electron's does: what is said after is followed.
-const FIRST: Duration = Duration::from_millis(250);
 /// Where a Mac's traffic lights are, from the window's corner.
 const LIGHTS: (f32, f32) = (16.0, 14.0);
 /// Chromium's edges for resizing a window with no frame, and its corners.
@@ -58,7 +56,7 @@ impl Chrome {
 
     /// The dress of a window opening now.
     pub fn now(&self) -> DesktopChrome {
-        let look = self.followed.first(FIRST);
+        let look = self.followed.first(FIRST_CHROME_WAIT);
         let framed = self.framed.get().unwrap_or_else(|| {
             let framed = decide_chrome(&look.facts).kind == ChromeKind::Frame;
             self.framed.set(Some(framed));
@@ -87,6 +85,11 @@ impl Chrome {
                 .double_click_maximizes
                 .unwrap_or(true),
         }
+    }
+
+    /// Ends what follows the desktop, as Althar quits: its monitors are programs of their own.
+    pub fn stop(&self) {
+        self.followed.stop();
     }
 
     /// Says each change of the desktop's on `changed`, for the window's thread to read [`Chrome::now`] again.

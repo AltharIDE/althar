@@ -29,11 +29,57 @@ const FORGETS: Duration = Duration::from_secs(20);
 pub struct Canvases {
     web: Web,
     root: PathBuf,
-    /// The manifest digest each version was opened at, by its canvas's host and number.
-    opened: Arc<Mutex<HashMap<(String, u32), String>>>,
+    opened: Opened,
     /// `tokens.css` as a canvas reads it (`/.althar/tokens.css`).
     tokens: Arc<String>,
     listening: Arc<Mutex<Vec<u16>>>,
+}
+
+/// The versions open now, each by its project, its canvas's host and its number: the manifest digest it was opened at, and
+/// how many pages show it.
+type Opened = Arc<Mutex<HashMap<Version, (String, usize)>>>;
+type Version = (String, String, u32);
+
+/// A version served for as long as a page shows it, as that page's listener holds this.
+struct Serves {
+    opened: Opened,
+    version: Version,
+}
+
+impl Serves {
+    fn new(opened: &Opened, target: &CanvasTarget) -> Serves {
+        let version = (
+            target.project_id.clone(),
+            canvas_host(&target.canvas_id).to_owned(),
+            target.version,
+        );
+        let mut all = opened.lock().unwrap_or_else(|poison| poison.into_inner());
+        let one = all.entry(version.clone()).or_default();
+        *one = (target.manifest.clone(), one.1 + 1);
+        drop(all);
+        Serves {
+            opened: opened.clone(),
+            version,
+        }
+    }
+
+    /// The manifest a version was opened at, in this one's own project.
+    fn manifest(&self, host: &str, version: u32) -> Option<String> {
+        let asked = (self.version.0.clone(), host.to_owned(), version);
+        Some(self.opened.lock().ok()?.get(&asked)?.0.clone())
+    }
+}
+
+impl Drop for Serves {
+    fn drop(&mut self) {
+        let mut all = (self.opened.lock()).unwrap_or_else(|poison| poison.into_inner());
+        if let Some(one) = all.get_mut(&self.version) {
+            one.1 -= 1;
+            if one.1 == 0 {
+                all.remove(&self.version);
+            }
+        }
+    }
 }
 
 /// The profile a project's canvases keep what their pages store in (`canvasPartitionOf`).
@@ -62,7 +108,8 @@ impl Canvases {
             .unwrap_or_else(|poison| poison.into_inner()) = ports;
     }
 
-    /// Opens a version of a canvas; `hear` gets its frames and lines, its requests already answered.
+    /// Opens a version of a canvas; `hear` gets its frames and lines, its requests already answered, and `loaded` the
+    /// status its own page is answered with, each time it loads.
     pub fn open(
         &self,
         target: &CanvasTarget,
@@ -70,15 +117,10 @@ impl Canvases {
         height: u32,
         scale: f32,
         hear: impl Fn(PageEvent) + Send + Sync + 'static,
+        loaded: impl Fn(u16) + Send + Sync + 'static,
     ) -> Result<PageId, OpenError> {
-        self.open_at(
-            target,
-            Some(load_address(target)),
-            width,
-            height,
-            scale,
-            hear,
-        )
+        let address = Some(load_address(target));
+        self.open_at(target, address, (width, height), scale, hear, loaded)
     }
 
     pub(super) fn web(&self) -> &Web {
@@ -94,24 +136,14 @@ impl Canvases {
         &self,
         target: &CanvasTarget,
         address: Option<String>,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
         scale: f32,
         hear: impl Fn(PageEvent) + Send + Sync + 'static,
+        loaded: impl Fn(u16) + Send + Sync + 'static,
     ) -> Result<PageId, OpenError> {
-        self.opened
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .insert(
-                (canvas_host(&target.canvas_id).to_owned(), target.version),
-                target.manifest.clone(),
-            );
-        let (web, root, opened, tokens) = (
-            self.web.clone(),
-            self.root.clone(),
-            self.opened.clone(),
-            self.tokens.clone(),
-        );
+        let serves = Serves::new(&self.opened, target);
+        let (web, root, tokens) = (self.web.clone(), self.root.clone(), self.tokens.clone());
+        let own = address.clone();
         let listening = self
             .listening
             .lock()
@@ -132,14 +164,11 @@ impl Canvases {
             },
             move |event| {
                 if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
-                    let opened = |host: &str, version: u32| {
-                        opened
-                            .lock()
-                            .ok()?
-                            .get(&(host.to_owned(), version))
-                            .cloned()
-                    };
+                    let opened = |host: &str, version: u32| serves.manifest(host, version);
                     let answer = serve_canvas(&root, &opened, &|| tokens.to_string(), "GET", url);
+                    if Some(url) == own.as_ref() {
+                        loaded(answer.status);
+                    }
                     web.send(ToHelper::Respond {
                         request: *request,
                         status: answer.status,
@@ -153,13 +182,17 @@ impl Canvases {
         )
     }
 
+    /// Whether a project's canvases drew a page, whose profile may keep something.
+    pub fn keeps(&self, project_id: &str) -> bool {
+        (self.web.profile_dir(&profile_of(project_id))).is_some_and(|dir| Path::new(&dir).is_dir())
+    }
+
     /// Clears what a deleted canvas's pages kept, its storage and no other's of its project (views.ts's `forget`): asked in
     /// an empty page of their profile, since Chromium says so only inside one. Blocking. Nothing is there to clear where
     /// the project's canvases never drew a page.
     pub fn forget(&self, project_id: &str, canvas_id: &str) -> Result<(), String> {
         let profile = profile_of(project_id);
-        let kept = (self.web.profile_dir(&profile)).is_some_and(|dir| Path::new(&dir).is_dir());
-        if !kept || !self.web.has_cef() {
+        if !self.keeps(project_id) || !self.web.has_cef() {
             return Ok(());
         }
         let (tell, heard) = mpsc::channel();
@@ -204,5 +237,33 @@ impl Canvases {
         })();
         self.web.close(page);
         cleared
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_is_served_while_a_page_shows_it_and_in_its_own_project_alone() {
+        let opened = Opened::default();
+        let target = |project: &str, version, manifest: &str| CanvasTarget {
+            project_id: project.into(),
+            canvas_id: "canv_plan".into(),
+            version,
+            manifest: manifest.into(),
+            boards: false,
+        };
+        let host = canvas_host("canv_plan");
+        let first = Serves::new(&opened, &target("proj_a", 1, "one"));
+        let again = Serves::new(&opened, &target("proj_a", 1, "one"));
+        let other = Serves::new(&opened, &target("proj_b", 2, "two"));
+        assert_eq!(first.manifest(host, 1).as_deref(), Some("one"));
+        assert_eq!(first.manifest(host, 2), None);
+        assert_eq!(other.manifest(host, 1), None);
+        drop(first);
+        assert_eq!(again.manifest(host, 1).as_deref(), Some("one"));
+        drop((again, other));
+        assert!(opened.lock().unwrap().is_empty());
     }
 }
