@@ -33,8 +33,8 @@
 //!   `transform`, a `width` or `height` from one length to another), and an `animation` plays its `@keyframes`, on the
 //!   kit's clock ([`crate::motion::now`]); both need the element to have an id or be under one. With less motion
 //!   base.css stills them, as on the web.
-//! - **Containers.** A `container-type` element's content box is measured as it is drawn, and its queries hold from
-//!   the next frame. A padding of a share of its parent's width isn't taken off. A container needs an id, or to be
+//! - **Containers.** A `container-type` element's content box is measured as it is drawn, and its queries hold by it
+//!   in that frame, laid out again before it is shown. A padding of a share of its parent's width isn't taken off. A container needs an id, or to be
 //!   under one, to keep its size from one frame to the next: one that has none is measured as the viewport, and says
 //!   so in its [`Css::unread`].
 //!
@@ -1634,6 +1634,19 @@ enum Spot {
     Hung(u32),
 }
 
+/// A container's size as last measured: the viewport's until it is known.
+struct Measured {
+    size: (f32, f32),
+    known: bool,
+}
+
+/// Whether a box went from one width to the other by a step, as while an edge is dragged: what goes by its width can be a
+/// frame behind, where drawing each frame twice would show. One that is new, or that jumped, is right at once
+/// ([`Window::refresh_before_shown`](gpui_kit::Window)).
+pub fn is_a_step(was: f32, now: f32) -> bool {
+    (was - now).abs() < 64.
+}
+
 /// An element of the tree being drawn: its node, and what the node doesn't keep.
 struct Part {
     node: u32,
@@ -1651,7 +1664,7 @@ struct Part {
     followed: Option<Entity<Followed>>,
     /// The handle its focus is followed by, where a selector asks whether the focus is in it.
     focus: Option<FocusHandle>,
-    measured: Option<Entity<(f32, f32)>>,
+    measured: Option<Entity<Measured>>,
 }
 
 impl Part {
@@ -1854,9 +1867,12 @@ impl Build {
                         let measured = window.use_keyed_state(
                             ElementId::from((key, "css-container")),
                             cx,
-                            move |_, _| viewport,
+                            move |_, _| Measured {
+                                size: viewport,
+                                known: false,
+                            },
                         );
-                        let size = *measured.read(cx);
+                        let size = measured.read(cx).size;
                         self.parts[at].measured = Some(measured);
                         size
                     }
@@ -3454,8 +3470,8 @@ impl Build {
         }
 
         let part = &mut self.parts[at];
-        // A container says its size as it is drawn, for its queries at the next frame: its content box, as CSS
-        // measures it, which is its padding box (where what is placed absolutely is laid out) less its padding.
+        // A container says its size as it is drawn, for its queries: where it isn't what they went by, the frame is drawn
+        // again before it is shown, or the next is where it only stepped. Its content box, as CSS measures it, which is its padding box (where what is placed absolutely is laid out) less its padding.
         if let Some(measured) = part.measured.take() {
             let padding =
                 |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
@@ -3467,9 +3483,14 @@ impl Build {
                             (f32::from(bounds.size.width), f32::from(bounds.size.height)),
                             (across, down),
                         );
-                        if *measured.read(cx) != size {
-                            measured.update(cx, |measured, _| *measured = size);
-                            window.refresh();
+                        let was = measured.read(cx);
+                        if was.size != size {
+                            let steps = was.known && is_a_step(was.size.0, size.0);
+                            measured.update(cx, |was, _| *was = Measured { size, known: true });
+                            match steps {
+                                true => window.refresh(),
+                                false => window.refresh_before_shown(),
+                            }
                         }
                     },
                     |_, _, _, _| {},
@@ -8309,8 +8330,6 @@ mod tests {
                 )
                 .into_any_element()
         });
-        // A container is measured as it is drawn: what reads it holds from the next frame.
-        frame(cx);
         let (half, inside) = (bounds_of(cx, Role::Heading), bounds_of(cx, Role::Image));
         // 400px less 20px of padding a side: 360px of content.
         assert_eq!(f32::from(half.size.width), 160.);
