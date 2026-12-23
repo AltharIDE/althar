@@ -5,13 +5,14 @@
 //! connection closed under it, or there was none) is said as the window says one: Althar's runtime didn't answer.
 
 use althar_contract::{
-    ApiError, ErrorCode, ErrorCodeChangedSinceSeenWhat, ErrorCodeCloudRefusedWhy,
-    ErrorCodeCommandRefusedWhy, ErrorCodeConnectionRefusedWhy, ErrorCodeDeviceRefusedWhy,
-    ErrorCodeDraftChangedWhat, ErrorCodeForbiddenWhy, ErrorCodeNotFoundWhat,
-    ErrorCodePersonRequiredWhy, ErrorCodeSnapshotRequiredWhy,
+    ApiError, ErrorCode, ErrorCodeChangedSinceSeenWhat, ErrorCodeCloneRefusedWhy,
+    ErrorCodeCloudRefusedWhy, ErrorCodeCommandRefusedWhy, ErrorCodeConnectionRefusedWhy,
+    ErrorCodeDeviceRefusedWhy, ErrorCodeDraftChangedWhat, ErrorCodeForbiddenWhy,
+    ErrorCodeGitMissingOn, ErrorCodeNotFoundWhat, ErrorCodePersonRequiredWhy,
+    ErrorCodeSnapshotRequiredWhy,
 };
 use althar_store::wire::{Failure, Refusal};
-use althar_words::words;
+use althar_words::{args::Remote, words};
 use serde_json::Value;
 
 /// Why a call failed: the workspace's refusal, by its code; or no answer, the client's own word of its connection.
@@ -213,6 +214,28 @@ pub fn code_words(code: &ErrorCode) -> Option<String> {
         ErrorCode::NotHeld(_) => at(said.not_held),
         ErrorCode::RulesChanged(_) => at(said.rules_changed),
         ErrorCode::NotARepository(code) => Some(said.not_a_repository(&code.path)),
+        ErrorCode::GitMissing(code) => {
+            pick!(errors.project.git_missing, &code.on, ErrorCodeGitMissingOn {
+                Macos => macos,
+                Windows => windows,
+                Linux => linux,
+            })
+        }
+        ErrorCode::CloneRefused(code) => {
+            use ErrorCodeCloneRefusedWhy as Why;
+            let table = errors.project.clone_refused;
+            let of = &Remote {
+                remote: &code.remote,
+                host: &code.host,
+            };
+            match &code.why {
+                Why::Sso => Some(table.sso(of)),
+                Why::NotFound => Some(table.not_found(of)),
+                Why::Unreachable => Some(table.unreachable(of)),
+                Why::Failed => Some(table.failed(of)),
+                Why::Unknown(_) => None,
+            }
+        }
         ErrorCode::BranchNotFound(code) => {
             Some(said.branch_not_found(&code.repository, &code.branch))
         }
@@ -370,6 +393,41 @@ mod tests {
 
     fn refused(code: ErrorCode, message: &str) -> Box<ApiError> {
         ApiError::coded(code, message)
+    }
+
+    /// A computer with no git, and a repository whose host wasn't reached: each says what to do, by its code.
+    #[test]
+    fn says_how_to_get_git_and_that_there_is_no_connection() {
+        let said = |code: serde_json::Value| {
+            let code: ErrorCode = serde_json::from_value(code).expect("a code");
+            code_words(&code)
+        };
+        let git = words().errors.project.git_missing;
+        for (on, how) in [
+            ("macos", git.macos),
+            ("windows", git.windows),
+            ("linux", git.linux),
+        ] {
+            let code = serde_json::json!({ "_tag": "GitMissing", "on": on });
+            assert_eq!(said(code).as_deref(), Some(how));
+        }
+        let clone = |why: &str| {
+            said(
+                serde_json::json!({ "_tag": "CloneRefused", "why": why, "remote": "a/b", "host": "GitHub" }),
+            )
+        };
+        assert_eq!(
+            clone("unreachable").as_deref(),
+            Some(
+                "Althar couldn’t reach GitHub to clone a/b. Check your connection, then try again."
+            )
+        );
+        assert_eq!(
+            clone("failed").as_deref(),
+            Some("a/b couldn’t be cloned from GitHub.")
+        );
+        // One a newer workspace says, which only it has words for.
+        assert_eq!(clone("something_new"), None);
     }
 
     #[test]

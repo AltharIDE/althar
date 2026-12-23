@@ -1,0 +1,27 @@
+button "computers" expanded=false opens=menu
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+region "meet the coordinator"
+text "althar"
+list "steps"
+listitem
+text "projects done"
+listitem
+text "coordinator now"
+listitem
+text "makers to come"
+listitem
+text "review to come"
+listitem
+text "agents to come"
+listitem
+text "project to come"
+listitem
+text "code to come"
+button "skip"
+heading "meet the coordinator" level=1
+text "tell it what you want done it plans the work into tasks gives each an agent to lead it and brings you only what needs your decision it writes no code itself"
+button "back"
+button "next" focused
+text "step 0 of 0 meet the coordinator"

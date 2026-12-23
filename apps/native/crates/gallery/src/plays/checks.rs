@@ -251,15 +251,22 @@ impl<H: Host> Driver<'_, H> {
             Assert::Texts(want) => {
                 let found = self.many(&target()?)?;
                 let page = self.page()?;
+                // Of what the CSS engine didn't draw, whether a space or the layout's gap sets two words apart is a
+                // guess: read without any, on both sides.
+                let guessed = (found.iter()).any(|one| targets::dom_of(page, one).is_none());
+                let read = |text: &str| match guessed {
+                    true => text.split_whitespace().collect(),
+                    false => collapse(text),
+                };
                 let texts: Vec<Value> = found
                     .iter()
-                    .map(|element| Value::String(collapse(&targets::text_of(page, element))))
+                    .map(|element| Value::String(read(&targets::text_of(page, element))))
                     .collect();
                 let want = match want {
                     Value::Array(want) => Value::Array(
                         want.iter()
                             .map(|text| match text {
-                                Value::String(text) => Value::String(collapse(text)),
+                                Value::String(text) => Value::String(read(text)),
                                 other => other.clone(),
                             })
                             .collect(),

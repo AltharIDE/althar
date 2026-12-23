@@ -44,12 +44,13 @@ use althar_web::tunnels::Way;
 use althar_web::web::{Opening, PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
-    App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent, ElementInputHandler,
-    EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathKind, PathPromptOptions, Pixels, Point, Render, RenderImage,
-    Rgba, Role, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task,
-    TestSupportExt, UTF16Selection, Window, canvas, div, px,
+    AnyWindowHandle, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent,
+    ElementInputHandler, EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, PathKind, PathPromptOptions, Pixels, Point,
+    Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
+    px,
 };
 
 /// How the page stands, as its bar shows it.
@@ -112,6 +113,8 @@ pub struct PageView {
     bounds: Option<(Bounds<Pixels>, f32)>,
     focus: FocusHandle,
     frames: u64,
+    /// The window it was last drawn in.
+    window: Option<AnyWindowHandle>,
     _hearing: Task<()>,
     tell: async_channel::Sender<Heard>,
 }
@@ -186,6 +189,7 @@ impl PageView {
             bounds: None,
             focus: cx.focus_handle(),
             frames: 0,
+            window: None,
             _hearing: hearing,
             tell,
         }
@@ -253,6 +257,7 @@ impl PageView {
             bounds: None,
             focus: cx.focus_handle(),
             frames: 0,
+            window: None,
             _hearing: hearing,
             tell,
         }
@@ -352,6 +357,27 @@ impl PageView {
         self.url = url;
     }
 
+    /// Puts a frame where the window shows the one before, which goes, with nothing around it drawn again; `false` where
+    /// the window has to be drawn for it.
+    fn took_its_place(
+        &self,
+        old: Option<&Arc<RenderImage>>,
+        new: &Arc<RenderImage>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(old), Some(window)) = (old, self.window) else {
+            return false;
+        };
+        let swapped = window.update(cx, |_, window, cx| {
+            let swapped = window.swap_image(old, new);
+            if swapped {
+                cx.drop_image(old.clone(), Some(window));
+            }
+            swapped
+        });
+        swapped.unwrap_or(false)
+    }
+
     fn heard(&mut self, heard: Heard, cx: &mut Context<Self>) {
         match heard {
             Heard::Install(state) => {
@@ -374,11 +400,15 @@ impl PageView {
                     let image = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
                         buffer
                     )]));
-                    if let Some(old) = self.frame.replace(image) {
-                        self.stale.push(old);
-                    }
+                    let old = self.frame.replace(image.clone());
                     self.frames += 1;
-                    self.standing = Standing::Open;
+                    // A page that moves gives sixty a second: one more is put in the last one's place, and only the first
+                    // has the window drawn, or one of another size.
+                    let stood = std::mem::replace(&mut self.standing, Standing::Open);
+                    if stood == Standing::Open && self.took_its_place(old.as_ref(), &image, cx) {
+                        return;
+                    }
+                    self.stale.extend(old);
                     cx.notify();
                 }
             }
@@ -947,6 +977,7 @@ fn kinds_of(accept: &str) -> Vec<PathKind> {
 
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let theme = cx.theme().tokens;
         let listened = window.is_a11y_active() || self.asked_to_say;
         self.say_accessible(listened);
@@ -1190,5 +1221,56 @@ impl Render for PageView {
                     .children(nodes)
                     .children(dialog),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+
+    /// A window around a page, which counts how often it is drawn.
+    struct Around {
+        page: Entity<PageView>,
+        drawn: Rc<Cell<usize>>,
+    }
+
+    impl Render for Around {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.drawn.set(self.drawn.get() + 1);
+            div().size(px(200.)).child(self.page.clone())
+        }
+    }
+
+    /// A page that moves is shown moving with the window around it drawn for its first frame alone, and for one of
+    /// another size.
+    #[gpui_kit::test]
+    fn a_page_s_next_frame_draws_nothing_around_it_again(cx: &mut TestAppContext) {
+        cx.update(althar_kit::init);
+        let drawn = Rc::<Cell<usize>>::default();
+        let (counts, (_events, heard)) = (drawn.clone(), std::sync::mpsc::channel());
+        let web = Web::new("no-helper".into(), std::env::temp_dir(), "t");
+        let (around, cx) = cx.add_window_view(|_, cx| Around {
+            page: cx.new(|cx| PageView::watching(web, 1, heard, cx)),
+            drawn: counts,
+        });
+        let page = around.read_with(cx, |around, _| around.page.clone());
+        let mut frame = |width: u32, shade: u8| {
+            let pixels = Arc::new(vec![shade; (width * 10 * 4) as usize]);
+            let frame = Heard::Page(PageEvent::Frame {
+                width,
+                height: 10,
+                pixels,
+            });
+            page.update(cx, |page, cx| page.heard(frame, cx));
+            cx.run_until_parked();
+            (drawn.get(), page.read_with(cx, |page, _| page.frames()))
+        };
+        let (first, _) = frame(10, 1);
+        assert_eq!(frame(10, 2), (first, 2));
+        assert_eq!(frame(10, 3), (first, 3));
+        let (resized, frames) = frame(20, 4);
+        assert!(resized > first && frames == 4);
+        assert_eq!(frame(20, 5), (resized, 5));
     }
 }

@@ -340,6 +340,9 @@ pub struct Style {
     pub scrollbar_color: Option<crate::ScrollbarColor>,
     /// When its vertical scrollbar has its room (`scrollbar-gutter`): once the content overflows, where it says none.
     pub scrollbar_gutter: Option<crate::ScrollbarGutter>,
+    /// What it keeps clear at each of its edges as it scrolls what the focus reaches into view (`scroll-padding`).
+    #[refineable]
+    pub scroll_padding: Edges<AbsoluteLength>,
     /// Whether its own width is worked out as if it held nothing (`container-type: inline-size`): what holds it says
     /// how wide it is, or its own style does.
     pub contain_inline_size: bool,
@@ -1090,6 +1093,7 @@ impl Default for Style {
             scrollbar_size: None,
             scrollbar_color: None,
             scrollbar_gutter: None,
+            scroll_padding: Edges::<AbsoluteLength>::zero(),
             position: Position::Relative,
             box_sizing: BoxSizing::BorderBox,
             inset: Edges::auto(),

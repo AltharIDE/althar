@@ -19,16 +19,21 @@
 //! (`althar_kit::dom::virtual_thread`, which draws its block first), and its blocks' heights for the thread opened
 //! again ([`Blocks::remembered`]).
 
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+};
 
 use althar_kit::{
-    css::{El, Module, el},
+    css::{El, Module, el, kept},
     dom::{
         Rhythm,
         virtual_thread::{VirtualStop, VirtualThread},
     },
     observe::Observe as _,
-    text::selection::whole,
+    text::selection::{kept_words, whole},
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
@@ -350,6 +355,31 @@ impl VirtualThread for Blocks {
 
 type RenderBlock = Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<Held>>;
 type EndingOf = Rc<dyn Fn(usize) -> Ending>;
+type DrawnFrom = Rc<dyn Fn(usize) -> Option<DrawnOf>>;
+
+/// All a block is drawn from, compared to know whether it is drawn again ([`VirtualBlocks::drawn_from`]).
+pub struct DrawnOf {
+    of: Rc<dyn Any>,
+    same: fn(&dyn Any, &dyn Any) -> bool,
+}
+
+impl DrawnOf {
+    pub fn new<T: PartialEq + 'static>(of: T) -> DrawnOf {
+        DrawnOf {
+            of: Rc::new(of),
+            same: |one, other| {
+                let (one, other) = (one.downcast_ref::<T>(), other.downcast_ref::<T>());
+                one.is_some() && one == other
+            },
+        }
+    }
+}
+
+impl PartialEq for DrawnOf {
+    fn eq(&self, other: &DrawnOf) -> bool {
+        (self.same)(&*self.of, &*other.of)
+    }
+}
 
 /// A long thread, drawn in part: the scroller, and in it each block near the view in the thread's column.
 #[derive(IntoElement)]
@@ -357,6 +387,7 @@ pub struct VirtualBlocks {
     blocks: Blocks,
     render: RenderBlock,
     ending: EndingOf,
+    from: DrawnFrom,
     wide: bool,
     label: Option<SharedString>,
     top: f32,
@@ -374,6 +405,7 @@ impl VirtualBlocks {
             blocks: blocks.clone(),
             render: Rc::new(render),
             ending: Rc::new(|_| Ending::default()),
+            from: Rc::new(|_| None),
             wide: false,
             label: None,
             top: 0.,
@@ -407,6 +439,16 @@ impl VirtualBlocks {
         self
     }
 
+    /// All that each block is drawn from: one for which it is as it was, where it was, is taken from the last frame. None
+    /// for one drawn in every frame of the thread.
+    pub fn drawn_from(
+        mut self,
+        from: impl Fn(usize) -> Option<DrawnOf> + 'static,
+    ) -> VirtualBlocks {
+        self.from = Rc::new(from);
+        self
+    }
+
     /// How each block ends, which the block after it is spaced against.
     pub fn ending(mut self, ending: impl Fn(usize) -> Ending + 'static) -> VirtualBlocks {
         self.ending = Rc::new(ending);
@@ -436,19 +478,48 @@ fn stand_in(ending: Ending) -> El {
     before
 }
 
-/// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it, named by
-/// its `key`, which stays with it as blocks come before it. `last` is the thread's end: its column's, for the rule that
-/// keeps the last turn's actions out of the room left there, as each block is a column of its own here. `under` is the
-/// margin under its last part that the block after it has instead.
-fn block(
-    key: &SharedString,
-    held: Vec<Held>,
+/// How a block is set among the others.
+#[derive(Clone, PartialEq)]
+struct Set {
+    key: SharedString,
+    /// How the block before it ends.
     before: Option<Ending>,
-    wide: bool,
+    /// It is the thread's end: its column's, for the rule that keeps the last turn's actions out of the room left there, as
+    /// each block is a column of its own here.
     last: bool,
     room: f32,
+    /// The margin under its last part that the block after it has instead.
     under: f32,
-) -> AnyElement {
+}
+
+impl Set {
+    fn of(at: usize, blocks: &Blocks, ending: &EndingOf, roomed: bool, top: f32) -> Set {
+        let (key, count) = {
+            let blocks = blocks.0.blocks.borrow();
+            (blocks[at].key.clone(), blocks.len())
+        };
+        Set {
+            key,
+            before: at.checked_sub(1).map(|before| ending(before)),
+            last: at + 1 + usize::from(roomed) == count,
+            // The room over the thread is the first block's own: the list's padding is out of its view, and a block
+            // scrolled into it would go before it is out of sight.
+            room: if at == 0 { top } else { 0. },
+            under: if at + 1 < count { ending(at).under } else { 0. },
+        }
+    }
+}
+
+/// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it, named by its key,
+/// which stays with it as blocks come before it.
+fn block(set: &Set, held: Vec<Held>, wide: bool) -> AnyElement {
+    let Set {
+        key,
+        before,
+        last,
+        room,
+        under,
+    } = set.clone();
     let mut thread = el(&STYLES, "thread")
         .attr("data-arrivals", "")
         .when(last, |thread| thread.attr("data-thread-column", ""))
@@ -556,27 +627,15 @@ const AWAY: Pixels = px(-1_000_000.);
 impl RenderOnce for VirtualBlocks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (render, ending, wide, roomed) = (self.render, self.ending, self.wide, self.roomed);
-        let (blocks, top) = (self.blocks.clone(), self.top);
+        let (blocks, top, from) = (self.blocks.clone(), self.top, self.from);
+        let set = {
+            let (blocks, ending) = (blocks.clone(), ending.clone());
+            move |at: usize| Set::of(at, &blocks, &ending, roomed, top)
+        };
+        let kept_set = set.clone();
         let make: RenderAt = Rc::new(move |at, window, cx| {
-            let before = at.checked_sub(1).map(|before| ending(before));
-            let (key, count) = {
-                let blocks = blocks.0.blocks.borrow();
-                (blocks[at].key.clone(), blocks.len())
-            };
-            let last = at + 1 + usize::from(roomed) == count;
-            // The room over the thread is the first block's own: the list's padding is out of its view, and a block
-            // scrolled into it would go before it is out of sight.
-            let room = if at == 0 { top } else { 0. };
-            let under = if at + 1 < count { ending(at).under } else { 0. };
-            block(
-                &key,
-                render(at, window, cx),
-                before,
-                wide,
-                last,
-                room,
-                under,
-            )
+            let set = set(at);
+            block(&set, render(at, window, cx), wide)
         });
         let whole = Whole {
             blocks: self.blocks.clone(),
@@ -584,10 +643,28 @@ impl RenderOnce for VirtualBlocks {
             make: make.clone(),
         };
         let mut drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
-            make(at, window, cx)
+            let Some(from) = from(at) else {
+                return make(at, window, cx);
+            };
+            let set = kept_set(at);
+            let (id, make, drawn) = (set.key.clone(), make.clone(), Rc::new(Cell::new(false)));
+            let told = drawn.clone();
+            let part = kept(
+                SharedString::from(format!("kept-{id}")),
+                (from, set, wide),
+                {
+                    move |window, cx| {
+                        told.set(true);
+                        make(at, window, cx)
+                    }
+                },
+            );
+            kept_words(SharedString::from(format!("words-{id}")), drawn, part).into_any_element()
         })
         .size_full();
         drawn.style().scrollbar_gutter = Some(self.gutter);
+        // The room over the thread is kept clear of what Tab reaches (`scroll-padding-top`).
+        drawn.style().scroll_padding.top = Some(px(top).into());
         let drawn = div().relative().size_full().child(drawn).child(whole);
         match self.label {
             None => drawn.into_any_element(),

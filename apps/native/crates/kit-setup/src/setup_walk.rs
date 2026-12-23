@@ -160,6 +160,7 @@ fn wire(id: &ElementId, stage: SetupStage, how: SharedString, cx: &App) -> El {
     let live = colour(theme.live);
     el(&STYLES, "wire")
         .attr("data-part", "wire")
+        .attr("aria-hidden", "true")
         .child(el(&STYLES, "how").tag("span").text(how))
         .child(
             el(&STYLES, "line").tag("svg").element(
