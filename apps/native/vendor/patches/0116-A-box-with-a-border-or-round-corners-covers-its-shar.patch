@@ -1,0 +1,256 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:15:05 +0000
+Subject: [PATCH] A box with a border or round corners covers its share of its
+ outermost pixels
+
+A box that a scale leaves between pixels was drawn over its own bounds, so a pixel whose middle they leave out got
+nothing of it, however much of the pixel it covers: a scaled border was thinner on one side than on the other. It and
+the strips it is cut in are drawn over the whole pixels it touches, and its shader works out the share of each.
+---
+ gpui/src/window.rs                      | 67 +++++++++++++++++++++----
+ gpui_platform_apple/src/shaders.metal   | 15 +++++-
+ gpui_renderer_d3d11/src/shaders.hlsl    | 15 +++++-
+ gpui_renderer_wgpu/src/shaders.wgsl     | 13 ++++-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs | 32 ++++++++++++
+ 5 files changed, 129 insertions(+), 13 deletions(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 323efe2..9ed3842 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -6986,11 +6986,7 @@ impl Window {
+             true => quad.bounds,
+             false => Self::largest_border_interior(&quad),
+         };
+-        let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
+-        let inside = Bounds::from_corners(
+-            inside.origin.map(|edge| whole(edge, f32::ceil)),
+-            inside.bottom_right().map(|edge| whole(edge, f32::floor)),
+-        );
++        let inside = whole_pixels_in(inside);
+         let (wide, tall) = (inside.size.width.0, inside.size.height.0);
+         if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
+             self.next_frame.scene.insert_primitive(cut);
+@@ -7070,17 +7066,23 @@ impl Window {
+             return;
+         }
+ 
+-        let plain_border = quad.corner_radii == Corners::default()
++        // Edges a scale leaves between pixels cover part of those they fall in, which the quad's own shading works out.
++        let between = !self.paint_scale.is_identity() && every_pixel_of(quad.bounds) != quad.bounds;
++        let plain_border = !between
++            && quad.corner_radii == Corners::default()
+             && quad.border_style == BorderStyle::Solid
+             && (!has_background || quad.border_color.is_opaque());
+ 
+         // Splitting off the interior leaves only the strips around it for the
+         // border and corner shading.
+-        let outer_bounds = quad.bounds;
+-        let inner_bounds = if plain_border {
+-            quad.bounds.extend(quad.border_widths.map(|width| -*width))
++        let (outer_bounds, inner_bounds) = if plain_border {
++            let inner = quad.bounds.extend(quad.border_widths.map(|width| -*width));
++            (quad.bounds, inner)
++        } else if between {
++            let inner = Self::largest_border_interior(&quad);
++            (every_pixel_of(quad.bounds), whole_pixels_in(inner))
+         } else {
+-            Self::largest_border_interior(&quad)
++            (quad.bounds, Self::largest_border_interior(&quad))
+         };
+ 
+         // A plain border's strips can be plain rectangles of the border color.
+@@ -10754,6 +10756,15 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+     )
+ }
+ 
++/// `bounds` less the pixels it covers only part of.
++fn whole_pixels_in(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
++    let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
++    Bounds::from_corners(
++        bounds.origin.map(|edge| whole(edge, f32::ceil)),
++        bounds.bottom_right().map(|edge| whole(edge, f32::floor)),
++    )
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::{
+@@ -13960,6 +13971,42 @@ mod tests {
+             .unwrap();
+     }
+ 
++    /// Its parts, each cut to its own pixels, are together every pixel it touches, and none is drawn twice.
++    #[gpui::test]
++    fn test_a_scaled_border_is_drawn_on_every_pixel_it_touches(cx: &mut TestAppContext) {
++        let window = cx.add_window(|_, _| {
++            PaintTestView(Rc::new(|window| {
++                if window.scale_factor() != 1. {
++                    return;
++                }
++                for radius in [0., 6.] {
++                    let bounds = Bounds::new(point(px(10.), px(20.)), size(px(60.), px(50.)));
++                    window.next_frame.scene.clear();
++                    window.with_paint_scale(0.93, bounds.center(), |window| {
++                        let quad =
++                            crate::outline(bounds, crate::black(), crate::BorderStyle::Solid);
++                        window.paint_quad(quad.background(crate::white()).corner_radii(px(radius)));
++                    });
++                    let quads = &window.next_frame.scene.quads;
++                    let whole = super::every_pixel_of(quads[0].bounds);
++                    let mut drawn = 0;
++                    for (x, y) in (0..80).flat_map(|x| (0..80).map(move |y| (x, y))) {
++                        let middle = point(x as f32 + 0.5, y as f32 + 0.5).map(ScaledPixels);
++                        let parts = (quads.iter())
++                            .filter(|quad| quad.content_mask.bounds.contains(&middle))
++                            .count();
++                        assert_eq!(parts, usize::from(whole.contains(&middle)), "{x}, {y}");
++                        drawn += parts;
++                    }
++                    assert!(drawn > 0);
++                }
++            }))
++        });
++        cx.simulate_window_scale_factor_change(window.into(), 1.);
++        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
++            .unwrap();
++    }
++
+     #[gpui::test]
+     fn test_quads_are_snapped_as_chromium_snaps_a_box(cx: &mut TestAppContext) {
+         test_paint_at_scales(cx, |window| {
+diff --git a/gpui_platform_apple/src/shaders.metal b/gpui_platform_apple/src/shaders.metal
+index 1ea4478..6a57aba 100644
+--- a/gpui_platform_apple/src/shaders.metal
++++ b/gpui_platform_apple/src/shaders.metal
+@@ -92,8 +92,21 @@ vertex QuadFragmentInput quad_vertex(
+   }
+ 
+   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  // The whole pixels it touches: one with round corners or a border covers its
++  // share of those its edges fall in, the ones whose middles are outside it
++  // among them.
++  Bounds_ScaledPixels drawn = quad.bounds;
++  if (is_shaped(quad)) {
++    float2 origin = float2(drawn.origin.x, drawn.origin.y);
++    float2 corner = ceil(origin + float2(drawn.size.width, drawn.size.height));
++    origin = floor(origin);
++    drawn.origin.x = origin.x;
++    drawn.origin.y = origin.y;
++    drawn.size.width = corner.x - origin.x;
++    drawn.size.height = corner.y - origin.y;
++  }
+   ClippedVertex clipped =
+-      clip_to_mask(unit_vertex, quad.bounds, quad.content_mask.bounds);
++      clip_to_mask(unit_vertex, drawn, quad.content_mask.bounds);
+   float4 device_position =
+       to_device_position_impl(clipped.position, viewport_size);
+   device_position.z = quad_depth(quad_id, *depth_scale);
+diff --git a/gpui_renderer_d3d11/src/shaders.hlsl b/gpui_renderer_d3d11/src/shaders.hlsl
+index 0790c55..5a47156 100644
+--- a/gpui_renderer_d3d11/src/shaders.hlsl
++++ b/gpui_renderer_d3d11/src/shaders.hlsl
+@@ -133,6 +133,15 @@ struct ClippedVertex {
+     float2 unit_vertex;
+ };
+ 
++// The whole pixels a box touches: one with round corners or a border covers its share of those its edges fall in, the
++// ones whose middles are outside it among them.
++Bounds whole_pixels(Bounds bounds) {
++    Bounds whole;
++    whole.origin = floor(bounds.origin);
++    whole.size = ceil(bounds.origin + bounds.size) - whole.origin;
++    return whole;
++}
++
+ ClippedVertex clip_to_mask(float2 unit_vertex, Bounds bounds, Bounds mask) {
+     float2 origin = max(bounds.origin, mask.origin);
+     float2 corner = min(bounds.origin + bounds.size, mask.origin + mask.size);
+@@ -552,7 +561,11 @@ QuadFragmentInput quad_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_
+     }
+ 
+     float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+-    ClippedVertex vertex = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
++    Bounds drawn = quad.bounds;
++    if (is_shaped(quad)) {
++        drawn = whole_pixels(drawn);
++    }
++    ClippedVertex vertex = clip_to_mask(unit_vertex, drawn, quad.content_mask);
+     float4 device_position = to_device_position_impl(vertex.position);
+ 
+     float4 border_color = hsla_to_rgba(quad.border_color);
+diff --git a/gpui_renderer_wgpu/src/shaders.wgsl b/gpui_renderer_wgpu/src/shaders.wgsl
+index cac23e3..b47be40 100644
+--- a/gpui_renderer_wgpu/src/shaders.wgsl
++++ b/gpui_renderer_wgpu/src/shaders.wgsl
+@@ -271,6 +271,13 @@ struct ClippedVertex {
+     unit_vertex: vec2<f32>,
+ }
+ 
++// The whole pixels a box touches: one with round corners or a border covers its share of those its edges fall in, the
++// ones whose middles are outside it among them.
++fn whole_pixels(bounds: Bounds) -> Bounds {
++    let origin = floor(bounds.origin);
++    return Bounds(origin, ceil(bounds.origin + bounds.size) - origin);
++}
++
+ fn clip_to_mask(unit_vertex: vec2<f32>, bounds: Bounds, mask: Bounds) -> ClippedVertex {
+     let origin = max(bounds.origin, mask.origin);
+     let corner = min(bounds.origin + bounds.size, mask.origin + mask.size);
+@@ -663,7 +670,11 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
+     }
+ 
+     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+-    let clipped = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
++    var drawn = quad.bounds;
++    if (is_shaped(quad)) {
++        drawn = whole_pixels(drawn);
++    }
++    let clipped = clip_to_mask(unit_vertex, drawn, quad.content_mask);
+     out.position = to_device_position_impl(clipped.position);
+     out.position.z = quad_depth(instance_id);
+ 
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index 0b8bb61..12d654f 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -3309,6 +3309,38 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// A box with a border that a scale leaves between pixels covers its share of each pixel its edges fall in, where the
++    /// middle of that pixel is outside it too.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn a_border_between_pixels_covers_its_share_of_the_outer_ones() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
++        let mut boxed = solid_quad(4.7, 4.6, 14.6, 14.7, gpui::transparent_black());
++        boxed.content_mask = solid_quad(0., 0., 24., 24., gpui::black()).content_mask;
++        boxed.border_widths = gpui::Edges::all(1.5.into());
++        boxed.border_color = gpui::white();
++        scene.insert_primitive(boxed);
++        scene.finish();
++        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
++        let shown = |x, y| f32::from(image.get_pixel(x, y).0[0]) / 255.;
++        for (side, shown, share) in [
++            ("left", shown(4, 12), 0.3),
++            ("top", shown(12, 4), 0.4),
++            ("right", shown(19, 12), 0.3),
++            ("bottom", shown(12, 19), 0.3),
++            ("past the left", shown(3, 12), 0.),
++            ("past the bottom", shown(12, 20), 0.),
++        ] {
++            assert!(
++                (shown - share).abs() < 0.02,
++                "{shown} on the {side}, not {share}"
++            );
++        }
++        Ok(())
++    }
++
+     /// What leans is drawn past its own picture's edges as far as it leans, each row about where that puts it.
+     #[cfg(target_os = "linux")]
+     #[test]
