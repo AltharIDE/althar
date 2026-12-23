@@ -642,7 +642,10 @@ impl RenderOnce for Behind {
         popover = popover.child(sections);
         // The chip is `.behind`'s own child, as the web's trigger is: its `max-width: 100%` is of the edge's width, so
         // a long name gives way rather than the chip running past the composer.
-        let mut behind = el(&STYLES, "behind").element(popover);
+        let mut behind = el(&STYLES, "behind")
+            .on(div().id((id.clone(), "behind")))
+            .finish(|behind| behind.part("behind").into_any_element())
+            .element(popover);
         let said = heard_now.map(|h| h.text).unwrap_or_default();
         let live = El::new()
             .tag("span")

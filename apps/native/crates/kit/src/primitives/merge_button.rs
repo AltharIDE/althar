@@ -20,7 +20,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
     control::{edge, shadows},
-    css::El,
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     motion::{self, Transform, moved},
     observe::Observe as _,
@@ -30,6 +30,8 @@ use crate::{
     },
     theme::{colour, wash},
 };
+
+static STYLES: Module = Module::new("primitives/MergeButton/MergeButton.module.css");
 
 /// What a status says of itself, as Chromium gives `role="status"`: it is read out politely as it changes.
 fn polite() -> Aria {
@@ -311,10 +313,9 @@ impl RenderOnce for MergeButton {
                 id: (id.clone(), "said").into(),
                 standing,
                 small,
-                fits: false,
-                // Where it stands beside its menu, the pair takes the consumer's style.
+                // Where it stands beside its menu, the pair takes the consumer's style, and it is as wide as its words.
                 style: match bypass {
-                    true => StyleRefinement::default(),
+                    true => StyleRefinement::default().flex_grow(0.),
                     false => self.style.clone(),
                 },
             };
@@ -322,38 +323,24 @@ impl RenderOnce for MergeButton {
                 (false, None) => said.into_any_element(),
                 // Waiting for its checks: as wide as Merge was, where it stands across it and Don't merge, smaller,
                 // at its end.
-                (false, Some(leave)) => div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .w_full()
-                    .child(said.grows())
-                    .child(leave.flex_none())
+                (false, Some(leave)) => el(&STYLES, "waits")
+                    .tag("span")
+                    .element(said.grows())
+                    .element(leave)
                     .into_any_element(),
-                (true, leave) => div()
-                    .flex()
-                    // In the middle of what room it is given, as `.actions > *` has it; no wider otherwise.
-                    .justify_center()
-                    .flex_grow(1.)
-                    .map(|mut pair| {
-                        pair.style().refine(&self.style);
-                        pair
-                    })
-                    .items_center()
-                    .gap(px(6.))
-                    .when_some(leave, |pair, leave| pair.child(leave))
-                    // `.pair` is what grows: the status in it is as wide as its words.
-                    .child(said.fits())
-                    .child(
-                        div().flex().flex_none().child(
-                            menu.around(
-                                Button::new((id.clone(), "options"), words.options)
-                                    .size(self.size)
-                                    .variant(ButtonVariant::Quiet)
-                                    .aria_label(words.more)
-                                    .trailing_icon(IconName::ChevronD)
-                                    .disabled(self.disabled),
-                            ),
+                (true, leave) => leave
+                    .into_iter()
+                    .fold(el(&STYLES, "pair").tag("span"), El::element)
+                    .refine(&self.style)
+                    .element(said)
+                    .element(
+                        menu.around(
+                            Button::new((id.clone(), "options"), words.options)
+                                .size(self.size)
+                                .variant(ButtonVariant::Quiet)
+                                .aria_label(words.more)
+                                .trailing_icon(IconName::ChevronD)
+                                .disabled(self.disabled),
                         ),
                     )
                     .into_any_element(),
@@ -493,17 +480,10 @@ struct Said {
     id: ElementId,
     standing: MergeStanding,
     small: bool,
-    fits: bool,
     style: StyleRefinement,
 }
 
 impl Said {
-    /// Beside others in `.pair`: as wide as its words.
-    fn fits(mut self) -> Said {
-        self.fits = true;
-        self
-    }
-
     /// `.waits > .standing`: across the room, its words in the middle.
     fn grows(mut self) -> Said {
         self.style.flex_grow = Some(1.);
@@ -573,10 +553,7 @@ impl RenderOnce for Said {
         // What the consumer sets lands on the box that moves; the status grows to it.
         // Its words where the room it takes has them (`justify-content`).
         let centred = self.style.justify_content;
-        let mut room = div()
-            .flex()
-            .max_w_full()
-            .when(!self.fits, |room| room.flex_grow(1.));
+        let mut room = div().flex().flex_grow(1.).max_w_full();
         room.style().refine(&self.style);
         moved(
             room.child(

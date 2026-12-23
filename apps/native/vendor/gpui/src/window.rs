@@ -810,10 +810,10 @@ impl HitboxId {
 }
 
 impl HitboxId {
-    /// Checks if the hitbox with this ID is currently hovered. Returns `false` during keyboard
-    /// input modality so that keyboard navigation suppresses hover highlights. Except when handling
-    /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
-    /// events or paint hover styles.
+    /// Checks if the hitbox with this ID is currently hovered: whether the pointer is over it, a key
+    /// pressed since or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this
+    /// is typically what you want when determining whether to handle mouse events or paint hover
+    /// styles.
     ///
     /// See [`Hitbox::is_hovered`] for details.
     pub fn is_hovered(self, window: &Window) -> bool {
@@ -825,25 +825,7 @@ impl HitboxId {
     /// [`Self::is_hovered`], with nothing drawn by the answer.
     pub(crate) fn is_hovered_now(self, window: &Window) -> bool {
         // If this hitbox has captured the pointer, it's always considered hovered
-        if window.captured_hitbox == Some(self) {
-            return true;
-        }
-        if window.last_input_modality == InputModality::Keyboard {
-            return false;
-        }
-        self.hit_test(window)
-    }
-
-    /// Checks if the hitbox with this ID is currently hovered, regardless of the last
-    /// input modality used.
-    ///
-    /// See [`HitboxId::is_hovered`] for more details.
-    pub(crate) fn is_hovered_ignoring_last_input(self, window: &Window) -> bool {
-        // If this hitbox has captured the pointer, it's always considered hovered
-        if window.captured_hitbox == Some(self) {
-            return true;
-        }
-        self.hit_test(window)
+        window.captured_hitbox == Some(self) || self.hit_test(window)
     }
 
     fn hit_test(self, window: &Window) -> bool {
@@ -898,15 +880,13 @@ pub(crate) struct HitboxPlace {
 }
 
 impl Hitbox {
-    /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
-    /// so that keyboard navigation suppresses hover highlights. Except when handling
-    /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
-    /// events or paint hover styles.
+    /// Checks if the hitbox is currently hovered: whether the pointer is over it, a key pressed since
+    /// or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this is typically
+    /// what you want when determining whether to handle mouse events or paint hover styles.
     ///
     /// This can return `false` even when the hitbox contains the mouse, if a hitbox in front of
     /// this sets `HitboxBehavior::BlockMouse` (`InteractiveElement::occlude`) or
-    /// `HitboxBehavior::BlockMouseExceptScroll` (`InteractiveElement::block_mouse_except_scroll`),
-    /// or if the current input modality is keyboard (see [`Window::last_input_was_keyboard`]).
+    /// `HitboxBehavior::BlockMouseExceptScroll` (`InteractiveElement::block_mouse_except_scroll`).
     ///
     /// Handling of `ScrollEvent` should typically use `should_handle_scroll` instead.
     /// Concretely, this is due to use-cases like overlays that cause the elements under to be
@@ -1299,11 +1279,9 @@ impl Frame {
             .rev()
             .fold_while(None, |style, request| match request.hitbox_id {
                 None => Done(Some(request.style)),
-                Some(hitbox_id) => Continue(style.or_else(|| {
-                    hitbox_id
-                        .is_hovered_ignoring_last_input(window)
-                        .then_some(request.style)
-                })),
+                Some(hitbox_id) => Continue(
+                    style.or_else(|| hitbox_id.is_hovered_now(window).then_some(request.style)),
+                ),
             })
             .into_inner()
     }
@@ -3645,12 +3623,7 @@ impl Window {
 
     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
-    pub fn focus_next_in(
-        &mut self,
-        container: &FocusHandle,
-        backward: bool,
-        cx: &mut App,
-    ) -> bool {
+    pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
         if !self.focus_enabled {
             return false;
         }
@@ -6205,14 +6178,34 @@ impl Window {
         pivot: Point<Pixels>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
+        self.with_sprites_about(pivot, |matrix| matrix.rotate(angle), f)
+    }
+
+    /// Leans the glyphs and SVGs `f` paints by `angle` about `pivot` (in the current element space), what is over it to
+    /// the right for a negative one, as CSS's `transform: skewX()` does. A box stays upright.
+    ///
+    /// Call it around an element's paint alone, as [`Self::with_paint_rotation`].
+    pub fn with_paint_skew<R>(
+        &mut self,
+        angle: Radians,
+        pivot: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_sprites_about(pivot, |matrix| matrix.skew_x(angle), f)
+    }
+
+    fn with_sprites_about<R>(
+        &mut self,
+        pivot: Point<Pixels>,
+        turn: impl FnOnce(TransformationMatrix) -> TransformationMatrix,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         self.invalidator.debug_assert_paint();
         let pivot = self
             .drawn_scale()
             .map_point(pivot)
             .scale(self.scale_factor());
-        let about = TransformationMatrix::unit()
-            .translate(pivot)
-            .rotate(angle)
+        let about = turn(TransformationMatrix::unit().translate(pivot))
             .translate(point(-pivot.x, -pivot.y));
         let outer = self.sprite_rotation;
         self.sprite_rotation = outer.compose(about);
@@ -6473,6 +6466,7 @@ impl Window {
 
     /// Obtain the current element opacity. This method should only be called during the
     /// prepaint phase of element drawing.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn element_opacity(&self) -> f32 {
         self.invalidator.debug_assert_paint_or_prepaint();
@@ -8259,9 +8253,7 @@ impl Window {
         self.window_profiler.begin_input(event.kind_name());
         self.press_came(&event, cx);
         let update_count_before = self.invalidator.update_count();
-        // Track input modality for focus-visible styling and hover suppression.
-        // Hover is suppressed during keyboard modality so that keyboard navigation
-        // doesn't show hover highlights on the item under the mouse cursor.
+        // Track input modality for focus-visible styling. Hover doesn't go by it: it stays through typing.
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
@@ -9780,6 +9772,72 @@ impl Window {
         self.is_a11y_active()
     }
 
+    /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls
+    /// it; what lays out text of its own does too.
+    pub fn accessible_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
+        if !self.a11y.is_active() {
+            return;
+        }
+        let bounds = self.accessible_bounds(bounds);
+        self.a11y.nodes.push_text(text, bounds);
+    }
+
+    /// A line drawn at `bounds` between two groups, for assistive technology, as `role="separator"` is.
+    pub fn accessible_separator(&mut self, bounds: Bounds<Pixels>) {
+        if self.a11y.is_active() {
+            let mut node = accesskit::Node::new(accesskit::Role::Splitter);
+            node.set_bounds(self.accessible_bounds(bounds));
+            self.a11y.nodes.push_part(node);
+        }
+    }
+
+    fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
+        let scale = self.scale_factor();
+        accesskit::Rect {
+            x0: f64::from(bounds.left().0 * scale),
+            y0: f64::from(bounds.top().0 * scale),
+            x1: f64::from(bounds.right().0 * scale),
+            y1: f64::from(bounds.bottom().0 * scale),
+        }
+    }
+
+    /// What `prepaint` prepaints is hidden from assistive technology, as `aria-hidden` hides it.
+    pub fn accessibility_hidden<R>(&mut self, prepaint: impl FnOnce(&mut Self) -> R) -> R {
+        self.a11y.nodes.hide(true);
+        let drawn = prepaint(self);
+        self.a11y.nodes.hide(false);
+        drawn
+    }
+
+    /// The element being prepainted has the focus where `focus` does, for assistive technology: a field round the input
+    /// that takes the keys, which has no node of its own.
+    pub fn accessibility_focus(&mut self, focus: &FocusHandle) {
+        if !self.a11y.is_active() {
+            return;
+        }
+        if let Some(node) = self.a11y.nodes.current() {
+            self.a11y.set_focusable(node, focus.id);
+            if focus.is_focused(self) {
+                self.a11y.set_focus(node);
+            }
+        }
+    }
+
+    /// The element being prepainted is the option that a field elsewhere is on: read as the focus while a field has it.
+    pub fn accessibility_option(&mut self) {
+        if self.a11y.is_active() {
+            self.a11y.nodes.set_option();
+        }
+    }
+
+    /// The element being prepainted is a modal dialog: assistive technology is given nothing drawn before it but what is
+    /// live.
+    pub fn accessibility_modal(&mut self) {
+        if self.a11y.is_active() {
+            self.a11y.nodes.set_modal();
+        }
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
@@ -9823,6 +9881,25 @@ impl Window {
 
         // Fall back to built-in action handling.
         match request.action {
+            // By its own keys where it takes the focus, wherever it is scrolled to: where it stands, something else may.
+            accesskit::Action::Click
+                if let Some(handle) = (self.a11y.focus_ids.get(&request.target_node))
+                    .and_then(|focus| FocusHandle::for_id(*focus, &cx.focus_handles)) =>
+            {
+                self.focus(&handle, cx);
+                // The keys go to what has the focus as it is drawn.
+                self.draw(cx).clear(cx);
+                let keystroke = Keystroke::parse("enter").expect("a key");
+                self.dispatch_event(
+                    PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+                self.dispatch_event(PlatformInput::KeyUp(crate::KeyUpEvent { keystroke }), cx);
+            }
             accesskit::Action::Click => {
                 if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
                     let center = bounds.center();
@@ -10076,6 +10153,21 @@ impl Window {
             pressed_button: None,
         });
         let _ = self.dispatch_event(event, cx);
+    }
+
+    /// How many states elements have used in this frame so far.
+    pub(crate) fn states_used(&self) -> usize {
+        self.next_frame.accessed_element_states.len()
+    }
+
+    /// The states used since [`Self::states_used`] gave `from`.
+    pub(crate) fn states_used_since(&self, from: usize) -> Vec<(GlobalElementId, TypeId)> {
+        self.next_frame.accessed_element_states[from..].to_vec()
+    }
+
+    /// Keeps states for another frame, whose elements aren't in this one.
+    pub(crate) fn keep_states(&mut self, states: &[(GlobalElementId, TypeId)]) {
+        (self.next_frame.accessed_element_states).extend_from_slice(states);
     }
 
     #[inline(never)]
@@ -12546,6 +12638,109 @@ mod tests {
         assert!(
             matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted >= Duration::from_millis(20)),
             "{said:?}"
+        );
+    }
+
+    /// Words, a button named by its own, one that opens by its keys alone, and a dialog over them where there is one.
+    struct Read {
+        dialog: bool,
+        opened: Rc<Cell<usize>>,
+        focus: crate::FocusHandle,
+    }
+
+    impl Render for Read {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let opened = self.opened.clone();
+            let button = |id: &'static str, name: &'static str| {
+                let button = div().id(id).role(accesskit::Role::Button);
+                button.aria_label(name).child(name)
+            };
+            div()
+                .child("Words on the page")
+                .child(button("save", "Save").on_click(|_, _, _| {}))
+                .child(button("open", "Open").track_focus(&self.focus).on_key_down(
+                    move |event, _, _| {
+                        if event.keystroke.key == "enter" {
+                            opened.set(opened.get() + 1);
+                        }
+                    },
+                ))
+                .children(self.dialog.then(|| {
+                    div()
+                        .id("dialog")
+                        .role(accesskit::Role::Dialog)
+                        .child(crate::canvas(
+                            |_, window, _| window.accessibility_modal(),
+                            |_, _, _, _| {},
+                        ))
+                        .child("Words in it")
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn assistive_technology_is_given_the_words_what_can_be_pressed_and_a_modal_dialog_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let opened = Rc::new(Cell::new(0));
+        let (read, cx) = cx.add_window_view(|_, cx| Read {
+            dialog: false,
+            opened: opened.clone(),
+            focus: cx.focus_handle(),
+        });
+        cx.simulate_accessibility_activation();
+        let said = |cx: &mut crate::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let tree = window.debug_a11y_tree_json().expect("a tree");
+                let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+                let nodes = tree["nodes"].as_object().unwrap().values();
+                let mut said: Vec<(String, String, bool)> = nodes
+                    .map(|node| {
+                        let aria = &node["aria"];
+                        let words = aria["label"].as_str().or(aria["value"].as_str());
+                        let presses = (aria["on_action"].as_array().into_iter().flatten())
+                            .any(|action| action == "Click");
+                        let role = aria["role"].as_str().unwrap().to_owned();
+                        (role, words.unwrap_or_default().to_owned(), presses)
+                    })
+                    .filter(|(role, ..)| role != "Window")
+                    .collect();
+                said.sort();
+                said
+            })
+        };
+        let one = |role: &str, words: &str, presses| (role.to_owned(), words.to_owned(), presses);
+        assert_eq!(
+            said(cx),
+            [
+                one("Button", "Open", true),
+                one("Button", "Save", true),
+                one("Label", "Words on the page", false)
+            ]
+        );
+        cx.update(|window, cx| {
+            let ids = &window.a11y.focus_ids;
+            let target = *ids.keys().next().expect("the button that takes the focus");
+            window.handle_a11y_action(
+                accesskit::ActionRequest {
+                    action: accesskit::Action::Click,
+                    target_tree: accesskit::TreeId::ROOT,
+                    target_node: target,
+                    data: None,
+                },
+                cx,
+            );
+        });
+        assert_eq!(opened.get(), 1);
+        read.update(cx, |read, cx| {
+            read.dialog = true;
+            cx.notify();
+        });
+        assert_eq!(
+            said(cx),
+            [one("Dialog", "", false), one("Label", "Words in it", false)]
         );
     }
 
