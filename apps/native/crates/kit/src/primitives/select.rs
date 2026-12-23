@@ -1191,9 +1191,11 @@ impl Item {
 mod tests {
     use std::time::Duration;
 
-    use gpui_kit::{IntoElement, SharedString, VisualTestContext, accesskit};
+    use gpui_kit::{
+        IntoElement, ParentElement, SharedString, Styled, VisualTestContext, accesskit, div, px,
+    };
 
-    use super::{Select, SelectOption};
+    use super::{Select, SelectOption, SelectVariant};
     use crate::primitives::harness::{Count, after, app, click, keys, nodes, open};
 
     fn options(count: usize) -> Vec<SelectOption> {
@@ -1215,6 +1217,33 @@ mod tests {
             .into_iter()
             .find(|node| node.node.role() == role && node.node.label() == Some(name))
             .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    /// One given a width keeps it in a row that is as wide as what is in it, and gives it up in one that is shorter.
+    #[test]
+    fn a_width_is_kept_where_there_is_room_and_given_up_where_there_is_not() {
+        for variant in [SelectVariant::Quiet, SelectVariant::Filled] {
+            for (room, most) in [(600., 190.), (100., 107.)] {
+                let app = Box::leak(Box::new(app()));
+                let cx = open(app, move |_, _| {
+                    let select = Select::new("choice", options(5), Some("1".into()))
+                        .label("Choice")
+                        .variant(variant)
+                        .width(190.);
+                    div()
+                        .w(px(room))
+                        .flex()
+                        .child(div().flex().min_w(px(0.)).child(select))
+                        .into_any_element()
+                });
+                let field = named(accesskit::Role::ComboBox, "Choice", cx).bounds;
+                let wide = f32::from(field.size.width);
+                match room > 190. {
+                    true => assert_eq!(wide, most),
+                    false => assert!(wide <= most, "{wide}"),
+                }
+            }
+        }
     }
 
     /// A press opens it; a press on another option chooses it; a press on the one chosen closes it unchanged.

@@ -9,6 +9,7 @@ conformance/
   web/        captures the React kit's stories in Chromium (Bun + Playwright)
   compare/    compares a web capture with a native one, and writes the report
   budget/     C4's memory budget: each app's window side on the same seeded scenarios
+  held.json   stories that never settle, and when each is read
   accepted.json   differences accepted, each with its reason; it may only shrink
   out/        captures, reports and budget results (not kept in git)
 ```
@@ -228,6 +229,13 @@ runs on its own clock, is made instant. (Chromium's virtual time,
 neither frames nor animations without begin-frame control, which Playwright's
 pages don't have.) The native side advances its executor's clock to each frame
 and sample.
+
+**Held.** A story that never settles (a light that sways, lines drawn over and
+over) has no still of its own: `held.json` says when it is read, in ms after
+its first frame, at one of the samples' times. Both sides then take its still
+on this clock, stopped there for good, its loops wherever they have got to,
+and its motion's window ends there too, against where each thing stands then.
+A play it has is done by then, or the capture fails.
 
 **What moves.** A thing moves when its own opacity or transforms (`transform`,
 `translate`, `scale`, `rotate`) change, or its size, offsets (`margin-left`,
