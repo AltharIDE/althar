@@ -160,3 +160,37 @@ fn a_font_variable_on_weight_is_drawn_at_the_weight_asked_for() {
         said.join("\n")
     );
 }
+
+/// Brackets round English in a sentence read from the right face the words they hold: what opens stands at their right, so
+/// it is drawn as the one that closes is among English (UAX #9's L4). A line set from the left, whatever it says, has
+/// them the wrong way round once it is put in the order it is seen.
+#[test]
+fn brackets_in_a_sentence_from_the_right_face_what_they_hold() {
+    let system = DirectWriteTextSystem::new().expect("DirectWrite");
+    let font_id = system.font_id(&font("Segoe UI")).expect("Segoe UI");
+    let drawn_as = |text: &str, bracket: char| {
+        let run = FontRun {
+            len: text.len(),
+            font_id,
+        };
+        let line = system.layout_line(text, px(16.), &[run]);
+        let at = text.find(bracket).unwrap();
+        let glyphs = line
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| (run.font_id, glyph)));
+        let mut found = glyphs.filter(|(_, glyph)| glyph.index == at);
+        let (font, glyph) = found.next().expect("the bracket's glyph");
+        (font, glyph.id)
+    };
+    let english = "Open (Settings) now";
+    let (opens, closes) = (drawn_as(english, '('), drawn_as(english, ')'));
+    assert_ne!(opens, closes);
+    for sentence in ["افتح (Settings) الآن", "פתח (Settings) עכשיו"] {
+        assert_eq!(
+            (drawn_as(sentence, '('), drawn_as(sentence, ')')),
+            (closes, opens),
+            "{sentence}"
+        );
+    }
+}
