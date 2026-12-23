@@ -8,9 +8,11 @@ mod support;
 
 use std::rc::Rc;
 
-use althar_contract::{CodeFound, CodePlace, ErrorCode, ErrorCodeNotFound};
+use althar_contract::{CodeFile, CodeFound, CodePlace, ErrorCode, ErrorCodeNotFound};
 use althar_window::shared::code::bench::{BENCH, BenchWidth, PAGE_BENCH};
-use althar_window::shared::code::code_host::{CodeHost, CodeMode, CodeOpen, CodeReading, where_of};
+use althar_window::shared::code::code_host::{
+    CodeHost, CodeMode, CodeOpen, CodeReading, first_mode, mark_of, where_of,
+};
 use althar_window::shared::code::file_picture::{FilePicture, Pictured};
 use althar_window::state::Saved;
 use jiff::Timestamp;
