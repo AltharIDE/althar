@@ -7,8 +7,8 @@
 //!
 //! What the engine doesn't draw, drawn here beside the tree: the stage's `radial-gradient` (a picture of the same
 //! gradient under its content), the squares' `color-mix(in oklch, …)` (mixed in [`pulse::mix_oklch`] and given as the
-//! square's own background), and the mark's `drop-shadow` filter. A new ink shows at once where the web's colours
-//! glide (`@property` on `--pulse-stage` and `--pulse-mark`).
+//! square's own background), and the mark's `drop-shadow` filter; and the glide of `--pulse-stage` (`@property`), eased
+//! here. The mark's `--pulse-mark` glide isn't: a new ink shows on it at once.
 
 pub mod ink_strip;
 pub mod pulse;
@@ -22,10 +22,13 @@ use althar_kit::{
     observe::ObservePart as _,
     primitives::{Field, FieldError, Form, Problem, ProblemSize, Provide},
 };
+use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, Entity, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window, div,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window,
+    base::{Transition, transition},
+    div,
 };
 use jiff::{Timestamp, civil::Date};
 use serde::Deserialize;
@@ -207,6 +210,25 @@ fn css_rgb([r, g, b]: [f32; 3]) -> String {
     )
 }
 
+/// `--pulse-stage`: `shown`'s colour, eased to as the web's registered property is (`transition: --pulse-stage
+/// var(--slow) var(--ease-out)`, a channel at a time), and at once with less motion.
+fn glided(id: &ElementId, shown: [f32; 3], window: &mut Window, cx: &mut App) -> [f32; 3] {
+    if cx.reduce_motion() {
+        return shown;
+    }
+    ["r", "g", "b"]
+        .into_iter()
+        .zip(shown)
+        .map(|(channel, to)| {
+            let policy =
+                Transition::new(tokens::SLOW).ease(|progress| tokens::EASE_OUT.sample(progress));
+            transition((id.clone(), channel), to, policy, window, cx)
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap_or(shown)
+}
+
 /// The stage's light: `radial-gradient(50% 90% at 10% 0%, <ink> 20%, transparent 70%)`.
 fn light(ink: [f32; 3]) -> String {
     let [r, g, b] = ink.map(|channel| (channel * 255.).round());
@@ -322,7 +344,7 @@ impl RenderOnce for ProjectPulse {
         // The squares: their level's colour, mixed in oklch as the module says.
         let theme = cx.theme().tokens;
         let ground = [theme.n_3.r, theme.n_3.g, theme.n_3.b];
-        let ink = project_rgb(cx, shown);
+        let ink = glided(&sub(&id, "stage-ink"), project_rgb(cx, shown), window, cx);
         let level_colour = |level: u8| -> Option<String> {
             let share = match level {
                 1 => 0.32,
@@ -511,10 +533,7 @@ impl RenderOnce for ProjectPulse {
                 .id(id.clone())
                 .on(div().id(id.clone()).capture_key_down(key))
                 .refine(&self.style)
-                .style(
-                    "--pulse-stage",
-                    format!("var(--project-{})", shown.as_str()),
-                )
+                .style("--pulse-stage", css_rgb(ink))
                 .style("--pulse-mark", format!("var(--mark-{})", shown.as_str()))
                 .child(stage)
                 .element(strip)

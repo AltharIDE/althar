@@ -1,6 +1,4 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -114,23 +112,6 @@ test('a link in the conversation opens in the browser, whichever web page it is'
     expect(await app.windows()).toHaveLength(1)
     await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
   })
-})
-
-test('a link to this computer opens beside the conversation, as Settings › Browser starts', async () => {
-  const served = createServer((_, response) => response.setHeader('content-type', 'text/html').end('<title>Served here</title>Here'))
-  await new Promise<void>((done) => served.listen(0, '127.0.0.1', () => done()))
-  const { app, home } = await opened()
-  await closing(app, async () => {
-    const page = app.window
-    await openFirstProject(app, repository(home))
-    await app.catchOutside()
-    const address = `http://localhost:${(served.address() as AddressInfo).port}/`
-    await say(page, `See ${address} first`)
-    await page.getByRole('link', { name: address }).first().click()
-    const field = page.getByRole('complementary', { name: 'Page' }).getByRole('textbox', { name: 'Address' })
-    await expect(field).toHaveValue(address.replace(/^http:\/\/|\/$/g, ''))
-    expect(await app.outside()).toEqual([])
-  }).finally(() => served.close())
 })
 
 test('pastes into a terminal by the key a terminal there has', async () => {

@@ -55,6 +55,11 @@ test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and take
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()
     await expect(dialog.getByText(`Phones reach it at localhost.`)).toBeVisible()
     await shoot(page, '2-code')
+    // The button pressed is gone, and the keys go on inside the dialog, never to the window behind it.
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: 'Copy', exact: true })).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(dialog.getByRole('button', { name: 'Stop letting phones in' })).toBeFocused()
     await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '2-code-dark')
     await page.emulate({ colorScheme: 'light' })

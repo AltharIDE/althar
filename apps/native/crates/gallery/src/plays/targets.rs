@@ -222,11 +222,19 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
 
 /// Where an element of the CSS engine's is in the page now.
 pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
-    // Two may be kept by one name: which of them it is, its classes say.
-    let kept = at.kept.and_then(|kept| {
-        let mut all = (page.dom.iter().enumerate()).filter(|(_, one)| one.kept == Some(kept));
-        let (only, _) = all.next()?;
+    // Two may be kept by one name: which of them it is, its tag says, as its classes may change; and else its classes.
+    let tag = at.key.split('.').next();
+    let only = |all: &mut dyn Iterator<Item = usize>| {
+        let only = all.next()?;
         all.next().is_none().then_some(only)
+    };
+    let kept = at.kept.and_then(|kept| {
+        let all: Vec<usize> = (0..page.dom.len())
+            .filter(|&one| page.dom[one].kept == Some(kept))
+            .collect();
+        let tagged = |&one: &usize| Some(page.dom[one].tag.as_ref()) == tag;
+        only(&mut all.iter().copied())
+            .or_else(|| only(&mut all.iter().copied().filter(|one| tagged(one))))
     });
     kept.or_else(|| {
         page.dom
@@ -1193,6 +1201,11 @@ mod tests {
         page.dom = vec![row(1, "item"), row(2, "item")];
         let first = super::dom_at(&page, 0);
         page.dom = vec![row(1, "lifted"), row(2, "item")];
+        assert_eq!(super::dom_index(&page, &first), Some(0));
+        // What it holds may be kept by its name too: it is still the row.
+        let mut held = row(1, "body");
+        held.tag = "div".into();
+        page.dom = vec![row(1, "lifted"), held, row(2, "item")];
         assert_eq!(super::dom_index(&page, &first), Some(0));
     }
 
