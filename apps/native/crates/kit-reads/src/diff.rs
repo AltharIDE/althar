@@ -600,7 +600,7 @@ impl Drawing<'_> {
                 b: mix(from.b, to.b),
                 ..to
             });
-            sign_cell = sign_cell.element(althar_kit::observe::styled_part(
+            let said = althar_kit::observe::styled_part(
                 VisuallyHidden::new(format!(" {said}")).into_any_element(),
                 "sign span",
                 Some(at as u64),
@@ -612,7 +612,16 @@ impl Drawing<'_> {
                     ran: true,
                     ..Default::default()
                 },
-            ));
+            );
+            // Out of the line, it stands where the sign ends, as the page leaves it.
+            sign_cell = sign_cell.style("position", "relative").child(
+                El::new()
+                    .tag("span")
+                    .style("position", "absolute")
+                    .style("left", "1ch")
+                    .style("top", "0")
+                    .element(said),
+            );
         }
         // On a changed line the inks are the theme's mixes, which ease in Oklab, as Chromium eases them.
         let space = match said.is_some() {
