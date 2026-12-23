@@ -103,6 +103,7 @@
 //!   as from the file manager;
 //! - `drag text <x> <y> "<words>"`, `drop text <x> <y>`: words held over a point of the window, then let go, as from
 //!   another app;
+//! - `middle scrolls`: what scrolls does by the middle button from now on, as it does on Windows;
 //! - `caret`: how long each phase of a field's caret's blink is;
 //! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
 //! - `copy picture "<path>"`: a PNG on the clipboard as a picture alone, with no file behind it;
@@ -754,6 +755,10 @@ async fn run(
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
         }
+        ["middle", "scrolls"] => Ok({
+            cx.update(|cx| cx.set_middle_button_scrolls(true));
+            json!({})
+        }),
         // How long each phase of a field's caret is, in milliseconds; none where it doesn't blink.
         ["caret"] => Ok({
             let blink = cx.update(|cx| gpui_kit::base::Theme::global(cx).cursor_blink);

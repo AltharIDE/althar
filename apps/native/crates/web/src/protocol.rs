@@ -161,13 +161,15 @@ pub enum ToHelper {
         page: PageId,
         on: bool,
     },
-    /// Files dragged over the page from outside Althar, by their paths.
+    /// Files dragged over the page from outside Althar, by their paths, or words.
     Drag {
         page: PageId,
         kind: DragKind,
         x: f32,
         y: f32,
         files: Vec<String>,
+        #[serde(default)]
+        text: String,
         #[serde(default)]
         modifiers: u32,
     },

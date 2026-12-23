@@ -45,8 +45,8 @@ use althar_web::web::{Opening, PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent,
-    ElementInputHandler, EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    ElementInputHandler, EntityInputHandler, ExternalPaths, ExternalText, FocusHandle, Focusable,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, PathKind, PathPromptOptions, Pixels, Point,
     Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
@@ -94,7 +94,7 @@ pub struct PageView {
     /// The wait before the tree is asked for again, once the page has stopped scrolling.
     again: Option<Task<()>>,
     /// Files are dragged over the page.
-    files_over: bool,
+    dragged_over: bool,
     /// The left button or the middle one went down on the page and hasn't come up.
     pressed: Option<MouseButton>,
     /// What the middle button does on a canvas of boards: moves around, and is heard by none of its pages.
@@ -175,7 +175,7 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
-            files_over: false,
+            dragged_over: false,
             said: Tree::default(),
             saying: false,
             asked_to_say: false,
@@ -244,7 +244,7 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
-            files_over: false,
+            dragged_over: false,
             said: Tree::default(),
             saying: false,
             asked_to_say: false,
@@ -683,6 +683,10 @@ impl PageView {
                 focused: true,
             });
         }
+        if event.button == MouseButton::Middle {
+            // The page scrolls by it itself, or takes it as it likes.
+            cx.stop_propagation();
+        }
         self.pressed = Some(event.button);
         self.mouse(
             MouseKind::Down,
@@ -759,15 +763,16 @@ impl PageView {
         self.said.parts()
     }
 
-    /// Files dragged over the page from outside Althar, as the window hears them.
+    /// Files, or words, dragged over the page from outside Althar, as the window hears them.
     fn dragged(
         &mut self,
         kind: DragKind,
         at: Point<Pixels>,
         files: &[std::path::PathBuf],
+        text: &str,
         modifiers: u32,
     ) {
-        self.files_over = kind == DragKind::Over;
+        self.dragged_over = kind == DragKind::Over;
         let Some(page) = self.page else { return };
         let (x, y) = self.inside(at);
         self.web.send(ToHelper::Drag {
@@ -779,6 +784,7 @@ impl PageView {
                 .iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect(),
+            text: text.to_owned(),
             modifiers,
         });
     }
@@ -994,9 +1000,9 @@ impl Render for PageView {
         self.say_accessible(listened);
         let nodes = (self.said.parts().filter(|_| self.saying))
             .map(|page| accessible::node(&page, (0., 0.)));
-        // The files went out of the window, which the window says only by drawing again without them.
-        if self.files_over && !cx.has_active_drag() {
-            self.dragged(DragKind::Leave, window.mouse_position(), &[], 0);
+        // What was dragged went out of the window, which the window says only by drawing again without them.
+        if self.dragged_over && !cx.has_active_drag() {
+            self.dragged(DragKind::Leave, window.mouse_position(), &[], "", 0);
         }
         // The frames drawn before the newest leave the atlas now that it is drawn in their place.
         for old in self.stale.drain(..) {
@@ -1145,15 +1151,31 @@ impl Render for PageView {
                             let held = keys::flags(&event.event.modifiers);
                             if event.bounds.contains(&at) {
                                 let files = event.drag(cx).paths().to_vec();
-                                this.dragged(DragKind::Over, at, &files, held);
-                            } else if this.files_over {
-                                this.dragged(DragKind::Leave, at, &[], held);
+                                this.dragged(DragKind::Over, at, &files, "", held);
+                            } else if this.dragged_over {
+                                this.dragged(DragKind::Leave, at, &[], "", held);
                             }
                         },
                     ))
                     .on_drop(cx.listener(|this, files: &ExternalPaths, window, _| {
                         let at = window.mouse_position();
-                        this.dragged(DragKind::Drop, at, files.paths(), 0);
+                        this.dragged(DragKind::Drop, at, files.paths(), "", 0);
+                    }))
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<ExternalText>, _, cx| {
+                            let at = event.event.position;
+                            let held = keys::flags(&event.event.modifiers);
+                            if event.bounds.contains(&at) {
+                                let words = event.drag(cx).0.clone();
+                                this.dragged(DragKind::Over, at, &[], &words, held);
+                            } else if this.dragged_over {
+                                this.dragged(DragKind::Leave, at, &[], "", held);
+                            }
+                        },
+                    ))
+                    .on_drop(cx.listener(|this, words: &ExternalText, window, _| {
+                        let at = window.mouse_position();
+                        this.dragged(DragKind::Drop, at, &[], &words.0, 0);
                     }))
                     .on_mouse_up(
                         MouseButton::Right,
