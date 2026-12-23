@@ -831,7 +831,9 @@ impl Element for Selectable {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.selection
             .update(cx, |selection, _| selection.next.clear());
-        self.within(|child| child.prepaint(window, cx));
+        self.within(|child| {
+            window.within_hitbox(Some(&hitbox), |window| child.prepaint(window, cx))
+        });
         self.selection.update(cx, |selection, cx| {
             selection.take_frame();
             if std::mem::take(&mut selection.copying) {

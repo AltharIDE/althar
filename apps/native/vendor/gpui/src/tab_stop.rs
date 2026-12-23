@@ -2,7 +2,8 @@ use std::fmt::Debug;
 
 use gpui_util::collections::FxHashMap;
 
-use crate::{FocusHandle, FocusId};
+use crate::elements::ScrollArea;
+use crate::{Bounds, FocusHandle, FocusId, Pixels};
 
 /// Represents a collection of focus handles using the tab-index APIs.
 ///
@@ -17,19 +18,26 @@ pub(crate) struct TabStopMap {
     by_id: FxHashMap<FocusId, usize>,
     nodes: Vec<TabStopNode>,
     sorted: bool,
+    /// Where each handle's element was painted, and the innermost box that scrolls it, by its index.
+    places: FxHashMap<FocusId, (Bounds<Pixels>, Option<usize>)>,
+    /// Each box that scrolls, and the one around it.
+    areas: Vec<(ScrollArea, Option<usize>)>,
+    current_area: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
-pub enum TabStopOperation {
-    Insert(FocusHandle),
+pub(crate) enum TabStopOperation {
+    Insert(FocusHandle, Bounds<Pixels>),
     Group(TabIndex),
     GroupEnd,
+    Area(ScrollArea),
+    AreaEnd,
 }
 
 impl TabStopOperation {
     fn focus_handle(&self) -> Option<&FocusHandle> {
         match self {
-            TabStopOperation::Insert(focus_handle) => Some(focus_handle),
+            TabStopOperation::Insert(focus_handle, _) => Some(focus_handle),
             _ => None,
         }
     }
@@ -67,10 +75,20 @@ impl PartialOrd for TabStopNode {
     }
 }
 
+/// A place in the order Tab goes, by what was around it: where the element focused there went from.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TabPlace {
+    pub before: Vec<FocusId>,
+    pub after: Vec<FocusId>,
+}
+
 impl TabStopMap {
-    pub fn insert(&mut self, focus_handle: &FocusHandle) {
+    /// The element of `focus_handle` is painted in `bounds`.
+    pub fn insert(&mut self, focus_handle: &FocusHandle, bounds: Bounds<Pixels>) {
         self.insertion_history
-            .push(TabStopOperation::Insert(focus_handle.clone()));
+            .push(TabStopOperation::Insert(focus_handle.clone(), bounds));
+        self.places
+            .insert(focus_handle.id, (bounds, self.current_area));
         let mut path = self.current_path.clone();
         path.0.push(focus_handle.tab_index);
         self.by_id.insert(focus_handle.id, self.nodes.len());
@@ -93,12 +111,57 @@ impl TabStopMap {
         self.current_path.0.pop();
     }
 
+    /// What is painted from here on is scrolled by `area`, until it ends.
+    pub fn begin_area(&mut self, area: ScrollArea) {
+        self.insertion_history
+            .push(TabStopOperation::Area(area.clone()));
+        self.areas.push((area, self.current_area));
+        self.current_area = Some(self.areas.len() - 1);
+    }
+
+    pub fn end_area(&mut self) {
+        self.insertion_history.push(TabStopOperation::AreaEnd);
+        self.current_area = self.current_area.and_then(|area| self.areas[area].1);
+    }
+
+    pub fn contains(&self, id: FocusId) -> bool {
+        self.by_id.contains_key(&id)
+    }
+
+    /// Where an element was painted, and the boxes that scroll it, the innermost first.
+    pub fn place_of(&self, id: FocusId) -> Option<(Bounds<Pixels>, Vec<ScrollArea>)> {
+        let (bounds, mut area) = *self.places.get(&id)?;
+        let mut areas = Vec::new();
+        while let Some((scrolls, around)) = area.and_then(|area| self.areas.get(area)) {
+            areas.push(scrolls.clone());
+            area = *around;
+        }
+        Some((bounds, areas))
+    }
+
+    /// What is before an element and after it in the order Tab goes, the nearest first.
+    pub fn around(&mut self, id: FocusId) -> Option<TabPlace> {
+        self.ensure_sorted();
+        let at = *self.by_id.get(&id)?;
+        let id_of = |node: &TabStopNode| {
+            let operation = self.insertion_history.get(node.node_insertion_index)?;
+            Some(operation.focus_handle()?.id)
+        };
+        Some(TabPlace {
+            before: self.nodes[..at].iter().rev().filter_map(id_of).collect(),
+            after: self.nodes[at + 1..].iter().filter_map(id_of).collect(),
+        })
+    }
+
     pub fn clear(&mut self) {
         self.current_path.0.clear();
         self.insertion_history.clear();
         self.by_id.clear();
         self.nodes.clear();
         self.sorted = false;
+        self.places.clear();
+        self.areas.clear();
+        self.current_area = None;
     }
 
     pub fn next(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
@@ -153,9 +216,13 @@ impl TabStopMap {
     pub fn replay(&mut self, nodes: &[TabStopOperation]) {
         for node in nodes {
             match node {
-                TabStopOperation::Insert(focus_handle) => self.insert(focus_handle),
+                TabStopOperation::Insert(focus_handle, bounds) => {
+                    self.insert(focus_handle, *bounds)
+                }
                 TabStopOperation::Group(tab_index) => self.begin_group(*tab_index),
                 TabStopOperation::GroupEnd => self.end_group(),
+                TabStopOperation::Area(area) => self.begin_area(area.clone()),
+                TabStopOperation::AreaEnd => self.end_area(),
             }
         }
     }
@@ -186,7 +253,7 @@ mod tests {
     use itertools::Itertools as _;
     use parking_lot::RwLock;
 
-    use crate::{FocusHandle, FocusId, FocusMap, TabStopMap};
+    use crate::{Bounds, FocusHandle, FocusId, FocusMap, TabStopMap};
     use std::sync::Arc;
 
     #[test]
@@ -205,7 +272,7 @@ mod tests {
         ];
 
         for handle in focus_handles.iter() {
-            tab_index_map.insert(handle);
+            tab_index_map.insert(handle, Bounds::default());
         }
         let expected = [
             focus_handles[0].clone(),
@@ -286,16 +353,16 @@ mod tests {
         // Check that we can query next from a non-stop tab
         let tab_non_stop_1 = FocusHandle::new(&focus_map).tab_stop(false).tab_index(1);
         let tab_stop_2 = FocusHandle::new(&focus_map).tab_stop(true).tab_index(2);
-        tab_index_map.insert(&tab_non_stop_1);
-        tab_index_map.insert(&tab_stop_2);
+        tab_index_map.insert(&tab_non_stop_1, Bounds::default());
+        tab_index_map.insert(&tab_stop_2, Bounds::default());
         let result = tab_index_map.next(Some(&tab_non_stop_1.id)).unwrap();
         assert_eq!(result.id, tab_stop_2.id);
 
         // Check that we skip over non-stop tabs
         let tab_stop_0 = FocusHandle::new(&focus_map).tab_stop(true).tab_index(0);
         let tab_non_stop_0 = FocusHandle::new(&focus_map).tab_stop(false).tab_index(0);
-        tab_index_map.insert(&tab_stop_0);
-        tab_index_map.insert(&tab_non_stop_0);
+        tab_index_map.insert(&tab_stop_0, Bounds::default());
+        tab_index_map.insert(&tab_non_stop_0, Bounds::default());
         let result = tab_index_map.next(Some(&tab_stop_0.id)).unwrap();
         assert_eq!(result.id, tab_stop_2.id);
     }
@@ -322,7 +389,7 @@ mod tests {
             let handle = FocusHandle::new(&self.focus_map)
                 .tab_stop(false)
                 .tab_index(index);
-            self.tab_map.insert(&handle);
+            self.tab_map.insert(&handle, Bounds::default());
             self
         }
 
@@ -331,7 +398,7 @@ mod tests {
             let handle = FocusHandle::new(&self.focus_map)
                 .tab_stop(true)
                 .tab_index(index);
-            self.tab_map.insert(&handle);
+            self.tab_map.insert(&handle, Bounds::default());
             self.expected.push((expected, handle.id));
             self.expected.sort_by_key(|(expected, _)| *expected);
             self
@@ -396,10 +463,10 @@ mod tests {
         let second = FocusHandle::new(&focus_map).tab_stop(true).tab_index(1);
         let first = FocusHandle::new(&focus_map).tab_stop(true).tab_index(0);
 
-        tab_index_map.insert(&second);
+        tab_index_map.insert(&second, Bounds::default());
         assert_eq!(tab_index_map.next(None), Some(second.clone()));
 
-        tab_index_map.insert(&first);
+        tab_index_map.insert(&first, Bounds::default());
         assert_eq!(tab_index_map.next(None), Some(first.clone()));
         assert_eq!(tab_index_map.next(Some(&first.id)), Some(second.clone()));
         assert_eq!(tab_index_map.prev(Some(&first.id)), Some(second));

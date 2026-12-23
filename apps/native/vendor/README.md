@@ -449,7 +449,37 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 91. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
     out or painted, which is where what goes by a measured size asks for it: after the window changed size, a container
     query or a line cut to its room kept the last size's until something else drew. The next frame draws it now.
-92. **A part of a frame is drawn from the last one while nothing it is drawn from changed** (`gpui`, `taffy`). GPUI drew
+93. **A box is hit as CSS hits one** (`gpui`). Every hitbox under the pointer heard a press, so what floats over a button
+    pressed it too. An element that says so (`pointer_box`) is the only one hit where it is the topmost, with those it
+    stands in (`Window::within_hitbox`), for presses, hover, titles and cursors; the wheel is for what scrolls among them,
+    or else behind, as in Chromium. `pointer_events` lets the pointer through an element and what is in it.
+94. **Text on Linux is smoothed by the screen's colours only where the system says so** (`gpui_platform_linux`). It always
+    was, with coloured fringes; most systems ask for grey. As in Chromium, `Xft.rgba` says, else fontconfig.
+95. **A press on nothing that takes the focus lets go of it** (`gpui`), as in a browser: a key after a click on empty page
+    went to the field or the button left behind. What takes the focus, or prevents a press's default, is as it was.
+96. **A picture larger than an icon is drawn from a copy as small as it is** (`gpui`). Patch 70 did so past a megapixel; a
+    smaller one, drawn at a sixth of its size, passed most of its pixels over. It starts at 256 by 256.
+97. **Tab goes on from where focus was, and shows what it reaches** (`gpui`). Where the element focused went from the
+    window, or was blurred, Tab started again at the window's first; it goes on from its place among those left now. What
+    it reaches is scrolled into view, to the nearest edge where a part of it shows and else to the middle, as Chromium's.
+98. **What shows in turn doesn't show all at once** (`gpui`). Pictures shown one after another by a loop each all showed
+    where the scene had yet to move them, as in a picture taken of the window, or couldn't: a spinner was a closed ring.
+    `LoopMotion::hidden_at_rest` keeps all but the first from showing there.
+99. **A picker shows the kinds of file it is for** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
+    `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
+    as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
+    panel, which nobody has seen.
+100. **A block sets its children in columns** (`gpui`, `taffy`). CSS's `columns` had to be made up of flex columns, dealt
+    out from the heights each child was last drawn at: a frame late, and wrong until then. `Style::columns` deals them out
+    as they are laid out. It breaks no child between two columns, as if every one said `break-inside: avoid`.
+101. **What is scaled is drawn from a whole pixel** (`gpui`), as Chromium puts an element with a `transform` on one before
+    it transforms it, its boxes snapped there and then scaled; it was scaled from the fraction it was laid out at. A
+    box of one colour covers part of the pixels its edges then fall in, where the shaders drew them whole or not at all.
+102. **A box that ends where a round corner does is cut once** (`gpui`). Patch 72 split one off the corner for ever, where
+    its edge and the corner's end differed by the last bit of a float, until the stack ran out.
+103. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
+    clicks where it was: a button, a menu's item. Never its name or its id, which can hold what a person wrote.
+104. **A part of a frame is drawn from the last one while nothing it is drawn from changed** (`gpui`, `taffy`). GPUI drew
     every element of a window for each frame, whatever changed in it. `kept(id, key, draw)` and `Entity::kept` draw theirs
     anew only when the key differs, an entity it read was notified, what it asked (whether something has the focus, whether
     the pointer is over it, how far a box is scrolled) answers otherwise, or it stands elsewhere or is painted through
@@ -462,16 +492,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `Window::refresh` draws again what read the entities its handler updated, and the whole window where a global changed or
     nothing says what did (`src/touched.rs`; `refresh_whole` always does); a press, the focus and the switch between keys
     and pointer draw again what asked about them. `Window::stale_in_frame`, for tests, compares a frame with one drawn whole.
-94. **Text on Linux is smoothed by the screen's colours only where the system says so** (`gpui_platform_linux`). It always
-    was, with coloured fringes; most systems ask for grey. As in Chromium, `Xft.rgba` says, else fontconfig.
-95. **A press on nothing that takes the focus lets go of it** (`gpui`), as in a browser: a key after a click on empty page
-    went to the field or the button left behind. What takes the focus, or prevents a press's default, is as it was.
-96. **A picture larger than an icon is drawn from a copy as small as it is** (`gpui`). Patch 70 did so past a megapixel; a
-    smaller one, drawn at a sixth of its size, passed most of its pixels over. It starts at 256 by 256.
-99. **A picker shows the kinds of file it is for** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
-    `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
-    as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
-    panel, which nobody has seen.
 
 ### What the patches don't do yet
 

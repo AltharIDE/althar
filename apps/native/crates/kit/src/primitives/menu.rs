@@ -47,7 +47,7 @@ use crate::{
         overlay::{
             Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnOpenChange, Opener,
             Opening, Outside, Placement, Placing, Trigger, WithOverlay, after_frame, follow,
-            opener,
+            give_focus_back, opener,
         },
         provide::{Provide, provided},
     },
@@ -376,6 +376,9 @@ impl RenderOnce for Menu {
         let trigger_focus =
             focus_handle(&(id.clone(), "trigger").into(), window, cx).tab_stop(true);
         let content = focus_handle(&(id.clone(), "content").into(), window, cx);
+        if shown {
+            super::overlay::opens(&trigger_focus, &content);
+        }
 
         let on_escape = {
             let changer = changer.clone();
@@ -413,6 +416,9 @@ impl RenderOnce for Menu {
             Change::Shut => {
                 // A press outside keeps focus where it went; otherwise it is given back once the menu has gone.
                 let restore = (!kept.read(cx).interacted_outside).then(|| window.focused(cx));
+                if restore.is_some() {
+                    super::overlay::gives_back(Some(&trigger_focus), window);
+                }
                 menu_kept.update(cx, |kept, _| {
                     kept.restore = restore;
                     kept.search.clear();
@@ -425,13 +431,16 @@ impl RenderOnce for Menu {
         if !pop.shown
             && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
         {
+            super::overlay::gives_back(None, window);
             // Gone: focus goes back to its button, unless it was put somewhere since, as into another menu.
             let now = window.focused(cx);
             let since = now.is_some() && now != was;
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
             if !since && wanted && kept.read(cx).trigger_tracks {
                 let trigger = trigger_focus.clone();
-                after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+                after_frame(window, cx, move |window, cx| {
+                    give_focus_back(&trigger, window, cx);
+                });
             }
         }
 
@@ -1767,16 +1776,20 @@ impl RenderOnce for MenuSwitchItem {
 
 #[cfg(all(test, feature = "test-support"))]
 mod plays {
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use gpui_kit::{
         IntoElement as _, Modifiers, ParentElement as _, Styled as _, VisualTestContext, accesskit,
-        div, px,
+        div, prelude::FluentBuilder as _, px,
     };
 
     use super::{Menu, MenuItem, MenuProps, MenuRadioGroup, MenuRadioItem};
     use crate::primitives::{
-        Button,
+        Button, Dialog,
         harness::{after, app, click, keys, nodes, open},
     };
 
@@ -1890,6 +1903,54 @@ mod plays {
         keys("enter", cx);
         after(Duration::from_secs(1), cx);
         named(accesskit::Role::Menu, "Order", cx);
+    }
+
+    /// A dialog an item opened keeps the focus it took: the menu leaves after it, and gives none back behind it.
+    #[test]
+    fn a_dialog_its_item_opens_keeps_focus() {
+        let (shown, pressed) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let presses = pressed.clone();
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, move |_, _| {
+            let (opens, closes, pressed) = (shown.clone(), shown.clone(), pressed.clone());
+            div()
+                .child(
+                    Menu::new("more", Button::new("more", "More"), "More").child(
+                        MenuItem::new("Connect…").on_select(move |_, window, _| {
+                            opens.set(true);
+                            window.refresh();
+                        }),
+                    ),
+                )
+                .when(shown.get(), |page| {
+                    page.child(
+                        Dialog::new("connect", "Connect", move |window, _| {
+                            closes.set(false);
+                            window.refresh();
+                        })
+                        .actions([Button::new("later", "Not now")
+                            .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
+                            .into_any_element()]),
+                    )
+                })
+                .into_any_element()
+        });
+        let button = named(accesskit::Role::Button, "More", cx).bounds.center();
+        click(button, cx);
+        after(Duration::from_secs(1), cx);
+        keys("down", cx);
+        keys("enter", cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+        // Its one button has focus, and Tab goes round to it.
+        keys("enter", cx);
+        assert_eq!(presses.get(), 1);
+        keys("tab", cx);
+        keys("enter", cx);
+        assert_eq!(presses.get(), 2);
+        keys("escape", cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Dialog, cx));
     }
 
     /// `MenuFocus.test.tsx`: a menu that goes gives focus back to its button.

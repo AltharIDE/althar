@@ -73,6 +73,7 @@ raw-window-handle = "=0.6.2"
 
 # A Mac's Dock (dock.rs): its icon and badge through AppKit, in the lock as GPUI's Mac platform has them.
 [target.'cfg(target_os = "macos")'.dependencies]
+raw-window-handle = "=0.6.2"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
   "std",

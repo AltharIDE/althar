@@ -178,6 +178,8 @@ pub struct Extra {
     pub z_index: Option<Option<i32>>,
     /// `isolation`: whether what stacks inside it stacks among itself alone.
     pub isolated: Option<bool>,
+    /// Whether `position` is other than `static`, so it can lie over what is around it.
+    pub positioned: Option<bool>,
     /// `pointer-events`: whether the pointer reaches it.
     pub pointer_events: Option<bool>,
     /// `user-select`: whether its words can be selected ([`crate::text::selection`]).
@@ -211,6 +213,9 @@ pub struct Extra {
     /// container starts at its edge, where the scroll reaches it, rather than spilling off both.
     pub safe_align: Option<bool>,
     pub safe_justify: Option<bool>,
+    /// `columns`: how many columns it sets its children in and how wide each is at least, the first of them `None`
+    /// for `auto`; `Some((None, None))` sets it in none.
+    pub multicol: Option<(Option<u16>, Option<f32>)>,
     /// `writing-mode`: whether its lines read down the page and go right to left (`vertical-rl`).
     pub vertical: Option<bool>,
 }
@@ -1043,6 +1048,34 @@ impl Css {
                     _ => None,
                 },
             ),
+            // `column-width` in px, as the kit says it: one in em waits for the font, and none is.
+            "columns" | "column-count" | "column-width" => {
+                let mut said = match name {
+                    "columns" => (None, None),
+                    _ => extra.multicol.unwrap_or_default(),
+                };
+                match name {
+                    "column-count" => said.0 = None,
+                    "column-width" => said.1 = None,
+                    _ => {}
+                }
+                for term in terms {
+                    match term {
+                        Term::Ident(auto) if &**auto == "auto" => {}
+                        Term::Number(count) if *count >= 1. && name != "column-width" => {
+                            said.0 = Some(*count as u16)
+                        }
+                        Term::Dimension(width, unit)
+                            if &**unit == "px" && name != "column-count" =>
+                        {
+                            said.1 = Some(*width)
+                        }
+                        _ => return Some(false),
+                    }
+                }
+                extra.multicol = Some(said);
+                true
+            }
             // `sideways-rl` turns every letter, which is all `vertical-rl` does to the Latin the kit sets. Lines
             // that go left to right (`vertical-lr`) aren't drawn.
             "writing-mode" => set(

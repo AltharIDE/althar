@@ -33,8 +33,8 @@ use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -519,6 +519,7 @@ pub struct BoardColumn {
     empty: Option<AnyElement>,
     empty_parts: Vec<El>,
     heading_level: usize,
+    scroller: Option<ScrollHandle>,
 }
 
 impl BoardColumn {
@@ -535,7 +536,14 @@ impl BoardColumn {
             empty: None,
             empty_parts: Vec::new(),
             heading_level: 2,
+            scroller: None,
         }
+    }
+
+    /// How far its cards are scrolled, kept by who shows it: a box not drawn for a while forgets its own.
+    pub fn scroller(mut self, scroller: ScrollHandle) -> BoardColumn {
+        self.scroller = Some(scroller);
+        self
     }
 
     /// Whether it has anything to show, where that is more than its count says.
@@ -843,6 +851,9 @@ impl RenderOnce for BoardColumn {
             BoardLane::Settled => text.empty.settled,
         };
         let body = el(&BOARD, "body")
+            .when_some(self.scroller, |body, scroller| {
+                body.on(div().id("body").track_scroll(&scroller))
+            })
             .when_some(self.lead, |body, lead| body.element(lead))
             .map(|body| match filled {
                 true => self

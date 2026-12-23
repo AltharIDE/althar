@@ -6,9 +6,9 @@
 //! - **Linux**: the password Chromium keeps in the Secret Service (gnome-keyring, KWallet, KeePassXC), labelled
 //!   "Chromium Safe Storage", by `application` = `Althar` under the schema `chrome_libsecret_os_crypt_password_v2`,
 //!   made the first time as Chromium makes it; sealed `v11`. Where there is no Secret Service it fails as a missing
-//!   keyring, never falling back to plain text, as Althar's Electron refuses `basic_text`. What only Electron's
-//!   Flatpak seals, `v12` with the Secret portal's key for the app, isn't opened here (the derivation of that key isn't
-//!   ported): it answers `unreadable`, and the runtime has the sign-in made again. Nor is a `v10`, Chromium's fixed key.
+//!   keyring, never falling back to plain text, as Althar's Electron refuses `basic_text`. In a Flatpak it is sealed `v12`
+//!   with the Secret portal's key for the app ([`secret_portal`](super::secret_portal)), and only where there is none
+//!   with the keyring's. A `v10`, Chromium's fixed key, is never opened.
 //! - **macOS** (unverified, no runner): the Keychain's generic password, service `Althar Safe Storage`, account
 //!   `Althar Key`, sealed `v10` with 1003 rounds. Which account name Electron 44 uses wasn't confirmed on a Mac.
 //! - **Windows** (unverified, no runner, not compiled here): the AES-256 key in Electron's `Local State` in the
@@ -33,6 +33,8 @@ pub const APP_NAME: &str = "Althar";
 pub enum Failure {
     /// No keyring or keychain to seal with, or it refused: what the person can put right.
     NoKeyring(String),
+    /// In a Flatpak: no Secret portal gave the app its key, and no keyring stands in for it.
+    NoPortalKey(String),
     /// The keyring answered, but its key doesn't open this: the sign-in is made again.
     Unreadable,
 }
@@ -57,6 +59,10 @@ pub fn keyring_unavailable() -> String {
     .to_owned()
 }
 
+fn no_portal_key() -> String {
+    (althar_words::words().main.app.keyring.no_portal_key).to_owned()
+}
+
 /// The answer the runtime is given: the sealed value in base64, or the opened one, or why not with its marks.
 pub fn answer(keyring: &mut dyn Keyring, sealing: bool, value: &str) -> Sealed {
     let result = if sealing {
@@ -74,6 +80,11 @@ pub fn answer(keyring: &mut dyn Keyring, sealing: bool, value: &str) -> Sealed {
         },
         Err(Failure::NoKeyring(_)) => Sealed {
             error: Some(keyring_unavailable()),
+            keyring: true,
+            ..Sealed::default()
+        },
+        Err(Failure::NoPortalKey(_)) => Sealed {
+            error: Some(no_portal_key()),
             keyring: true,
             ..Sealed::default()
         },
@@ -105,6 +116,7 @@ pub fn protect_connection_credential(
     let said = althar_words::words().main.app.keyring;
     let why = |failure: Failure| match failure {
         Failure::NoKeyring(_) => said.unlock_to_pair.to_owned(),
+        Failure::NoPortalKey(_) => no_portal_key(),
         Failure::Unreadable => said.key_unopened.to_owned(),
     };
     if sealing {
@@ -252,11 +264,81 @@ impl Passwords for SecretService {
 /// `Local State`.
 #[cfg(target_os = "linux")]
 pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
-    Box::new(PasswordKeyring::new(
-        SecretService::new(APP_NAME),
-        b"v11",
-        oscrypt::LINUX_ROUNDS,
-    ))
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return Box::new(PortalKeyring::new());
+    }
+    Box::new(secret_service())
+}
+
+#[cfg(target_os = "linux")]
+fn secret_service() -> PasswordKeyring<SecretService> {
+    PasswordKeyring::new(SecretService::new(APP_NAME), b"v11", oscrypt::LINUX_ROUNDS)
+}
+
+/// A Flatpak's keyring (keyring.ts, `sealWithPortal`): the Secret portal's key for the app, and the session's keyring
+/// where the portal gives none. What the portal's key sealed only it opens.
+#[cfg(target_os = "linux")]
+pub struct PortalKeyring<P = SecretService> {
+    ask: fn() -> Result<[u8; 32], Failure>,
+    /// The portal's key, kept for the app's life once it is given.
+    key: Option<[u8; 32]>,
+    session: PasswordKeyring<P>,
+}
+
+#[cfg(target_os = "linux")]
+impl PortalKeyring {
+    pub fn new() -> PortalKeyring {
+        PortalKeyring {
+            ask: super::secret_portal::key,
+            key: None,
+            session: secret_service(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Default for PortalKeyring {
+    fn default() -> PortalKeyring {
+        PortalKeyring::new()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl<P> PortalKeyring<P> {
+    fn key(&mut self) -> Result<[u8; 32], Failure> {
+        if let Some(key) = self.key {
+            return Ok(key);
+        }
+        let key = (self.ask)()?;
+        self.key = Some(key);
+        Ok(key)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl<P: Passwords> Keyring for PortalKeyring<P> {
+    fn seal(&mut self, plain: &str) -> Result<Vec<u8>, Failure> {
+        let missing = match self.key() {
+            Ok(key) => {
+                return oscrypt::seal_gcm(b"v12", &key, plain.as_bytes())
+                    .ok_or(Failure::Unreadable);
+            }
+            Err(missing) => missing,
+        };
+        match self.session.seal(plain) {
+            Err(Failure::NoKeyring(_)) => Err(missing),
+            sealed => sealed,
+        }
+    }
+
+    fn open(&mut self, sealed: &[u8]) -> Result<String, Failure> {
+        if oscrypt::format_of(sealed) != Format::V12 {
+            return self.session.open(sealed);
+        }
+        let key = self.key().map_err(|_| Failure::Unreadable)?;
+        let plain = oscrypt::open_gcm(&key, sealed).ok_or(Failure::Unreadable)?;
+        String::from_utf8(plain).map_err(|_| Failure::Unreadable)
+    }
 }
 
 /// The Keychain's password for the app. Unverified: no Mac runner.
@@ -307,13 +389,12 @@ mod local_state {
 
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
-    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CryptProtectData, CryptUnprotectData,
     };
 
-    use super::{Failure, Keyring};
+    use super::{Failure, Keyring, oscrypt};
 
     const DPAPI: &[u8] = b"DPAPI";
 
@@ -412,41 +493,16 @@ mod local_state {
             let key = self
                 .key(true)?
                 .ok_or_else(|| Failure::NoKeyring("no key".into()))?;
-            let sealing = LessSafeKey::new(
-                UnboundKey::new(&AES_256_GCM, &key).map_err(|_| Failure::Unreadable)?,
-            );
-            let mut nonce = [0u8; 12];
-            nonce.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
-            let mut body = plain.as_bytes().to_vec();
-            sealing
-                .seal_in_place_append_tag(
-                    Nonce::assume_unique_for_key(nonce),
-                    Aad::empty(),
-                    &mut body,
-                )
-                .map_err(|_| Failure::Unreadable)?;
-            let mut sealed = b"v10".to_vec();
-            sealed.extend_from_slice(&nonce);
-            sealed.extend(body);
-            Ok(sealed)
+            oscrypt::seal_gcm(b"v10", &key, plain.as_bytes()).ok_or(Failure::Unreadable)
         }
 
         fn open(&mut self, sealed: &[u8]) -> Result<String, Failure> {
-            let (Some(b"v10"), Some(nonce), Some(body)) =
-                (sealed.get(..3), sealed.get(3..15), sealed.get(15..))
-            else {
+            if oscrypt::format_of(sealed) != oscrypt::Format::V10 {
                 return Err(Failure::Unreadable);
-            };
+            }
             let key = self.key(false)?.ok_or(Failure::Unreadable)?;
-            let opening = LessSafeKey::new(
-                UnboundKey::new(&AES_256_GCM, &key).map_err(|_| Failure::Unreadable)?,
-            );
-            let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Failure::Unreadable)?;
-            let mut body = body.to_vec();
-            let plain = opening
-                .open_in_place(nonce, Aad::empty(), &mut body)
-                .map_err(|_| Failure::Unreadable)?;
-            String::from_utf8(plain.to_vec()).map_err(|_| Failure::Unreadable)
+            let plain = oscrypt::open_gcm(&key, sealed).ok_or(Failure::Unreadable)?;
+            String::from_utf8(plain).map_err(|_| Failure::Unreadable)
         }
     }
 
@@ -515,6 +571,35 @@ mod tests {
             }
             Ok(self.0.clone())
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_flatpak_seals_with_the_portals_key_and_with_the_keyrings_only_without_it() {
+        let flatpak = |ask, session: Memory| PortalKeyring {
+            ask,
+            key: None,
+            session: PasswordKeyring::new(session, b"v11", 1),
+        };
+        let given = || Ok([7; 32]);
+        let none = || Err(Failure::NoPortalKey("no portal".into()));
+        let password = || Memory(Some("PDvhjyCm/eOIjoXCsEkfgQ==".into()), true);
+        // The portal's key first, though there is a keyring; what an earlier run sealed with that opens still.
+        let mut both = flatpak(given, password());
+        let sealed = answer(&mut both, true, "a").value.unwrap().0;
+        assert!(STANDARD.decode(&sealed).unwrap().starts_with(b"v12"));
+        assert_eq!(answer(&mut both, false, &sealed).value.unwrap().0, "a");
+        let earlier = answer(&mut both, false, "djExRPOGOh0EeqrHbiN4HftxWQ==");
+        assert_eq!(earlier.value.unwrap().0, "the token");
+        // The keyring's where the portal gives none, which can't open what the portal's sealed.
+        let mut session = flatpak(none, password());
+        let by_keyring = answer(&mut session, true, "a").value.unwrap().0;
+        assert!(STANDARD.decode(&by_keyring).unwrap().starts_with(b"v11"));
+        assert!(answer(&mut session, false, &sealed).unreadable);
+        // Neither: said in the Flatpak's words, and nothing kept in plain text.
+        let refused = answer(&mut flatpak(none, Memory(None, false)), true, "a");
+        assert_eq!(refused.error, Some(no_portal_key()));
+        assert!(refused.value.is_none() && refused.keyring && !refused.unreadable);
     }
 
     #[test]

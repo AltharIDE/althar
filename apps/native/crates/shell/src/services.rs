@@ -317,6 +317,7 @@ impl Services {
             let (launch, timed) = (launch.clone(), launch.clone());
             let log = log.clone();
             let ready = AtomicBool::new(false);
+            let brought = log.clone();
             Updates::start(
                 options.packaged,
                 &options.version,
@@ -332,6 +333,13 @@ impl Services {
                 },
                 move || launch.wait_drawn(),
                 move |stage, took| timed.mark(stage, took, None),
+                move |came: &crate::updates::updater::Came| {
+                    let mut said = vec![("fetched_bytes", came.fetched.into())];
+                    if let Some(why) = &came.whole {
+                        said.push(("whole_because", why.as_str().into()));
+                    }
+                    brought.info("Update downloaded", &said);
+                },
             )
         };
         let hooks = Arc::new(Told {

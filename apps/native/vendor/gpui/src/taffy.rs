@@ -934,6 +934,7 @@ layout_style! {
     align_content: Option<crate::AlignContent>,
     justify_content: Option<crate::JustifyContent>,
     gap: Size<DefiniteLength>,
+    columns: Option<crate::Columns>,
     flex_direction: crate::FlexDirection,
     flex_wrap: crate::FlexWrap,
     flex_basis: Length,
@@ -1095,6 +1096,12 @@ impl LayoutStyle {
             align_content: self.align_content.map(Into::into).unwrap_or_default(),
             justify_content: self.justify_content.map(Into::into).unwrap_or_default(),
             gap: self.gap.to_taffy(rem_size, scale_factor),
+            columns: self.columns.map(|columns| taffy::Columns {
+                count: columns.count,
+                width: columns
+                    .width
+                    .map(|width| f32::from(width.to_pixels(rem_size)) * scale_factor),
+            }),
             flex_direction: self.flex_direction.into(),
             flex_wrap: self.flex_wrap.into(),
             flex_basis: self.flex_basis.to_taffy(rem_size, scale_factor),
@@ -2008,6 +2015,89 @@ mod tests {
         assert_eq!(at["c"], (250., 0., 50., 10.));
         // A fourth item starts the next row.
         assert_eq!(at["d"], (0., 20., 100., 10.));
+    }
+
+    /// `columns: 2; column-gap: 40px` in 440px: each child whole in the first column that holds it, in order, both
+    /// as short as they can be, and what follows them under the tallest.
+    #[crate::test]
+    fn columns_hold_their_children_in_order_and_as_even_as_they_can(cx: &mut TestAppContext) {
+        let tall = |name: &'static str, height: f32| {
+            div()
+                .h(px(height))
+                .debug_selector(move || name.into())
+                .into_any_element()
+        };
+        let set = move |columns: crate::Columns, heights: [f32; 4]| {
+            let mut list = div().debug_selector(|| "list".into());
+            list.style().columns = Some(columns);
+            div()
+                .w(px(440.))
+                .child(
+                    list.gap(px(40.)).children(
+                        ["a", "b", "c", "d"]
+                            .into_iter()
+                            .zip(heights)
+                            .map(|(name, height)| tall(name, height)),
+                    ),
+                )
+                .child(tall("after", 10.))
+                .into_any_element()
+        };
+        let two = crate::Columns {
+            count: Some(2),
+            width: None,
+        };
+        let at = laid_out(cx, move |_| set(two, [30., 30., 30., 50.]));
+        assert_eq!(at["a"], (0., 0., 200., 30.));
+        assert_eq!(at["b"], (0., 30., 200., 30.));
+        assert_eq!(at["c"], (240., 0., 200., 30.));
+        assert_eq!(at["d"], (240., 30., 200., 50.));
+        assert_eq!(at["list"], (0., 0., 440., 80.));
+        assert_eq!(at["after"], (0., 80., 440., 10.));
+
+        // `columns: 140px`: as many of that width as fit, which is two 40px apart.
+        let at = laid_out(cx, move |_| {
+            set(
+                crate::Columns {
+                    count: None,
+                    width: Some(px(140.).into()),
+                },
+                [80., 10., 10., 10.],
+            )
+        });
+        assert_eq!(at["a"], (0., 0., 200., 80.));
+        assert_eq!(at["b"], (240., 0., 200., 10.));
+        assert_eq!(at["d"], (240., 20., 200., 10.));
+        assert_eq!(at["list"], (0., 0., 440., 80.));
+
+        // A margin at a break is dropped, as at the end of the last of several; the one column of a narrow list
+        // keeps its last child's.
+        let with_margins = |width: f32| {
+            let mut list = div().debug_selector(|| "list".into());
+            list.style().columns = Some(crate::Columns {
+                count: None,
+                width: Some(px(100.).into()),
+            });
+            div()
+                .flex()
+                .flex_col()
+                .w(px(width))
+                .child(
+                    list.children(["a", "b", "c"].map(|name| {
+                        div()
+                            .h(px(30.))
+                            .mb(px(12.))
+                            .debug_selector(move || name.into())
+                    })),
+                )
+                .into_any_element()
+        };
+        let at = laid_out(cx, move |_| with_margins(200.));
+        assert_eq!(at["b"], (0., 42., 100., 30.));
+        assert_eq!(at["c"], (100., 0., 100., 30.));
+        assert_eq!(at["list"], (0., 0., 200., 72.));
+        let at = laid_out(cx, move |_| with_margins(150.));
+        assert_eq!(at["list"], (0., 0., 150., 126.));
     }
 
     #[crate::test]
