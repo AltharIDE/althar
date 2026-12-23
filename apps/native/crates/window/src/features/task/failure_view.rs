@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use althar_kit::css::{El, el};
-use althar_kit::primitives::{Button, ButtonSize, LinkButton};
+use althar_kit::primitives::{Button, ButtonSize, LinkButton, ProblemWords};
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement, IntoElement, RenderOnce, SharedString,
@@ -52,7 +52,11 @@ impl RenderOnce for Failure {
         let open = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
         let shown = *open.read(cx);
         let more = self.more.unwrap_or_default();
-        let mut said = El::new().tag("span").text(self.message);
+        // Broken as the problem it is said in breaks its words, which an element drawn apart doesn't inherit.
+        let mut said = (El::new().tag("span"))
+            .style("text-wrap", "pretty")
+            .style("overflow-wrap", "anywhere")
+            .text(self.message);
         if let Some(retry) = self.on_retry.filter(|_| more.may_go_again()) {
             said = said.text(" ").inline(
                 Button::new("retry", t.retry)
@@ -84,5 +88,11 @@ impl RenderOnce for Failure {
             );
         }
         failure
+    }
+}
+
+impl From<Failure> for ProblemWords {
+    fn from(failure: Failure) -> ProblemWords {
+        failure.into_any_element().into()
     }
 }

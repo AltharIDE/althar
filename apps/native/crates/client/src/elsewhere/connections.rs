@@ -311,10 +311,11 @@ impl Connections {
         }
         workspaces.set_standing(
             id,
-            if workspaces.opened(id) {
-                Standing::Reconnecting
-            } else {
-                Standing::Opening { stage: None }
+            // Its screens stay under a first try; one after a refusal, said on the whole window, is said there too.
+            match workspaces.standing(id) {
+                Some(Standing::Failed { .. }) => Standing::Opening { stage: None },
+                _ if workspaces.opened(id) => Standing::Reconnecting,
+                _ => Standing::Opening { stage: None },
             },
         );
         let this = self.clone();
@@ -480,7 +481,8 @@ impl Connections {
         }
     }
 
-    /// An attempt didn't open, or its connection ended: every window on it says why.
+    /// An attempt didn't open, or its connection ended: every window on it says why, over the whole of it where the
+    /// attempt didn't open, as the person asked for it, and beside its screens where the connection ended by itself.
     fn failed(&self, id: &str, launch: u32, reason: String, dropped: bool) {
         let generations: Vec<(Owner, u64)> = {
             let mut live = self.live.borrow_mut();
@@ -499,10 +501,9 @@ impl Connections {
                 .controller
                 .disconnected(owner, generation, Some(reason.clone()));
         }
-        let shown = self.options.workspaces.opened(id);
         self.options.workspaces.set_standing(
             id,
-            if dropped || shown {
+            if dropped {
                 Standing::Disconnected { reason }
             } else {
                 Standing::Failed { reason }
