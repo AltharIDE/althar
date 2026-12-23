@@ -4903,3 +4903,98 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
     assert_eq!(pinned.unwrap().found, [1]);
     beside.close(owner);
 }
+
+/// A canvas's version whose page isn't in the store is painted, as an error's page, and never said to be there to be looked
+/// at; loaded again once it is, it is.
+#[test]
+fn a_canvas_whose_load_failed_isnt_seen_until_it_loads() {
+    use althar_web::canvases::manifest::{
+        CanvasFile, CanvasManifest, artifact_path, manifest_bytes,
+    };
+    use althar_web::canvases::shown::{Canvases, Seen};
+    use althar_web::canvases::views::CanvasTarget;
+    use sha2::{Digest, Sha256};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-missing", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let store = tempfile::tempdir().unwrap();
+    let digest = |bytes: &[u8]| -> String {
+        let digest = Sha256::digest(bytes);
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    };
+    let keep = |bytes: &[u8]| {
+        let path = artifact_path(store.path(), &digest(bytes));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    let html = b"<!doctype html><title>Plan</title><h1>The plan</h1>";
+    let manifest = manifest_bytes(&CanvasManifest {
+        entry: "index.html".into(),
+        files: vec![CanvasFile::new(
+            "index.html",
+            &digest(html),
+            html.len() as u64,
+            "text/html",
+        )],
+    });
+    keep(&manifest);
+    let canvases = Canvases::new(web.clone(), store.path().into(), String::new());
+    let target = CanvasTarget {
+        project_id: "proj_0123456789abcdef0123456789abcdef".into(),
+        canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
+        version: 1,
+        manifest: digest(&manifest),
+        boards: false,
+    };
+    let seen = Seen::default();
+    let (said, sees) = mpsc::channel();
+    let (tell, events) = mpsc::channel();
+    let (load, loads) = mpsc::channel();
+    let loaded = seen.clone();
+    let page = canvases
+        .open(
+            &target,
+            600,
+            400,
+            1.0,
+            move |event| {
+                if seen.by(&event) {
+                    let _ = said.send(());
+                }
+                let _ = tell.send(event);
+            },
+            move |status| {
+                loaded.loaded(status);
+                let _ = load.send(status);
+            },
+        )
+        .unwrap();
+    assert_eq!(loads.recv_timeout(WAIT), Ok(404));
+    wait_for(
+        &events,
+        "the failed load done",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if url.starts_with("althar-canvas:")),
+    );
+    // Painted at another size, so a frame of it is sure to come.
+    web.send(ToHelper::Resize {
+        page,
+        width: 500,
+        height: 300,
+        scale: 1.0,
+        frames: None,
+    });
+    wait_for(&events, "the failed load painted", |event| {
+        matches!(event, PageEvent::Frame { width: 500, .. })
+    });
+    assert!(sees.try_recv().is_err(), "a failed load isn't seen");
+    keep(html);
+    web.send(ToHelper::Move {
+        page,
+        to: "reload".into(),
+    });
+    assert_eq!(loads.recv_timeout(WAIT), Ok(200));
+    assert_eq!(sees.recv_timeout(WAIT), Ok(()), "loaded, it is");
+    web.close(page);
+}
