@@ -5,8 +5,7 @@
 //! pressed.
 //!
 //! - A preview's buttons are a picture of buttons (`inert`, `aria-hidden` on the web). The kit's `Button` always says
-//!   itself to assistive technology and nothing here can hide a part from it, so they are drawn on `Button`'s own
-//!   module with no role.
+//!   itself to assistive technology, so they are drawn on `Button`'s own module with no role, and hidden from it.
 //! - The seal's glyph (`ReviewSealGlyph`, `setup/ReviewSeal`) is the other half of the area's to port: [`seal_glyph`]
 //!   stands in for it, the kit's seal drawn as the picture it is, until it lands.
 
@@ -44,6 +43,7 @@ fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
 fn pictured_button(class: &'static str, label: &'static str) -> El {
     el(&BUTTON, class)
         .tag("button")
+        .attr("aria-hidden", "true")
         .child(El::new().tag("span").text(label))
 }
 

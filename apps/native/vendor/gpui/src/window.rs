@@ -5418,6 +5418,7 @@ impl Window {
         self.a11y.sync_active_flag();
         let a11y_active_end_of_frame = self.a11y.is_active();
 
+        self.keeping.unsound |= a11y_active_start_of_frame && self.a11y.needs_the_whole();
         let should_send_a11y_update = a11y_active_start_of_frame
             && a11y_active_end_of_frame
             // A tree that isn't true isn't sent: the frame is drawn whole in its place.
@@ -5440,6 +5441,8 @@ impl Window {
                     "Sending a11y tree update: {} nodes",
                     tree_update.nodes.len()
                 );
+                #[cfg(test)]
+                self.a11y.given(&tree_update);
                 self.platform_window.a11y_tree_update(tree_update);
             }
         }
@@ -9851,7 +9854,8 @@ impl Window {
             return;
         }
         let bounds = self.accessible_bounds(bounds);
-        self.a11y.nodes.push_text(text, bounds);
+        let view = self.current_view();
+        self.a11y.nodes.push_text(text, bounds, view);
     }
 
     /// A line drawn at `bounds` between two groups, for assistive technology, as `role="separator"` is.
@@ -9859,7 +9863,8 @@ impl Window {
         if self.a11y.is_active() {
             let mut node = accesskit::Node::new(accesskit::Role::Splitter);
             node.set_bounds(self.accessible_bounds(bounds));
-            self.a11y.nodes.push_part(node);
+            let view = self.current_view();
+            self.a11y.nodes.push_part(node, view);
         }
     }
 
@@ -9916,6 +9921,16 @@ impl Window {
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
+    }
+
+    /// All that assistive technology is given of the window as it is now, for a test that holds it: given from then on, as
+    /// where a screen reader runs.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn read_accessibility_tree(&mut self, cx: &mut App) -> Option<accesskit::TreeUpdate> {
+        self.a11y.activate();
+        self.refresh();
+        self.draw(cx).clear(cx);
+        self.a11y.last_tree()
     }
 
     /// Register a listener for an accessibility action on a specific node.
@@ -12826,6 +12841,63 @@ mod tests {
             said(cx),
             [one("Dialog", "", false), one("Label", "Words in it", false)]
         );
+    }
+
+    /// A page that stays as it is, a dialog that opens over it, and a part of it that changes by itself.
+    struct Covered {
+        page: Entity<Read>,
+        dialog: Entity<Read>,
+        open: bool,
+    }
+
+    impl Render for Covered {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(self.page.clone().kept())
+                .children(self.open.then(|| self.dialog.clone().kept()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_page_kept_behind_a_dialog_is_given_again_once_the_dialog_closes(cx: &mut TestAppContext) {
+        let (covered, cx) = cx.add_window_view(|_, cx| {
+            let read = |dialog, cx: &mut Context<Covered>| {
+                cx.new(|cx| Read {
+                    dialog,
+                    opened: Rc::default(),
+                    focus: cx.focus_handle(),
+                })
+            };
+            Covered {
+                page: read(false, cx),
+                dialog: read(true, cx),
+                open: false,
+            }
+        });
+        cx.simulate_accessibility_activation();
+        // What the platform has, which is held to be whole as each tree is sent.
+        let has = |cx: &mut crate::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, _| window.a11y.platform_has())
+        };
+        let page = has(cx);
+        assert_eq!(page, 4, "the window, its words and two buttons");
+        for _ in 0..2 {
+            covered.update(cx, |covered, cx| {
+                covered.open = true;
+                cx.notify();
+            });
+            assert_eq!(has(cx), 3, "the window, the dialog and its words");
+            covered.update(cx, |covered, cx| {
+                covered.dialog.update(cx, |_, cx| cx.notify())
+            });
+            assert_eq!(has(cx), 3);
+            covered.update(cx, |covered, cx| {
+                covered.open = false;
+                cx.notify();
+            });
+            assert_eq!(has(cx), page);
+        }
     }
 
     #[gpui::test]
