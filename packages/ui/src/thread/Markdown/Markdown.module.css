@@ -2,6 +2,8 @@
   font-size: 13px;
   line-height: 1.6;
   color: var(--t-2);
+  /* a word longer than its line breaks, rather than widening what scrolls the text */
+  overflow-wrap: break-word;
 }
 .md > * {
   margin: 0 0 10px;

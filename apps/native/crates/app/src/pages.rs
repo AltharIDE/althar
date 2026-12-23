@@ -465,13 +465,12 @@ static SAYS_ENGINE: OnceLock<async_channel::Sender<Option<SharedString>>> = Once
 
 fn say_engine(state: Option<&State>) {
     let said = &althar_words::words().app.projects.page_view.engine;
-    let words = match state {
-        Some(State::Unpacking | State::Checking) => Some(said.unpacking.into()),
-        Some(state) => state
-            .fraction()
-            .map(|came| said.downloading(f64::from((came * 100.).floor())).into()),
-        None => None,
-    };
+    let came = state.and_then(State::fraction);
+    let percent = came.map(|came| f64::from((came * 100.).floor()));
+    let words = percent.map(|percent| match state {
+        Some(State::Unpacking { .. }) => said.unpacking(percent).into(),
+        _ => said.downloading(percent).into(),
+    });
     if let Some(says) = SAYS_ENGINE.get() {
         let _ = says.try_send(words);
     }

@@ -238,6 +238,17 @@ impl Rounds {
         }
     }
 
+    /// Whether the block `at` is drawn as `other`'s `there` was, all else that they are drawn from being the same.
+    pub fn draws_as(&self, at: usize, other: &Rounds, there: usize) -> bool {
+        self.blocks.get(at) == other.blocks.get(there)
+            && self.last == other.last
+            && self.on_failed == other.on_failed
+            && self.retakes == other.retakes
+            && self.settled_steps == other.settled_steps
+            && self.shipped == other.shipped
+            && self.over == other.over
+    }
+
     /// How the block at `at` ends, which the next is spaced against.
     pub fn ending(&self, at: usize) -> Ending {
         match self.blocks.get(at) {

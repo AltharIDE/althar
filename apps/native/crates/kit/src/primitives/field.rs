@@ -4,9 +4,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    AlignSelf, AnyElement, App, Bounds, BoxShadow, Element, ElementId, Entity, Focusable as _,
-    FontWeight, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
+    AlignSelf, AnyElement, App, Bounds, BoxShadow, DefiniteLength, Element, ElementId, Entity,
+    Focusable as _, FontWeight, GlobalElementId, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
     Window,
     base::input::{
@@ -45,6 +45,10 @@ const LINE: f32 = 1.45;
 const AREA_LINE: f32 = 1.5;
 /// `.area { padding: 7px 10px }`.
 const AREA_PAD_Y: f32 = 7.;
+/// How wide an area is where nothing says: a browser's twenty columns of the kit's words at their size, and its padding.
+const AREA_WIDE: f32 = 190.;
+/// What the line an area stands on has under its baseline, in the kit's words at their size.
+const AREA_UNDER: f32 = 4.5;
 
 /// A field's size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -724,14 +728,17 @@ impl RenderOnce for Field {
             .min_w(px(0.))
             // In a row, whose control column is a block, a field is as wide as its letters, as an `inline-block` is:
             // GPUI lays a block's children out as blocks, which would fill it.
-            .when(row.is_some() && !self.area, |field| {
-                field.w(px(input_width(
-                    Family::Sans,
-                    20,
-                    font,
-                    window.scale_factor(),
-                ) + if large { 24. } else { 20. }))
+            .when(row.is_some(), |field| {
+                field.w(px(match self.area {
+                    true => AREA_WIDE,
+                    false => {
+                        let words = input_width(Family::Sans, 20, font, window.scale_factor());
+                        words + if large { 24. } else { 20. }
+                    }
+                }))
             })
+            // An area stands on its line's baseline there, what the line has under it left below.
+            .when(row.is_some() && self.area, |field| field.mb(px(AREA_UNDER)))
             .rounded(px(7.))
             .bg(colour(if disabled { theme.n_2 } else { theme.paper }))
             .shadow(vec![BoxShadow {
@@ -745,11 +752,7 @@ impl RenderOnce for Field {
             .line_height(relative(line))
             .text_color(colour(ink))
             .map(|field| match (self.area, large) {
-                (true, _) => field
-                    .items_start()
-                    .px(px(10.))
-                    .py(px(AREA_PAD_Y))
-                    .h(px(rows as f32 * SIZE * AREA_LINE + AREA_PAD_Y * 2.)),
+                (true, _) => field.items_start().px(px(10.)).py(px(AREA_PAD_Y)),
                 (false, true) => field
                     .items_center()
                     .h(px(38.))
@@ -760,15 +763,33 @@ impl RenderOnce for Field {
             })
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
+        // An area is as tall as its rows, in the type and between the edges it is given.
+        let rem = window.rem_size();
+        let tall = |rows: usize, style: &StyleRefinement| {
+            let pixels = |length: Option<DefiniteLength>| match length {
+                Some(DefiniteLength::Absolute(length)) => f32::from(length.to_pixels(rem)),
+                _ => 0.,
+            };
+            let font = pixels(style.text.font_size.map(DefiniteLength::Absolute));
+            let line = match style.text.line_height {
+                Some(DefiniteLength::Fraction(times)) => font * times,
+                line => pixels(line),
+            };
+            rows as f32 * line + pixels(style.padding.top) + pixels(style.padding.bottom)
+        };
+        if self.area && self.style.size.height.is_none() {
+            let height = tall(rows, field.style());
+            field.style().size.height = Some(px(height).into());
+        }
         // How tall the person pulled an area holds over its rows, and over what its consumer gives it.
         let grip = self.pulled.then(|| {
             let id = (self.id.clone(), "pulled");
             let pulled = window.use_keyed_state(id, cx, |_, _| Pulled::default());
-            let tall = rows as f32 * SIZE * AREA_LINE + AREA_PAD_Y * 2.;
+            let (whole, least) = (tall(rows, field.style()), tall(1, field.style()));
             if let Some(height) = pulled.read(cx).height {
                 field.style().size.height = Some(px(height).into());
             }
-            pull_grip(pulled, tall, SIZE * AREA_LINE + AREA_PAD_Y * 2.)
+            pull_grip(pulled, whole, least)
         });
         if !disabled {
             field = kept.read_by(field, window, cx);
@@ -1161,6 +1182,24 @@ mod tests {
         cx.simulate_mouse_move(grip, None, none);
         frame(cx);
         assert_eq!(tall(cx).size.height, px(SIZE * AREA_LINE + AREA_PAD_Y * 2.));
+    }
+
+    /// In the type and between the edges its consumer gives it, an area is as tall as its rows are there (the box a line of a
+    /// diff is commented in).
+    #[test]
+    fn an_area_is_as_tall_as_its_rows_in_its_own_type() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Field::area("notes")
+                .aria_label("Notes")
+                .rows(2)
+                .text_size(px(14.))
+                .line_height(relative(1.5))
+                .p(px(3.))
+                .into_any_element()
+        });
+        let tall = crate::primitives::harness::nodes(cx)[0].bounds.size.height;
+        assert_eq!(tall, px(2. * 14. * 1.5 + 6.));
     }
 
     /// An area holds to its longest as a line does, as a browser's `maxLength` on a `<textarea>` does.
