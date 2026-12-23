@@ -5,16 +5,19 @@ import {
   type AutomationStep,
   type HeardAutomationDefinition,
   isKnownSchedule,
+  isTimed,
 } from '@althar/contracts'
 import { AutomationCard, type AutomationCardProps, type AutomationPick } from '@althar/ui/coordinator'
 
 import { ModelChoice } from '../../shared/models/ModelChoice'
 import { useModelNames } from '../../shared/models/modelNames'
 import {
-  ENDS,
+  endsFor,
   endsValueOf,
   endsWords,
   knownDefinition,
+  labelledOf,
+  labelOf,
   limitWords,
   nextSlot,
   nextWords,
@@ -27,6 +30,7 @@ import {
   whenValueOf,
   whenWords,
   workOf,
+  workOn,
 } from './words'
 
 /*
@@ -37,7 +41,10 @@ import {
  * schedule a newer workspace has, which this window doesn't know, isn't changed
  * here: it would send another in its place. Where it can't be changed, each
  * row says its value; where the coordinator changed it, what it was, struck
- * through.
+ * through. One that runs as something happens is a task each time, or, on
+ * what happens to a pull request, a review of that one: picking an event on
+ * the default branch or an issue makes a review a task, and Labelled asks for
+ * its label in place.
  */
 
 /** The reviewer a run gets once one is added: another agent than its lead's, else its lead's, each on its own model. */
@@ -112,7 +119,8 @@ export function AutomationCardOf({
       : was.work.review === null
         ? words.app.projects.automationCard.noReviewer
         : nameOf(was.work.review)
-  const next = nextAt ?? (fromSchedule && isKnownSchedule(definition.schedule) ? nextSlot(definition.schedule).toISOString() : null)
+  const { schedule } = definition
+  const next = nextAt ?? (fromSchedule && isKnownSchedule(schedule) && isTimed(schedule) ? nextSlot(schedule).toISOString() : null)
   return (
     <AutomationCard
       {...rest}
@@ -140,17 +148,25 @@ export function AutomationCardOf({
             },
           }
         : {})}
-      ends={ENDS}
+      ends={endsFor(schedule)}
       endsValue={endsValueOf(work)}
-      {...(was === null || endsValueOf(was.work) === endsValueOf(work) ? {} : { endsWas: endsWords(was.work) })}
+      {...(was === null || endsValueOf(was.work) === endsValueOf(work) ? {} : { endsWas: endsWords(was.work, was.schedule) })}
       limits={limitWords(definition)}
       {...(edit === null
         ? {}
         : {
-            onWhenChange: (value: string) => edit.change({ ...edit.known, schedule: scheduleOf(value, edit.known.schedule) }),
+            onWhenChange: (value: string) => {
+              const chosen = scheduleOf(value, edit.known.schedule)
+              edit.change({ ...edit.known, schedule: chosen, work: workOn(chosen, work) })
+            },
             time: timeOf(edit.known.schedule),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) =>
               edit.change({ ...edit.known, schedule: weeklyOf(time) }),
+            label: labelOf(edit.known.schedule),
+            onLabelChange: (_: string, label: string) => {
+              const chosen = labelledOf(label)
+              edit.change({ ...edit.known, schedule: chosen, work: workOn(chosen, work) })
+            },
             onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }),
             ...(editsPrompt ? { onPromptChange: (prompt: string) => edit.change({ ...edit.known, prompt }) } : {}),
           })}

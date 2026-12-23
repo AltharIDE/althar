@@ -277,6 +277,9 @@ export const ToolsApi = RpcGroup.make(
   ),
   /** Undoes a line under Since. */
   command('UndoToolSync', { id: Schema.String }, Schema.Void, { socket: true }),
-  /** Starts a server's sign-in in one of the person's agents, through its own command. */
-  command('SignInToolServer', { agent: SyncedAgent, name: Schema.String }, Schema.Void),
+  /**
+   * Starts a server's sign-in in one of the person's agents, through its own command: it opens a browser where the agent
+   * runs, so only a window on that computer (`here`).
+   */
+  command('SignInToolServer', { agent: SyncedAgent, name: Schema.String }, Schema.Void, { here: true }),
 ).middleware(ClientAuthority)

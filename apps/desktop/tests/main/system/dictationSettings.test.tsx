@@ -15,8 +15,9 @@ import { withServices } from '../../render'
 
 /*
  * Settings, Dictation: the microphone chosen is kept and is the one the
- * recorder opens; the permission says where it stands; the speech model can
- * be removed, and dictating after that brings it down again.
+ * recorder opens; the permission says where it stands, read again as the
+ * window comes back, and where the system has one; the speech model can be
+ * removed, and dictating after that brings it down again.
  */
 
 const SIZE = 670_478_772
@@ -156,9 +157,20 @@ describe('Settings, Dictation: the permission', () => {
     expect(host.dictation.openSettings).toHaveBeenCalledWith('privacy')
   })
 
-  it('says on Linux that it can’t check, with nothing to open', async () => {
+  it('says nothing of it on Linux, which has no such setting to read or open', async () => {
     show(fakeDictation(state({ platform: 'linux', microphone: 'granted', settings: false })).dictation)
-    expect(await screen.findByText(/Althar can’t check this on your system/)).toBeTruthy()
+    await screen.findByRole('combobox', { name: 'Microphone' })
+    expect(screen.queryByText('Permission')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open System Settings' })).toBeNull()
+  })
+
+  it('reads it again as the window comes back, as from System Settings, where it was turned on', async () => {
+    const host = fakeDictation(state({ microphone: 'denied' }))
+    show(host.dictation)
+    expect(await screen.findByText('Not allowed')).toBeTruthy()
+    host.set(state())
+    act(() => void window.dispatchEvent(new Event('focus')))
+    expect(await screen.findByText('Allowed')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Open System Settings' })).toBeNull()
   })
 })

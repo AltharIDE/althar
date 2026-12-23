@@ -38,6 +38,55 @@ const card = (
   />
 )
 
+/** What it can run on besides a time, each under what it happens to, as the window offers them. */
+const pullRequest = (value: string, label: string) => ({ value, label, group: 'Pull requests' })
+const EVENTS = [
+  pullRequest('pullRequestOpened', 'When a pull request opens'),
+  pullRequest('reviewRequested', 'When someone asks for my review'),
+  pullRequest('pullRequestPushed', 'When a pull request gets new commits'),
+  pullRequest('checksFailed', 'When a pull request’s checks fail'),
+  pullRequest('pullRequestConflicted', 'When a pull request has conflicts'),
+  pullRequest('pullRequestApproved', 'When a pull request is approved'),
+  pullRequest('changesRequested', 'When a reviewer asks for changes'),
+  pullRequest('pullRequestCommented', 'When someone comments on a pull request'),
+  pullRequest('mentioned', 'When someone mentions me'),
+  pullRequest('pullRequestMerged', 'When a pull request merges'),
+  pullRequest('pullRequestClosed', 'When a pull request closes unmerged'),
+  { value: 'branchPushed', label: 'When the default branch gets new commits', group: 'Default branch' },
+  { value: 'branchChecksFailed', label: 'When the default branch’s checks fail', group: 'Default branch' },
+  { value: 'issueOpened', label: 'When an issue opens', group: 'Issues' },
+  { value: 'issueAssigned', label: 'When an issue is assigned to me', group: 'Issues' },
+  { value: 'labelled', label: 'When an issue is labelled…', group: 'Issues', asks: 'label' as const },
+]
+
+/** One that runs as each pull request opens, a review of each: what it ends in can still be a task of its own. */
+const comingCard = (
+  <AutomationCard
+    name="Review each pull request"
+    project={PROJECT}
+    prompt="Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs."
+    stage="kept"
+    when={[...WHEN, ...EVENTS]}
+    whenValue="pullRequestOpened"
+    onWhenChange={() => {}}
+    time={{ days: [1, 2, 3, 4, 5], at: '09:00' }}
+    onTimeChange={() => {}}
+    onLabelChange={() => {}}
+    picker={() => 'Claude Opus 5'}
+    ends={ENDS}
+    endsValue="review"
+    onEndsChange={() => {}}
+    onPromptChange={() => {}}
+  />
+)
+
+const COMING_RUNS = [
+  { id: 'p1', state: AutomationRunState.Made, at: 'Today 11:42', words: 'Review #271', opens: true },
+  { id: 'p2', state: AutomationRunState.Made, at: 'Today 10:05', words: 'Review #270', opens: true },
+  { id: 'p3', state: AutomationRunState.Failed, at: 'Today 9:05', words: 'GitHub refused to list the pull requests', opens: false },
+  { id: 'p4', state: AutomationRunState.Made, at: 'Yesterday 16:31', words: 'Review #268', opens: true },
+]
+
 /** A prior run couldn't start; its next runs' model is edited independently of that task. */
 export const NeedsAttention: Story = {
   args: { onOpenCurrentRun: fn() },
@@ -99,6 +148,7 @@ function useLimits(review: boolean): readonly AutomationLimit[] {
   const [all, setAll] = useState(true)
   const [posts, setPosts] = useState(false)
   const [scope, setScope] = useState('all')
+  const [pushes, setPushes] = useState(false)
   const [stops, setStops] = useState('45')
   return [
     ...(review
@@ -114,6 +164,7 @@ function useLimits(review: boolean): readonly AutomationLimit[] {
             ],
             onChange: setScope,
           },
+          { id: 'newPushes', kind: 'switch' as const, title: 'Review new pushes', on: pushes, onChange: setPushes },
         ]
       : []),
     {
@@ -406,6 +457,33 @@ export const ANewerKindOfSchedule: Story = {
     await expect(c.queryByRole('button', { name: 'Edit' })).toBeNull()
     await userEvent.click(c.getByRole('button', { name: 'Run now' }))
     await expect(args.onRunNow).toHaveBeenCalled()
+  },
+}
+
+/** It runs when a pull request opens: its chip a pull request, watching rather than a next time; a review of each, or a task. */
+export const WhenAPullRequestOpens: Story = {
+  render: () => <Page name="Review each pull request" trigger="pullRequests" status="Watching" card={comingCard} runs={COMING_RUNS} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Watching')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: /When a pull request opens/ })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: /Review each new pull request/ })).toBeInTheDocument()
+  },
+}
+
+/** Its When menu: the times, then each event under what it happens to, the labelled one asking for its label. */
+export const ChoosingWhen: Story = {
+  render: () => <Page name="Review each pull request" trigger="pullRequests" status="Watching" card={comingCard} runs={COMING_RUNS} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const page = within(document.body)
+    await userEvent.click(c.getByRole('button', { name: /When a pull request opens/ }))
+    for (const group of ['When it runs', 'Pull requests', 'Default branch', 'Issues'])
+      await expect(await page.findByRole('group', { name: group })).toBeInTheDocument()
+    await expect(page.getByRole('menuitemradio', { name: 'When a pull request opens' })).toHaveAttribute('aria-checked', 'true')
+    await expect(
+      within(page.getByRole('group', { name: 'Issues' })).getByRole('menuitem', { name: 'When an issue is labelled…' }),
+    ).toBeInTheDocument()
   },
 }
 

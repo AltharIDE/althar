@@ -11,6 +11,7 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { States } from '../../storybook/States'
 import { ControlSheet } from '../ControlCenter/ControlCenter'
 import { EdgeMini } from '../EdgeMini/EdgeMini'
+import { InSettingsPage } from '../SettingParts/inSettingsPage'
 import {
   AgentsAtOnce,
   type AgentsAtOnceProps,
@@ -244,6 +245,39 @@ export const GeneralSettings: Story = {
     await expect(within(editors).getByRole('radio', { name: 'Cursor' })).toBeChecked()
     await userEvent.click(within(editors).getByRole('radio', { name: 'Zed' }))
     await expect(within(editors).getByRole('radio', { name: 'Zed' })).toBeChecked()
+  },
+}
+
+/* Keep awake where the system wouldn't hold the computer awake, as a consumer keeps it. */
+function AwakeRefused() {
+  const [awake, setAwake] = useState(true)
+  return <KeepAwake on={awake} onChange={setAwake} onBattery={false} onBatteryChange={fn()} refused />
+}
+
+/**
+ * Where the system wouldn't hold the computer awake, as in a Flatpak with no desktop to ask: said in the note's place,
+ * in a quick panel and on the settings page alike, and gone while it is off.
+ */
+export const KeepAwakeRefused: Story = {
+  render: () => (
+    <div style={{ display: 'grid', gap: 24 }}>
+      <SettingList>
+        <AwakeRefused />
+      </SettingList>
+      <InSettingsPage.Provider value>
+        <SettingList>
+          <AwakeRefused />
+        </SettingList>
+      </InSettingsPage.Provider>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const [quick, page] = within(canvasElement).getAllByRole('switch', { name: 'Keep this Mac awake while work runs' })
+    await expect(quick).toHaveAccessibleDescription('Can’t keep this Mac awake here.')
+    await expect(page).toHaveAccessibleDescription('Can’t keep this Mac awake here.')
+    await userEvent.click(page as HTMLElement)
+    await expect(page).toHaveAccessibleDescription('The display can still sleep.')
+    await expect(quick).toHaveAccessibleDescription('Can’t keep this Mac awake here.')
   },
 }
 
@@ -676,9 +710,12 @@ export const DictationDenied: Story = {
   },
 }
 
-/** Linux: Althar can't tell, and says so, with nothing to open. */
-export const DictationNotCheckable: Story = {
-  render: () => <Dictation permission="unknown" />,
+/** Linux: the system has no such permission to read, so no row says one. */
+export const DictationNoPermission: Story = {
+  render: () => <DictationSettings microphones={MICS} microphone={null} onMicrophone={fn()} model={PRESENT} onRemove={fn()} />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByText('Permission')).toBeNull()
+  },
 }
 
 /** The model is on the computer: its name and size on disk, and Remove. */

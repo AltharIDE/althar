@@ -2265,6 +2265,15 @@ export const SetupItem = Schema.Struct({
     kept: Schema.Boolean,
     startedAt: Schema.String,
     /**
+     * What it took from the person's checkout before it ran, each from the
+     * repository's root: what the disk cloned (the packages the checkout has
+     * installed, where its lockfile is the same, and the files a recorded
+     * setup copies), and what it copied byte by byte, where the disk can't
+     * clone. Absent for nothing, and from a workspace that doesn't say.
+     */
+    cloned: Schema.optional(Schema.Array(Schema.String)),
+    copied: Schema.optional(Schema.Array(Schema.String)),
+    /**
      * How it ended: its exit code, 0 for done, null where it didn't end by
      * itself; out of time; stopped because Althar quit; what it copied and
      * the end of what it printed; and the files a recorded setup names that

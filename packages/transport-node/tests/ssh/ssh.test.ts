@@ -17,12 +17,16 @@ const frame = (value: unknown) => {
   header.writeUInt32BE(body.length)
   return Buffer.concat([header, body]).toString('hex')
 }
-const fixture = (script: string) => {
+/** A workspace's end of each SSH child, by its script: the owner's bridge (`--device-id`) by its own, where given one. */
+const fixture = (script: string, owners = script) => {
   const children: ChildProcessWithoutNullStreams[] = []
   const calls: Array<{ program: string; args: ReadonlyArray<string>; env: NodeJS.ProcessEnv | undefined }> = []
   const start: SshSpawn = (program, args, options) => {
     calls.push({ program, args, env: options.env })
-    const child = spawn(process.execPath, ['-e', script], { ...options, stdio: 'pipe' })
+    const child = spawn(process.execPath, ['-e', (args.at(-1) ?? '').includes('--device-id') ? owners : script], {
+      ...options,
+      stdio: 'pipe',
+    })
     children.push(child)
     return child
   }
@@ -74,6 +78,32 @@ describe('owned SSH API connections', () => {
       expect(error.reason).toBe(reason)
       expect(JSON.stringify(error)).not.toContain('private token')
     }
+  })
+  it('is the SSH account’s socket where the workspace doesn’t take its owner, with no child of the attempt left running', async () => {
+    const owner = { deviceId: identity.deviceId, sign: () => Effect.succeed('signed') }
+    const ready = `process.stdout.write(Buffer.from(${JSON.stringify(frame(socketReady(identity)))}, 'hex'));process.stdin.resume()`
+    // A release from before owners: `--device-id` is only revoke-device's, and it says so; asked plainly, it bridges.
+    const older = fixture(ready, `process.stderr.write("--device-id requires revoke-device.\\n");process.exit(2)`)
+    // One that answers the owner's bridge as a socket's isn't the owner's either.
+    const socket = fixture(ready)
+    for (const at of [older, socket])
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const connection = yield* openSshConnection({ target: 'fixture-host', workspaceId }, at.runtime, owner)
+            expect(connection.identity).toEqual(identity)
+            expect(at.calls.map((call) => /--device-id \S*dev_/.test(call.args.at(-1) ?? ''))).toEqual([true, false])
+            expect(at.children[0]?.exitCode !== null || at.children[0]?.signalCode !== null).toBe(true)
+          }),
+        ),
+      )
+    // SSH's own failure isn't the workspace refusing the owner: it isn't tried again.
+    const unreachable = fixture('process.stderr.write("ssh: connect to host fixture-host port 22: Connection refused");process.exit(255)')
+    const error = await Effect.runPromise(
+      Effect.scoped(Effect.flip(openSshConnection({ target: 'fixture-host', workspaceId }, unreachable.runtime, owner))),
+    )
+    expect(error.reason).toBe('SshUnavailable')
+    expect(unreachable.calls).toHaveLength(1)
   })
   it('refuses a different workspace and stops an unresponsive handshake when cancelled', async () => {
     const wrong = fixture(

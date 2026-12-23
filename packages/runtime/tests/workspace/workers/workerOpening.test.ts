@@ -51,10 +51,20 @@ it('keeps a single checkout as the worker root and records its setup result', as
     setup: { ...setup, tools: [{ name: 'bun', version: '1.4.4' }] },
   })
   expect(opened.repositories).toBeUndefined()
+  expect(opened.teardown).toBeUndefined()
 
   const result = { code: 0, timedOut: false, output: 'installed' }
   await Effect.runPromise(opened.record({ setup: result }))
   expect(recorded).toEqual([result])
+})
+
+it('sends a single checkout’s teardown from its folder', async () => {
+  const repo = repository(workerTestDirectory(), 'app', 'website')
+  const rows = [{ id: 'ws_app', path: repo.worktree }]
+  const teardown = { directory: 'website', commands: ['docker compose down --volumes'] }
+  const opened = await Effect.runPromise(opening([repo], rows, () => Effect.succeed({ teardown, record: () => Effect.void })))
+  expect(opened.teardown).toEqual(teardown)
+  expect(opened.setup).toBeUndefined()
 })
 
 it('asks for tools even if the repository has no setup commands', async () => {
@@ -84,6 +94,7 @@ it('sends each repository’s setup to its own folder and records results by fol
       if (folderId === 'ws_docs') return undefined
       return {
         ...(folderId === 'ws_web' ? { spec: { directory: 'client', commands: ['bun install'] } } : {}),
+        ...(folderId === 'ws_api' ? { teardown: { directory: '', commands: ['docker compose down'] } } : {}),
         record: (result) =>
           Effect.sync(() => {
             recorded[folderId] = result
@@ -98,6 +109,8 @@ it('sends each repository’s setup to its own folder and records results by fol
     rows.map(({ id, path }, index) => ({ folderId: id, worktree: path, directory: [api, web, docs][index]?.name })),
   )
   expect(opened.setup).toEqual({ repositories: [{ folderId: 'ws_web', directory: 'client', commands: ['bun install'] }] })
+  // Each repository's teardown, by its folder, as its setup is: only those that recorded one.
+  expect(opened.teardown).toEqual({ repositories: [{ folderId: 'ws_api', directory: '', commands: ['docker compose down'] }] })
 
   const failed = { code: 1, timedOut: false, output: 'install failed' }
   await Effect.runPromise(opened.record({ repositorySetup: { ws_web: failed } }))

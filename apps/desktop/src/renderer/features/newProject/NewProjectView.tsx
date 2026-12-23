@@ -12,9 +12,9 @@ import { device, platform } from '../../shared/words/device'
 import { codeHostOf } from '../../shared/repositories/remotes'
 import { ConnectDialog, type Opening, openingFor } from '../connections/ConnectDialog'
 import type { ConnectionsModel } from '../connections/useConnections'
-import { words as elsewhereWords } from '../elsewhere/tiles'
 import { useElsewhere } from '../elsewhere/useElsewhere'
 import { useWorkspaceName, useWorkspaceUpdating } from '../workspaces/useWorkspaces'
+import { WslFolderOffer } from '../workspaces/WslFolderOffer'
 import { factsOf, useFound } from '../../shared/repositories/found'
 import type { DraftError } from './draft'
 import s from './NewProject.module.css'
@@ -34,6 +34,8 @@ export const text = {
   /** The kit's words, with the workspace's name and this computer's keys. */
   page: (workspace: string = device.this) => words.app.projects.newProjectView.page(workspace, modKey(keys.enter)),
 }
+/** Projects in other tools, offered under the folders (useElsewhere). */
+const elsewhereText = words.app.connections.elsewhere
 
 /** What stopped it, in words, with what puts it right where something does. */
 function ErrorLine({
@@ -203,15 +205,32 @@ export function NewProjectView({
               onStartFresh={() => void model.startFresh()}
               {...(workspace.remote
                 ? { workspaceName: workspace.name, folderWay: onWorkspaceWay }
-                : { onChooseCloneInto: () => void model.chooseCloneInto() })}
+                : {
+                    onChooseCloneInto: () => void model.chooseCloneInto(),
+                    // A folder chosen in a WSL distro: its project offered there, in the folders' place.
+                    ...(draft.wsl !== null && host.workspaces !== undefined
+                      ? {
+                          folderWay: (
+                            <WslFolderOffer
+                              key={draft.wsl.folder.id}
+                              workspaces={host.workspaces}
+                              folder={draft.wsl.folder}
+                              onChooseAgain={() => void model.chooseAgain()}
+                              onKeepHere={() => void model.keepHere()}
+                              onDone={model.sentToDistro}
+                            />
+                          ),
+                        }
+                      : {}),
+                  })}
               onOpenProject={onOpen}
               dropping={dropping && !workspace.remote}
             />
             {setup.way === 'folder' && elsewhere.tiles.length > 0 && (
-              <section className={s.elsewhere} aria-label={elsewhereWords.heading}>
+              <section className={s.elsewhere} aria-label={elsewhereText.heading}>
                 <div className={s.elsewhereHead}>
-                  <h2 className={s.elsewhereTitle}>{elsewhereWords.heading}</h2>
-                  <p className={s.elsewhereLine}>{elsewhereWords.line}</p>
+                  <h2 className={s.elsewhereTitle}>{elsewhereText.heading}</h2>
+                  <p className={s.elsewhereLine}>{elsewhereText.line}</p>
                 </div>
                 <OtherTools tiles={elsewhere.tiles} picked={elsewhere.picked} onPick={elsewhere.onPick} />
               </section>
@@ -222,7 +241,7 @@ export function NewProjectView({
           ? { footNote: setup.footNote }
           : go === null || setup.way !== 'folder'
             ? {}
-            : { footNote: elsewhereWords.andThen(go) })}
+            : { footNote: elsewhereText.andThen(go) })}
         // oxlint-disable-next-line althar/press-at-once -- A form the runtime and a code host check (a clone, a repository made there): it stays, each part ticking as it is done, until made, so a refusal lands in it.
         onCreate={() =>
           void model.create().then((made) => {

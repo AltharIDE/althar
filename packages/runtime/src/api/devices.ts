@@ -1,4 +1,4 @@
-import { API_CALLS, API_VERSION, socketCallsOf, type ApiHandlers } from '@althar/contracts'
+import { API_CALLS, API_VERSION, pairedCallsOf, socketCallsOf, type ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 
 import { CloudAccount } from '../connections/cloudAccount'
@@ -45,7 +45,12 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
               apiVersion: API_VERSION,
               appVersion: config.appVersion,
               positions: wirePositions(instance.workspaceId, places),
-              ...(identity.role === 'socket' ? { calls: [...socketCallsOf(listener && isAdmin(identity, instance))] } : {}),
+              // A socket's calls, and the person's paired window's: every one but its workspace's computer's own (`here`).
+              ...(identity.role === 'socket'
+                ? { calls: [...socketCallsOf(listener && isAdmin(identity, instance))] }
+                : identity.role === 'paired_device'
+                  ? { calls: [...pairedCallsOf(listener && isAdmin(identity, instance))] }
+                  : {}),
               // What this workspace has, so a client of a newer release makes none of what it doesn't.
               has: [...API_CALLS],
               ...(relays.length === 0 ? {} : { relays: [...relays] }),

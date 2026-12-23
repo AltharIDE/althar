@@ -31,7 +31,7 @@ const CLOUD = `${SITE}/rest/api/3`
 const INSTANCE = 'https://issues.apache.org/jira'
 const DC = `${INSTANCE}/rest/api/2`
 const FIELDS =
-  'fields=summary,description,status,priority,assignee,labels,project,updated,resolution,fixVersions,components,parent,issuetype,duedate'
+  'fields=summary,description,status,priority,assignee,labels,project,updated,created,resolution,fixVersions,components,parent,issuetype,duedate'
 const GATEWAY = 'https://api.atlassian.com/ex/jira/0aeb68bb-8040-48f1-9994-30e61701adb4/rest/api/3'
 
 const cloud = (routes: ReadonlyArray<Route>, webUrl = `${SITE}/`) => {
@@ -121,6 +121,7 @@ const cloudIssue = (fields: Record<string, unknown> = {}) => ({
       simplified: false,
     },
     updated: '2026-10-07T08:26:17.722-0700',
+    created: '2026-10-01T05:12:40.118-0700',
     resolution: null,
     fixVersions: [],
     components: [],
@@ -174,6 +175,7 @@ const dcIssue = (fields: Record<string, unknown> = {}) => ({
     labels: [],
     project: { self: `${DC}/project/12311720`, id: '12311720', key: 'KAFKA', name: 'Kafka', projectTypeKey: 'software' },
     updated: '2026-10-07T03:24:57.000+0000',
+    created: '2026-10-02T11:40:03.000+0000',
     resolution: null,
     fixVersions: [],
     components: [],
@@ -379,6 +381,7 @@ describe('Jira Cloud', () => {
         labels: ['good-first-issue'],
         container: 'Hibernate ORM',
         updatedAt: '2026-10-07T15:26:17.722Z',
+        createdAt: '2026-10-01T12:12:40.118Z',
         milestone: null,
         parent: null,
         type: 'Bug',
@@ -797,7 +800,7 @@ describe('Jira Cloud', () => {
         ])
         const filed = yield* tracker.create('HHH', { title: 'A summary', body: 'Fails on **bootstrap**.', labels: ['needs test'] })
         assert.deepStrictEqual(
-          { ...filed, updatedAt: '' },
+          { ...filed, updatedAt: '', createdAt: '' },
           {
             id: '115161',
             ref: 'HHH-20844',
@@ -811,9 +814,11 @@ describe('Jira Cloud', () => {
             labels: ['needs-test'],
             container: 'HHH',
             updatedAt: '',
+            createdAt: '',
           },
         )
         assert.isFalse(Number.isNaN(Date.parse(filed.updatedAt)))
+        assert.strictEqual(filed.createdAt, filed.updatedAt)
         assert.lengthOf(sent, 3)
       }
       // Filed without its labels, it says none.
@@ -1709,6 +1714,7 @@ describe('Jira Data Center', () => {
         labels: [],
         container: 'Kafka',
         updatedAt: '2026-10-07T03:24:57.000Z',
+        createdAt: '2026-10-02T11:40:03.000Z',
         milestone: null,
         parent: null,
         type: 'Bug',
