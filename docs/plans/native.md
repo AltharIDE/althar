@@ -513,9 +513,9 @@ What must be true before a native release is cut, apart from its specs and budge
 
 - **A person can go back.** The last Electron release has every migration the native release's store has. An older app refuses
   a newer store and opens no window: tried on 23 December with 0.12.1, which lacks nine of today's
-  ([Going back](native/shell.md#moving-from-the-electron-app)). So the last Electron release is cut after the store's last
-  migration, and the native one after it. `scripts/package/storeKnown.ts` asks GitHub and refuses, naming what is missing;
-  packaging a release runs it first (CI without `--unsigned`). *Asked of the owner on 23 December.* Once native has shipped,
+  ([Going back](native/shell.md#moving-from-the-electron-app)). So native ships only after an Electron release with the same
+  newest migration. Main has them to 0129 and native adds none, so Electron 0.13, cut from main, will do. `scripts/package/storeKnown.ts` asks GitHub and refuses, naming what is missing;
+  packaging a release runs it first (CI without `--unsigned`). Once native has shipped,
   `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
   the end of going back: the owner's to decide then.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
