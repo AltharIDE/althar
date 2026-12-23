@@ -163,14 +163,17 @@ mod tests {
     use std::{cell::Cell, rc::Rc, time::Duration};
 
     use gpui_kit::{
-        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Render, Role,
-        StatefulInteractiveElement as _, TestAppContext, VisualTestContext, div, px,
+        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
+        MouseButton, Render, Role, StatefulInteractiveElement as _, TestAppContext,
+        VisualTestContext, div, point, px,
     };
 
     use super::*;
     use crate::{
         css::El,
+        foundations::IconName,
         primitives::{
+            IconButton, Tooltip,
             harness::app,
             provide::{Provide, provided},
         },
@@ -307,14 +310,16 @@ mod tests {
     }
 
     #[test]
-    fn a_part_is_drawn_by_the_theme_the_zoom_and_less_motion() {
+    fn a_part_is_drawn_by_the_theme_the_zoom_less_motion_and_the_words_language() {
         let mut app = app();
         let (component, cx) = component(&mut app);
         let parts = component.read_with(cx, |component, _| component.parts.clone());
-        let changes: [fn(&mut Window, &mut App); 3] = [
+        let changes: [fn(&mut Window, &mut App); 4] = [
             |_, cx| Theme::set(Appearance::Dark, cx),
             |window, _| window.set_rem_size(px(20.)),
             |_, cx| cx.set_reduce_motion(true),
+            // What no part is told of, as the words' language put in use: said to the windows whole.
+            |_, cx| cx.refresh_windows(),
         ];
         for (at, change) in changes.into_iter().enumerate() {
             parts.set(0);
@@ -389,6 +394,134 @@ mod tests {
         say("three", cx);
         assert_eq!(since(cx).0, [Some("three")]);
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
+
+    /// A part with something in it for the pointer, and something beside it that is drawn again on its own.
+    struct Beside {
+        times: usize,
+        part: Rc<dyn Fn(&mut Window, &mut App) -> El>,
+    }
+
+    impl Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Beside>) -> impl IntoElement {
+            let part = self.part.clone();
+            El::new()
+                .style("width", "400px")
+                .child(El::new().element(kept("part", (), move |window, cx| part(window, cx))))
+                .child(El::new().text(format!("beside {}", self.times)))
+        }
+    }
+
+    fn beside(
+        app: &mut TestAppContext,
+        part: impl Fn(&mut Window, &mut App) -> El + 'static,
+    ) -> (Entity<Beside>, &mut VisualTestContext) {
+        let (view, cx) = app.add_window_view(|_, _| Beside {
+            times: 0,
+            part: Rc::new(part),
+        });
+        draw(cx);
+        (view, cx)
+    }
+
+    /// Draws what changed, and what that asked for.
+    fn draw(cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+    }
+
+    fn nothing_is_stale(cx: &mut VisualTestContext) {
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
+
+    /// Dragged over from one paragraph to another of a part: selected while the part is copied, and let go of.
+    #[test]
+    fn text_selected_across_a_part_stays_so_as_the_part_is_copied() {
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let selected = selection.clone();
+        let drawn = Rc::new(Cell::new(0));
+        let times = drawn.clone();
+        let (view, cx) = beside(&mut app, move |_, _| {
+            times.set(times.get() + 1);
+            let line = |words: &'static str| El::new().style("height", "20px").text(words);
+            let lines = El::new().id("page").child(line("one")).child(line("two"));
+            El::new().element(selection::selectable(&selected, lines))
+        });
+        let text = |cx: &mut VisualTestContext| selection.read_with(cx, |it, _| it.text());
+        let (from, to) = (point(px(1.), px(10.)), point(px(300.), px(30.)));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(text(cx), "one\ntwo");
+        nothing_is_stale(cx);
+        draw(cx);
+        drawn.set(0);
+        view.update(cx, |view, cx| {
+            view.times += 1;
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!((drawn.get(), text(cx).as_str()), (0, "one\ntwo"));
+        nothing_is_stale(cx);
+        selection.update(cx, |selection, cx| selection.clear(cx));
+        draw(cx);
+        assert_eq!(text(cx), "");
+        nothing_is_stale(cx);
+    }
+
+    /// A tip opens in a part pointed at, stays as the part is copied, and goes with the pointer.
+    #[test]
+    fn a_tip_of_something_in_a_part_opens_and_goes_with_the_pointer() {
+        let mut app = app();
+        let (view, cx) = beside(&mut app, |_, _| {
+            let button = IconButton::new("add", IconName::Plus, "Add").tooltip(None);
+            El::new().element(Tooltip::new("tip", button, "Add"))
+        });
+        let tips = |cx: &mut VisualTestContext| {
+            // What is read is drawn whole for it; what was drawn before it isn't stale.
+            nothing_is_stale(cx);
+            cx.update(|window, cx| {
+                crate::observe::begin_frame(window);
+                window.refresh_whole();
+                window.draw(cx).clear(cx);
+                (crate::observe::nodes(window).iter())
+                    .filter(|one| one.node.role() == Role::Tooltip)
+                    .count()
+            })
+        };
+        let wait = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(600));
+            draw(cx);
+        };
+        cx.simulate_mouse_move(point(px(8.), px(8.)), None, Modifiers::none());
+        wait(cx);
+        wait(cx);
+        assert_eq!(tips(cx), 1);
+        view.update(cx, |view, cx| {
+            view.times += 1;
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(tips(cx), 1, "it stays");
+        nothing_is_stale(cx);
+        // Its first move away could be on the way to the tip.
+        for y in [300., 310.] {
+            cx.simulate_mouse_move(point(px(390.), px(y)), None, Modifiers::none());
+            draw(cx);
+        }
+        wait(cx);
+        wait(cx);
+        assert_eq!(tips(cx), 0);
+        nothing_is_stale(cx);
     }
 
     /// A width in the part eases: in frames of the part's own, to its end.
