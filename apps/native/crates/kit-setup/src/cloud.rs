@@ -531,7 +531,7 @@ mod tests {
         assert!(dollars(12.5).contains("12.50"));
     }
 
-    use gpui_kit::{Role, Styled as _, TestAppContext, VisualTestContext, div, px};
+    use gpui_kit::{Role, TestAppContext, VisualTestContext, div, px};
     use std::{cell::RefCell, rc::Rc};
 
     use crate::harness::{Count, app, click, frame, named, of_role, open, painted, press};
