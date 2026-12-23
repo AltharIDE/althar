@@ -1980,6 +1980,7 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         let viewed = Viewed {
             name: name.into(),
             at,
+            made: None,
         };
         let look = Look {
             dark: true,
