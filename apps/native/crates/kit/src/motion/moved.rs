@@ -86,8 +86,12 @@ pub fn moved<E: IntoElement + Styled>(child: E, transform: Transform) -> Moved {
         share: point(0., 0.),
         scale: transform.scale,
         origin: point(0.5, 0.5),
+        placed: None,
     }
 }
+
+/// How far a part is moved, told where it is laid out.
+type Placed = Box<dyn FnOnce(Bounds<Pixels>) -> Point<Pixels>>;
 
 /// An element drawn moved and scaled from where it is laid out. See [`moved`].
 pub struct Moved {
@@ -97,6 +101,7 @@ pub struct Moved {
     share: Point<f32>,
     scale: f32,
     origin: Point<f32>,
+    placed: Option<Placed>,
 }
 
 impl Moved {
@@ -108,7 +113,17 @@ impl Moved {
             share: point(0., 0.),
             scale,
             origin: point(0.5, 0.5),
+            placed: None,
         }
+    }
+
+    /// Moved by what `placed` says once it is laid out, told where: what glides from where it stood before.
+    pub fn placed(
+        mut self,
+        placed: impl FnOnce(Bounds<Pixels>) -> Point<Pixels> + 'static,
+    ) -> Self {
+        self.placed = Some(Box::new(placed));
+        self
     }
 
     /// Moved further by shares of its own width and height, as a percentage in `translate` moves it: 0.5 is half.
@@ -205,6 +220,9 @@ impl Element for Moved {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(placed) = self.placed.take() {
+            self.offset = placed(bounds);
+        }
         let (whole, rest) = self.moved(bounds, window.scale_factor());
         let origin = self.origin_in(bounds, whole);
         let (scale, child) = (self.scale, &mut self.child);
