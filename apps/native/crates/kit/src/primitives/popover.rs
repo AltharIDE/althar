@@ -796,6 +796,26 @@ mod tests {
         assert_eq!(shut(true), on_again);
     }
 
+    /// Shut by Escape, its button shows its focus, and goes on as the pointer moves: a press hides it.
+    #[test]
+    fn a_focus_ring_outlasts_the_pointers_moves() {
+        let shows =
+            |cx: &mut VisualTestContext| cx.update(|window, _| crate::control::focus_shows(window));
+        let mut app = app();
+        let (cx, _) = page(&mut app, Given::default());
+        let at = trigger(cx);
+        click(at, cx);
+        after(SETTLE, cx);
+        assert!(!shows(cx));
+        cx.simulate_keystrokes("escape");
+        after(SETTLE, cx);
+        assert!(shows(cx));
+        leave(cx);
+        assert!(shows(cx));
+        click(at, cx);
+        assert!(!shows(cx));
+    }
+
     /// It opens once the pointer rests on its button, and closes once it has gone.
     #[test]
     fn opens_once_the_pointer_rests_and_closes_once_it_has_gone() {

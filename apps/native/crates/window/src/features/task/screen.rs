@@ -142,6 +142,7 @@ use crate::shared::thread::view::{
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
+use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
@@ -3196,12 +3197,11 @@ impl Render for TaskScreen {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
                     ThreadSkeleton::new("task-reading", words().app.shared.pending.thread),
                 )),
-                Some(error) => {
-                    el(&STYLES, "loading").element(althar_kit::primitives::Problem::new(
-                        "task-read-failed",
-                        SharedString::from(error),
-                    ))
-                }
+                Some(error) => el(&STYLES, "loading").element(read_failed(
+                    "task-read-failed",
+                    error,
+                    self.model.workspace().reads(),
+                )),
             };
             return window_of(
                 reading.into_any_element(),
