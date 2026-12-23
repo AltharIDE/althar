@@ -21,6 +21,7 @@ import { Choices } from '../../primitives/Choices/Choices'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { Problem } from '../../primitives/Problem/Problem'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Select } from '../../primitives/Select/Select'
 import { Switch } from '../../primitives/Switch/Switch'
@@ -222,25 +223,38 @@ export interface KeepAwakeProps {
   /** Whether it holds on battery as well as plugged in. */
   onBattery: boolean
   onBatteryChange: (on: boolean) => void
+  /** The system wouldn't hold this computer awake when last asked: said in the note's place while it is on. */
+  refused?: boolean
   text?: Partial<KeepAwakeText>
 }
 
-/** Whether Althar keeps the Mac from sleeping while work runs, and, in a well under it, whether on battery as well. */
-export function KeepAwake({ on, onChange, onBattery, onBatteryChange, text }: KeepAwakeProps) {
+/**
+ * Whether Althar keeps this computer from sleeping while work runs, and, in a well under it, whether on battery as well;
+ * where the system wouldn't let it, said under the switch while it is on.
+ */
+export function KeepAwake({ on, onChange, onBattery, onBatteryChange, refused = false, text }: KeepAwakeProps) {
   const t = { ...keepAwakeText, ...text }
   const page = useInSettingsPage()
+  const note =
+    on && refused ? (
+      <Problem as="span" size="small">
+        {t.refused}
+      </Problem>
+    ) : (
+      t.note
+    )
   // On a settings page, on battery is a row of its own under it, named whole so it reads without the one above; it waits on it.
   if (page)
     return (
       <>
-        <SettingSwitch title={t.title} note={t.note} checked={on} onChange={onChange} />
+        <SettingSwitch title={t.title} note={note} checked={on} onChange={onChange} />
         <SettingSwitch title={t.batteryRow} note={t.batteryNote} checked={onBattery} onChange={onBatteryChange} disabled={!on} />
       </>
     )
   return (
     <SettingSwitch
       title={t.title}
-      note={t.note}
+      note={note}
       glyph={<Icon name="cup" size={15} />}
       checked={on}
       onChange={onChange}

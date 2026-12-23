@@ -257,6 +257,7 @@ const IssueAnswer = Schema.Struct({
   pull_request: Schema.optional(Schema.Unknown),
   repository_url: Schema.optional(Schema.String),
   updated_at: Schema.String,
+  created_at: Schema.optional(Schema.String),
 })
 type IssueAnswer = typeof IssueAnswer.Type
 
@@ -350,6 +351,8 @@ const ListedAnswer = Schema.Struct({
     ),
   ),
   reviewDecision: Schema.optional(Schema.NullOr(Schema.String)),
+  // MERGEABLE, CONFLICTING, or UNKNOWN while GitHub works it out.
+  mergeable: Schema.optional(Schema.NullOr(Schema.String)),
   commits: Schema.optional(
     Schema.Struct({
       nodes: Schema.Array(
@@ -376,7 +379,7 @@ const SEARCH = `query($q: String!, $n: Int!) {
         id number title url state isDraft headRefName baseRefName headRefOid updatedAt
         isCrossRepository headRepositoryOwner { login }
         author { __typename login ... on User { databaseId name } ... on Bot { databaseId } }
-        reviewDecision
+        reviewDecision mergeable
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
@@ -440,6 +443,8 @@ const listedOf = (pull: ListedAnswer): ListedChange => {
     deletions: null,
     changedFiles: null,
     updatedAt: pull.updatedAt,
+    // Left out while GitHub hasn't worked it out (UNKNOWN).
+    ...(pull.mergeable === 'CONFLICTING' ? { conflicts: true } : pull.mergeable === 'MERGEABLE' ? { conflicts: false } : {}),
     forkOwner: pull.isCrossRepository === true ? (pull.headRepositoryOwner?.login ?? null) : null,
     reviewDecision:
       pull.reviewDecision === 'APPROVED'
@@ -1368,6 +1373,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
     }),
     container: `${owner}/${name}`,
     updatedAt: issue.updated_at,
+    ...(issue.created_at === undefined ? {} : { createdAt: issue.created_at }),
     // Absent where GitHub says nothing of them, as Enterprise Server before issue types.
     ...(issue.milestone === undefined
       ? {}

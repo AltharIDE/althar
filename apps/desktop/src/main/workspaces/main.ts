@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
-import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
+import { API_VERSION, ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
 import { locale, words } from '@althar/words'
 import { Effect, Option, Schema } from 'effect'
@@ -229,7 +229,7 @@ export const startWorkspaceConnections = ({
   })
   // A workspace being set up over SSH: one for the whole app, told to every window as it goes.
   const source = releaseSource()
-  const system = nativeSetupSystem(profile, (arch, signal) => findRelease(arch, source, signal), source.tools)
+  const system = nativeSetupSystem(profile, (arch, signal) => findRelease(arch, source, signal, API_VERSION), source.tools)
   const setups = workspaceSetups({ ...system, keep: keepers.keep, letGo: keepers.release, claim: owners.claim }, (setup) => {
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed() && mine(window.webContents)) tell(window.webContents, 'althar:workspace-setup', setup)

@@ -47,7 +47,8 @@ import { ask, askNow, hear, say } from './ipc'
  * dictation: where the speech model and the microphone stand, the model's
  * download, and what was said, sent to be written down. A token on the
  * clipboard, while connecting a service asks for one. An update ready to
- * install, and restarting into it. An update that couldn't move the
+ * install, and restarting into it. Whether the system refused to keep the
+ * computer awake. An update that couldn't move the
  * store, with where its copy is as the person knows the place, which main
  * shows in the file manager when asked. Quit with work under way, asking what to do. Whether DO_NOT_TRACK is set, which
  * keeps usage data off. And reporting a problem, and the page's own errors
@@ -170,6 +171,12 @@ hear('althar:notifications', (_event, state) => {
 const updating = new Set<(glance: unknown) => void>()
 hear('althar:update', (_event, glance: unknown) => {
   for (const listener of updating) listener(glance)
+})
+
+/* Whether the system refused to keep this computer awake, as the main process says it changes. */
+const awakeRefused = new Set<(refused: boolean) => void>()
+hear('althar:awake-refused', (_event, refused) => {
+  for (const listener of awakeRefused) listener(refused)
 })
 
 /* Quit with work under way asks the person what to do (DEV-118): held for a page that listens later, and cleared when main says it is answered. */
@@ -473,6 +480,13 @@ contextBridge.exposeInMainWorld('althar', {
     onChange: (listener: (glance: unknown) => void): (() => void) => {
       updating.add(listener)
       return () => void updating.delete(listener)
+    },
+  },
+  awake: {
+    refused: () => ask('althar:awake-refused'),
+    onRefused: (listener: (refused: boolean) => void): (() => void) => {
+      awakeRefused.add(listener)
+      return () => void awakeRefused.delete(listener)
     },
   },
   ...(SPEECH.has(`${process.platform}-${process.arch}`)

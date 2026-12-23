@@ -153,7 +153,7 @@ describe('a running change’s card', () => {
       inLine: true,
       changed: { files: 1, add: 3, del: 1 },
     })
-    const shown = runningCardOf(waiting, NOW, () => '')
+    const shown = runningCardOf(waiting, () => '')
     expect(shown.status).toBe(TaskStatus.Queued)
     expect(shown.why).toBe('4 agents busy')
     expect(shown.at).toBeUndefined()

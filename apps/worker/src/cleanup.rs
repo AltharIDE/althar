@@ -445,9 +445,13 @@ mod tests {
         assert!(folder(&other, &gone).is_dir());
         assert!(root.join(&project).join(&run).is_dir());
         assert!(root.join(&project).join(&gone).is_dir());
-        // Its run ended, a later keep that leaves it out lets it go.
+        // End the run even with a copy of the descriptor still open, as when another test
+        // forks before we close it. Unlock the shared file description explicitly.
+        let inherited = open.try_clone()?;
+        open.unlock()?;
         drop(open);
         let dropped = keep_task_folders(&root, std::slice::from_ref(&project), &[]);
+        drop(inherited);
         assert_eq!(dropped.len(), 2);
         assert!(!folder(&project, &held).exists() && !folder(&project, &kept).exists());
         // Neither the sweep nor a run's end takes a task's folder: it is the task's.

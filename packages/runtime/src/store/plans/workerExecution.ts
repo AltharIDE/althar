@@ -129,8 +129,12 @@ export interface WorkerOpening {
   /** What undoes its setup, kept by a worker that keeps the task's folder, run just before it lets it go. */
   readonly teardown?: WorkerTeardown
   readonly repositories?: ReadonlyArray<AssignedRepository>
+  /** Said as its folder opens there with its setup, not where it is joined open: its thread shows the setup under way. */
+  readonly begins?: Effect.Effect<void>
   /** Keeps what opening it found, as a lead's start keeps it: its setup's outcome. */
   readonly record?: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>) => Effect.Effect<void>
+  /** It didn't open after all, its setup begun: what `begins` said under way says it stopped. */
+  readonly unfinished?: Effect.Effect<void>
 }
 
 /**
@@ -288,6 +292,8 @@ export interface WorkerAdmin {
 }
 
 export interface WorkerExecutionPlatform {
+  /** A returning task can join or reopen its folder, or is waiting for its kept run to reconnect. */
+  readonly resumeOf?: (workerId: string, folderId: string) => 'ready' | 'away' | undefined
   /** Agent programs installed on the workspace, for the workers it manages. */
   readonly wantAgents?: (ids: ReadonlyArray<string>) => void
   /**
@@ -507,5 +513,10 @@ export interface WorkerExecutionPlatform {
     readonly teardown?: WorkerTeardown
     readonly repositories?: ReadonlyArray<AssignedRepository>
     readonly skills?: ReadonlyArray<WorkerSkillFile>
+    /**
+     * Said as the folder opens there with its setup, before it is sent and set up, which can take minutes: not where the
+     * start joins it open already, when no setup runs.
+     */
+    readonly setupBegins?: Effect.Effect<void>
   }) => Effect.Effect<WorkerExecution, AgentStartFailed | WorkerTaken, Scope.Scope>
 }

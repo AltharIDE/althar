@@ -138,6 +138,10 @@ const setUp = {
       title: (host: string) => `${host} doesn’t have room for althar-host.`,
       body: 'It needs about 500 MB free in your home folder there.',
     },
+    needsNewerApp: {
+      title: 'The newest althar-host needs a newer Althar app.',
+      body: 'Update this app, then set the workspace up again.',
+    },
     noRelease: {
       title: 'There’s no althar-host release to install yet.',
       /** `byHand` is the link to setting it up by hand. */

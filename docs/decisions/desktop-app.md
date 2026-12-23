@@ -463,7 +463,8 @@ words, not in place of them.
 - **The bar:** back, forward, reload, the address (with a shield that opens
   the page's session facts), Viewport, Comment, Open in your browser, Open as
   a tab, Close. One quiet line under it says when something was refused,
-  sent out or asked for, with the one action that helps.
+  sent out or asked for, or that the page's run stopped, with what helps
+  ([A run that stopped](folders-and-runs.md#where-runs-show)).
 
 ### What a page may do
 

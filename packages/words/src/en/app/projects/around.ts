@@ -1,3 +1,7 @@
+import { formats } from '../../../formats'
+
+const { number, plural } = formats('en-GB')
+
 /** A project's status line of runs and terminals, and its drawer. */
 const foot = {
   label: 'Runs and terminals',
@@ -55,11 +59,25 @@ const pageView = {
   download: (name: string) => `${name} wasn’t downloaded here.`,
   downloadOutside: 'Download in your browser',
   failed: (host: string) => `${host === '' ? 'The page' : host} didn’t answer.`,
+  previewLoading: (n: number) =>
+    plural(n, { one: 'Loading preview… 1 file received', other: `Loading preview… ${number(n)} files received` }),
+  previewFailed: 'The preview couldn’t load a file it needs. Check the run’s output.',
   gone: 'The page stopped.',
   reload: 'Reload',
-  /** A run on a worker the page shows, once it ended or was stopped: where it answered no longer does. */
+  /** A run the page shows, once it ended or was stopped: where it answered no longer does. */
   runStopped: (shown: string | null) => (shown === null ? 'This run has stopped.' : `This run has stopped, so ${shown} doesn’t answer.`),
   runAgain: 'Run again',
+  /** That run, asked for again from the page or a link to it: until it answers, and the page goes on to it. */
+  runStarting: 'Starting the run again…',
+  /** It was refused, or ended before it answered: what it printed is on its card in the conversation. */
+  runNotStarted: 'The run didn’t start again.',
+  /** A page of the task's on this computer that doesn't answer and Althar can't start again itself: the lead is asked to, in the person's words. */
+  askLead: 'Ask the lead to start it',
+  /** What that asks the lead, sent as the person's message; the page's host and port, or '' where the page says none. */
+  askWords: (host: string) =>
+    host === ''
+      ? 'The page has stopped. Start it again and send me its link.'
+      : `The page at ${host} has stopped. Start it again and send me its link.`,
   /** Who is acting on the page now, and that the person's own press in it ends that. */
   atWorkTask: 'The lead is at work on this page. A click or key press from you stops the lead.',
   atWorkProject: 'The coordinator is at work on this page. A click or key press from you stops the coordinator.',

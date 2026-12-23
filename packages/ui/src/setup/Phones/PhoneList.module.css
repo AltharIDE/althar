@@ -54,12 +54,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Remove, on hover, over the row's end */
+/* A row with its approvals under its name: its icon and what is on hover at its first line */
+.row[data-tall] {
+  align-items: flex-start;
+}
+.row[data-tall] .share {
+  align-items: start;
+}
+.row[data-tall] .icon {
+  margin-top: 2px;
+}
+.row[data-tall] .remove {
+  top: 7px;
+}
+/* Stop approvals and Remove, on hover, over the row's end */
 .remove {
   position: absolute;
   right: 8px;
   display: flex;
   align-items: center;
+  gap: 12px;
   padding-left: 16px;
   background: linear-gradient(to right, transparent, var(--paper) 14px);
   opacity: 0;

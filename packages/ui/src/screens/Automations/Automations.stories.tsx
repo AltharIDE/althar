@@ -2,7 +2,16 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ALL_PAUSED, AUTOMATIONS, MORNING_REVIEW, NIGHTLY_BUMP, STARTERS, WEEKLY_E2E } from '../../fixtures/work/automations'
+import {
+  ALL_PAUSED,
+  AS_THEY_COME,
+  AUTOMATIONS,
+  BUGS,
+  MORNING_REVIEW,
+  NIGHTLY_BUMP,
+  STARTERS,
+  WEEKLY_E2E,
+} from '../../fixtures/work/automations'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { Automations } from './Automations'
@@ -24,14 +33,25 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** The one that paused itself first, violet, saying why; one paused by you, quiet; one running, its chip live. Each opens as its own page. */
+/**
+ * One list, in the order given: the one that paused itself first, violet, saying why; one paused by you, quiet; one
+ * running, its chip live; and those that run as something happens, watching, each chip marking what starts it. Each
+ * opens as its own page.
+ */
 export const AGoodMorning: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('heading', { name: 'Automations' })).toBeInTheDocument()
-    await expect(c.getByRole('heading', { name: /On a schedule/ })).toHaveTextContent('5')
-    const names = c.getAllByRole('button', { name: /review|bump|end-to-end|changelog|sweep/i }).map((button) => button.textContent)
-    await expect(names[0]).toBe('Sunday end-to-end')
+    // No groups: every card in one list, as they were given.
+    await expect(c.queryByRole('region')).toBeNull()
+    await expect(c.getAllByRole('heading')).toHaveLength(1)
+    await expect(c.getAllByRole('article').map((card) => within(card).getAllByRole('button')[0]?.textContent)).toEqual(
+      AUTOMATIONS.map((one) => one.name),
+    )
+    await expect(c.getByText('When a pull request opens')).toBeInTheDocument()
+    await expect(c.getByText('When the default branch’s checks fail')).toBeInTheDocument()
+    await expect(c.getByText('When an issue is labelled “bug”')).toBeInTheDocument()
+    await expect(c.getAllByText('Watching')).toHaveLength(2)
     await expect(c.getByText(/Failed three Sundays running/)).toBeInTheDocument()
     await expect(c.getByText('Running since 9:21')).toBeInTheDocument()
     await expect(c.getByText('Hasn’t run yet')).toBeInTheDocument()
@@ -114,7 +134,7 @@ export const WhereTheyRun: Story = {
 }
 
 /**
- * None yet: what they are for, three to start from, each opening a new one
+ * None yet: what they are for, a few to start from, each opening a new one
  * filled in, and New automation for a blank one, or what to say to the
  * coordinator. Nothing is said about where they run until there is one, and
  * there is nothing to pause.
@@ -127,11 +147,10 @@ export const NoneYet: Story = {
     await expect(c.getByRole('heading', { name: 'Start from one of these' })).toBeInTheDocument()
     await expect(c.getByText('“every weekday at 9, review the new pull requests”')).toBeInTheDocument()
     await expect(c.queryByText(/Only while Althar is open/)).toBeNull()
-    await expect(c.queryByRole('heading', { name: /On a schedule/ })).toBeNull()
     await expect(c.queryByRole('button', { name: 'More' })).toBeNull()
     await expect(c.getAllByRole('button', { name: 'New automation' })).toHaveLength(1)
-    await userEvent.click(c.getByRole('button', { name: /^Weekly pull request review/ }))
-    await expect(args.onNew).toHaveBeenLastCalledWith('pullRequests')
+    await userEvent.click(c.getByRole('button', { name: /^Review pull requests that ask for my review/ }))
+    await expect(args.onNew).toHaveBeenLastCalledWith('reviews')
     await userEvent.click(c.getByRole('button', { name: 'New automation' }))
     await expect(args.onNew).toHaveBeenLastCalledWith()
   },
@@ -163,7 +182,8 @@ export const ANewerKindOfSchedule: Story = {
 
 /**
  * One on its own doesn't fill a row: the starters fill out the rest of it beside the card, dashed and quiet, each one
- * press from a new one filled in. As many as the row has room for: two at three to a row, one at two.
+ * press from a new one filled in, whatever starts them. As many as the row has room for: two at three to a row, one at
+ * two.
  */
 export const OneWithIdeas: Story = {
   args: { automations: [MORNING_REVIEW] },
@@ -171,8 +191,8 @@ export const OneWithIdeas: Story = {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: /^Nightly dependency check/ }))
     await expect(args.onNew).toHaveBeenLastCalledWith('dependencies')
-    // Three to a row at most, so never all three beside one card.
-    await expect(c.queryByRole('button', { name: /^Triage new issues/ })).toBeNull()
+    await expect(c.getByRole('button', { name: /^Review pull requests that ask for my review/ })).toBeInTheDocument()
+    await expect(c.queryByRole('button', { name: /^Fix failing checks/ })).toBeNull()
   },
 }
 
@@ -189,7 +209,18 @@ export const ARowOfThree: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.queryByRole('button', { name: /^Nightly dependency check/ })).toBeNull()
-    await expect(c.queryByRole('button', { name: /^Weekly pull request review/ })).toBeNull()
+    await expect(c.queryByRole('button', { name: /^Review pull requests that ask for my review/ })).toBeNull()
+  },
+}
+
+/** Only those that run as something happens: in the one list as any, their starters beside them. */
+export const AsThingsHappen: Story = {
+  args: { automations: [AS_THEY_COME, BUGS] },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Watching')).toBeInTheDocument()
+    await expect(c.getByText('When an issue is labelled “bug”')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: /^Nightly dependency check/ })).toBeInTheDocument()
   },
 }
 

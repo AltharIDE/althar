@@ -109,6 +109,14 @@ export interface UpdateHost {
   readonly onChange: (listener: (glance: unknown) => void) => () => void
 }
 
+/** Keeping this computer awake while work runs: whether the system refused it, for the line beside the setting. */
+export interface AwakeHost {
+  /** Whether the system refused to hold this computer awake when last asked; false until it does. */
+  readonly refused: () => Promise<boolean>
+  /** Calls `listener` as that changes, until the returned function is called. */
+  readonly onRefused: (listener: (refused: boolean) => void) => () => void
+}
+
 /** Quit with work under way (DEV-118): the main process asks what to do, and hears the answer. */
 export interface QuitHost {
   /** Calls `listener` with what quitting would stop, or null once it is answered, until the returned function is called. */
@@ -376,6 +384,8 @@ export interface Host {
   readonly clipboardToken: () => Promise<string | null>
   /** Updates; absent where the page has no way to them, as the edge's. */
   readonly update?: UpdateHost
+  /** Keeping this computer awake; absent where the page can't say, as a test's. */
+  readonly awake?: AwakeHost
   /** Reports a problem, with what it is about (DEV-61): the window's Report a problem dialog opens. Absent where it can't: nothing offers to then. */
   readonly reportProblem?: (about: ProblemAbout) => void
   /** How the dialog reaches the main process; absent with `reportProblem`. */
