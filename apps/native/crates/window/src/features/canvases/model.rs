@@ -223,7 +223,7 @@ impl BoardsKey {
             ("!", _) | ("1", true) => BoardsKey::Fit,
             (")", _) | ("0", true) => BoardsKey::Actual,
             ("=" | "+", _) => BoardsKey::In,
-            ("-", _) => BoardsKey::Out,
+            ("-" | "_", _) => BoardsKey::Out,
             _ => return None,
         })
     }
