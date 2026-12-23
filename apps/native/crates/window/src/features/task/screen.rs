@@ -443,7 +443,6 @@ impl TaskScreen {
                 goes.clone(),
                 move |cx| {
                     let _ = me.update(cx, |this, cx| {
-                        this.blocks.to_bottom();
                         this.refresh(cx);
                         cx.notify();
                     });
