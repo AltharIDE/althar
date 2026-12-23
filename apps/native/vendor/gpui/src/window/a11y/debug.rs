@@ -71,12 +71,25 @@ impl A11yDebug {
     pub(crate) fn capture(
         &mut self,
         update: &TreeUpdate,
+        tree: &gpui_util::collections::FxHashSet<NodeId>,
         gpui_focus: Option<NodeId>,
         active_descendant: Option<NodeId>,
         window_title: Option<&SharedString>,
         frame: FrameDebugInfo,
     ) {
-        self.last_tree_update = Some(update.clone());
+        // What was drawn from the last frame isn't sent again: it is as it was sent then.
+        let mut whole = update.clone();
+        if tree.len() > whole.nodes.len()
+            && let Some(last) = self.last_tree_update.take()
+        {
+            let sent: gpui_util::collections::FxHashSet<NodeId> =
+                whole.nodes.iter().map(|(id, _)| *id).collect();
+            let kept =
+                (last.nodes.into_iter()).filter(|(id, _)| tree.contains(id) && !sent.contains(id));
+            whole.nodes.extend(kept);
+        }
+        let node_count = whole.nodes.len();
+        self.last_tree_update = Some(whole);
         self.last_gpui_focus = gpui_focus;
         self.last_active_descendant = active_descendant;
         self.frame_number += 1;
@@ -86,11 +99,20 @@ impl A11yDebug {
                 .to_string(),
             frame_number: self.frame_number,
             window_title: window_title.cloned(),
-            node_count: update.nodes.len(),
+            node_count,
             tab_stop_count: frame.tab_stop_count,
             viewport_size: frame.viewport_size,
             scale_factor: frame.scale_factor,
         });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn said(&self) -> Vec<String> {
+        let mut nodes: Vec<_> = (self.last_tree_update.iter())
+            .flat_map(|update| &update.nodes)
+            .collect();
+        nodes.sort_by_key(|(id, _)| id.0);
+        nodes.iter().map(|node| format!("{node:?}")).collect()
     }
 
     #[cfg(debug_assertions)]

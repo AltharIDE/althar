@@ -62,14 +62,13 @@ pub(crate) struct EntityMap {
 
 /// The entities accessed during the current draw. An access is recorded only
 /// in the innermost open scope, or in `frame` outside any scope, and a scope's
-/// accesses are added to the one around it when it ends. Each scope therefore
-/// collects exactly what was accessed inside it, without copying what the
-/// draw accessed before it began, and `frame` ends up with every access.
+/// accesses are added to `frame` alone when it ends. Each scope therefore
+/// collects exactly what was accessed inside it and in no scope in it,
+/// and `frame` ends up with every access.
 struct AccessedEntities {
     /// Every entity accessed during the draw: the window subscribes to
     /// exactly this set when the draw ends. Accesses outside any scope land
-    /// here directly, and a scope's accesses reach it when the outermost open
-    /// scope ends. It is the innermost set only while no scope is open, and
+    /// here directly, and a scope's accesses reach it when that ends. It is the innermost set only while no scope is open, and
     /// unlike a scope it is never ended.
     frame: FxHashSet<EntityId>,
     /// The scopes currently recording, innermost last.
@@ -205,16 +204,14 @@ impl EntityMap {
         );
     }
 
-    /// Records entities accessed by a reused draw. Entities released since it
+    /// Records entities accessed by a reused draw, for the frame and no scope around. Entities released since it
     /// recorded them are skipped, because the window would otherwise subscribe
     /// to them again after `App` has cleaned up their subscriptions, and
     /// nothing would clean those up.
     pub fn extend_accessed(&mut self, entities: impl IntoIterator<Item = EntityId>) {
         let ref_counts = self.ref_counts.read();
-        self.accessed_entities.get_mut().innermost().extend(
-            entities
-                .into_iter()
-                .filter(|entity_id| ref_counts.counts.contains_key(*entity_id)),
+        self.accessed_entities.get_mut().frame.extend(
+            (entities.into_iter()).filter(|entity_id| ref_counts.counts.contains_key(*entity_id)),
         );
     }
 
@@ -232,15 +229,15 @@ impl EntityMap {
             .push(FxHashSet::default());
     }
 
-    /// Ends the innermost scope, adds its accessed entities to the scope
-    /// around it, and returns them.
+    /// Ends the innermost scope, whose accessed entities are no concern of the scope around it: the frame alone hears of
+    /// them. Returns them.
     pub fn pop_access_scope(&mut self) -> FxHashSet<EntityId> {
         let accessed_entities = self.accessed_entities.get_mut();
         let Some(scope) = accessed_entities.scopes.pop() else {
             debug_assert!(false, "popped an access scope that wasn't pushed");
             return FxHashSet::default();
         };
-        accessed_entities.innermost().extend(scope.iter().copied());
+        accessed_entities.frame.extend(scope.iter().copied());
         scope
     }
 
@@ -298,6 +295,7 @@ impl EntityMap {
             .get_mut()
             .innermost()
             .insert(entity_id);
+        crate::touched::entity(entity_id);
         self.entities.remove(entity_id)
     }
 
@@ -1323,7 +1321,7 @@ mod test {
 
         assert_eq!(inner, FxHashSet::from_iter([second.entity_id()]));
         let both = FxHashSet::from_iter([first.entity_id(), second.entity_id()]);
-        assert_eq!(outer, both);
+        assert_eq!(outer, FxHashSet::from_iter([first.entity_id()]));
         assert_eq!(entity_map.take_accessed(), both);
 
         drop(second);
