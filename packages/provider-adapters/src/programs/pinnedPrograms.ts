@@ -3,82 +3,6 @@ import type { ProgramPins } from './pinnedLock'
 
 export const PINNED_PROGRAMS: ProgramPins = {
   'claude-code': {
-<<<<<<< origin/main
-    version: '0.3.347',
-    assets: {
-      'darwin-arm64': {
-        name: '@anthropic-ai/claude-agent-sdk-darwin-arm64',
-        version: '0.3.347',
-        integrity: 'sha512-2JT7VIgQoncL5WzW41NUqmuMfgMJfXIW36ppspvMm3s/PhyXhxYdO6YIdT9yC81lKDbVEKmH/wmJdwJquP1Opg==',
-        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.347.tgz',
-        program: 'claude',
-        prune: [],
-        bytes: 153496396,
-      },
-      'darwin-x64': {
-        name: '@anthropic-ai/claude-agent-sdk-darwin-x64',
-        version: '0.3.347',
-        integrity: 'sha512-Ae7iKYJYYz5jUcNoOqBfLyW/Ip32oe+PYbLsGajBYCUNR/PSmDLZCGsHEM/ZPzpnQGr+nlxrYQoMn0CKcI2w2A==',
-        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.347.tgz',
-        program: 'claude',
-        prune: [],
-        bytes: 152616569,
-      },
-      'linux-arm64': {
-        name: '@anthropic-ai/claude-agent-sdk-linux-arm64',
-        version: '0.3.347',
-        integrity: 'sha512-1xZVJoc3OcPhxAIoO3Ku2p9k5NLxuYaldQwjeWsXPskQG8QS7vQ8Ue5wQv49GaifSTot7LD0I1VCps609m6b8Q==',
-        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.347.tgz',
-        program: 'claude',
-        prune: [],
-        bytes: 163155362,
-      },
-      'linux-arm64-musl': {
-        name: '@anthropic-ai/claude-agent-sdk-linux-arm64-musl',
-        version: '0.3.347',
-        integrity: 'sha512-SB3kf7B6J2WunNILzhIscf4Xw+rYw080MtAMfqdMS5K1n06BO/mvFg0SeaZ2Cguxmqbdsu6F9NBqaWLvF5F2xQ==',
-        tarball:
-          'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/-/claude-agent-sdk-linux-arm64-musl-0.3.347.tgz',
-        program: 'claude',
-        prune: [],
-        bytes: 157995240,
-      },
-      'linux-x64': {
-        name: '@anthropic-ai/claude-agent-sdk-linux-x64',
-        version: '0.3.347',
-        integrity: 'sha512-t+CTiMVVGnQm0nxAN5Pql87Gq5HaUvlnBGCAYlbfuD9wVyn3/nPnvidKNhfmBXTupkJzzseqYrxxW/W8Jir6Rg==',
-        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.347.tgz',
-        program: 'claude',
-        prune: [],
-        bytes: 158973897,
-      },
-      'linux-x64-musl': {
-        name: '@anthropic-ai/claude-agent-sdk-linux-x64-musl',
-        version: '0.3.347',
-        integrity: 'sha512-/Km/JsvNVX5kI3k+CNp2jOtbi9FQaM/ZqANee4Ay6yG0Sth5PB0Jm3rlEUr20SzI24UUaZWFOJ562+7dS1eexA==',
-        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/-/claude-agent-sdk-linux-x64-musl-0.3.347.tgz',
-        program: 'claude',
-        prune: [],
-        bytes: 153823882,
-      },
-      'win32-arm64': {
-        name: '@anthropic-ai/claude-agent-sdk-win32-arm64',
-        version: '0.3.347',
-        integrity: 'sha512-uEHSyXkYLPuMaJAF/Ai8r2vk5K/vs+T3m7XYAlhfXpeDlcLdKS1nERegm3RpfCB5aXRjaST4JblCrFncBAyKUw==',
-        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.347.tgz',
-        program: 'claude.exe',
-        prune: [],
-        bytes: 162552310,
-      },
-      'win32-x64': {
-        name: '@anthropic-ai/claude-agent-sdk-win32-x64',
-        version: '0.3.347',
-        integrity: 'sha512-rPH8yGFsuLpoDEM8+HXLHTfXTePoplVun2EGkS3P/b7XiuctFB4kfFtZffLlLuc0tEshhA2LQ7OBgLVEDswgbg==',
-        tarball: 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.347.tgz',
-        program: 'claude.exe',
-        prune: [],
-        bytes: 161215286,
-=======
     version: '0.3.355',
     assets: {
       'darwin-arm64': {
@@ -153,7 +77,6 @@ export const PINNED_PROGRAMS: ProgramPins = {
         program: 'claude.exe',
         prune: [],
         bytes: 168588640,
->>>>>>> cff6da1153e545f5f9ee22900abe60e65fe36ec8
       },
     },
   },
