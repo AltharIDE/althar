@@ -34,7 +34,11 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
     steps:
+      # With its history, by which the package says how old its functions' order is (scripts/order/age.ts).
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
