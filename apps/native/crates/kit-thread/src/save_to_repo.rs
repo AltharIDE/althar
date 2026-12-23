@@ -584,6 +584,7 @@ fn name_field(
     let value = field.read(cx).value();
     let wrong = !is_folder_name(&value);
     let field_id = named(id, "name");
+    let name_focus = field.read(cx).focus_handle(cx);
     el(&STYLES, "name")
         .tag("span")
         .child(
@@ -612,6 +613,7 @@ fn name_field(
                         invalid: wrong,
                         ..Aria::default()
                     })
+                    .focused_by(&name_focus)
                     .observe()
                     .into_any_element()
                 })
@@ -807,7 +809,15 @@ impl RenderOnce for SaveToRepo {
                                         window.refresh();
                                     }
                                 }))
-                            .observed()
+                            .finish({
+                                let focus = find.read(cx).focus_handle(cx);
+                                move |host| {
+                                    host.aria(Aria::default())
+                                        .focused_by(&focus)
+                                        .observe()
+                                        .into_any_element()
+                                }
+                            })
                             .element(Input::new(&find)),
                     ),
             );

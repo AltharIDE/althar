@@ -15,9 +15,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use althar_kit::aria::{Aria, AriaExt as _};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName as Glyph};
 use althar_kit::motion::{Transform, moved};
+use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{Button, ButtonSize, ButtonVariant, Field, Kbd, Tabbing as _};
 use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_kit_chrome::finder::Layered;
@@ -240,7 +242,14 @@ fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
                 }
             })
             .on_click(move |_, window, cx| pressed(FinderIntent::Pick(index), window, cx)))
-        .observed()
+        .finish(move |row| {
+            row.aria(Aria {
+                active: selected,
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element()
+        })
         .when(selected, |one| {
             one.element(placed(&morph.places, Part::Selected))
         });
@@ -517,7 +526,15 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
             },
             cx,
         );
-    dialog.on(host).observed().child(inner).into_any_element()
+    // Nothing of the page under it is read while it is open.
+    let covers = Aria {
+        covers: true,
+        ..Aria::default()
+    };
+    (dialog.on(host))
+        .finish(move |dialog| dialog.aria(covers).observe().into_any_element())
+        .child(inner)
+        .into_any_element()
 }
 
 /// The field, a component of its own: it gives its words to the field it draws, whose state GPUI keeps by where it is.

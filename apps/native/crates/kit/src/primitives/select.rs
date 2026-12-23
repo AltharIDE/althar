@@ -580,7 +580,11 @@ impl RenderOnce for Select {
                         modal: true,
                         ..Default::default()
                     });
-                    content.observe()
+                    let covers = crate::aria::Aria {
+                        covers: shown,
+                        ..Default::default()
+                    };
+                    crate::aria::AriaExt::aria(content, covers).observe()
                 },
             )
             .scale(pop.scale)
@@ -792,6 +796,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 })
                 .aria(Aria {
                     disabled: option.disabled,
+                    active: place == at,
                     ..Aria::default()
                 })
                 .observe();

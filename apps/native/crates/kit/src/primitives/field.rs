@@ -770,7 +770,8 @@ impl RenderOnce for Field {
                 invalid,
                 has_popup: self.combobox.then_some(crate::aria::HasPopup::Listbox),
                 ..Aria::default()
-            });
+            })
+            .focused_by(&kept.focus(cx));
         // Its ring eases, so the web's motion capture lists it where its background changes meanwhile (a name that is
         // paper only while it is typed in).
         let background = match crate::observe::READS {

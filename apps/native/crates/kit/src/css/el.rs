@@ -90,6 +90,7 @@ use super::{
 use crate::{
     ActiveTheme,
     control::{Pointer, Premultiplied, outline},
+    dom::Unsaid,
     foundations::{
         ByScene, MovedByScene,
         loops::{seen, seen_over},
@@ -2573,6 +2574,7 @@ impl Build {
             span = span.host(self.titled(at, div().size_full().into_any_element()));
         }
         span.standing = self.stands(at, picks);
+        span.unsaid = self.unsaid(at);
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
         if let Some(css) = before {
@@ -2680,8 +2682,31 @@ impl Build {
             .map_or(size / 2., f32::from)
     }
 
+    /// Whether the part `at` says `aria-hidden`: it is drawn, and a screen reader hears nothing of it.
+    fn unsaid(&self, at: usize) -> bool {
+        let node = self.tree.node(self.parts[at].node);
+        node.attr("aria-hidden")
+            .is_some_and(|hidden| hidden == "true")
+    }
+
     /// Makes GPUI's element of the part `at` and everything under it; `None` where it is `display: none`.
     fn emit(
+        &mut self,
+        at: usize,
+        inherited: Type,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let unsaid = self.unsaid(at);
+        let drawn = self.drawn(at, inherited, window, cx)?;
+        Some(match unsaid {
+            true => Unsaid::new(drawn).into_any_element(),
+            false => drawn,
+        })
+    }
+
+    /// [`Build::emit`], said or not.
+    fn drawn(
         &mut self,
         at: usize,
         inherited: Type,

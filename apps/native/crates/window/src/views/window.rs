@@ -9,7 +9,7 @@
 //! does.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -953,7 +953,15 @@ impl WindowView {
         let Some(projects) = self.projects_of(&self.on, cx) else {
             return;
         };
-        let known: BTreeSet<String> = projects.iter().map(|project| project.id.clone()).collect();
+        let threads = self.tabs.get();
+        let asked = self.navigator.asked();
+        let current = match &asked.at {
+            _ if asked.workspace != self.on => None,
+            At::Project { project_id, .. } => Some(project_id.as_str()),
+            At::Thread { thread_id } => threads.project_of(thread_id),
+            _ => None,
+        };
+        let known = tabs::staying(&projects, current);
         let before = self.tabs.kept();
         self.tabs.seed(tabs::first_open(&projects), &known);
         if self.tabs.kept() != before {
