@@ -20,8 +20,8 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
-    div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Task, Window,
+    accesskit, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -103,6 +103,7 @@ pub struct Menu {
     id: ElementId,
     trigger: MakeOpener,
     props: MenuProps,
+    note_drawn: Option<AnyElement>,
     children: Vec<AnyElement>,
     on_open_change: Option<OnOpenChange>,
     return_focus: Option<Asks>,
@@ -122,6 +123,7 @@ impl Menu {
                 label: label.into(),
                 ..MenuProps::default()
             },
+            note_drawn: None,
             children: Vec::new(),
             on_open_change: None,
             return_focus: None,
@@ -136,6 +138,12 @@ impl Menu {
 
     pub fn note(mut self, note: impl Into<SharedString>) -> Menu {
         self.props.note = Some(note.into());
+        self
+    }
+
+    /// The note drawn as more than plain words (a command in its own type); `note` still says it.
+    pub fn note_drawn(mut self, drawn: Option<AnyElement>) -> Menu {
+        self.note_drawn = drawn;
         self
     }
 
@@ -211,6 +219,8 @@ struct MenuKept {
     restore: Option<Option<FocusHandle>>,
     /// The menu's scroll, which keeps the item a key moved to in sight.
     reveal: Reveal,
+    /// Hears the window lose the front, while it is open.
+    leaves: Option<Subscription>,
 }
 
 /// What a menu gives the parts inside it as it draws them.
@@ -403,7 +413,11 @@ impl RenderOnce for Menu {
         });
         match change {
             Change::Opened => {
-                menu_kept.update(cx, |kept, _| kept.restore = None);
+                let leaves = super::overlay::leaves(&menu_kept, &changer, window, cx);
+                menu_kept.update(cx, |kept, _| {
+                    kept.restore = None;
+                    kept.leaves = Some(leaves);
+                });
                 // The menu takes focus as it opens; opened from the keyboard, its first item.
                 let by_keyboard = window.last_input_was_keyboard();
                 let menu = menu.clone();
@@ -415,6 +429,7 @@ impl RenderOnce for Menu {
                 });
             }
             Change::Shut => {
+                super::overlay::drop_focus(&content, window, cx);
                 // A press outside keeps focus where it went; otherwise it is given back once the menu has gone.
                 let restore = (!kept.read(cx).interacted_outside).then(|| window.focused(cx));
                 if restore.is_some() {
@@ -424,6 +439,7 @@ impl RenderOnce for Menu {
                 menu_kept.update(cx, |kept, _| {
                     kept.restore = restore;
                     kept.search.clear();
+                    kept.leaves = None;
                 });
             }
             Change::Same => {}
@@ -568,6 +584,7 @@ impl RenderOnce for Menu {
                 .children(self.children)
                 .when(menu.foot, |content| content.child(Said))
                 .when_some(props.note.clone(), |content, note| {
+                    let drawn = self.note_drawn.unwrap_or_else(|| note.into_any_element());
                     content.child(
                         div()
                             .mt(px(4.))
@@ -580,7 +597,7 @@ impl RenderOnce for Menu {
                             .text_size(px(11.))
                             .line_height(Line::Times(1.45))
                             .text_color(colour(theme.t_3))
-                            .child(note),
+                            .child(drawn),
                     )
                 });
             content_div.style().refine(&self.style);
@@ -2003,6 +2020,47 @@ mod plays {
         assert!(!has(accesskit::Role::Dialog, cx));
     }
 
+    /// Going, a menu has no focus, nor what is around it, as `inert` has it on the web: its button takes it once the menu
+    /// has gone, and a key meanwhile isn't its button's.
+    #[test]
+    fn nothing_has_the_focus_as_it_goes() {
+        use gpui_kit::InteractiveElement as _;
+
+        let app = Box::leak(Box::new(app()));
+        let around: Rc<std::cell::RefCell<Option<gpui_kit::FocusHandle>>> = Rc::default();
+        let kept = around.clone();
+        let cx = open(app, move |_, cx| {
+            let around = kept
+                .borrow_mut()
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone();
+            let menu = Menu::new("more", Button::new("trigger", "More"), "More for this task")
+                .child(MenuItem::new("Go on"));
+            div().track_focus(&around).child(menu).into_any_element()
+        });
+        let within = |cx: &mut gpui_kit::VisualTestContext| {
+            let around = around.borrow().clone().expect("drawn");
+            cx.update(|window, cx| around.contains_focused(window, cx))
+        };
+        let button = named(accesskit::Role::Button, "More", cx).bounds.center();
+        click(button, cx);
+        after(Duration::from_millis(300), cx);
+        keys("down", cx);
+        assert!(within(cx));
+        keys("escape", cx);
+        after(Duration::from_millis(16), cx);
+        assert!(has(accesskit::Role::Menu, cx), "still going");
+        assert!(!within(cx));
+        // Enter now opens nothing: the button doesn't have it yet.
+        keys("enter", cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+        assert!(within(cx), "its button has it, the menu gone");
+        keys("enter", cx);
+        after(Duration::from_millis(300), cx);
+        assert!(has(accesskit::Role::Menu, cx));
+    }
+
     /// `MenuFocus.test.tsx`: a menu that goes gives focus back to its button.
     #[test]
     fn focus_goes_back_to_its_button() {
@@ -2165,8 +2223,7 @@ mod keys {
         });
     }
 
-    /// A menu has its letters while it is open; shut, the next key is the page's, though it hasn't faded out yet and an
-    /// item of it has focus still.
+    /// A menu has its letters while it is open; shut, the next key is the page's, though it hasn't faded out yet.
     #[test]
     fn a_key_pressed_as_it_goes_is_the_pages() {
         let mut app = app();
@@ -2193,5 +2250,38 @@ mod keys {
         keys("escape", cx);
         letter("g", cx);
         assert_eq!(heard.get(), 1);
+    }
+
+    /// Another app come to the front shuts it, as a browser's window losing its focus does; the window back, it stays shut.
+    #[test]
+    fn another_window_coming_to_the_front_shuts_it() {
+        let mut app = app();
+        let shuts = Count::default();
+        let told = shuts.clone();
+        let cx = open(&mut app, move |_, _| {
+            let told = told.clone();
+            Menu::new("more", Button::new("trigger", "More"), "More for this task")
+                .child(MenuItem::new("Go on"))
+                .on_open_change(move |open, _, _| {
+                    if !open {
+                        told.bump();
+                    }
+                })
+                .into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        click(inside(10., 10.), cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(shuts.get(), 0);
+        cx.deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(shuts.get(), 1);
+        // Shut, it hears no more of it.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(shuts.get(), 1);
     }
 }

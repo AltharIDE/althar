@@ -7305,6 +7305,8 @@
 ["main.app.folders.cloneTitle","text","Choose where to clone it"],
 ["main.app.folders.clone","text","Choose the folder the repository is cloned into"],
 ["main.app.folders.cloneHere","text","Clone here"],
+["main.app.folders.unopened","text","The file picker couldn’t be opened."],
+["main.app.folders.unopenedDetail","text","Install your desktop’s xdg-desktop-portal, with its file chooser, then try again."],
 ["main.app.taskFolders.home","text","Home"],
 ["main.app.taskFolders.setOutside","text","Where task folders go is set outside Althar here."],
 ["main.app.taskFolders.title","text","Choose where task folders go"],

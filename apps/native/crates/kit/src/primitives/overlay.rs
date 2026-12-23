@@ -271,6 +271,26 @@ fn alignment_overflows(
     [main, other]
 }
 
+/// Shuts what is open as its window leaves the front, another app or window having come to it, as a browser's page loses
+/// its focus: for a menu or a select, which hold the keys and the pointer while they are open. Held for as long.
+pub(super) fn leaves<T: 'static>(
+    kept: &Entity<T>,
+    changer: &Changer,
+    window: &mut Window,
+    cx: &mut App,
+) -> Subscription {
+    let changer = changer.clone();
+    kept.update(cx, |_, cx| {
+        cx.observe_window_activation(window, move |_, window, cx| {
+            if !window.is_window_active() {
+                let changer = changer.clone();
+                // Apart, as what it changes may be drawn from what hears this.
+                window.defer(cx, move |window, cx| changer.change(false, window, cx));
+            }
+        })
+    })
+}
+
 #[cfg(test)]
 fn place(
     anchor: Rect,
@@ -1854,6 +1874,14 @@ pub(super) fn opener_of(focus: &FocusHandle, window: &Window) -> Option<WeakFocu
 thread_local! {
     /// What a popover or a menu that has shut gives the focus back to, until it has gone and does.
     static GIVES_BACK: RefCell<Option<(WindowId, WeakFocusHandle)>> = const { RefCell::new(None) };
+}
+
+/// Puts down the focus where it is in `content`, a menu or a list going: it is `inert` on the web, so nothing in it has the
+/// focus, nor what is around it `:focus-within`, and a key is the page's until the focus is given back.
+pub(super) fn drop_focus(content: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if content.contains_focused(window, cx) {
+        window.blur(cx);
+    }
 }
 
 /// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).

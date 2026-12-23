@@ -14,6 +14,7 @@ use althar_kit::foundations::brands::Brand;
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{LinkButton, Problem, Tooltip};
 use althar_kit_composer::behind::{Behind, BehindProps};
+use althar_kit_composer::comments::CommentChip;
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::goal::{Goal, GoalProps, GoalStatus, GoalView, SetBy};
 use althar_kit_composer::merging_pill::{
@@ -250,7 +251,7 @@ impl ComposerPane {
     }
 
     /// The comments gathered for the message, each as its chip.
-    fn comments(&self) -> Vec<AnyElement> {
+    fn comments(&self) -> Vec<CommentChip> {
         let comments = self.model.composing().comments.clone();
         let draft = self.model.draft().to_owned();
         // A draft kept from before has its crops read as it shows, or it could never be sent.
@@ -267,7 +268,7 @@ impl ComposerPane {
                     let on = comment.clone();
                     chip = chip.on_open(move |_, cx| open(&on, cx));
                 }
-                chip.into_any_element()
+                chip
             })
             .collect()
     }
