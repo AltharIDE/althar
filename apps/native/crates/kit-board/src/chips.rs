@@ -724,7 +724,7 @@ mod tests {
 
     use super::{Fact, FactLine, FactTone};
     use crate::harness::{app, frame, nodes, open};
-    use althar_kit::foundations::IconName;
+    use althar_kit::{css::El, foundations::IconName};
 
     /// `FactLine` switches from one line to a list by measuring; the web's test says what jsdom measures and drives
     /// the observer by hand, here the line is laid out in a room of a width the test changes.
@@ -799,6 +799,35 @@ mod tests {
                     )
                     .into_any_element(),
                 )
+                .into_any_element()
+        });
+        for _ in 0..3 {
+            frame(cx);
+        }
+        assert!(nodes(cx).iter().all(|node| node.node.role() != Role::List));
+    }
+
+    /// In a line of a narrow block its words can't wrap, so it is as wide as they are and has nothing cut to stand in a
+    /// list for: only a row of a card, which holds it to its width, makes it one.
+    #[test]
+    fn stays_a_line_as_wide_as_its_words_in_a_narrow_block() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .style("width", "190px")
+                .style("font-size", "11.5px")
+                .inline(FactLine::new(
+                    "facts",
+                    [
+                        Fact::new("a", "2 commits not on the PR")
+                            .icon(IconName::Up)
+                            .tone(FactTone::Warm)
+                            .into_any_element(),
+                        Fact::new("b", "harness / verify failed")
+                            .tone(FactTone::Danger)
+                            .into_any_element(),
+                    ],
+                ))
                 .into_any_element()
         });
         for _ in 0..3 {
