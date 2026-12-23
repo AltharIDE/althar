@@ -135,9 +135,31 @@ fn own(cache: &Path, within: Duration) -> Option<File> {
     }
 }
 
+/// Has the system write no dump of this process, nor of the pages' it starts, as one crashes. A dump holds what the page
+/// did, and while a system's own handler takes one of a page's process, gigabytes of it reserved, the process isn't over:
+/// for half a minute and more the page stood there, never said to be gone.
+#[cfg(target_os = "linux")]
+fn dumps_nothing() {
+    // One byte and not none: Linux still gives a dump to a handler (`core_pattern`'s `|`) where the limit is 0, and takes
+    // 1 to say it mustn't (fs/coredump.c).
+    let least = libc::rlimit {
+        rlim_cur: 1,
+        rlim_max: 1,
+    };
+    // SAFETY: reads the struct it is given.
+    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &least) } != 0 {
+        eprintln!(
+            "althar-web-helper: a crash may be dumped: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 /// Runs the helper, or whichever of CEF's processes this one was started as, and gives how it ended. `sandbox` is what
 /// CEF's own starter program made on Windows for it to be shut in with ([`windows_starter`]); null everywhere else.
 pub fn run(sandbox: *mut c_void) -> i32 {
+    #[cfg(target_os = "linux")]
+    dumps_nothing();
     let args = cef::args::Args::new();
     // On macOS CEF is a framework loaded by path, before any CEF call: the one the download unpacked
     // (`<data>/web/cef-…/Chromium Embedded Framework.framework`), in this process and each subprocess, which inherit
