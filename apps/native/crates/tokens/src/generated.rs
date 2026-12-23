@@ -2537,5 +2537,5 @@ pub const PARTS: &[Part] = &[
 pub const SOURCES: &[(&str, u64)] = &[
     ("packages/ui/src/styles/tokens.css", 0xa92266dbce084205),
     ("packages/ui/src/styles/dark.css", 0xe4b993ff5151fc0c),
-    ("packages/ui/src/styles/base.css", 0x1967695dbbae06db),
+    ("packages/ui/src/styles/base.css", 0x3124b8b8a580cb4e),
 ];
