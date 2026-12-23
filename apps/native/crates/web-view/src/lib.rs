@@ -98,10 +98,10 @@ pub struct PageView {
     pan: Option<(Panning, Pans)>,
     /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
     dialog: Option<(String, String, String)>,
-    /// A prompt opened: its field takes the keys as it is drawn.
-    asks_for_words: Rc<Cell<bool>>,
     /// How many it has shown: each prompt's field is its own.
     dialogs: usize,
+    /// A prompt opened: its field takes the keys as it is drawn.
+    asks_for_words: Rc<Cell<bool>>,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -176,8 +176,8 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
-            asks_for_words: Rc::default(),
             dialogs: 0,
+            asks_for_words: Rc::default(),
             standing,
             frame: None,
             stale: Vec::new(),
@@ -243,8 +243,8 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
-            asks_for_words: Rc::default(),
             dialogs: 0,
+            asks_for_words: Rc::default(),
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -393,8 +393,8 @@ impl PageView {
                         default,
                         ..
                     } => {
-                        self.asks_for_words.set(kind == "prompt");
                         self.dialogs += 1;
+                        self.asks_for_words.set(kind == "prompt");
                         self.dialog = Some((kind, message, default));
                     }
                     FromHelper::DialogClosed { .. } => self.dialog = None,
@@ -939,9 +939,7 @@ impl Render for PageView {
             cx.drop_image(old, Some(window));
         }
         // A dialog the page shows, over it, until the person or an agent answers it.
-        let night = cx.theme().tokens;
         let dialog = self.dialog.as_ref().map(|(kind, message, default)| {
-            let theme = night;
             let words = &words().kit.browser.page_dialog;
             let button =
                 |id: &'static str, label: &'static str, accept: bool, cx: &mut Context<Self>| {

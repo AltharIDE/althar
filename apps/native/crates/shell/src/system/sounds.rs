@@ -69,6 +69,15 @@ pub fn beep() {
     {
         let _ = Command::new("osascript").args(["-e", "beep"]).spawn();
     }
+    #[cfg(windows)]
+    {
+        // SAFETY: takes a number alone: the default beep, played on a thread of the system's.
+        unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(
+                windows_sys::Win32::UI::WindowsAndMessaging::MB_OK,
+            )
+        };
+    }
 }
 
 #[cfg(test)]

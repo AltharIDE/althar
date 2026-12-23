@@ -255,7 +255,16 @@ impl Page {
 
     /// What an element says, in the document's order, as `textContent` reads it.
     fn says(&self, at: usize, out: &mut String) {
-        for said in &self.dom[at].says {
+        let element = &self.dom[at];
+        // Recorded round a component's own part, in no tree of the engine's (a popover's panel, for its inline width):
+        // it says what is drawn in it.
+        if element.says.is_empty() && element.place == observe::Place::default() {
+            let inner: Vec<usize> = (0..self.dom.len())
+                .filter(|&one| self.dom[one].parent == Some(at) && !self.is_span(one))
+                .collect();
+            return self.slot_says(&inner, &element.lines, out);
+        }
+        for said in &element.says {
             match said {
                 observe::Says::Words(words) => out.push_str(words),
                 observe::Says::Element(place) => {
@@ -506,7 +515,9 @@ fn selection_of(field: &Value, all: &serde_json::Map<String, Value>) -> Option<(
                 before += text.encode_utf16().count();
                 continue;
             }
-            let bytes: usize = (child["aria"]["character_lengths"].as_array()?.iter())
+            // An empty line's run says no lengths: the caret is at its start.
+            let lengths = child["aria"]["character_lengths"].as_array();
+            let bytes: usize = (lengths.into_iter().flatten())
                 .take(characters)
                 .filter_map(Value::as_u64)
                 .sum::<u64>() as usize;
@@ -704,7 +715,27 @@ mod tests {
     use althar_kit::observe::{Dom, DomSpan, Says};
     use gpui_kit::Bounds;
 
-    use super::{Block, Page, with_spans};
+    use serde_json::json;
+
+    use super::{Block, Page, selection_of, with_spans};
+
+    #[test]
+    fn a_caret_on_an_empty_last_line_is_after_all_there_is() {
+        let run = |id: &str, aria: serde_json::Value| json!({ "accesskit_id": id, "aria": aria });
+        let all = json!({
+            "one": run("1", json!({ "value": "né\n", "character_lengths": [1, 2, 1] })),
+            "two": run("2", json!({ "value": "" })),
+        });
+        let field = |from: u32, to: &str, at: u32| {
+            json!({
+                "aria": { "text_selection": [["1", from], [to, at]] },
+                "children": ["one", "two"],
+            })
+        };
+        let all = all.as_object().expect("a map");
+        assert_eq!(selection_of(&field(1, "2", 0), all), Some((1, 3)));
+        assert_eq!(selection_of(&field(0, "1", 2), all), Some((0, 2)));
+    }
 
     fn element(place: u32, says: Vec<Says>, parent: Option<usize>) -> Dom {
         Dom {
@@ -782,5 +813,35 @@ mod tests {
         };
         page.know_dom();
         assert_eq!(page.dom_text(0), "Abandoned Undo Later");
+    }
+
+    /// A popover's panel is recorded for its inline width alone, and says nothing itself: its text is what it holds,
+    /// the engine's elements and what GPUI drew beside them.
+    #[test]
+    fn a_part_recorded_for_its_style_alone_says_what_is_drawn_in_it() {
+        let mut panel = element(0, Vec::new(), None);
+        (panel.place, panel.lines) = (Default::default(), 0..3);
+        let mut why = element(0, vec![Says::Words("It stops it.".into())], Some(0));
+        (why.place, why.lines) = ((2, 0), 0..2);
+        // An element of the engine's that holds nothing has no text, whatever its pseudo-elements paint.
+        let mut mark = element(0, Vec::new(), None);
+        (mark.place, mark.lines) = ((3, 0), 3..4);
+        let block = |lines: std::ops::Range<usize>, text: &str| Block {
+            text: text.into(),
+            lines,
+            ..Default::default()
+        };
+        let mut page = Page {
+            dom: with_spans(&[panel, why, mark]),
+            blocks: vec![
+                block(0..2, "It stops it."),
+                block(2..3, "Keep"),
+                block(3..4, "•"),
+            ],
+            ..Default::default()
+        };
+        page.know_dom();
+        assert_eq!(page.dom_text(0), "It stops it. Keep");
+        assert_eq!(page.dom_text(2), "");
     }
 }
