@@ -512,6 +512,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
+111. **An inline-size container has no width of its own** (`taffy`, `gpui`). `container-type: inline-size` contains a box's
+    inline size: what holds it is sized as if the box held nothing, and it takes its width from what holds it or from its
+    own style. Taffy sized it by what it held, so a card with such a foot asked for more room in a row than the web's.
+    `Contain` gains `INLINE_SIZE`, and GPUI's style `contain_inline_size`.
 113. **Words and icons lean** (`gpui`), as CSS's `skewX()` leans them (`Window::with_paint_skew`); a box stays upright.
     And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
     read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its

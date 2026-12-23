@@ -10,13 +10,13 @@ use slotmap::{DefaultKey, SlotMap};
 #[cfg(feature = "block_layout")]
 use crate::block::BlockContext;
 use crate::geometry::{Point, Rect, Size};
-use crate::style::{AvailableSpace, Display, Overflow, Style};
+use crate::style::{AvailableSpace, BoxSizing, Contain, Display, LengthPercentageAuto, Overflow, Style};
 use crate::sys::DefaultCheapStr;
 use crate::tree::traits::LayoutPartialTreeExt as _;
-use crate::util::ResolveOrZero;
+use crate::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use crate::tree::{
     Cache, ClearState, Layout, LayoutContainingBlock, LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, PrintTree,
-    RoundTree, RunMode, TraversePartialTree, TraverseTree,
+    RoundTree, RunMode, SizingMode, TraversePartialTree, TraverseTree,
 };
 use crate::util::debug::{debug_log, debug_log_node};
 use crate::util::sys::{Box, ChildrenVec, Vec, new_const_children_vec, new_vec_with_capacity};
@@ -311,6 +311,7 @@ where
         //
         // If there was no cache match and a new result needs to be computed then that result will be added to the cache
         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
+            let inputs = tree.contained(node_id, inputs);
             let style = &tree.taffy.nodes[node_id.into()].style;
             let waits = style.auto_scrollbars;
             if (waits.x || waits.y) && style.scrollbar_width > 0.0 && tree.child_count(node_id) > 0 {
@@ -334,6 +335,32 @@ where
 
             output
         })
+    }
+
+    /// What a node is laid out by, its width with it where nothing says it and the node says nothing of what it holds
+    /// (`Contain::INLINE_SIZE`): its edges', within its least and its most.
+    fn contained(&self, node_id: NodeId, mut inputs: LayoutInput) -> LayoutInput {
+        let style = &self.taffy.nodes[node_id.into()].style;
+        if !style.contain.contains(Contain::INLINE_SIZE) || inputs.known_dimensions.width.is_some() {
+            return inputs;
+        }
+        let calc = |value: CalcHandle, basis: f32| self.calc(value, basis);
+        let within = inputs.parent_size.width;
+        let edges = style.padding.resolve_or_zero(within, calc) + style.border.resolve_or_zero(within, calc);
+        let edges = edges.left + edges.right;
+        let mut width = edges;
+        if inputs.sizing_mode == SizingMode::InherentSize {
+            // One its style says is worked out as ever.
+            if style.size.width.maybe_resolve(within, calc).is_some() {
+                return inputs;
+            }
+            let added = if style.box_sizing == BoxSizing::ContentBox { edges } else { 0.0 };
+            let bound = |size: LengthPercentageAuto| size.maybe_resolve(within, calc).map(|size: f32| size + added);
+            width = width.maybe_min(bound(style.max_size.width)).maybe_max(bound(style.min_size.width));
+        }
+        inputs.known_dimensions.width = Some(width);
+        inputs.known_dimensions_are_definite.width = false;
+        inputs
     }
 
     /// Lays a node out by its display style, whatever the cache holds.
