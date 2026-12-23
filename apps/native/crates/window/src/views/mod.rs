@@ -270,8 +270,13 @@ pub fn host(cx: &gpui_kit::App) -> Hosted {
 /// Whether a key is another's: a field's being typed in, or what is open over the page's, which Escape closes first. A
 /// screen's keys leave it alone.
 pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
+    althar_kit::primitives::overlaid(window, cx) || typed(window)
+}
+
+/// Whether a key is a field's being typed in, or was taken already. What only looks at the page, as a peek the pointer opened
+/// over a name, keeps no key by this.
+pub fn typed(window: &gpui_kit::Window) -> bool {
     window.default_prevented()
-        || althar_kit::primitives::overlaid(window, cx)
         || window
             .context_stack()
             .iter()

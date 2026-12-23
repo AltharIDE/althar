@@ -59,7 +59,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Live, scope};
 use crate::views::parts;
-use crate::views::{Goes, host, taken};
+use crate::views::{Goes, host, taken, typed};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
@@ -640,7 +640,7 @@ impl ProjectScreen {
         // ⌥↓ and ⌥↑: the next and the last of the code the conversation names.
         if let Some(forward) = steps(keystroke)
             && let Some(talk) = self.talk.clone().filter(|_| shown_of(self.room).talk)
-            && !taken(window, cx)
+            && !typed(window)
         {
             talk.update(cx, |talk, cx| talk.step(forward, cx));
             return true;
