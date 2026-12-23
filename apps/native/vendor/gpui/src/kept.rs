@@ -2302,4 +2302,47 @@ lines"
             over(None, cx);
         }
     }
+
+    /// A list in a part, scrolled past its first rows.
+    struct Listed(crate::ListState);
+
+    impl Render for Listed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let state = self.0.clone();
+            let part = kept("list", (), move |_, _| {
+                let row = |at, _: &mut Window, _: &mut App| {
+                    (div().id(("row", at)).w_full().h(px(50.)))
+                        .on_click(|_, _, _| {})
+                        .into_any_element()
+                };
+                crate::list(state.clone(), row).w_full().h_full()
+            });
+            div().size_full().child(part)
+        }
+    }
+
+    #[gpui::test]
+    fn a_frame_after_one_read_whole_keeps_none_of_the_rows_drawn_out_of_sight_for_it(
+        cx: &mut TestAppContext,
+    ) {
+        let state = crate::ListState::new(20, crate::ListAlignment::Top, px(100.));
+        let listed = state.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Listed(listed));
+        cx.simulate_resize(size(px(100.), px(100.)));
+        state.scroll_to(crate::ListOffset {
+            item_ix: 10,
+            offset_in_item: px(20.),
+        });
+        let mut hit = |whole: bool| {
+            cx.update(|window, cx| {
+                window.keep_painted_text(whole);
+                window.draw(cx).clear(cx);
+                window.rendered_frame.hitboxes.len()
+            })
+        };
+        let seen = hit(false);
+        assert!(hit(true) > seen);
+        assert_eq!(hit(false), seen);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
 }
