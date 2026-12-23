@@ -505,6 +505,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
+114. **A row in a list's overdraw keeps what it kept** (`gpui`). It is only measured there, so what its elements kept went
+    with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
+    where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
+    row is in the overdraw; past it they go, as a page's do.
 
 ### What the patches don't do yet
 

@@ -10078,6 +10078,21 @@ impl Window {
         let _ = self.dispatch_event(event, cx);
     }
 
+    /// How many states elements have used in this frame so far.
+    pub(crate) fn states_used(&self) -> usize {
+        self.next_frame.accessed_element_states.len()
+    }
+
+    /// The states used since [`Self::states_used`] gave `from`.
+    pub(crate) fn states_used_since(&self, from: usize) -> Vec<(GlobalElementId, TypeId)> {
+        self.next_frame.accessed_element_states[from..].to_vec()
+    }
+
+    /// Keeps states for another frame, whose elements aren't in this one.
+    pub(crate) fn keep_states(&mut self, states: &[(GlobalElementId, TypeId)]) {
+        (self.next_frame.accessed_element_states).extend_from_slice(states);
+    }
+
     #[inline(never)]
     fn take_element_state(
         &mut self,
