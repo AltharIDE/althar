@@ -410,10 +410,23 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     content is wider at its narrowest than its track, stood at its own width and as tall as at the track's.
 80. **A click in a Mac's scrollbar goes there where the person has set it so** (`gpui`, `gpui_platform_macos`). "Click in
     the scroll bar to" is read as the bar is pressed (`Platform::scrollbars_jump`); Option does the other, as in Chromium.
-81. **A box scrolls to the end of what it holds** (`gpui`, `taffy`). How far a box scrolled was the span of what it held, so
+81. **A window's picture on Linux is the renderer's own** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_linux`).
+    `Window::render_to_image` is there in a release on Linux too, on X11 and Wayland: the last frame is drawn again into a
+    texture and read back, as on a Mac. Wayland gives an app no picture of its window without asking the person, and X11,
+    where nothing composites the screen, one with what lies over it.
+82. **What fades as one over one colour keeps no copy** (`gpui`). Patch 73 kept a copy of what is under a faded group.
+    Under a view that fades in is its window's ground, one colour: that colour laid over it, as opaque as it isn't, gives
+    the same pixels. The ten tasks' screen holds 8 MB less for it than with the copy, on Linux.
+83. **A box scrolls to the end of what it holds** (`gpui`, `taffy`). How far a box scrolled was the span of what it held, so
     a wash standing over its top and left made it scroll, and the margin before its first child was lost from its end. It
     is where the furthest of them ends now, with its margin and the box's padding (`TaffyTree::scroll_range`); less than
     half a pixel makes no scrollbar.
+84. **Full screen asked for as a Mac's window moves is done once it has** (`gpui_platform_macos`). AppKit hears no
+    `toggleFullScreen:` while it takes a window into full screen or out of it: a second press was lost. It is kept, and asked
+    again as the first is done, as Electron does.
+85. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
+    out or painted, which is where what goes by a measured size asks for it: after the window changed size, a container
+    query or a line cut to its room kept the last size's until something else drew. The next frame draws it now.
 
 ### What the patches don't do yet
 

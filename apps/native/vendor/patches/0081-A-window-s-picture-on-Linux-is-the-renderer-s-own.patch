@@ -1,0 +1,419 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 23:50:16 +0000
+Subject: [PATCH 81/85] A window's picture on Linux is the renderer's own
+
+`Window::render_to_image` is there in a release on Linux too, on X11 and Wayland:
+the last frame is drawn again into a texture and read back, as on a Mac. The
+system gives an app no picture of its window on Wayland without asking the
+person, and on X11 one of what lies over it where nothing composites.
+---
+ gpui/src/platform.rs                          |  10 +-
+ gpui/src/window.rs                            |   7 +-
+ gpui_platform_linux/Cargo.toml                |   4 +
+ .../src/linux/wayland/window.rs               |   8 +
+ gpui_platform_linux/src/linux/x11/window.rs   |   8 +
+ gpui_renderer_wgpu/Cargo.toml                 |   3 -
+ gpui_renderer_wgpu/src/wgpu_renderer.rs       | 249 +++++++++++-------
+ 7 files changed, 181 insertions(+), 108 deletions(-)
+
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 1cfe35e..8b7598a 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -59,7 +59,8 @@ use gpui_util::collections::FxHashMap;
+     test,
+     feature = "test-support",
+     feature = "bench-support",
+-    target_os = "macos"
++    target_os = "macos",
++    target_os = "linux"
+ ))]
+ use image::RgbaImage;
+ use image::{DynamicImage, Frame};
+@@ -1579,7 +1580,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     /// Renders the given scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
++    #[cfg(any(
++        test,
++        feature = "test-support",
++        target_os = "macos",
++        target_os = "linux"
++    ))]
+     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
+         anyhow::bail!("render_to_image not implemented for this platform")
+     }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 4e3dc77..c467c02 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3844,7 +3844,12 @@ impl Window {
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
++    #[cfg(any(
++        test,
++        feature = "test-support",
++        target_os = "macos",
++        target_os = "linux"
++    ))]
+     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
+         self.platform_window
+             .render_to_image(&self.rendered_frame.scene)
+diff --git a/gpui_platform_linux/Cargo.toml b/gpui_platform_linux/Cargo.toml
+index 58286d2..c3b52ec 100644
+--- a/gpui_platform_linux/Cargo.toml
++++ b/gpui_platform_linux/Cargo.toml
+@@ -136,6 +136,10 @@ package = "gpui_util"
+ version = "=0.3.0"
+ package = "gpui_http_client"
+ 
++[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.image]
++version = "0.25.1"
++default-features = false
++
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.libc]
+ version = "0.2"
+ 
+diff --git a/gpui_platform_linux/src/linux/wayland/window.rs b/gpui_platform_linux/src/linux/wayland/window.rs
+index d3df641..dedfa96 100644
+--- a/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -2117,6 +2117,14 @@ impl PlatformWindow for WaylandWindow {
+         self.0.schedule_frame();
+     }
+ 
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        let mut state = self.borrow_mut();
++        let Some(renderer) = &mut state.renderer else {
++            anyhow::bail!("the window has nothing to draw with");
++        };
++        renderer.render_to_image(scene)
++    }
++
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+         self.borrow()
+             .renderer
+diff --git a/gpui_platform_linux/src/linux/x11/window.rs b/gpui_platform_linux/src/linux/x11/window.rs
+index f86d609..348cb85 100644
+--- a/gpui_platform_linux/src/linux/x11/window.rs
++++ b/gpui_platform_linux/src/linux/x11/window.rs
+@@ -1812,6 +1812,14 @@ impl PlatformWindow for X11Window {
+         }
+     }
+ 
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        let mut state = self.0.state.borrow_mut();
++        let Some(renderer) = &mut state.renderer else {
++            anyhow::bail!("the window has nothing to draw with");
++        };
++        renderer.render_to_image(scene)
++    }
++
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+         self.0
+             .state
+diff --git a/gpui_renderer_wgpu/Cargo.toml b/gpui_renderer_wgpu/Cargo.toml
+index 6d39194..4f51dfb 100644
+--- a/gpui_renderer_wgpu/Cargo.toml
++++ b/gpui_renderer_wgpu/Cargo.toml
+@@ -29,13 +29,11 @@ resolver = "2"
+ [features]
+ bench-support = [
+     "gpui/bench-support",
+-    "dep:image",
+ ]
+ default = []
+ font-kit = ["dep:font-kit"]
+ test-support = [
+     "gpui/test-support",
+-    "dep:image",
+ ]
+ 
+ [lib]
+@@ -94,7 +92,6 @@ features = [
+     "tiff",
+     "webp",
+ ]
+-optional = true
+ default-features = false
+ 
+ [dependencies.itertools]
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index 60bbb4e..2ca7fd9 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1179,6 +1179,40 @@ impl WgpuRenderer {
+         }
+         true
+     }
++
++    /// Draws `scene` as the window shows it into a texture of its own, and reads it back: the window's own surface isn't
++    /// touched, nor the system asked for it.
++    #[cfg(not(target_family = "wasm"))]
++    pub fn render_to_image(&mut self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        let RendererState::Ready { core, .. } = &mut self.state else {
++            anyhow::bail!("the window has nothing to draw with");
++        };
++        let texture = core
++            .resources
++            .device
++            .create_texture(&wgpu::TextureDescriptor {
++                label: Some("window_picture"),
++                size: wgpu::Extent3d {
++                    width: self.surface_config.width,
++                    height: self.surface_config.height,
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: core.target_format,
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
++                view_formats: &[],
++                texture_binding_view_dimension: None,
++            });
++        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
++        let size = Size {
++            width: DevicePixels(texture.width() as i32),
++            height: DevicePixels(texture.height() as i32),
++        };
++        core.render_frame(scene, &view, size, wgpu::Color::TRANSPARENT, None)?;
++        core.read_texture(&texture)
++    }
+ }
+ 
+ impl WgpuRendererCore {
+@@ -1336,6 +1370,117 @@ impl WgpuRendererCore {
+         &mut self.resources
+     }
+ 
++    /// Copies a texture drawn into back to the CPU, by its own dimensions, so the copy can never disagree with what was
++    /// rendered. Blocks until the GPU has drawn it.
++    #[cfg(not(target_family = "wasm"))]
++    fn read_texture(&self, texture: &wgpu::Texture) -> anyhow::Result<image::RgbaImage> {
++        anyhow::ensure!(
++            matches!(
++                texture.format(),
++                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
++            ),
++            "no picture is read from {:?}",
++            texture.format()
++        );
++        let width = texture.width();
++        let height = texture.height();
++        let bytes_per_row = width
++            .checked_mul(4)
++            .ok_or_else(|| anyhow::anyhow!("render target row size overflowed"))?;
++        let padded_bytes_per_row = bytes_per_row
++            .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
++            .ok_or_else(|| anyhow::anyhow!("padded row size overflowed"))?;
++        let buffer_size = u64::from(padded_bytes_per_row)
++            .checked_mul(u64::from(height))
++            .ok_or_else(|| anyhow::anyhow!("readback buffer size overflowed"))?;
++        anyhow::ensure!(
++            buffer_size <= self.resources.device.limits().max_buffer_size,
++            "readback buffer size {buffer_size} exceeds maximum buffer size {}",
++            self.resources.device.limits().max_buffer_size
++        );
++        let readback_buffer = self
++            .resources
++            .device
++            .create_buffer(&wgpu::BufferDescriptor {
++                label: Some("readback_buffer"),
++                size: buffer_size,
++                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
++                mapped_at_creation: false,
++            });
++        let mut encoder =
++            self.resources
++                .device
++                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
++                    label: Some("readback_encoder"),
++                });
++        encoder.copy_texture_to_buffer(
++            wgpu::TexelCopyTextureInfo {
++                texture,
++                mip_level: 0,
++                origin: wgpu::Origin3d::ZERO,
++                aspect: wgpu::TextureAspect::All,
++            },
++            wgpu::TexelCopyBufferInfo {
++                buffer: &readback_buffer,
++                layout: wgpu::TexelCopyBufferLayout {
++                    offset: 0,
++                    bytes_per_row: Some(padded_bytes_per_row),
++                    rows_per_image: Some(height),
++                },
++            },
++            wgpu::Extent3d {
++                width,
++                height,
++                depth_or_array_layers: 1,
++            },
++        );
++        let submission = self
++            .resources
++            .queue
++            .submit(std::iter::once(encoder.finish()))
++            .context("readback submission did not start")?;
++        let (sender, receiver) = std::sync::mpsc::channel();
++        readback_buffer
++            .slice(..)
++            .map_async(wgpu::MapMode::Read, move |result| {
++                if sender.send(result).is_err() {
++                    log::error!("readback receiver was dropped before mapping completed");
++                }
++            });
++        self.resources
++            .device
++            .poll(wgpu::PollType::Wait {
++                submission_index: Some(submission),
++                timeout: Some(std::time::Duration::from_secs(30)),
++            })
++            .map_err(|error| anyhow::anyhow!("Failed to wait for rendering: {error}"))?;
++        receiver
++            .recv_timeout(std::time::Duration::from_secs(30))
++            .map_err(|error| anyhow::anyhow!("Failed to receive mapping result: {error}"))?
++            .map_err(|error| anyhow::anyhow!("Failed to map readback buffer: {error}"))?;
++        let mapped_data = readback_buffer.slice(..).get_mapped_range()?;
++        let pixel_capacity = usize::try_from(u64::from(bytes_per_row) * u64::from(height))
++            .map_err(|_| anyhow::anyhow!("image size exceeds addressable memory"))?;
++        let mut pixels = Vec::with_capacity(pixel_capacity);
++        for row in mapped_data
++            .chunks_exact(padded_bytes_per_row as usize)
++            .take(height as usize)
++        {
++            pixels.extend_from_slice(&row[..bytes_per_row as usize]);
++        }
++        drop(mapped_data);
++        readback_buffer.unmap();
++
++        if texture.format() == wgpu::TextureFormat::Bgra8Unorm {
++            for pixel in pixels.chunks_exact_mut(4) {
++                pixel.swap(0, 2);
++            }
++        }
++
++        image::RgbaImage::from_raw(width, height, pixels)
++            .ok_or_else(|| anyhow::anyhow!("Failed to create image from pixel data"))
++    }
++
+     fn render_frame(
+         &mut self,
+         scene: &Scene,
+@@ -2756,109 +2901,9 @@ impl WgpuHeadlessRenderer {
+             .render_target
+             .as_ref()
+             .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+-        let width = target.texture.width();
+-        let height = target.texture.height();
+-        let bytes_per_row = width
+-            .checked_mul(4)
+-            .ok_or_else(|| anyhow::anyhow!("Headless render target row size overflowed"))?;
+-        let padded_bytes_per_row = bytes_per_row
+-            .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+-            .ok_or_else(|| anyhow::anyhow!("Headless padded row size overflowed"))?;
+-        let buffer_size = u64::from(padded_bytes_per_row)
+-            .checked_mul(u64::from(height))
+-            .ok_or_else(|| anyhow::anyhow!("Headless readback buffer size overflowed"))?;
+-        anyhow::ensure!(
+-            buffer_size <= self.core.resources.device.limits().max_buffer_size,
+-            "Headless readback buffer size {buffer_size} exceeds maximum buffer size {}",
+-            self.core.resources.device.limits().max_buffer_size
+-        );
+-        let readback_buffer = self
+-            .core
+-            .resources
+-            .device
+-            .create_buffer(&wgpu::BufferDescriptor {
+-                label: Some("headless_readback_buffer"),
+-                size: buffer_size,
+-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+-                mapped_at_creation: false,
+-            });
+-        let mut encoder =
+-            self.core
+-                .resources
+-                .device
+-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+-                    label: Some("headless_readback_encoder"),
+-                });
+-        encoder.copy_texture_to_buffer(
+-            wgpu::TexelCopyTextureInfo {
+-                texture: &target.texture,
+-                mip_level: 0,
+-                origin: wgpu::Origin3d::ZERO,
+-                aspect: wgpu::TextureAspect::All,
+-            },
+-            wgpu::TexelCopyBufferInfo {
+-                buffer: &readback_buffer,
+-                layout: wgpu::TexelCopyBufferLayout {
+-                    offset: 0,
+-                    bytes_per_row: Some(padded_bytes_per_row),
+-                    rows_per_image: Some(height),
+-                },
+-            },
+-            wgpu::Extent3d {
+-                width,
+-                height,
+-                depth_or_array_layers: 1,
+-            },
+-        );
+-        let submission = self
+-            .core
+-            .resources
+-            .queue
+-            .submit(std::iter::once(encoder.finish()))
+-            .context("headless readback submission did not start")?;
+-        let (sender, receiver) = std::sync::mpsc::channel();
+-        readback_buffer
+-            .slice(..)
+-            .map_async(wgpu::MapMode::Read, move |result| {
+-                if sender.send(result).is_err() {
+-                    log::error!("Headless readback receiver was dropped before mapping completed");
+-                }
+-            });
+-        self.core
+-            .resources
+-            .device
+-            .poll(wgpu::PollType::Wait {
+-                submission_index: Some(submission),
+-                timeout: Some(std::time::Duration::from_secs(30)),
+-            })
+-            .map_err(|error| anyhow::anyhow!("Failed to wait for headless rendering: {error}"))?;
+-        receiver
+-            .recv_timeout(std::time::Duration::from_secs(30))
+-            .map_err(|error| anyhow::anyhow!("Failed to receive headless mapping result: {error}"))?
+-            .map_err(|error| anyhow::anyhow!("Failed to map headless readback buffer: {error}"))?;
++        let image = self.core.read_texture(&target.texture)?;
+         self.check_gpu_errors()?;
+-
+-        let mapped_data = readback_buffer.slice(..).get_mapped_range()?;
+-        let pixel_capacity = usize::try_from(u64::from(bytes_per_row) * u64::from(height))
+-            .map_err(|_| anyhow::anyhow!("Headless image size exceeds addressable memory"))?;
+-        let mut pixels = Vec::with_capacity(pixel_capacity);
+-        for row in mapped_data
+-            .chunks_exact(padded_bytes_per_row as usize)
+-            .take(height as usize)
+-        {
+-            pixels.extend_from_slice(&row[..bytes_per_row as usize]);
+-        }
+-        drop(mapped_data);
+-        readback_buffer.unmap();
+-
+-        if self.core.target_format == wgpu::TextureFormat::Bgra8Unorm {
+-            for pixel in pixels.chunks_exact_mut(4) {
+-                pixel.swap(0, 2);
+-            }
+-        }
+-
+-        image::RgbaImage::from_raw(width, height, pixels)
+-            .ok_or_else(|| anyhow::anyhow!("Failed to create image from headless pixel data"))
++        Ok(image)
+     }
+ }
+ 

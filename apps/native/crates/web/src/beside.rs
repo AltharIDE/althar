@@ -29,7 +29,7 @@ use crate::cookies::{
 use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
 use crate::drive::PACE;
 use crate::drive::logs::{CAPACITY, LogKind, Logs, logs_of};
-use crate::drive::words::{PageDialog, Place, dialog_of};
+use crate::drive::words::{DialogType, PageDialog, Place, dialog_of};
 use crate::driven::Desk;
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::tunnels::{Tunnels, target_of};
@@ -152,18 +152,21 @@ pub(crate) struct Held {
 pub(crate) struct Asleep {
     pub(crate) url: String,
     pub(crate) title: String,
+    /// The size it was laid out at, and where its log stood: a mark an agent holds goes on from there.
     pub(crate) viewport: Viewport,
-    /// Where its log had got to: what it says once awake is counted on from there.
     pub(crate) mark: u64,
+    /// It didn't go to sleep: what drew it stopped, which its bar says until it is loaded again.
+    pub(crate) stopped: bool,
 }
 
 impl Asleep {
-    fn of(standing: &Standing, logs: &Logs) -> Asleep {
+    fn of(standing: &Standing, mark: u64) -> Asleep {
         Asleep {
             url: standing.url.clone(),
             title: standing.title.clone(),
             viewport: standing.viewport,
-            mark: logs.mark(),
+            mark,
+            stopped: false,
         }
     }
 }
@@ -202,6 +205,8 @@ pub struct Beside {
     tabbed: Arc<Mutex<HashSet<String>>>,
     /// How many times each owner's page was opened: what a page kept is thrown away only where none was opened since.
     opens: Arc<Mutex<HashMap<String, u64>>>,
+    /// Althar is quitting: agents drive no page any more.
+    quitting: Arc<AtomicBool>,
 }
 
 pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -224,6 +229,7 @@ impl Beside {
             keep: Arc::default(),
             tabbed: Arc::default(),
             opens: Arc::default(),
+            quitting: Arc::default(),
         }
     }
 
@@ -282,6 +288,15 @@ impl Beside {
     /// Whether Althar has a window open: agents drive a page only while it does.
     pub fn set_window(&self, open: bool) {
         self.windowless.store(!open, Ordering::SeqCst);
+    }
+
+    /// Althar is quitting: a call of an agent's hears that the page is going.
+    pub fn set_quitting(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_quitting(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst)
     }
 
     pub(crate) fn has_window(&self) -> bool {
@@ -393,6 +408,20 @@ impl Beside {
             page: held.page,
             title: standing.title.clone(),
         }));
+        // One it asks already waits for whoever comes to see it.
+        if let Some(asks) = &standing.dialog {
+            let _ = tell.send(PageEvent::Said(FromHelper::Dialog {
+                page: held.page,
+                kind: match asks.r#type {
+                    DialogType::Alert => "alert",
+                    DialogType::Confirm => "confirm",
+                    DialogType::Prompt => "prompt",
+                }
+                .to_owned(),
+                message: asks.message.clone(),
+                default: asks.default_prompt.clone(),
+            }));
+        }
         drop(standing);
         locked(&held.watchers).push(tell);
         Some((held.page, heard))
@@ -486,8 +515,9 @@ impl Beside {
         let asleep = locked(&self.asleep).get(owner).cloned();
         if let (true, Some(asleep), Some(named)) = (shown, asleep, owner_of_str(owner))
             && self.page_of(owner).is_none()
+            && let Ok((page, standing)) = self.wake(&named, &asleep)
         {
-            let _ = self.wake(&named, &asleep);
+            self.emulates(page, standing);
         }
         let told = locked(&self.pages).get_mut(owner).map(|held| {
             if held.shown && !shown {
@@ -499,8 +529,36 @@ impl Beside {
         // Hidden, a page draws nothing and its timers slow, as a hidden view's in Electron.
         if let Some(page) = told {
             self.web.send(ToHelper::Shown { page, shown });
+            if !shown {
+                self.unseen(owner, page);
+            }
         }
         self.sleep();
+    }
+
+    /// Lays a page no conversation shows out at its viewport's own size, whole, for an agent to read and picture
+    /// (pages.ts's `unseen`); shown again, its view says the size it has there.
+    fn unseen(&self, owner: &str, page: PageId) {
+        let Some((_, standing)) = self.held(owner) else {
+            return;
+        };
+        let size = {
+            let mut standing = locked(&standing);
+            standing.scale = 1.0;
+            device_of(standing.viewport).map_or(UNSHOWN, |device| {
+                (device.width as u32, device.height as u32)
+            })
+        };
+        self.web.resize(page, size.0, size.1, 1.0);
+        self.emulates(page, standing);
+    }
+
+    /// Emulates its viewport on a thread of its own: it asks the page's DevTools.
+    fn emulates(&self, page: PageId, standing: Arc<Mutex<Standing>>) {
+        let beside = self.clone();
+        std::thread::spawn(move || {
+            let _ = beside.emulate(page, &standing);
+        });
     }
 
     /// Whether an owner's page is asleep.
@@ -521,9 +579,9 @@ impl Beside {
         let sleeping = hidden.len().saturating_sub(KEPT_HIDDEN);
         for (owner, _) in hidden.into_iter().take(sleeping) {
             if let Some(held) = pages.remove(&owner) {
-                let standing = locked(&held.standing);
-                locked(&self.asleep).insert(owner, Asleep::of(&standing, &locked(&held.logs)));
-                drop(standing);
+                let mark = locked(&held.logs).mark();
+                let kept = Asleep::of(&locked(&held.standing), mark);
+                locked(&self.asleep).insert(owner, kept);
                 self.web.close(held.page);
             }
         }
@@ -537,13 +595,14 @@ impl Beside {
         page: PageId,
         standing: &Arc<Mutex<Standing>>,
     ) -> Result<(), String> {
-        let (viewport, scale, was_mobile, emulating) = {
+        let (viewport, scale, was_mobile, emulating, pointing) = {
             let standing = locked(standing);
             (
                 standing.viewport,
                 standing.scale,
                 standing.mobile,
                 standing.emulating.clone(),
+                standing.pointing,
             )
         };
         let device = device_of(viewport);
@@ -601,7 +660,8 @@ impl Beside {
         )?;
         devtools.call(
             "Emulation.setEmitTouchEventsForMouse",
-            json!({ "enabled": device.mobile, "configuration": "mobile" }),
+            // The person points with a mouse, on a phone's viewport too.
+            json!({ "enabled": device.mobile && !pointing, "configuration": "mobile" }),
             within,
         )?;
         let chrome = version["product"]
@@ -646,14 +706,13 @@ impl Beside {
                 return false;
             }
             held.works += 1;
-            let changed = std::mem::replace(&mut held.working, working) != working;
-            if changed {
-                self.web.send(ToHelper::Working {
-                    page: held.page,
-                    working,
-                });
+            let told = std::mem::replace(&mut held.working, working) != working;
+            // A page that asks to stay is left as an agent acts on it; the person's own leaving is the page's to stop.
+            if told {
+                let page = held.page;
+                self.web.send(ToHelper::Working { page, working });
             }
-            changed
+            told
         });
         if told {
             self.changed(owner);
@@ -700,7 +759,26 @@ impl Beside {
     /// How an owner's page stands, as its bar shows it; `None` where none is open.
     pub fn state(&self, owner: &str) -> Option<PageState> {
         let pages = locked(&self.pages);
-        let held = pages.get(owner)?;
+        let Some(held) = pages.get(owner) else {
+            let asleep = locked(&self.asleep);
+            let stopped = asleep.get(owner).filter(|asleep| asleep.stopped)?;
+            return Some(PageState {
+                address: if stopped.url == BLANK {
+                    String::new()
+                } else {
+                    stopped.url.clone()
+                },
+                title: stopped.title.clone(),
+                loading: false,
+                back: false,
+                forward: false,
+                viewport: stopped.viewport,
+                line: Some(Line::Gone),
+                working: false,
+                pointing: false,
+                preview_files: None,
+            });
+        };
         let standing = locked(&held.standing);
         Some(PageState {
             address: if standing.url == BLANK {
@@ -778,6 +856,14 @@ impl Beside {
     /// Sends an owner's page back, forward, to load again or to stop loading (pages.ts's `going`).
     pub fn person_move(&self, owner: &str, to: PageMove) {
         let Some((page, standing)) = self.held(owner) else {
+            // What drew it stopped: loaded again, it opens where it was.
+            let stopped = locked(&self.asleep)
+                .get(owner)
+                .is_some_and(|asleep| asleep.stopped);
+            if stopped && to == PageMove::Reload {
+                self.shown(owner, true);
+                self.tell(owner, self.page_of(owner));
+            }
             return;
         };
         let to = match to {
@@ -948,43 +1034,42 @@ impl Beside {
         owner: &Owner,
         url: &str,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
-        self.open_from(owner, url, Viewport::Fit, 0)
+        self.open_from(owner, url, None)
     }
 
-    /// Opens a page asleep where it was: its address, the viewport it was laid out at, and its log counted on.
+    /// Opens a page that slept where it was, its log going on from where it stood; its viewport is emulated by who wakes it.
     pub(crate) fn wake(
         &self,
         owner: &Owner,
         asleep: &Asleep,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
-        let woken = self.open_from(owner, &asleep.url, asleep.viewport, asleep.mark)?;
-        if asleep.viewport != Viewport::Fit {
-            // Off the caller's thread, which may be the window's: it asks the page's DevTools.
-            let (beside, page, standing) = (self.clone(), woken.0, woken.1.clone());
-            std::thread::spawn(move || beside.emulate(page, &standing));
-        }
-        Ok(woken)
+        self.open_from(owner, &asleep.url, Some(asleep))
     }
 
     fn open_from(
         &self,
         owner: &Owner,
         url: &str,
-        viewport: Viewport,
-        mark: u64,
+        woke: Option<&Asleep>,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
         *locked(&self.opens).entry(owner.id.clone()).or_default() += 1;
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),
             loading: url != BLANK,
-            viewport,
             scale: 1.0,
+            viewport: woke.map_or(Viewport::Fit, |woke| woke.viewport),
             ..Standing::default()
         }));
         let watchers: Arc<Mutex<Vec<Sender<PageEvent>>>> = Arc::default();
         let newest: Arc<Mutex<Option<PageEvent>>> = Arc::default();
-        let logs = Arc::new(Mutex::new(logs_of(CAPACITY, mark)));
+        let logs = Arc::new(Mutex::new(logs_of(
+            CAPACITY,
+            woke.map_or(0, |woke| woke.mark),
+        )));
         let desk = Arc::new(Desk::of(self.folder_of(&owner.id)));
+        if woke.is_some() {
+            desk.sleeps();
+        }
         let asked_to_stay = desk.clone();
         desk.shows(url);
         let (keep, kept) = (
@@ -994,6 +1079,7 @@ impl Beside {
         let (pages, asleep) = (self.pages.clone(), self.asleep.clone());
         let outside = self.outside.clone();
         let owner_id = owner.id.clone();
+        let relaxes = self.clone();
         // The folder Electron's partition kept it in (`task-<hex>`), so what a page kept is found the same way.
         let profile = partition_of(owner)
             .trim_start_matches("persist:")
@@ -1058,8 +1144,13 @@ impl Beside {
                         PageEvent::Said(FromHelper::AskedToStay { .. }) => {
                             asked_to_stay.left_unsaved.store(true, Ordering::SeqCst);
                         }
-                        PageEvent::Said(FromHelper::DialogClosed { .. }) => {
-                            locked(&keep).dialog = None
+                        PageEvent::Said(FromHelper::DialogClosed { page }) => {
+                            let mut standing = locked(&keep);
+                            let answered = standing.dialog.take().is_some();
+                            // An agent's answer gives the page its focus back itself.
+                            if answered {
+                                relaxes.relax(*page, standing.mobile && !standing.pointing);
+                            }
                         }
                         PageEvent::Said(FromHelper::Failed { words, url, .. }) => {
                             locked(&keep).line = Some(Line::Failed { host: host_of(url) });
@@ -1074,16 +1165,6 @@ impl Beside {
                                 });
                                 standing.download = offered.clone();
                             }
-                            let to = if offered.is_some() {
-                                ", offered to the person's browser"
-                            } else {
-                                ""
-                            };
-                            locked(logs).add(
-                                LogKind::Network,
-                                "warning",
-                                &format!("a download of {name} was refused{to}"),
-                            );
                         }
                         PageEvent::Said(FromHelper::Refused { url, why, .. }) => {
                             let refusal = [Refusal::File, Refusal::Scheme, Refusal::Address]
@@ -1092,11 +1173,6 @@ impl Beside {
                             if let (Some(refusal), false) = (refusal, url == BLANK) {
                                 locked(&keep).line = Some(Line::Refused(refusal));
                             }
-                            locked(logs).add(
-                                LogKind::Network,
-                                "error",
-                                &format!("{url}: refused, {why}"),
-                            );
                         }
                         PageEvent::Said(FromHelper::Fetched {
                             method,
@@ -1160,11 +1236,12 @@ impl Beside {
                                 pages.remove(&owner_id);
                                 // The whole helper went, not the page: it opens again where it was, as one asleep does.
                                 if matches!(event, PageEvent::Gone) {
-                                    let standing = locked(&keep);
-                                    locked(&asleep).insert(
-                                        owner_id.clone(),
-                                        Asleep::of(&standing, &locked(logs)),
-                                    );
+                                    let mark = locked(logs).mark();
+                                    let kept = Asleep {
+                                        stopped: true,
+                                        ..Asleep::of(&locked(&keep), mark)
+                                    };
+                                    locked(&asleep).insert(owner_id.clone(), kept);
                                 }
                             }
                         }
@@ -1203,7 +1280,8 @@ impl Beside {
                                 locked(&told)
                                     .retain(|watcher| watcher.send(PageEvent::Changed).is_ok());
                             }
-                            locked(&logs).add(LogKind::Console, level, text);
+                            let from = source_words(&entry["url"], &entry["lineNumber"]);
+                            locked(&logs).add(LogKind::Console, level, &format!("{text}{from}"));
                         }
                         Some("Page.frameNavigated") => {
                             let frame = &event["params"]["frame"];
@@ -1228,7 +1306,10 @@ impl Beside {
                                         .unwrap_or_else(|| arg["value"].to_string())
                                 })
                                 .collect();
-                            locked(&logs).add(LogKind::Console, &level, &text.join(" "));
+                            let at = &event["params"]["stackTrace"]["callFrames"][0];
+                            let from = source_words(&at["url"], &at["lineNumber"]);
+                            let said = format!("{}{from}", text.join(" "));
+                            locked(&logs).add(LogKind::Console, &level, &said);
                         }
                         Some("Runtime.exceptionThrown") => {
                             let details = &event["params"]["exceptionDetails"];
@@ -1236,7 +1317,8 @@ impl Beside {
                                 .as_str()
                                 .or(details["text"].as_str())
                                 .unwrap_or("");
-                            locked(&logs).add(LogKind::Console, "error", text);
+                            let from = source_words(&details["url"], &details["lineNumber"]);
+                            locked(&logs).add(LogKind::Console, "error", &format!("{text}{from}"));
                         }
                         _ => {}
                     }
@@ -1271,6 +1353,41 @@ impl Beside {
     }
 }
 
+impl Beside {
+    /// Gives a page the focus an agent's action emulated back, and a touch screen its mouse, once the dialog that held it
+    /// is answered.
+    fn relax(&self, page: PageId, touch: bool) {
+        let Some(devtools) = self.web.devtools(page) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let within = Duration::from_secs(10);
+            let focus = json!({ "enabled": false });
+            let _ = devtools.call("Emulation.setFocusEmulationEnabled", focus, within);
+            if touch {
+                let touches = json!({ "enabled": true, "configuration": "mobile" });
+                let _ = devtools.call("Emulation.setEmitTouchEventsForMouse", touches, within);
+            }
+        });
+    }
+}
+
+/// Where a console message came from, as a line of a file: ` (app.js:12)`; nothing for a message with no place
+/// (pages.ts's `sourceWords`). DevTools counts lines from 0.
+fn source_words(source: &Value, line: &Value) -> String {
+    let source = source.as_str().unwrap_or("");
+    let file = (source.split(['?', '#']).next())
+        .and_then(|path| path.rsplit('/').find(|part| !part.is_empty()))
+        .unwrap_or("");
+    if file.is_empty() || source.starts_with("about:") {
+        return String::new();
+    }
+    match line.as_u64() {
+        Some(line) => format!(" ({file}:{})", line + 1),
+        None => format!(" ({file})"),
+    }
+}
+
 /// Waits for a load past `before` to end, as long as one may take: whether one did.
 pub(crate) fn arrived(standing: &Mutex<Standing>, before: u64) -> bool {
     let started = Instant::now();
@@ -1295,6 +1412,18 @@ fn page_in(event: &PageEvent) -> Option<PageId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_the_line_of_the_file_a_console_message_came_from() {
+        let said = |url: &str, line: Value| source_words(&json!(url), &line);
+        assert_eq!(
+            said("http://localhost/js/app.js?v=2", json!(11)),
+            " (app.js:12)"
+        );
+        assert_eq!(said("http://localhost/", Value::Null), " (localhost)");
+        assert_eq!(said("about:blank", json!(3)), "");
+        assert_eq!(said("", json!(3)), "");
+    }
 
     /// Settings' Clear all: what every page kept goes, those of a launch before this one among them, and nothing else.
     #[test]

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 22:18:34 +0000
-Subject: [PATCH 77/81] What fades as one is drawn into the window's own
+Subject: [PATCH 77/85] What fades as one is drawn into the window's own
  texture where it can be copied from
 
 A frame with a faded group was drawn into a texture as large as the window, and that copied to the window. The

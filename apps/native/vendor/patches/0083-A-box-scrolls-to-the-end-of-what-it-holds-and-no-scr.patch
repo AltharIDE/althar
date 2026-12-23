@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 22:52:35 +0000
-Subject: [PATCH 81/81] A box scrolls to the end of what it holds, and no
+Subject: [PATCH 83/85] A box scrolls to the end of what it holds, and no
  scrollbar says otherwise
 
 ---
@@ -127,10 +127,10 @@ index 3eef310..f8fc285 100644
      pub fn scrollbar_room(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
          let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 4e3dc77..8efbf09 100644
+index c467c02..c306c97 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -7041,6 +7041,14 @@ impl Window {
+@@ -7046,6 +7046,14 @@ impl Window {
          )
      }
  
