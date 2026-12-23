@@ -102,6 +102,15 @@ pub struct Scene {
     pub strips: Vec<BackdropStrip>,
 }
 
+/// See [`Scene::paints_through`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PaintedThrough {
+    turn: Option<TransformationMatrix>,
+    fades: Vec<Fade>,
+    ink: Option<Ink>,
+    clip: Option<RoundedClip>,
+}
+
 /// What fades as one, as CSS's `opacity` and `mask-image` have it: as opaque as `opacity`, and along `fade`.
 #[derive(Clone, Debug)]
 pub(crate) struct FadedGroup {
@@ -139,7 +148,7 @@ struct Drawn {
 }
 
 /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Ink {
     /// Where each stop is, in order, and its colour, the channels times the alpha.
     pub(crate) stops: SmallVec<[(f32, [f32; 4]); 5]>,
@@ -194,7 +203,7 @@ impl Ink {
 }
 
 /// How opaque what is painted is along one axis of the window, in device pixels: a linear mask.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fade {
     /// Down the window, else across it.
     pub(crate) down: bool,
@@ -1042,6 +1051,27 @@ impl Scene {
                 order,
                 ..native_view
             }),
+        }
+    }
+
+    /// What turns, fades, tints and cuts what is inserted now, as it is inserted: what is replayed keeps what did as it was
+    /// drawn.
+    pub(crate) fn paints_through(&self) -> PaintedThrough {
+        PaintedThrough {
+            turn: self.turn,
+            fades: self.fades.clone(),
+            ink: self.ink.clone(),
+            clip: self.clip,
+        }
+    }
+
+    /// Has what is inserted from now on turned, faded, tinted and cut by `through`; what did before.
+    pub(crate) fn paint_through(&mut self, through: PaintedThrough) -> PaintedThrough {
+        PaintedThrough {
+            turn: std::mem::replace(&mut self.turn, through.turn),
+            fades: std::mem::replace(&mut self.fades, through.fades),
+            ink: std::mem::replace(&mut self.ink, through.ink),
+            clip: std::mem::replace(&mut self.clip, through.clip),
         }
     }
 
@@ -2346,7 +2376,7 @@ impl From<Backdrop> for Primitive {
 }
 
 /// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RoundedClip {
     pub(crate) rounding: Rounding,
     pub(crate) depth: usize,
