@@ -673,6 +673,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
     on the main thread alone.
 
+146. **Words are dragged in from another app, and Linux has its primary selection** (`gpui`, `gpui-base`, and each
+     `gpui_platform_*`). Only files could be: X11 took a drag of words as one of no files, Wayland and Windows refused it,
+     and macOS never asked to hear of it. `FileDropEvent::TextEntered` brings an `ExternalText`, a drag like any of GPUI's,
+     in `on_drop` and `drag_over`: a link's address where it is a link. Of what is offered, files are taken before links, and
+     links before words, whatever the order they are named in. A field of gpui-base's takes them where they are let go, a caret
+     showing where (`App::active_drag_of`), as a paste does. On Linux and FreeBSD what is selected in a field, by the pointer
+     or the keys, is the primary selection, but never a password's, and the middle button pastes it where it is pressed.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

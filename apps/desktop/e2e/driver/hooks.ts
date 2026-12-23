@@ -69,6 +69,9 @@ export const setClock = async (app: App, time: Date): Promise<void> => {
   env.ALTHAR_WINDOW_CLOCK = String(time.getTime())
 }
 
+/** How long a field's caret shows, and is hidden, as it blinks, in milliseconds; none where it doesn't. */
+export const caretPhase = async (app: App) => (await nativeOf(app)('caret')).phase as number | null
+
 /** How many frames the native window has drawn and presented. */
 export const framesOf = async (app: App) => (await nativeOf(app)('frames')) as { readonly drawn: number; readonly presented: number }
 
