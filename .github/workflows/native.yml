@@ -385,8 +385,12 @@ jobs:
         threadNavigator stillThread stillThreadSeen foundInConversation boards boardPlace upNext lanes
         dividerCards settingsSections runningSettings rules floating keyboardReaches scrollKeys escapeBack
         home homeChat homeLayout homeReturn homeTab homeWork code rounds
+        systemReads abandon abandonMerged abandonUpNext about account accounts afterMergeQuiet afterMergeReview agents
+        allowAlways allowEverything artifactThreads asideCard asideLeaves asides asidesInPlace automations barShadow behind
+        blockers boardDownload bringIn canvasArrives canvases changeTeam clearChat cloneInto compaction conflicts connection
+        crashes diffColours effort externalWait featureFlags finder folders forkOffer goals graph
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
-      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4, 5, 6]' }}
+      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]' || '[1, 2, 3, 4, 5, 6, 7, 8]' }}
       web: true
       electron: true
 
