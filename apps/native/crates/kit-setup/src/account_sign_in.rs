@@ -193,7 +193,6 @@ pub struct AccountSignIn {
     on_back: Option<Do>,
     on_done: Option<Say>,
     on_cancel: Option<Do>,
-    checking: Option<SharedString>,
 }
 
 macro_rules! handler {
@@ -232,7 +231,6 @@ impl AccountSignIn {
             on_back: None,
             on_done: None,
             on_cancel: None,
-            checking: None,
         }
     }
 
