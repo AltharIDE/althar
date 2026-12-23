@@ -641,8 +641,10 @@ impl RenderOnce for CommandToken {
             code.into_any_element()
         };
         let remove = self.on_remove.map(|remove| {
+            // Its class twice: here for its place, and to show with the command; on the button for its own `:hover`.
             el(&STYLES, "remove").attr("data-remove", "").styling(
                 IconButton::new((id.clone(), "remove"), IconName::Close, t.remove(&command))
+                    .dressed(|button| button.class(&STYLES, "remove"))
                     .size(IconButtonSize::Small)
                     .tipped((id.clone(), "remove-tip"), window, cx)
                     .on_click(move |event, window, cx| remove(event, window, cx)),
@@ -1005,6 +1007,45 @@ mod tests {
         after(std::time::Duration::from_secs(1), cx);
         after(std::time::Duration::from_secs(1), cx);
         assert!(named(cx, Role::Tooltip, PATTERN).is_some());
+    }
+
+    /// What takes a command off fills under the pointer, as its class's `:hover` says, over the fill it rests on.
+    #[test]
+    fn what_takes_a_command_off_fills_under_the_pointer() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .p(px(40.))
+                .child(super::CommandToken::new("command", "bun test").on_remove(|_, _, _| {}))
+                .into_any_element()
+        });
+        let button = of_role(cx, Role::Button).remove(0).bounds;
+        let fill = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                let scale = window.scale_factor();
+                (window.painted_quads().into_iter())
+                    .find(|quad| {
+                        let left = quad.bounds.origin.x.as_f32() / scale;
+                        let wide = quad.bounds.size.width.as_f32() / scale;
+                        (left - f32::from(button.origin.x)).abs() < 1.5 && (wide - 16.).abs() < 1.5
+                    })
+                    .map(|quad| format!("{:?}", quad.background))
+            })
+        };
+        let over = |cx: &mut gpui_kit::VisualTestContext, at: gpui_kit::Point<gpui_kit::Pixels>| {
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+            after(std::time::Duration::from_secs(1), cx);
+            after(std::time::Duration::from_secs(1), cx);
+            fill(cx).expect("its fill")
+        };
+        // From the command itself, which shows it, to it.
+        let command = (cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .into_iter())
+        .find(|element| element.tag == "code")
+        .expect("the command");
+        let rest = over(cx, command.bounds.center());
+        assert_ne!(rest, over(cx, button.center()));
     }
 
     #[test]

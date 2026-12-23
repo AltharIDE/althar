@@ -906,9 +906,9 @@ mod tests {
                         let (seen, copies, key) =
                             (self.seen.clone(), self.copies.clone(), key.clone());
                         let (mine, copied) = (key.clone(), key.clone());
+                        let held = key.starts_with("held");
                         let there = self.there.iter().any(|one| *one == key.as_ref());
                         let tall = if key.as_ref() == "a" { self.tall } else { 20. };
-                        let held = key.starts_with("held");
                         lists
                             .item(
                                 key,
@@ -922,8 +922,8 @@ mod tests {
                                     .size_full(),
                                 ),
                             )
-                            .seen(there)
                             .held(held)
+                            .seen(there)
                             .copy(move |_, _| {
                                 let (copies, key) = (copies.clone(), copied.clone());
                                 canvas(

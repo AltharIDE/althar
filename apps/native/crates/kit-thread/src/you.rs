@@ -98,7 +98,7 @@ pub struct You {
     on_open_attachment: Option<OnOpen>,
     file_of: Option<FileOf>,
     delivery: Delivery,
-    unfurl: Option<AnyElement>,
+    unfurl: Vec<AnyElement>,
     comments: Option<AnyElement>,
     on_undo: Option<Then>,
     on_send_again: Option<Then>,
@@ -129,7 +129,7 @@ impl You {
             moves: None,
             focus: None,
             delivery: Delivery::Delivered,
-            unfurl: None,
+            unfurl: Vec::new(),
             comments: None,
             on_undo: None,
             on_send_again: None,
@@ -181,9 +181,9 @@ impl You {
         self
     }
 
-    /// The links you pasted, unfurled in the bubble under what you said.
-    pub fn unfurl(mut self, unfurl: impl IntoElement) -> You {
-        self.unfurl = Some(unfurl.into_any_element());
+    /// The links you pasted, unfurled in the bubble under what you said, each a row of its own.
+    pub fn unfurl(mut self, links: impl IntoIterator<Item = impl IntoElement>) -> You {
+        (self.unfurl).extend(links.into_iter().map(IntoElement::into_any_element));
         self
     }
 
@@ -250,7 +250,7 @@ impl IntoEl for You {
         }
 
         // Images sent with nothing written have no bubble of words.
-        if self.said.is_some() || self.unfurl.is_some() || self.comments.is_some() {
+        if self.said.is_some() || !self.unfurl.is_empty() || self.comments.is_some() {
             // As wide as the bubble may be where it holds comments, which take the width they can for the code.
             let fills = self.comments.is_some();
             let mut body = within_share(
@@ -264,8 +264,9 @@ impl IntoEl for You {
                     el(&STYLES, "said").tag("p").attr("data-thread-preview", ""),
                 ));
             }
-            if let Some(unfurl) = self.unfurl {
-                body = body.child(el(&STYLES, "unfurl").element(unfurl));
+            if !self.unfurl.is_empty() {
+                let links = self.unfurl.into_iter();
+                body = body.child(links.fold(el(&STYLES, "unfurl"), |all, link| all.element(link)));
             }
             if let Some(comments) = self.comments {
                 body = body.child(el(&STYLES, "comments").element(comments));
