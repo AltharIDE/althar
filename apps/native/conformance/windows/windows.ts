@@ -141,6 +141,9 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
   const app = await (kind === 'electron' ? launchElectron : launchNative)(home, ENV, {})
   const { window } = app
   try {
+    // Home's idea is the same, not one at random.
+    if (kind === 'native') await NATIVE.get(app)?.('draw 0.5')
+    else await ELECTRON.get(app)?.page.evaluate(() => void (Math.random = () => 0.5))
     // What moves for as long as it is there rests, on both.
     await window.emulate({ colorScheme: 'light', reducedMotion: 'reduce' })
     for (const screen of screens) {

@@ -229,16 +229,20 @@ export const SCREENS: ReadonlyArray<Screen> = [
     },
     close: escape(),
   },
+  ...PROJECT_SECTIONS.map(projectSettings),
+  ...SETTINGS.map(settings),
+  // The last: its tab stays, with a mark of its own.
   {
     name: 'project--new',
     what: 'A new project',
     on: 'seeded',
     open: async ({ window }) => {
       await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
+      // Its colour is one at random until one is picked.
+      await window.getByRole('radio', { name: 'Moss' }).click()
+      await window.blur()
     },
   },
-  ...PROJECT_SECTIONS.map(projectSettings),
-  ...SETTINGS.map(settings),
   {
     name: 'welcome--tour',
     what: 'The welcome’s first step',

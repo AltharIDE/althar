@@ -134,6 +134,7 @@ test-hooks = [
   "image/png",
   "dep:althar-kit-coordinator",
   "althar-kit-coordinator/test-hooks",
+  "althar-kit-home/test-hooks",
   "gpui-kit/driver",
   "althar-kit/test-support",
   "althar-shell/test-hooks",

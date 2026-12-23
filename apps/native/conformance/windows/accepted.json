@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "case": "*",
+    "component": "Thread",
+    "rules": ["boxes"],
+    "saying": ["region \"Conversation\"*", "region \"Thread\"*"],
+    "reason": "A thread's region is as tall as all it holds on the web, scrolled out of view; native draws only what shows, and its region is the pane that scrolls",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*",
+    "component": "AboutPage",
+    "rules": ["texts"],
+    "saying": ["\"* ?B\"*", "\"*%\"*", "native paints \"* ?B\"*", "native paints \"*%\"*"],
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--computers/*",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": { "x": 90, "y": 245, "width": 530, "height": 30 },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  }
+]
