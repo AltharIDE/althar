@@ -168,7 +168,7 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
 
     // The servers again at a narrow window, nothing running past its edge.
     await window.emulate({ colorScheme: 'light' })
-    await window.setSize(800, 700)
+    await window.setSize(800, 700, { below: true })
     await window.keyboard.press('ControlOrMeta+Shift+Comma')
     await window
       .getByRole('navigation', { name: 'Settings' })

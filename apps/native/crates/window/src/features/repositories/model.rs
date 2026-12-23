@@ -23,7 +23,7 @@ use crate::host::{ClonePlace, Hosted, PickFor};
 use crate::model::{Scope, State};
 use crate::shared::repositories::host_repositories::CloneChoice;
 use crate::shared::repositories::projects_here::CloneFrom;
-use crate::shared::words::{device, short_folder};
+use crate::shared::words::{device, short_folder, under};
 
 /// A folder being added, as the page shows it while it is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -378,7 +378,7 @@ impl RepositoriesModel {
             name: name.to_owned(),
             place: match &to {
                 CloneTo::Checkout { place, .. } => place.clone(),
-                CloneTo::Place(into) => format!("{}/{name}", into.place),
+                CloneTo::Place(into) => under(&into.place, name),
             },
         };
         // Shown in the frame it is pressed: the queue shows it again as its turn comes.
