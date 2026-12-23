@@ -48,7 +48,7 @@ use althar_web::web::Web;
 use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
-    HearsCanvas, PageHost, ShownBefore, set_page_host,
+    HearsCanvas, OpensApp, PageHost, ShownBefore, set_page_host,
 };
 use althar_window::features::browser::opener::{Links, PageRun};
 use althar_window::features::browser::pages::{Origin, Pages as ShownPages, Where};
@@ -1147,13 +1147,20 @@ impl PageHost for Opening {
         })
     }
 
-    fn viewer(&self, at: FileAt, drawn: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<AnyView> {
+    fn viewer(
+        &self,
+        at: FileAt,
+        opens_app: Option<OpensApp>,
+        drawn: Rc<dyn Fn(&mut App)>,
+        cx: &mut App,
+    ) -> Option<AnyView> {
         let core = CORE.get()?;
         let bundle = or_built("viewer");
         if !core.web.has_cef() && this_pin().is_none() || !bundle.join("index.html").is_file() {
             return None;
         }
         let store = core.data.join("artifacts");
+        let own_app = opens_app.is_some();
         let asks = move |cx: &mut App| {
             let (store, at) = (store.clone(), at.clone());
             let found = cx.background_executor().spawn(async move {
@@ -1182,7 +1189,12 @@ impl PageHost for Opening {
                     at: jpeg.path(),
                     kept: Arc::new(jpeg),
                 });
-                Some(Viewed { name, bytes, made })
+                Some(Viewed {
+                    name,
+                    bytes,
+                    own_app,
+                    made,
+                })
             });
             let ready = cx
                 .background_executor()
@@ -1191,7 +1203,7 @@ impl PageHost for Opening {
         };
         let web = core.web.clone();
         Some(
-            cx.new(|cx| FilePage::new(web, bundle, asks, drawn, cx))
+            cx.new(|cx| FilePage::new(web, bundle, asks, opens_app, drawn, cx))
                 .into(),
         )
     }
@@ -1421,6 +1433,26 @@ pub(crate) fn picked_as(picked: althar_web::picked::Picked) -> Picked {
         colour: picked.colour,
         background: picked.background,
         page: (picked.page.width, picked.page.height),
+    }
+}
+
+/// A comment's element, as the page it is on has one pointed at.
+pub(crate) fn as_picked(picked: &Picked) -> althar_web::picked::Picked {
+    let (width, height) = picked.page;
+    althar_web::picked::Picked {
+        selector: picked.selector.clone(),
+        label: picked.label.clone(),
+        text: picked.text.clone(),
+        rect: althar_web::picked::BoxRect {
+            x: picked.rect.x,
+            y: picked.rect.y,
+            width: picked.rect.width,
+            height: picked.rect.height,
+        },
+        font: picked.font.clone(),
+        colour: picked.colour.clone(),
+        background: picked.background.clone(),
+        page: althar_web::picked::PageSize { width, height },
     }
 }
 

@@ -299,6 +299,7 @@ impl WorkspaceStart {
             &self.accounts,
             position,
             name,
+            &self.saved_as.name,
         )?;
         Some(
             Dialog::new("sign-in-there", title, move |_, _| ends.cancel())

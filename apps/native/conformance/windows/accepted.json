@@ -32,7 +32,7 @@
     "case": "dialogs--connect-a-workspace/*",
     "component": "ConnectWorkspace",
     "rules": ["pixels"],
-    "saying": ["a spot at 7?0, 5?5, 9?×5?, *"],
+    "saying": ["a spot at 7?0, 5?5, 9?×5?, *", "a spot at 5?5, 5?5, *"],
     "reason": "The ring of the button the dialog focuses: Chromium rings what a script focuses unless a press gave the last focus, and a menu opened by a press takes the focus by script. Native shows the focus a key moved alone",
     "by": "native-p3-engine-paint"
   },
@@ -93,11 +93,27 @@
     "by": "native-p3-engine-paint"
   },
   {
-    "case": "task--outputs/*+w880",
+    "case": "*+w880",
     "component": "Outputs",
     "rules": ["tree"],
     "saying": ["heading \"WHAT CHANGED\" *", "native has a heading \"WHAT CHANGED\" *"],
     "reason": "Narrow, what it changed is shown first (`order: -1`): the web still reads it last, native in the order it is seen",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*",
+    "component": "TaskFolders",
+    "rules": ["texts", "tree", "boxes"],
+    "saying": ["\"* ?B *\"*", "native paints \"* ?B *\"*", "button \"Task folders *: description \"* ?B *", "\"·Set by *"],
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "project--artifact/*",
+    "component": "ArtifactRoom",
+    "rules": ["tree"],
+    "saying": ["native has a *"],
+    "reason": "An artifact's page is a view of its own over Electron's window, so what is in it (its pages, its boards, its zoom) isn't in the window's tree; native draws and reads it in the window",
     "by": "native-p3-engine-paint"
   }
 ]
