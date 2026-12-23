@@ -3,7 +3,7 @@ import { isAbsolute, relative, sep } from 'node:path'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { ALTHAR_FOLDER, commitOf, commitTree, git, gitExactly, treeOf, untouched } from '../../kit/git/git'
+import { ALTHAR_FOLDER, commitOf, commitTree, git, gitExactly, untouched, workTreeOf } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 
 /*
@@ -51,7 +51,7 @@ export const markSeen = (threadId: string) =>
   Effect.gen(function* () {
     for (const folder of yield* foldersOf(threadId))
       yield* Effect.gen(function* () {
-        const tree = yield* treeOf(folder.path)
+        const tree = yield* workTreeOf(folder.path)
         const head = yield* git(folder.path, 'rev-parse', 'HEAD')
         const commit = yield* commitTree(folder.path, tree, head, 'Althar: what its lead last saw')
         yield* git(folder.path, 'update-ref', seenRef(threadId, folder.id), commit)
@@ -72,14 +72,15 @@ const pathsOf = (cwd: string, commits: ReadonlyArray<string>) =>
 
 /**
  * Of what changed since `seen`, what Althar committed itself, as itself, and nothing wrote over since: a path a commit of
- * Althar's changed, that no one else's commit since changed, and that the folder holds as its HEAD does.
+ * Althar's changed, that no one else's commit since changed, and that the folder holds as its HEAD does. Read along the
+ * branch's own line (`--first-parent`): a merge Althar made is what it brought in, whoever wrote the commits it brought.
  */
 const althars = (cwd: string, seen: string, now: string, changed: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const from = yield* git(cwd, 'rev-parse', `${seen}^`)
     const head = yield* git(cwd, 'rev-parse', 'HEAD')
     if (from === head) return new Set<string>()
-    const commits = (yield* git(cwd, 'log', '--format=%H %ce', `${from}..${head}`))
+    const commits = (yield* git(cwd, 'log', '--first-parent', '--format=%H %ce', `${from}..${head}`))
       .split('\n')
       .filter((line) => line !== '')
       .map((line) => ({ commit: line.slice(0, line.indexOf(' ')), email: line.slice(line.indexOf(' ') + 1) }))
@@ -106,7 +107,7 @@ export const changedWhileAway = (threadId: string, cwd: string) =>
       yield* Effect.gen(function* () {
         const seen = yield* commitOf(folder.path, seenRef(threadId, folder.id)).pipe(Effect.orElseSucceed(() => ''))
         if (seen === '') return
-        const now = yield* treeOf(folder.path)
+        const now = yield* workTreeOf(folder.path)
         const listed = names(yield* gitExactly(folder.path, 'diff', '--name-status', '--no-renames', '-z', seen, now))
         const entries: Array<{ path: string; deleted: boolean }> = []
         for (let at = 0; at + 1 < listed.length; at += 2) {

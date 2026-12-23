@@ -855,7 +855,8 @@ export const promptFor = (
     : parts
   const said = news === null ? burst : [news, ...burst]
   if (brief === undefined) return said.join('\n\n')
-  return [brief.text, ...(parts.length === 0 ? [brief.closing] : said)].join('\n\n')
+  // A brief alone, as a fresh session's, still says the news before its closing: it is all that turn says of what changed.
+  return [brief.text, ...(parts.length === 0 ? [...(news === null ? [] : [news]), brief.closing] : said)].join('\n\n')
 }
 
 /**

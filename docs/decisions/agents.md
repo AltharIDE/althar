@@ -187,23 +187,25 @@ edit them, and keep them unless asked otherwise." Five files are named at most,
 and the rest are counted. Nothing is said where nothing changed. It works the
 same way for every agent and every way a turn starts. It is said once, in the
 turn's opening news, and never in a brief, so a lead handed over to another
-agent hears it once too.
+agent hears it once too. A fresh session's first turn, its brief alone with
+nothing said to it, still carries it before the brief's closing.
 
 - **What the lead last saw is kept as each of its turns ends,** where the agent
   was given the turn. Each folder's files are kept as a commit under
-  `refs/althar/seen/<thread>/<folder>`, untracked files included and ignored
-  ones and Althar's own folder left out, as a turn's checkpoint keeps them. A
-  compaction moves nothing. As the next turn is made, before its prompt, the
-  folder now is compared with that. This costs one snapshot in git's own
-  processes, about 30 ms for a 6,000-file worktree, and nothing on a thread
-  that answers the person.
+  `refs/althar/seen/<thread>/<folder>`. Untracked files are included and
+  ignored ones left out, and Althar's own folder is never staged, so a clone
+  kept there can't stop the read. A compaction moves nothing. As the next turn
+  is made, before its prompt, the folder now is compared with that. This costs
+  one snapshot in git's own processes, about 40 to 60 ms for a 6,000-file
+  worktree, and nothing on a thread that answers the person.
 - **Its worktrees and a Local checkout on this computer are read.** Local is
   where the person's own edits are likeliest. A worker's folder isn't read yet:
   its files are on the worker, and reading them there is a later step.
 - **What Althar changed itself is left out.** A commit Althar makes as itself
   (`althar@localhost`, as when it brings a merged base into a stacked change)
   isn't named, unless someone else's commit or an edit changed the same file
-  since. What a Take back puts back counts as seen. Althar's commits of the
+  since. Commits are read along the branch's own line, so a merge Althar made
+  counts as its own, whoever wrote the commits it brought in. What a Take back puts back counts as seen. Althar's commits of the
   lead's own work change no file, so they show nothing. A rebase or split Althar
   makes as the person when it ships is named like any other change, since the
   lead didn't make it either.
