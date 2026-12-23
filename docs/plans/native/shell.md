@@ -77,9 +77,9 @@ none of the cookies the Electron app kept for pages.
 | `places` | 25 | 0 | 0 | 0 |
 | `preferences` | 8 | 1 | 0 | 0 |
 | `report` | 12 | 0 | 0 | 0 |
-| `system` | 14 | 1 | 0 | 2 |
+| `system` | 15 | 0 | 0 | 2 |
 | `updates` | 8 | 0 | 0 | 0 |
-| all | 489 | 5 | 1 | 33 |
+| all | 490 | 4 | 1 | 33 |
 
 ## boot.ts
 
@@ -1178,7 +1178,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Offered on mac and Windows; `--hidden` on Windows; mac's own word (mac, win) | partly | mac needs SMAppService (macOS 13+), an error below that; both marked unverified in the file | shell/preferences/login.rs | ut:login.rs | its unit tests: Linux, macOS, Windows |
+| Offered on mac and Windows; `--hidden` on Windows; mac's own word (mac, win) | partly | mac needs SMAppService (macOS 13+), an error below that. On and off seen with the system on both; that Electron's own switch on Windows is the same one waits for native-ci to run scripts/moves/login.ts as Althar's own program | shell/preferences/login.rs | ut:login.rs; scripts/moves/login.ts | the system's own word: macOS, Windows, on CI |
 
 ### preferences/crashConsent.ts
 
@@ -1286,7 +1286,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Secrets sealed as Electron's safeStorage; no plain-text fallback; keyring named when missing (mac, win, linux) | partly | Opens Electron's v11 on Linux. mac's account name and Windows' path are unverified, by the file's own words. A failed open also marks `keyring: true`, with the portal's words (Electron off the portal: error + unreadable only) | shell/system/sealing.rs, oscrypt.rs; services.rs:367 | ut:sealing.rs, oscrypt.rs; shell/tests/workspaces_credentials.rs | its unit tests: Linux, macOS, Windows |
+| Secrets sealed as Electron's safeStorage; no plain-text fallback; keyring named when missing (mac, win, linux) | yes | A failed open also marks `keyring: true`, with the portal's words (Electron off the portal: error + unreadable only). What the Electron app sealed opens here, and the other way round | shell/system/sealing.rs, oscrypt.rs; services.rs:367 | ut:sealing.rs, oscrypt.rs; shell/tests/workspaces_credentials.rs; scripts/moves/sealing.ts against the shipped Electron | both apps sealing for each other: Linux, macOS and Windows, on CI |
 
 ### system/keyring.ts
 
