@@ -1995,6 +1995,7 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         let viewed = Viewed {
             name: name.into(),
             at,
+            made: None,
         };
         let look = Look {
             dark: true,
@@ -4522,6 +4523,37 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
             .is_some_and(|crop| crop.starts_with(b"\x89PNG"))
     );
     assert!(!beside.state(owner).unwrap().pointing);
+
+    // A press made in the same moment as they asked to point, before the page does, is the pointing's and not the page's.
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        let asked = json!({ "expression": script, "returnByValue": true });
+        devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
+    };
+    evaluate("window.pressed = 0; addEventListener('mousedown', () => pressed++, true); 0");
+    let press = || {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x: 100.,
+                y: 100.,
+                button: (kind != MouseKind::Move).then_some(Button::Left),
+                clicks: u32::from(kind != MouseKind::Move),
+                modifiers: 0,
+            });
+        }
+    };
+    let holding = beside.holds(owner);
+    press();
+    let at_once = beside
+        .person_points_with(owner, holding)
+        .expect("what was pressed at once");
+    assert_eq!(at_once.picked.selector, pointed.picked.selector);
+    assert_eq!(evaluate("pressed"), 0);
+    // Let go, a press is the page's again.
+    press();
+    until("the page's press", &|| evaluate("pressed") == 1);
 
     let selector = pointed.picked.selector.as_str();
     let found = beside.person_find(owner, selector, &pointed.address);

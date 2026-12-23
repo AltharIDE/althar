@@ -244,6 +244,24 @@ impl<'a, C: Cdp> Agent<'a, C> {
         self.asks("__altharOverlay", method, args, within)
     }
 
+    /// Asks the overlay what it answers only later, saying once it is at it: what reaches the page from then on finds it.
+    pub fn overlay_at(
+        &self,
+        method: &str,
+        within: Duration,
+        at_it: impl FnOnce(),
+    ) -> Result<Value, String> {
+        let context = self.driven_world()?;
+        let answers = "globalThis.__altharAnswers";
+        self.evaluate_in(
+            context,
+            &format!("{answers} = globalThis.__altharOverlay.{method}(); true"),
+            false,
+        )?;
+        at_it();
+        self.evaluate_for(context, answers, false, within)
+    }
+
     fn asks(
         &self,
         of: &str,
@@ -251,6 +269,18 @@ impl<'a, C: Cdp> Agent<'a, C> {
         args: &[Value],
         within: Duration,
     ) -> Result<Value, String> {
+        let context = self.driven_world()?;
+        let args: Vec<String> = args.iter().map(Value::to_string).collect();
+        self.evaluate_for(
+            context,
+            &format!("globalThis.{of}.{method}({})", args.join(", ")),
+            false,
+            within,
+        )
+    }
+
+    /// The world the driver and the overlay are in, put there where they aren't yet.
+    fn driven_world(&self) -> Result<i64, String> {
         let context = self.rooted_world()?;
         let installed = self.evaluate_in(
             context,
@@ -260,12 +290,6 @@ impl<'a, C: Cdp> Agent<'a, C> {
         if installed != Value::Bool(true) {
             self.evaluate_in(context, &format!("{}\n;true", self.overlay), false)?;
         }
-        let args: Vec<String> = args.iter().map(Value::to_string).collect();
-        self.evaluate_for(
-            context,
-            &format!("globalThis.{of}.{method}({})", args.join(", ")),
-            false,
-            within,
-        )
+        Ok(context)
     }
 }

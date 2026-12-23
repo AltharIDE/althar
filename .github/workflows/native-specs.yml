@@ -101,6 +101,12 @@ jobs:
         run: |
           echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # A window grows no larger than the screen on Windows, and a runner's starts smaller than the specs' windows.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-DisplayResolution
       - uses: actions/download-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}
@@ -118,6 +124,9 @@ jobs:
           done
           on=()
           if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --); fi
+          # Git by its own way in: a shell of Git's finds first the one beneath, which on the short PATH the app is given finds
+          # no shell of its own to fetch with.
+          if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
           # A reporter that names each test: a run here is read for which passed on this system, and which it skipped.
           ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off --reporter=list,github
       # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
