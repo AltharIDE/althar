@@ -14,17 +14,19 @@ use gpui_kit::{App, IntoElement as _, ParentElement as _, SharedString, Window};
 use super::{Busy, ChangeTeam, TeamStands};
 use crate::features::project::card_view::kit_end;
 use crate::shared::models::Choice;
-use crate::shared::models::view::model_choice;
+use crate::shared::models::browser::Browsing;
+use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::thread::kit::named;
 use crate::state::Saved;
 
-/// The dialog of `team`, for its task as the board reads it now. It says it is closed itself (`ChangeTeam::closed`).
+/// The dialog of `team`, for its task as the board reads it now, with every model behind its pickers (`browsing`). It says it is closed itself (`ChangeTeam::closed`).
 pub fn team_dialog(
     team: &ChangeTeam,
     task: Option<&BoardTask>,
     agents: &[AgentStatus],
     models: &[AgentModels],
     saved: &Saved,
+    browsing: &Browsing,
 ) -> TeamDialog {
     let shown = team.shown(task, agents);
     let steps = shown
@@ -39,16 +41,19 @@ pub fn team_dialog(
             };
             let (chooses, removes, adds) = (team.clone(), team.clone(), team.clone());
             let reviews = key == PlanStepKey::Review;
-            let mut picker = model_choice(
+            let chosen: OnChoice = Rc::new(move |choice, _, _| chooses.choose(key, choice));
+            let picker = model_choice(
                 ("team-pick", if reviews { 1usize } else { 0 }),
                 one.label,
                 models,
                 agents,
                 &value,
                 saved,
-                Rc::new(move |choice, _, _| chooses.choose(key, choice)),
-            )
-            .in_a_row(None);
+                chosen.clone(),
+            );
+            let mut picker = browsing
+                .offer(picker, models, agents, &value, chosen)
+                .in_a_row(None);
             if reviews {
                 picker = picker.on_remove(move |_, _| removes.skip(true));
             }
@@ -75,7 +80,8 @@ pub fn team_dialog(
         Busy::Start => TeamBusy::Start,
     }))
     .error(shown.error.map(Into::into))
-    .settled(shown.settled.map(Into::into));
+    .settled(shown.settled.map(Into::into))
+    .over(browsing.over("team-models"));
     if let Some(end) = shown.end {
         let ends = team.clone();
         dialog = dialog.end(kit_end(end), move |end, _, _| {

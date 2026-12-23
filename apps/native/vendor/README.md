@@ -479,6 +479,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     its edge and the corner's end differed by the last bit of a float, until the stack ran out.
 103. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
     clicks where it was: a button, a menu's item. Never its name or its id, which can hold what a person wrote.
+104. **A picture drawn larger than it is ends in its own colours** (`gpui_renderer_wgpu`, `gpui_platform_apple`,
+    `gpui_renderer_d3d11`). It was read past its outer texels' middles, partly from the clear texels round it in the
+    atlas, which drew a dark line inside its edges.
+105. **What has the focus shows it until the next press** (`gpui`). Its ring went with the first move of the mouse after a
+    key, as hover comes back; a browser's `:focus-visible` stays until a press. `Window::focus_is_visible` says so.
+106. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
+    going round the window's stops until one was inside, and since patch 97 each one passed was scrolled into view, so the
+    page behind moved. `Window::focus_next_in` finds the next one inside before the focus moves.
 
 ### What the patches don't do yet
 

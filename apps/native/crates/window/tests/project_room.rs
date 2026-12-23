@@ -133,6 +133,15 @@ fn view() -> View {
 }
 
 impl View {
+    /// Its head reads, where a test looks for what a press alone says: one that can't be read says why in the same line.
+    fn head_reads(&self) {
+        let read = serde_json::to_value(head(Vec::new(), 1)).unwrap();
+        self.opened
+            .calls
+            .answer("GetCoordinator", move |_| Ok(read.clone()));
+        idle(&self.opened);
+    }
+
     /// Starts what a press gave to run, as its screen does: whether it went, once it has.
     fn run(&self, went: BoxedLocal<bool>) -> Rc<Cell<Option<bool>>> {
         let said = Rc::new(Cell::new(None));
@@ -175,6 +184,7 @@ impl View {
 #[test]
 fn starts_a_held_plan_on_the_chosen_worker() {
     let view = view();
+    view.head_reads();
     let worker = format!("wrk_{}", "a".repeat(32));
     view.opened.calls.refuse("StartPlan", not_found());
     let said = view.run(view.room.start_plan("pln1", Some(Some(&worker))));
@@ -373,6 +383,7 @@ fn runs_the_project_on_its_default_branch_from_its_front_and_says_where_the_runt
 #[test]
 fn runs_one_on_a_branch_fetched_by_althar_and_throws_what_went_wrong_for_its_line() {
     let view = view();
+    view.head_reads();
     let at = RunRef {
         branch: Some("release/0.8.0".to_owned()),
         pull_request: None,
