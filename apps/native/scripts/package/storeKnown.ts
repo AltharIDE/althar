@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -8,7 +8,8 @@ import { pathToFileURL } from 'node:url'
  * has, as an older app opens no window on a newer store (docs/plans/native/shell.md, "Going back"). Packaging a release asks it
  * first and refuses without it (package.ts); a check's package doesn't. Asked by itself, before anyone approves a release:
  *
- *   node scripts/package/storeKnown.ts
+ *   node scripts/package/storeKnown.ts      # fails where native can't go out
+ *   node scripts/package/storeKnown.ts --ships   # whether this version is a native release at all: true or false
  *
  * `gh` says what is released, with the token it has (GH_TOKEN).
  */
@@ -17,10 +18,14 @@ const MIGRATIONS = 'packages/persistence-sqlite/src/migrations'
 const REPOSITORY = process.env.GITHUB_REPOSITORY ?? 'altharide/althar'
 
 /**
- * The first native release's version, once it is out: Electron's last is the newest before it, whatever comes after. Null until then,
- * when every release is Electron's.
+ * The first version that goes out as the native app, in apps/native/release.json: the one switch between the two. From that version
+ * on release.yml packages this app, and before it, as while it is null, Electron's; Electron's last release is the newest before it.
  */
-const FIRST_NATIVE: string | null = null
+export const { firstNative: FIRST_NATIVE } = JSON.parse(readFileSync(join(import.meta.dirname, '../../release.json'), 'utf8')) as {
+  readonly firstNative: string | null
+}
+if (FIRST_NATIVE !== null && !/^\d+\.\d+\.\d+$/.test(FIRST_NATIVE))
+  throw new Error(`release.json's firstNative is a version, such as 1.2.3, or null: not ${FIRST_NATIVE}.`)
 
 interface Release {
   readonly tag_name: string
@@ -36,6 +41,9 @@ export const older = (one: string, other: string): boolean => {
   const at = [0, 1, 2].find((part) => (a[part] ?? 0) !== (b[part] ?? 0))
   return at !== undefined && (a[at] ?? 0) < (b[at] ?? 0)
 }
+
+/** Whether a version goes out as the native app. */
+export const shipsNative = (version: string, firstNative: string | null): boolean => firstNative !== null && !older(version, firstNative)
 
 /** The newest Electron release people have: the app's, published, and before the first native one. */
 export const lastElectron = (releases: ReadonlyArray<Release>, firstNative: string | null): string | undefined =>
@@ -70,4 +78,9 @@ export const assertStoreKnown = (): void => {
   process.stdout.write(`${last}, the last Electron release, has every migration of this store: a person can go back to it.\n`)
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) assertStoreKnown()
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.includes('--ships')) {
+    const own = readFileSync(join(import.meta.dirname, '../../../desktop/package.json'), 'utf8')
+    process.stdout.write(`${shipsNative((JSON.parse(own) as { readonly version: string }).version, FIRST_NATIVE)}\n`)
+  } else assertStoreKnown()
+}

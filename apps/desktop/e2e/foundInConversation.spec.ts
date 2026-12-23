@@ -30,7 +30,7 @@ test('a message found by a search opens the coordinator’s conversation on it',
     for (const words of ['Why is checkout slow?', 'And refunds?', 'And gift cards?', 'And subscriptions?']) {
       await say(page, `${words} [answers-after:1s]`)
       await expect(conversation.getByText(words)).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Interrupt the coordinator' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Interrupt the/ })).toHaveCount(0)
     }
     const found = conversation.getByRole('article', { name: /^You/ }).filter({ hasText: 'Zebra crossings want stripes' })
     await page.still()

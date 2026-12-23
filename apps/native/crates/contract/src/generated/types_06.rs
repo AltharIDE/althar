@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, PresetTuning to ScheduleMentioned.
+//! The wire's types, PresetPartsFolder to ScheduleIssueLabeled.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,23 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+literals! {
+    /// Part of `Preset`, as the wire has it.
+    pub enum PresetPartsFolder {
+        Copy = "copy",
+        Worktree = "worktree",
+        Local = "local",
+    }
+}
+
+literals! {
+    /// Part of `Preset`, as the wire has it.
+    pub enum PresetPartsShelf {
+        Scratch = "scratch",
+        Board = "board",
+    }
+}
 
 /// The contract's `PresetTuning`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -2086,24 +2103,6 @@ pub struct ScheduleIssueAssigned {
 pub struct ScheduleIssueLabeled {
     pub every: Lit<{ lit::ISSUE_LABELED }>,
     pub label: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `Schedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ScheduleIssueOpened {
-    pub every: Lit<{ lit::ISSUE_OPENED }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `Schedule`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ScheduleMentioned {
-    pub every: Lit<{ lit::MENTIONED }>,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
