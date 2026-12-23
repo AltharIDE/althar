@@ -110,6 +110,8 @@ pub struct PageView {
     stale: Vec<Arc<RenderImage>>,
     /// Where the page area is in the window, and its scale, as last laid out.
     bounds: Option<(Bounds<Pixels>, f32)>,
+    /// How far Althar is zoomed, as last laid out.
+    zoom: f32,
     focus: FocusHandle,
     frames: u64,
     _hearing: Task<()>,
@@ -184,6 +186,7 @@ impl PageView {
             frame: None,
             stale: Vec::new(),
             bounds: None,
+            zoom: 1.0,
             focus: cx.focus_handle(),
             frames: 0,
             _hearing: hearing,
@@ -251,6 +254,7 @@ impl PageView {
             frame: None,
             stale: Vec::new(),
             bounds: None,
+            zoom: 1.0,
             focus: cx.focus_handle(),
             frames: 0,
             _hearing: hearing,
@@ -541,15 +545,20 @@ impl PageView {
         }
     }
 
-    /// Laid out at `bounds`: opens the page at that size the first time, and tells it a new size after.
-    fn laid_out(&mut self, bounds: Bounds<Pixels>, scale: f32) {
-        let width = f32::from(bounds.size.width).round().max(1.0) as u32;
-        let height = f32::from(bounds.size.height).round().max(1.0) as u32;
+    /// Laid out at `bounds`, in a window drawn at `scale`, `zoom` of it Althar's own: opens the page at that size the first
+    /// time, and tells it a new size after. Althar's zoom isn't the page's, which has as many more pixels.
+    fn laid_out(&mut self, bounds: Bounds<Pixels>, scale: f32, zoom: f32) {
+        let width = (f32::from(bounds.size.width) * zoom).round().max(1.0) as u32;
+        let height = (f32::from(bounds.size.height) * zoom).round().max(1.0) as u32;
+        let scale = scale / zoom;
+        let was_zoomed = std::mem::replace(&mut self.zoom, zoom);
         let before = self.bounds.replace((bounds, scale));
         match self.page {
             Some(page) => {
                 let changed = before
-                    .map(|(old, old_scale)| old.size != bounds.size || old_scale != scale)
+                    .map(|(old, old_scale)| {
+                        (old.size, old_scale, was_zoomed) != (bounds.size, scale, zoom)
+                    })
                     .unwrap_or(true);
                 if changed {
                     self.web.resize(page, width, height, scale);
@@ -593,7 +602,8 @@ impl PageView {
             .bounds
             .map(|(bounds, _)| bounds.origin)
             .unwrap_or_default();
-        (f32::from(at.x - origin.x), f32::from(at.y - origin.y))
+        let inside = (at - origin) * self.zoom;
+        (f32::from(inside.x), f32::from(inside.y))
     }
 
     fn mouse(
@@ -889,6 +899,7 @@ impl EntityInputHandler for PageView {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let caret = self.caret?;
+        let caret = caret.map(|at| at / self.zoom);
         Some(Bounds::new(element.origin + caret.origin, caret.size))
     }
 
@@ -1038,9 +1049,9 @@ impl Render for PageView {
         let frame = self.frame.clone();
         let surface = canvas(
             move |bounds, window, cx| {
-                let scale = window.scale_factor();
+                let (scale, zoom) = (window.scale_factor(), window.page_zoom());
                 if let Some(entity) = entity.upgrade() {
-                    entity.update(cx, |this, _| this.laid_out(bounds, scale));
+                    entity.update(cx, |this, _| this.laid_out(bounds, scale, zoom));
                 }
             },
             move |bounds, (), window, cx| {
@@ -1141,6 +1152,7 @@ impl Render for PageView {
                             // A line is about 40 points, as Chromium scrolls one.
                             ScrollDelta::Lines(delta) => (delta.x * 40.0, delta.y * 40.0),
                         };
+                        let (dx, dy) = (dx * this.zoom, dy * this.zoom);
                         let (x, y) = this.inside(event.position);
                         // Chromium hit-tests a wheel where the pointer last moved: a wheel with no move before it
                         // (a trackpad flick as the window comes forward, or a driver) would scroll nothing.

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /*
- * A Linux desktop's Settings portal, as far as its colour scheme and its accent go, on a session bus of its own: what a spec has
- * the desktop say, both apps hear as they hear GNOME or KDE. It speaks D-Bus itself, so it needs only `dbus-daemon`.
+ * A Linux desktop's Settings portal, as far as its colour scheme, its accent and its animations go, on a session bus of its
+ * own: what a spec has the desktop say, both apps hear as they hear GNOME or KDE. It speaks D-Bus itself, so it needs only `dbus-daemon`.
  * Anything else asked of the portal is answered as one that doesn't have it does.
  */
 
@@ -15,6 +15,8 @@ const PATH = '/org/freedesktop/portal/desktop'
 const SETTINGS = 'org.freedesktop.portal.Settings'
 const NAMESPACE = 'org.freedesktop.appearance'
 const [SCHEME, ACCENT] = ['color-scheme', 'accent-color']
+/** Where GNOME keeps whether it animates. */
+const [GNOME, ANIMATES] = ['org.gnome.desktop.interface', 'enable-animations']
 
 /** What the portal's interface looks like, which `gdbus call` reads before it calls. */
 const INTERFACE = `<node><interface name="${SETTINGS}">
@@ -157,6 +159,8 @@ export interface SettingsPortal {
   say(scheme: 'light' | 'dark'): void
   /** The person picks another accent there. */
   colour(accent: Colour): void
+  /** The person turns the desktop's animations off, or on again. */
+  animate(on: boolean): void
   close(): void
 }
 
@@ -174,10 +178,11 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
     bus.once('exit', (code) => fail(new Error(`dbus-daemon ended with ${code}`)))
     bus.stdout?.once('data', () => done())
   })
-  let [now, chosen, serial] = [numberOf(scheme), accent, 0]
+  let [now, chosen, animates, serial] = [numberOf(scheme), accent, true, 0]
   /** A setting's value, as a variant; none for one this desktop hasn't. */
   const valueOf = (key: string | undefined, value: Laid) => {
     if (key === SCHEME) return value.signature('u').uint32(now)
+    if (key === ANIMATES) return value.signature('b').uint32(animates ? 1 : 0)
     return key === ACCENT && chosen !== undefined ? value.signature('(ddd)').colour(chosen) : undefined
   }
   const line: Socket = connect(socket)
@@ -210,7 +215,7 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
           const [space, key] = one.member === 'ReadOne' || one.member === 'Read' ? one.strings(2) : []
           // The older `Read` wraps it once more.
           const value = one.member === 'Read' ? new Laid().signature('v') : new Laid()
-          const found = space === NAMESPACE ? valueOf(key, value) : undefined
+          const found = space === (key === ANIMATES ? GNOME : NAMESPACE) ? valueOf(key, value) : undefined
           if (found !== undefined) {
             send(RETURN, { ...answered, signature: 'v' }, found)
             continue
@@ -225,7 +230,7 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
     })
   })
   const changed = (key: string) => {
-    const body = valueOf(key, new Laid().string(NAMESPACE).string(key))
+    const body = valueOf(key, new Laid().string(key === ANIMATES ? GNOME : NAMESPACE).string(key))
     if (body !== undefined) send(SIGNAL, { path: PATH, interface: SETTINGS, member: 'SettingChanged', signature: 'ssv' }, body)
   }
   return {
@@ -237,6 +242,10 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
     colour: (next) => {
       chosen = next
       changed(ACCENT)
+    },
+    animate: (on) => {
+      animates = on
+      changed(ANIMATES)
     },
     close: () => {
       line.destroy()

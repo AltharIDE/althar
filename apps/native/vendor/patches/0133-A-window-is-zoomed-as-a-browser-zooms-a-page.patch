@@ -1,0 +1,605 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 16:18:58 +0000
+Subject: [PATCH] A window is zoomed as a browser zooms a page
+
+Zoomed by its painting alone, a window was still asked for its size unzoomed: a layout for less room was never taken, and a
+popover didn't know the window's edge; and the pointer was said in px its elements weren't laid out in. A window has a page
+zoom now (`Window::set_page_zoom`), in its scale factor as Chromium's is: its size, the pointer, a drag's files and a scroll
+are in its own px, larger ones, and what the system asks of it, an input method's place and the window's menu, in the
+screen's. A scrollbar is as thick on the screen however far it is zoomed, as Chromium's.
+
+`Window::next_tab_stop_in` says where Tab would go in a part, for what gives it the focus without scrolling to it.
+---
+ gpui-base/src/input/base/element.rs |  11 +--
+ gpui/src/app.rs                     |   3 +-
+ gpui/src/elements/list.rs           |   2 +-
+ gpui/src/elements/scrollbars.rs     |  46 ++++++----
+ gpui/src/interactive.rs             |  38 ++++++++
+ gpui/src/platform.rs                |  17 +++-
+ gpui/src/window.rs                  | 129 +++++++++++++++++++++++-----
+ 7 files changed, 197 insertions(+), 49 deletions(-)
+
+diff --git a/gpui-base/src/input/base/element.rs b/gpui-base/src/input/base/element.rs
+index 955fe94..26b2115 100644
+--- a/gpui-base/src/input/base/element.rs
++++ b/gpui-base/src/input/base/element.rs
+@@ -2120,10 +2120,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
+         state: &mut InputBaseState<M>,
+         text_width: Pixels,
+         fits: f64,
+-        measures: bool,
++        (measures, taken): (bool, Pixels),
+         cx: &mut gpui::Context<InputBaseState<M>>,
+     ) -> Pixels {
+-        let taken = cx.scrollbar_room();
+         for _ in 0..2 {
+             let room = if state.beside_scrollbar { taken } else { px(0.) };
+             let wrap_width = Self::wrap_width(state, text_width - room);
+@@ -4144,6 +4143,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         // its full height in the first frame it is drawn.
+         let field = self.state.clone();
+         let scale_factor = window.scale_factor();
++        let taken = cx.scrollbar_room() / window.page_zoom();
+         let layout_id = window.request_measured_layout(
+             style,
+             move |known_dimensions, available_space, _, cx| {
+@@ -4158,7 +4158,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+                         // clearance comes off the width, as in prepaint.
+                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
+                         let fits = state.mode.max_rows() as f64;
+-                        Self::wrap_beside_scrollbar(state, width - reserved, fits, true, cx);
++                        Self::wrap_beside_scrollbar(state, width - reserved, fits, (true, taken), cx);
+                         state.mode.update_auto_grow(&state.display_map);
+                     }
+                     state.mode.max_rows().min(state.mode.rows())
+@@ -4247,11 +4247,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         let (text_origin_x, gutter_origin_x, reserved_width) =
+             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
+         // A scrollbar beside the text has its room off the text's width once the rows overflow.
+-        let room = if cx.scrollbar_room() > px(0.) && state.is_multi_line() && state.soft_wrap {
++        let taken = cx.scrollbar_room() / window.page_zoom();
++        let room = if taken > px(0.) && state.is_multi_line() && state.soft_wrap {
+             let width = bounds.size.width - reserved_width;
+             let fits = f64::from(bounds.size.height / window.line_height());
+             self.state.update(cx, |state, cx| {
+-                Self::wrap_beside_scrollbar(state, width, fits, false, cx)
++                Self::wrap_beside_scrollbar(state, width, fits, (false, taken), cx)
+             })
+         } else {
+             px(0.)
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 9dbae01..8f5386c 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -2374,8 +2374,9 @@ impl App {
+     }
+ 
+     /// How wide a scrollbar beside content is, for what lays out its own: nothing where none is drawn, or over it.
++    /// In a window that is zoomed, that many of the screen's px ([`Window::page_zoom`]).
+     pub fn scrollbar_room(&self) -> Pixels {
+-        crate::elements::scrollbar_gutter(&crate::Style::default(), self).right(true)
++        crate::elements::scrollbar_gutter(&crate::Style::default(), 1., self).right(true)
+     }
+ 
+     /// Whether a click in a scrollbar's track goes to the spot clicked, as the person has set their Mac.
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index 9d46e7e..67191d9 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -1738,7 +1738,7 @@ impl Element for List {
+ 
+         // Its own content scrolls down whatever its style says, and has the room of a scrollbar taken from it here.
+         style.overflow = point(Overflow::Hidden, Overflow::Scroll);
+-        let gutter = scrollbars::gutter(&style, cx);
++        let gutter = scrollbars::gutter(&style, window.page_zoom(), cx);
+         let insets = content_insets(&style, bounds.size, window.rem_size());
+ 
+         let mut autoscroll = true;
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index da2443c..0582e25 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -154,8 +154,9 @@ const STAYS: Duration = Duration::from_millis(500);
+ const FADES: Duration = Duration::from_millis(250);
+ 
+ /// The room scrollbars beside the content take, asked of the layout for a box that scrolls: nothing for overlays, for
+-/// one that shows none, or in an app that shows none.
+-pub(crate) fn reserve(style: &mut Style, cx: &App) {
++/// one that shows none, or in an app that shows none. As thick on the screen however far the window is zoomed, as in
++/// Chromium.
++pub(crate) fn reserve(style: &mut Style, zoom: f32, cx: &App) {
+     if style.overflow.x != Overflow::Scroll && style.overflow.y != Overflow::Scroll {
+         return;
+     }
+@@ -166,7 +167,7 @@ pub(crate) fn reserve(style: &mut Style, cx: &App) {
+     if size == ScrollbarSize::None || look == ScrollbarLook::Overlay {
+         return;
+     }
+-    let thick = px(look.thickness(size == ScrollbarSize::Thin));
++    let thick = px(look.thickness(size == ScrollbarSize::Thin) / zoom);
+     let gutter = style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto);
+     if look == ScrollbarLook::Hidden && gutter == ScrollbarGutter::Auto {
+         return;
+@@ -191,7 +192,7 @@ pub(crate) struct Gutter {
+ }
+ 
+ /// The room `style`'s vertical scrollbar takes: none for overlays, or in an app that shows none.
+-pub(crate) fn gutter(style: &Style, cx: &App) -> Gutter {
++pub(crate) fn gutter(style: &Style, zoom: f32, cx: &App) -> Gutter {
+     let thick = (cx.scrollbars)
+         .filter(|(_, look)| *look != ScrollbarLook::Overlay)
+         .and_then(|(scrollbars, look)| match scrollbars.size_in(style) {
+@@ -199,7 +200,7 @@ pub(crate) fn gutter(style: &Style, cx: &App) -> Gutter {
+             size => Some(look.thickness(size == ScrollbarSize::Thin)),
+         });
+     Gutter {
+-        thick: px(thick.unwrap_or(0.)),
++        thick: px(thick.unwrap_or(0.) / zoom),
+         when: style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto),
+         hidden: (cx.scrollbars).is_some_and(|(_, look)| look == ScrollbarLook::Hidden),
+     }
+@@ -272,6 +273,8 @@ struct Bar {
+     axis: Axis,
+     look: ScrollbarLook,
+     thin: bool,
++    /// How long a px of the screen's is in the window's own, which are larger where it is zoomed.
++    unit: f32,
+     color: ScrollbarColor,
+     bounds: Bounds<Pixels>,
+     /// Where the track starts and how long it is, between the arrows.
+@@ -289,8 +292,7 @@ struct Bar {
+ impl Bar {
+     fn new(
+         axis: Axis,
+-        look: ScrollbarLook,
+-        thin: bool,
++        (look, thin, unit): (ScrollbarLook, bool, f32),
+         color: ScrollbarColor,
+         bounds: Bounds<Pixels>,
+         scrolling: &Scrolling,
+@@ -303,14 +305,14 @@ impl Bar {
+         let visible = f32::from(scrolling.inside.size.along(axis) - scrolling.room.along(axis));
+         let max = f32::from(scrolling.max.along(axis));
+         let offset = f32::from(-scrolling.offset.along(axis)).clamp(0., max.max(0.));
+-        let button = round(look.button(thin));
++        let button = round(look.button(thin) * unit);
+         let button = if length < 2. * button {
+             round(length / 2.)
+         } else {
+             button
+         };
+         let track = (start + button, (length - 2. * button).max(0.));
+-        let long = round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin)));
++        let long = round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin) * unit));
+         let thumb = (max > 0. && long < track.1).then(|| {
+             let travel = track.1 - long;
+             let at = (offset * travel / max * scale).floor() / scale;
+@@ -322,6 +324,7 @@ impl Bar {
+             axis,
+             look,
+             thin,
++            unit,
+             color,
+             bounds,
+             track,
+@@ -370,21 +373,24 @@ impl Bar {
+ 
+     /// Where the thumb is painted: inside the length it moves by, and between the scrollbar's sides.
+     fn painted_thumb(&self, (start, long): (f32, f32), scale: f32) -> Bounds<Pixels> {
+-        let whole = self.look.thickness(self.thin);
++        let of = |px: f32| px * self.unit;
++        let whole = of(self.look.thickness(self.thin));
+         match self.look {
+             ScrollbarLook::Classic => {
+-                let thick = if self.thin { 6. } else { 9. };
++                let thick = of(if self.thin { 6. } else { 9. });
+                 self.piece((start, long), (whole - thick) / 2., thick)
+             }
+             ScrollbarLook::Beside => {
+                 let (near, far) = if self.thin { (2., 3.) } else { (4., 3.) };
+-                self.piece((start + 3., long - 6.), near, whole - near - far)
++                let (near, far) = (of(near), of(far));
++                self.piece((start + of(3.), long - of(6.)), near, whole - near - far)
+             }
+             ScrollbarLook::Overlay | ScrollbarLook::Hidden => {
+-                let narrow = if self.thin { 10. } else { 12. };
++                let narrow = of(if self.thin { 10. } else { 12. });
+                 let girth = ((narrow + (whole - narrow) * self.wide) * scale).round() / scale;
+-                let thick = (girth - 5.).max(6.);
+-                self.piece((start + 2., long - 4.), whole - 2. - thick, thick)
++                let thick = (girth - of(5.)).max(of(6.));
++                let at = (start + of(2.), long - of(4.));
++                self.piece(at, whole - of(2.) - thick, thick)
+             }
+         }
+     }
+@@ -411,7 +417,7 @@ impl Bar {
+         }
+         let button = self.track.0 - f32::from(self.bounds.origin.along(self.axis));
+         if button > 0. {
+-            let whole = self.look.thickness(self.thin);
++            let whole = self.look.thickness(self.thin) * self.unit;
+             for (arrow, start) in [
+                 (Part::Back, self.track.0 - button),
+                 (Part::Forward, self.track.0 + self.track.1),
+@@ -713,7 +719,8 @@ pub(crate) fn prepaint(
+     }
+     let thin = size == ScrollbarSize::Thin;
+     let color = style.scrollbar_color.unwrap_or(scrollbars.color);
+-    let thick = px(look.thickness(thin));
++    let unit = 1. / window.page_zoom();
++    let thick = px(look.thickness(thin) * unit);
+     let inside = scrolling.inside;
+     let both = shows(Axis::Vertical) && shows(Axis::Horizontal);
+     let scale = window.scale_factor();
+@@ -738,7 +745,7 @@ pub(crate) fn prepaint(
+                 crate::size(inside.size.width - other, thick),
+             ),
+         };
+-        let mut bar = Bar::new(axis, look, thin, color, bounds, scrolling, scale);
++        let mut bar = Bar::new(axis, (look, thin, unit), color, bounds, scrolling, scale);
+         if look == ScrollbarLook::Overlay {
+             let holds = kept.hold.as_ref().is_some_and(|hold| hold.axis == axis);
+             let shown = match axis {
+@@ -1815,7 +1822,8 @@ mod tests {
+             track: hsla(0., 0., 0., 0.),
+         };
+         let bounds = Bounds::new(point(px(200.) - thick, px(0.)), size(thick, px(200.)));
+-        Bar::new(Axis::Vertical, look, thin, color, bounds, &scrolling, 1.)
++        let kind = (look, thin, 1.);
++        Bar::new(Axis::Vertical, kind, color, bounds, &scrolling, 1.)
+     }
+ 
+     /// Between two arrows, the thumb is the share of the content that shows, and leaves its end once scrolled at all.
+diff --git a/gpui/src/interactive.rs b/gpui/src/interactive.rs
+index 054c0a6..2c5fbc5 100644
+--- a/gpui/src/interactive.rs
++++ b/gpui/src/interactive.rs
+@@ -824,6 +824,44 @@ pub enum PlatformInput {
+ }
+ 
+ impl PlatformInput {
++    /// The event as a window zoomed to `zoom` hears it ([`crate::Window::set_page_zoom`]): where it was in the window's
++    /// own pixels, and a scroll as far on the screen as it was.
++    pub(crate) fn in_page(mut self, zoom: f32) -> Self {
++        if zoom == 1. {
++            return self;
++        }
++        match &mut self {
++            PlatformInput::MouseDown(event) => event.position = event.position / zoom,
++            PlatformInput::MouseUp(event) => event.position = event.position / zoom,
++            PlatformInput::MousePressure(event) => event.position = event.position / zoom,
++            PlatformInput::MouseMove(event) => event.position = event.position / zoom,
++            PlatformInput::MouseExited(event) => event.position = event.position / zoom,
++            PlatformInput::Pinch(event) => event.position = event.position / zoom,
++            PlatformInput::Scroll(event) => {
++                event.position = event.position / zoom;
++                event.delta = match event.delta {
++                    ScrollDelta::Pixels(by) => ScrollDelta::Pixels(by / zoom),
++                    ScrollDelta::Lines(by) => ScrollDelta::Lines(by / zoom),
++                };
++            }
++            PlatformInput::Touch(event) => {
++                event.position = event.position / zoom;
++                event.predicted_position = event.predicted_position.map(|at| at / zoom);
++            }
++            PlatformInput::FileDrop(
++                FileDropEvent::Entered { position, .. }
++                | FileDropEvent::Pending { position }
++                | FileDropEvent::Submit { position },
++            ) => *position = *position / zoom,
++            PlatformInput::BackGesture(event) => {
++                event.start_position = event.start_position / zoom;
++            }
++            // What GPUI makes of the touches it hears, and what is nowhere.
++            _ => {}
++        }
++        self
++    }
++
+     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
+         match self {
+             PlatformInput::KeyDown { .. } => None,
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 820a2db..d4495a4 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -2420,7 +2420,11 @@ impl PlatformInputHandler {
+ 
+     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+         self.cx
+-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
++            .update(|window, cx| {
++                let zoom = window.page_zoom();
++                let bounds = self.handler.bounds_for_range(range_utf16, window, cx)?;
++                Some(bounds.map(|at| at * zoom))
++            })
+             .ok()
+             .flatten()
+     }
+@@ -2428,8 +2432,12 @@ impl PlatformInputHandler {
+     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
+         self.cx
+             .update(|window, cx| {
+-                self.handler
++                let zoom = window.page_zoom();
++                (self.handler)
+                     .selection_bounds_for_range(range_utf16, window, cx)
++                    .into_iter()
++                    .map(|bounds| bounds.map(|at| at * zoom))
++                    .collect()
+             })
+             .unwrap_or_default()
+     }
+@@ -2503,7 +2511,10 @@ impl PlatformInputHandler {
+     #[allow(unused)]
+     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+         self.cx
+-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
++            .update(|window, cx| {
++                let point = point / window.page_zoom();
++                self.handler.character_index_for_point(point, window, cx)
++            })
+             .ok()
+             .flatten()
+     }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index dc60eaa..c665670 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1756,6 +1756,8 @@ pub struct Window {
+     mouse_hit_test: HitTest,
+     modifiers: Modifiers,
+     capslock: Capslock,
++    /// How far all of it is zoomed ([`Window::set_page_zoom`]); in `scale_factor` already.
++    page_zoom: f32,
+     scale_factor: f32,
+     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
+     appearance: WindowAppearance,
+@@ -2981,7 +2983,10 @@ impl Window {
+             let mut cx = cx.to_async();
+             Box::new(move |event| {
+                 handle
+-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
++                    .update(&mut cx, |_, window, cx| {
++                        let event = event.in_page(window.page_zoom);
++                        window.dispatch_event(event, cx)
++                    })
+                     .with_context(|| {
+                         format!("dispatching input for window {:?}", handle.window_id())
+                     })
+@@ -3018,7 +3023,7 @@ impl Window {
+                 // updated, in which case the event stays with GPUI.
+                 handle
+                     .update(&mut cx, |_, window, _| {
+-                        window.hit_test_native_view(position)
++                        window.hit_test_native_view(position / window.page_zoom)
+                     })
+                     .ok()
+                     .flatten()
+@@ -3183,6 +3188,7 @@ impl Window {
+             mouse_hit_test: HitTest::default(),
+             modifiers,
+             capslock,
++            page_zoom: 1.,
+             scale_factor,
+             bounds_observers: SingleSubscriberSet::new(),
+             appearance,
+@@ -3626,8 +3632,22 @@ impl Window {
+     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
+     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
+     pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
+-        if !self.focus_enabled {
++        let Some(handle) = self.next_tab_stop_in(container, backward) else {
+             return false;
++        };
++        self.focus(&handle, cx);
++        self.reveal(handle.id, cx);
++        true
++    }
++
++    /// The tab stop [`Self::focus_next_in`] would move to, for what gives it the focus where it is.
++    pub fn next_tab_stop_in(
++        &mut self,
++        container: &FocusHandle,
++        backward: bool,
++    ) -> Option<FocusHandle> {
++        if !self.focus_enabled {
++            return None;
+         }
+         let from = match backward {
+             true => self.tabs_from(|place| &place.after),
+@@ -3636,20 +3656,16 @@ impl Window {
+         let (mut at, mut first) = (from, None);
+         loop {
+             let stops = &mut self.rendered_frame.tab_stops;
+-            let Some(handle) = (match backward {
++            let handle = match backward {
+                 true => stops.prev(at.as_ref()),
+                 false => stops.next(at.as_ref()),
+-            }) else {
+-                return false;
+-            };
++            }?;
+             if first == Some(handle.id) {
+-                return false;
++                return None;
+             }
+             first = first.or(Some(handle.id));
+             if handle.id != container.id && container.contains(&handle, self) {
+-                self.focus(&handle, cx);
+-                self.reveal(handle.id, cx);
+-                return true;
++                return Some(handle);
+             }
+             at = Some(handle.id);
+         }
+@@ -3713,7 +3729,10 @@ impl Window {
+     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
+     /// - `None` resets the region to the default, so the whole window receives input again.
+     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
+-        self.platform_window.set_input_region(region);
++        let zoom = self.page_zoom;
++        let region = region
++            .map(|rects| -> Vec<_> { rects.iter().map(|rect| rect.map(|at| at * zoom)).collect() });
++        self.platform_window.set_input_region(region.as_deref());
+     }
+ 
+     /// Return the `WindowBounds` to indicate that how a window should be opened
+@@ -4093,16 +4112,17 @@ impl Window {
+     /// the platform window, then notifies observers. Normally called automatically
+     /// by the platform's resize callback, but exposed publicly for test infrastructure.
+     pub fn bounds_changed(&mut self, cx: &mut App) {
+-        let scale_factor = self.platform_window.scale_factor();
++        let zoom = self.page_zoom;
++        let scale_factor = self.platform_window.scale_factor() * zoom;
+         if self.scale_factor != scale_factor {
+             self.scale_factor = scale_factor;
+             if let Some(layout_engine) = self.layout_engine.as_mut() {
+                 layout_engine.clear_layout_cache();
+             }
+         }
+-        self.viewport_size = self.platform_window.content_size();
++        self.viewport_size = self.platform_window.content_size() / zoom;
+         cx.sync_window_update_display(self);
+-        self.mouse_position = self.platform_window.mouse_position();
++        self.mouse_position = self.platform_window.mouse_position() / zoom;
+ 
+         self.refresh_whole();
+ 
+@@ -4301,7 +4321,8 @@ impl Window {
+     /// During drawing this is a consistent frame snapshot. Outside drawing it
+     /// reflects the latest platform sample, not a synchronous geometry query.
+     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+-        self.platform_window.visual_viewport_bounds()
++        let shows = self.platform_window.visual_viewport_bounds();
++        shows.map(|at| at / self.page_zoom)
+     }
+ 
+     /// Returns a conservative rectangle avoiding platform-known obscured content.
+@@ -4309,7 +4330,7 @@ impl Window {
+     /// Intersects the visual viewport with the full layout area inset by system
+     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
+     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
+-        let insets = self.platform_window.insets().effective();
++        let insets = (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
+         let viewport = self.viewport_size();
+         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
+         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
+@@ -4362,7 +4383,8 @@ impl Window {
+ 
+     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
+     pub fn show_window_menu(&self, position: Point<Pixels>) {
+-        self.platform_window.show_window_menu(position)
++        self.platform_window
++            .show_window_menu(position * self.page_zoom)
+     }
+ 
+     /// Handle window movement for Linux and macOS.
+@@ -4495,6 +4517,22 @@ impl Window {
+         self.scale_factor
+     }
+ 
++    /// How far the window is zoomed, 1 being 100%.
++    pub fn page_zoom(&self) -> f32 {
++        self.page_zoom
++    }
++
++    /// Zooms all the window shows, as a browser zooms a page: a pixel is as much larger, so the window is laid out in as
++    /// many fewer of them, which its [`Self::viewport_size`], where the pointer is and what it says of its elements are in.
++    /// Its [`Self::scale_factor`] has the zoom in it: text is shaped, and boxes stand on whole pixels, at the size drawn.
++    /// What is said of the window on the screen ([`Self::bounds`], [`Self::resize`]) isn't zoomed.
++    pub fn set_page_zoom(&mut self, zoom: f32, cx: &mut App) {
++        if zoom > 0. && self.page_zoom != zoom {
++            self.page_zoom = zoom;
++            self.bounds_changed(cx);
++        }
++    }
++
+     /// Overrides the display scale factor for tests.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn set_scale_factor(&mut self, scale_factor: f32) {
+@@ -4859,7 +4897,7 @@ impl Window {
+     /// Where the pointer is now, relative to the window, as the system says when asked: [`Self::mouse_position`] is where
+     /// the window last heard it, and one that lets the pointer through hears none. Nothing is drawn for it.
+     pub fn pointer_now(&self) -> Point<Pixels> {
+-        self.platform_window.mouse_position()
++        self.platform_window.mouse_position() / self.page_zoom
+     }
+ 
+     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
+@@ -7705,7 +7743,7 @@ impl Window {
+         cx: &mut App,
+     ) -> LayoutId {
+         self.invalidator.debug_assert_prepaint();
+-        crate::elements::reserve_scrollbars(&mut style, cx);
++        crate::elements::reserve_scrollbars(&mut style, self.page_zoom, cx);
+ 
+         cx.layout_id_buffer.clear();
+         cx.layout_id_buffer.extend(children);
+@@ -9433,6 +9471,8 @@ impl Window {
+         self.on_next_frame(|window, cx| {
+             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
+                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
++                    let zoom = window.page_zoom;
++                    let bounds = bounds.map(|at| at * zoom);
+                     window.platform_window.update_ime_position(bounds);
+                 }
+                 window.platform_window.set_input_handler(input_handler);
+@@ -12850,6 +12890,55 @@ mod tests {
+         }
+     }
+ 
++    /// A box twenty from the window's top left, and all that is pressed in it.
++    struct Pressed(Rc<RefCell<Vec<Point<Pixels>>>>);
++
++    impl Render for Pressed {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let pressed = self.0.clone();
++            div().size_full().p(px(20.)).child(
++                div()
++                    .size(px(10.))
++                    .on_mouse_down(MouseButton::Left, move |event, _, _| {
++                        pressed.borrow_mut().push(event.position)
++                    }),
++            )
++        }
++    }
++
++    #[gpui::test]
++    fn a_zoomed_window_is_laid_out_and_pressed_in_its_own_pixels(cx: &mut TestAppContext) {
++        let pressed = Rc::default();
++        let window = cx.add_window(|_, _| Pressed(Rc::clone(&pressed)));
++        let shown = cx.test_window(window.into());
++        let (whole, scale) = cx
++            .update_window(window.into(), |_, window, _| {
++                (window.viewport_size(), window.scale_factor())
++            })
++            .unwrap();
++        cx.update_window(window.into(), |_, window, cx| window.set_page_zoom(2., cx))
++            .unwrap();
++        cx.run_until_parked();
++        cx.update_window(window.into(), |_, window, _| {
++            assert_eq!(window.viewport_size(), whole.map(|side| side / 2.));
++            assert_eq!(window.scale_factor(), scale * 2.);
++        })
++        .unwrap();
++        let press = |x: f32, y: f32| {
++            let event = MouseDownEvent {
++                button: MouseButton::Left,
++                position: point(px(x), px(y)),
++                click_count: 1,
++                ..Default::default()
++            };
++            shown.clone().simulate_input(PlatformInput::MouseDown(event));
++        };
++        // Where it would be unzoomed, and where it is.
++        press(25., 25.);
++        press(50., 50.);
++        assert_eq!(*pressed.borrow(), [point(px(25.), px(25.))]);
++    }
++
+     #[gpui::test]
+     fn callback_queued_during_a_frame_requests_a_follow_up(cx: &mut TestAppContext) {
+         let window = cx.add_window(|_, _| Empty);

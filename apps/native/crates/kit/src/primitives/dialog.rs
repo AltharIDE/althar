@@ -35,7 +35,7 @@ use crate::{
     primitives::{
         back_button::BackButton,
         overlay::{
-            EscapeKey, InLayer, Layer, WithOverlay, after_frame, current_layer, focus_first,
+            EscapeKey, InLayer, Layer, WithOverlay, after_frame, current_layer, focus_first_opened,
             given_back, loop_tab, opener_of,
         },
         provide::{Provide, provided},
@@ -369,7 +369,7 @@ impl RenderOnce for Dialog {
                     Some(focus) => focus.focus(window, cx),
                     // What took it as it was drawn keeps it, as an `autoFocus` in it does.
                     None if content.contains_focused(window, cx) => {}
-                    None => focus_first(&content, window, cx),
+                    None => focus_first_opened(&content, window, cx),
                 });
             }
             (true, Some(layer)) => layer.on_escape(on_escape, cx),
@@ -486,7 +486,7 @@ impl RenderOnce for Dialog {
             .clone();
         // The bar runs down beside them too, and they end where what is above them does.
         let beside = match stuck && scrolled.max_offset().y > px(0.) {
-            true => cx.scrollbar_room(),
+            true => cx.scrollbar_room() / window.page_zoom(),
             false => px(0.),
         };
         let actions = (!self.actions.is_empty()).then(|| {

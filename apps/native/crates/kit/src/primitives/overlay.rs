@@ -1797,6 +1797,15 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus_next_in(container, false, cx);
 }
 
+/// [`focus_first`] as a dialog or a popover opens, which shows its top whatever has the focus in it (Radix's
+/// `preventScroll`).
+pub fn focus_first_opened(container: &FocusHandle, window: &mut Window, cx: &mut App) {
+    container.focus(window, cx);
+    if let Some(first) = window.next_tab_stop_in(container, false) {
+        first.focus(window, cx);
+    }
+}
+
 thread_local! {
     /// The content of each popover and menu drawn, and what opens it.
     static OPENERS: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };

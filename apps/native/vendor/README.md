@@ -560,6 +560,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
     container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
     with the others where the web's keeps the most a tab may take.
+133. **A window is zoomed as a browser zooms a page** (`gpui`, `gpui-base`). Zoomed by its painting alone, a window was still
+    asked for its size unzoomed: a layout for less room was never taken, a popover didn't know the window's edge, and the
+    pointer was said in px its elements weren't laid out in. `Window::set_page_zoom` has the zoom in the window's scale
+    factor, as Chromium's is: its size, the pointer, files dragged in and a scroll are in its own px, larger ones, and an
+    input method's place in the screen's. A scrollbar is as thick on the screen however far it is zoomed, as Chromium's. And
+    `Window::next_tab_stop_in` says where Tab would go in a part, for what gives it the focus without scrolling to it.
 
 ### What the patches don't do yet
 
