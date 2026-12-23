@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:47:26 +0000
-Subject: [PATCH 46/85] What a Mac's window shows, read back in a release too
+Subject: [PATCH] What a Mac's window shows, read back in a release too
 
 A window's last frame read back as an image was a test build's alone. A report's picture of the window is one, so on a Mac, whose renderer reads any frame back with no permission asked, it is there in every build.
 ---

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 23:50:16 +0000
-Subject: [PATCH 81/85] A window's picture on Linux is the renderer's own
+Subject: [PATCH] A window's picture on Linux is the renderer's own
 
 `Window::render_to_image` is there in a release on Linux too, on X11 and Wayland:
 the last frame is drawn again into a texture and read back, as on a Mac. The

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 21:53:55 +0000
-Subject: [PATCH 80/85] A click in a Mac's scrollbar goes there where the
+Subject: [PATCH] A click in a Mac's scrollbar goes there where the
  person has set it so
 
 ---

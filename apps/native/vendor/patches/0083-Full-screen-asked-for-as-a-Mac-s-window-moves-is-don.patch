@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 00:08:27 +0000
-Subject: [PATCH 84/85] Full screen asked for as a Mac's window moves is done
+Subject: [PATCH] Full screen asked for as a Mac's window moves is done
  once it has
 
 AppKit hears no `toggleFullScreen:` while it takes a window into full screen or
