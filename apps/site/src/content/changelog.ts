@@ -36,7 +36,7 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 const WRITTEN: readonly Release[] = [
   {
     version: '0.13.0',
-    date: '2026-12-21',
+    date: '2026-12-23',
     title: 'Automations that start on their own',
     changes: [
       {
