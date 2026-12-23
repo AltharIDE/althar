@@ -1,7 +1,11 @@
 //! `primitives/VisuallyHidden`: text for screen readers only.
 
+use crate::{
+    css,
+    observe::{self, DomSaid, Says},
+};
 use gpui_kit::{
-    App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
 };
 
 /// Text for screen readers only, hidden as Radix's `VisuallyHidden` hides it: in a 1px box pulled out of the flow, and
@@ -40,7 +44,30 @@ impl RenderOnce for VisuallyHidden {
                 // Its words are whole, whatever cuts the words around it: `text-overflow` isn't inherited on
                 // the web, and GPUI's is, from a name cut with "…" these are hidden in. Set in an item as wide
                 // as they are, they overflow nothing.
-                div().flex_none().whitespace_nowrap().child(self.text),
+                said(self.text),
             ))
+    }
+}
+
+/// The words, as the web's `<span>` holds them where the page is read: with the space that sets them apart from the words
+/// before, which isn't painted at a line's start.
+fn said(text: SharedString) -> AnyElement {
+    let words = div()
+        .flex_none()
+        .whitespace_nowrap()
+        .child(text.clone())
+        .into_any_element();
+    match observe::READS {
+        true => observe::dom_element(
+            words,
+            DomSaid {
+                tag: "span".into(),
+                says: vec![Says::Words(text.clone())],
+                text,
+                within: css::el::within(),
+                ..DomSaid::default()
+            },
+        ),
+        false => words,
     }
 }

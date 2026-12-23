@@ -396,6 +396,7 @@ mod tests {
             within: None,
             kept: None,
             node: None,
+            over: false,
             interactive: None,
             spans: Vec::new(),
             style: Vec::new(),

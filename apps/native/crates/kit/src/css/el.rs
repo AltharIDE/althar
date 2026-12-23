@@ -710,6 +710,11 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
     inline.into_any_element()
 }
 
+/// The place of an element of the engine's that what is being laid out is drawn in, for what records itself without it.
+pub(crate) fn within() -> Option<crate::observe::Place> {
+    ABOVE.with_borrow(|above| (above.last()).map(|above| place_of(&above.tree, above.slot)))
+}
+
 /// A place in a tree, as what is recorded of a frame names it.
 fn place_of(tree: &Rc<Tree>, node: u32) -> crate::observe::Place {
     (tree.id.0, node)
@@ -1819,7 +1824,7 @@ impl Build {
     /// The pointer, for `:hover` and `:active`. And the focus, wherever it is under the part, in a component the
     /// engine didn't make too ([`Scoped`]): for `:focus-within`; for `:focus` and `:focus-visible` of a part that
     /// stands for a control a foreign element draws inside it (`El::new().tag("textarea").element(field)`: an
-    /// `input`, a `textarea`, a `select`), so `.box:has(textarea:focus)` holds while the field has the focus; and
+    /// `input`, a `textarea`, a `select`) or is drawn as a component ([`El::styling`]), so `.box:has(textarea:focus)` holds while the field has the focus; and
     /// for the same three of a foreign element itself, which a selector reaches from an element around it
     /// (`.pickable:has(:focus-visible)`). A part is followed by its id, or the one above it.
     fn follow(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -1867,8 +1872,10 @@ impl Build {
             }
             // What stands for a control drawn inside it has the focus while the control does; one that takes
             // text shows it however it came, as Chromium's `:focus-visible` does, another only from the keyboard.
-            // So has a link, whose host takes the focus itself.
-            let control = matches!(&*node.tag, "input" | "textarea" | "select" | "a");
+            // So has a link, whose host takes the focus itself, and what is drawn as a component ([`El::styling`]),
+            // which says none of its states.
+            let control = matches!(&*node.tag, "input" | "textarea" | "select" | "a")
+                || matches!(part.host, Host::Styled(_));
             let followed = within | if control { focus } else { 0 };
             if asked & followed != 0 {
                 let (handle, holds) = kept(ElementId::from((key.clone(), "css-focus")), window, cx);
@@ -3344,7 +3351,20 @@ impl Build {
                 text,
                 spans: self.spans.split_off(spans_from),
                 style: node.inline.clone(),
+                over: self.pseudos[at].iter().flatten().any(|css| {
+                    css.position == Some(gpui_kit::Position::Absolute)
+                        && css.inset.iter().all(|len| matches!(len, Some(Len::Px(0.))))
+                }),
                 computed: vec![
+                    (
+                        "position".into(),
+                        match css.position {
+                            Some(gpui_kit::Position::Absolute) => "absolute",
+                            _ if css.extra.positioned == Some(true) => "relative",
+                            _ => "static",
+                        }
+                        .into(),
+                    ),
                     (
                         "text-align".into(),
                         match own.run.align.unwrap_or(TextAlign::Left) {
@@ -7721,6 +7741,12 @@ mod tests {
                             .child(el(&LIGHTS, "close").tag("button"))
                             .element(field("among")),
                     )
+                    .child(
+                        el(&LAUNCH, "pickable")
+                            .id("worn")
+                            .style("border-radius", "6px")
+                            .child(el(&LAUNCH, "branch").styling(field("branch"))),
+                    )
                     .into_any_element()
             }
         });
@@ -7766,6 +7792,9 @@ mod tests {
         let (rings, lit) = drawn(cx);
         assert_eq!(rings, rest);
         assert_ne!(lit, unlit);
+        // So does what is drawn as a component, in the row that asks it.
+        focus(3, cx);
+        assert_eq!(drawn(cx).0, rest + 1);
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
         crate::primitives::harness::after(fast, cx);
