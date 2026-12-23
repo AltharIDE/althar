@@ -309,6 +309,11 @@ impl Shell {
             }
         };
         althar_kit::links::opened_by(opens, cx);
+        // What a page's pane sends out has been judged there, a page of the network's or a workspace's own among it.
+        let outside = |address: &str, _: &mut App| {
+            crate::window_host::browse(Some(address.to_owned()));
+        };
+        althar_kit::links::outside_by(outside, cx);
         let elsewhere = self.elsewhere.clone();
         let updates = move |id: &str| {
             elsewhere.owner_of(id)?;
