@@ -1213,6 +1213,7 @@ impl Look {
             turns: self.turns,
             ran: self.ran,
             sized: false,
+            plays: false,
         }
     }
 
