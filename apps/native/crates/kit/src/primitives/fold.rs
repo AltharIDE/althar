@@ -182,7 +182,9 @@ impl RenderOnce for DisclosureTrigger {
             })
             .0;
         };
-        let focus = focus_handle(&(disclosure.id.clone(), "trigger").into(), window, cx);
+        // A button on the web, so Tab goes to it, whatever draws it.
+        let focus =
+            focus_handle(&(disclosure.id.clone(), "trigger").into(), window, cx).tab_stop(true);
         let (trigger, _) = (self.trigger)(Opening {
             popup: None,
             expanded: Some(disclosure.open),

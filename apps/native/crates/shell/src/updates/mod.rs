@@ -6,6 +6,7 @@
 //! This holds where the update stands and what the window is told; the updater itself, which reads the feed,
 //! downloads and installs, is behind [`UpdaterPort`] (updater.rs, install.rs).
 
+pub mod difference;
 pub mod feed;
 pub mod install;
 pub mod updater;
@@ -324,14 +325,15 @@ pub struct Updates {
 
 impl Updates {
     /// Looks for updates where the app updates itself, telling `changed` what a window shows as it changes; the first
-    /// look waits for `opened`, which returns once the first screen has drawn. `timing` hears each look begin and end, for
-    /// main.log.
+    /// look waits for `opened`, which returns once the first screen has drawn. `timing` hears each look begin and end, and
+    /// `came` how each update came down, for main.log.
     pub fn start(
         packaged: bool,
         version: &str,
         changed: impl Fn(&UpdateGlance) + Send + Sync + 'static,
         opened: impl FnOnce() + Send + 'static,
         timing: impl Fn(&str, Option<f64>) + Send + Sync + 'static,
+        came: impl Fn(&updater::Came) + Send + Sync + 'static,
     ) -> Updates {
         let env = |name: &str| std::env::var(name).ok();
         let Some((installs, cache)) =
@@ -349,13 +351,14 @@ impl Updates {
                 repo: updater::REPO.to_owned(),
             },
         };
-        let updater = Arc::new(updater::Updater::new(
+        let updater = updater::Updater::new(
             source,
             version,
             crate::diagnostics::logs::node_arch(),
             cache,
             installs,
-        ));
+        );
+        let updater = Arc::new(updater.telling(came));
         let timed = Timed {
             port: updater.clone(),
             timing,

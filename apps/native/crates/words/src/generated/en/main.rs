@@ -105,6 +105,13 @@ pub(crate) const MAIN: Main = Main {
             board_missing: "The board’s file is missing.",
             board_failed: "Couldn’t download this board.",
         },
+        kinds_of_file: MainAppKindsOfFile {
+            pictures: "Pictures",
+            sounds: "Sounds",
+            videos: "Videos",
+            of: crate::generated::en::main::app::kinds_of_file_of,
+            every: "All files",
+        },
         preview: MainAppPreview {
             title: "Preview",
             unavailable: "This preview isn’t answering. Check in Althar that its run is still going.",
@@ -451,6 +458,11 @@ pub(crate) mod app {
     /// `main.app.folders.placeNamed`
     pub(crate) fn folders_place_named(name: &str) -> String {
         format!("Choose the folder {} goes in", name)
+    }
+
+    /// `main.app.kindsOfFile.of`
+    pub(crate) fn kinds_of_file_of(extension: &str) -> String {
+        format!("{} files", extension)
     }
 
     /// `main.app.menu.report`

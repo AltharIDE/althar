@@ -25,6 +25,8 @@ use crate::web::Devtools;
 
 /// The world the ground runs in, neither the page's nor the agents'.
 const WORLD: &str = "althar-ground";
+/// How wide a crop of a part pointed at goes, at most.
+const CROP_WIDEST: f64 = 1_600.0;
 /// How long the ground is waited for: longer than it stays quiet with no news (`QUIET_MS`, 20 s).
 const QUIET: Duration = Duration::from_secs(30);
 /// How long anything else asked of it is.
@@ -78,6 +80,7 @@ impl Chip {
 }
 
 /// What the ground is started with.
+#[derive(Clone)]
 pub struct Laid {
     /// `overlay/ground.js`.
     pub script: String,
@@ -294,13 +297,14 @@ impl Held {
             height: at.height.round(),
         };
         let clip = crop_of(rounded, view, CROP_MARGIN, CROP_TALLEST)?;
+        let scale = crop_scale(clip.width);
         let shot = self
             .cdp
             .call(
                 "Page.captureScreenshot",
                 json!({
                     "format": "png",
-                    "clip": { "x": clip.x, "y": clip.y, "width": clip.width, "height": clip.height, "scale": 1 },
+                    "clip": { "x": clip.x, "y": clip.y, "width": clip.width, "height": clip.height, "scale": scale },
                 }),
                 ASKED,
             )
@@ -309,6 +313,11 @@ impl Held {
             .decode(shot["data"].as_str()?)
             .ok()
     }
+}
+
+/// How much smaller a crop is taken, so it is never wider than it needs to be.
+fn crop_scale(width: f64) -> f64 {
+    (CROP_WIDEST / width.max(1.0)).min(1.0)
 }
 
 /// Hears a load of the page on a thread of its own, once the page is there to run in.
@@ -499,5 +508,17 @@ impl Ground {
         self.asked(move |held| {
             held.ask(&code);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crop_is_taken_smaller_only_where_it_is_wider_than_it_needs_to_be() {
+        assert_eq!(crop_scale(640.0), 1.0);
+        assert_eq!(crop_scale(1_600.0), 1.0);
+        assert_eq!(crop_scale(3_200.0), 0.5);
     }
 }

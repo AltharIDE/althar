@@ -56,8 +56,15 @@ pub fn keep(page: WeakEntity<CanvasPage>, manifest: String, cx: &mut App) {
         return;
     }
     cx.spawn(async move |cx| {
+        let Ok(load) = page.read_with(cx, |page, _| page.loads()) else {
+            return;
+        };
         cx.background_executor().timer(AFTER).await;
-        let read = page.read_with(cx, |page, cx| page.page()?.read(cx).picture());
+        // Loaded again meanwhile, it isn't what was drawn: the next load asks for its own.
+        let read = page.read_with(cx, |page, cx| {
+            let same = page.loads() == load;
+            page.page().filter(|_| same)?.read(cx).picture()
+        });
         let (Ok(Some(picture)), Some(folder)) = (read, FOLDER.get()) else {
             return;
         };

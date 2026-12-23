@@ -16,7 +16,7 @@ pub fn refocus(
 ) {
     let was = window.use_keyed_state(id.into(), cx, |_, _| open);
     let closed = was.update(cx, |was, _| std::mem::replace(was, open)) && !open;
-    if closed && window.focused(cx).is_none() {
+    if closed && !window.focus_stands() {
         window.focus(button, cx);
     }
 }

@@ -7,9 +7,9 @@
 //! Settings, whether the system shows Althar's notifications as each one says (notify.rs), a test notification, and
 //! the system's settings for them.
 //!
-//! Linux speaks to the desktop over the session bus (bus.rs). macOS and Windows hold the computer awake (`caffeinate`,
-//! `SetThreadExecutionState`, neither run here yet), and show no notification and no count yet: that needs the system's
-//! own notification centre and Dock, which the window's platform layer is to bind.
+//! Linux speaks to the desktop over the session bus (bus.rs), and in a Flatpak shows its notifications through the
+//! desktop's portal (portal.rs). A Mac shows them in its notification centre (banners.rs) and Windows as toasts
+//! (toasts.rs); they hold the computer awake with `caffeinate` and `SetThreadExecutionState`.
 
 pub mod awake;
 #[cfg(target_os = "macos")]
@@ -18,6 +18,9 @@ mod banners;
 pub mod bus;
 pub mod notify;
 pub mod nudge;
+#[cfg(target_os = "linux")]
+mod portal;
+mod power;
 #[cfg(windows)]
 mod toasts;
 
@@ -132,7 +135,11 @@ impl Attention {
             preferences,
             hooks,
             log,
-            |heard| crate::caught::CaughtDesktop::over(heard, system_desktop),
+            |heard| {
+                crate::caught::CaughtDesktop::over(heard, move |heard| {
+                    system_desktop(flatpak, heard)
+                })
+            },
             Arc::new(crate::caught::CaughtPower(system_power(flatpak))),
         );
         #[cfg(not(feature = "test-hooks"))]
@@ -140,7 +147,7 @@ impl Attention {
             preferences,
             hooks,
             log,
-            system_desktop,
+            move |heard| system_desktop(flatpak, heard),
             system_power(flatpak),
         )
     }
@@ -280,9 +287,15 @@ impl Attention {
         self.shared.awake.power_changed();
     }
 
-    /// Follows the power source: Linux may not say when it changes, so it is looked at each minute. Stops once
-    /// attention is gone.
+    /// Follows the power source: a Mac and Windows say when it changes; Linux may not, so it is looked at each minute.
+    /// Stops once attention is gone.
     pub fn follow_power(&self) {
+        let told = Arc::downgrade(&self.shared);
+        power::follow(move || {
+            if let Some(shared) = told.upgrade() {
+                shared.awake.power_changed();
+            }
+        });
         let this = Arc::downgrade(&self.shared);
         let _ = std::thread::Builder::new()
             .name("althar-power".into())
@@ -458,17 +471,22 @@ impl Attention {
 }
 
 /// This system's desktop: the session bus on Linux, the notification centre on a Mac, toasts on Windows.
-fn system_desktop(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> Box<dyn Desktop> {
+fn system_desktop(
+    flatpak: bool,
+    heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>,
+) -> Box<dyn Desktop> {
     #[cfg(target_os = "linux")]
     {
-        Box::new(bus::BusDesktop::start(heard))
+        Box::new(bus::BusDesktop::start(flatpak, heard))
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = flatpak;
         Box::new(banners::Banners::start(heard))
     }
     #[cfg(windows)]
     {
+        let _ = flatpak;
         Box::new(toasts::Toasts::start(heard))
     }
 }

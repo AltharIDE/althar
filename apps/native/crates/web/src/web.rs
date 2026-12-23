@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::frames::{self, Frames};
-use crate::gate::{self, Kept, Upstream};
+use crate::gate::{self, Kept, Onward};
 use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
 use crate::process::{GRACE, Launch, Process};
@@ -92,6 +93,24 @@ struct Page {
     generation: u32,
     /// The size it was last given, in points, and the dots to each.
     size: (u32, u32, f32),
+    /// How many hold what the person does in it back, and what they did meanwhile, in order.
+    holds: usize,
+    held: Vec<ToHelper>,
+}
+
+/// Holds back what the person does in a page, by the mouse and the keys, until it is dropped: it reaches the page then,
+/// in order. What is asked of a page over DevTools goes a longer way than a press, so a press made after it could come
+/// first.
+#[must_use]
+pub struct Holding {
+    web: Web,
+    page: PageId,
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        self.web.lets_go(self.page);
+    }
 }
 
 struct Inner {
@@ -114,7 +133,7 @@ struct Inner {
     dark: AtomicBool,
     /// What a canvas's pages never reach, and the way out they have: its port, once one opened, or why none did.
     kept: Kept,
-    upstream: OnceLock<Upstream>,
+    onward: OnceLock<Onward>,
     gate: OnceLock<Result<u16, String>>,
     /// Who hears how each helper exited, or why one didn't start.
     exits: OnceLock<Exits>,
@@ -162,7 +181,7 @@ impl Web {
                 dark: AtomicBool::new(false),
                 headless: AtomicBool::new(false),
                 kept: Kept::default(),
-                upstream: OnceLock::new(),
+                onward: OnceLock::new(),
                 gate: OnceLock::new(),
                 exits: OnceLock::new(),
             }),
@@ -174,9 +193,17 @@ impl Web {
         self.inner.kept.keep(ports);
     }
 
-    /// The proxies a canvas's connections go on through, as the person's system says them; said before one opens.
-    pub fn through(&self, upstream: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) {
-        let _ = self.inner.upstream.set(Arc::new(upstream));
+    /// The proxies a canvas's connections go on through, as the person's system says them, and what speaks TLS to one that
+    /// is spoken to so; said before one opens.
+    pub fn through(
+        &self,
+        upstream: impl Fn(&str) -> Vec<String> + Send + Sync + 'static,
+        secures: impl Fn(TcpStream, &str) -> io::Result<TcpStream> + Send + Sync + 'static,
+    ) {
+        let _ = self.inner.onward.set(Onward {
+            upstream: Arc::new(upstream),
+            secures: Some(Arc::new(secures)),
+        });
     }
 
     /// Hears how each helper exits from here on, or why one didn't start: said before one opens.
@@ -187,9 +214,12 @@ impl Web {
     /// The way out of a canvas's pages, opened with the first.
     fn gate(&self) -> Result<u16, OpenError> {
         let opened = self.inner.gate.get_or_init(|| {
-            let direct = || Arc::new(|_: &str| Vec::new()) as Upstream;
-            let upstream = self.inner.upstream.get_or_init(direct).clone();
-            gate::open(self.inner.kept.clone(), upstream).map_err(|why| why.to_string())
+            let direct = || Onward {
+                upstream: Arc::new(|_: &str| Vec::new()),
+                secures: None,
+            };
+            let onward = self.inner.onward.get_or_init(direct).clone();
+            gate::open(self.inner.kept.clone(), onward).map_err(|why| why.to_string())
         });
         opened.clone().map_err(OpenError::NotStarted)
     }
@@ -343,6 +373,8 @@ impl Web {
                 devtools: Arc::default(),
                 generation: 0,
                 size: (opening.width, opening.height, opening.scale),
+                holds: 0,
+                held: Vec::new(),
             },
         );
         let act = locked(&self.inner.life).opened();
@@ -586,6 +618,9 @@ impl Web {
                         mode: mode.into(),
                         title: String::new(),
                         suggested: String::new(),
+                        accept: attribute(&answer["result"]["node"], "accept")
+                            .unwrap_or_default()
+                            .to_owned(),
                     }));
                 }
                 devtools.heard(&message)
@@ -633,6 +668,17 @@ impl Web {
                 return;
             }
         }
+        if let ToHelper::Mouse { page, .. }
+        | ToHelper::Wheel { page, .. }
+        | ToHelper::Key { page, .. }
+        | ToHelper::Compose { page, .. }
+        | ToHelper::Text { page, .. } = &message
+            && let Some(found) = locked(&self.inner.pages).get_mut(page)
+            && found.holds > 0
+        {
+            found.held.push(message);
+            return;
+        }
         if let Some(process) = self.process() {
             process.send(&message);
         }
@@ -669,6 +715,35 @@ impl Web {
             scale,
             frames: grown,
         });
+    }
+
+    /// Holds back what the person does in a page while what it gives lives.
+    pub fn holds(&self, page: PageId) -> Holding {
+        if let Some(found) = locked(&self.inner.pages).get_mut(&page) {
+            found.holds += 1;
+        }
+        Holding {
+            web: self.clone(),
+            page,
+        }
+    }
+
+    fn lets_go(&self, page: PageId) {
+        let mut pages = locked(&self.inner.pages);
+        let Some(found) = pages.get_mut(&page) else {
+            return;
+        };
+        found.holds = found.holds.saturating_sub(1);
+        if found.holds > 0 {
+            return;
+        }
+        // Sent before anything done next is, which waits on the pages.
+        let held = std::mem::take(&mut found.held);
+        if let Some(process) = self.process() {
+            for message in held {
+                process.send(&message);
+            }
+        }
     }
 
     /// The size a page was last given.
@@ -789,17 +864,23 @@ const UNHEARD: u64 = i32::MAX as u64;
 /// The id of the call that asks what a pressed file input takes.
 const CHOOSER: u64 = UNHEARD - 1;
 
+/// What an element says for an attribute, none where it hasn't it.
+fn attribute<'a>(element: &'a Value, named: &str) -> Option<&'a str> {
+    // Each attribute's name, then its value.
+    let all = element["attributes"].as_array()?;
+    let (names, values) = (all.iter().step_by(2), all.iter().skip(1).step_by(2));
+    let found = names
+        .zip(values)
+        .find(|(name, _)| name.as_str() == Some(named));
+    found?.1.as_str()
+}
+
 /// What a file input takes, by its element and whether it takes several: a folder where it says `webkitdirectory`.
 fn chooses(input: &Value, many: bool) -> &'static str {
-    // Each attribute's name, then its value.
-    let named = (input["attributes"].as_array().into_iter().flatten()).step_by(2);
-    match named
-        .into_iter()
-        .any(|name| name.as_str() == Some("webkitdirectory"))
-    {
-        true => "folder",
-        false if many => "openMultiple",
-        false => "open",
+    match attribute(input, "webkitdirectory") {
+        Some(_) => "folder",
+        None if many => "openMultiple",
+        None => "open",
     }
 }
 

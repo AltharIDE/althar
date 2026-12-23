@@ -70,6 +70,11 @@ jobs:
       # The shell's end-to-end test starts the runtime from a desktop build, which this job doesn't make: it is ignored here.
       - run: cargo test --locked -p althar-tokens -p althar-words -p althar-contract -p althar-store -p althar-shell
         working-directory: apps/native
+      # What it says to a desktop's portal, to one the tests stand in for on a session bus of their own: the colour scheme, a
+      # Flatpak's secrets and its notifications.
+      - run: >-
+          dbus-run-session -- cargo test --locked -p althar-shell --lib portal -- --ignored --test-threads=1
+        working-directory: apps/native
       # The app as a release has it, without the tests' hooks, which bring GPUI's own test support with them: what only
       # they reach is dead here, and what only they have is missing, long before a package is built.
       - run: >-
@@ -294,18 +299,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            specs: smoke window quit language newProject panes
-          # And what only a Mac has: the room for its traffic lights in full screen.
-          - os: macos-15
-            specs: smoke window quit language newProject panes fullScreen
-          - os: windows-2025
-            specs: smoke window quit language newProject panes
+        os: [ubuntu-24.04, macos-15, windows-2025]
     uses: ./.github/workflows/native-specs.yml
     with:
       os: ${{ matrix.os }}
-      specs: ${{ matrix.specs }}
+      # Each skips itself where the system hasn't what it tries, as full screen's room for a Mac's traffic lights.
+      specs: >-
+        smoke window quit language newProject panes fullScreen
+        inTray app update savePicture browser viewer computers handed links homesManage
+      parts: '[1, 2, 3]'
+      web: true
 
   # WSL as it is, not a stand-in for it: a distribution on the runner, listed, run in, copied into and kept running as a
   # workspace there is (crates/shell/tests/wsl_live.rs). WSL 1, which a runner with no nested virtualisation has.

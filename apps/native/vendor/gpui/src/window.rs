@@ -23,11 +23,11 @@ use crate::{
     Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
     ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point,
+    SystemWindowTabController, TabPlace, TabStopMap, Task, TextInputConfiguration,
+    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+    WindowTextSystem, WindowVisibility, point,
     prelude::*,
     px, rems,
     scene::{Fade, Ink},
@@ -1731,6 +1731,9 @@ pub struct Window {
     refresh_once_drawn: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
+    /// What was focused last and is still in the window, and, once it has gone, what was around it.
+    tabbed_at: Option<FocusId>,
+    tab_place: Option<TabPlace>,
     focus_enabled: bool,
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
@@ -3140,6 +3143,8 @@ impl Window {
             refresh_once_drawn: false,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
+            tabbed_at: None,
+            tab_place: None,
             focus_enabled: true,
             focus_generation: 0,
             pending_input: None,
@@ -3394,6 +3399,17 @@ impl Window {
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
 
+    /// Whether what is focused was in the frame drawn last. What was focused as it went stays so until something else is:
+    /// a part drawn in its place takes the focus where this says none has it.
+    pub fn focus_stands(&self) -> bool {
+        self.focus.is_some_and(|id| {
+            self.rendered_frame
+                .dispatch_tree
+                .focusable_node_id(id)
+                .is_some()
+        })
+    }
+
     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
     /// previously focused element that can still receive focus, making it a suitable target
     /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
@@ -3448,8 +3464,42 @@ impl Window {
             return;
         }
 
-        if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
-            self.focus(&handle, cx)
+        let from = self.tabs_from(|place| &place.before);
+        if let Some(handle) = self.rendered_frame.tab_stops.next(from.as_ref()) {
+            self.focus(&handle, cx);
+            self.reveal(handle.id, cx);
+        }
+    }
+
+    /// What Tab goes on from: what is focused, or was until it was blurred; or, where that has gone, the nearest of what
+    /// was on that side of it, as a browser goes on from where it was.
+    fn tabs_from(&self, side: impl Fn(&TabPlace) -> &Vec<FocusId>) -> Option<FocusId> {
+        let here = |id: &FocusId| self.rendered_frame.tab_stops.contains(*id);
+        let gone = self.tab_place.as_ref().map(|place| side(place));
+        (self.focus.filter(here))
+            .or_else(|| self.tabbed_at.filter(here))
+            .or_else(|| gone?.iter().copied().find(here))
+    }
+
+    /// Scrolls what is around the element of a focus handle until it shows.
+    fn reveal(&mut self, id: FocusId, cx: &mut App) {
+        let Some((mut bounds, areas)) = self.rendered_frame.tab_stops.place_of(id) else {
+            return;
+        };
+        for area in areas {
+            bounds.origin += area.reveal(bounds, self, cx);
+        }
+    }
+
+    /// Keeps the place Tab goes on from as the element there leaves the frame just drawn, before it takes the last one's
+    /// place.
+    fn keep_tab_place(&mut self) {
+        let stands = |id: &FocusId| self.next_frame.tab_stops.contains(*id);
+        if let Some(focused) = self.focus.filter(stands) {
+            (self.tabbed_at, self.tab_place) = (Some(focused), None);
+        } else if let Some(gone) = self.tabbed_at.filter(|at| !stands(at)) {
+            self.tabbed_at = None;
+            self.tab_place = self.rendered_frame.tab_stops.around(gone);
         }
     }
 
@@ -3459,8 +3509,10 @@ impl Window {
             return;
         }
 
-        if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
-            self.focus(&handle, cx)
+        let from = self.tabs_from(|place| &place.after);
+        if let Some(handle) = self.rendered_frame.tab_stops.prev(from.as_ref()) {
+            self.focus(&handle, cx);
+            self.reveal(handle.id, cx);
         }
     }
 
@@ -4833,6 +4885,7 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.keep_tab_place();
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -8128,6 +8181,7 @@ impl Window {
             return;
         }
 
+        let focus = self.focus_generation;
         if event.is::<crate::MouseDownEvent>() {
             self.scrolls_by_key.press_starts();
         }
@@ -8156,6 +8210,18 @@ impl Window {
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
         if event.is::<crate::MouseDownEvent>() {
+            // Pressed where nothing takes the focus, what had it lets go of it, as in a browser. What takes it, or means
+            // to leave it where it is, prevents the default; and a window is moved by its bar with the focus kept.
+            let moves_the_window = (self.rendered_frame.window_control_hitboxes.iter())
+                .any(|(_, hitbox)| self.mouse_hit_test.ids.contains(&hitbox.id));
+            if cx.propagate_event
+                && !self.default_prevented
+                && self.focus.is_some()
+                && self.focus_generation == focus
+                && !moves_the_window
+            {
+                self.blur(cx);
+            }
             self.scrolls_by_key.pressed(self.focus_generation);
         }
 
@@ -10155,8 +10221,10 @@ mod tests {
 
     use smallvec::SmallVec;
 
-    use super::Took;
+    use super::{FocusId, Took};
+    use crate::elements::ScrollHandle;
     use crate::executor::TaskExt as _;
+    use crate::window::WindowHandle;
     use crate::{
         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
@@ -11761,6 +11829,123 @@ mod tests {
             test_window.frame_scheduled(),
             "a rendered scene awaiting presentation must wake the render loop"
         );
+    }
+
+    /// Rows to tab through, in a box that shows a few of them.
+    struct Rows {
+        rows: Vec<(usize, FocusHandle)>,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("rows")
+                .h(px(100.))
+                .w(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(
+                    self.rows
+                        .iter()
+                        .map(|(at, focus)| div().id(*at).h(px(40.)).flex_none().track_focus(focus)),
+                )
+        }
+    }
+
+    fn rows(cx: &mut TestAppContext) -> (WindowHandle<Rows>, Vec<FocusHandle>, ScrollHandle) {
+        let scroll = ScrollHandle::new();
+        let window = cx.add_window({
+            let scroll = scroll.clone();
+            |_, cx| Rows {
+                rows: (0..10)
+                    .map(|at| (at, cx.focus_handle().tab_stop(true)))
+                    .collect(),
+                scroll,
+            }
+        });
+        let handles = cx
+            .update_window(window.into(), |rows, _, cx| {
+                let rows = rows.downcast::<Rows>().unwrap();
+                rows.read(cx)
+                    .rows
+                    .iter()
+                    .map(|(_, one)| one.clone())
+                    .collect()
+            })
+            .unwrap();
+        cx.run_until_parked();
+        (window, handles, scroll)
+    }
+
+    fn tab(window: WindowHandle<Rows>, back: bool, cx: &mut TestAppContext) -> Option<FocusId> {
+        cx.update_window(window.into(), |_, window, cx| {
+            match back {
+                false => window.focus_next(cx),
+                true => window.focus_prev(cx),
+            }
+            window.focused(cx).map(|focus| focus.id)
+        })
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn tab_goes_on_from_where_what_was_focused_went(cx: &mut TestAppContext) {
+        let (window, handles, _) = rows(cx);
+        let take_out = |at: &[usize], cx: &mut TestAppContext| {
+            window
+                .update(cx, |rows, _, cx| {
+                    rows.rows.retain(|(row, _)| !at.contains(row));
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        for _ in 0..4 {
+            tab(window, false, cx);
+        }
+        take_out(&[3], cx);
+        // Those around it go too before the key: it is still between those left.
+        take_out(&[2, 4], cx);
+        assert_eq!(tab(window, false, cx), Some(handles[5].id));
+        take_out(&[5], cx);
+        assert_eq!(tab(window, true, cx), Some(handles[1].id));
+        // Blurred, it goes on from there too; and with nothing to go on from, from the start.
+        cx.update_window(window.into(), |_, window, cx| window.blur(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(tab(window, false, cx), Some(handles[6].id));
+    }
+
+    #[gpui::test]
+    fn tab_scrolls_what_it_reaches_into_view(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_scrollbars(Some(crate::Scrollbars {
+                look: Some(crate::ScrollbarLook::Hidden),
+                size: crate::ScrollbarSize::Thin,
+                color: crate::ScrollbarColor {
+                    thumb: crate::black(),
+                    track: crate::transparent_black(),
+                },
+            }));
+        });
+        let (window, _, scroll) = rows(cx);
+        let mut reach = |times: usize, back: bool| {
+            for _ in 0..times {
+                tab(window, back, cx);
+                cx.run_until_parked();
+            }
+            -f32::from(scroll.offset().y)
+        };
+        // Two show whole, and a part of the third: it comes to the nearest edge.
+        assert_eq!(reach(2, false), 0.);
+        assert_eq!(reach(1, false), 20.);
+        // One out of view comes to the middle, and nothing goes past the end.
+        assert_eq!(reach(1, false), 90.);
+        assert_eq!(reach(6, false), 300.);
+        // From the last to the first.
+        assert_eq!(reach(1, false), 0.);
+        assert_eq!(reach(1, true), 300.);
     }
 
     /// A view that takes a while over each press on it, and changes for those that say so.

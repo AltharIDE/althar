@@ -367,9 +367,10 @@ impl PagePane {
         if let Some(page) = &self.page {
             window.focus(&page.focus_handle(cx), cx);
         }
+        let holding = beside.holds(&owner);
         let pointing = cx
             .background_executor()
-            .spawn(async move { beside.person_point(&owner) });
+            .spawn(async move { beside.person_points_with(&owner, holding) });
         cx.spawn(async move |this, cx| {
             let pointed = pointing.await;
             let _ = this.update(cx, |this, cx| {
@@ -625,7 +626,7 @@ impl PagePane {
     /// An address the person typed: the page goes there, or its line says why not; a sign-in opens in their browser.
     fn navigate(&mut self, typed: &str, cx: &mut Context<Self>) {
         if let Some(outside) = Beside::sign_in(typed) {
-            cx.open_url(&outside);
+            althar_kit::links::outside(&outside, cx);
         }
         let (beside, owner) = (self.beside.clone(), self.owner.clone());
         let typed = typed.to_owned();
@@ -642,7 +643,7 @@ impl PagePane {
 
     fn outside(&self, download: bool, cx: &mut Context<Self>) {
         if let Some(address) = self.beside.outside(&self.owner, download) {
-            cx.open_url(&address);
+            althar_kit::links::outside(&address, cx);
         }
     }
 

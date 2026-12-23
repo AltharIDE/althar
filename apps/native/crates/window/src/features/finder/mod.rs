@@ -9,6 +9,8 @@ pub mod finder;
 pub mod held;
 pub mod matching;
 pub mod model;
+#[cfg(feature = "views")]
+mod morph;
 pub mod ranked;
 pub mod reveal_search;
 #[cfg(feature = "views")]

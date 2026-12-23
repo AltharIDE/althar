@@ -58,6 +58,8 @@ struct Motion {
     pose: Box<dyn Fn(f32) -> LoopPose>,
     /// Its pose at each of a round's [`STEPS`], what it covers read from them.
     poses: Vec<LoopPose>,
+    /// Whether nothing of it shows while it rests.
+    hidden: bool,
 }
 
 /// A round's poses kept: where it is still and what it covers are read from them.
@@ -73,6 +75,17 @@ impl LoopMotion {
             every: Duration::ZERO,
             poses: poses.collect(),
             pose: Box::new(pose),
+            hidden: false,
+        }))
+    }
+
+    /// Nothing of it shows as it rests, where the scene has yet to move it or can't: one of several that show in turn,
+    /// but the first.
+    pub fn hidden_at_rest(self) -> Self {
+        let motion = Rc::try_unwrap(self.0).unwrap_or_else(|_| unreachable!("not shared yet"));
+        Self(Rc::new(Motion {
+            hidden: true,
+            ..motion
         }))
     }
 
@@ -276,10 +289,9 @@ pub(crate) fn covered(
 /// `looped` where `poses` have it, one for each of `loops`; as it rests with none.
 pub(crate) fn posed(loops: &[SceneLoop], poses: &[Placed], looped: &Looped) -> Primitive {
     // One that doesn't show costs nothing to draw.
-    let hidden = |(index, _)| {
-        poses
-            .get(index)
-            .is_some_and(|placed: &Placed| placed.opacity <= 0.)
+    let hidden = |(index, one): (usize, &SceneLoop)| match poses.get(index) {
+        Some(placed) => placed.opacity <= 0.,
+        None => one.motion.0.hidden,
     };
     if around(loops, looped).any(hidden) {
         return looped.primitive.clone().cut(Bounds::default());
@@ -428,6 +440,36 @@ mod tests {
             share: point((at * 2.).min(1.) * 2., 0.),
             opacity: 1. - (at * 2.).min(1.) / 2.,
             ..LoopPose::default()
+        }
+    }
+
+    /// Held at rest by the path in it.
+    #[crate::test]
+    fn at_rest_only_the_first_in_turn_shows(cx: &mut TestAppContext) {
+        let start = cx.executor().now();
+        for (hidden, shows) in [(false, true), (true, false)] {
+            let motion = LoopMotion::new(Duration::from_secs(1), start, halves);
+            let motion = match hidden {
+                true => motion.hidden_at_rest(),
+                false => motion,
+            };
+            let window = cx.add_window(|_, _| Moving {
+                motion,
+                drawn: 0,
+                took: Rc::default(),
+                path: true,
+            });
+            cx.run_until_parked();
+            let red: Hsla = rgb(0xff0000).into();
+            let shown = window.update(cx, |_, window, _| {
+                let mut quads = window.rendered_frame.scene.quads.iter();
+                quads.any(|quad| {
+                    let ink = quad.background.as_solid();
+                    ink.is_some_and(|it| it.h == red.h && it.s > 0.9)
+                        && !quad.bounds.intersect(&quad.content_mask.bounds).is_empty()
+                })
+            });
+            assert_eq!(shown.unwrap(), shows);
         }
     }
 

@@ -15,6 +15,7 @@ mod canvas;
 mod file;
 mod keys;
 mod pane;
+mod unopened;
 
 pub use althar_kit_browser::Docked;
 pub use canvas::CanvasPage;
@@ -32,6 +33,7 @@ use std::time::Duration;
 use althar_kit::ActiveTheme as _;
 use althar_kit::primitives::Field;
 use althar_tokens::Rgba as TokenRgba;
+use althar_web::accepts::{Accepted, Family, accepted};
 use althar_web::accessible::{Part, Tree};
 use althar_web::canvases::pan::{self, Hold, Panning};
 use althar_web::install::{Installer, State};
@@ -45,8 +47,8 @@ use gpui_kit::{
     App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent, ElementInputHandler,
     EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathPromptOptions, Pixels, Point, Render, RenderImage, Rgba, Role,
-    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task,
+    MouseUpEvent, ParentElement, PathKind, PathPromptOptions, Pixels, Point, Render, RenderImage,
+    Rgba, Role, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task,
     TestSupportExt, UTF16Selection, Window, canvas, div, px,
 };
 
@@ -98,10 +100,10 @@ pub struct PageView {
     pan: Option<(Panning, Pans)>,
     /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
     dialog: Option<(String, String, String)>,
-    /// A prompt opened: its field takes the keys as it is drawn.
-    asks_for_words: Rc<Cell<bool>>,
     /// How many it has shown: each prompt's field is its own.
     dialogs: usize,
+    /// A prompt opened: its field takes the keys as it is drawn.
+    asks_for_words: Rc<Cell<bool>>,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -176,8 +178,8 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
-            asks_for_words: Rc::default(),
             dialogs: 0,
+            asks_for_words: Rc::default(),
             standing,
             frame: None,
             stale: Vec::new(),
@@ -243,8 +245,8 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
-            asks_for_words: Rc::default(),
             dialogs: 0,
+            asks_for_words: Rc::default(),
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -393,8 +395,8 @@ impl PageView {
                         default,
                         ..
                     } => {
-                        self.asks_for_words.set(kind == "prompt");
                         self.dialogs += 1;
+                        self.asks_for_words.set(kind == "prompt");
                         self.dialog = Some((kind, message, default));
                     }
                     FromHelper::DialogClosed { .. } => self.dialog = None,
@@ -403,6 +405,7 @@ impl PageView {
                         page,
                         mode,
                         suggested,
+                        accept,
                         ..
                     } => {
                         let chosen = if mode == "save" {
@@ -432,6 +435,8 @@ impl PageView {
                                 files: mode != "folder",
                                 directories: mode == "folder",
                                 multiple: mode == "openMultiple",
+                                kinds: kinds_of(&accept),
+                                every_kind: Some(words().main.app.kinds_of_file.every.into()),
                                 ..Default::default()
                             });
                             cx.spawn(async move |_, _| {
@@ -502,7 +507,7 @@ impl PageView {
                     | FromHelper::Popup { url, .. }
                         if url.starts_with("https://") || url.starts_with("http://") =>
                     {
-                        cx.open_url(&url);
+                        althar_kit::links::outside(&url, cx);
                         return;
                     }
                     FromHelper::Caret {
@@ -923,6 +928,23 @@ impl Drop for PageView {
     }
 }
 
+/// The kinds of file the system's picker shows first, for what a file input says it takes.
+fn kinds_of(accept: &str) -> Vec<PathKind> {
+    let said = &words().main.app.kinds_of_file;
+    let named = |kind: &Accepted| match kind.family {
+        Family::Pictures => said.pictures.to_owned(),
+        Family::Sounds => said.sounds.to_owned(),
+        Family::Videos => said.videos.to_owned(),
+        Family::Own => said.of(&kind.extension.to_uppercase()),
+    };
+    (accepted(accept).iter())
+        .map(|kind| PathKind {
+            name: named(kind).into(),
+            extension: kind.extension.clone().into(),
+        })
+        .collect()
+}
+
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().tokens;
@@ -939,9 +961,7 @@ impl Render for PageView {
             cx.drop_image(old, Some(window));
         }
         // A dialog the page shows, over it, until the person or an agent answers it.
-        let night = cx.theme().tokens;
         let dialog = self.dialog.as_ref().map(|(kind, message, default)| {
-            let theme = night;
             let words = &words().kit.browser.page_dialog;
             let button =
                 |id: &'static str, label: &'static str, accept: bool, cx: &mut Context<Self>| {

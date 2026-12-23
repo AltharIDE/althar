@@ -1097,16 +1097,15 @@ impl RenderOnce for YourWorkers {
                 false => (IconName::StillPicture, t.pause),
             };
             let kept = kept.clone();
-            el(&STYLES, "pause").tag("button").styling(
-                IconButton::new(sub(&self.id, "pause"), icon, label)
-                    .size(IconButtonSize::Small)
-                    .tooltip(Some(Placement::Above))
-                    .tooltip_align(Align::End)
-                    .on_click(move |_, window, cx| {
-                        kept.update(cx, |kept, _| kept.paused = !kept.paused);
-                        window.refresh();
-                    }),
-            )
+            IconButton::new(sub(&self.id, "pause"), icon, label)
+                .dressed(|button| button.class(&STYLES, "pause"))
+                .size(IconButtonSize::Small)
+                .tooltip(Some(Placement::Above))
+                .tooltip_align(Align::End)
+                .on_click(move |_, window, cx| {
+                    kept.update(cx, |kept, _| kept.paused = !kept.paused);
+                    window.refresh();
+                })
         });
         let narrow = kept.read(cx).narrow;
         let measured = canvas(
@@ -1144,7 +1143,7 @@ impl RenderOnce for YourWorkers {
             .when(!still, |figure| figure.element(pings(story, inks.live)))
             .element(shade)
             .element(draws(|story, pen, inks, _| story.mac(pen, inks)));
-        let figure = pause.into_iter().fold(figure, El::child);
+        let figure = pause.into_iter().fold(figure, El::element);
         El::new().element(screen.watch(0., figure))
     }
 }
