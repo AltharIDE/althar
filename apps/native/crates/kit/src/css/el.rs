@@ -7226,6 +7226,35 @@ mod tests {
         }
     }
 
+    /// Two parts of a conversation, each a component's own, stand as far apart as the first's `data-rhythm` says.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_component_is_spaced_by_the_one_before_it() {
+        static TURN: Module = Module::new("thread/Turn/Turn.module.css");
+        #[derive(gpui_kit::IntoElement)]
+        struct Part(&'static str);
+        impl gpui_kit::RenderOnce for Part {
+            fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+                El::new()
+                    .attr("data-rhythm", self.0)
+                    .style("height", "20px")
+            }
+        }
+        for (first, apart) in [("fold", 12.), ("words", 14.)] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                el(&TURN, "turn")
+                    .on(div().id("turn").role(Role::Article))
+                    .observed()
+                    .element(Part(first))
+                    .element(Part("words"))
+                    .into_any_element()
+            });
+            let tall = f32::from(bounds_of(cx, Role::Article).size.height);
+            assert_eq!(tall, 40. + apart, "{first}");
+        }
+    }
+
     /// A container takes no width from what it holds, so what holds it isn't widened by it (a task card's foot): it is as
     /// wide as the room it is given.
     #[cfg(feature = "test-support")]
