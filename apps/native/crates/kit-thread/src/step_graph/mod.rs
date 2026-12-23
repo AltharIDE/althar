@@ -655,6 +655,20 @@ impl IntoEl for StepGraph {
                     cx.stop_propagation();
                 }
             })
+            .on_pinch({
+                let env = host_env.clone();
+                move |event, window, cx| {
+                    // About the pointer, as a page hears a pinch: ctrl and the wheel.
+                    let origin = env.kept.read(cx).bounds_origin;
+                    let point = (
+                        f64::from(f32::from(event.position.x)) - origin.0,
+                        f64::from(f32::from(event.position.y)) - origin.1,
+                    );
+                    let factor = 1. + f64::from(event.delta);
+                    env.moved(window, cx, move |view| zoom_about(view, factor, point));
+                    cx.stop_propagation();
+                }
+            })
             .on_scroll({
                 let env = host_env.clone();
                 move |event, window, cx| {

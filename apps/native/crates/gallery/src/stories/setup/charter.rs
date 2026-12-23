@@ -9,6 +9,7 @@ use althar_kit_setup::charter::{
     ChoiceWordProps, Clause, ClauseProps, CommandToken, CommandTokenProps, NewCommand,
     NewCommandHint, NewCommandHintProps, NewCommandProps, RuleWord, holds_words,
 };
+use althar_words::Part;
 use gpui_kit::{
     AnyElement, App, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
 };
@@ -157,14 +158,17 @@ fn kind_word(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             label: "Deleting branches that aren’t the task’s".into(),
             options: places(),
             value: now,
-            note: Some(
-                "Catches git push origin --delete old-spike and git push --prune; never the task’s own branch"
-                    .into(),
-            ),
             default_open: props.bool("defaultOpen"),
             ..ChoiceWordProps::default()
         },
     )
+    .note_parts(vec![
+        Part::Words("Catches ".into()),
+        Part::Item("git push origin --delete old-spike".into()),
+        Part::Words(" and ".into()),
+        Part::Item("git push --prune".into()),
+        Part::Words("; never the task’s own branch".into()),
+    ])
     .on_change(move |value, _, cx| {
         place.update(cx, |place, cx| {
             *place = SharedString::from(value.to_owned());

@@ -41,8 +41,8 @@ use std::{
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
-    MouseUpEvent, Notes, ParentElement, Pixels, Point, SharedString, Size, Styled, Window, div,
-    point, px,
+    MouseUpEvent, Notes, ParentElement, Pixels, Point, SharedString, Size, Styled, WeakEntity,
+    Window, div, point, px,
 };
 
 use crate::primitives::Provide;
@@ -139,6 +139,8 @@ struct State {
     stood: HashMap<SharedString, Stood>,
     /// Where the item under a press now held stood as it went down, and what the press opens.
     pressed: Option<(Bounds<Pixels>, Opens)>,
+    /// What hears it, as given to what the lists hold.
+    held_press: Option<Rc<HeldPress>>,
     journeys: HashMap<SharedString, Journey>,
     furthest: Option<(SharedString, f32)>,
     entering: HashMap<SharedString, (Instant, u64)>,
@@ -491,6 +493,7 @@ pub struct Lists {
     pop: f32,
     now: Instant,
     entering: Rc<HashMap<SharedString, Instant>>,
+    held: Rc<HeldPress>,
 }
 
 /// Lists that move as a whole, keyed by `id` in the place that draws them, holding `lists` this frame.
@@ -505,16 +508,19 @@ pub fn list_motion(
     let reduced = reduced_motion(cx);
     let pop = scale_pop(cx);
     let state = window.use_keyed_state(id.into(), cx, |_, _| State::default());
-    let entering = state.update(cx, |state, _| {
+    let itself = state.downgrade();
+    let (entering, held) = state.update(cx, |state, _| {
         state.take(lists, options, now, reduced);
         state
             .entering
             .retain(|_, (since, _)| entering(options.enter, reduced, pop, now - *since).is_some());
-        state
+        let entering = state
             .entering
             .iter()
             .map(|(key, (since, _))| (key.clone(), *since))
-            .collect::<HashMap<_, _>>()
+            .collect::<HashMap<_, _>>();
+        let held = (state.held_press).get_or_insert_with(|| Rc::new(HeldPress { state: itself }));
+        (entering, held.clone())
     });
     if !entering.is_empty() {
         window.request_animation_frame();
@@ -526,6 +532,7 @@ pub fn list_motion(
         pop,
         now,
         entering: Rc::new(entering),
+        held,
     }
 }
 
@@ -533,19 +540,22 @@ fn area(bounds: Bounds<Pixels>) -> f32 {
     f32::from(bounds.size.width) * f32::from(bounds.size.height)
 }
 
-/// The lists a part is drawn in, for a press on it that outlasts its place ([`Lists::press`]): what [`Lists::root`]
-/// provides to all it holds, whoever keyed it.
-pub struct HeldPress(pub Lists);
+/// The lists a part is drawn in, for a press on it that outlasts its place ([`HeldPress::press`]): what [`Lists::root`]
+/// provides to all it holds, whoever keyed it. The same one for as long as the lists are: what a kept part is given is
+/// part of what it is drawn from, and a new one at each draw would draw every card again.
+pub struct HeldPress {
+    state: WeakEntity<State>,
+}
 
 /// What a press opens.
 type Opens = Rc<dyn Fn(&mut Window, &mut App)>;
 
-impl Lists {
+impl HeldPress {
     /// The pointer went down at `at`, on an item that `opens`: where it stands is where the button may come up, though by then the
     /// item has gone to another list and is drawn there by another part, or slid from under it. Without it a card that set
     /// off between the two answered nothing.
     pub fn press(&self, at: Point<Pixels>, opens: Opens, cx: &mut App) {
-        self.state.update(cx, |state, _| {
+        let _ = self.state.update(cx, |state, _| {
             let under = state.stood.values().map(|stood| stood.shown);
             // The smallest, where one passes over another or holds it.
             let under = (under.filter(|shown| shown.contains(&at)))
@@ -556,9 +566,11 @@ impl Lists {
 
     /// The item heard its own press, or a control of its own did.
     pub fn heard(&self, cx: &mut App) {
-        self.state.update(cx, |state, _| state.pressed = None);
+        let _ = self.state.update(cx, |state, _| state.pressed = None);
     }
+}
 
+impl Lists {
     /// A line within that keeps an order of its own (a row moved by a key, or dragged), said as it is drawn: its items slide
     /// as that changes, though these lists were told nothing, and are a drag's while `still`, as is the update that ends it.
     pub fn line(
@@ -573,10 +585,9 @@ impl Lists {
 
     /// What holds every item of the lists: the room they move in, and where what goes is drawn from.
     pub fn root(&self, child: impl IntoElement) -> Root {
-        let held = Rc::new(HeldPress(self.clone()));
         Root {
             state: self.state.clone(),
-            child: Provide::new(held, child).into_any_element(),
+            child: Provide::new(self.held.clone(), child).into_any_element(),
         }
     }
 

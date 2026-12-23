@@ -169,6 +169,8 @@ struct Kept {
     empty: bool,
     /// The form just opened asks for the focus: its field takes it as it is first drawn, as the web's does.
     asked: Rc<Cell<bool>>,
+    /// What is under the line, and how many have been there: each is an element of its own, as React mounts it.
+    under: (&'static str, usize),
 }
 
 /// Signing an account in, in its line of the list.
@@ -504,7 +506,14 @@ impl RenderOnce for AccountSignIn {
             }
             _ => "under",
         };
-        let under_id: ElementId = (id.clone(), made).into();
+        if now.under.0 != made {
+            kept.update(cx, |kept, _| kept.under = (made, kept.under.1 + 1));
+        }
+        let under_id: ElementId = (
+            ElementId::from((id.clone(), made)),
+            kept.read(cx).under.1.to_string(),
+        )
+            .into();
         let under = el(&STYLES, "under")
             .id(under_id.clone())
             .on(div().id(under_id));
