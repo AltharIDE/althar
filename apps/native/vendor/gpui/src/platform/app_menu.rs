@@ -318,6 +318,12 @@ pub enum OsAction {
     /// The 'paste' action
     Paste,
 
+    /// The 'paste and match style' action
+    PasteAndMatchStyle,
+
+    /// The 'delete' action, of what is selected
+    Delete,
+
     /// The 'select all' action
     SelectAll,
 

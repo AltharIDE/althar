@@ -285,11 +285,23 @@ pub fn ssh_environment(source: &HashMap<String, String>) -> HashMap<String, Stri
         "TEMP",
         "TMP",
     ] {
-        if let Some(value) = source.get(name) {
+        if let Some(value) = named(source, name) {
             result.insert(name.to_owned(), value.clone());
         }
     }
     result
+}
+
+/// A variable by its name, which Windows takes in any case: a shell there may have handed `SYSTEMROOT` on for `SystemRoot`,
+/// and without it a program can't so much as make a random number.
+pub fn named<'a>(environment: &'a HashMap<String, String>, name: &str) -> Option<&'a String> {
+    environment.get(name).or_else(|| {
+        let mut all = environment.iter();
+        cfg!(windows)
+            .then(|| all.find(|(one, _)| one.eq_ignore_ascii_case(name)))
+            .flatten()
+            .map(|(_, value)| value)
+    })
 }
 
 /// This process's environment, as `ssh_environment` and `wsl_environment` read it.
@@ -310,8 +322,7 @@ pub fn ssh_program(executable: Option<&Path>, environment: &HashMap<String, Stri
         return PathBuf::from("/app/bin/althar-host-ssh");
     }
     if cfg!(windows) {
-        let root = environment
-            .get("SystemRoot")
+        let root = named(environment, "SystemRoot")
             .cloned()
             .unwrap_or_else(|| "C:\\Windows".to_owned());
         return Path::new(&root)
@@ -656,4 +667,19 @@ async fn write_value<W: futures_lite::AsyncWrite + Unpin>(
     super::frames::write_frame(writer, &body)
         .await
         .map_err(|_| super::handshake::owner_refused())
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn hands_windows_own_folder_on_whatever_case_its_name_came_in() {
+        let from = HashMap::from([("SYSTEMROOT".to_owned(), "C:\\Windows".to_owned())]);
+        let environment = ssh_environment(&from);
+        assert_eq!(
+            environment.get("SystemRoot").map(String::as_str),
+            Some("C:\\Windows")
+        );
+    }
 }

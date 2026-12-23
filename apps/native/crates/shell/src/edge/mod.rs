@@ -129,16 +129,24 @@ pub fn drawn_for(notch: &Notch) -> Size {
     }
 }
 
-/// Where the island's window goes on the primary screen, from that screen's own top left; none where the notch is on
-/// another screen. For a toolkit that places a window from its screen's corner and doesn't say where a screen is among
-/// the others (GPUI's Mac displays all say they start at nothing), so only the primary's notch, which the screens'
-/// points are counted from, can be gone round.
-pub fn island_on_primary(notch: &Notch, primary: Size) -> Option<Rect> {
-    let on = notch.x >= 0.0
-        && notch.x + notch.width <= primary.width
-        && notch.y >= 0.0
-        && notch.y + notch.height <= primary.height;
-    on.then(|| island_bounds(notch))
+/// Which of `screens` the notch is on, and where the island's window goes on it, from that screen's own top left; none
+/// where no screen holds it. For a toolkit that places a window from its screen's corner, as GPUI does.
+pub fn island_on(notch: &Notch, screens: &[Rect]) -> Option<(usize, Rect)> {
+    let on = screens.iter().position(|screen| {
+        notch.x >= screen.x
+            && notch.x + notch.width <= screen.x + screen.width
+            && notch.y >= screen.y
+            && notch.y + notch.height <= screen.y + screen.height
+    })?;
+    let bounds = island_bounds(notch);
+    Some((
+        on,
+        Rect {
+            x: bounds.x - screens[on].x,
+            y: bounds.y - screens[on].y,
+            ..bounds
+        },
+    ))
 }
 
 /// Where the island draws in its window, from how large it draws: centred at the top, as its own style puts it over
@@ -700,29 +708,28 @@ mod tests {
     }
 
     #[test]
-    fn the_island_goes_on_the_primary_screen_only_where_its_notch_is() {
-        let primary = Size {
-            width: 1470.0,
-            height: 956.0,
-        };
-        assert_eq!(
-            island_on_primary(&AIR, primary),
-            Some(rect(436.0, 0.0, 600.0, 640.0))
-        );
-        // The notched screen under a larger primary one: its points are below the primary's.
+    fn the_island_goes_on_whichever_screen_its_notch_is() {
+        let alone = [rect(0.0, 0.0, 1470.0, 956.0)];
+        let place = rect(436.0, 0.0, 600.0, 640.0);
+        assert_eq!(island_on(&AIR, &alone), Some((0, place)));
+        // The notched screen under a larger primary one, and to its left: its points are counted from the primary's.
         let below = Notch { y: 1440.0, ..AIR };
-        assert_eq!(
-            island_on_primary(
-                &below,
-                Size {
-                    width: 2560.0,
-                    height: 1440.0
-                }
-            ),
-            None
-        );
-        let beside = Notch { x: -824.0, ..AIR };
-        assert_eq!(island_on_primary(&beside, primary), None);
+        let screens = [
+            rect(0.0, 0.0, 2560.0, 1440.0),
+            rect(0.0, 1440.0, 1470.0, 956.0),
+        ];
+        assert_eq!(island_on(&below, &screens), Some((1, place)));
+        let beside = Notch {
+            x: AIR.x - 1470.0,
+            ..AIR
+        };
+        let screens = [
+            rect(0.0, 0.0, 2560.0, 1440.0),
+            rect(-1470.0, 0.0, 1470.0, 956.0),
+        ];
+        assert_eq!(island_on(&beside, &screens), Some((1, place)));
+        // Its screen went between the asking and the placing.
+        assert_eq!(island_on(&beside, &alone), None);
     }
 
     #[test]
