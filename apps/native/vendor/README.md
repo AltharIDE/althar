@@ -580,6 +580,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from before a thread to its first row in view, past those a browser has on the page and scrolls to. While the person
     moves by Tab (`Window::focus_next`, `focus_prev`) they are drawn, as where the page is read whole; the first such move
     waits for the frame that draws them, and a press or another key ends it. `focus_next_in` doesn't ask for them.
+128. **What a part told those around it is told again as it is copied** (`gpui`). Some start afresh each frame and hear what is
+    drawn in them: where a list's items stand, the words that can be selected. A kept part copied from the last frame (patch
+    107) says nothing, and was taken for gone. What tells them says so by `Window::note`, and what hears empties its `Notes`:
+    the copy tells it again, in its place among the rest, only where it was emptied since.
 133. **A window is zoomed as a browser zooms a page** (`gpui`, `gpui-base`). Zoomed by its painting alone, a window was still
     asked for its size unzoomed: a layout for less room was never taken, a popover didn't know the window's edge, and the
     pointer was said in px its elements weren't laid out in. `Window::set_page_zoom` has the zoom in the window's scale

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useRef, useState } from 'react'
 
 import type { ChangeTarget, ProjectRepository } from '@althar/contracts'
+import { under } from '@althar/ui/setup'
 import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
@@ -184,7 +185,7 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
   const clone = useCallback(
     (choice: CloneChoice, to: CloneTo): Promise<void> => {
       const name = choice.remote.split('/').at(-1) ?? choice.remote
-      const shown = { id: `clone:${choice.id}`, name, where: 'checkout' in to ? to.where : `${to.where}/${name}` }
+      const shown = { id: `clone:${choice.id}`, name, where: 'checkout' in to ? to.where : under(to.where, name) }
       // Shown in the frame it is pressed: the queue shows it again as its turn comes.
       setReading((now) => [...now, shown])
       return queued(async () => {
