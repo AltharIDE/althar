@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use althar_web::commenting::{PagePin, Pinned, Pointed};
-use althar_web::picked::BoxRect;
+use althar_web::devices;
 use althar_web_view::{PageComment, PageComments};
 use althar_window::shared::composer::comments::{CommentOn, Comments, GatheredComment, PageSpot};
 use althar_window::shared::composer::picked::Viewport;
 use gpui_kit::App;
 
-use crate::pages::{crop_of, page_viewport, picked_as, picked_of};
+use crate::pages::{as_picked, crop_of, picked_as};
 
 /// Those of one conversation's draft.
 struct OfDraft {
@@ -22,6 +22,12 @@ struct OfDraft {
 /// The page comments of `draft`.
 pub fn of_draft(comments: Comments, draft: String) -> Rc<dyn PageComments> {
     Rc::new(OfDraft { comments, draft })
+}
+
+/// What the page was laid out as, by its name.
+fn laid_as(name: &str) -> devices::Viewport {
+    let mut all = devices::VIEWPORTS.into_iter();
+    all.find(|one| one.as_str() == name).unwrap_or_default()
 }
 
 fn spot_of(comment: &GatheredComment) -> Option<&PageSpot> {
@@ -48,13 +54,8 @@ impl PageComments for OfDraft {
                     selector: spot.picked.selector.clone(),
                     address: spot.address.clone(),
                 },
-                on: Pointed {
-                    picked: picked_of(spot.picked.clone()),
-                    at: BoxRect::default(),
-                    crop: None,
-                    address: spot.address.clone(),
-                    viewport: page_viewport(spot.viewport.as_str()),
-                },
+                picked: as_picked(&spot.picked),
+                viewport: laid_as(spot.viewport.as_str()),
             })
         });
         on_pages.collect()

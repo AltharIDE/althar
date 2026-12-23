@@ -30,6 +30,14 @@ fn own_id(id: &str) -> Option<u64> {
     id.strip_prefix("althar-")?.parse().ok()
 }
 
+/// The token by which Althar's window may come forward for a click, among what the portal says with it.
+fn token_among(with: Vec<OwnedVariant>) -> Option<String> {
+    with.into_iter().find_map(|one| {
+        let mut said = HashMap::<String, OwnedVariant>::try_from(one).ok()?;
+        String::try_from(said.remove("activation-token")?).ok()
+    })
+}
+
 /// Does what is asked until nothing asks any more.
 pub(super) fn serve(commands: Receiver<Command>, heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) {
     let mut portal: Option<Connection> = None;
@@ -79,10 +87,13 @@ async fn connect(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> zbus::Result<
                 while let Some(Ok(click)) = clicks.next().await {
                     let body = click.body();
                     let said = body.deserialize::<(String, String, Vec<OwnedVariant>)>();
-                    if let Ok((id, action, _)) = said
+                    if let Ok((id, action, with)) = said
                         && action == CLICKED
                         && let Some(id) = own_id(&id)
                     {
+                        if let Some(token) = token_among(with) {
+                            crate::activation::give(&token);
+                        }
                         // The portal takes it away as it is clicked.
                         heard(NoticeEvent::Clicked(id));
                         heard(NoticeEvent::Closed(id));
@@ -129,6 +140,16 @@ mod tests {
         assert_eq!(own_id(&id_of(7)), Some(7));
         assert_eq!(own_id("7"), None);
         assert_eq!(own_id("althar-x"), None);
+    }
+
+    #[test]
+    fn a_clicks_token_is_among_what_the_portal_says_with_it() {
+        let owned = |value: Variant<'_>| OwnedVariant::try_from(value).unwrap();
+        let said = HashMap::from([("activation-token", Variant::from("token-1"))]);
+        let with = vec![owned(Variant::from("a target")), owned(Variant::from(said))];
+        assert_eq!(token_among(with).as_deref(), Some("token-1"));
+        assert_eq!(token_among(vec![owned(Variant::from(1u32))]), None);
+        assert_eq!(token_among(Vec::new()), None);
     }
 
     #[test]
