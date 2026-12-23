@@ -1725,4 +1725,31 @@ mod tests {
             "clear() drops all nodes, so it must drop their contexts too"
         );
     }
+
+    /// CSS shrinks an item from its unclamped base size, whatever lays out what is in it: an item cut to its
+    /// `max-width` first would give up as much as its sibling.
+    #[test]
+    fn an_items_base_size_is_not_clamped_whatever_lays_it_out() {
+        for display in [Display::Block, Display::Flex, Display::Grid] {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let mut item = |held: f32, most: Option<f32>| {
+                let size = Size { width: length(held), height: length(10.0) };
+                let child = taffy.new_leaf(Style { size, flex_shrink: 0.0, ..Default::default() }).unwrap();
+                let style = Style {
+                    display,
+                    min_size: Size { width: length(0.0), height: auto() },
+                    max_size: Size { width: most.map_or(auto(), length), height: auto() },
+                    ..Default::default()
+                };
+                taffy.new_with_children(style, &[child]).unwrap()
+            };
+            let (long, short) = (item(400.0, Some(200.0)), item(200.0, None));
+            let size = Size { width: length(300.0), height: auto() };
+            let row = Style { display: Display::Flex, size, ..Default::default() };
+            let row = taffy.new_with_children(row, &[long, short]).unwrap();
+            taffy.compute_layout(row, Size::MAX_CONTENT).unwrap();
+            let widths = [long, short].map(|item| taffy.layout(item).unwrap().size.width);
+            assert_eq!(widths, [200.0, 100.0], "{display:?}");
+        }
+    }
 }
