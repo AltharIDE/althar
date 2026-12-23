@@ -295,6 +295,8 @@ pub(crate) fn record_text(
     let path = window.with_global_id(ElementId::Name("text".into()), |id, _| {
         id[..id.len() - 1].to_vec()
     });
+    // Where a scale it is painted at puts it.
+    let bounds = window.paint_scale().map_bounds(bounds);
     let clipped = bounds
         .intersect(&window.content_mask().bounds)
         .intersect(&Bounds::new(Default::default(), window.viewport_size()));
@@ -548,7 +550,8 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             expanded: node.is_expanded(),
             value: node.value().map(|value| value.to_owned().into()),
             numeric_value: node.numeric_value(),
-            bounds,
+            // Where a scale it is painted at puts it.
+            bounds: window.paint_scale().map_bounds(bounds),
             visible: false,
             transparent: false,
             // Read focus here as well as in `paint`: a hidden ancestor (for
@@ -614,7 +617,8 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             .inner
             .interactivity()
             .compute_style(id, paint.0.as_ref(), window, cx);
-        let clipped = bounds
+        let shown = window.paint_scale().map_bounds(bounds);
+        let clipped = shown
             .intersect(&window.content_mask().bounds)
             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
         let focused = self.focused(window, cx);
