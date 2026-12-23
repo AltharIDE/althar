@@ -13,6 +13,7 @@ use althar_kit::{
         TaskGlyph, Tooltip, track_of,
     },
 };
+use althar_kit_thread::part::IntoEl;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -368,7 +369,14 @@ impl TaskMark {
 }
 
 impl RenderOnce for TaskMark {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+/// A part of a thread's flow: the thread spaces a run of marks closer by the rhythm each says.
+impl IntoEl for TaskMark {
+    fn into_el(self, _: &mut Window, _: &mut App) -> El {
         let text = &words().kit.coordinator.task_mark;
         let id = self.id;
         let props = self.props;
