@@ -7,6 +7,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
 import { openFirstProject, say } from './driver/flows'
+import { inFront } from './driver/frame'
 
 /*
  * Automations (ADR-061), the person's way through: asking the coordinator
@@ -23,6 +24,7 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
   const page = app.window
   try {
     await openFirstProject(app, repository(home))
+    inFront(app)
     await say(page, 'Every Friday at 16:00, write release notes from what merged this week. [coordinator:automate]')
 
     // Proposed on a card, off until the person turns it on.
@@ -78,6 +80,7 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
     await page.getByRole('button', { name: 'Turn on' }).click()
     await expect(page.getByText('Name a label first')).toBeVisible()
     await page.getByRole('textbox', { name: 'Label' }).fill('bug')
+    await page.keyboard.press('Enter')
     await page.getByRole('button', { name: 'Add a filter' }).click()
     await expect(page.getByRole('textbox', { name: 'Title' })).toBeFocused()
     await page.keyboard.type('fix(')

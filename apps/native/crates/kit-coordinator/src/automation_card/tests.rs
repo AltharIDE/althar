@@ -536,6 +536,15 @@ fn only_if_narrows_an_event_a_line_each_none_half_written_kept() {
     button("Add a filter", cx);
     assert_eq!(kept(), ["title matches fix(es|)"]);
     assert!(node(Role::TextInput, "Author", cx).focused);
+    // Its match pressed, the field is left as it is: a pattern that doesn't read says so at once.
+    typed("(", cx);
+    press(Role::ComboBox, "How Author is compared", cx);
+    press(Role::ListBoxOption, "matches regex", cx);
+    assert!(shows("This isn’t a valid regex", cx));
+    press(Role::ComboBox, "How Author is compared", cx);
+    press(Role::ListBoxOption, "contains", cx);
+    press(Role::TextInput, "Author", cx);
+    key("secondary-a", cx);
     typed("dependabot", cx);
     key("enter", cx);
     assert!(shows("and", cx));
