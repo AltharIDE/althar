@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, GrantWorkspaceFolderPayload to LinkedTask.
+//! The wire's types, GoneObject to LineComments.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,27 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// The contract's `GoneObject`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GoneObject {
+    pub at: Cursor,
+    pub id: String,
+    pub kind: Lit<{ lit::GONE }>,
+    pub of: GoneObjectOf,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+open_literals! {
+    /// Part of `GoneObject`, as the wire has it. A newer workspace may send others: `Unknown` holds one.
+    pub enum GoneObjectOf / Unknown {
+        Card = "card",
+        Item = "item",
+        Project = "project",
+    }
+}
 
 /// What `GrantWorkspaceFolder` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -2191,29 +2212,3 @@ literals! {
 
 /// The contract's `LineComments`.
 pub type LineComments = Vec<LineComment>;
-
-/// What `LineOldestFirst` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LineOldestFirstPayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LinkedTask`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LinkedTask {
-    pub slug: String,
-    #[serde(rename = "taskId")]
-    pub task_id: String,
-    #[serde(rename = "threadId")]
-    pub thread_id: String,
-    pub title: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}

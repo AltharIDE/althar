@@ -652,9 +652,28 @@ microphone on macOS or Windows, or let a task use a real screen. With ten
 tasks open the window side holds 27% of Electron's memory on macOS and on
 Windows; on Linux
 it is over the budget, where about two thirds is the software graphics driver
-a machine without a graphics card needs. Not yet:
+a machine without a graphics card needs. The budget leaves out only that
+driver's files: in an hour's use of both apps it also held about 60 MB of
+the window's heap and 78 MB it keeps as a graphics card's memory, which a
+real card's driver keeps off the window's figure. The budget stays as it is.
+Not yet:
 the artifact's room (saving and downloading a whole version), and a comment on
 part of a canvas's document.
+
+An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
+in both apps. With a page open, native holds about 335 MB and its helper
+420, Electron 555 in all; closed, the helper goes 30 seconds after and native
+holds 340, Electron 450. While a page shows, native is then the heavier, by a
+Chromium of its own. A page that moves is shown by putting its next frame in
+the last one's place: the window's thread takes 7% of a core for a canvas
+drawn twenty times a second, where it took 69% as each frame had the whole
+window drawn. The software driver still draws each frame whole, so on Linux
+without a graphics card about 22 of a page's 60 frames a second are shown.
+
+**Wants a look on a clean computer:** a first run on an empty home says Claude
+Code is signed in, in both apps, where it was tried only on a computer that
+already runs an agent. Whether one that never signed in is asked to is to be
+seen on a computer with nothing of an agent's on it.
 
 **Left for after the port: two faults of the runtime,** the same in both apps,
 found with a worker on a real machine over SSH (22 December). The runtime
