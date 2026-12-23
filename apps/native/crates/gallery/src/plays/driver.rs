@@ -74,6 +74,8 @@ pub struct Driver<'a, H: Host> {
     viewport: Bounds<Pixels>,
     /// How long the play has run, on the clock it steps.
     pub(super) elapsed: Duration,
+    /// When a story that never settles is read: its play is done by then, whatever still draws itself.
+    read_at: Option<Duration>,
     pub(super) modifiers: Modifiers,
     /// Keys held down (`{ArrowDown>}`), not modifiers, until let go or the play's end.
     pub(super) held: Vec<String>,
@@ -110,6 +112,7 @@ impl<'a, H: Host> Driver<'a, H> {
             root,
             viewport,
             elapsed: Duration::ZERO,
+            read_at: None,
             modifiers: Modifiers::default(),
             held: Vec::new(),
             moved: false,
@@ -119,6 +122,14 @@ impl<'a, H: Host> Driver<'a, H> {
             scrolled: HashMap::new(),
             patience: PATIENCE,
             played: Played::default(),
+        }
+    }
+
+    /// The story is read `at` after its first frame, if it never settles.
+    pub fn read_at(self, at: Option<Duration>) -> Self {
+        Driver {
+            read_at: at,
+            ..self
         }
     }
 
@@ -188,7 +199,9 @@ impl<'a, H: Host> Driver<'a, H> {
                     held = now;
                     continue;
                 }
-                if asked == 0 || self.elapsed >= until {
+                let next = self.elapsed + self.window.next_frame();
+                let read = self.read_at.is_some_and(|at| next > at);
+                if asked == 0 || self.elapsed >= until || read {
                     break false;
                 }
                 self.op(Op::Tick(self.window.next_frame()))?;
