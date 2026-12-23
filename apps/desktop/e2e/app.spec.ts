@@ -438,7 +438,8 @@ test('tells only what the person keeps on, keeps the Mac awake while work runs, 
     await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(app.window, 'Add a retry to the checkout call')
     await expect(app.window.getByText('Ready', { exact: true }).first()).toBeVisible()
-    await expect.poll(() => app.attention.count()).toBe(0)
+    // Windows, which shows no count, has none to turn off.
+    if (COUNTS) await expect.poll(() => app.attention.count()).toBe(0)
     // A call, which they keep on, does reach them; the ready task said before it, which they turned off, never did.
     await startTask(app.window, 'Cache the rates', '[lead:ask]')
     await expect
