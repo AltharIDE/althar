@@ -3,6 +3,8 @@
 //! shown in the file manager. Where the worker can't give them now, the workspace's own copy is offered, as of its last
 //! checkpoint. The places the workspace names never reach the picker or the file manager.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -21,6 +23,11 @@ use gpui_kit::{AsyncApp, PathPromptOptions, PromptButton, PromptLevel};
 
 use crate::here::show_in_folder;
 use crate::window_host::{a_folder, picking};
+
+thread_local! {
+    /// The tasks whose files are being copied, by their ids.
+    static COPYING: RefCell<HashSet<String>> = RefCell::default();
+}
 
 /// How long the workspace has to let go of what it prepared.
 const RELEASES_WITHIN: Duration = Duration::from_secs(3);
@@ -45,7 +52,7 @@ impl Drop for WhenDropped {
 }
 
 /// A dialog of the system's over the window in front: which button the person pressed.
-async fn asked(
+pub(crate) async fn asked(
     level: PromptLevel,
     message: &str,
     detail: &str,
@@ -180,6 +187,15 @@ impl WorkerCopies for AppWorkerCopies {
             extra: Default::default(),
         };
         let mut cx = self.cx.clone();
-        async move { save(calls, asks, &mut cx).await }.boxed_local()
+        async move {
+            let of = asks.task_id.clone();
+            // One at a time of a task: its tab closed and opened again doesn't know of the one under way.
+            if !COPYING.with_borrow_mut(|going| going.insert(of.clone())) {
+                return;
+            }
+            save(calls, asks, &mut cx).await;
+            COPYING.with_borrow_mut(|going| going.remove(&of));
+        }
+        .boxed_local()
     }
 }

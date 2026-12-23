@@ -632,6 +632,10 @@ impl Selection {
         if self.is_empty() {
             (self.anchor, self.head) = (None, None);
             self.mark();
+        } else {
+            // The middle button pastes them, on the systems that have it do so.
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            cx.write_to_primary(self.for_the_clipboard());
         }
         cx.notify();
     }

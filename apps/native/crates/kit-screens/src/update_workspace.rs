@@ -304,7 +304,12 @@ impl RenderOnce for UpdateWorkspace {
             .tag("span")
             .on(div().id(sub("text")))
             .child(el(&STYLES, "updateTitle").tag("span").text(title))
-            .child(el(&STYLES, "updateLine").tag("span").text(line))
+            .child(
+                el(&STYLES, "updateLine")
+                    .tag("span")
+                    .attr("title", line.clone())
+                    .text(line),
+            )
             .finish(|text| {
                 text.aria(Aria {
                     live: Some(Live::Polite),

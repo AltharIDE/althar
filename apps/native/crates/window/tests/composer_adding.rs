@@ -14,7 +14,7 @@ use althar_window::shared::composer::history::{History, Keeps, Step, Words, quot
 use althar_window::shared::items::images::Previews;
 use althar_window::state::Saved;
 use althar_words::words;
-use support::{Opened, opened};
+use support::{Opened, opened, opened_as};
 
 const DRAFT: &str = "thread:t1";
 
@@ -193,4 +193,17 @@ fn words_quoted_are_a_step_of_the_drawn_composers_history() {
         *drawn.wrote.borrow(),
         [("Mine".to_owned(), after.text.clone())]
     );
+}
+
+/// A window on another computer's workspace: a picture goes, and a file says it doesn't go there yet.
+#[test]
+fn says_a_file_does_not_go_to_a_workspace_on_another_computer() {
+    let mut a = adding();
+    let away = opened_as("far", Default::default());
+    a.attachments = a.attachments.clone().on(&away.workspace);
+    a.add(vec![dropped("shot.png"), dropped("notes.txt")], None);
+    a.opened.runtime.run();
+    assert_eq!(a.waiting(), (named("shot.png", false), vec![]));
+    let said = words().app.conversation.files.elsewhere("notes.txt");
+    assert_eq!(a.attachments.note(), Some(said));
 }
