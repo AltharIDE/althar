@@ -60,7 +60,8 @@ impl Scope {
     }
 
     /// The same, for what its own view alone draws, as what is written in a composer: other views aren't drawn again as it
-    /// changes ([`moved`]). A view that shows it too has to hear it for itself.
+    /// changes ([`moved`]). A view that shows it too has to hear it for itself. Never for what a press changes: its view is
+    /// told a turn later, and a frame drawn before then would go without it.
     pub fn apart(self) -> Scope {
         Scope {
             apart: true,

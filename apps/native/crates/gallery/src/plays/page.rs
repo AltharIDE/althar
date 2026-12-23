@@ -228,6 +228,24 @@ impl Page {
         }
     }
 
+    /// Whether the middle of a part of an overlay is drawn past the edge of the dialog that holds it.
+    pub fn past_its_panel(&self, id: u64) -> bool {
+        let Some(node) = self.node(id) else {
+            return false;
+        };
+        let mut at = node;
+        while let Some(parent) = at.parent.and_then(|parent| self.node(parent)) {
+            if parent.layer != node.layer {
+                return false;
+            }
+            if parent.role == Some("dialog") {
+                return !parent.bounds.contains(&node.bounds.center());
+            }
+            at = parent;
+        }
+        false
+    }
+
     /// The nodes a node holds, itself first.
     pub fn within(&self, outer: u64) -> impl Iterator<Item = &Node> {
         self.nodes

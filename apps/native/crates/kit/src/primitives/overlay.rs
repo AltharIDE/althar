@@ -1854,10 +1854,12 @@ pub(super) fn given_back(window: &Window) -> Option<WeakFocusHandle> {
     })
 }
 
-thread_local! {
-    /// The handle around each overlay lately drawn: this frame's and the ones before, which no longer stand in it.
-    static OVERLAYS: RefCell<Vec<FocusHandle>> = const { RefCell::new(Vec::new()) };
-}
+#[derive(Default)]
+struct Overlays(Vec<FocusHandle>);
+
+/// Kept by the app, not the thread: a focus handle's id is its app's own, and one of another app on the same thread
+/// (the gallery draws with two) would be taken for this one's.
+impl Global for Overlays {}
 
 /// More overlays than two frames of every window draw.
 const OVERLAYS_KEPT: usize = 64;
@@ -1866,8 +1868,8 @@ const OVERLAYS_KEPT: usize = 64;
 /// opened from there, which on the web is a portal's, outside it, though GPUI draws it inside.
 pub(crate) fn focus_within(around: &FocusHandle, window: &Window, cx: &App) -> bool {
     around.contains_focused(window, cx)
-        && !OVERLAYS.with(|overlays| {
-            (overlays.borrow().iter()).any(|overlay| {
+        && !cx.try_global::<Overlays>().is_some_and(|overlays| {
+            overlays.0.iter().any(|overlay| {
                 overlay.is_rendered(window)
                     && overlay.contains_focused(window, cx)
                     && around.contains(overlay, window)
@@ -1913,12 +1915,10 @@ impl Element for Layered {
         // Set around it, never focused itself, so what is asked whether the focus is in it can tell.
         let within = cx.focus_handle();
         window.set_focus_handle(&within, cx);
-        OVERLAYS.with(|overlays| {
-            let mut overlays = overlays.borrow_mut();
-            let past = overlays.len().saturating_sub(OVERLAYS_KEPT);
-            overlays.drain(..past);
-            overlays.push(within);
-        });
+        let overlays = &mut cx.default_global::<Overlays>().0;
+        let past = overlays.len().saturating_sub(OVERLAYS_KEPT);
+        overlays.drain(..past);
+        overlays.push(within);
         crate::observe::in_layer(|| self.0.prepaint(window, cx));
     }
 
