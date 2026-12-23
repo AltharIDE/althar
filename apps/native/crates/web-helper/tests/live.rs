@@ -4934,9 +4934,11 @@ fn a_page_that_does_not_answer_says_so_and_is_empty_until_it_does() {
     };
     let line = || beside.state(owner).and_then(|state| state.line);
     until("line", &|| line() == failed);
-    // Chrome's page for it loads after it is said, which is no new page.
-    std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(line(), failed);
+    // Chrome's page for it loads after it is said, which is no new page, and it isn't loaded again by itself.
+    for _ in 0..160 {
+        assert_eq!(line(), failed);
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let page = beside.page_of(owner).unwrap();
     let said = web.devtools(page).unwrap().call(
         "Runtime.evaluate",

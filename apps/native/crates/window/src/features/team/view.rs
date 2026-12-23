@@ -19,8 +19,7 @@ use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::thread::kit::named;
 use crate::state::Saved;
 
-/// The dialog of `team`, for its task as the board reads it now, with every model behind its pickers (`browsing`, which
-/// its screen draws over it). It says it is closed itself (`ChangeTeam::closed`).
+/// The dialog of `team`, for its task as the board reads it now, with every model behind its pickers (`browsing`). It says it is closed itself (`ChangeTeam::closed`).
 pub fn team_dialog(
     team: &ChangeTeam,
     task: Option<&BoardTask>,
@@ -81,7 +80,8 @@ pub fn team_dialog(
         Busy::Start => TeamBusy::Start,
     }))
     .error(shown.error.map(Into::into))
-    .settled(shown.settled.map(Into::into));
+    .settled(shown.settled.map(Into::into))
+    .over(browsing.over("team-models"));
     if let Some(end) = shown.end {
         let ends = team.clone();
         dialog = dialog.end(kit_end(end), move |end, _, _| {

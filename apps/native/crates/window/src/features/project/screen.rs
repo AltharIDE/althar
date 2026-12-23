@@ -434,8 +434,7 @@ impl ProjectScreen {
                 &self.saved,
                 &self.team_models,
             );
-            let every = self.team_models.over("team-models");
-            return Some((div().child(dialog)).children(every).into_any_element());
+            return Some(dialog.into_any_element());
         }
         let (project_id, me) = (self.model.project_id().to_owned(), cx.entity().downgrade());
         let scope = self.scope.clone();

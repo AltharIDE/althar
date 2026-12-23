@@ -510,6 +510,7 @@ impl TaskScreen {
                 .watch(&keys::connections(), false, move || told.changed())
         };
         let browser = ModelsBrowser::new(&workspace, &saved, &own_scope);
+        let team_models = TeamModels::new(&workspace, &saved, &own_scope);
         let wanted = {
             let told = own_scope.clone();
             on_wanted(move || told.changed())
@@ -550,7 +551,7 @@ impl TaskScreen {
             abandoning: None,
             graph_open: None,
             team: None,
-            team_models: TeamModels::new(&workspace, &saved, &own_scope),
+            team_models,
             attaching: None,
             helpers,
             outcomes,
@@ -3308,8 +3309,6 @@ impl Render for TaskScreen {
                 &self.team_models,
             );
             over.push(dialog.into_any_element());
-            let every = self.team_models.over("team-models");
-            over.extend(every.map(IntoElement::into_any_element));
         }
         let bar = (!self.within).then(|| bar.into_any_element());
         let posts_itself = self
