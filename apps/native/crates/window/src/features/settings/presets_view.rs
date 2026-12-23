@@ -204,6 +204,8 @@ impl PresetsShown<'_> {
                 .on_remove(move |_, _| clears.tune(|tuning| put(tuning, None)));
                 let picker =
                     (self.browsing).offer(picker, self.models, self.agents, choice, on_change);
+                // As wide as what it says, as a button in a page is.
+                let picker = El::new().style("display", "flex").element(picker);
                 FormRow::new(id("row"), owner, picker)
             }
         }

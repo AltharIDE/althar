@@ -1,6 +1,6 @@
 //! `AgentsAtOnce`: how many tasks' agents work at once on this machine, and why.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     control::{Pointer, focus_handle},
@@ -10,14 +10,11 @@ use althar_kit::{
     observe::{Observe as _, ObservePart as _},
     primitives::{AgentsWhy, LinkButton, fewer_words},
 };
-use althar_tokens as tokens;
 use althar_words::{args::Machine, words};
 use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    base::{Transition, transition},
-    canvas, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -138,13 +135,6 @@ impl AgentsAtOnce {
         self
     }
 }
-
-/// A number as JavaScript writes it into a style: the shortest that reads back the same.
-/// `120ms`, the fill's and the thumb's way to a new number.
-const GLIDE: Duration = Duration::from_millis(120);
-
-/// CSS's `ease-out`.
-const EASE_OUT: tokens::CubicBezier = tokens::CubicBezier::new(0., 0., 0.58, 1.);
 
 fn js(number: f64) -> String {
     format!("{number}")
@@ -303,15 +293,7 @@ impl AgentsAtOnce {
         // `.fill`'s `transition: width 120ms ease-out` and `.thumb`'s `left 120ms ease-out`, between shares of the
         // track: the engine eases neither a share of a width nor an inset, so where they are on the way to the
         // number is worked out here, on the kit's clock (and at once with less motion).
-        let glided = {
-            let share = (f64::from(n) - 1.) / f64::from(most.saturating_sub(1).max(1)) * 100.;
-            let policy = Transition::new(GLIDE).ease(|progress| EASE_OUT.sample(progress));
-            let shown = transition((id.clone(), "glide"), share as f32, policy, window, cx);
-            match (f64::from(shown) - share).abs() < 1e-4 {
-                true => at(n),
-                false => format!("{}%", js(f64::from(shown))),
-            }
-        };
+        let glided = at(n);
         let track_id: ElementId = (id.clone(), "track").into();
         let focus = focus_handle(&track_id, window, cx);
         let pointer = Pointer::read(

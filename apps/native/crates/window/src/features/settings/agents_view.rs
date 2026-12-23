@@ -325,6 +325,15 @@ impl Agents<'_> {
         .mark(mark_of(agent))
         .on_open(self.opening(agent));
         let detail = self.detail(agent, off);
+        let count = (present(agent) && agent.problem.is_none())
+            .then(|| {
+                let (models, off) = self.models_of(agent);
+                t.models((models.len() - off.len()) as f64, models.len() as f64)
+            })
+            .flatten();
+        let heard = [agent.name.as_str(), detail.as_ref()].into_iter();
+        let heard: Vec<&str> = heard.chain(count.as_deref()).collect();
+        item = item.heard(heard.join(" "));
         item = if yours {
             item.detail(Said::element(el(&STYLES, "yours").tag("span").text(detail)))
         } else {
@@ -333,12 +342,6 @@ impl Agents<'_> {
         if off {
             item = item.class(&STYLES, "quieter");
         }
-        let count = (present(agent) && agent.problem.is_none())
-            .then(|| {
-                let (models, off) = self.models_of(agent);
-                t.models((models.len() - off.len()) as f64, models.len() as f64)
-            })
-            .flatten();
         if count.is_some() || yours {
             let mut aside = el(&STYLES, "aside").tag("span");
             if let Some(count) = count {

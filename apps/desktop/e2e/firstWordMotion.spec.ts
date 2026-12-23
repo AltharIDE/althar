@@ -253,6 +253,9 @@ test('sends mid-turn straight to the queue before the runtime answers, in both c
       await page.getByRole('region', { name: /queued/i }).screenshot({ path: `test-results/mid-turn-${name}-accepted.png` })
       await page.getByRole('button', { name: /^Interrupt the/ }).click()
       await expect(page.getByRole('region', { name: /queued/i })).toHaveCount(0)
+      // What waited is said and answered before anything else is: sent meanwhile, it would be one message with it.
+      await expect(thread.getByText('Then the changelog.', { exact: true })).toHaveCount(1)
+      await expect(page.getByRole('textbox', { name: /^Tell .* something/ })).toBeVisible()
     }
     await check(page.getByRole('region', { name: 'Conversation' }), 'coordinator')
     await check(await readyTask(page), 'task')

@@ -249,12 +249,14 @@ impl RenderOnce for CountButton {
         }
         .build(window, cx);
         let root = match on_arrow_down {
-            Some(open) => root.on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "down" {
-                    window.prevent_default();
-                    open(window, cx);
-                }
-            }),
+            Some(open) => root.aria_keyshortcuts("ArrowDown").on_key_down(
+                move |event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "down" {
+                        window.prevent_default();
+                        open(window, cx);
+                    }
+                },
+            ),
             None => root,
         };
         let button = if bare {
