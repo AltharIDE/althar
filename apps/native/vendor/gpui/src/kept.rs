@@ -218,8 +218,15 @@ pub(crate) enum Asked {
 pub trait Surroundings: 'static {
     /// What is around what is being drawn now.
     fn now(&self, cx: &App) -> Rc<dyn Any>;
-    /// Whether what `now` said once is what it said another time, to what is drawn in it.
-    fn same(&self, one: &dyn Any, other: &dyn Any) -> bool;
+    /// Whether what is around a part `now` is what `was`, to what the part read of it as it was drawn: from then on `now` is
+    /// what is around it, and is what [`within`](Surroundings::within) is given for it.
+    fn same(&self, was: &dyn Any, now: &dyn Any) -> bool;
+    /// Whether it is to a part in that one too, which had `inside` around it: as [`same`](Surroundings::same) says, from
+    /// then on `inside` is in `now`.
+    fn same_inside(&self, inside: &dyn Any, was: &dyn Any, now: &dyn Any) -> bool {
+        let _ = (inside, was, now);
+        true
+    }
     /// Runs `draw` as inside `around`.
     fn within(&self, around: &dyn Any, cx: &mut App, draw: &mut dyn FnMut(&mut App));
 }
@@ -459,6 +466,17 @@ impl Facts {
                 part.each(skip, each);
             }
         }
+    }
+
+    /// Whether what is around it `now` is what `was` to every part in it.
+    fn same_inside(&self, kept: &dyn Surroundings, was: &dyn Any, now: &dyn Any) -> bool {
+        self.last.borrow().inside.iter().all(|part| {
+            let same = match &part.last.borrow().around {
+                Some(inside) => kept.same_inside(&**inside, was, now),
+                None => true,
+            };
+            same && part.same_inside(kept, was, now)
+        })
     }
 
     /// The layout nodes of it and what is in it.
@@ -1314,9 +1332,11 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                 let last = facts.last.borrow();
                 last.rem_size == window.rem_size()
                     && last.text_style == window.text_style()
-                    && match (&cx.surroundings, &around, &last.around) {
-                        (Some(kept), Some(now), Some(last)) => kept.same(&**now, &**last),
-                        (_, now, last) => now.is_none() && last.is_none(),
+                    && match (&cx.surroundings, &last.around, &around) {
+                        (Some(kept), Some(was), Some(now)) => {
+                            kept.same(&**was, &**now) && facts.same_inside(&**kept, &**was, &**now)
+                        }
+                        (_, was, now) => was.is_none() && now.is_none(),
                     }
             };
             facts.last.borrow_mut().around = around;

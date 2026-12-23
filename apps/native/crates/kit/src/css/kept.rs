@@ -4,8 +4,8 @@
 //!
 //! [`kept`] takes a key: everything the part reads that isn't a GPUI entity, compared by `PartialEq`. What reaches the part
 //! from around it is compared for it ([`Around`]): the elements it stands in and beside, whose classes, attributes, states
-//! and custom properties its selectors read, the text style it inherits, the theme, what is [`provided`] to it, and the
-//! layer and the selection it is in. Drawn again with nothing around it drawn, it is put back in all of that.
+//! and custom properties its selectors read, the text style it inherits, the theme, what it asks for of what is
+//! [`provided`] to it, and the layer and the selection it is in. Drawn again with nothing around it drawn, it is put back in all of that.
 //!
 //! What the part does when pressed is made once, when it is drawn, and stays as it was while the part is kept. A handler that
 //! uses what changes without the part being drawn again (the others' state, a list it adds to) reads it from a [`Latest`],
@@ -36,23 +36,26 @@ struct Kit;
 /// What is around a part.
 struct Around {
     seat: Seat,
-    /// Each held, so that none is another at the same address.
-    provided: Vec<Rc<dyn Any>>,
+    /// Each held, so that none is another at the same address; those the part doesn't ask for change under it.
+    provided: RefCell<Vec<Rc<dyn Any>>>,
+    /// The kinds of those that it asked for.
+    read: provide::Read,
     /// The theme, which a part can set anew for what it holds.
     theme: &'static althar_tokens::Theme,
     layers: overlay::Within,
     selected_in: Vec<Entity<Selection>>,
 }
 
-impl PartialEq for Around {
-    fn eq(&self, other: &Around) -> bool {
-        self.seat == other.seat
-            && std::ptr::eq(self.theme, other.theme)
-            && self.layers == other.layers
-            && self.selected_in == other.selected_in
-            && self.provided.len() == other.provided.len()
-            && (self.provided.iter().zip(&other.provided))
-                .all(|(one, other)| Rc::ptr_eq(one, other))
+impl Around {
+    /// Whether of each kind the part asked for, `now` gives the one it `was` given.
+    fn gives_the_same(&self, was: &[Rc<dyn Any>], now: &[Rc<dyn Any>]) -> bool {
+        self.read.borrow().iter().all(|kind| {
+            let of = |all| provide::innermost(all, *kind).map(|(_, value)| value);
+            match (of(was), of(now)) {
+                (Some(was), Some(now)) => Rc::ptr_eq(was, now),
+                (was, now) => was.is_none() && now.is_none(),
+            }
+        })
     }
 }
 
@@ -60,16 +63,52 @@ impl Surroundings for Kit {
     fn now(&self, cx: &App) -> Rc<dyn Any> {
         Rc::new(Around {
             seat: Seat::now(),
-            provided: provide::all(),
+            provided: RefCell::new(provide::all()),
+            read: provide::Read::default(),
             theme: cx.global::<Theme>().tokens,
             layers: overlay::Within::now(),
             selected_in: selection::around(),
         })
     }
 
-    fn same(&self, one: &dyn Any, other: &dyn Any) -> bool {
-        let one = one.downcast_ref::<Around>();
-        one.is_some() && one == other.downcast_ref::<Around>()
+    fn same(&self, was: &dyn Any, now: &dyn Any) -> bool {
+        let (Some(was), Some(now)) = (was.downcast_ref::<Around>(), now.downcast_ref::<Around>())
+        else {
+            return false;
+        };
+        let same = was.seat == now.seat
+            && std::ptr::eq(was.theme, now.theme)
+            && was.layers == now.layers
+            && was.selected_in == now.selected_in
+            && was.gives_the_same(&was.provided.borrow(), &now.provided.borrow());
+        if same {
+            now.read.replace(was.read.borrow().clone());
+        }
+        same
+    }
+
+    fn same_inside(&self, inside: &dyn Any, was: &dyn Any, now: &dyn Any) -> bool {
+        let each = [inside, was, now].map(|one| one.downcast_ref::<Around>());
+        let [Some(inside), Some(was), Some(now)] = each else {
+            return false;
+        };
+        let (was, now) = (was.provided.borrow(), now.provided.borrow());
+        let one = |(one, other): (&Rc<dyn Any>, &Rc<dyn Any>)| Rc::ptr_eq(one, other);
+        if was.len() == now.len() && was.iter().zip(&*now).all(one) {
+            return true;
+        }
+        let had = inside.provided.borrow().clone();
+        // What it is in was given comes first of what it was, and then what is given to it there.
+        if had.len() < was.len() || !was.iter().zip(&had).all(one) {
+            return false;
+        }
+        let has: Vec<Rc<dyn Any>> = now.iter().chain(&had[was.len()..]).cloned().collect();
+        let same = inside.gives_the_same(&had, &has);
+        // Otherwise it is as it was, for the part to find so as it is drawn.
+        if same {
+            inside.provided.replace(has);
+        }
+        same
     }
 
     fn within(&self, around: &dyn Any, cx: &mut App, draw: &mut dyn FnMut(&mut App)) {
@@ -83,7 +122,8 @@ impl Surroundings for Kit {
             set(around.theme, cx);
         }
         around.seat.within(|| {
-            provide::providing_all(around.provided.clone(), || {
+            let given = around.provided.borrow().clone();
+            provide::providing_all(given, around.read.clone(), || {
                 (around.layers).run(|| selection::within_all(&around.selected_in, || draw(cx)))
             })
         });
@@ -284,6 +324,71 @@ mod tests {
             assert!(parts.get() > 0, "change {at}");
             assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
         }
+    }
+
+    /// A part in a part, in what is given: words to all of it, made anew each time, and a number to the inner one.
+    struct Given {
+        words: Rc<&'static str>,
+        /// Whether the inner part asks for the words.
+        asks: Entity<bool>,
+        /// What each drawing of the inner one had of them, and how many times the outer one was drawn.
+        had: Rc<RefCell<Vec<Option<&'static str>>>>,
+        outer: Rc<Cell<usize>>,
+    }
+
+    impl Render for Given {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Given>) -> impl IntoElement {
+            let (asks, had, outer) = (self.asks.clone(), self.had.clone(), self.outer.clone());
+            let part = kept("outer", (), move |_, _| {
+                outer.set(outer.get() + 1);
+                let (asks, had) = (asks.clone(), had.clone());
+                let inner = kept("inner", (), move |_, cx| {
+                    let words = (*asks.read(cx)).then(|| provided::<&'static str>());
+                    let words = words.flatten().map(|words| *words);
+                    had.borrow_mut().push(words);
+                    El::new().text(words.unwrap_or("none"))
+                });
+                El::new().element(Provide::new(Rc::new(7u32), inner))
+            });
+            El::new().element(Provide::new(self.words.clone(), part))
+        }
+    }
+
+    #[test]
+    fn what_a_part_never_asked_for_changes_under_it_and_is_as_it_is_now_once_it_does() {
+        let mut app = app();
+        let (had, outer) = (Rc::<RefCell<Vec<_>>>::default(), Rc::new(Cell::new(0)));
+        let kept = (had.clone(), outer.clone());
+        let (given, cx) = app.add_window_view(|_, cx| Given {
+            words: Rc::new("one"),
+            asks: cx.new(|_| false),
+            had: kept.0,
+            outer: kept.1,
+        });
+        cx.run_until_parked();
+        let asks = given.read_with(cx, |given, _| given.asks.clone());
+        let mut since = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            (std::mem::take(&mut *had.borrow_mut()), outer.replace(0))
+        };
+        since(cx);
+        let say = |words, cx: &mut VisualTestContext| {
+            given.update(cx, |given, cx| {
+                given.words = Rc::new(words);
+                cx.notify();
+            });
+        };
+        say("two", cx);
+        assert_eq!(since(cx), (vec![], 0), "neither asks for them");
+        asks.update(cx, |asks, cx| {
+            *asks = true;
+            cx.notify();
+        });
+        assert_eq!(since(cx), (vec![Some("two")], 0), "as they are now");
+        say("three", cx);
+        assert_eq!(since(cx).0, [Some("three")]);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
     /// A width in the part eases: in frames of the part's own, to its end.

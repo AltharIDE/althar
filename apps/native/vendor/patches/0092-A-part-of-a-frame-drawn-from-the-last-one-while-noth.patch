@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 04:38:17 +0000
+Date: Wed, 23 Dec 2026 05:43:43 +0000
 Subject: [PATCH] A part of a frame drawn from the last one while nothing it is
  drawn from changed
 
@@ -26,7 +26,7 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/elements/div.rs            |   33 +-
  gpui/src/elements/list.rs           |    9 +
  gpui/src/gpui.rs                    |    5 +-
- gpui/src/kept.rs                    | 2161 +++++++++++++++++++++++++++
+ gpui/src/kept.rs                    | 2181 +++++++++++++++++++++++++++
  gpui/src/key_dispatch.rs            |   50 +-
  gpui/src/scene.rs                   |   36 +-
  gpui/src/taffy.rs                   |  278 +++-
@@ -38,7 +38,7 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/window/a11y/debug.rs       |   26 +-
  taffy/src/tree/cache.rs             |    8 +-
  taffy/src/tree/taffy_tree.rs        |   26 +
- 18 files changed, 3210 insertions(+), 291 deletions(-)
+ 18 files changed, 3230 insertions(+), 291 deletions(-)
  create mode 100644 gpui/src/kept.rs
  create mode 100644 gpui/src/touched.rs
 
@@ -382,10 +382,10 @@ index c8850ed..c801c59 100644
  pub use looped::{LoopMotion, LoopPose};
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
 new file mode 100644
-index 0000000..528e817
+index 0000000..350a621
 --- /dev/null
 +++ b/gpui/src/kept.rs
-@@ -0,0 +1,2161 @@
+@@ -0,0 +1,2181 @@
 +//! Parts of a frame drawn again from what the last frame drew of them.
 +//!
 +//! A [`Kept`] element is drawn anew only when what it is drawn from isn't the same: its key, which its maker says holds
@@ -606,8 +606,15 @@ index 0000000..528e817
 +pub trait Surroundings: 'static {
 +    /// What is around what is being drawn now.
 +    fn now(&self, cx: &App) -> Rc<dyn Any>;
-+    /// Whether what `now` said once is what it said another time, to what is drawn in it.
-+    fn same(&self, one: &dyn Any, other: &dyn Any) -> bool;
++    /// Whether what is around a part `now` is what `was`, to what the part read of it as it was drawn: from then on `now` is
++    /// what is around it, and is what [`within`](Surroundings::within) is given for it.
++    fn same(&self, was: &dyn Any, now: &dyn Any) -> bool;
++    /// Whether it is to a part in that one too, which had `inside` around it: as [`same`](Surroundings::same) says, from
++    /// then on `inside` is in `now`.
++    fn same_inside(&self, inside: &dyn Any, was: &dyn Any, now: &dyn Any) -> bool {
++        let _ = (inside, was, now);
++        true
++    }
 +    /// Runs `draw` as inside `around`.
 +    fn within(&self, around: &dyn Any, cx: &mut App, draw: &mut dyn FnMut(&mut App));
 +}
@@ -847,6 +854,17 @@ index 0000000..528e817
 +                part.each(skip, each);
 +            }
 +        }
++    }
++
++    /// Whether what is around it `now` is what `was` to every part in it.
++    fn same_inside(&self, kept: &dyn Surroundings, was: &dyn Any, now: &dyn Any) -> bool {
++        self.last.borrow().inside.iter().all(|part| {
++            let same = match &part.last.borrow().around {
++                Some(inside) => kept.same_inside(&**inside, was, now),
++                None => true,
++            };
++            same && part.same_inside(kept, was, now)
++        })
 +    }
 +
 +    /// The layout nodes of it and what is in it.
@@ -1702,9 +1720,11 @@ index 0000000..528e817
 +                let last = facts.last.borrow();
 +                last.rem_size == window.rem_size()
 +                    && last.text_style == window.text_style()
-+                    && match (&cx.surroundings, &around, &last.around) {
-+                        (Some(kept), Some(now), Some(last)) => kept.same(&**now, &**last),
-+                        (_, now, last) => now.is_none() && last.is_none(),
++                    && match (&cx.surroundings, &last.around, &around) {
++                        (Some(kept), Some(was), Some(now)) => {
++                            kept.same(&**was, &**now) && facts.same_inside(&**kept, &**was, &**now)
++                        }
++                        (_, was, now) => was.is_none() && now.is_none(),
 +                    }
 +            };
 +            facts.last.borrow_mut().around = around;
