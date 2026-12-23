@@ -516,6 +516,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
     read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
     neighbours in the atlas; and is drawn a pixel larger all round, fading out there, where its own picture cut it off.
+114. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
+    worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
 
 ### What the patches don't do yet
 
