@@ -308,7 +308,9 @@ impl Page {
     /// The words of a node, as its text content has them: what its element says, or, where the engine drew none for
     /// it, each block inside it, in the order they were painted.
     pub fn text_of(&self, id: u64) -> String {
-        if let Some(at) = self.dom_of_node(id) {
+        // An element a component made by hand, for what a play reads of it, says none of what is in it: a popover's panel.
+        let said = (self.dom_of_node(id)).filter(|&at| !self.dom[at].says.is_empty());
+        if let Some(at) = said {
             return self.dom_text(at);
         }
         let Some(node) = self.node(id) else {
