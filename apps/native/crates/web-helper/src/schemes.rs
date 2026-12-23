@@ -391,8 +391,9 @@ wrap_request_handler! {
                     // An address asked for or typed, or a move of the bar's; what a document starts itself never goes
                     // as Althar's.
                     let sent = source == TransitionType::EXPLICIT.get_raw()
-                        || source == TransitionType::RELOAD.get_raw()
-                        || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0;
+                        || self.shared.moved.swap(false, Ordering::SeqCst)
+                            && (source == TransitionType::RELOAD.get_raw()
+                                || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0);
                     self.shared.send_to(sent.then(|| tunnels::host_of(&url)).flatten());
                     *self.shared.setting_out.lock().unwrap_or_else(|poison| poison.into_inner()) = url.clone();
                 }

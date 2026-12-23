@@ -1656,6 +1656,21 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     let state = beside.state(owner).unwrap();
     assert_eq!((state.line, state.preview_files.is_some()), (None, true));
 
+    // The page's own way back into the run is not Althar's: it gets nothing of it, where the bar's does.
+    beside.person_open(owner, &site).unwrap();
+    until("the site again", &|_, title| title == "Site");
+    let before = asked.lock().unwrap().len();
+    evaluate("history.go(-2)");
+    until("refused again", &|address, _| address.ends_with("/linked"));
+    assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
+    beside.person_move(owner, PageMove::Forward);
+    until("forward", &|address, _| address.ends_with("/app"));
+    beside.person_move(owner, PageMove::Back);
+    until("the bar's back", &|address, title| {
+        address.ends_with("/linked") && title == "ran and heard ok"
+    });
+    assert!((asked.lock().unwrap()[before..].iter()).any(|path| path == "/linked"));
+
     // An app of many files is counted as they come, and a script it needs that fails is said, to the lead too.
     beside
         .person_open(owner, &format!("{tunnel}/many"))
@@ -3209,7 +3224,8 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
                 height: 300,
                 scale: 1.0,
                 purpose: Purpose::Beside,
-                profile: None,
+                // Its own, as every page beside a conversation has: one that keeps nothing is refused notifications with no word.
+                profile: Some("task-guards".into()),
                 listening: vec![],
                 allowed: vec![],
             },
@@ -3256,9 +3272,8 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         "the download refused",
         |event| matches!(event, PageEvent::Said(FromHelper::Download { name, offered: Some(offered), .. }) if name == "report.pdf" && offered.ends_with("/report.pdf")),
     );
-    // No page gets notifications or its location. (CEF's Alloy runtime denies them itself, before its prompt handler
-    // is asked; the camera and the screen go through the helper's handler, refused and said, on a computer that has
-    // them; this one has none.)
+    // No page gets notifications or its location. (The camera and the screen are refused and said too, on a computer
+    // that has them; this one has none.)
     let asked = devtools
         .call(
             "Runtime.evaluate",
@@ -3270,6 +3285,62 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         )
         .unwrap();
     assert_eq!(asked["result"]["value"], "denied, denied 1");
+    let host = url.trim_start_matches("http://").trim_end_matches('/');
+    // Each is said, with who asked, and the next time the page is there too: Chromium keeps no refusal of its own.
+    let ask = |script: &str, what: &str| {
+        for _ in 0..2 {
+            run(script);
+            wait_for(
+                &events,
+                what,
+                |event| matches!(event, PageEvent::Said(FromHelper::Asked { what: said, host: from, .. }) if said == what && from == host),
+            );
+            run("location.reload()");
+            wait_for(&events, "the page loaded again", |event| {
+                matches!(
+                    event,
+                    PageEvent::Said(FromHelper::Address { loading: false, .. })
+                )
+            });
+        }
+    };
+    ask("Notification.requestPermission()", "notifications");
+    ask(
+        "navigator.geolocation.getCurrentPosition(() => {}, () => {})",
+        "location",
+    );
+    ask(
+        "navigator.requestMIDIAccess().catch(() => {})",
+        "MIDI devices",
+    );
+    ask(
+        "navigator.clipboard.readText().catch(() => {})",
+        "clipboard",
+    );
+    // No device is ever chosen for one: each chooser is answered with none.
+    for (script, none) in [
+        (
+            "navigator.hid.requestDevice({ filters: [] }).then(all => String(all.length))",
+            "0",
+        ),
+        (
+            "navigator.serial.requestPort().catch(e => e.name)",
+            "NotFoundError",
+        ),
+        (
+            "navigator.usb.requestDevice({ filters: [] }).catch(e => e.name)",
+            "NotFoundError",
+        ),
+    ] {
+        let chosen = devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true }),
+                WAIT,
+            )
+            .unwrap();
+        assert_eq!(chosen["result"]["value"], none, "{script}");
+    }
     // A sign-in come to by a redirect starts again in the browser from what was asked for.
     let redirects = redirecting("https://claude.ai/login?visit=1");
     run(&format!("location.href = {}", json!(redirects)));
@@ -3528,6 +3599,9 @@ fn a_page_is_left_pictured_and_logged_as_electron_s_was() {
 
     // On a 2x screen a picture is at 1x all the same, whole or as it shows.
     beside.shown(&owner, true);
+    until("the panel's size again", &|| {
+        evaluates("innerWidth") == "400"
+    });
     web.resize(page, 400, 300, 2.0);
     until("the screen's pixels", &|| {
         evaluates("devicePixelRatio") == "2"
@@ -3976,6 +4050,11 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     );
     std::fs::create_dir_all(&closed).unwrap();
     std::fs::create_dir_all(&canvas).unwrap();
+    // One owner's with no page open goes whole, and only its own.
+    let alone = folder("task-fedcba9876543210fedcba9876543210");
+    std::fs::create_dir_all(&alone).unwrap();
+    assert_eq!(last.clear("task_fedcba9876543210fedcba9876543210"), Ok(()));
+    assert!(!alone.exists() && closed.is_dir());
     assert_eq!(last.clear_all(), Ok(()));
     assert!(!closed.exists() && canvas.is_dir());
     call(&last, json!({ "op": "open", "url": one }));
@@ -4249,9 +4328,10 @@ fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
         "<html><head><title>Upload</title></head><body style='margin:0'>\
          <input type=file id=one style='position:absolute;left:20px;top:20px;width:300px;height:30px'>\
          <input type=file id=many multiple style='position:absolute;left:20px;top:80px;width:300px;height:30px'>\
+         <input type=file id=whole webkitdirectory style='position:absolute;left:20px;top:140px;width:300px;height:30px'>\
          <script>for (const input of document.querySelectorAll('input')) input.addEventListener('change', async () => {\
            const said = [];\
-           for (const file of input.files) said.push(file.name + '=' + await file.text());\
+           for (const file of input.files) said.push((file.webkitRelativePath || file.name) + '=' + await file.text());\
            document.title = input.id + ': ' + said.join(', ');\
          })</script></body></html>",
     );
@@ -4352,6 +4432,28 @@ fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
         &events,
         "the files read by the page",
         |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "many: a.txt=one, b.txt=two"),
+    );
+
+    // One that takes a folder asks for a folder, and reads what is in it.
+    let inner = folder.path().join("album");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::write(inner.join("one.txt"), "sea").unwrap();
+    press(60.0, 155.0);
+    let asked = wait_for(&events, "the folder asked for", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "folder"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![inner.to_string_lossy().into_owned()],
+    });
+    wait_for(
+        &events,
+        "the folder read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "whole: album/one.txt=sea"),
     );
     web.stop();
 }
