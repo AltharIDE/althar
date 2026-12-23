@@ -72,14 +72,13 @@ struct Row {
 /// A thing's background and its words' colour, as `motion.json` writes them.
 type Inks = Option<(String, Option<String>)>;
 
-/// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second),
-/// or, where the kit says what it is from one frame to the next, by that: its name may change as its classes do
-/// (a step's bar, `now i` then `done i`), and the web samples the element.
+/// A thing sampled: a node of the case, by its id in the tree, or a part, by what it is from one frame to the next
+/// ([`part_keys`]): its name may change as its classes do (a step's bar, `now i` then `done i`), and the web samples the
+/// element.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     Node(u64),
-    Part(String),
-    Kept(u64),
+    Part(u64),
 }
 
 /// The first frame drawn from `now` on, or, `after` it, once what was drawn at `now` has been: the display's, every
@@ -219,7 +218,7 @@ impl Recorder {
             if let Some(parent) = part.above.and_then(key_of) {
                 self.parents.insert(key.clone(), parent);
             }
-            if matches!(key, Key::Kept(_)) {
+            if matches!(key, Key::Part(_)) {
                 self.names.insert(key.clone(), part.name);
             }
         }
@@ -288,7 +287,7 @@ impl Recorder {
             self.again += 1;
             let mut hasher = DefaultHasher::new();
             ("again", self.again).hash(&mut hasher);
-            let went = Key::Kept(hasher.finish());
+            let went = Key::Part(hasher.finish());
             for (_, read) in &mut self.samples {
                 if let Some(row) = read.remove(&was) {
                     read.insert(went.clone(), row);
@@ -426,50 +425,47 @@ impl Recorder {
 
     /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
     fn tick(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        // What rings just then, once the sample was drawn, shows at the frame after it.
+        let sampled = (!self.behind.is_zero()).then_some(self.now);
         let by = by + std::mem::take(&mut self.behind);
         self.changed |= self
-            .showing(Some(false), || tree.apply(&Op::Tick(by)))?
+            .showing(Some(false), sampled, || tree.apply(&Op::Tick(by)))?
             .changed;
         Ok(())
     }
 
     /// Runs `draw`, a motion it starts told when it shows: at the first frame from then on, or, `Some(true)`, the first
-    /// after; `None`, just then, as a frame that is due.
-    fn showing<R>(&self, after: Option<bool>, draw: impl FnOnce() -> R) -> R {
+    /// after; `None`, just then, as a frame that is due. None shows at a frame that was `drawn` already.
+    fn showing<R>(
+        &self,
+        after: Option<bool>,
+        drawn: Option<Duration>,
+        draw: impl FnOnce() -> R,
+    ) -> R {
         let began = self.began;
         BackgroundExecutor::draw_at(after.map(|after| -> DrawnAt {
-            Rc::new(move |now| began + frame_from(now.saturating_duration_since(began), after))
+            Rc::new(move |now| {
+                let now = now.saturating_duration_since(began);
+                let near = Duration::from_micros(10);
+                let gone = drawn.is_some_and(|drawn| now <= drawn + near);
+                began + frame_from(now, after || gone)
+            })
         }));
         let drawn = draw();
         BackgroundExecutor::draw_at(None);
         drawn
     }
 
-    /// Whether the last two samples read the same, the page saying the same in both, with nothing asking for a frame.
+    /// Whether nothing asks for a frame, and the page is as it was at the sample before: it says the same, and the same
+    /// things are drawn. What eased to its end between the two is still, as on the web, which waits for what runs and
+    /// for what changes on the page; what loops for ever keeps nothing going, there or here.
     fn still(&self) -> bool {
         match self.samples.as_slice() {
-            // What loops for ever never settles, as on the web, which waits only for the rest: a turn that ends is
-            // of the rest.
-            [.., one, two] => {
-                let settling = |read: &HashMap<Key, Row>| -> HashMap<Key, Row> {
-                    read.iter()
-                        .filter(|(_, row)| row.looped.is_none_or(|looped| looped.settles))
-                        .map(|(key, row)| {
-                            let mut own = Row {
-                                moves: None,
-                                ..*row
-                            };
-                            // What the kit's CSS engine draws, it says itself: a button under what loops goes where
-                            // that takes it, and has settled where its own style has.
-                            if let Some(moves) = row.moves.filter(|_| row.styled) {
-                                let still = Bounds::new(gpui_kit::Point::default(), row.laid.size);
-                                (own.bounds, own.laid, own.opacity) = (still, still, moves.opacity);
-                            }
-                            (key.clone(), own)
-                        })
-                        .collect()
-                };
-                self.asked == 0 && !self.altered && settling(&one.1) == settling(&two.1)
+            [.., (_, one), (_, two)] => {
+                self.asked == 0
+                    && !self.altered
+                    && one.len() == two.len()
+                    && one.keys().all(|key| two.contains_key(key))
             }
             _ => false,
         }
@@ -483,7 +479,7 @@ fn part_keys(published: &Published) -> Vec<Key> {
     fn kept(above: Option<Key>, own: impl Hash) -> Key {
         let mut hasher = DefaultHasher::new();
         (above, own).hash(&mut hasher);
-        Key::Kept(hasher.finish())
+        Key::Part(hasher.finish())
     }
     let mut within: HashMap<(Option<Key>, &str), usize> = HashMap::new();
     let mut placed: HashMap<(u64, &str), usize> = HashMap::new();
@@ -500,7 +496,7 @@ fn part_keys(published: &Published) -> Vec<Key> {
         let key = match (part.kept, above) {
             (Some(own), above) => kept(above, own),
             // Several of one name in one element are told apart by their order there: the first is it alone.
-            (None, above @ Some(Key::Kept(_))) => {
+            (None, above @ Some(Key::Part(_))) => {
                 let beside = within.entry((above.clone(), part.name)).or_default();
                 *beside += 1;
                 match *beside {
@@ -621,7 +617,7 @@ impl Host for Sampled<'_, '_> {
         let tree = &mut *self.tree;
         // A step of the play is taken once its time's frame has been drawn.
         let after = (!due).then_some(true);
-        let done = self.recorder.showing(after, || tree.apply(op))?;
+        let done = self.recorder.showing(after, None, || tree.apply(op))?;
         self.note(op);
         Ok(done)
     }
@@ -841,8 +837,7 @@ fn file(
     let mut counted: HashMap<String, usize> = HashMap::new();
     for key in &recorder.seen {
         let base = match key {
-            Key::Part(name) => name.split('#').next().unwrap_or(name).to_owned(),
-            Key::Kept(_) => match recorder.names.get(key) {
+            Key::Part(_) => match recorder.names.get(key) {
                 Some(name) => (*name).to_owned(),
                 None => continue,
             },
@@ -896,7 +891,7 @@ fn file(
                 }
                 (None, None) => continue,
             },
-            Key::Part(_) | Key::Kept(_) => {
+            Key::Part(_) => {
                 let name = &renamed[key];
                 let mut item = json!({ "part": name, "what": name });
                 if !stays {
@@ -958,7 +953,7 @@ fn file(
             Some(at) => json!({ "index": at }),
             None => json!({ "part": renamed[key] }),
         },
-        Key::Part(_) | Key::Kept(_) => json!({ "part": renamed[key] }),
+        Key::Part(_) => json!({ "part": renamed[key] }),
     };
     // What turns, as its own style has it: the web gives the angle of those alone, and their scale by their own transform.
     let turns: HashSet<&Key> = moving
@@ -1271,8 +1266,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     // named for what its own CSS moves, which the web lists however it moves (a fold that opens at once).
     let laid_anew = match key {
         Key::Node(_) => !between || once,
-        Key::Kept(_) => once && pairs.iter().all(|(row, _)| row.styled),
-        Key::Part(_) => false,
+        Key::Part(_) => once && pairs.iter().all(|(row, _)| row.styled),
     };
     if laid_anew {
         return false;
@@ -1610,7 +1604,7 @@ mod tests {
             moves: None,
             styled: false,
         };
-        let (fold, under, slid) = (Key::Part("fold".into()), Key::Node(1), Key::Node(2));
+        let (fold, under, slid) = (Key::Part(0), Key::Node(1), Key::Node(2));
         // The fold opens by 112.25 px at once, the row under it goes down by as much; another row slides up 40 px.
         let sample = |t: u64, open: f32, up: f32| {
             let read = [
@@ -1665,6 +1659,11 @@ mod tests {
 
     /// A story's `motion.json`, as the capture writes it, its play taken up to the step it `stopped` at.
     fn moved(id: &str, stopped: Option<usize>) -> Value {
+        played(id, stopped).1.expect("the play moves something")
+    }
+
+    /// How a story's play went, and its motion ([`moved`]).
+    fn played(id: &str, stopped: Option<usize>) -> (Option<plays::Played>, Option<Value>) {
         let data = Data::new();
         let text_system = gpui_kit::platform::current_platform(true).text_system();
         let tree =
@@ -1673,6 +1672,8 @@ mod tests {
         tree.update(gpui_kit::base::init);
         let viewport = size(px(900.), px(900.));
         let story = stories::select(&data, &[id.into()]).unwrap().remove(0);
+        let now = data.area(&story.area).unwrap().now.parse().unwrap();
+        althar_kit::clock::fix(now, jiff::tz::TimeZone::UTC);
         let frame = Frame {
             width: frame_width(story.layout, viewport.width),
             viewport,
@@ -1689,7 +1690,8 @@ mod tests {
             1.,
         )
         .unwrap();
-        plays::play(&story, &drawing, root.clone(), &tree, window, viewport).unwrap();
+        let (played, _) =
+            plays::play(&story, &drawing, root.clone(), &tree, window, viewport).unwrap();
         let (a11y, recorded) = tree
             .clone()
             .update_window(window, |_, window, cx| {
@@ -1717,10 +1719,34 @@ mod tests {
             root,
             stopped,
         )
-        .unwrap()
-        .expect("the play moves something");
+        .unwrap();
         tree.quit();
-        motion
+        (played, motion)
+    }
+
+    /// Plays that stopped short once run to their end: a clock that runs (`startsAt`), a choice pressed on its way
+    /// into its panel, words GPUI set apart in a menu, an SVG's `<title>`, and focus on the parent of what was said.
+    #[test]
+    fn a_play_runs_to_its_end() {
+        for id in [
+            "coordinator-tasklaunch--kept-by-the-runtime",
+            "setup-controlcenter--in-other-apps",
+            "chrome-projectheader--made-of",
+            "setup-phones-pairphone--waiting",
+            "coordinator-taskask--asks-to-stop",
+        ] {
+            let played = played(id, None).0.expect("it has a play");
+            assert!(played.failed.is_none(), "{id}: {:?}", played.failed);
+            assert_eq!(played.done, played.steps, "{id}");
+        }
+    }
+
+    /// A countdown's last second starts what it counts to, its bar still there: nothing moves, and it is never drawn
+    /// empty.
+    #[test]
+    fn a_countdown_ends_at_its_last_second() {
+        let motion = played("coordinator-tasklaunch--starts-on-its-own", None).1;
+        assert!(motion.is_none(), "it moved: {motion:?}");
     }
 
     /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
@@ -1742,6 +1768,7 @@ mod tests {
         );
         assert!(motion.get("treeDiffers").is_none());
     }
+
     fn last_sample(motion: &Value) -> u64 {
         motion["samples"].as_array().unwrap().last().unwrap()["t"]
             .as_u64()

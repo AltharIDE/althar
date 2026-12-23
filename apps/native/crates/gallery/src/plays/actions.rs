@@ -297,7 +297,12 @@ impl<H: Host> Driver<'_, H> {
             Element::Node(id) => page.node(*id).and_then(|node| node.role),
             _ => None,
         };
-        if clipped && self.held(element)?.is_some() {
+        // Nor has what is on its way into a panel, still past its edge: a pointer there would press what is outside.
+        let outside = match element {
+            Element::Node(id) => page.past_its_panel(*id),
+            _ => false,
+        };
+        if (clipped || outside) && self.held(element)?.is_some() {
             let key = match role {
                 Some("radio" | "checkbox") => "space",
                 _ => "enter",
