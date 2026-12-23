@@ -690,7 +690,7 @@ pub(crate) fn prepaint(
     let (scrollbars, look) = cx.scrollbars?;
     let size = scrollbars.size_in(style);
     let shows = |axis: Axis| {
-        style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.)
+        style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.5)
     };
     if !(shows(Axis::Vertical) || shows(Axis::Horizontal)) {
         return None;
@@ -1515,6 +1515,42 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(size_of("overflows").width, px(100.));
         assert_eq!(size_of("grows").height, px(20.));
+    }
+
+    /// What stands over a box's top and its left can't be scrolled to, so it makes no scrollbar; what stands past its
+    /// right does.
+    #[crate::test]
+    fn what_cannot_be_reached_makes_no_scrollbar(cx: &mut TestAppContext) {
+        let handles = [ScrollHandle::new(), ScrollHandle::new()];
+        let boxes = {
+            let handles = handles.clone();
+            move || {
+                let scroller = |at: usize, over: AnyElement| {
+                    div()
+                        .id(at)
+                        .relative()
+                        .w(px(100.))
+                        .h(px(100.))
+                        .overflow_scroll()
+                        .track_scroll(&handles[at])
+                        .child(over)
+                };
+                let wash = |left: f32| {
+                    (div().absolute().left(px(left)).top(px(-30.)))
+                        .w(px(130.))
+                        .h(px(130.))
+                        .into_any_element()
+                };
+                div()
+                    .child(scroller(0, wash(-30.)))
+                    .child(scroller(1, wash(0.)))
+                    .into_any_element()
+            }
+        };
+        shown(ScrollbarLook::Overlay, cx, boxes);
+        let range = |at: usize| handles[at].max_offset();
+        assert_eq!(range(0), point(px(0.), px(0.)));
+        assert_eq!(range(1), point(px(30.), px(0.)));
     }
 
     /// What lies over a box and its padding makes nothing to scroll to; what reaches past it does, as far as it goes.

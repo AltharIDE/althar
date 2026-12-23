@@ -11,6 +11,7 @@ mod setting_item;
 mod setting_more;
 mod setting_note;
 
+pub(crate) use in_settings_page::{InSection, in_section};
 pub use in_settings_page::{InSettingsPage, in_settings_page, page_scroll};
 pub use setting_drill::SettingDrill;
 pub use setting_figures::{SettingFigure, SettingFigures, SettingFiguresProps};

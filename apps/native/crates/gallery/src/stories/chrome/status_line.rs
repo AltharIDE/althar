@@ -1,7 +1,7 @@
 //! `chrome/StatusLine`: `<StatusLine items chosen? onPress onDismiss onNewTerminal newTerminalKbd? />`, and the
 //! drawer it raises with a run's mark and words in its head.
-//!
-//! Not drawn: `DrawerOnARun` (its drawer holds `RunConsole`, of the thread's area, which chrome can't import).
+//! `DrawerOnARun`'s drawer holds `RunConsole`, of the thread's area (`stories/thread/run_card.rs`), so it is drawn
+//! where the gallery is built with both areas.
 
 use althar_kit_chrome::status_line::{RunMark, RunWords, StatusDrawer, StatusItem, StatusLine};
 use gpui_kit::{AnyElement, App, IntoElement, Window};

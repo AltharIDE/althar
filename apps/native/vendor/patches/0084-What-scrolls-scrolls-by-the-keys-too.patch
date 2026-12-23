@@ -726,7 +726,7 @@ index 6120791..e9db781 100644
          let next_node_parent = self.nodes[node_id.0].parent;
          while self.node_stack.last().copied() != next_node_parent && !self.node_stack.is_empty() {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 4e3dc77..d95ea1c 100644
+index c467c02..6b3c67c 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1629,6 +1629,8 @@ pub struct Window {
@@ -746,7 +746,7 @@ index 4e3dc77..d95ea1c 100644
              mouse_position,
              mouse_hit_test: HitTest::default(),
              modifiers,
-@@ -7381,6 +7384,17 @@ impl Window {
+@@ -7386,6 +7389,17 @@ impl Window {
          )));
      }
  
@@ -764,7 +764,7 @@ index 4e3dc77..d95ea1c 100644
      /// Register a key event listener on this node for the next frame. The type of event
      /// is determined by the first parameter of the given listener. When the next frame is rendered
      /// the listener will be cleared.
-@@ -7889,6 +7903,9 @@ impl Window {
+@@ -7894,6 +7908,9 @@ impl Window {
              return;
          }
  
@@ -774,7 +774,7 @@ index 4e3dc77..d95ea1c 100644
          let mut mouse_listeners = mem::take(&mut self.rendered_frame.mouse_listeners);
  
          // Capture phase, events bubble from back to front. Handlers for this phase are used for
-@@ -7913,6 +7930,9 @@ impl Window {
+@@ -7918,6 +7935,9 @@ impl Window {
          }
  
          self.rendered_frame.mouse_listeners = mouse_listeners;
@@ -784,7 +784,7 @@ index 4e3dc77..d95ea1c 100644
  
          if cx.has_active_drag() {
              if event.is::<MouseMoveEvent>() {
-@@ -7946,18 +7966,23 @@ impl Window {
+@@ -7951,18 +7971,23 @@ impl Window {
          if !prefer_character_input {
              return InputPreference::KeyBindings;
          }
@@ -814,7 +814,7 @@ index 4e3dc77..d95ea1c 100644
      fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
          if self.invalidator.is_dirty() {
              self.draw(cx).clear(cx);
-@@ -8227,6 +8252,7 @@ impl Window {
+@@ -8232,6 +8257,7 @@ impl Window {
          dispatch_path: &SmallVec<[DispatchNodeId; 32]>,
          cx: &mut App,
      ) {
@@ -822,7 +822,7 @@ index 4e3dc77..d95ea1c 100644
          // Capture phase
          for node_id in dispatch_path {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
-@@ -8250,6 +8276,16 @@ impl Window {
+@@ -8255,6 +8281,16 @@ impl Window {
                  }
              }
          }

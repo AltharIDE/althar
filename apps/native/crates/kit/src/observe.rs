@@ -742,6 +742,9 @@ mod recording {
         window: &mut Window,
         paint: impl FnOnce(&mut Window) -> R,
     ) -> R {
+        if !RECORDS.get() {
+            return paint(window);
+        }
         let start = take_lines(window);
         let painted = paint(window);
         let end = take_lines(window);

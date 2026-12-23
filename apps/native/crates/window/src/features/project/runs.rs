@@ -11,7 +11,7 @@ use crate::features::runs::dialogs_view::{OnAsk, RunDialog, RunDialogs};
 use crate::features::runs::model::RunsModel;
 use crate::features::runs::places::BranchChoice;
 use crate::features::runs::running::{Have, Running, RunsFor};
-use crate::features::runs::running_view::RunsView;
+use crate::features::runs::running_view::{OnTerminal, RunsView};
 use crate::model::{Scope, State};
 use crate::state::Saved;
 use crate::views::{Goes, Going};
@@ -54,14 +54,21 @@ impl RunsFor for ProjectRuns {
     }
 }
 
-/// The project's Run; `on_ask` asks the coordinator to work out what it runs.
+/// Where the project's Run leads.
+pub struct RunsLead {
+    /// Asks the coordinator to work out what it runs.
+    pub on_ask: OnAsk,
+    pub on_terminal: OnTerminal,
+}
+
+/// The project's Run.
 pub fn runs_of(
     room: ProjectRoom,
     workspace: &Rc<Workspace>,
     project_id: &str,
     saved: &Saved,
     goes: Goes,
-    on_ask: OnAsk,
+    leads: RunsLead,
     scope: &Scope,
 ) -> RunsView {
     let does = Rc::new(ProjectRuns(room));
@@ -70,12 +77,13 @@ pub fn runs_of(
         dialogs: RunDialogs {
             model: RunsModel::new(workspace.clone(), project_id, scope),
             showing: State::new(None, scope),
-            on_ask,
+            on_ask: leads.on_ask,
             after_edit: Some(RunDialog::List),
         },
         on_connect: Some(Rc::new(move |_, cx| {
             goes.tell(Going::OpenSettings(Some("connections".into())), cx);
         })),
+        on_terminal: leads.on_terminal,
     }
 }
 

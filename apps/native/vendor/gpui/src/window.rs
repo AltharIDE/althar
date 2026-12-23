@@ -3847,7 +3847,12 @@ impl Window {
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
     /// This does not present the frame to screen - useful for visual testing where we want
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
-    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
+    #[cfg(any(
+        test,
+        feature = "test-support",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
         self.platform_window
             .render_to_image(&self.rendered_frame.scene)
@@ -7044,12 +7049,12 @@ impl Window {
         )
     }
 
-    /// How much content a box out of the flow makes of what holds it, once it is laid out; `None` for one in it.
-    pub(crate) fn reach_out_of_flow(&self, id: LayoutId) -> Option<Size<Pixels>> {
+    /// How far what a box holds scrolls each way, once it is laid out.
+    pub(crate) fn scroll_range(&self, id: LayoutId) -> Size<Pixels> {
         let scale_factor = self.scale_factor();
-        self.layout_engine
-            .as_ref()
-            .and_then(|engine| engine.reach_out_of_flow(id, scale_factor))
+        (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
+            engine.scroll_range(id, scale_factor)
+        })
     }
 
     /// The room a box's scrollbars took beside its content, once it is laid out.
