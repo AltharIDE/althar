@@ -54,7 +54,7 @@ case "$last" in
     looked ;;
   *"'status'"*)
     if [ ! -f "$state/started" ]; then ev setup failed ',"code":"SetupNotFound"'; exit 1; fi
-    info=$("$program/launcher" status --json) || exit 1
+    info=$("$program/launcher" status --json 2>> "$state/said") || { echo "status ended $?" >> "$state/said"; exit 1; }
     workspace=$(printf '%s' "$info" | field homeId)
     device=$(printf '%s' "$info" | field hostDeviceId)
     early="{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"started\\"},{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"done\\",\\"homeId\\":\\"$workspace\\"},{\\"protocol\\":1,\\"step\\":\\"start\\",\\"state\\":\\"started\\"}"
@@ -133,6 +133,7 @@ test.beforeAll(() => {
 
 /** The app, with the fake OpenSSH and the signed release, its window big enough for the dialog, and the fake server's folder. */
 const start = async (env: Readonly<Record<string, string>> = {}) => {
+  test.skip(process.platform === 'win32', 'The stand-in for OpenSSH and the server is a shell script (docs/plans/native.md).')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -178,6 +179,9 @@ const openSetup = async (page: Win) => {
 
 const closing = async (app: App, home: string) => {
   await app.close()
+  // What the fake server's workspace said where it wouldn't say how it stands, for who looks into a failure.
+  const said = join(home, 'fake-server', 'said')
+  if (existsSync(said)) writeFileSync(`test-results/home-setup-server-${Date.now()}.log`, readFileSync(said, 'utf8').slice(-20_000))
   rmSync(home, { recursive: true, force: true })
 }
 
