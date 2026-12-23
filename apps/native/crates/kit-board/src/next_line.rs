@@ -431,6 +431,7 @@ pub struct NextLine {
     heads: HashMap<SharedString, NextLineHead>,
     more: Option<NextLineMore>,
     scroller: Option<ScrollHandle>,
+    lists: Option<Lists>,
     #[cfg(test)]
     sink: Option<Grips>,
 }
@@ -452,9 +453,16 @@ impl NextLine {
             heads: HashMap::new(),
             more: None,
             scroller: None,
+            lists: None,
             #[cfg(test)]
             sink: None,
         }
+    }
+
+    /// The lists it is in, as the board's, which hold its rows' keys among theirs: they move its rows, to another lane too.
+    pub fn lists(mut self, lists: Lists) -> NextLine {
+        self.lists = Some(lists);
+        self
     }
 
     /// The person moved a row to a place, from 0, the rest keeping their order: the line shows it so at once, and goes
@@ -510,7 +518,7 @@ impl NextLine {
 }
 
 impl RenderOnce for NextLine {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let text = &words().kit.board.next_line;
         let id = self.id;
         let props = self.props;
@@ -615,11 +623,17 @@ impl RenderOnce for NextLine {
         }
         // On a board that moves its cards, its rows are among them (a task goes from the line to Running); the drag's
         // rows are held, and the update that ends it moves nothing.
-        let board = provided::<Lists>();
+        let board = match self.lists.take() {
+            Some(lists) => {
+                lists.line("line", &shown, dragging.is_some(), cx);
+                Some(lists)
+            }
+            None => provided::<Lists>().map(|lists| (*lists).clone()),
+        };
         let held = dragging.is_some() || state.read(cx).dragged;
         state.update(cx, |kept, _| kept.dragged = dragging.is_some());
         let lists = match &board {
-            Some(board) => (**board).clone(),
+            Some(board) => board.clone(),
             None => list_motion(
                 (id.clone(), "motion"),
                 vec![(SharedString::from("line"), shown.clone())],
