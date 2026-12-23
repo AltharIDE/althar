@@ -4,9 +4,10 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use althar_kit_reads::shell::{LinkNote, ThreadShell};
 use gpui_kit::{AnyView, App, Global, Task, Window};
 
-use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes};
+use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, link_note, run_goes};
 use crate::features::canvases::actions::DownloadFormat;
 use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
@@ -189,6 +190,23 @@ pub fn links(owner: Option<&str>, cx: &App) -> Links {
     match (owner, host(cx)) {
         (Some(_), Some(host)) => host.links(),
         _ => Links::Outside,
+    }
+}
+
+/// Has the thread's links open by `open`, and say where they do, as `owner`'s links go (`ThreadHost.tsx`'s `openLink` and
+/// `linkNote`).
+pub fn opens_links(
+    shell: &mut ThreadShell,
+    owner: Option<&str>,
+    open: impl Fn(&str, &mut App) + 'static,
+    cx: &App,
+) {
+    shell.open_link = Some(Rc::new(move |address, _, cx| open(&address, cx)));
+    let links = links(owner, cx);
+    if links != Links::Outside {
+        shell.link_note = Some(LinkNote::By(Rc::new(move |address| {
+            link_note(links, address).unwrap_or_default().into()
+        })));
     }
 }
 

@@ -51,7 +51,7 @@ use super::talk::TalkModel;
 use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
-use crate::features::browser::host::{opens, reopens};
+use crate::features::browser::host::{opens, opens_links, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
@@ -1392,6 +1392,11 @@ impl Render for TalkScreen {
         let mut shell = self.opened.shell_of_files();
         shell.opened_canvas = self.canvas.clone().map(Into::into);
         let opens = cx.weak_entity();
+        let links = opens.clone();
+        let open_link = move |address: &str, cx: &mut App| {
+            let _ = links.update(cx, |this, cx| this.opens_address(address, None, cx));
+        };
+        opens_links(&mut shell, Some(&self.project_id), open_link, cx);
         shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
             let open = OpenCanvas {
                 canvas_id: canvas.canvas_id.to_string(),
