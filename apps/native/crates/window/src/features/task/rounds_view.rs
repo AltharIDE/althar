@@ -45,7 +45,7 @@ use crate::shared::thread::rounds::{
     AltharLine as Said1, Report, Round, RoundBlock, Said, Verdict, WorkStep, without_shot_list,
 };
 use crate::shared::thread::turn_time::{duration, line_of};
-use crate::shared::thread::view::{Draws, OnAct, ThreadAct, ending_of, id_of};
+use crate::shared::thread::view::{Draws, OnAct, ThreadAct, UNDER_ARTIFACT, ending_of, id_of};
 use crate::shared::thread::r#virtual::{preview_of, said_in, stop_in};
 use crate::styles;
 
@@ -258,11 +258,12 @@ impl Rounds {
                 Ending {
                     rhythm: (is_line_alone(round)).then_some(Rhythm::Fold),
                     actions,
-                    // Its failure is its last part where no actions follow it.
-                    under: if round.failed.is_some() && !actions {
-                        UNDER_FAILED
-                    } else {
-                        0.
+                    // Its failure, or else what it drew, is its last part where no actions follow it.
+                    under: match (&round.failed, round.drawn.last()) {
+                        _ if actions => 0.,
+                        (Some(_), _) => UNDER_FAILED,
+                        (None, Some(Part::Artifact { .. })) => UNDER_ARTIFACT,
+                        (None, _) => 0.,
                     },
                 }
             }

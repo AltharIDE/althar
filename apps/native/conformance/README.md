@@ -381,7 +381,8 @@ their difference.
   {
     "case": "primitives-button--busy/*@*",  // a case's key, or a glob over keys
     "component": "Button",
-    "rules": ["pixels"],      // the rules whose failure it accepts; or, in their place,
+    "rules": ["pixels"],      // the rules whose failure it accepts, of which
+    "saying": ["a spot at *"],  // only the differences that say one of these, globs, where it is there; or, in their place,
     "threshold": 0.02,        // the share of the judged pixels that may differ, and with
     "area": { "x": 0, "y": 0, "width": 24, "height": 24 },  // an area (frame CSS px), only there
     "reason": "The spinner's arc is drawn by each engine's own path rasteriser",

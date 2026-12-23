@@ -8,8 +8,8 @@ use althar_kit::{
     foundations::{Icon, IconName, device::device},
     observe::ObservePart as _,
     primitives::{
-        Button, ButtonSize, IconButton, IconButtonSize, LinkButton, Problem, ProblemSize, Select,
-        SelectOption, Switch,
+        Button, ButtonSize, GivesWidthUp, IconButton, IconButtonSize, LinkButton, Problem,
+        ProblemSize, Provide, Select, SelectOption, Switch,
     },
 };
 use althar_words::words;
@@ -518,7 +518,7 @@ impl NotificationSound {
                         .on_click(move |_, window, cx| play(&value, window, cx)),
                     )
                 })
-                .element(select)
+                .element(Provide::new(Rc::new(GivesWidthUp(false)), select))
                 .into_any_element()
         })
         .glyph(Icon::new(IconName::Sound).size(15.));

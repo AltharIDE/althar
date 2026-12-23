@@ -67,8 +67,23 @@ fn place_of(draw: f64, size: usize) -> usize {
     (size - 1).min((draw * size as f64).floor() as usize)
 }
 
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    static ALWAYS: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Has every number drawn from now on be `draw`, for a test that holds two windows to the same idea.
+#[cfg(feature = "test-hooks")]
+pub fn always_draw(draw: f64) {
+    ALWAYS.set(Some(draw));
+}
+
 /// A number from 0 up to, not including, 1, at random.
 fn random() -> f64 {
+    #[cfg(feature = "test-hooks")]
+    if let Some(draw) = ALWAYS.get() {
+        return draw;
+    }
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u8(0);
     (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64

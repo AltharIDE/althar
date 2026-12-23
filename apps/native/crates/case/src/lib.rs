@@ -93,8 +93,19 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
     let all = tree["nodes"].as_object().context("the tree has nodes")?;
     let top = tree["root"].as_str().context("the tree has a root")?;
     let focus = tree["gpui_focus"].as_str();
-    // What is under a modal dialog is hidden from the tree, as the web's `aria-hidden` hides it.
+    // What is under a modal dialog is hidden from the tree, as the web's `aria-hidden` hides it: but a live region there,
+    // what holds it and what is in it, which Radix leaves (its `hideOthers`).
     let modal = observe::modal_layer(recorded);
+    let live: Vec<&observe::Node> = match modal {
+        Some(_) => (recorded.iter())
+            .filter(|node| node.node.live().is_some())
+            .collect(),
+        None => Vec::new(),
+    };
+    let by_live = |node: &observe::Node| {
+        live.iter()
+            .any(|live| live.path.starts_with(&node.path) || node.path.starts_with(&live.path))
+    };
     let recorded: HashMap<u64, &observe::Node> =
         recorded.iter().map(|node| (node.id, node)).collect();
 
@@ -122,7 +133,7 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
                 format!("the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)")
             })?;
             let focusable = record.node.supports_action(accesskit::Action::Focus);
-            let hidden = modal.is_some_and(|modal| record.layer < modal);
+            let hidden = modal.is_some_and(|modal| record.layer < modal) && !by_live(record);
             if !hidden && roles::kept(aria_role, !name.is_empty(), focusable) {
                 kept.push(node_of(
                     aria_role,
