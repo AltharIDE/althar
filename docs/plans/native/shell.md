@@ -757,7 +757,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded the first time | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
+| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded once a project is open and the window has rested a minute (never on battery or a metered connection), or at the first need, which says how far it is (app/src/engine_ahead.rs) | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | redirect or in-page link refused where the page was, and said | yes |  | web-helper/src/schemes.rs:373 | live guards test; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | sign-in goes to the person's browser at what was asked for: on a REDIRECT, the address the navigation set out for | yes |  | schemes.rs:405; web-view/src/lib.rs:482 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
