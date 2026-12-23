@@ -222,6 +222,33 @@ const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<
     for (const thread of threads) write(home, String(thread.id), turns)
     return { [HISTORY_TASK]: 'Question 1' }
   },
+  // The history's, and 200 tasks more on the board, half of them settled.
+  busy: async (home) => {
+    const first = await SEEDS.history(home)
+    const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
+    try {
+      const like = store.prepare('SELECT project_id, created_by_actor_id FROM tasks LIMIT 1').get()
+      if (like === undefined) throw new Error('No task to write others beside')
+      const [project, actor] = [String(like.project_id), String(like.created_by_actor_id)]
+      const task = store.prepare(
+        'INSERT INTO tasks (id, project_id, title, slug, state, created_by_actor_id, created_at, settled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      const thread = store.prepare("INSERT INTO threads (id, project_id, kind, task_id, created_at) VALUES (?, ?, 'task', ?, ?)")
+      const at = new Date().toISOString()
+      store.exec('BEGIN')
+      for (let n = 1; n <= 200; n++) {
+        const id = `task_${hex()}`
+        const open = n % 2 === 0
+        const title = `Give the checkout a clearer answer when a payment is refused, part ${n}`
+        task.run(id, project, title, `board-${n}`, open ? 'open' : 'done', actor, at, open ? null : at)
+        thread.run(`thr_${hex()}`, project, id, at)
+      }
+      store.exec('COMMIT')
+    } finally {
+      store.close()
+    }
+    return first
+  },
   // startup.spec.ts's populated profile, then the app run on it once.
   startup: async (home) => {
     await startupProfile(home)

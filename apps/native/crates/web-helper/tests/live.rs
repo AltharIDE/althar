@@ -370,11 +370,18 @@ fn a_page_takes_no_process_it_has_no_use_for() {
     wait_for(&events, "frame", |event| {
         matches!(event, PageEvent::Frame { .. })
     });
-    // Those Chromium starts for later come a moment after the page.
+    // Those Chromium starts for later come a moment after the page, and stay. One it only starts something with, as a zygote
+    // its first child, is gone by the next moment and isn't kept.
     let settled = Instant::now() + Duration::from_secs(5);
+    let mut seen = std::collections::HashMap::new();
     let mut most = Vec::new();
     while Instant::now() < settled {
-        let now = under(web.helper_id().expect("the helper"));
+        let mut now = under(web.helper_id().expect("the helper"));
+        seen.retain(|id, _| now.iter().any(|(there, _)| there == id));
+        now.retain(|(id, _)| {
+            let since = seen.entry(*id).or_insert_with(Instant::now);
+            since.elapsed() > Duration::from_millis(500)
+        });
         if now.len() > most.len() {
             most = now;
         }
