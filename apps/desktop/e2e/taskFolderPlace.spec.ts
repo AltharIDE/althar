@@ -57,8 +57,8 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     await expect(place()).toHaveText(/^drive\s*Althar$/)
     await row().screenshot({ path: 'test-results/task-folders-chosen.png' })
     await place().click()
-    // Where it is, whole.
-    const chosen = join(drive, 'Althar').replace(home, '~')
+    // Where it is, whole: from home by ~, but on Windows, which has no such word for it.
+    const chosen = process.platform === 'win32' ? join(drive, 'Althar') : join(drive, 'Althar').replace(home, '~')
     await expect(page.getByRole('menuitemradio', { checked: true })).toContainText(chosen)
     await page.getByRole('menu').screenshot({ path: 'test-results/task-folders-menu.png' })
     await page.keyboard.press('Escape')

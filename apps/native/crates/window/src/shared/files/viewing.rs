@@ -11,7 +11,7 @@ use althar_client::{Failed, Workspace};
 use althar_contract::{ErrorCode, FilePiece, ReadCanvasPiecePayload, ReadFilePiecePayload, calls};
 use althar_kit::css::El;
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption, Skeleton, SkeletonShape};
-use althar_kit_files::{ImageView, bar};
+use althar_kit_files::{ImageView, OnOpen, Retry, bar, failed};
 use althar_words::words;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -61,15 +61,32 @@ pub fn shows(path: &str, cx: &App) -> bool {
     picture_format(path).is_some() || (shows_file(path) && host::host(cx).is_some())
 }
 
-/// Why a file can't be shown, in words.
-pub type Trouble = &'static str;
+/// Why a file can't be shown, in words, and whether another try can help.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Trouble {
+    pub said: &'static str,
+    pub again: bool,
+}
+
+impl From<&'static str> for Trouble {
+    fn from(said: &'static str) -> Trouble {
+        Trouble { said, again: true }
+    }
+}
+
+fn too_large() -> Trouble {
+    Trouble {
+        said: words().kit.files.file_viewer.trouble.too_large,
+        again: false,
+    }
+}
 
 fn trouble_of(failed: &Failed) -> Trouble {
     let said = &words().kit.files.file_viewer.trouble;
     match &failed.error().code {
-        Some(ErrorCode::NotFound(_)) => said.gone,
-        Some(ErrorCode::DocumentRefused(_)) => said.too_large,
-        _ => said.away,
+        Some(ErrorCode::NotFound(_)) => said.gone.into(),
+        Some(ErrorCode::DocumentRefused(_)) => too_large(),
+        _ => said.away.into(),
     }
 }
 
@@ -133,11 +150,11 @@ pub async fn read_whole(
             .await
             .map_err(|failed| trouble_of(&failed))?;
         if piece.bytes > PICTURE_BYTES {
-            return Err(said.too_large);
+            return Err(too_large());
         }
         // Each of the same bytes as the first.
         if version.as_ref().is_some_and(|was| *was != piece.version) {
-            return Err(said.changed);
+            return Err(said.changed.into());
         }
         version = Some(piece.version);
         let total = piece.bytes;
@@ -150,7 +167,7 @@ pub async fn read_whole(
             return Ok(bytes);
         }
         if ended {
-            return Err(said.changed);
+            return Err(said.changed.into());
         }
     }
 }
@@ -258,10 +275,15 @@ struct Opened {
     _reading: Task<()>,
 }
 
+/// Opens a file in the app its kind has.
+pub type OpensApp = Rc<dyn Fn()>;
+
 /// The viewer: a file, or the file before a change, one at a time.
 struct Viewer {
     workspace: Rc<Workspace>,
     versions: Versions,
+    /// Opens the file in its own app, where its kind has one here.
+    opens_app: Option<OpensApp>,
     /// The person looks at the file before the change.
     before: bool,
     opened: Option<Opened>,
@@ -308,9 +330,14 @@ impl Viewer {
                     Ok(Shown::Picture(format, bytes)) => {
                         Stage::Picture(Arc::new(Image::from_bytes(format, bytes)))
                     }
-                    Ok(Shown::Page(pieces, reading)) => {
-                        page(pieces, reading, &name, cx.weak_entity(), cx)
-                    }
+                    Ok(Shown::Page(pieces, reading)) => page(
+                        pieces,
+                        reading,
+                        &name,
+                        this.opens_app.is_some(),
+                        cx.weak_entity(),
+                        cx,
+                    ),
                 };
                 if let Some(opened) = this.opened.as_mut().filter(|it| it.asked == reads) {
                     opened.stage = stage;
@@ -346,6 +373,7 @@ fn page(
     pieces: FilePieces,
     reading: Task<()>,
     name: &str,
+    has_app: bool,
     viewer: WeakEntity<Viewer>,
     cx: &mut App,
 ) -> Stage {
@@ -353,12 +381,22 @@ fn page(
         name: name.to_owned(),
         pieces,
     };
+    let opens_app = has_app.then(|| {
+        let viewer = viewer.clone();
+        let opens = move |cx: &mut App| {
+            let opens = viewer.read_with(cx, |viewer, _| viewer.opens_app.clone());
+            if let Ok(Some(opens)) = opens {
+                opens();
+            }
+        };
+        Rc::new(opens) as host::OpensApp
+    });
     let drawn = Rc::new(move |cx: &mut App| {
         let _ = viewer.update(cx, |_, cx| cx.notify());
     });
-    match host::host(cx).and_then(|host| host.viewer(at, drawn, cx)) {
+    match host::host(cx).and_then(|host| host.viewer(at, opens_app, drawn, cx)) {
         Some(view) => Stage::Page(view, reading),
-        None => Stage::Trouble(words().kit.files.file_viewer.undrawn),
+        None => Stage::Trouble(words().kit.files.file_viewer.undrawn.into()),
     }
 }
 
@@ -418,22 +456,21 @@ impl Render for Viewer {
                 .element(Skeleton::new("file-shape").shape(SkeletonShape::Sheet))
                 .into_any_element(),
             Stage::Trouble(trouble) => {
-                let me = cx.weak_entity();
-                let again = opened.asked.clone();
-                Problem::new("file-trouble", SharedString::from(*trouble))
-                    .action(
-                        althar_kit::primitives::LinkButton::new("file-again", t.retry).on_click(
-                            move |_, _, cx| {
-                                let again = again.clone();
-                                let _ = me.update(cx, |this, cx| {
-                                    this.opened = None;
-                                    this.start(again, cx);
-                                    cx.notify();
-                                });
-                            },
-                        ),
-                    )
-                    .into_any_element()
+                let again = trouble.again.then(|| {
+                    let (me, asked) = (cx.weak_entity(), opened.asked.clone());
+                    Rc::new(move |_: &mut Window, cx: &mut App| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.opened = None;
+                            this.start(asked.clone(), cx);
+                            cx.notify();
+                        });
+                    }) as Retry
+                });
+                let opens = self
+                    .opens_app
+                    .clone()
+                    .map(|opens| Rc::new(move |_: &mut Window, _: &mut App| opens()) as OnOpen);
+                failed(&"file".into(), trouble.said, again, opens)
             }
             Stage::Picture(image) => {
                 let shown = ImageView {
@@ -465,21 +502,24 @@ pub fn file_viewer(
     id: impl Into<ElementId>,
     workspace: &Rc<Workspace>,
     versions: Versions,
+    opens_app: Option<OpensApp>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let viewer = window.use_keyed_state(id, cx, |_, _| Viewer {
         workspace: workspace.clone(),
         versions: versions.clone(),
+        opens_app: opens_app.clone(),
         before: false,
         opened: None,
     });
-    if viewer.read(cx).versions != versions {
-        viewer.update(cx, |viewer, cx| {
+    viewer.update(cx, |viewer, cx| {
+        let had_app = std::mem::replace(&mut viewer.opens_app, opens_app).is_some();
+        if viewer.versions != versions || had_app != viewer.opens_app.is_some() {
             viewer.versions = versions;
             cx.notify();
-        });
-    }
+        }
+    });
     // As tall as the room it is given, whether that is set or only grown into.
     div()
         .flex_1()

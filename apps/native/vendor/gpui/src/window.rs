@@ -9669,6 +9669,12 @@ impl Window {
         self.platform_window.activate();
     }
 
+    /// [`Self::activate_window`] by a token the desktop gave another program for it, which lets the window
+    /// come forward on Wayland with no press of its own.
+    pub fn activate_window_with(&self, token: String) {
+        self.platform_window.activate_with(token);
+    }
+
     /// Requests that the operating system draw attention to this window.
     pub fn request_attention(&self) {
         self.platform_window.request_attention();
