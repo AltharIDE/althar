@@ -511,9 +511,10 @@ const readExtras = async (cdp: CDPSession, marked: ReturnType<typeof markForDevT
       if (!whole) continue
       const value = node.nodeValue
       // A field's text over several lines is read line by line, as it is painted (README, "A Text is one line of
-      // painted text"): each of its line boxes with the characters in it, where the browser says which those are.
+      // painted text"): each of its line boxes with the characters in it, where the browser says which those are. One
+      // line with spaces at an end is read so too, since its box runs from its first printed character to its last.
       const shown = (text: string) => (password && !placeholder ? '•'.repeat([...new Intl.Segmenter().segment(text)].length) : text)
-      const lines = rects.length > 1 ? await linesOf(node.backendNodeId, rects) : null
+      const lines = rects.length > 1 || value !== value.trim() ? await linesOf(node.backendNodeId, rects) : null
       if (lines) {
         for (const line of lines) {
           if (line.text !== '') pieces.push({ mark, where: 'field', text: shown(line.text), placeholder, rects: [ltrb(line.rect)] })
