@@ -832,6 +832,8 @@ impl Window {
         });
         let (element, layout) =
             self.in_place_of(part, None, cx, |window, cx| window.lay_out_part(part, cx));
+        // Notified, it is heard only if the frame read it: no element of what is around it says so.
+        cx.entities.extend_accessed([part.view]);
         self.keeping.alone.push(Alone {
             part: part.clone(),
             place,
@@ -1766,6 +1768,38 @@ mod tests {
             cx.notify();
         });
         assert_eq!(covered, [0]);
+    }
+
+    /// Asks for the next frame `left` times, as what moves does.
+    struct Moves(Rc<Cell<usize>>, Rc<Cell<usize>>);
+
+    impl Render for Moves {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (left, drawn) = (self.0.clone(), self.1.clone());
+            div().child(kept("around", (), move |_, _| {
+                let (left, drawn) = (left.clone(), drawn.clone());
+                div().child(kept("moves", (), move |window, _: &mut App| {
+                    drawn.set(drawn.get() + 1);
+                    if left.get() > 0 {
+                        left.set(left.get() - 1);
+                        window.request_animation_frame();
+                    }
+                    div().size(px(5.))
+                }))
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn what_moves_in_a_part_goes_on_as_it_is_drawn_alone(cx: &mut TestAppContext) {
+        let (left, drawn) = (Rc::new(Cell::new(6)), Rc::new(Cell::new(0)));
+        let (moves, told) = (left.clone(), drawn.clone());
+        let (_, cx) = cx.add_window_view(|_, _| Moves(moves, told));
+        for _ in 0..10 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert_eq!((left.get(), drawn.get()), (0, 7));
     }
 
     #[gpui::test]
