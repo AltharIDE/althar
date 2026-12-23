@@ -5,7 +5,7 @@ import { callbackOf } from '@althar/provider-adapters/signInCallback'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { listenForSignIn } from '../../../src/main/workspaces/signInListener'
-import { signInRelay } from '../../../src/main/workspaces/signInRelay'
+import { signInActionOf, signInRelay } from '../../../src/main/workspaces/signInRelay'
 import type { WorkerSignInEvent } from '../../../src/workspaces/workers'
 
 /* This computer's end of a sign-in on a worker whose page sends the browser back to the agent's own loopback there. */
@@ -140,12 +140,14 @@ describe('the browser’s way back', () => {
     expect(said).toEqual([{ kind: 'open', url: link }, asking])
     relay.paste(`http://127.0.0.1:${other.port}/?state=s2&code=x`)
     relay.paste('4/0abc')
+    // Far too long: refused as any other, and the sign-in goes on.
+    relay.paste('x'.repeat(5_000))
     expect(sent).toEqual([])
-    expect(said.slice(2).map((one) => one.kind)).toEqual(['refused', 'refused'])
+    expect(said.slice(2).map((one) => one.kind)).toEqual(['refused', 'refused', 'refused'])
     relay.paste(`http://127.0.0.1:${other.port}/?state=s1&code=x`)
     relay.paste(`http://127.0.0.1:${other.port}/?state=s1&code=x`)
     expect(sent).toEqual([{ callback: '/?state=s1&code=x' }])
-    expect(said[4]).toEqual(asking)
+    expect(said[5]).toEqual(asking)
   })
 
   it('says an older worker needs its update, stops it, and never opens the page', () => {
@@ -170,6 +172,16 @@ describe('the browser’s way back', () => {
     for (const event of events) relay.hear(event)
     relay.paste('CODE#1')
     expect(said).toEqual(events)
+    // Far too long to be a code: said, and never sent.
+    relay.paste('x'.repeat(5_000))
     expect(sent).toEqual([{ paste: 'CODE#1' }])
+    expect(said.at(-1)).toEqual({ kind: 'refused', message: 'That isn’t the code the page shows. Copy just the code.' })
+  })
+
+  it('cancels only where the window says to, never for a paste of any length', () => {
+    const long = 'x'.repeat(5_000)
+    expect(signInActionOf({ paste: long })).toEqual({ paste: long })
+    expect(signInActionOf({ cancel: true })).toEqual({ cancel: true })
+    for (const other of [{ paste: 1 }, { cancel: false }, {}, null, 'cancel']) expect(signInActionOf(other)).toBeNull()
   })
 })

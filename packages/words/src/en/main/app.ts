@@ -356,6 +356,8 @@ const workerSetup = {
   signInUnreachable: 'The worker couldn’t be reached over SSH.',
   /** The worker's release is from before it could take the browser's way back from this computer. */
   signInNeedsUpdate: 'This worker’s release can’t finish this sign-in. Update the worker, then sign in again.',
+  /** Pasted where the page's code was asked for, and far too long to be one. */
+  signInWrongCode: 'That isn’t the code the page shows. Copy just the code.',
   /** Pasted where the address the browser ended on was asked for. */
   signInWrongAddress: 'That isn’t the address this sign-in ended on. Copy the whole address from your browser.',
   /** The pages the browser may end on, served from this computer: the sign-in passed on, and anything else that asks there. */

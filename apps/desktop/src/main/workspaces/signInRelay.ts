@@ -9,6 +9,16 @@ export type SaidByWorker =
   | (WorkerSignInEvent & { readonly callback?: unknown })
   | { readonly kind: 'called-back'; readonly status?: unknown; readonly page?: unknown }
 
+/** The longest code passed on to the worker. */
+const LONGEST_CODE = 4_096
+
+/** What the window asks of the sign-in under way, as main reads it; null for anything else, which stops nothing. */
+export const signInActionOf = (value: unknown): { readonly paste: string } | { readonly cancel: true } | null => {
+  if (typeof value !== 'object' || value === null) return null
+  if ('paste' in value && typeof value.paste === 'string') return { paste: value.paste }
+  return 'cancel' in value && value.cancel === true ? { cancel: true } : null
+}
+
 /**
  * One sign-in on a worker, between the worker and the window. Where its page sends the browser back to the agent's own
  * loopback (`callbackOf`), this computer listens there before the page opens, and what comes goes to the worker, which
@@ -99,7 +109,10 @@ export const signInRelay = ({
     hear,
     /** What the person pasted: the address their browser ended on, where that is asked for; else the code its page showed. */
     paste: (given: string) => {
-      if (expected === null) return send({ paste: given })
+      if (expected === null) {
+        if (given.length > LONGEST_CODE) return say({ kind: 'refused', message: words.main.app.workerSetup.signInWrongCode })
+        return send({ paste: given })
+      }
       const path = callbackIn(expected, given)
       if (path === null) return say({ kind: 'refused', message: words.main.app.workerSetup.signInWrongAddress })
       // A refusal before it goes.
