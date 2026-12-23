@@ -103,6 +103,8 @@ pub struct Popover {
     /// A consumer's own `from` keyframe: how far in from its right edge it grows from, and how far it starts from
     /// its place.
     entrance: Option<(f32, f32)>,
+    /// What it is drawn at while it eases to `props.width` ([`Popover::drawn_width`]).
+    drawn_width: Option<(f32, f32)>,
     style: StyleRefinement,
 }
 
@@ -128,6 +130,7 @@ impl Popover {
             return_focus: None,
             anchor_only: false,
             entrance: None,
+            drawn_width: None,
             style: StyleRefinement::default(),
         }
     }
@@ -169,6 +172,14 @@ impl Popover {
 
     pub fn width(mut self, width: f32) -> Popover {
         self.props.width = Some(width);
+        self
+    }
+
+    /// Draws it `width` wide for now, on its way to [`Popover::width`], as a consumer's `transition: width` does:
+    /// the width it says it has stays the one it was told. It is placed as `placed_for` wide, the frame before's:
+    /// the web places a panel again only once its new size has been seen.
+    pub fn drawn_width(mut self, width: f32, placed_for: f32) -> Popover {
+        self.drawn_width = Some((width, placed_for));
         self
     }
 
@@ -335,6 +346,7 @@ impl RenderOnce for Popover {
                     kept.update(cx, |kept, _| {
                         kept.giving_back = true;
                         kept.left = left;
+                        kept.moved_on = false;
                     });
                 }
             }
@@ -372,15 +384,20 @@ impl RenderOnce for Popover {
             if shown && kept.read(cx).giving_back {
                 kept.update(cx, |kept, _| kept.giving_back = false);
             }
+            let now = window.focused(cx);
+            if kept.read(cx).giving_back && now.is_some() && now != kept.read(cx).left {
+                kept.update(cx, |kept, _| kept.moved_on = true);
+            }
         } else if kept.read(cx).giving_back {
             let left = kept.update(cx, |kept, _| {
                 kept.giving_back = false;
                 kept.left.take()
             });
             // Unless a press put it elsewhere as the panel went, as Radix's still hears a press outside then.
-            let moved = window
-                .focused(cx)
-                .is_some_and(|now| Some(&now) != left.as_ref());
+            let moved = match window.focused(cx) {
+                Some(now) => Some(&now) != left.as_ref(),
+                None => kept.read(cx).moved_on,
+            };
             // Left for a dialog that is still to open, which has the focus then, it is the dialog that gives it back.
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
             if wanted {
@@ -519,7 +536,10 @@ impl RenderOnce for Popover {
                 .text_left()
                 .opacity(pop.opacity)
                 .when(props.padded, |panel| panel.px(px(12.)).py(px(11.)))
-                .when_some(props.width, |panel, width| panel.w(px(width)))
+                .when_some(
+                    self.drawn_width.map(|(width, _)| width).or(props.width),
+                    |panel, width| panel.w(px(width)),
+                )
                 .on_tab(
                     {
                         let panel = panel_focus.clone();
@@ -575,13 +595,18 @@ impl RenderOnce for Popover {
             };
             // Its origin is its own as it shuts too, as the web's `transform-origin` is; only the entrance moves it.
             let origin = entrance.map(|(inset, _)| inset);
+            // Where it is aligned by its end, a new width moves it, a frame late.
+            let lag = self
+                .drawn_width
+                .filter(|_| matches!(props.align, Align::End))
+                .map_or(0., |(width, placed_for)| width.round() - placed_for.round());
             // A consumer's entrance moves it too, by a fraction of a pixel as it goes.
             let drawn = match entrance.filter(|_| shown) {
                 Some((_, dy)) => {
                     let dy = dy * (1. - pop.opacity);
                     Moved::new(
                         observed(panel.observe().into_any_element()),
-                        point(px(0.), px(dy)),
+                        point(px(lag), px(dy)),
                         1.,
                     )
                     .into_any_element()
@@ -795,6 +820,19 @@ mod tests {
         };
         assert_ne!(shut(false), on_again);
         assert_eq!(shut(true), on_again);
+        // Put down since, it still isn't given back: it went on from here.
+        click(at, cx);
+        after(SETTLE, cx);
+        cx.simulate_keystrokes("escape");
+        click(again, cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.blur(cx);
+        });
+        after(SETTLE, cx);
+        after(SETTLE, cx);
+        assert_eq!(focused(cx), None);
     }
 
     /// Shut by Escape, its button shows its focus, and goes on as the pointer moves: a press hides it.

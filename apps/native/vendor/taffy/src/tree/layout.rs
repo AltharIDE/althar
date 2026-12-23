@@ -283,6 +283,15 @@ impl LayoutInput {
         vertical_margins_are_collapsible: Line::FALSE,
     };
 
+    /// Whether a node is measured for its own flex base size, which is its content's: its `min-width` and `max-width`
+    /// don't clamp it (<https://drafts.csswg.org/css-flexbox/#algo-main-item>), and whoever asks holds what it gives to
+    /// them. Asked its height too, that is of the width it is clamped to.
+    pub(crate) fn measures_base_size(&self) -> bool {
+        self.run_mode == RunMode::ComputeSize
+            && self.axis == RequestedAxis::Horizontal
+            && self.sizing_mode == SizingMode::ContentSize
+    }
+
     /// Swap the horizontal and vertical axes of every per-axis input.
     ///
     /// Lets a tree lay out a node in a vertical writing mode: transpose the inputs, run the

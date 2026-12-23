@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test'
 
-import { named, placesIn } from '../../../native/scripts/package/symbols'
+import { named, placesIn, startsAt } from '../../../native/scripts/package/symbols'
 
 /* A packaged native crash's stack, named from its build's symbols. What looks a place up is llvm-symbolizer, tried as it is packaged. */
 
@@ -22,4 +22,9 @@ test('names each place where it stands, and leaves one that isn’t known as it 
     '    at althar+0x1a2b3c althar_window::open (src/window.rs:12)',
     '{"filename":"Althar.exe+0x99","function":"?"} althar-web-helper+0x44',
   ])
+})
+
+test('counts a Mac’s places from where its programs begin, and the others’ from nothing', () => {
+  expect(startsAt(Uint8Array.of(0xcf, 0xfa, 0xed, 0xfe))).toBe(0x1_0000_0000)
+  expect([startsAt(Uint8Array.of(0x7f, 0x45, 0x4c, 0x46)), startsAt(Uint8Array.of(0x4d, 0x5a))]).toEqual([0, 0])
 })
