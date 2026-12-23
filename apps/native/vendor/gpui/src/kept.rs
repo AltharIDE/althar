@@ -531,6 +531,9 @@ impl Facts {
 /// What is told anew in each frame by what is drawn: where a list's items stand, the words that can be selected. What is
 /// told it empties it to hear a frame ([`Notes::empty`]), and what tells it does so through [`Window::note`], or a part
 /// copied from the last frame would be taken for gone.
+///
+/// A part can be drawn anew in a frame that copies what is told of it, which then holds what the part told before: what is
+/// told replaces what the same teller told last, by a key of its own, and never adds to it.
 #[derive(Clone, Default)]
 pub struct Notes(Rc<Cell<usize>>);
 
@@ -573,6 +576,12 @@ impl Window {
             }
             self.next_frame.notes.push(note);
         }
+    }
+
+    /// Which frame is being drawn. A part can be laid out twice in one, alone and then with what holds it: what it changes
+    /// as it is asked for, from one frame to the next, it changes once.
+    pub fn drawing_frame(&self) -> usize {
+        self.keeping.frame
     }
 
     /// How many kept parts ([`kept`]) this window has drawn anew, and how many from the last frame.
@@ -1793,14 +1802,21 @@ mod tests {
             let (notes, heard) = (self.notes.clone(), self.heard.clone());
             let rows = self.reads.clone().map(|read| {
                 let (notes, heard) = (notes.clone(), heard.clone());
+                let hear = |heard: &RefCell<Vec<(usize, usize)>>, said: (usize, usize)| {
+                    let mut heard = heard.borrow_mut();
+                    match heard.iter_mut().find(|one| one.0 == said.0) {
+                        Some(one) => *one = said,
+                        None => heard.push(said),
+                    }
+                };
                 kept(("row", read.entity_id()), (), move |_, _| {
                     let (notes, heard, read) = (notes.clone(), heard.clone(), read.clone());
                     crate::canvas(
                         move |_, window, cx| {
                             let said = (*read.read(cx) / 10, *read.read(cx));
-                            heard.borrow_mut().push(said);
+                            hear(&heard, said);
                             let heard = heard.clone();
-                            window.note(&notes, move |_| heard.borrow_mut().push(said));
+                            window.note(&notes, move |_| hear(&heard, said));
                         },
                         |_, _, _, _| {},
                     )
@@ -1874,6 +1890,14 @@ mod tests {
         assert_eq!(draw(cx), [(1, 10), (2, 21), (3, 30)]);
         hears.update(cx, |_, cx| cx.notify());
         assert_eq!(draw(cx), [(1, 10), (2, 21), (3, 30)]);
+        // One drawn alone, what hears it copied around it, says what it is now in place of what it was.
+        middle.update(cx, |said, cx| {
+            *said = 22;
+            cx.notify();
+        });
+        assert_eq!(draw(cx), [(1, 10), (2, 22), (3, 30)]);
+        hears.update(cx, |_, cx| cx.notify());
+        assert_eq!(draw(cx), [(1, 10), (2, 22), (3, 30)]);
     }
 
     #[gpui::test]
