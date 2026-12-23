@@ -380,7 +380,11 @@ fn shot(image: ImageRef) -> El {
         .and_then(svg_of)
         .and_then(|svg| natural_size(&svg))
         .or(image.width.zip(image.height));
-    let shown = ImageView::new(image).class(&STYLES, "shot").el();
+    // `.picture .shot` has a `transition` of its own, which leaves out the opacity a picture fades in by.
+    let shown = ImageView::new(image)
+        .loaded(true)
+        .class(&STYLES, "shot")
+        .el();
     match natural {
         Some((width, height)) if height > TALL => shown
             .style("width", format!("{}px", width * TALL / height))
