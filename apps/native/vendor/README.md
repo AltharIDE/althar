@@ -452,6 +452,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     went to the field or the button left behind. What takes the focus, or prevents a press's default, is as it was.
 96. **A picture larger than an icon is drawn from a copy as small as it is** (`gpui`). Patch 70 did so past a megapixel; a
     smaller one, drawn at a sixth of its size, passed most of its pixels over. It starts at 256 by 256.
+97. **A block sets its children in columns** (`gpui`, `taffy`). CSS's `columns` had to be made up of flex columns, dealt
+    out from the heights each child was last drawn at: a frame late, and wrong until then. `Style::columns` deals them out
+    as they are laid out. It breaks no child between two columns, as if every one said `break-inside: avoid`.
 
 ### What the patches don't do yet
 

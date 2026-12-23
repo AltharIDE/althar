@@ -6420,6 +6420,45 @@ mod tests {
         assert_eq!(f32::from(bounds_of(cx, Role::Note).size.height), 20.);
     }
 
+    /// `columns: 2` sets what it holds in two columns, `column-gap` apart and 1em apart where nothing says so, the
+    /// first filled before the second and both as short as they can be (What's New's `.alsoList`). Chromium gives
+    /// the boxes below.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_block_sets_what_it_holds_in_columns() {
+        for (gap, second) in [(Some("40px"), 170.), (None, 157.)] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let list = El::new()
+                    .id("list")
+                    .style("columns", "2")
+                    .style("font-size", "14px")
+                    .style("width", "300px");
+                let list = match gap {
+                    Some(gap) => list.style("column-gap", gap),
+                    None => list,
+                };
+                div()
+                    .child(
+                        list.child(seen("a", Role::Heading, "30px"))
+                            .child(seen("b", Role::Image, "30px"))
+                            .child(seen("c", Role::Note, "50px")),
+                    )
+                    .child(seen("after", Role::Article, "10px"))
+                    .into_any_element()
+            });
+            let first = bounds_of(cx, Role::Heading);
+            let below = bounds_of(cx, Role::Image);
+            let beside = bounds_of(cx, Role::Note);
+            let after = bounds_of(cx, Role::Article);
+            assert_eq!(f32::from(first.size.width), 300. - second);
+            assert_eq!(f32::from(below.origin.y - first.origin.y), 30.);
+            assert_eq!(f32::from(beside.origin.x - first.origin.x), second);
+            assert_eq!(beside.origin.y, first.origin.y);
+            assert_eq!(f32::from(after.origin.y - first.origin.y), 60.);
+        }
+    }
+
     /// `grid-row: span 2` and `grid-column: span 2` take as many tracks from where the grid places the item
     /// (Permission's `.allowedStep`, ComingNext's `.top`), and `span 2 / 5` as many before a line. Chromium gives the
     /// boxes below, in three columns of 50 px and rows of 20.

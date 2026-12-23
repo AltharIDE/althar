@@ -574,6 +574,7 @@ impl Css {
             "row-gap" => self.row_gap = None,
             "column-gap" => self.column_gap = None,
             "grid-template-columns" => (self.columns, extra.template_columns) = (None, None),
+            "columns" | "column-count" | "column-width" => extra.multicol = None,
             "zoom" => self.zoom = None,
             "scale" => self.scale = None,
             "text-decoration" => {
