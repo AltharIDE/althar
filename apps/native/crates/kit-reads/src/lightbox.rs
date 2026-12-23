@@ -457,7 +457,7 @@ impl Lightbox {
         } = self;
         let child =
             |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
-        let kept: Entity<Kept> = window.use_keyed_state(child("kept"), cx, |window, cx| {
+        let kept: Entity<Kept> = window.use_passing_state(child("kept"), cx, |window, cx| {
             // Closed by no longer being drawn: the focus goes back to what had it, unless what is drawn now took it.
             let me = cx.entity();
             window

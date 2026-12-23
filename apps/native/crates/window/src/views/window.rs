@@ -27,10 +27,11 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent,
-    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Task, TestSupportExt, Window, WindowId, div, px,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FontWeight, HeldStates,
+    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent,
+    ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
+    px,
 };
 
 use althar_kit_screens::Launch;
@@ -165,16 +166,16 @@ impl Screen {
         }
     }
 
-    /// It drawn, again only as it changes (`views::parts`).
-    fn drawn(&self) -> AnyElement {
+    /// It drawn, again only as it changes (`views::parts`). What its elements hold is in `states` while it is hidden.
+    fn drawn(&self, states: &HeldStates) -> AnyElement {
         match self {
-            Screen::Home(home) => parts::view(home).into_any_element(),
-            Screen::Board(board) => parts::view(board).into_any_element(),
-            Screen::Thread(thread) => parts::view(thread).into_any_element(),
-            Screen::Settings(settings) => parts::view(settings).into_any_element(),
-            Screen::New(new) => parts::view(new).into_any_element(),
-            Screen::Page(page) => parts::view(page).into_any_element(),
-            Screen::News(news) => parts::view(news).into_any_element(),
+            Screen::Home(home) => parts::view(home).holding(states).into_any_element(),
+            Screen::Board(board) => parts::view(board).holding(states).into_any_element(),
+            Screen::Thread(thread) => parts::view(thread).holding(states).into_any_element(),
+            Screen::Settings(settings) => parts::view(settings).holding(states).into_any_element(),
+            Screen::New(new) => parts::view(new).holding(states).into_any_element(),
+            Screen::Page(page) => parts::view(page).holding(states).into_any_element(),
+            Screen::News(news) => parts::view(news).holding(states).into_any_element(),
         }
     }
 }
@@ -257,6 +258,8 @@ pub struct WindowView {
     dictation: Option<Entity<DictationOver>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
+    /// What each made screen's elements hold (what is picked, open or scrolled in them) while it is hidden.
+    held: HashMap<String, HeldStates>,
     /// Which made screens are told they show, so each is told once as that changes.
     shown: HashMap<String, bool>,
     /// Each made screen, heard as it changes: the one opening may show now, and the first may be drawn.
@@ -355,6 +358,7 @@ impl WindowView {
             placing: None,
             dictation: None,
             screens: HashMap::new(),
+            held: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
             pointer: Resting::default(),
@@ -1342,6 +1346,7 @@ impl WindowView {
             Screen::News(news) => cx.observe(news, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
+        self.held.insert(key.to_owned(), HeldStates::default());
         self.shown.insert(key.to_owned(), false);
         self.observing.insert(key.to_owned(), observing);
         Some(screen)
@@ -1387,6 +1392,8 @@ impl WindowView {
             }
         }
         self.screens
+            .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        self.held
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
         self.shown
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
@@ -2124,8 +2131,7 @@ impl WindowView {
             _ => self
                 .navigator
                 .shown()
-                .and_then(|key| self.screens.get(key))
-                .map(Screen::drawn)
+                .and_then(|key| Some(self.screens.get(key)?.drawn(self.held.get(key)?)))
                 .unwrap_or_else(|| div().into_any_element()),
         };
         if let Some(over) = &self.dictation {

@@ -624,6 +624,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
     whole disc. It is posed by the app's clock, as for the screen.
+138. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
+    so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
+    view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
+    it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
+    and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
 
 ### What the patches don't do yet
 
