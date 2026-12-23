@@ -311,6 +311,7 @@ impl RenderOnce for MergeButton {
                 id: (id.clone(), "said").into(),
                 standing,
                 small,
+                fits: false,
                 // Where it stands beside its menu, the pair takes the consumer's style.
                 style: match bypass {
                     true => StyleRefinement::default(),
@@ -341,15 +342,18 @@ impl RenderOnce for MergeButton {
                     .items_center()
                     .gap(px(6.))
                     .when_some(leave, |pair, leave| pair.child(leave))
-                    .child(said)
+                    // `.pair` is what grows: the status in it is as wide as its words.
+                    .child(said.fits())
                     .child(
-                        menu.around(
-                            Button::new((id.clone(), "options"), words.options)
-                                .size(self.size)
-                                .variant(ButtonVariant::Quiet)
-                                .aria_label(words.more)
-                                .trailing_icon(IconName::ChevronD)
-                                .disabled(self.disabled),
+                        div().flex().flex_none().child(
+                            menu.around(
+                                Button::new((id.clone(), "options"), words.options)
+                                    .size(self.size)
+                                    .variant(ButtonVariant::Quiet)
+                                    .aria_label(words.more)
+                                    .trailing_icon(IconName::ChevronD)
+                                    .disabled(self.disabled),
+                            ),
                         ),
                     )
                     .into_any_element(),
@@ -489,10 +493,17 @@ struct Said {
     id: ElementId,
     standing: MergeStanding,
     small: bool,
+    fits: bool,
     style: StyleRefinement,
 }
 
 impl Said {
+    /// Beside others in `.pair`: as wide as its words.
+    fn fits(mut self) -> Said {
+        self.fits = true;
+        self
+    }
+
     /// `.waits > .standing`: across the room, its words in the middle.
     fn grows(mut self) -> Said {
         self.style.flex_grow = Some(1.);
@@ -562,7 +573,10 @@ impl RenderOnce for Said {
         // What the consumer sets lands on the box that moves; the status grows to it.
         // Its words where the room it takes has them (`justify-content`).
         let centred = self.style.justify_content;
-        let mut room = div().flex().flex_grow(1.).max_w_full();
+        let mut room = div()
+            .flex()
+            .max_w_full()
+            .when(!self.fits, |room| room.flex_grow(1.));
         room.style().refine(&self.style);
         moved(
             room.child(
