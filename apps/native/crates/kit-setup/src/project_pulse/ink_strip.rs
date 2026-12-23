@@ -18,7 +18,7 @@ use althar_kit::{
     foundations::{IconName, ProjectInk},
     primitives::{
         Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, OpenWith, Pressable, Tipped,
-        Tooltip, ink_name,
+        Tooltip, ink_name, press_brings_focus,
         roving::{Orientation, Roving},
     },
     slot::Slotted,
@@ -411,7 +411,15 @@ impl RenderOnce for InkStrip {
                                 slot: Slotted {
                                     description: opening.description,
                                     on_key_down: Some(Rc::new(move |event, window, cx| {
-                                        keys.key(index, event, window, cx)
+                                        keys.key(index, event, window, cx);
+                                        // Its arrows choose by a click, which opens no tip.
+                                        if let Some((_, moved)) =
+                                            keys.focuses.iter().enumerate().find(|(at, focus)| {
+                                                *at != index && focus.is_focused(window)
+                                            })
+                                        {
+                                            press_brings_focus(moved, cx);
+                                        }
                                     })),
                                     on_hover: on_point.as_ref().map(|point| {
                                         let point = point.clone();
