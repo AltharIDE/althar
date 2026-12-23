@@ -723,6 +723,9 @@ impl RenderOnce for RunConsole {
             .id(id.clone())
             .child(
                 el(&STYLES, "head")
+                    // As tall as the command however little room there is: `min-height: auto` keeps it so in Chromium,
+                    // where taffy takes the height the command has before it wraps.
+                    .style("flex", "none")
                     .child(read(&id, &command))
                     .child(
                         el(&STYLES, "copy").element(

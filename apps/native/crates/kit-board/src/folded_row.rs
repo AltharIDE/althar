@@ -37,7 +37,7 @@ pub struct FoldedRowProps {
 }
 
 /// One row of a task whose work went on in another. Put it in a [`board_list`](crate::board_list).
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct FoldedRow {
     id: ElementId,
     props: FoldedRowProps,
