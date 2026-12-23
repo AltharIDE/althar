@@ -33,9 +33,6 @@ Automations are left out, as they are being moved to main's newer ones.
 
 - In a diff, the arrows don't go from line number to line number, nor Shift with them pick several, so the keys can't
   comment on any line but the first.
-- Nothing sticks (`position: sticky` is read as `relative`): line numbers slide away as code scrolls sideways, and the head
-  of a table in its panel, the model browser's headings, the notes under a wide diff's lines, and what a task changed beside
-  its outputs scroll out of sight.
 
 ## Pages, canvases and files
 
