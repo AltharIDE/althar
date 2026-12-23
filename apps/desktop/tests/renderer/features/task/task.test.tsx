@@ -4631,8 +4631,19 @@ describe('the face a task opens on', () => {
   it('keeps the face the person picked as it opened from what the window held, once it has read it again', async () => {
     forgetChosenFaces()
     const ready = snapshot({ task: { ...base.task, kind: 'change', phase: 'ready', files: [file], commits: 1 } })
+    const call = {
+      id: 'a1',
+      kind: 'permission' as const,
+      title: 'bun install',
+      command: 'bun install',
+      stuck: null,
+      reason: 'It asks.',
+      createdAt: '2026-07-22T10:00:00.000Z',
+    }
     let answer: (value: ThreadSnapshot) => void = () => undefined
-    const { client } = fakeClient({ getThread: vi.fn(() => new Promise<ThreadSnapshot>((resolve) => (answer = resolve))) })
+    // One answer for every read of it, however many it makes meanwhile.
+    const read = new Promise<ThreadSnapshot>((resolve) => (answer = resolve))
+    const { client } = fakeClient({ getThread: vi.fn(() => read) })
     const services = servicesFor(client)
     const key = reads(client).thread('th1').queryKey
     services.cache.setQueryData(key, ready)
@@ -4642,12 +4653,14 @@ describe('the face a task opens on', () => {
         <AheadTask ahead={false} />
       </ServicesProvider>,
     )
-    // It opens on its outputs from what the window held; the person goes to its conversation before the read lands.
+    // It opens on its outputs from what the window held, and the person picks them before the read lands with a call
+    // waiting, which it would open on the conversation for: it stays on what they picked.
     await waitFor(() => expect(screen.getByRole('radio', { name: /Outputs/ }).getAttribute('aria-checked')).toBe('true'))
-    await userEvent.keyboard('c')
+    await userEvent.keyboard('o')
     await waitFor(() => expect(client.getThread).toHaveBeenCalled())
-    await act(async () => answer(ready))
-    expect(screen.getByRole('radio', { name: /Conversation/ }).getAttribute('aria-checked')).toBe('true')
+    await act(async () => answer({ ...ready, attention: [call] }))
+    await waitFor(() => expect(services.cache.getQueryData<ThreadSnapshot>(key)?.attention).toHaveLength(1))
+    expect(screen.getByRole('radio', { name: /Outputs/ }).getAttribute('aria-checked')).toBe('true')
   })
 
   it('shows the conversation, not the outputs, for a prototype that is ready', async () => {
