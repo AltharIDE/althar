@@ -53,7 +53,9 @@ use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use base64::Engine as _;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use gpui_kit::{App, AsyncApp, PathPromptOptions, Task, WindowAppearance};
+use gpui_kit::{
+    App, AsyncApp, PathPromptOptions, PromptButton, PromptLevel, Task, WindowAppearance,
+};
 use serde_json::Value;
 
 use crate::chrome::Chrome;
@@ -61,7 +63,7 @@ use crate::elsewhere::{AppWorkspaces, Elsewhere};
 use crate::pictures::Sent as SentPictures;
 use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
-use crate::worker_copy::AppWorkerCopies;
+use crate::worker_copy::{AppWorkerCopies, asked};
 use crate::workers::AppWorkers;
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
@@ -286,11 +288,16 @@ pub fn picking(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<Path
 /// What the system's picker gives for `options`: none where the person cancels.
 fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
     let picked = cx.update(|cx| cx.prompt_for_paths(options));
+    let mut cx = cx.clone();
     async move {
         match picked.await {
             Ok(Ok(paths)) => paths.unwrap_or_default(),
             Ok(Err(error)) => {
                 eprintln!("the folder picker didn't open: {error}");
+                let said = words().main.app.folders;
+                let ok = [PromptButton::ok(words().main.app.updates.ok)];
+                let (level, why) = (PromptLevel::Critical, said.unopened_detail);
+                asked(level, said.unopened, why, &ok, &mut cx).await;
                 Vec::new()
             }
             Err(_) => Vec::new(),

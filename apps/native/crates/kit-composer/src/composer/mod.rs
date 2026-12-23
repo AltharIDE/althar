@@ -23,6 +23,7 @@ mod web_tests;
 use std::{cell::RefCell, rc::Rc};
 
 use crate::commands::{CommandPanel, CommandState, ComposerCommand, PickSource};
+use crate::comments::CommentChip;
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
@@ -44,18 +45,20 @@ use althar_kit::{
     primitives::{
         Align, IconButton, IconButtonSize, IconButtonTone, Kbd, LinkButton, Menu, MenuRadioGroup,
         MenuRadioItem, OpenWith, Placement, Pressable, Problem, ProblemSize, Spinner, SpinnerSize,
+        Tooltip,
     },
     theme::colour,
 };
 use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardEntry, ElementId, Entity, ExternalPaths,
+    AnyElement, App, AppContext as _, ClipboardEntry, Div, ElementId, Entity, ExternalPaths,
     Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Subscription, Window,
+    RenderOnce, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Window,
     base::input::{
-        Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown, MoveUp, OutdentInline, Paste,
-        Redo, Textarea, TextareaState, Undo,
+        Cut, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
+        DeleteToPreviousWordStart, Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown,
+        MoveUp, OutdentInline, Paste, Redo, Textarea, TextareaState, Undo,
     },
     canvas, div, point,
     prelude::FluentBuilder as _,
@@ -196,6 +199,8 @@ pub struct ComposerProps {
     pub files: Vec<ComposerFile>,
     /// What the consumer says of what is added: one it refused, and why.
     pub file_note: Option<SharedString>,
+    /// What stopping the agent is called, where it isn't the lead: whose turn it ends.
+    pub stop: Option<SharedString>,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -341,7 +346,7 @@ pub struct Composer {
     carried: Option<AnyElement>,
     field: Option<ComposerField>,
     tray: Option<AnyElement>,
-    comments: Vec<AnyElement>,
+    comments: Vec<CommentChip>,
     commands: Vec<ComposerCommand>,
     picks: Vec<PickSource>,
     history: Option<SharedHistory>,
@@ -417,7 +422,6 @@ impl Composer {
         self
     }
 
-    /// Comments to go after what is written, each a `CommentChip`, first among what is attached.
     /// What a slash at the start does here: the commands this composer offers. Typed, they open on its top edge; one
     /// picked opens into what it acts on, and Enter does it rather than sending the words.
     pub fn commands(mut self, commands: Vec<ComposerCommand>) -> Composer {
@@ -463,7 +467,8 @@ impl Composer {
         self
     }
 
-    pub fn comments(mut self, comments: Vec<AnyElement>) -> Composer {
+    /// Comments to go after what is written, first among what is attached.
+    pub fn comments(mut self, comments: Vec<CommentChip>) -> Composer {
         self.comments = comments;
         self
     }
@@ -490,6 +495,8 @@ struct Field {
     history: Option<SharedHistory>,
     /// The words and caret as last seen, for the history's step from them.
     last: history::ComposerWords,
+    /// The change on its way isn't typing (pasted, cut, a word taken off whole): a step of its own.
+    whole: bool,
 }
 
 impl RenderOnce for Composer {
@@ -532,6 +539,7 @@ impl RenderOnce for Composer {
                 _subscription: None,
                 history: None,
                 last: history::ComposerWords::caret_at_end(p.value.to_string()),
+                whole: false,
             }
         });
         let state = field.read(cx).state.clone();
@@ -606,8 +614,10 @@ impl RenderOnce for Composer {
                     };
                     kept.update(cx, |kept, _| {
                         let before = std::mem::replace(&mut kept.last, now.clone());
+                        let whole = std::mem::take(&mut kept.whole);
                         if let Some(history) = &kept.history {
                             let typing = match now.text.len().cmp(&before.text.len()) {
+                                _ if whole => None,
                                 std::cmp::Ordering::Greater => {
                                     Some(history::ComposerTyping::Insert)
                                 }
@@ -689,6 +699,10 @@ impl RenderOnce for Composer {
             .dictation
             .as_ref()
             .is_some_and(|d| d.elapsed.is_some() || d.busy);
+        // While words arrive or are written down, the field is the dictation's: typing would land where they are about to.
+        if state.read(cx).is_editable() == dictating {
+            state.update(cx, |input, cx| input.set_readonly(dictating, cx));
+        }
         // The commands and picks the words make: not while words arrive or are written down.
         let commanding_kept = window.use_keyed_state((id.clone(), "commanding"), cx, |_, _| {
             commanding::Kept::default()
@@ -969,6 +983,12 @@ impl RenderOnce for Composer {
                     cx.stop_propagation();
                     window.focus_prev(cx);
                 })
+                .map(|host| whole_step::<Paste>(host, &field))
+                .map(|host| whole_step::<Cut>(host, &field))
+                .map(|host| whole_step::<DeleteToPreviousWordStart>(host, &field))
+                .map(|host| whole_step::<DeleteToNextWordEnd>(host, &field))
+                .map(|host| whole_step::<DeleteToBeginningOfLine>(host, &field))
+                .map(|host| whole_step::<DeleteToEndOfLine>(host, &field))
                 .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
                     let command = key.modifiers.platform || key.modifiers.control;
@@ -987,6 +1007,18 @@ impl RenderOnce for Composer {
                         window.prevent_default();
                         cx.stop_propagation();
                         return on(true, window, cx);
+                    }
+                    // The words are the dictation's while it hears, and the field takes none: Enter still ends it and sends.
+                    if dictating
+                        && key.key == "enter"
+                        && !key.modifiers.shift
+                        && let Some(on) = entering
+                            .upgrade()
+                            .and_then(|kept| kept.read(cx).on_enter.clone())
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return on(command, window, cx);
                     }
                     // While the agent works, the stop key interrupts it, from an empty field.
                     if key.key == "."
@@ -1179,11 +1211,15 @@ impl RenderOnce for Composer {
             )
         } else if let (true, Some(stop)) = (p.busy, on.on_stop_agent.clone()) {
             Some(
-                IconButton::new((id.clone(), "stop"), IconName::Square, t.stop.clone())
-                    .tone(IconButtonTone::Fill)
-                    .kbd(t.stop_key.clone())
-                    .on_click(move |_, window, cx| stop(window, cx))
-                    .into_any_element(),
+                IconButton::new(
+                    (id.clone(), "stop"),
+                    IconName::Square,
+                    p.stop.clone().unwrap_or_else(|| t.stop.clone().into()),
+                )
+                .tone(IconButtonTone::Fill)
+                .kbd(t.stop_key.clone())
+                .on_click(move |_, window, cx| stop(window, cx))
+                .into_any_element(),
             )
         } else if suggested.is_some() {
             Some(
@@ -1334,14 +1370,20 @@ impl RenderOnce for Composer {
             } else {
                 t.send_now.clone()
             };
-            el(&STYLES, "sendNow").element(
+            // What it means, as the pointer rests on it.
+            let note = if steering {
+                t.queue_note.clone()
+            } else {
+                t.send_now_note.clone()
+            };
+            let button =
                 althar_kit::primitives::ActionButton::new((id.clone(), "send-now"), label.clone())
                     // Its words go where the foot is narrow, as the module's container query says.
                     .words(el(&STYLES, "sendNowLabel").tag("span").text(label.clone()))
                     .kbd(t.send_now_key.clone())
                     .aria_label(label)
-                    .on_click(move |_, window, cx| deliver(!steering, window, cx)),
-            )
+                    .on_click(move |_, window, cx| deliver(!steering, window, cx));
+            el(&STYLES, "sendNow").element(Tooltip::new((id.clone(), "send-now-tip"), button, note))
         });
 
         let bar = el(&STYLES, "bar")
@@ -1509,9 +1551,9 @@ impl RenderOnce for Composer {
             (id.clone(), "attached-motion"),
             vec![(
                 SharedString::from("attached"),
-                p.images
-                    .iter()
-                    .map(|image| image.id.clone())
+                (self.comments.iter())
+                    .map(CommentChip::key)
+                    .chain(p.images.iter().map(|image| image.id.clone()))
                     .chain(p.files.iter().map(|file| file.id.clone()))
                     .collect(),
             )],
@@ -1533,13 +1575,26 @@ impl RenderOnce for Composer {
                     let lists = lists.clone();
                     move |host| lists.root(host.observe()).into_any_element()
                 })
-                .children(self.comments.into_iter().enumerate().map(|(at, comment)| {
+                .children(self.comments.into_iter().map(|comment| {
+                    let (lists, key, still) = (lists.clone(), comment.key(), comment.still());
+                    let form_focus = form_focus.clone();
+                    // Its button's focus goes to the composer, as the other attachments' does.
+                    let comment = comment.then_removed(move |window, cx| {
+                        if let Some(form) = &form_focus {
+                            form.focus(window, cx);
+                        }
+                    });
                     El::new()
                         .tag("li")
                         .on(div()
-                            .id((id.clone(), format!("comment-{at}")))
+                            .id((id.clone(), format!("comment-{key}")))
                             .role(Role::ListItem))
-                        .observed()
+                        .finish(move |host| {
+                            lists
+                                .item(key, div().child(host.observe()))
+                                .copy(still)
+                                .into_any_element()
+                        })
                         .element(comment)
                 }));
             let list = list.children(p.images.iter().map(|image| {
@@ -2159,6 +2214,18 @@ fn step_history(
         put_words(field, words, false, window, cx);
     }
     window.refresh();
+}
+
+/// What `A` changes in the field is a step of its own, never joined to the typing before it, as a paste is on the web.
+fn whole_step<A: gpui_kit::Action>(host: Stateful<Div>, field: &Entity<Field>) -> Stateful<Div> {
+    let field = field.clone();
+    host.capture_action(move |_: &A, window, cx| {
+        field.update(cx, |kept, _| kept.whole = true);
+        // Where it changed nothing, what is typed next is typing all the same.
+        let field = field.clone();
+        window.on_next_frame(move |_, cx| field.update(cx, |kept, _| kept.whole = false));
+        cx.propagate();
+    })
 }
 
 /// Puts words in the field from outside its typing (a command, a pick, Undo), the caret or selection where they say,
