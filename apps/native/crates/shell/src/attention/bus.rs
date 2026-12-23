@@ -41,7 +41,7 @@ fn text(error: impl std::fmt::Display) -> String {
 
 // ---- notifications and the launcher's count ------------------------------------------------------------------------
 
-enum Command {
+pub(super) enum Command {
     Show(u64, Notice),
     Close(u64),
     Count(u64),
@@ -53,12 +53,16 @@ pub struct BusDesktop {
 }
 
 impl BusDesktop {
-    /// Starts the thread; `heard` hears what becomes of each notification, from the bus's threads.
-    pub fn start(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> BusDesktop {
+    /// Starts the thread; `heard` hears what becomes of each notification, from the bus's threads. A Flatpak's go
+    /// through the desktop's portal ([`super::portal`]).
+    pub fn start(flatpak: bool, heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> BusDesktop {
         let (commands, taken) = mpsc::channel();
         let _ = thread::Builder::new()
             .name("althar-desktop-bus".into())
-            .spawn(move || serve(taken, heard));
+            .spawn(move || match flatpak {
+                true => super::portal::serve(taken, heard),
+                false => serve(taken, heard),
+            });
         BusDesktop {
             commands: Mutex::new(commands),
         }
@@ -271,7 +275,7 @@ async fn notify(server: &Server, notice: &Notice) -> Result<u32, String> {
 }
 
 /// The launcher's count, as libunity says it: shown only while there is something to count.
-async fn launcher_count(bus: &Connection, count: u64) -> zbus::Result<()> {
+pub(super) async fn launcher_count(bus: &Connection, count: u64) -> zbus::Result<()> {
     let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
     properties.insert("count", Variant::from(count as i64));
     properties.insert("count-visible", Variant::from(count > 0));
