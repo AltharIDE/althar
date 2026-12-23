@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 13:12:03 +0000
+Subject: [PATCH] A picture drawn small is read from a half of it
+
+A picture drawn at under half its size was read at four texels to a pixel, and what lies between them was left out: a
+small screenshot lost the stems of its letters. It is halved as often as brings it nearest the size it is drawn at, as
+Chromium picks a mip level, each half made once, as it is first asked for.
+---
+ gpui/src/assets.rs | 83 +++++++++++++++++++++++++++++++++++++++++++++-
+ gpui/src/window.rs | 17 ++++++----
+ 2 files changed, 93 insertions(+), 7 deletions(-)
+
+diff --git a/gpui/src/assets.rs b/gpui/src/assets.rs
+index 0cd7799..1d49021 100644
+--- a/gpui/src/assets.rs
++++ b/gpui/src/assets.rs
+@@ -10,7 +10,7 @@ use std::{
+     fmt,
+     hash::Hash,
+     sync::{
+-        Arc,
++        Arc, OnceLock,
+         atomic::{AtomicUsize, Ordering::SeqCst},
+     },
+ };
+@@ -54,6 +54,8 @@ pub struct RenderImage {
+     data: SmallVec<[Frame; 1]>,
+     /// One whose pixels aren't in `data`, but made from its bytes as they are drawn.
+     source: Option<Source>,
++    /// It at half its size, to be drawn small ([`Self::nearest`]).
++    half: OnceLock<Option<Arc<RenderImage>>>,
+ }
+ 
+ enum Source {
+@@ -81,6 +83,7 @@ impl RenderImage {
+             scale_factor: 1.0,
+             data: data.into(),
+             source: None,
++            half: OnceLock::new(),
+         }
+     }
+ 
+@@ -142,6 +145,59 @@ impl RenderImage {
+         true
+     }
+ 
++    /// It halved as often as brings it nearest to `drawn`, the pixels it is drawn over: `None` for itself. Drawn at under
++    /// half its size, a picture read at four texels to a pixel leaves out most of what is there: letters lose their stems.
++    /// Chromium reads one from its nearest mip level, and so does this. Each half is made as it is first asked for.
++    pub(crate) fn nearest(&self, drawn: Size<f32>) -> Option<Arc<RenderImage>> {
++        if self.source.is_some() || self.data.len() != 1 {
++            return None;
++        }
++        let whole = self.size(0).map(|side| i32::from(side) as f32);
++        let times = (whole.width / drawn.width).min(whole.height / drawn.height);
++        if times < std::f32::consts::SQRT_2 || !times.is_finite() {
++            return None;
++        }
++        let half = (self.half.get_or_init(|| self.halved())).clone()?;
++        Some(half.nearest(drawn).unwrap_or(half))
++    }
++
++    /// The halves made of it so far, the largest first.
++    pub(crate) fn halves(&self) -> Vec<Arc<RenderImage>> {
++        let next = |image: &RenderImage| image.half.get().cloned().flatten();
++        std::iter::successors(next(self), |half| next(half)).collect()
++    }
++
++    /// It at half its size, each pixel the average of the four it is made of, a clear one's colour left out.
++    fn halved(&self) -> Option<Arc<RenderImage>> {
++        let whole = self.data.first()?.buffer();
++        let (wide, tall) = (whole.width() / 2, whole.height() / 2);
++        if wide == 0 || tall == 0 {
++            return None;
++        }
++        let row = whole.width() as usize * 4;
++        let bytes = whole.as_raw();
++        let mut half = Vec::with_capacity(wide as usize * tall as usize * 4);
++        for lines in bytes.chunks_exact(row * 2).take(tall as usize) {
++            let (over, under) = lines.split_at(row);
++            for (over, under) in over.chunks_exact(8).zip(under.chunks_exact(8)) {
++                let four = [&over[..4], &over[4..], &under[..4], &under[4..]];
++                let opaque: u32 = four.iter().map(|texel| u32::from(texel[3])).sum();
++                let colour = |channel: usize| {
++                    let sum: u32 = (four.iter())
++                        .map(|texel| u32::from(texel[channel]) * u32::from(texel[3]))
++                        .sum();
++                    ((sum + opaque / 2) / opaque.max(1)) as u8
++                };
++                half.extend([colour(0), colour(1), colour(2), ((opaque + 2) / 4) as u8]);
++            }
++        }
++        let half = image::RgbaImage::from_raw(wide, tall, half)?;
++        Some(Arc::new(Self {
++            scale_factor: self.scale_factor / 2.,
++            ..Self::new(SmallVec::from_elem(Frame::new(half), 1))
++        }))
++    }
++
+     /// Convert this image into a byte slice. One that moves has the frame it stands at, whichever is asked for, and a large
+     /// one is decoded for it, on the thread that asks.
+     pub fn as_bytes(&self, frame_index: usize) -> Option<Cow<'_, [u8]>> {
+@@ -213,6 +269,31 @@ mod tests {
+     use super::*;
+     use smallvec::SmallVec;
+ 
++    /// Drawn small, a picture is read from the half nearest its size, whose pixels are what they are made of together.
++    #[test]
++    fn a_picture_drawn_small_is_read_from_a_half() {
++        // Black and white by columns, and a clear corner whose colour doesn't count.
++        let mut whole = image::RgbaImage::from_fn(16, 8, |x, _| {
++            image::Rgba(if x % 2 == 0 { [0, 0, 0, 255] } else { [255; 4] })
++        });
++        whole.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
++        let image = RenderImage::new(SmallVec::from_elem(Frame::new(whole), 1));
++        let drawn = |width: f32| {
++            image
++                .nearest(size(width, width / 2.))
++                .map(|half| half.size(0).width.0)
++        };
++        assert_eq!(
++            [16., 12., 8., 6., 4., 1.].map(drawn),
++            [None, None, Some(8), Some(8), Some(4), Some(2)]
++        );
++        let half = image.nearest(size(8., 4.)).unwrap();
++        let bytes = half.as_bytes(0).unwrap();
++        assert_eq!(bytes[4..8], [128, 128, 128, 255]);
++        assert_eq!(bytes[..4], [170, 170, 170, 191]);
++        assert_eq!(image.halves().len(), 3);
++    }
++
+     #[test]
+     fn empty_render_image_does_not_panic() {
+         let image = RenderImage::new(SmallVec::new());
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index fee8ff4..bdf5054 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7498,6 +7498,9 @@ impl Window {
+             return Ok(());
+         }
+ 
++        let drawn = (self.painted_bounds(image_bounds).size).map(|length| length.0);
++        let data = data.nearest(drawn).unwrap_or(data);
++
+         // One made as it is drawn is drawn as it stands, in a tile that goes once the next one's takes its place.
+         let made = data.held();
+         if made.is_none() && data.is_made() {
+@@ -7634,12 +7637,14 @@ impl Window {
+ 
+     /// Removes an image from the sprite atlas.
+     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
+-        self.image_atlas_cache.request_drop(
+-            &data,
+-            self.sprite_atlas.as_ref(),
+-            &self.rendered_frame.painted_images,
+-            &self.next_frame.painted_images,
+-        );
++        for data in data.halves().iter().chain([&data]) {
++            self.image_atlas_cache.request_drop(
++                data,
++                self.sprite_atlas.as_ref(),
++                &self.rendered_frame.painted_images,
++                &self.next_frame.painted_images,
++            );
++        }
+ 
+         Ok(())
+     }

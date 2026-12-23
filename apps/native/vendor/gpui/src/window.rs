@@ -7498,6 +7498,9 @@ impl Window {
             return Ok(());
         }
 
+        let drawn = (self.painted_bounds(image_bounds).size).map(|length| length.0);
+        let data = data.nearest(drawn).unwrap_or(data);
+
         // One made as it is drawn is drawn as it stands, in a tile that goes once the next one's takes its place.
         let made = data.held();
         if made.is_none() && data.is_made() {
@@ -7634,12 +7637,14 @@ impl Window {
 
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        self.image_atlas_cache.request_drop(
-            &data,
-            self.sprite_atlas.as_ref(),
-            &self.rendered_frame.painted_images,
-            &self.next_frame.painted_images,
-        );
+        for data in data.halves().iter().chain([&data]) {
+            self.image_atlas_cache.request_drop(
+                data,
+                self.sprite_atlas.as_ref(),
+                &self.rendered_frame.painted_images,
+                &self.next_frame.painted_images,
+            );
+        }
 
         Ok(())
     }

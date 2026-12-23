@@ -538,6 +538,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 121. **What a scale moves says where it shows** (`gpui`, `gpui-base`). A node's box, that of its words and what the tests
     read of both were where it is laid out: a card drawn at nine tenths told a screen reader of a box it isn't in, and
     was pressed for it there.
+120. **A small drawing's strokes cover their pixels as Chromium's do** (`gpui`). tiny-skia puts an edge to a quarter of a
+    pixel, so an icon's stroke 1.25 pixels wide was drawn as 1. An SVG with strokes, no larger than an icon, is drawn four
+    times as large each way and averaged. Also, taffy's test of how large its styles are has the fields patches 100 and
+    111 added (`taffy`).
+123. **A picture drawn small is read from a half of it** (`gpui`), the one nearest the size it is drawn at, as Chromium reads
+    one from its mip levels. Read at four texels to a pixel, a screenshot under half its size lost the stems of its
+    letters. Each half is made once; one that moves, or is decoded at the size it is drawn, has none.
 
 ### What the patches don't do yet
 

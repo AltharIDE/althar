@@ -128,12 +128,16 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
                 .as_str()
                 .context("a node has an id")?
                 .parse()?;
-            let record = recorded.get(&id).with_context(|| {
-                format!("the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)")
-            })?;
-            let focusable = record.node.supports_action(accesskit::Action::Focus);
-            let hidden = modal.is_some_and(|modal| record.layer < modal);
+            let record = recorded.get(&id).copied();
+            let focusable =
+                record.is_some_and(|record| record.node.supports_action(accesskit::Action::Focus));
+            let hidden =
+                record.is_some_and(|record| modal.is_some_and(|modal| record.layer < modal));
+            // A part of an element the kit doesn't record, as a menu's line, needs a box only where a case keeps it.
             if !hidden && roles::kept(aria_role, !name.is_empty(), focusable) {
+                let record = record.with_context(|| {
+                    format!("the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)")
+                })?;
                 kept.push(node_of(
                     aria_role,
                     role,
