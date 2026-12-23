@@ -101,18 +101,15 @@ impl Conversation {
         }
     }
 
-    /// Asks who leads it, in the person's words, which show in it at once.
+    /// Whether its page asks its lead for what it can't do: a task's does.
+    pub fn has_lead(&self) -> bool {
+        matches!(self, Conversation::Task(_))
+    }
+
+    /// Asks its lead, in the person's words, which show in it at once.
     pub fn asks_lead(&self, words: &str, cx: &mut App) {
-        match self {
-            Conversation::Task(thread) => {
-                thread.update(cx, |thread, cx| thread.asks_lead(words, cx));
-            }
-            Conversation::Project(project) => {
-                let talk = project.read(cx).talk().map(|talk| talk.read(cx).model());
-                if let Some(model) = talk {
-                    model.conversation().go(model.say_for(words));
-                }
-            }
+        if let Conversation::Task(thread) = self {
+            thread.update(cx, |thread, cx| thread.asks_lead(words, cx));
         }
     }
 

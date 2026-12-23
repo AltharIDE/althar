@@ -250,25 +250,6 @@ export const boundsOf = (found: Found): Box => ('line' in found ? found.line.bou
 
 export const visibleOf = (found: Found): boolean => ('line' in found ? found.line.visible : found.element.visible)
 
-/** The button or field that floats over a part at `at`, as Latest does over a thread, and takes a press there in its place. */
-export const coverOf = (now: Tree, found: Found, at: { readonly x: number; readonly y: number }): Box | undefined => {
-  if (!('element' in found)) return undefined
-  const { path, to } = found.element
-  if (to === undefined) return undefined
-  const along = (one: ReadonlyArray<string>, other: ReadonlyArray<string>) => one.every((step, index) => other[index] === step)
-  return now.elements.find(
-    (one) =>
-      one.visible &&
-      /^(button|textinput)$/.test(one.role ?? '') &&
-      // Drawn after all of the part is, and neither in it nor round it.
-      (one.from ?? -1) >= to &&
-      !along(path, one.path) &&
-      !along(one.path, path) &&
-      holds(one.bounds, at) &&
-      (one.clip === undefined || holds(one.clip, at)),
-  )?.bounds
-}
-
 /** Whether a part is laid out past the window's top or bottom, to be scrolled to: visible, as Playwright has it. */
 export const past = (now: Tree, found: Found): boolean => {
   const box = boundsOf(found)

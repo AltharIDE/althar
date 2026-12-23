@@ -39,7 +39,7 @@ pub fn scripted_focus(on: bool) {
 /// Whether focus shows where it is (`:focus-visible`): the last press was a key's, whatever the pointer has moved over
 /// since, or a script moved it ([`scripted_focus`]).
 pub fn focus_shows(window: &Window) -> bool {
-    SCRIPTED.load(Ordering::Relaxed) || window.last_press_was_keyboard()
+    SCRIPTED.load(Ordering::Relaxed) || window.focus_is_visible()
 }
 
 use althar_tokens as tokens;
