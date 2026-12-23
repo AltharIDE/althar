@@ -20,7 +20,7 @@ use althar_kit::{
 use althar_words::{types::LineCommentsText, words};
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::{Deserialize, Serialize};
 
@@ -346,7 +346,8 @@ impl RenderOnce for LineCommentBox {
                     .text(self.n.to_string()),
             )
             .child(el(&STYLES, "where").tag("span").text(self.lines.clone()))
-            .child(el(&STYLES, "field").styling(field))
+            // A `<textarea>` with no edge of its own, nor the kit's round the one it has: the box is its edge.
+            .child(el(&STYLES, "field").styling(field.shadow(Vec::new()).rounded(px(0.))))
             .child(
                 el(&STYLES, "actions")
                     .tag("span")

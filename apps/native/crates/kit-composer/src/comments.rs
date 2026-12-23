@@ -9,7 +9,7 @@
 //! (`object-fit: cover; object-position: left top`), by the size the comment gives it. The web's `text` prop, which
 //! overrides the chip's words, is not ported: the words are the kit's.
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use althar_kit::{
     ActiveTheme,
@@ -99,6 +99,8 @@ pub struct CommentChip {
     forced: althar_kit::forced::Forced,
     on_open: Option<On>,
     on_remove: Option<IconButton>,
+    /// What the composer does once it is taken off.
+    then_removed: Rc<RefCell<Option<On>>>,
 }
 
 impl CommentChip {
@@ -121,6 +123,37 @@ impl CommentChip {
             comment,
             on_open: None,
             on_remove: None,
+            then_removed: Rc::default(),
+        }
+    }
+
+    /// What it moves by among what is attached: its comment's id.
+    pub(crate) fn key(&self) -> SharedString {
+        self.comment.id.clone()
+    }
+
+    /// Does `then` once it is taken off, after the consumer has.
+    pub(crate) fn then_removed(
+        self,
+        then: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> CommentChip {
+        *self.then_removed.borrow_mut() = Some(Rc::new(then));
+        self
+    }
+
+    /// The chip as it stood, to fade where it was once it is taken off: nothing in it answers.
+    pub(crate) fn still(&self) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+        let (id, comment) = (self.id.clone(), self.comment.clone());
+        let (opens, removes) = (self.on_open.is_some(), self.on_remove.is_some());
+        move |_, _| {
+            let mut chip = CommentChip::new((id.clone(), "still"), comment.clone());
+            if opens {
+                chip = chip.on_open(|_, _| {});
+            }
+            if removes {
+                chip = chip.on_remove(|_, _| {});
+            }
+            chip.into_any_element()
         }
     }
 
@@ -134,6 +167,7 @@ impl CommentChip {
     pub fn on_remove(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> CommentChip {
         // Made now, so a `States` cell forcing the chip's parts finds it after the open button, as the page has them.
         let t = words().kit.composer.comment_chip;
+        let then = self.then_removed.clone();
         self.on_remove = Some(
             IconButton::new(
                 (self.id.clone(), "remove"),
@@ -141,7 +175,13 @@ impl CommentChip {
                 t.remove(self.comment.n as f64),
             )
             .size(IconButtonSize::Small)
-            .on_click(move |_, window, cx| on(window, cx)),
+            .on_click(move |_, window, cx| {
+                on(window, cx);
+                let then = then.borrow().clone();
+                if let Some(then) = then {
+                    then(window, cx);
+                }
+            }),
         );
         self
     }

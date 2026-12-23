@@ -65,6 +65,9 @@ const folders = {
   cloneTitle: 'Choose where to clone it',
   clone: 'Choose the folder the repository is cloned into',
   cloneHere: 'Clone here',
+  /** The native app on a Linux desktop whose portal has no file chooser, where no picker opens. */
+  unopened: 'The file picker couldn’t be opened.',
+  unopenedDetail: 'Install your desktop’s xdg-desktop-portal, with its file chooser, then try again.',
 }
 
 /** Settings' row for where new tasks' folders go: its picker, and why a folder is refused. */

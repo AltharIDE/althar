@@ -16,7 +16,8 @@ use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
     Point, RenderOnce, Role, ScrollbarSize, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Task, Window, canvas, div, prelude::FluentBuilder as _, px,
+    StyleRefinement, Styled, Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _,
+    px,
 };
 use serde::Deserialize;
 
@@ -213,6 +214,8 @@ struct SelectKept {
     giving_back: Option<Option<FocusHandle>>,
     /// The list's scroll, which keeps the option a key moved to in sight.
     reveal: Reveal,
+    /// Hears the window lose the front, while its list is open.
+    leaves: Option<Subscription>,
 }
 
 /// What the field and every option need.
@@ -347,6 +350,8 @@ impl RenderOnce for Select {
         };
         match follow(&kept, shown, on_escape, window, cx) {
             Change::Opened => {
+                let leaves = super::overlay::leaves(&select_kept, &changer, window, cx);
+                select_kept.update(cx, |kept, _| kept.leaves = Some(leaves));
                 // It opens on the value chosen.
                 let (choosing, content) = (choosing.clone(), content_focus.clone());
                 after_frame(window, cx, move |window, cx| match choosing.first() {
@@ -360,6 +365,7 @@ impl RenderOnce for Select {
             Change::Shut => {
                 select_kept.update(cx, |kept, _| {
                     kept.press = None;
+                    kept.leaves = None;
                 });
                 super::overlay::drop_focus(&content_focus, window, cx);
                 super::overlay::gives_back(Some(&trigger_focus), window);
