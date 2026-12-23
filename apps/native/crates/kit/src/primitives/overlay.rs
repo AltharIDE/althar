@@ -1815,6 +1815,54 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
 }
 
 thread_local! {
+    /// The content of each popover and menu drawn, and what opens it.
+    static OPENERS: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `opener` opens the popover or the menu `content` is of.
+pub(super) fn opens(opener: &FocusHandle, content: &FocusHandle) {
+    OPENERS.with_borrow_mut(|openers| {
+        openers.retain(|(kept, _)| kept.upgrade().is_some_and(|kept| kept != *content));
+        openers.push((content.downgrade(), opener.downgrade()));
+    });
+}
+
+/// What opened the popover or the menu that `focus` is in, which may be gone by the time what it opens closes.
+pub(super) fn opener_of(focus: &FocusHandle, window: &Window) -> Option<WeakFocusHandle> {
+    OPENERS.with_borrow(|openers| {
+        (openers.iter().rev())
+            .filter(|(content, _)| {
+                (content.upgrade()).is_some_and(|content| {
+                    content.is_rendered(window) && content.contains(focus, window)
+                })
+            })
+            .map(|(_, opener)| opener.clone())
+            .next()
+    })
+}
+
+thread_local! {
+    /// What a popover or a menu that has shut gives the focus back to, until it has gone and does.
+    static GIVES_BACK: RefCell<Option<(WindowId, WeakFocusHandle)>> = const { RefCell::new(None) };
+}
+
+/// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).
+pub(super) fn gives_back(opener: Option<&FocusHandle>, window: &Window) {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.set(opener.map(|opener| (id, opener.downgrade())));
+}
+
+/// Where the focus is on its way back to, as something else opens before it is there.
+pub(super) fn given_back(window: &Window) -> Option<WeakFocusHandle> {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.with_borrow(|gives| {
+        (gives.as_ref())
+            .filter(|(on, _)| *on == id)
+            .map(|(_, opener)| opener.clone())
+    })
+}
+
+thread_local! {
     /// The handle around each overlay lately drawn: this frame's and the ones before, which no longer stand in it.
     static OVERLAYS: RefCell<Vec<FocusHandle>> = const { RefCell::new(Vec::new()) };
 }
