@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url'
 /*
  * The names behind a packaged Althar's crash. The app ships without its symbols, so a panic's stack says each place by how far into
  * the program it is (`althar+0x1a2b3c`, crates/shell/src/diagnostics/crashes.rs). Packaging keeps that very build's symbols beside the
- * packages, in out/symbols, one file for each system and processor: no other build's fit, not even the same commit's. They go in no
+ * packages, in out/symbols, for each system and processor: no other build's fit, not even the same commit's. On Windows they are given
+ * by the program beside them, `althar-native.exe`. They go in no
  * package; a release keeps them as a file of its own.
  *
  *   node scripts/package/symbols.ts <the build's symbols> < report.txt     # the report, each place named
@@ -29,11 +30,17 @@ export const keepSymbols = (programs: string, folder: string, build: string): st
     execFileSync('objcopy', ['--only-keep-debug', '--compress-debug-sections=zlib', join(programs, 'althar-native'), kept])
     return kept
   }
-  const mac = process.platform === 'darwin'
-  const made = mac ? 'althar-native.dSYM/Contents/Resources/DWARF/althar-native' : 'althar_native.pdb'
-  const kept = join(folder, `${build}.${mac ? 'dwarf' : 'pdb'}`)
-  copyFileSync(join(programs, made), kept)
-  return kept
+  if (process.platform === 'darwin') {
+    const kept = join(folder, `${build}.dwarf`)
+    copyFileSync(join(programs, 'althar-native.dSYM/Contents/Resources/DWARF/althar-native'), kept)
+    return kept
+  }
+  // Windows' are read through the program they are of, which names them: both, in a folder of their own.
+  const both = join(folder, build)
+  mkdirSync(both, { recursive: true })
+  copyFileSync(join(programs, 'althar_native.pdb'), join(both, 'althar_native.pdb'))
+  copyFileSync(join(programs, 'althar-native.exe'), join(both, 'althar-native.exe'))
+  return join(both, 'althar-native.exe')
 }
 
 /** Takes a Linux program's symbols out of it, as it ships. */
@@ -65,7 +72,13 @@ const namesOf = (symbols: string, offsets: ReadonlyArray<string>): ReadonlyMap<s
   // A stack holds where each call goes back to: the call itself is just before.
   const input = offsets.map((offset) => `0x${(Number.parseInt(offset, 16) - 1).toString(16)}`).join('\n')
   const args = [`--obj=${symbols}`, '--relative-address', '--demangle', '--inlines', '--output-style=JSON']
-  const answered = execFileSync(process.env.LLVM_SYMBOLIZER ?? 'llvm-symbolizer', args, { input, encoding: 'utf8', maxBuffer: 1 << 28 })
+  const program = process.env.LLVM_SYMBOLIZER ?? 'llvm-symbolizer'
+  const ran = spawnSync(program, args, { input, encoding: 'utf8', maxBuffer: 1 << 28 })
+  if (ran.status !== 0) {
+    const said = `${ran.error?.message ?? ''} ${ran.stderr ?? ''} ${(ran.stdout ?? '').slice(0, 500)}`.trim()
+    throw new Error(`${program} ${args.join(' ')} ended with ${ran.status ?? ran.signal ?? 'nothing'}: ${said}`)
+  }
+  const answered = ran.stdout
   const said = answered
     .split('\n')
     .filter((line) => line.trim() !== '')
