@@ -627,7 +627,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
     whole disc. It is posed by the app's clock, as for the screen.
-138. **What goes by a size only known as it is drawn is right in the frame that shows** (`gpui`). Patch 91 draws it by that
+139. **What goes by a size only known as it is drawn is right in the frame that shows** (`gpui`). Patch 91 draws it by that
     size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
     every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
     anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
