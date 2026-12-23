@@ -58,6 +58,8 @@ pub(crate) const MAIN: Main = Main {
             clone_title: "Choose where to clone it",
             clone: "Choose the folder the repository is cloned into",
             clone_here: "Clone here",
+            unopened: "The file picker couldn’t be opened.",
+            unopened_detail: "Install your desktop’s xdg-desktop-portal, with its file chooser, then try again.",
         },
         task_folders: MainAppTaskFolders {
             home: "Home",

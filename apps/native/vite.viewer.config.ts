@@ -6,7 +6,7 @@ import { defineConfig } from 'vite-plus'
 import { oneByte } from '../desktop/scripts/oneByte'
 
 /*
- * The page that shows a file in the app's web helper (scripts/viewer/main.ts): the desktop's viewer, with what reads each
+ * The page that shows a file in the app's web helper (scripts/viewer/shown.ts): the desktop's viewer, with what reads each
  * kind of file apart, so each loads as the first of its kind opens. It goes beside the bundles the desktop builds, where
  * the app finds them.
  */

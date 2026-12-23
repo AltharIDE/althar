@@ -187,6 +187,17 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await expect.poll(() => showsCrop(chip)).toBe(true)
     await chip.screenshot({ path: 'test-results/browser-comment-restored.png' })
 
+    // Its element gone from the page, its chip still opens it there, over the page as it is, to change or remove.
+    await inside.run(`document.querySelector('.banner').remove()`)
+    await chip.click()
+    const again = page.getByRole('textbox', { name: 'Comment on div.banner' })
+    await expect(again).toHaveValue('Say what happened: too many refunds at once.')
+    await panel.screenshot({ path: 'test-results/browser-comment-gone.png', animations: 'disabled' })
+    await again.press('Escape')
+    await expect(again).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Reload' }).click()
+    await expect.poll(() => inside.run<number>(`document.querySelectorAll('.banner').length`)).toBe(1)
+
     // Sent, the person's words go first, then the comment, with its crop as a picture: the lead gets them all.
     await say(page, 'Two things on the refunds page.')
     await expect(shown(page, /saw images: image\/png \d+ B/).last()).toBeVisible()

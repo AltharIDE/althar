@@ -19,7 +19,7 @@ use gpui_kit::{App, BorrowAppContext as _, ElementId, Entity, Surroundings, Wind
 
 pub use gpui_kit::kept;
 
-use super::el::Seat;
+use super::{el::Seat, sticky};
 use crate::{
     primitives::{overlay, provide, retheme},
     text::selection::{self, Selection},
@@ -46,6 +46,8 @@ struct Around {
     page: Option<&'static althar_tokens::Theme>,
     layers: overlay::Within,
     selected_in: Vec<Entity<Selection>>,
+    /// What scrolls it, for what sticks in it: none of what it is drawn from, as it is drawn anew where it is moved.
+    holding: sticky::Around,
 }
 
 impl Around {
@@ -77,6 +79,7 @@ impl Surroundings for Kit {
             page: retheme::around(),
             layers: overlay::Within::now(),
             selected_in: selection::around(),
+            holding: sticky::Around::now(),
         })
     }
 
@@ -137,7 +140,7 @@ impl Surroundings for Kit {
             provide::providing_all(given, around.read.clone(), || {
                 (around.layers).run(|| {
                     selection::within_all(&around.selected_in, || {
-                        retheme::within_page(around.page, || draw(cx))
+                        retheme::within_page(around.page, || around.holding.within(|| draw(cx)))
                     })
                 })
             })

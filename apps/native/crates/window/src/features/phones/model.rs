@@ -520,8 +520,9 @@ impl PairingModel {
         })
     }
 
-    /// Where phones reach the workspace, in a line: this computer by its name on the Wi-Fi.
-    pub fn reach(&self) -> Option<String> {
+    /// Where phones reach the workspace, in a line: this computer by its name on the Wi-Fi, and from anywhere where the
+    /// relay is on.
+    pub fn reach(&self, anywhere: bool) -> Option<String> {
         let t = &words().app.connections.pairing;
         let origin = self.state.read(|state| match &state.access {
             Some(Ok(access)) => access.origin.clone(),
@@ -529,9 +530,9 @@ impl PairingModel {
         })?;
         let host = host_of(&origin);
         Some(if host.ends_with(".local") {
-            t.same_wifi(host, false)
+            t.same_wifi(host, anywhere)
         } else {
-            t.reach(host, false)
+            t.reach(host, anywhere)
         })
     }
 

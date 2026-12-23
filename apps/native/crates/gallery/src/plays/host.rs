@@ -102,8 +102,10 @@ pub struct Done {
     pub propagated: bool,
     /// For a frame, how many things asked for it.
     pub asked: usize,
-    /// For a frame, how many of them are animations that end.
+    /// For a frame, how many of them are animations, as a play waits for them.
     pub animations: usize,
+    /// Of those, the ones that end.
+    pub ending: usize,
     /// For time passing, whether what the window shows changed meanwhile.
     pub changed: bool,
 }
@@ -189,6 +191,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             window.keep_painted_text(true);
             done.asked = window.simulate_next_frame(cx);
             done.animations = crate::frame::frame_asked(done.asked);
+            done.ending = done.animations.saturating_sub(observe::asked_for_ever());
             window.refresh();
             window.draw(cx).clear(cx);
             if let Some(keep) = keep {

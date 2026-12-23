@@ -9,7 +9,7 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use gpui::{
     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
-    ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
+    ExternalPaths, ExternalText, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
     KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
@@ -42,7 +42,7 @@ use objc2_app_kit::{
     NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
     NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
     NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
-    NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
+    NSPasteboard, NSPasteboardTypeString, NSPasteboardTypeURL, NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
     NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
@@ -1155,7 +1155,11 @@ impl MacWindow {
             let () = msg_send![
                 native_window,
                 registerForDraggedTypes:
-                    &*NSArray::from_slice(&[NSFilenamesPboardType])
+                    &*NSArray::from_slice(&[
+                        NSFilenamesPboardType,
+                        NSPasteboardTypeString,
+                        NSPasteboardTypeURL,
+                    ])
             ];
             let () = msg_send![
                 native_window,
@@ -1839,51 +1843,7 @@ impl PlatformWindow for MacWindow {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>> {
-        // NSAlert's first button keeps Return and Cancel keeps Escape, but the keyboard
-        // focus (and therefore Space) defaults to Cancel, leaving the middle button of
-        // prompts like "Save / Don't Save / Cancel" unreachable from the keyboard. Move
-        // the initial focus onto the last non-cancel, non-default button instead.
-        let initial_focus_ix = answers
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, label)| !label.is_cancel())
-            .map(|(ix, _)| ix)
-            .filter(|&ix| ix > 0);
-
-        let alert = NSAlert::new(self.1);
-        alert.setAlertStyle(match level {
-            PromptLevel::Critical => NSAlertStyle::Critical,
-            PromptLevel::Warning => NSAlertStyle::Warning,
-            PromptLevel::Info => NSAlertStyle::Informational,
-        });
-        let message = NSString::from_str(msg);
-        alert.setMessageText(message.as_ref());
-
-        if let Some(detail) = detail {
-            let detail_text = NSString::from_str(detail);
-            alert.setInformativeText(detail_text.as_ref());
-        }
-
-        let mut initial_focus_button: Option<Retained<NSButton>> = None;
-        for (ix, answer) in answers.iter().enumerate() {
-            let title = NSString::from_str(answer.label());
-            let button = alert.addButtonWithTitle(&title);
-            button.setTag(ix as NSInteger);
-
-            if answer.is_cancel() {
-                if let Some(key) = core::char::from_u32(crate::events::ESCAPE_KEY as u32) {
-                    let key = NSString::from_str(&key.to_string());
-                    button.setKeyEquivalent(&key);
-                }
-            } else if Some(ix) == initial_focus_ix {
-                initial_focus_button = Some(button);
-            }
-        }
-
-        if let Some(button) = initial_focus_button {
-            alert.window().setInitialFirstResponder(Some(&button));
-        }
+        let alert = alert_of(self.1, level, msg, detail, answers);
 
         let (done_tx, done_rx) = oneshot::channel();
         let done_tx = Cell::new(Some(done_tx));
@@ -4155,7 +4115,15 @@ extern "C" fn dragging_entered(
     let window_state = unsafe { get_window_state(this) };
     let position = drag_event_position(&window_state, dragging_info);
     let paths = external_paths_from_event(dragging_info);
-    if let Some(event) = paths.map(|paths| FileDropEvent::Entered { position, paths })
+    if let Some(event) = paths
+        .map(|paths| FileDropEvent::Entered { position, paths })
+        .or_else(|| {
+            // SAFETY: AppKit gives a drag's own pasteboard, which lives as long as the drag.
+            let pasteboard: Option<Retained<NSPasteboard>> =
+                unsafe { msg_send![dragging_info, draggingPasteboard] };
+            let text = dragged_text(&*pasteboard?)?;
+            Some(FileDropEvent::TextEntered { position, text })
+        })
         && send_file_drop_event(window_state, event)
     {
         if is_source_window {
@@ -4221,6 +4189,16 @@ fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPa
         paths.push(PathBuf::from(path))
     }
     Some(ExternalPaths(paths))
+}
+
+/// The words a drag carries, or its link's address where it has no words, as a browser takes them.
+fn dragged_text(pasteboard: &NSPasteboard) -> Option<ExternalText> {
+    // SAFETY: AppKit's own names for its types, which are never null.
+    let types = unsafe { [NSPasteboardTypeString, NSPasteboardTypeURL] };
+    types.into_iter().find_map(|kind| {
+        let text = pasteboard.stringForType(kind)?.to_string();
+        (!text.is_empty()).then(|| ExternalText(text.into()))
+    })
 }
 
 extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
@@ -4315,7 +4293,7 @@ fn send_file_drop_event(
     file_drop_event: FileDropEvent,
 ) -> bool {
     let external_files_dragged = match file_drop_event {
-        FileDropEvent::Entered { .. } => Some(true),
+        FileDropEvent::Entered { .. } | FileDropEvent::TextEntered { .. } => Some(true),
         FileDropEvent::Exited | FileDropEvent::Ended => Some(false),
         _ => None,
     };
@@ -4545,9 +4523,86 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
     }
 }
 
+/// The system's box that asks `msg`, with its buttons in the order of `answers`, not shown yet.
+pub fn alert_of(
+    main_thread: MainThreadMarker,
+    level: PromptLevel,
+    msg: &str,
+    detail: Option<&str>,
+    answers: &[PromptButton],
+) -> Retained<NSAlert> {
+    // NSAlert's first button keeps Return and Cancel keeps Escape, but the keyboard
+    // focus (and therefore Space) defaults to Cancel, leaving the middle button of
+    // prompts like "Save / Don't Save / Cancel" unreachable from the keyboard. Move
+    // the initial focus onto the last non-cancel, non-default button instead.
+    let initial_focus_ix = answers
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, label)| !label.is_cancel())
+        .map(|(ix, _)| ix)
+        .filter(|&ix| ix > 0);
+
+    let alert = NSAlert::new(main_thread);
+    alert.setAlertStyle(match level {
+        PromptLevel::Critical => NSAlertStyle::Critical,
+        PromptLevel::Warning => NSAlertStyle::Warning,
+        PromptLevel::Info => NSAlertStyle::Informational,
+    });
+    let message = NSString::from_str(msg);
+    alert.setMessageText(message.as_ref());
+
+    if let Some(detail) = detail {
+        let detail_text = NSString::from_str(detail);
+        alert.setInformativeText(detail_text.as_ref());
+    }
+
+    let mut initial_focus_button: Option<Retained<NSButton>> = None;
+    for (ix, answer) in answers.iter().enumerate() {
+        let title = NSString::from_str(answer.label());
+        let button = alert.addButtonWithTitle(&title);
+        button.setTag(ix as NSInteger);
+
+        if answer.is_cancel() {
+            if let Some(key) = core::char::from_u32(crate::events::ESCAPE_KEY as u32) {
+                let key = NSString::from_str(&key.to_string());
+                button.setKeyEquivalent(&key);
+            }
+        } else if Some(ix) == initial_focus_ix {
+            initial_focus_button = Some(button);
+        }
+    }
+
+    if let Some(button) = initial_focus_button {
+        alert.window().setInitialFirstResponder(Some(&button));
+    }
+    alert
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_dragged_in_on_a_pasteboard_are_taken_or_its_links_address() {
+        autoreleasepool(|_| {
+            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+            let hold = |kind, text: &str| {
+                // SAFETY: no owner is given, so none has to outlive the pasteboard.
+                unsafe { pasteboard.declareTypes_owner(&NSArray::from_slice(&[kind]), None) };
+                assert!(pasteboard.setString_forType(&NSString::from_str(text), kind));
+                dragged_text(&pasteboard).map(|text| text.0.to_string())
+            };
+            // SAFETY: AppKit's own names for its types, which are never null.
+            let (words, link) = unsafe { (NSPasteboardTypeString, NSPasteboardTypeURL) };
+            assert_eq!(hold(words, "Größe").as_deref(), Some("Größe"));
+            assert_eq!(
+                hold(link, "https://example.com/").as_deref(),
+                Some("https://example.com/")
+            );
+            assert_eq!(hold(words, ""), None);
+        });
+    }
 
     #[test]
     fn display_id_for_screen_handles_missing_metadata() {

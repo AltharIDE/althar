@@ -116,7 +116,8 @@ impl TalkModel {
         };
         let lead = Lead::new(scope, choose);
         let draft = draft_key::coordinator(project_id);
-        let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope);
+        let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope)
+            .on(&workspace);
         let composer = Composer::new(
             &draft,
             &composing.drafts,

@@ -77,7 +77,7 @@ pub(crate) fn moving_card(
 ) -> El {
     let lists = moves.and_then(|moves| Some((provided::<Lists>()?, moves)));
     let forced = forced::take(Kind::new("article"));
-    let held = provided::<HeldPress>().map(|held| held.0.clone());
+    let held = provided::<HeldPress>();
     let title = title_id(id);
     let host = div()
         .id(id.clone())

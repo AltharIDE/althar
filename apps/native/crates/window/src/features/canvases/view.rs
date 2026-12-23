@@ -609,7 +609,7 @@ impl CanvasScreen {
                     };
                     Filed {
                         version: number,
-                        view: host::host(cx).and_then(|host| host.viewer(at, drawn, cx)),
+                        view: host::host(cx).and_then(|host| host.viewer(at, None, drawn, cx)),
                         reading: false,
                         _read: Task::ready(()),
                         _pieces: None,
@@ -627,8 +627,8 @@ impl CanvasScreen {
                                 if let Ok((pieces, reading)) = read {
                                     let name = name_of(&entry).to_owned();
                                     let at = FileAt::Pieces { name, pieces };
-                                    filed.view =
-                                        host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
+                                    filed.view = host::host(cx)
+                                        .and_then(|host| host.viewer(at, None, drawn, cx));
                                     filed._pieces = Some(reading);
                                 }
                                 cx.notify();
