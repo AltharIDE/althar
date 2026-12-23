@@ -3452,7 +3452,7 @@ mod tests {
             scene.insert_primitive(PolychromeSprite {
                 order: 0,
                 pad: 0,
-                grayscale: false.into(),
+                grayscale: 0.,
                 opacity: 1.,
                 bounds: quad.bounds,
                 content_mask: quad.content_mask,
@@ -3465,6 +3465,47 @@ mod tests {
             for (x, y) in [(4, 12), (19, 12), (12, 4), (12, 19), (12, 12)] {
                 assert_pixel(&image, x, y, [255, 255, 255, 255]);
             }
+        }
+        Ok(())
+    }
+
+    /// A picture some of whose colour is gone is that much nearer its grey, and one with none is grey.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_picture_is_drawn_with_as_much_colour_as_is_left() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(4, 4);
+        let picture = gpui::RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(4, 4))]);
+        let key = gpui::AtlasKey::Image(gpui::RenderImageParams {
+            image_id: picture.id,
+            frame_index: 0,
+        });
+        // Red, as the atlas has its pixels: blue first.
+        let red: Vec<u8> = [0, 0, 255, 255].repeat(16);
+        let tile = PlatformHeadlessRenderer::sprite_atlas(&renderer)
+            .get_or_insert_with(key, &mut || Ok(Some((small, red.clone().into()))))?
+            .context("the tile")?;
+        for (grayscale, drawn) in [
+            (0., [255, 0, 0, 255]),
+            (0.5, [155, 27, 27, 255]),
+            (1., [54, 54, 54, 255]),
+        ] {
+            let quad = solid_quad(4., 4., 16., 16., gpui::black());
+            let mut scene = Scene::default();
+            scene.insert_primitive(PolychromeSprite {
+                order: 0,
+                pad: 0,
+                grayscale,
+                opacity: 1.,
+                bounds: quad.bounds,
+                content_mask: quad.content_mask,
+                corner_radii: Corners::default(),
+                tile,
+                rounding: Rounding::default(),
+            });
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+            assert_pixel(&image, 12, 12, drawn);
         }
         Ok(())
     }

@@ -173,6 +173,9 @@ pub fn automation(item_id: &str, one: &Rc<AutomationInThread>, with: &CardsWith)
                     }) as _
                 }),
                 edits_prompt: false,
+                when_asked: false,
+                on_unfinished: None,
+                left: one.left.clone(),
             }
             .draw();
             let drawn = if proposed {

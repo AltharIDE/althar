@@ -78,3 +78,34 @@ test('asks the person a question on the home, keeps it across a restart, and car
     await app.close()
   }
 })
+
+/*
+ * A screen left for another tab is as it was left: a choice picked and not answered yet is still picked, and coming back
+ * takes the focus from nothing.
+ */
+test('keeps what the person picked while another tab is on show', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const repo = repository(home)
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repo)
+    await startTask(page, 'Cache the rates', '[lead:ask] [lead:commit] [lead:finish]')
+    const tabs = page.getByRole('navigation', { name: 'Projects' })
+    await tabs.getByRole('button', { name: /^Home/ }).click()
+    const needs = page.getByRole('region', { name: 'Needs you' })
+    await needs.getByRole('article', { name: 'Which database should the cache use?' }).getByRole('button', { name: 'Answer' }).click()
+    const picked = page.getByRole('radio', { name: 'SQLite' })
+    await expect(page.getByRole('radio', { name: 'Postgres' })).toBeFocused()
+    await page.keyboard.press('2')
+    await expect(picked).toBeChecked()
+
+    await tabs.getByRole('button', { name: /^Home/ }).click()
+    await expect(needs).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(picked).toBeChecked()
+    await expect(page.getByRole('radio', { name: 'Postgres' })).not.toBeFocused()
+  } finally {
+    await app.close()
+  }
+})

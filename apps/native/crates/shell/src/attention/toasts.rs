@@ -13,8 +13,8 @@ use std::thread;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{
-    ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification, ToastNotificationManager,
-    ToastNotifier,
+    ToastDismissalReason, ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification,
+    ToastNotificationManager, ToastNotifier,
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::core::{HSTRING, IInspectable, h};
@@ -133,8 +133,14 @@ fn toast(id: u64, notice: &Notice, heard: &Heard) -> windows::core::Result<Toast
     toast.Dismissed(&TypedEventHandler::<
         ToastNotification,
         ToastDismissedEventArgs,
-    >::new(move |_, _| {
-        closed(NoticeEvent::Closed(id));
+    >::new(move |_, why| {
+        // Its banner gone by itself, it waits in the notification centre, where a press still opens what it is of.
+        let waits = (why.as_ref())
+            .and_then(|why| why.Reason().ok())
+            .is_some_and(|why| why == ToastDismissalReason::TimedOut);
+        if !waits {
+            closed(NoticeEvent::Closed(id));
+        }
         Ok(())
     }))?;
     let failed = heard.clone();
