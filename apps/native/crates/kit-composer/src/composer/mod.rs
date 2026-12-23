@@ -1757,8 +1757,9 @@ impl RenderOnce for Composer {
                         floats.child(above.fold(el(&STYLES, "above"), El::element))
                     })
                     .when(!self.notice.is_empty(), |floats| {
-                        let lines = self.notice.into_iter();
-                        floats.child(lines.fold(el(&STYLES, "notice"), El::element))
+                        // Each in a box of its own, which the space between two is set on.
+                        let lines = (self.notice.into_iter()).map(|line| El::new().element(line));
+                        floats.child(lines.fold(el(&STYLES, "notice"), El::child))
                     })
                     .when_some(telling_floats(), El::element)
             });
