@@ -449,7 +449,6 @@ struct Kept {
     shown: bool,
     picking: Option<Picking>,
     editing: Option<SharedString>,
-    layer: Option<Layer>,
     opener: Option<WeakFocusHandle>,
     /// The note last brought into view, and in which body.
     brought: Option<(SharedString, usize)>,
@@ -694,20 +693,20 @@ impl ChangeView {
                 true
             })
         };
-        if kept.read(cx).layer.is_none() {
+        // Held for as long as the view is drawn: hidden with what it is in, no key or press is its.
+        let held = window.use_passing_state(child("layer"), cx, |_, _| None::<Layer>);
+        if held.read(cx).is_none() {
             let layer = Layer::open(current_layer(), on_escape, window, cx);
             let opener = window.focused(cx).map(|focus| focus.downgrade());
-            kept.update(cx, |kept, _| {
-                kept.layer = Some(layer);
-                kept.opener = opener;
-            });
+            held.update(cx, |held, _| *held = Some(layer));
+            kept.update(cx, |kept, _| kept.opener = opener);
             // The view itself takes focus, where j and k work, rather than its close button.
             let content = content.clone();
             after_frame(window, cx, move |window, cx| content.focus(window, cx));
-        } else if let Some(layer) = kept.read(cx).layer.clone() {
+        } else if let Some(layer) = held.read(cx).clone() {
             layer.on_escape(on_escape, cx);
         }
-        let layer = kept.read(cx).layer.clone();
+        let layer = held.read(cx).clone();
         if let Some(layer) = &layer {
             let close = close.clone();
             layer.on_outside(Rc::new(move |event, window, cx| {
@@ -1788,6 +1787,7 @@ impl Body<'_> {
                         .path(self.file.path.clone())
                         .old_numbers(true)
                         .fold(3)
+                        .scroller(parts.scroll.clone())
                         .notes(notes);
                 if let Some(view) = self.view_focus.clone() {
                     diff = diff.focus_back(view);

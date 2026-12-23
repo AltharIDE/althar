@@ -53,6 +53,8 @@ rusty-leveldb = "=4.0.2"
 regex = "=1.13.2"
 # A service's checks of a key, which the connectors write as JavaScript's expressions, with what must not follow.
 fancy-regex = "=0.14.0"
+# A pattern as the runtime reads one: JavaScript's own.
+regress = "=0.12.0"
 serde.workspace = true
 serde_json.workspace = true
 # Which addresses are this computer's, as the browser reads them (`features::browser::opener`).

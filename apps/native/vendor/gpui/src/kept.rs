@@ -19,7 +19,7 @@ use crate::{
     EntityId, FocusId, GlobalElementId, HitboxId, InspectorElementId, IntoElement, LayoutId,
     PaintScale, Pixels, Point, Render, TextStyle, TextStyleRefinement, Window,
     key_dispatch::{DispatchNodeId, ReusedSubtree},
-    window::{InputModality, PaintIndex, PrepaintStateIndex},
+    window::{ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex},
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -28,7 +28,7 @@ use std::{
     cell::{Cell, RefCell},
     mem,
     ops::Range,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::OnceLock,
     time::Instant,
 };
@@ -56,6 +56,7 @@ where
         key: Some(key),
         draw: Rc::new(move |window, cx| draw(window, cx).into_any_element()),
         stays: false,
+        held: None,
     }
 }
 
@@ -77,6 +78,7 @@ impl<V: Render> Entity<V> {
                 self.update(cx, |view, cx| view.render(window, cx).into_any_element())
             }),
             stays: false,
+            held: None,
         }
     }
 }
@@ -91,14 +93,119 @@ pub struct Kept<K> {
     key: Option<K>,
     draw: Draw,
     stays: bool,
+    held: Option<HeldStates>,
 }
 
 impl<K> Kept<K> {
+    /// What the elements of the view it draws keep from frame to frame is in `states` while the view isn't drawn, and theirs
+    /// again once it is, as long as whoever has `states` holds it: for a screen left and come back to. Let go of by default,
+    /// with the first frame they aren't in. What is no longer in the view as it is drawn goes as ever.
+    pub fn holding(mut self, states: &HeldStates) -> Self {
+        self.held = self.view.map(|_| states.clone());
+        self
+    }
+
     /// While `stays`, it is as it was last drawn, whatever says that it changed: for what stands behind something the person
     /// is at, by one who draws the window whole once they rest. Let go, it is drawn again if anything did.
     pub fn stays(mut self, stays: bool) -> Self {
         self.stays = stays;
         self
+    }
+}
+
+type StateKey = (GlobalElementId, TypeId);
+
+/// The states of a view's elements while it isn't drawn ([`Kept::holding`]).
+#[derive(Clone, Default)]
+pub struct HeldStates(Rc<RefCell<FxHashMap<StateKey, ElementStateBox>>>);
+
+/// The views whose states a window holds, each for as long as somebody has them.
+#[derive(Default)]
+pub(crate) struct Holding(FxHashMap<EntityId, HeldBy>);
+
+struct HeldBy {
+    states: Weak<RefCell<FxHashMap<StateKey, ElementStateBox>>>,
+    /// Whether the view is in the frame being drawn.
+    drawn: bool,
+    /// Whether it is in the last one.
+    shown: bool,
+}
+
+impl Holding {
+    fn hold(&mut self, view: EntityId, states: &HeldStates) {
+        let states = Rc::downgrade(&states.0);
+        let shown = self.0.get(&view).is_some_and(|held| held.shown);
+        self.0.insert(
+            view,
+            HeldBy {
+                states,
+                drawn: true,
+                shown,
+            },
+        );
+    }
+
+    /// `view` is in the frame, copied or drawn anew.
+    fn drawn(&mut self, view: EntityId) {
+        if let Some(held) = self.0.get_mut(&view) {
+            held.drawn = true;
+        }
+    }
+
+    /// The state `key` names, where a view it is in was held with it.
+    pub(crate) fn take(&self, key: &StateKey) -> Option<ElementStateBox> {
+        if self.0.is_empty() {
+            return None;
+        }
+        key.0.iter().find_map(|id| match id {
+            ElementId::View(view) => {
+                let states = self.0.get(view)?.states.upgrade()?;
+                let state = states.borrow_mut().remove(key);
+                state
+            }
+            _ => None,
+        })
+    }
+
+    /// Takes in what the frame `was` leaves of the views that aren't in `now`, and lets go of what those that are had no use
+    /// for.
+    pub(crate) fn end_frame(&mut self, now: &mut Frame, was: &mut Frame) {
+        self.0.retain(|_, held| held.states.strong_count() > 0);
+        let mut left = Vec::new();
+        let mut hidden = false;
+        for held in self.0.values_mut() {
+            hidden |= held.shown && !held.drawn;
+            held.shown = mem::take(&mut held.drawn);
+            let Some(states) = held.states.upgrade().filter(|_| held.shown) else {
+                continue;
+            };
+            let mut states = mem::take(&mut *states.borrow_mut());
+            if states.is_empty() {
+                continue;
+            }
+            // Asked to be kept by a list, for its rows out of sight.
+            for key in &now.accessed_element_states {
+                if let Some(state) = states.remove(key) {
+                    now.element_states.insert(key.clone(), state);
+                }
+            }
+            left.push(states);
+        }
+        if hidden {
+            for (key, state) in was.element_states.drain() {
+                let hidden = key.0.iter().rev().find_map(|id| match id {
+                    ElementId::View(view) => self.0.get(view).filter(|held| !held.shown),
+                    _ => None,
+                });
+                if let Some(states) = hidden.and_then(|held| held.states.upgrade())
+                    && !state.passing
+                {
+                    states.borrow_mut().insert(key, state);
+                }
+            }
+        }
+        // What is let go of can ask something of whoever holds the rest.
+        drop(left);
     }
 }
 
@@ -680,6 +787,7 @@ impl Window {
             self.keeping.states.push(from..to);
             cx.entities
                 .extend_accessed(last.accessed.iter().copied().chain([part.view]));
+            self.held.drawn(part.view);
         });
         true
     }
@@ -1425,7 +1533,11 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
         cx: &mut App,
     ) -> (LayoutId, Laid) {
         let id = id.expect("a kept part has an id");
-        let laid = window.with_element_state(id, |held: Option<Held<K>>, window| {
+        if let (Some(view), Some(states)) = (self.view, &self.held) {
+            window.held.hold(view, states);
+        }
+        // What it was last drawn from is of no use once it isn't in the last frame.
+        let laid = window.with_passing_state(id, |held: Option<Held<K>>, window| {
             let key = self.key.take().expect("a part is laid out once a frame");
             let (facts, same, key) = match held {
                 // It stays as another key had it, which it is drawn for once it is let go.
@@ -1675,6 +1787,179 @@ mod tests {
         deferred, div, point, px, rgb, size,
     };
     use std::cell::Cell;
+
+    /// A screen whose parts count, each in a state of its element's.
+    struct Counts {
+        /// Those it has.
+        parts: Vec<&'static str>,
+        seen: Rc<RefCell<Vec<(&'static str, Entity<usize>)>>>,
+    }
+
+    impl Render for Counts {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let passing = window.use_passing_state("passing", cx, |_, _| 0);
+            *self.seen.borrow_mut() = vec![("passing", passing)];
+            div().children(self.parts.iter().map(|name| {
+                let (name, seen) = (*name, self.seen.clone());
+                kept(name, (), move |window, cx: &mut App| {
+                    let count = window.use_keyed_state(name, cx, |_, _| 0);
+                    let words = format!("{}", count.read(cx));
+                    seen.borrow_mut().push((name, count));
+                    div().child(words)
+                })
+            }))
+        }
+    }
+
+    struct Tabs {
+        screens: Vec<(Entity<Counts>, Option<HeldStates>)>,
+        shown: usize,
+    }
+
+    impl Render for Tabs {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let screen = self.screens.get(self.shown).map(|(screen, held)| {
+                let screen = screen.clone().kept();
+                match held {
+                    Some(held) => screen.holding(held),
+                    None => screen,
+                }
+            });
+            div().size_full().children(screen)
+        }
+    }
+
+    type Seen = Rc<RefCell<Vec<(&'static str, Entity<usize>)>>>;
+
+    fn count(seen: &Seen, name: &str, cx: &mut VisualTestContext) -> usize {
+        let count = (seen.borrow().iter().rev())
+            .find(|(at, _)| *at == name)
+            .map(|(_, count)| count.clone())
+            .expect("it was drawn");
+        cx.read(|cx| *count.read(cx))
+    }
+
+    fn set_all(seen: &Seen, to: usize, cx: &mut VisualTestContext) {
+        let counts = mem::take(&mut *seen.borrow_mut());
+        for (_, count) in counts {
+            cx.update(|_, cx| {
+                count.update(cx, |count, cx| {
+                    *count = to;
+                    cx.notify();
+                })
+            });
+        }
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_hidden_view_s_states_are_held(cx: &mut TestAppContext) {
+        let seen: [Seen; 2] = Default::default();
+        let held = HeldStates::default();
+        let (tabs, cx) = cx.add_window_view(|_, cx| Tabs {
+            screens: vec![
+                (
+                    cx.new(|_| Counts {
+                        parts: vec!["a", "b"],
+                        seen: seen[0].clone(),
+                    }),
+                    Some(held.clone()),
+                ),
+                (
+                    cx.new(|_| Counts {
+                        parts: vec!["a"],
+                        seen: seen[1].clone(),
+                    }),
+                    None,
+                ),
+            ],
+            shown: 0,
+        });
+        let show = |at: usize, cx: &mut VisualTestContext| {
+            tabs.update(cx, |tabs, cx| {
+                tabs.shown = at;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        cx.run_until_parked();
+        set_all(&seen[0], 7, cx);
+        // Copied whole, or in part, it is in the frame as much as drawn.
+        for _ in 0..3 {
+            tabs.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert!(
+            held.0.borrow().is_empty(),
+            "nothing is held of what is shown"
+        );
+
+        show(1, cx);
+        assert_eq!(
+            held.0.borrow().len(),
+            2,
+            "what passes isn't held, nor what a part was drawn from"
+        );
+        set_all(&seen[1], 9, cx);
+        seen[0].borrow_mut().clear();
+        show(0, cx);
+        assert_eq!(count(&seen[0], "a", cx), 7);
+        assert_eq!(count(&seen[0], "b", cx), 7);
+        assert_eq!(
+            count(&seen[0], "passing", cx),
+            0,
+            "what passes went with the frame"
+        );
+        assert!(held.0.borrow().is_empty(), "they are its elements' again");
+
+        // The other's nobody holds.
+        seen[1].borrow_mut().clear();
+        show(1, cx);
+        assert_eq!(count(&seen[1], "a", cx), 0);
+
+        // One no longer in it as it is drawn again goes, and so does one that goes while it is shown.
+        let screen = tabs.update(cx, |tabs, _| tabs.screens[0].0.clone());
+        let have = |parts: Vec<&'static str>, cx: &mut VisualTestContext| {
+            screen.update(cx, |screen, cx| {
+                screen.parts = parts;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        have(vec!["a"], cx);
+        show(0, cx);
+        assert_eq!(count(&seen[0], "a", cx), 7);
+        have(vec!["a", "b"], cx);
+        assert_eq!(count(&seen[0], "b", cx), 0);
+    }
+
+    #[gpui::test]
+    fn held_states_go_with_whoever_holds_them(cx: &mut TestAppContext) {
+        let seen = Seen::default();
+        let (tabs, cx) = cx.add_window_view(|_, cx| Tabs {
+            screens: vec![(
+                cx.new(|_| Counts {
+                    parts: vec!["a"],
+                    seen: seen.clone(),
+                }),
+                Some(HeldStates::default()),
+            )],
+            shown: 0,
+        });
+        cx.run_until_parked();
+        let state = seen.borrow().last().map(|(_, count)| count.downgrade());
+        let state = state.expect("it was drawn");
+        seen.borrow_mut().clear();
+        tabs.update(cx, |tabs, cx| {
+            tabs.shown = 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(state.upgrade().is_some());
+        tabs.update(cx, |tabs, _| tabs.screens.clear());
+        cx.run_until_parked();
+        assert!(state.upgrade().is_none());
+    }
 
     /// Rows, each kept by its words, under a line of the view's own.
     struct Rows {
@@ -2376,7 +2661,8 @@ mod tests {
             let reads = self.reads;
             let part = kept("part", (), move |window, cx| {
                 let said = reads(window, cx);
-                let wide = (said.bytes()).fold(7, |sum: u32, byte| (sum * 31 + u32::from(byte)) % 997);
+                let wide =
+                    (said.bytes()).fold(7, |sum: u32, byte| (sum * 31 + u32::from(byte)) % 997);
                 div().h(px(4.)).w(px(wide as f32)).bg(rgb(0xff00ff))
             });
             div()
@@ -2496,7 +2782,9 @@ lines"
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let stale = cx.update(|window, cx| window.stale_in_frame(cx));
-            let says = telling.as_ref().map(|part| part.read_with(cx, |part, _| part.says));
+            let says = telling
+                .as_ref()
+                .map(|part| part.read_with(cx, |part, _| part.says));
             assert_eq!(stale, None, "after {step} steps, by {did:?}, {says:?}");
         }
     }

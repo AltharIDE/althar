@@ -19,7 +19,7 @@ use fontdb::Style;
 use self_cell::self_cell;
 
 pub mod fallback;
-pub use fallback::{Fallback, PlatformFallback};
+pub use fallback::{Fallback, PlatformFallback, WordFallback};
 
 pub use self::system::*;
 mod system;

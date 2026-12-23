@@ -235,14 +235,17 @@ impl RenderOnce for ContextRing {
                                     .why
                                     .clone()
                                     .unwrap_or_else(|| usage_what(line, &known, text).into());
+                                let said = line
+                                    .why
+                                    .clone()
+                                    .unwrap_or_else(|| t.usage_title(&line.name, &more).into());
                                 El::new()
                                     .tag("li")
+                                    .attr("title", said.clone())
                                     .on(div()
                                         .id((id.clone(), line.id.clone()))
                                         .role(Role::ListItem)
-                                        .aria_label(line.why.clone().unwrap_or_else(|| {
-                                            t.usage_title(&line.name, &more).into()
-                                        })))
+                                        .aria_label(said))
                                     .observed()
                                     .when_some(line.mark, |li, mark| {
                                         li.child(

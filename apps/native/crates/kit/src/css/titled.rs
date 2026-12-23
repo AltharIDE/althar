@@ -140,6 +140,11 @@ impl Titled {
     }
 }
 
+/// `child`, drawn of GPUI's own elements, with a `title`: an [`El`](super::El) says its own by `.attr("title", …)`.
+pub fn titled(child: impl IntoElement, key: ElementId, title: &SharedString) -> AnyElement {
+    Titled::of(child.into_any_element(), Some(key), title)
+}
+
 impl Element for Titled {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;
