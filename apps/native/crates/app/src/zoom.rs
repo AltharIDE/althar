@@ -2,22 +2,13 @@
 //! roles): through Chromium's preset steps, from 25% to 500%, the same for every window of Althar's, as Chromium keeps
 //! one zoom for every page of the same origin.
 //!
-//! Chromium's zoom makes a CSS pixel bigger, so the page lays out in fewer of them: here the window is laid out at its
-//! size divided by the zoom and painted scaled by it from its top left (GPUI's paint scale, which maps the pointer
-//! back), which is the same picture, text shaped at the size it is drawn.
+//! Chromium's zoom makes a CSS pixel bigger, so the page lays out in fewer of them: so does GPUI's of a window
+//! (`Window::set_page_zoom`).
 //!
 //! Kept with what the window keeps, as Chromium remembers a zoom for the origin in the profile, so it opens zoomed as it
 //! was left.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
-use crate::chrome::with_edges;
 use althar_window::state::Saved;
-use althar_window::views::Frame;
-use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, point, scaled,
-};
 
 /// Chromium's preset zoom factors (`kPresetZoomFactors`), the steps zooming in and out goes through.
 pub const STEPS: [f32; 17] = [
@@ -90,49 +81,6 @@ pub fn zoomed(now: f32, change: Zoom) -> f32 {
             .copied()
             .find(|step| *step < now - CLOSE)
             .unwrap_or(STEPS[0]),
-    }
-}
-
-/// The OS window's root: its frame, laid out at the window's size divided by the zoom and painted scaled by it.
-pub struct Zoomed {
-    pub frame: Entity<Frame>,
-    zoom: Rc<Cell<f32>>,
-    /// The system draws the window's frame, and resizes it by that.
-    framed: bool,
-}
-
-impl Zoomed {
-    pub fn new(frame: Entity<Frame>, zoom: Rc<Cell<f32>>, framed: bool) -> Zoomed {
-        Zoomed {
-            frame,
-            zoom,
-            framed,
-        }
-    }
-}
-
-impl Render for Zoomed {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Zoomed>) -> impl IntoElement {
-        let zoom = self.zoom.get();
-        if (zoom - 1.0).abs() < f32::EPSILON {
-            return with_edges(
-                div().size_full().child(self.frame.clone()),
-                self.framed,
-                window,
-            );
-        }
-        let size = window.viewport_size();
-        with_edges(
-            div().size_full().child(
-                div().w(size.width / zoom).h(size.height / zoom).child(
-                    scaled(self.frame.clone(), zoom)
-                        .origin(point(0.0, 0.0))
-                        .zoom(),
-                ),
-            ),
-            self.framed,
-            window,
-        )
     }
 }
 
