@@ -223,8 +223,8 @@ export interface Win extends Scope {
   /** From now on, whether a part by that name shows at any moment, whatever becomes of it: said once asked. */
   watch(label: string): Promise<() => Promise<boolean>>
   /**
-   * Times the next change of the part by that name, of its text or of whether it is pressed: how long, in ms, from the last
-   * press before it to the change on screen, said once it has changed.
+   * Times the next change of the part by that name, of its text or of whether it is pressed: how long, in ms, from the
+   * button of the last press before it let go to the change on screen, said once it has changed.
    */
   timed(label: string, shown: 'text' | 'pressed'): Promise<() => Promise<number>>
   /** The address of what it shows (`#/projects/…`), and goes to one. */

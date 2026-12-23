@@ -123,7 +123,10 @@ impl RenderOnce for HalftoneMark {
             animation,
             move |_, done| match done >= 1. {
                 true => Picture::new(svg(size, rise::END, ink, live)),
-                false => Picture::moving(svg(size, f64::from(done) * rise::END, ink, live)),
+                false => {
+                    crate::observe::moves_by_script();
+                    Picture::moving(svg(size, f64::from(done) * rise::END, ink, live))
+                }
             },
         ))
         .into_any_element()

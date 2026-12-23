@@ -469,6 +469,45 @@ thread_local! {
     static BOUNDARIES: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The boxes and the layer what is drawn now is in, for a part drawn again with nothing around it drawn (`css::kept`).
+#[derive(Clone)]
+pub(crate) struct Within {
+    boundaries: Vec<Drawn>,
+    /// Where the innermost box was: read as an overlay renders, it says nothing as it changes.
+    boundary: Option<Bounds<Pixels>>,
+    layers: Vec<u64>,
+}
+
+impl PartialEq for Within {
+    fn eq(&self, other: &Within) -> bool {
+        self.boundary == other.boundary
+            && self.layers == other.layers
+            && self.boundaries.len() == other.boundaries.len()
+            && (self.boundaries.iter().zip(&other.boundaries))
+                .all(|(one, other)| Rc::ptr_eq(one, other))
+    }
+}
+
+impl Within {
+    pub(crate) fn now() -> Within {
+        let boundaries = BOUNDARIES.with_borrow(Vec::clone);
+        Within {
+            boundary: boundaries.last().and_then(|kept| kept.get()),
+            boundaries,
+            layers: CURRENT.with_borrow(Vec::clone),
+        }
+    }
+
+    pub(crate) fn run<R>(&self, f: impl FnOnce() -> R) -> R {
+        let boundaries = BOUNDARIES.replace(self.boundaries.clone());
+        let layers = CURRENT.replace(self.layers.clone());
+        let made = f();
+        BOUNDARIES.set(boundaries);
+        CURRENT.set(layers);
+        made
+    }
+}
+
 /// The box an overlay rendered now is kept in, where a part round it keeps one ([`OverlayBoundary`]).
 pub(crate) fn boundary() -> Option<Bounds<Pixels>> {
     let kept = BOUNDARIES.with(|kept| kept.borrow().last().and_then(|kept| kept.get()))?;
@@ -692,65 +731,6 @@ pub type OnEvent<Event> = Rc<dyn Fn(&Event, &mut Window, &mut App)>;
 
 /// A flag kept across frames and read where it is set.
 type Flag = Rc<Cell<bool>>;
-
-/// `child`, which floats over what scrolls under it: pointed at, it alone is, and nothing under it shows itself pointed
-/// at, as in a browser. The wheel still scrolls what is under it. It goes round everything the child is made of, what
-/// opens an overlay among it, as whatever is round this isn't pointed at either.
-pub fn over_page(child: impl IntoElement) -> OverPage {
-    OverPage(child.into_any_element())
-}
-
-/// See [`over_page`]. It is laid out as its child is, with no box of its own.
-pub struct OverPage(AnyElement);
-
-impl Element for OverPage {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
-        self.0.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.0.paint(window, cx);
-    }
-}
 
 /// What opens an overlay, as drawn: its child as it is, laid out as it would be without it (no box of its own, as
 /// Radix's `asChild` puts the trigger's handlers on the child itself), its border box kept in `anchor` as it is laid

@@ -230,3 +230,28 @@ fn what_was_sent_is_still_being_read_where_the_head_read_again_has_a_session() {
     opened.runtime.adjust(WAIT * 2);
     assert!(drawn(&conversation, &live, &mut sendings));
 }
+
+#[test]
+fn what_streams_is_told_apart_from_what_else_changes_where_its_view_hears_it_so() {
+    let opened = opened();
+    let words = std::rc::Rc::new(std::cell::Cell::new(0));
+    let told = words.clone();
+    let scope = opened
+        .scope
+        .clone()
+        .streaming_to(move || told.set(told.get() + 1));
+    let live = LiveThread::new(opened.workspace.clone(), "t1", &scope);
+    live.set_shown(true);
+    live.read(&running(&opened), true, None);
+    opened.runtime.run();
+    let (before, else_told) = (words.get(), opened.told.get());
+    let moved = althar_window::model::moved();
+    opened.workspace.live().heard(&event(json!({
+        "_tag": "Output", "threadId": "t1", "itemId": "run", "text": "one\n", "dropped": 0,
+    })));
+    assert_eq!(words.get(), before + 1);
+    assert_eq!(opened.told.get(), else_told, "its composer isn't drawn");
+    assert_eq!(althar_window::model::moved(), moved, "no other part is");
+    scope.changed();
+    assert_eq!(opened.told.get(), else_told + 1);
+}

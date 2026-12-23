@@ -268,3 +268,38 @@ impl Render for Preview {
         div().size_full().bg(white()).child(page)
     }
 }
+
+#[cfg(all(test, feature = "test-hooks"))]
+mod tests {
+    use super::*;
+
+    /// On a computer no engine is made for, the window says so rather than standing empty.
+    #[gpui_kit::test]
+    fn a_preview_with_no_engine_says_why(cx: &mut gpui_kit::TestAppContext) {
+        let tunnels = Arc::new(tunnels::elsewhere(|| Err(io::Error::other("nowhere"))));
+        let held = Held {
+            owner: "preview-1".into(),
+            tunnels,
+        };
+        // No core is made in a test: a page has nothing to be drawn by.
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Preview::new("http://localhost:1/".into(), Vec::new(), held, cx)
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.keep_painted_text(true);
+            althar_kit::observe::begin_frame(window);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let said: String = cx.update(|window, _| {
+            let lines = althar_kit::observe::painted_text(window);
+            lines
+                .iter()
+                .map(|line| line.text.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        assert_eq!(said, pages::no_engine());
+    }
+}

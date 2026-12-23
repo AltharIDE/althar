@@ -237,6 +237,11 @@ impl Browsing {
         picker.on_make_default(move |effort, _, _| browser.make_default(&key, &effort))
     }
 
+    /// Whether one is open ([`Browsing::over`]).
+    pub fn is_open(&self) -> bool {
+        self.open.read(Option::is_some)
+    }
+
     /// The browser, while one is open, over the screen.
     pub fn over(&self, id: impl Into<ElementId>) -> Option<ModelBrowser> {
         let opened = self.open.cloned()?;
