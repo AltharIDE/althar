@@ -745,7 +745,8 @@ pub(crate) fn prepaint(
                 Axis::Vertical => &mut kept.shown.y,
                 Axis::Horizontal => &mut kept.shown.x,
             };
-            let under = holds || bounds.contains(&window.mouse_position());
+            // Heard where it is over the bar, which then asks to be drawn: a move elsewhere draws nothing.
+            let under = holds || bounds.contains(&window.mouse_position);
             let scrolled =
                 before.is_some_and(|before| before.along(axis) != scrolling.offset.along(axis));
             if scrolled {
@@ -832,7 +833,7 @@ impl DrawnScrollbars {
     /// Paints them over the content, and hears the pointer on them.
     pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
         let view = window.current_view();
-        let pointer = window.mouse_position();
+        let pointer = window.mouse_position;
         let held = (self.state.borrow().hold.as_ref()).map(|hold| (hold.axis, hold.part));
         for (bar, hitbox) in self.bars {
             let axis = bar.axis;
@@ -1184,11 +1185,12 @@ pub(crate) struct ScrolledByKey {
 }
 
 impl ScrolledByKey {
-    /// The box as what is in it is brought into view: `inside` is where its content shows.
-    pub(crate) fn area(self, inside: Bounds<Pixels>) -> ScrollArea {
+    /// The box as what is in it is brought into view: `inside` is where its content shows, and `clear` what it keeps
+    /// clear of that at each edge (`scroll-padding`).
+    pub(crate) fn area(self, inside: Bounds<Pixels>, clear: Edges<Pixels>) -> ScrollArea {
         ScrollArea {
             by_key: self,
-            inside,
+            inside: inside.extend(clear.map(|by| -*by)),
         }
     }
 
@@ -1232,7 +1234,7 @@ impl ScrolledByKey {
 #[derive(Clone)]
 pub(crate) struct ScrollArea {
     by_key: ScrolledByKey,
-    /// Where its content shows.
+    /// Where its content shows, but for what it keeps clear at its edges.
     inside: Bounds<Pixels>,
 }
 

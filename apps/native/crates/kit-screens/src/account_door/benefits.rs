@@ -11,7 +11,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, Role, StatefulInteractiveElement as _, div,
+    App, ElementId, InteractiveElement as _, Role, StatefulInteractiveElement as _, Window, div,
 };
 
 use super::STYLES;
@@ -109,7 +109,7 @@ fn sandboxes(id: &ElementId) -> El {
 }
 
 /// What an account brings, a drawn tile each.
-pub(super) fn benefits(id: &ElementId, layout: Layout, cx: &App) -> El {
+pub(super) fn benefits(id: &ElementId, layout: Layout, window: &Window, cx: &App) -> El {
     let screens = &words().kit.screens;
     let (t, offered) = (&screens.cloud_benefits, &screens.cloud_benefits_offered);
     // Coming next's drawings are made for a larger card: drawn smaller here.
@@ -124,7 +124,7 @@ pub(super) fn benefits(id: &ElementId, layout: Layout, cx: &App) -> El {
     let framed = |scene, id: &ElementId| picture::framed(scene, id, near);
     let tiles = [
         (
-            picture::drawn(RoadmapPicture::Phone, &anywhere, near, cx),
+            picture::drawn(RoadmapPicture::Phone, &anywhere, near, window, cx),
             &anywhere,
             Some(offered.anywhere.now),
             offered.anywhere.title,
@@ -145,7 +145,7 @@ pub(super) fn benefits(id: &ElementId, layout: Layout, cx: &App) -> El {
             offered.sandboxes.line,
         ),
         (
-            picture::drawn(RoadmapPicture::Team, &teams, near, cx),
+            picture::drawn(RoadmapPicture::Team, &teams, near, window, cx),
             &teams,
             None,
             offered.teams.title,

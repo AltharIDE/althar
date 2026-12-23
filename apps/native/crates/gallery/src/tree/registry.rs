@@ -35,6 +35,7 @@ pub struct Registry {
     classes: HashMap<&'static str, Class>,
     stories: HashMap<&'static str, Build>,
     inline: HashSet<(&'static str, &'static str)>,
+    over: HashSet<(&'static str, &'static str)>,
 }
 
 impl Registry {
@@ -48,6 +49,12 @@ impl Registry {
     /// GPUI's block layout would.
     pub fn inline(&mut self, module: &'static str, export: &'static str) {
         self.inline.insert((module, export));
+    }
+
+    /// A kit component whose root is over all of what holds it (`position: absolute; inset: 0`): it takes no cell of a
+    /// grid, which draws its cells itself.
+    pub fn over(&mut self, module: &'static str, export: &'static str) {
+        self.over.insert((module, export));
     }
 
     /// A story's own component (`"local": true`), by its stories file and its name: until one is registered, it is
@@ -89,6 +96,10 @@ impl Registry {
 
     pub fn is_inline(&self, module: &str, export: &str) -> bool {
         self.inline.contains(&(module, export))
+    }
+
+    pub fn is_over(&self, module: &str, export: &str) -> bool {
+        self.over.contains(&(module, export))
     }
 
     pub fn local_of(&self, file: &str, name: &str) -> Option<Build> {

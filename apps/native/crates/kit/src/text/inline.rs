@@ -679,6 +679,9 @@ struct Core {
     /// Whether it is as narrow as it goes that is asked: its min-content width, in which a word that breaks only where it is
     /// too wide for its line (`overflow-wrap: break-word`) counts whole.
     least: bool,
+    /// How large it is at each width asked ([`Self::least`] or not), and where its first line's baseline is, where one was
+    /// only measured.
+    measured: Vec<((Option<Pixels>, bool), Size<Pixels>, Option<Pixels>)>,
     /// Where it was last drawn, and how wide.
     origin: Point<Pixels>,
     width: Pixels,
@@ -1177,6 +1180,7 @@ impl Core {
                 scale: window.scale_factor(),
                 laid: Vec::new(),
                 least: false,
+                measured: Vec::new(),
                 origin: Point::default(),
                 width: px(0.),
             },
@@ -2525,6 +2529,22 @@ impl Core {
         &self.laid[index]
     }
 
+    /// How large it is at a width, and where its first line's baseline is. Its lines are kept only where they may be the
+    /// ones drawn: at its least width each word, or each letter, is one.
+    fn measure(&mut self, wrap: Option<Pixels>, window: &Window) -> (Size<Pixels>, Option<Pixels>) {
+        let asked = (wrap, self.least);
+        if let Some((_, size, baseline)) = self.measured.iter().find(|(of, ..)| *of == asked) {
+            return (*size, *baseline);
+        }
+        let laid = self.at_width(wrap, window);
+        let (size, baseline) = (laid.size, laid.lines.first().map(|line| line.baseline));
+        self.measured.push((asked, size, baseline));
+        if wrap.is_none_or(|wrap| wrap <= px(0.)) {
+            self.laid.retain(|laid| laid.wrap != wrap);
+        }
+        (size, baseline)
+    }
+
     /// Has each picture wider than `wrap` as narrow as it and as much shorter, as it is drawn there; what each was.
     fn fit(&mut self, wrap: Option<Pixels>) -> Vec<(usize, Size<Pixels>, Pixels)> {
         let Some(wrap) = wrap.filter(|wrap| *wrap > px(0.)) else {
@@ -2643,11 +2663,11 @@ impl Element for Inline {
                     AvailableSpace::MaxContent => None,
                 });
                 core.least = known.width.is_none() && available.width == AvailableSpace::MinContent;
-                let laid = core.at_width(wrap, window);
-                if let Some(first) = laid.lines.first() {
-                    window.report_first_baseline(first.baseline);
+                let (size, baseline) = core.measure(wrap, window);
+                if let Some(baseline) = baseline {
+                    window.report_first_baseline(baseline);
                 }
-                laid.size
+                size
             });
         (id, ())
     }
@@ -2696,12 +2716,15 @@ impl Element for Inline {
                     core.atoms[index].size = size;
                     core.atoms[index].baseline = baseline;
                     core.laid.clear();
+                    core.measured.clear();
                 }
             }
             core.origin = bounds.origin;
             core.width = bounds.size.width;
             core.least = false;
             core.at_width(Some(bounds.size.width), window);
+            // The lines at the other widths tried are drawn nowhere, and this is kept for as long as it shows.
+            core.laid.retain(|laid| laid.wrap == Some(core.width));
         }
         super::clamp::placed(&self.layout, window);
         {
@@ -3879,6 +3902,36 @@ mod tests {
             2,
             "{words:?} at {wrap:?}"
         );
+    }
+
+    /// Words are measured at more widths than one, at their least each letter a line where they may break anywhere, and
+    /// what shows is kept: only the lines drawn are, or a long thread holds many times its text.
+    #[test]
+    fn only_the_lines_drawn_are_kept() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        let inline = Inline::new()
+            .text("Words of a thread, long enough for two lines or more in a narrow item");
+        let layout = inline.layout();
+        let mut inline = Some(inline);
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(900.), px(900.)).map(AvailableSpace::Definite),
+            |_, cx| {
+                let theme = *cx.theme();
+                let item = div()
+                    .flex_shrink(1.)
+                    .overflow_wrap(gpui_kit::OverflowWrap::Anywhere)
+                    .child(inline.take().unwrap());
+                (div().root_type(&theme).flex().w(px(200.))).child(item)
+            },
+        );
+        let core = layout.0.borrow();
+        let core = core.as_ref().unwrap();
+        assert!(core.measured.len() > 1, "{:?}", core.measured);
+        assert_eq!(core.laid.len(), 1);
+        let drawn = core.drawn().expect("the lines drawn").lines.len();
+        assert!((2..6).contains(&drawn), "{drawn}");
     }
 
     /// Words in a flex item wrap at the width the item is given in the end, not at its basis: a row 200px wide holds

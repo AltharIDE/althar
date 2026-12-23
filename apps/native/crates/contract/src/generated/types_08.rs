@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, Status to WorkerGrant.
+//! The wire's types, StartTaskPayload to WorkerCapacityPlatform.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,48 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// What `StartTask` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StartTaskPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<StartTaskPayloadArtifact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<bool>,
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::wire::tri")]
+    pub end: Option<Option<TaskEnd>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issues: Option<Vec<String>>,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repositories: Option<Vec<String>>,
+    pub steps: Vec<PlanStep>,
+    #[serde(rename = "taskId", default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    pub title: String,
+    #[serde(rename = "workerId", default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<WorkerSelection>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `StartTaskPayload`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StartTaskPayloadArtifact {
+    #[serde(rename = "canvasId")]
+    pub canvas_id: Option<String>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// The contract's `Status`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -2300,36 +2342,4 @@ literals! {
         Macos = "macos",
         Windows = "windows",
     }
-}
-
-/// The contract's `WorkerFile`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct WorkerFile {
-    #[serde(rename = "bodyBase64")]
-    pub body_base64: String,
-    pub sha256: String,
-    pub size: i64,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `WorkerGrant`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct WorkerGrant {
-    pub addresses: Vec<String>,
-    pub authority: String,
-    pub certificate: String,
-    pub port: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relays: Option<Vec<RelayWorkerName>>,
-    #[serde(rename = "serverName")]
-    pub server_name: String,
-    #[serde(rename = "workerId")]
-    pub worker_id: String,
-    #[serde(rename = "workspaceId")]
-    pub workspace_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
 }

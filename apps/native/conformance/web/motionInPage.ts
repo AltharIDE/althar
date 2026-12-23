@@ -176,12 +176,12 @@ export const virtualClock = (plan: MotionPlan) => {
   /*
    * What the story's still capture loaded once it was drawn (`keepLateModules` in inPage.ts), here before it is drawn: a
    * person opens such a view from an app that has it. React still puts up what stands in for it, and then holds that
-   * 300 ms, however soon the view is there: that wait, which is the network's, is none here. It is the one timer React
-   * sets on a function it bound (`commitRootWhenReady`).
+   * 300 ms, however soon the view is there, one that came with the page too: that wait, which is the network's, is none
+   * here. It is the one timer React sets on a function it bound (`commitRootWhenReady`).
    */
   const late = JSON.parse(localStorage.getItem('conformance-late') ?? '[]') as string[]
   const throttled = (handler: unknown, timeout: unknown) =>
-    late.length > 0 && typeof handler === 'function' && handler.name.startsWith('bound ') && Number(timeout) > 10 && Number(timeout) <= 300
+    typeof handler === 'function' && handler.name.startsWith('bound ') && Number(timeout) > 10 && Number(timeout) <= 300
   const held = new Set<number>()
   page.setTimeout = (handler: unknown, timeout?: unknown, ...args: unknown[]) => {
     const now = throttled(handler, timeout)
@@ -678,7 +678,7 @@ export const virtualClock = (plan: MotionPlan) => {
         for (const since = real.now(); (pictures() || asked.size > 0) && real.now() - since < plan.patience;) await realSleep(10)
         // What stands in for a view gives way to it: its module is there, and React asks for it again. No other timer
         // runs before the trigger: what the play waits on is after it.
-        if (late.length > 0) {
+        if (late.length > 0 || held.size > 0) {
           for (const since = real.now(); real.now() - since < 200;) {
             for (const id of held) {
               held.delete(id)
