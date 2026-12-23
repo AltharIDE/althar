@@ -9,8 +9,11 @@ use std::rc::Rc;
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_contract::ProjectRepository;
+use althar_kit::css::{Module, el};
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
 use althar_kit_chrome::room_switch::ArtifactsNews;
+use althar_kit_thread::thread::ThreadMeasure;
+use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
@@ -49,9 +52,13 @@ use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::thread::workbench_view::Over;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
+use crate::shared::window::read_failed::read_failed;
 use crate::state::Saved;
+use crate::styles;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, host, taken};
+
+static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
@@ -369,6 +376,9 @@ impl ProjectScreen {
             false => BoardPlace::Alone,
         };
         self.board.update(cx, |board, cx| {
+            if !panes.board {
+                board.left();
+            }
             board.set_place(place, cx);
             board.set_shown(self.shown, cx);
         });
@@ -790,7 +800,17 @@ impl Render for ProjectScreen {
         let over = over.or_else(|| self.draw_team(cx));
         let conversation = match &self.talk {
             Some(talk) => talk.clone().into_any_element(),
-            None => div().size_full().into_any_element(),
+            // Its thread isn't known: being read, or why it couldn't be.
+            None => match self.model.error() {
+                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
+                    ThreadSkeleton::new("project-reading", words().app.shared.pending.thread),
+                )),
+                Some(error) => {
+                    let reads = self.live.read(cx).workspace().reads().clone();
+                    el(&STYLES, "loading").element(read_failed("project-failed", error, &reads))
+                }
+            }
+            .into_any_element(),
         };
         let panes = shown_of(self.room);
         // Why a move on an aside failed, over the board where the conversation doesn't show.
@@ -870,8 +890,10 @@ impl Render for ProjectScreen {
                 docked,
                 laid,
                 flying,
+                // No taller than its room: the lanes scroll, and the composer stays under them.
                 board: div()
                     .size_full()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .children(failed)
