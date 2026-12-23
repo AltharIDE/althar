@@ -79,9 +79,13 @@ impl Diagrams {
         Ok(svg.to_owned())
     }
 
-    fn ask(&self, does: &str, source: &str, colours: &Value) -> Result<Value, String> {
-        let by = Instant::now() + WITHIN;
-        let mut held = locked(&self.inner.open);
+    /// Opens its page for a diagram that is coming, so it is drawn as soon as it is whole. It blocks, as [`Diagrams::draw`].
+    pub fn ready(&self) {
+        let _ = self.opened(&mut locked(&self.inner.open), Instant::now() + WITHIN);
+    }
+
+    /// Its page, opened where there is none.
+    fn opened(&self, held: &mut Option<Open>, by: Instant) -> Result<(), String> {
         // One whose helper stopped meanwhile draws nothing more.
         if held.as_ref().is_some_and(Open::gone) {
             *held = None;
@@ -90,6 +94,13 @@ impl Diagrams {
             *held = Some(self.open(by)?);
             self.keep();
         }
+        Ok(())
+    }
+
+    fn ask(&self, does: &str, source: &str, colours: &Value) -> Result<Value, String> {
+        let by = Instant::now() + WITHIN;
+        let mut held = locked(&self.inner.open);
+        self.opened(&mut held, by)?;
         let Some(open) = held.as_mut() else {
             return Err("The page that draws diagrams didn't open.".into());
         };

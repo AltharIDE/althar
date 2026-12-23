@@ -103,6 +103,8 @@ pub struct Field {
     search: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
+    /// Enter in an area sends rather than breaking the line.
+    enter_sends: bool,
     on_secondary_enter: Option<Then>,
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
@@ -146,6 +148,7 @@ impl Field {
             description: None,
             on_change: None,
             on_secondary_enter: None,
+            enter_sends: false,
             focus_when: None,
             attrs: Vec::new(),
             given_on: None,
@@ -285,6 +288,14 @@ impl Field {
     /// line, as a consumer's `onKeyDown` does on the web.
     pub fn on_secondary_enter(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Field {
         self.on_secondary_enter = Some(Rc::new(on));
+        self
+    }
+
+    /// Enter in an area sends, as a consumer's `onKeyDown` takes it on the web, and Shift+Enter starts a line. Said as
+    /// the field is first drawn.
+    pub fn on_enter(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Field {
+        self.on_secondary_enter = Some(Rc::new(on));
+        self.enter_sends = true;
         self
     }
 
@@ -456,11 +467,12 @@ impl RenderOnce for Field {
             window.request_animation_frame();
         }
         let kept = if self.area {
-            let first = default.clone();
+            let (first, sends) = (default.clone(), self.enter_sends);
             let area = window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
                 let mut area = TextareaState::new(window, cx)
                     .rows(rows)
-                    .placeholder(placeholder.clone());
+                    .placeholder(placeholder.clone())
+                    .submit_on_enter(sends);
                 if let Some(value) = first {
                     area = area.default_value(value);
                 }
@@ -541,6 +553,7 @@ impl RenderOnce for Field {
                 }
             };
             let handler = listening.downgrade();
+            let sends = self.enter_sends;
             let subscription = match &kept {
                 // Enter in a line submits the form it is in, as an `<input>`'s does.
                 Kept::Line(state) => {
@@ -583,8 +596,8 @@ impl RenderOnce for Field {
                             on_change(value, window, cx)
                         }
                         InputEvent::PressEnter {
-                            secondary: true, ..
-                        } => {
+                            secondary, shift, ..
+                        } if *secondary || (sends && !*shift) => {
                             let secondary = handler
                                 .upgrade()
                                 .and_then(|listening| listening.read(cx).secondary.clone());
