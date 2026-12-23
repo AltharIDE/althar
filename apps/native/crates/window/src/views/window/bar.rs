@@ -393,6 +393,8 @@ impl WindowView {
             controls: self.chrome.controls.clone(),
             maximized: super::super::chrome::buttons::maximized(window),
         };
+        // The first project's too, while it is made in its tab.
+        let any = !props.tabs.is_empty() || !props.others.is_empty();
         let says = |going: Going| {
             let goes = self.goes.clone();
             move |_: &mut Window, cx: &mut App| goes.tell(going.clone(), cx)
@@ -404,7 +406,6 @@ impl WindowView {
             self.goes.clone(),
         );
         let on = workspace.clone();
-        let any = !projects.is_empty() || !open.is_empty();
         self.chrome
             .wired(ProjectTabs::new("tabs", props))
             .on_select(move |id, _, cx| {

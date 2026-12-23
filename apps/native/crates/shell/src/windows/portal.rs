@@ -93,18 +93,56 @@ async fn follow(changed: &(impl Fn(Option<Scheme>) + Send)) -> zbus::Result<()> 
 }
 
 /// Elsewhere there is no portal: the system's appearance is GPUI's to say.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn follow_scheme(changed: impl Fn(Option<Scheme>) + Send + 'static) {
     changed(None);
+}
+
+/// Where Windows keeps what the person chose of its look.
+#[cfg(windows)]
+const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+/// On Windows there is no portal either, and the taskbar's shade is its own ([`taskbar_light`]): `changed` hears nothing
+/// of a scheme, now and as the person changes the system's look, so what sits on the taskbar is drawn again.
+#[cfg(windows)]
+pub fn follow_scheme(changed: impl Fn(Option<Scheme>) + Send + 'static) {
+    use windows_sys::Win32::System::Registry::{
+        REG_NOTIFY_CHANGE_LAST_SET, RegNotifyChangeKeyValue,
+    };
+
+    changed(None);
+    let _ = std::thread::Builder::new()
+        .name("althar-taskbar-theme".into())
+        .spawn(move || {
+            let Ok(key) = windows_registry::CURRENT_USER.open(PERSONALIZE) else {
+                return;
+            };
+            let mut light = taskbar_light();
+            // SAFETY: the key is open for as long as the thread runs; without an event, the call returns once one of its
+            // values changed.
+            while unsafe {
+                RegNotifyChangeKeyValue(
+                    key.as_raw().cast(),
+                    0,
+                    REG_NOTIFY_CHANGE_LAST_SET,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } == 0
+            {
+                let now = taskbar_light();
+                if std::mem::replace(&mut light, now) != now {
+                    changed(None);
+                }
+            }
+        });
 }
 
 /// Whether Windows' taskbar is light (`SystemUsesLightTheme`): it follows the system's theme, not the apps', as
 /// Electron's main reads it (`readSystemUsesLightTheme`); none where it can't be read.
 #[cfg(windows)]
 pub fn taskbar_light() -> Option<bool> {
-    let key = windows_registry::CURRENT_USER
-        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-        .ok()?;
+    let key = windows_registry::CURRENT_USER.open(PERSONALIZE).ok()?;
     key.get_u32("SystemUsesLightTheme")
         .ok()
         .map(|light| light != 0)

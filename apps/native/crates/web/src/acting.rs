@@ -30,6 +30,10 @@ use crate::picked::{PageSize, crop_of};
 /// Why a call into a page stopped: the page opened a dialog, or shows one.
 pub(crate) const DIALOG_OPEN: &str = "\u{0}a dialog is open";
 
+/// How many of the screen's pixels one of the page's is drawn with, and the part of the page that shows.
+const PIXELS: &str = "(() => { const { pageLeft, pageTop, width, height } = visualViewport; \
+     return { ratio: devicePixelRatio, shows: { x: pageLeft, y: pageTop, width, height } } })()";
+
 /// The page drawn again, or a moment for it.
 const REPAINTED: &str = "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); setTimeout(() => done(true), 150) })";
 
@@ -463,19 +467,33 @@ impl<C: Cdp> Acting<'_, C> {
             }
             None => (None, String::new()),
         };
-        let mut params = json!({ "format": "png", "captureBeyondViewport": clip.is_some() });
-        if let Some(clip) = clip {
-            params["clip"] = clip;
-        }
-        let shot = self.agent.cdp("Page.captureScreenshot", params)?;
-        let picture = shot["data"].as_str().and_then(|png| {
-            let (width, height) = png_size(png)?;
-            Some(Picture {
-                png: png.to_owned(),
-                width,
-                height,
-            })
-        });
+        let takes = |clip: Option<&Value>| -> Result<Option<Picture>, String> {
+            let mut params = json!({ "format": "png", "captureBeyondViewport": clip.is_some() });
+            if let Some(clip) = clip {
+                params["clip"] = clip.clone();
+            }
+            let shot = self.agent.cdp("Page.captureScreenshot", params)?;
+            Ok(shot["data"].as_str().and_then(|png| {
+                let (width, height) = png_size(png)?;
+                Some(Picture {
+                    png: png.to_owned(),
+                    width,
+                    height,
+                })
+            }))
+        };
+        // On a fine screen it is drawn at the screen's own pixels, two for each of the page's: taken at the page's own,
+        // so what an agent measures in it is where the page has it.
+        let fine = self.agent.in_driver(PIXELS).unwrap_or_default();
+        let ratio = fine["ratio"].as_f64().unwrap_or(1.0);
+        let clip = if ratio > 1.01 {
+            let mut clip = clip.unwrap_or_else(|| fine["shows"].clone());
+            clip["scale"] = json!(1.0 / ratio);
+            Some(clip)
+        } else {
+            clip
+        };
+        let picture = takes(clip.as_ref())?;
         let Some(picture) = picture else {
             return Err("The page drew nothing to take a picture of. If it is loading or blank, wait a moment and try again.".into());
         };
