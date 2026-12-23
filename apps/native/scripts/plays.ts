@@ -2778,7 +2778,10 @@ const freeNamesOfBinding = (name: TS.BindingName): string[] =>
 const statementSteps = (statement: TS.Statement, env: Env, run: Run, out: Step[]): V | undefined => {
   if (ts.isExpressionStatement(statement)) {
     // An expression alone does something to the page, or nothing worth a step: one that would only be read isn't one.
-    if (evaluate(statement.expression, env, run, out).k === 'js') return unported('something done to what the page works out')
+    const value = evaluate(statement.expression, env, run, out)
+    if (value.k === 'js') return unported('something done to what the page works out')
+    // But a query that waits (`await c.findByRole(…)`): what comes after it does so once it is there.
+    if (value.k === 'el' && value.t.wait !== undefined) out.push({ assert: 'present', target: value.t as Json })
     return undefined
   }
   if (ts.isVariableStatement(statement)) {

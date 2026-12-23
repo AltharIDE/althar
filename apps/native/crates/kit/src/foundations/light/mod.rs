@@ -13,7 +13,6 @@
 mod columns;
 
 use std::{
-    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -30,7 +29,12 @@ pub use columns::{
     COLUMN_COUNT, COLUMNS, Column, GRAIN, column_svg, grain, jitter, picture, tone_of,
 };
 
-use super::{looped::Moving, loops, picture::Picture};
+use super::{
+    kept::{Pictures, most},
+    looped::Moving,
+    loops,
+    picture::Picture,
+};
 use crate::observe::{Looped, ObservePart as _};
 use crate::theme::{ActiveTheme, Appearance, colour};
 
@@ -779,13 +783,10 @@ struct Grain {
 #[derive(Default)]
 struct Grains {
     tile: Option<Vec<(u8, u8)>>,
-    drawn: HashMap<(u32, u32, u32, u32), std::sync::Arc<RenderImage>>,
+    drawn: Pictures<(u32, u32, u32, u32)>,
 }
 
 impl Global for Grains {}
-
-/// How many sizes of grain are kept: a window resized often draws it again.
-const GRAINS: usize = 8;
 
 /// The grain over a box `width` by `height` px, as straight BGRA pixels, one per px.
 pub fn grain_pixels(
@@ -867,8 +868,8 @@ impl Element for Grain {
         }
         let key = (width, height, self.strength.to_bits(), self.tall.to_bits());
         let grains = cx.default_global::<Grains>();
-        let image = match grains.drawn.get(&key) {
-            Some(image) => image.clone(),
+        let image = match grains.drawn.drawn(&key) {
+            Some(image) => image,
             None => {
                 let tile = grains.tile.get_or_insert_with(grain);
                 let pixels = grain_pixels(tile, width, height, self.strength, self.tall);
@@ -876,10 +877,7 @@ impl Element for Grain {
                     return;
                 };
                 let image = std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-                if grains.drawn.len() >= GRAINS {
-                    grains.drawn.clear();
-                }
-                grains.drawn.insert(key, image.clone());
+                grains.drawn.keep(key, image.clone(), most(window));
                 image
             }
         };

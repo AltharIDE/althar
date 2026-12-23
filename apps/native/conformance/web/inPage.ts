@@ -228,7 +228,14 @@ export const loaded = async (timeout: number) => {
     const asked = (window as any).__askedOfWorkers as ReadonlySet<string>
     while (asked.size > 0) await new Promise((resolve) => setTimeout(resolve, 10))
   }
-  await Promise.race([Promise.all([document.fonts.ready, answered(), ...pictures]), new Promise((resolve) => setTimeout(resolve, timeout))])
+  // A diagram is drawn in the page by a module fetched for it, and takes the place of its source once it is.
+  const drawn = async () => {
+    while (document.querySelector('[data-drawing]') !== null) await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  await Promise.race([
+    Promise.all([document.fonts.ready, answered(), drawn(), ...pictures]),
+    new Promise((resolve) => setTimeout(resolve, timeout)),
+  ])
   return document.fonts.status === 'loaded' && [...document.images].every((image) => image.complete)
 }
 
@@ -758,6 +765,19 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const key = `${extra.mark}:${extra.where}`
     extrasOf.set(key, [...(extrasOf.get(key) ?? []), extra])
   }
+  // A field's words as painted: cut with "…" where its `text-overflow` says so, as Chromium does while it isn't typed in.
+  const fieldLine = (field: Element, text: string, rect: Ltrb) => {
+    const own = style(field)
+    const right = field.getBoundingClientRect().right - Number.parseFloat(own.paddingRight) - Number.parseFloat(own.borderRightWidth)
+    if (own.textOverflow !== 'ellipsis' || field === document.activeElement || rect.right <= right + 0.05) return { text, rect }
+    inkContext.font = `${own.fontWeight} ${own.fontSize} ${own.fontFamily}`
+    inkContext.letterSpacing = own.letterSpacing === 'normal' ? '0px' : own.letterSpacing
+    const width = (words: string) => inkContext.measureText(words).width
+    let kept = [...text]
+    while (kept.length > 1 && rect.left + width(`${kept.join('')}…`) > right) kept = kept.slice(0, -1)
+    const shown = `${kept.join('')}…`
+    return { text: shown, rect: { ...rect, right: rect.left + width(shown) } }
+  }
   // Generated content sits in its host's block when it's inline; laid out any other way, it's a block of its own.
   const readExtras = (host: Element, where: ExtraPiece['where']) => {
     const mark = host.getAttribute('data-conformance')
@@ -778,7 +798,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       if (where === 'field' && color === null && !clippedToText(host)) continue
       for (const rect of extra.rects) {
         if (gone(intersect(rect, clip))) continue
-        pieces.push({ block: where === 'field' ? {} : block, text: extra.text, rect, color })
+        if (where === 'field') pieces.push({ block: {}, ...fieldLine(host, extra.text, rect), color })
+        else pieces.push({ block, text: extra.text, rect, color })
       }
     }
   }

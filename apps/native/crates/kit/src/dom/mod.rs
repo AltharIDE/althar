@@ -9,6 +9,7 @@
 //! - [`refocus`] (`refocus.ts`): focus given back to a button once what replaced it closes, where it went with it.
 //! - [`on_screen`] (`onScreen.ts`): whether a part shows in the window, for clocks that run only while seen, read from
 //!   where it was drawn and the clip it was drawn in, as an `IntersectionObserver` reads it.
+//! - [`unsaid`] (`aria-hidden`): what is drawn and never read.
 //! - [`rhythm`] (`rhythm.ts`): how a thread-level part spaces itself against its neighbours.
 //! - [`safe_href`] (`safeHref.ts`): a link from outside, as an href only where it is http or https (the WHATWG URL
 //!   parser, as the browser's `URL` is).
@@ -46,6 +47,7 @@ pub mod refocus;
 pub mod rhythm;
 pub mod safe_href;
 pub mod stick;
+pub mod unsaid;
 pub mod virtual_thread;
 
 pub use controlled::Controlled;
@@ -55,3 +57,4 @@ pub use refocus::refocus;
 pub use rhythm::Rhythm;
 pub use safe_href::safe_href;
 pub use stick::{Stick, stick_to_bottom};
+pub use unsaid::Unsaid;

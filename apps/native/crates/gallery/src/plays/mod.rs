@@ -131,7 +131,8 @@ pub fn play(
     viewport: Size<Pixels>,
 ) -> Result<(Option<Played>, Vec<Op>)> {
     let viewport = Bounds::new(Default::default(), viewport);
-    let driver = Driver::new(Tree::new(cx, window), drawing, root, viewport);
+    let driver = Driver::new(Tree::new(cx, window), drawing, root, viewport)
+        .read_at(crate::capture::held(&story.id));
     match script_of(story)? {
         Some(script) => {
             let (mut played, tape) = driver.play(&script)?;
@@ -152,7 +153,8 @@ pub fn play_in<H: Host>(
     viewport: Size<Pixels>,
 ) -> Result<Option<Played>> {
     let viewport = Bounds::new(Default::default(), viewport);
-    let driver = Driver::new(host, drawing, root, viewport);
+    let driver =
+        Driver::new(host, drawing, root, viewport).read_at(crate::capture::held(&story.id));
     Ok(match script_of(story)? {
         Some(script) => Some(driver.play(&script)?.0),
         // With none, Storybook lets it complete all the same, and puts focus down.

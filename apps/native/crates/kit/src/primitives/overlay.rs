@@ -271,13 +271,26 @@ fn alignment_overflows(
     [main, other]
 }
 
-/// Where an overlay of `floating`'s size goes beside `anchor`, kept within `clip`, as Radix's popper places it:
-/// beside it, offset; shifted along it to stay inside, but never off it; flipped to the other side (and then the other
-/// alignment) where it doesn't fit, or, where nothing fits, where it fits best; and rounded to the device's pixels.
-pub fn place(
+#[cfg(test)]
+fn place(
     anchor: Rect,
     floating: Size<f32>,
     clip: Rect,
+    placing: Placing,
+    scale_factor: f32,
+) -> Placed {
+    place_in(anchor, floating, clip, false, placing, scale_factor)
+}
+
+/// Where an overlay of `floating`'s size goes beside `anchor`, kept within `clip`, as Radix's popper places it:
+/// beside it, offset; shifted along it to stay inside, but never off it; flipped to the other side (and then the other
+/// alignment) where it doesn't fit, or, where nothing fits, where it fits best; and rounded to the device's pixels.
+/// `bounded`: `clip` is an [`OverlayBoundary`]'s sides.
+fn place_in(
+    anchor: Rect,
+    floating: Size<f32>,
+    clip: Rect,
+    bounded: bool,
     placing: Placing,
     scale_factor: f32,
 ) -> Placed {
@@ -326,7 +339,13 @@ pub fn place(
     let chosen = chosen.unwrap_or_else(|| {
         // Those that fit on their side, the one past its alignment edge least; else the one past every edge least.
         let mut fitting: Vec<_> = tried.iter().filter(|(_, o)| o[0] <= 0.).collect();
-        fitting.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+        // The web's boundary is the whole box, shorter than the menu, so none fits it on its side: the one past its
+        // edges least, the first asked for where they are level. Its height isn't kept to here (`boundary`).
+        let past = |o: &[f32; 3]| match bounded {
+            true => o[1].max(0.) + o[2].max(0.),
+            false => o[1],
+        };
+        fitting.sort_by(|a, b| past(&a.1).total_cmp(&past(&b.1)));
         if let Some((one, _)) = fitting.first() {
             return *one;
         }
@@ -395,7 +414,7 @@ pub fn place(
     }
 }
 
-/// An overlay's box beside what opened it: its child laid out at its own size, placed by [`place`], and drawn at
+/// An overlay's box beside what opened it: its child laid out at its own size, placed by [`place_in`], and drawn at
 /// `scale` about where it grows from, as `transform: scale()` about `--radix-popper-transform-origin`. It takes no
 /// room where it is in the tree; draw it in a `deferred`.
 pub struct Anchored {
@@ -635,10 +654,11 @@ impl Element for Anchored {
             window.request_animation_frame();
             return None;
         };
-        let placed = place(
+        let placed = place_in(
             Rect::of(anchor),
             size(f32::from(laid.size.width), f32::from(laid.size.height)),
             Rect::of(clip),
+            self.clip.is_some(),
             self.placing,
             window.scale_factor(),
         );
@@ -1957,6 +1977,32 @@ mod tests {
         // Shifted left to keep 8 px from the right edge.
         assert_eq!(placed.rect.x, 900. - 8. - 220.);
         assert_eq!(placed.origin, point(0., 1.));
+    }
+
+    #[test]
+    fn in_a_rows_boundary_it_keeps_the_alignment_asked_for_when_neither_fits() {
+        // The web's row: what opened it at the pointer, past the row's left edge.
+        let anchor = Rect {
+            x: -8.,
+            y: 90.,
+            width: 16.,
+            height: 56.,
+        };
+        let row = Rect {
+            x: 108.,
+            y: 0.,
+            width: 684.,
+            height: 900.,
+        };
+        let placing = Placing {
+            placement: Placement::Below,
+            align: Align::End,
+            offset: 6.,
+            padding: 8.,
+        };
+        let placed = place_in(anchor, size(280., 81.), row, true, placing, 1.);
+        assert_eq!((placed.align, placed.rect.x), (Align::End, 8.));
+        assert_eq!(placed.origin, point(1., 0.));
     }
 
     #[test]

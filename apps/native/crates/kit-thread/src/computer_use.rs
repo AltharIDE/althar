@@ -331,7 +331,7 @@ fn session(
         if this.phase == ComputerPhase::Paused {
             if let Some(on) = this.on_resume.clone() {
                 acts = acts.element(
-                    Button::new((id.clone(), "resume"), t.resume)
+                    Button::new((id.clone(), "hand"), t.resume)
                         .size(ButtonSize::Small)
                         .disabled(busy)
                         .on_click(move |_, window, cx| on(window, cx)),
@@ -339,7 +339,7 @@ fn session(
             }
         } else if let Some(on) = this.on_take_over.clone() {
             acts = acts.element(
-                Button::new((id.clone(), "take-over"), t.take_over)
+                Button::new((id.clone(), "hand"), t.take_over)
                     .size(ButtonSize::Small)
                     .variant(ButtonVariant::Quiet)
                     .disabled(busy)
