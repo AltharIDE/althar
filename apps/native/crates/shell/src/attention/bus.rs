@@ -182,6 +182,16 @@ async fn connect(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> zbus::Result<
                     let header = signal.header();
                     let member = header.member().map(|member| member.as_str().to_owned());
                     match member.as_deref() {
+                        // Said just before the click it is for.
+                        Some("ActivationToken") => {
+                            let Ok((at, token)) = signal.body().deserialize::<(u32, String)>()
+                            else {
+                                continue;
+                            };
+                            if lock(&theirs).contains_key(&at) {
+                                crate::activation::give(&token);
+                            }
+                        }
                         Some("ActionInvoked") => {
                             let Ok((at, action)) = signal.body().deserialize::<(u32, String)>()
                             else {

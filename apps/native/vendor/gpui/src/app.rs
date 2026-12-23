@@ -370,7 +370,8 @@ impl Application {
     }
 
     /// Invokes a handler when an already-running application is launched.
-    /// On macOS, this can occur when the application icon is double-clicked or the app is launched via the dock.
+    /// On macOS, this can occur when the application icon is double-clicked or the app is launched via the dock,
+    /// whether or not it has windows open.
     pub fn on_reopen<F>(&self, mut callback: F) -> &Self
     where
         F: 'static + FnMut(&mut App),

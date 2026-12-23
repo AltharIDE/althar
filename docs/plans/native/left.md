@@ -33,16 +33,6 @@ Automations are left out, as they are being moved to main's newer ones.
 
 - In a diff, the arrows don't go from line number to line number, nor Shift with them pick several, so the keys can't
   comment on any line but the first.
-- Nothing sticks (`position: sticky` is read as `relative`): line numbers slide away as code scrolls sideways, and the head
-  of a table in its panel, the model browser's headings, the notes under a wide diff's lines, and what a task changed beside
-  its outputs scroll out of sight.
-
-## Pages, canvases and files
-
-- A page's comment opened from its chip does nothing where what it is on is gone from the page.
-- A file that can't be shown offers only Try again, even one too large, never its own app.
-- ⌘F with the focus beside a document's page, not in it (to check).
-- Saving and downloading a whole version of an artifact, and a comment on part of a canvas's document.
 
 ## Home, the board, the edge and the finder
 
@@ -51,21 +41,14 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Settings and setting up
 
-- An agent not installed: on another computer's workspace it is said not to be on this device, and Check again doesn't show
-  it is checking.
-- MCP servers, Skills, Instructions, Rules, the coordinator's notes and Repositories are blank while they are read.
-- Code hosts and trackers that couldn't be read have no Try again.
-- Remove from Althar shows where the workspace wouldn't take it.
 - A microphone plugged in while Settings is open (to check).
-- Editing an issue draft, Enter doesn't save.
 - The welcome's scenes are uncovered without the pencil sketch traced under them first.
 
 ## Names cut short
 
-The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them: the
-run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code names; a
-server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; and the workspace
-leading the bar.
+The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them:
+the run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code
+names; and the workspace leading the bar.
 
 ## What a browser gives by itself
 

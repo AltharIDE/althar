@@ -1843,51 +1843,7 @@ impl PlatformWindow for MacWindow {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>> {
-        // NSAlert's first button keeps Return and Cancel keeps Escape, but the keyboard
-        // focus (and therefore Space) defaults to Cancel, leaving the middle button of
-        // prompts like "Save / Don't Save / Cancel" unreachable from the keyboard. Move
-        // the initial focus onto the last non-cancel, non-default button instead.
-        let initial_focus_ix = answers
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, label)| !label.is_cancel())
-            .map(|(ix, _)| ix)
-            .filter(|&ix| ix > 0);
-
-        let alert = NSAlert::new(self.1);
-        alert.setAlertStyle(match level {
-            PromptLevel::Critical => NSAlertStyle::Critical,
-            PromptLevel::Warning => NSAlertStyle::Warning,
-            PromptLevel::Info => NSAlertStyle::Informational,
-        });
-        let message = NSString::from_str(msg);
-        alert.setMessageText(message.as_ref());
-
-        if let Some(detail) = detail {
-            let detail_text = NSString::from_str(detail);
-            alert.setInformativeText(detail_text.as_ref());
-        }
-
-        let mut initial_focus_button: Option<Retained<NSButton>> = None;
-        for (ix, answer) in answers.iter().enumerate() {
-            let title = NSString::from_str(answer.label());
-            let button = alert.addButtonWithTitle(&title);
-            button.setTag(ix as NSInteger);
-
-            if answer.is_cancel() {
-                if let Some(key) = core::char::from_u32(crate::events::ESCAPE_KEY as u32) {
-                    let key = NSString::from_str(&key.to_string());
-                    button.setKeyEquivalent(&key);
-                }
-            } else if Some(ix) == initial_focus_ix {
-                initial_focus_button = Some(button);
-            }
-        }
-
-        if let Some(button) = initial_focus_button {
-            alert.window().setInitialFirstResponder(Some(&button));
-        }
+        let alert = alert_of(self.1, level, msg, detail, answers);
 
         let (done_tx, done_rx) = oneshot::channel();
         let done_tx = Cell::new(Some(done_tx));
@@ -4565,6 +4521,62 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
             window_state.lock().toggle_tab_bar_callback = Some(callback);
         }
     }
+}
+
+/// The system's box that asks `msg`, with its buttons in the order of `answers`, not shown yet.
+pub fn alert_of(
+    main_thread: MainThreadMarker,
+    level: PromptLevel,
+    msg: &str,
+    detail: Option<&str>,
+    answers: &[PromptButton],
+) -> Retained<NSAlert> {
+    // NSAlert's first button keeps Return and Cancel keeps Escape, but the keyboard
+    // focus (and therefore Space) defaults to Cancel, leaving the middle button of
+    // prompts like "Save / Don't Save / Cancel" unreachable from the keyboard. Move
+    // the initial focus onto the last non-cancel, non-default button instead.
+    let initial_focus_ix = answers
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, label)| !label.is_cancel())
+        .map(|(ix, _)| ix)
+        .filter(|&ix| ix > 0);
+
+    let alert = NSAlert::new(main_thread);
+    alert.setAlertStyle(match level {
+        PromptLevel::Critical => NSAlertStyle::Critical,
+        PromptLevel::Warning => NSAlertStyle::Warning,
+        PromptLevel::Info => NSAlertStyle::Informational,
+    });
+    let message = NSString::from_str(msg);
+    alert.setMessageText(message.as_ref());
+
+    if let Some(detail) = detail {
+        let detail_text = NSString::from_str(detail);
+        alert.setInformativeText(detail_text.as_ref());
+    }
+
+    let mut initial_focus_button: Option<Retained<NSButton>> = None;
+    for (ix, answer) in answers.iter().enumerate() {
+        let title = NSString::from_str(answer.label());
+        let button = alert.addButtonWithTitle(&title);
+        button.setTag(ix as NSInteger);
+
+        if answer.is_cancel() {
+            if let Some(key) = core::char::from_u32(crate::events::ESCAPE_KEY as u32) {
+                let key = NSString::from_str(&key.to_string());
+                button.setKeyEquivalent(&key);
+            }
+        } else if Some(ix) == initial_focus_ix {
+            initial_focus_button = Some(button);
+        }
+    }
+
+    if let Some(button) = initial_focus_button {
+        alert.window().setInitialFirstResponder(Some(&button));
+    }
+    alert
 }
 
 #[cfg(test)]

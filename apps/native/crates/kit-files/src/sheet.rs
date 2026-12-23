@@ -236,7 +236,13 @@ impl SheetView {
                 };
                 grid = grid
                     .element(measure)
-                    .child(el(&STYLES, "pinned").child(space));
+                    // The web's canvas is as large as the box, stays there and draws what the box is scrolled to; here the
+                    // sheet is drawn whole, and scrolls.
+                    .child(
+                        el(&STYLES, "pinned")
+                            .style("position", "relative")
+                            .child(space),
+                    );
                 // The cell the person is on, said to assistive technology, out of sight.
                 if let (Some((row, col)), Some(text)) = (cell, on_text.clone()) {
                     grid = grid.child(
