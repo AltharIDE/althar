@@ -17,3 +17,4 @@ pub mod reveal_search;
 pub mod screen;
 #[cfg(feature = "views")]
 pub mod view;
+pub mod worker;

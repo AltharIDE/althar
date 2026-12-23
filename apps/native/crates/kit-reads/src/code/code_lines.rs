@@ -240,6 +240,7 @@ impl RenderOnce for CodeLines {
         }
         // Focusable, to scroll from the keyboard as from a pointer; what holds it names it.
         let focus = althar_kit::control::focus_handle(&child("lines"), window, cx);
+        althar_kit::text::selection::words_in(&focus, cx);
         lines = lines
             .on(div()
                 .id(child("lines"))

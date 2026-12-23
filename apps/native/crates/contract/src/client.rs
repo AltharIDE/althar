@@ -111,6 +111,11 @@ impl Client {
         self.info.as_deref()
     }
 
+    /// [`Client::info`], to keep past the client.
+    pub fn shared_info(&self) -> Option<Arc<ConnectionInfo>> {
+        self.info.clone()
+    }
+
     pub fn connection(&self) -> &Connection {
         &self.connection
     }
