@@ -2853,7 +2853,10 @@ impl Interactivity {
                                         // every item, and `focus_next` from a container would jump
                                         // to the first item in the whole window instead of its own.
                                         if let Some(focus_handle) = &self.tracked_focus_handle {
-                                            window.next_frame.tab_stops.insert(focus_handle);
+                                            window
+                                                .next_frame
+                                                .tab_stops
+                                                .insert(focus_handle, bounds);
                                         }
                                         if let Some(hitbox) = hitbox {
                                             #[cfg(debug_assertions)]
@@ -2908,11 +2911,16 @@ impl Interactivity {
                                             }
                                         }
 
+                                        let mut scrolled = false;
                                         if let Some(drawn) = &self.scrollbars
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
                                             let scrolls = Rc::new(ScrolledBox(offset));
-                                            drawn.hear_keys(scrolls, hitbox, window);
+                                            let area = drawn
+                                                .hear_keys(scrolls, hitbox, window)
+                                                .area(bounds);
+                                            window.next_frame.tab_stops.begin_area(area);
+                                            scrolled = true;
                                         }
 
                                         window.stack_content();
@@ -2920,6 +2928,9 @@ impl Interactivity {
                                             .with_content_mask(self.beside_scrollbars, |window| {
                                                 f(&style, window, cx)
                                             });
+                                        if scrolled {
+                                            window.next_frame.tab_stops.end_area();
+                                        }
                                         if let Some(drawn) = self.scrollbars.take()
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {

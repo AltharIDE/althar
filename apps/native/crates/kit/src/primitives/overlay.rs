@@ -17,7 +17,7 @@ use gpui_kit::{
     ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior,
     InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, SharedString, Size,
-    Style, Subscription, Task, Window, WindowId, point, px, size,
+    Style, Subscription, Task, WeakFocusHandle, Window, WindowId, point, px, size,
 };
 
 use crate::primitives::handlers::{On, Then};
@@ -1402,6 +1402,8 @@ struct Open {
     close: Rc<RefCell<Option<OnClose>>>,
     /// It only says more of what is under it, as a tooltip does.
     tip: bool,
+    /// It keeps focus in it while it is open, as a modal dialog does: its content.
+    trap: Option<WeakFocusHandle>,
 }
 
 /// What shuts a layer's overlay, for a part inside it that shuts it (`PopoverClose`).
@@ -1541,6 +1543,7 @@ impl Layer {
             on_escape: Rc::new(RefCell::new(on_escape)),
             close: Rc::new(RefCell::new(None)),
             tip: false,
+            trap: None,
         });
         Layer {
             id: layers.next,
@@ -1561,6 +1564,16 @@ impl Layer {
                 .find(|open| open.id == self.id)
         {
             open.tip = true;
+        }
+    }
+
+    /// It keeps focus in `content` while it is open, as a modal dialog does ([`give_focus_back`]).
+    pub fn traps_focus(&self, content: &FocusHandle, cx: &mut App) {
+        if cx.has_global::<Layers>()
+            && let Some(open) =
+                (cx.global_mut::<Layers>().open.iter_mut()).find(|open| open.id == self.id)
+        {
+            open.trap = Some(content.downgrade());
         }
     }
 
@@ -1626,6 +1639,20 @@ impl Layer {
     /// Its box as last drawn, for a layer drawn without [`Anchored`] to say where it is.
     pub fn set_bounds(&self, bounds: Bounds<Pixels>) {
         self.bounds.set(Some(bounds));
+    }
+}
+
+/// Gives focus back to `to` as what it opened has gone, unless a modal dialog opened meanwhile and `to` is outside it: a
+/// menu whose item opened the dialog leaves after the dialog took focus, and Radix's own dialog takes it back.
+pub fn give_focus_back(to: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let trap = cx.try_global::<Layers>().and_then(|layers| {
+        (layers.open.iter().rev())
+            .filter(|open| open.window == id && open.alive.strong_count() > 0)
+            .find_map(|open| open.trap.as_ref()?.upgrade())
+    });
+    if trap.is_none_or(|content| content.contains(to, window)) {
+        to.focus(window, cx);
     }
 }
 
