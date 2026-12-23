@@ -1384,11 +1384,19 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
     }
     let ran = said.iter().any(|(moves, _)| moves.ran);
     let (first, row) = said.first()?;
-    let moved = said.iter().any(|(moves, _)| {
-        !near(moves.opacity, first.opacity)
-            || !near(moves.scale, first.scale)
-            || !near(moves.turns, first.turns)
-            || (moves.shift.iter().zip(first.shift)).any(|(one, two)| !near(*one, two))
+    // A press fades a thing at once from the first sample on. Where it is drawn, and how large, is read from the frame
+    // after: a first measure puts it there at once, as the web's page lays itself out before it is read. A move that runs
+    // is under way in the samples that follow.
+    let settled = match said.len() {
+        0..=2 => &said[..],
+        _ => &said[1..],
+    };
+    let (from, placed) = settled.first()?;
+    let faded = (said.iter()).any(|(moves, _)| !near(moves.opacity, first.opacity));
+    let put = settled.iter().any(|(moves, _)| {
+        !near(moves.scale, from.scale)
+            || !near(moves.turns, from.turns)
+            || (moves.shift.iter().zip(from.shift)).any(|(one, two)| !near(*one, two))
     });
     let colours = |row: &Row| row.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))));
     let ink = colours(row);
@@ -1396,20 +1404,19 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
         let size = row.laid.size;
         (f32::from(size.width), f32::from(size.height))
     };
-    // A node's size only from the frame after the first: words a press changes give it another at once, whatever of its
-    // colours eases meanwhile. A part is named for what its own CSS moves (a fold that opens at once).
-    let settled = match said.len() {
-        0..=2 => &said[..],
-        _ => &said[1..],
-    };
-    let (_, placed) = settled.first()?;
-    let (width, height) = size(if node { placed } else { row });
-    let sized = settled.iter().any(|(_, other)| {
-        let (wide, tall) = size(other);
-        !near(wide, width) || !near(tall, height)
-    });
+    // A node's size only from there too: words a press changes give it another at once, whatever of its colours eases
+    // meanwhile. A field its component sizes to its words, and a part, named for what its own CSS moves (a fold that
+    // opens at once), have it from the first.
+    let whole = !node || first.sized;
+    let (width, height) = size(if whole { row } else { placed });
+    let sized = (if whole { &said[..] } else { settled })
+        .iter()
+        .any(|(_, other)| {
+            let (wide, tall) = size(other);
+            !near(wide, width) || !near(tall, height)
+        });
     let inked = (said.iter()).any(|(moves, other)| !moves.sized && colours(other) != ink);
-    Some(moved || (ran && (sized || inked)))
+    Some(faded || put || (ran && (sized || inked)))
 }
 
 /// Whether a thing was only put elsewhere by the layout: it kept its size, it is painted where it is laid out as
