@@ -1272,6 +1272,15 @@ impl Window {
         }
     }
 
+    /// Has these parts drawn anew in a frame drawn at once in this one's place.
+    pub(crate) fn draw_anew(&mut self, parts: Vec<EntityId>) {
+        for part in parts {
+            if !self.keeping.again.contains(&part) {
+                self.keeping.again.push(part);
+            }
+        }
+    }
+
     /// The parts that turned out to have to be drawn anew, as the frame was painted.
     pub(crate) fn take_drawn_again(&mut self) -> SmallVec<[EntityId; 2]> {
         mem::take(&mut self.keeping.again)
