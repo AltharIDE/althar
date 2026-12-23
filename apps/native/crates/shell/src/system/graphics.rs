@@ -30,8 +30,9 @@ const MAKERS: [(&str, &[&str]); 4] = [
     ("0x1af4", &["virtio_icd*", "gfxstream_vk_icd*"]),
 ];
 
-/// The drivers to pass over where `class` (`/sys/class`) says which cards there are; none where it can't be read.
-fn absent(class: &Path) -> Vec<&'static str> {
+/// The drivers to pass over where `class` (`/sys/class`) says which cards there are; none where it can't be read. `pc`:
+/// whether its processor is x86-64's.
+fn absent(class: &Path, pc: bool) -> Vec<&'static str> {
     if !class.is_dir() {
         return Vec::new();
     }
@@ -49,7 +50,9 @@ fn absent(class: &Path) -> Vec<&'static str> {
                 let device = card.path().join("device");
                 match std::fs::read_to_string(device.join("vendor")) {
                     Ok(maker) => makers.push(maker.trim().to_ascii_lowercase()),
-                    // On no PCI bus, as a board's own is: any of them may be its driver.
+                    // On no PCI bus. A PC's is the screen its firmware set up, or a virtual machine's, which none of
+                    // these drivers draws on; a board's own may be any of theirs.
+                    Err(_) if pc => {}
                     Err(_) => return Vec::new(),
                 }
             }
@@ -62,7 +65,7 @@ fn absent(class: &Path) -> Vec<&'static str> {
         .filter(|(maker, _)| !makers.iter().any(|one| one == maker))
         .flat_map(|(_, drivers)| drivers.iter().copied());
     // Apple's cards are in Apple's own computers, none of them x86-64's.
-    let apple = cfg!(target_arch = "x86_64").then_some("asahi_icd*");
+    let apple = pc.then_some("asahi_icd*");
     passed.chain(apple).collect()
 }
 
@@ -75,7 +78,7 @@ pub unsafe fn load_only_its_drivers() {
     if SAID.iter().any(|name| std::env::var_os(name).is_some()) {
         return;
     }
-    let absent = absent(Path::new("/sys/class"));
+    let absent = absent(Path::new("/sys/class"), cfg!(target_arch = "x86_64"));
     if !absent.is_empty() {
         // SAFETY: the caller's.
         unsafe { std::env::set_var(PASSED_OVER, absent.join(",")) };
@@ -115,7 +118,7 @@ mod tests {
         card(sys.path(), "card0", Some("0x8086"));
         card(sys.path(), "card1", Some("0x10de"));
         card(sys.path(), "card1-DP-1", None);
-        let passed = absent(sys.path());
+        let passed = absent(sys.path(), true);
         assert!(passed.contains(&"radeon_icd*") && passed.contains(&"virtio_icd*"));
         assert!(
             !passed
@@ -133,14 +136,18 @@ mod tests {
     #[test]
     fn with_no_card_none_of_theirs_is() {
         let sys = tempfile::tempdir().unwrap();
-        assert!(absent(sys.path()).contains(&"nouveau_icd*"));
+        assert!(absent(sys.path(), true).contains(&"nouveau_icd*"));
     }
 
     #[test]
     fn where_the_card_isnt_known_all_are() {
         let sys = tempfile::tempdir().unwrap();
         card(sys.path(), "card0", None);
-        assert!(absent(sys.path()).is_empty());
-        assert!(absent(&sys.path().join("nowhere")).is_empty());
+        assert!(absent(sys.path(), false).is_empty(), "a board's own");
+        assert!(
+            absent(sys.path(), true).contains(&"radeon_icd*"),
+            "a PC's plain screen"
+        );
+        assert!(absent(&sys.path().join("nowhere"), true).is_empty());
     }
 }
