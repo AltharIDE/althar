@@ -556,13 +556,21 @@ fn corner(draw: &Draw, base: &str, task_id: &str, one: &Corner) -> AnyElement {
 }
 
 /// A row or a card, drawn again only as `key`, all that it says and asks for, isn't what it was: the pointer over one, or
-/// one that changed, draws no other. What a press on it asks goes to the screen, which answers by what it has then.
+/// one that changed, draws no other. What a press on it asks goes to the screen, which answers by what it has then; so
+/// does the pointer reaching for it, heard from in here, as what is given to a kept part from around it is part of its key.
 fn kept<K: PartialEq + 'static, E: IntoElement>(
+    draw: &Draw,
+    thread_id: &str,
     id: String,
     key: K,
-    draw: impl Fn() -> E + 'static,
+    drawn: impl Fn() -> E + 'static,
 ) -> AnyElement {
-    css::kept(SharedString::from(id), key, move |_, _| draw()).into_any_element()
+    let (draw, thread_id) = (draw.clone(), thread_id.to_owned());
+    let key = (key, thread_id.clone());
+    css::kept(SharedString::from(id), key, move |_, _| {
+        draw.reached(&thread_id, drawn().into_any_element())
+    })
+    .into_any_element()
 }
 
 /// A task's card on the kit's `BoardCard`.
@@ -572,19 +580,19 @@ fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> 
             card.clone(),
             draw.titled(task_id, &card.title),
             draw.runs_on.get(task_id).cloned(),
-            (thread_id.to_owned(), draw.is_current(thread_id)),
+            draw.is_current(thread_id),
         );
-        let (draw, card) = (draw.clone(), card.clone());
-        let [key, task_id, thread_id] = [key, task_id, thread_id].map(str::to_owned);
-        kept(format!("kept-card-{key}"), says, move || {
-            card_kit(&draw, &key, &task_id, &thread_id, &card)
+        let id = format!("kept-card-{key}");
+        let (its, card) = (draw.clone(), card.clone());
+        let [key, task_id, thread] = [key, task_id, thread_id].map(str::to_owned);
+        kept(draw, thread_id, id, says, move || {
+            card_kit(&its, &key, &task_id, &thread, &card)
         })
     };
     let drawn = match draw.landing.as_ref().filter(|landing| landing.is(task_id)) {
         Some(landing) => landing.holding(drawn),
         None => drawn,
     };
-    let drawn = draw.reached(thread_id, drawn);
     // As it was, for it to fade where it stood once it is gone.
     let was = (draw.clone(), key.to_owned(), task_id.to_owned());
     let (thread, held) = (thread_id.to_owned(), card.clone());
@@ -734,17 +742,18 @@ fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card)
 fn call_card(draw: &Draw, call: &BoardCall, one: &CallCard) -> AnyElement {
     let says = (
         one.clone(),
-        (call.thread_id.clone(), draw.is_current(&call.thread_id)),
+        draw.is_current(&call.thread_id),
         call.task_id.clone(),
     );
-    let (draw, one) = (draw.clone(), one.clone());
+    let (its, one) = (draw.clone(), one.clone());
     let (id, thread_id, task_id) = (
         call.id.clone(),
         call.thread_id.clone(),
         call.task_id.clone().unwrap_or_default(),
     );
-    kept(format!("kept-call-{id}"), says, move || {
-        call_card_kit(&draw, &id, &thread_id, &task_id, &one)
+    let kept_as = format!("kept-call-{id}");
+    kept(draw, &call.thread_id, kept_as, says, move || {
+        call_card_kit(&its, &id, &thread_id, &task_id, &one)
     })
 }
 
@@ -1171,7 +1180,7 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         .iter()
         .filter(|work| is_folded(work.stopped.as_ref()))
         .map(|work| {
-            let row = draw.reached(&work.thread_id, folded_row(shown, draw, work));
+            let row = folded_row(shown, draw, work);
             moves(draw, &work.task_id, row)
         })
         .collect();
@@ -1432,9 +1441,8 @@ fn folded_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyEleme
             }),
         );
     }
-    kept(format!("kept-folded-{}", work.task_id), says, move || {
-        row.clone()
-    })
+    let id = format!("kept-folded-{}", work.task_id);
+    kept(draw, &work.thread_id, id, says, move || row.clone())
 }
 
 fn running_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
@@ -1665,7 +1673,7 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             Ask::Call(call) => {
                 let one = call_card_of(call, shown.agent_name, signs_in(shown, call), shown.now);
                 let drawn = call_card(draw, call, &one);
-                moves(draw, &call.id, draw.reached(&call.thread_id, drawn))
+                moves(draw, &call.id, drawn)
             }
         });
     }
@@ -1737,9 +1745,8 @@ fn kept_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElement
             },
         }));
     }
-    kept(format!("kept-kept-{}", work.task_id), says, move || {
-        row.clone()
-    })
+    let id = format!("kept-kept-{}", work.task_id);
+    kept(draw, &work.thread_id, id, says, move || row.clone())
 }
 
 fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElement {
@@ -1819,9 +1826,8 @@ fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElem
             url,
         }));
     }
-    kept(format!("kept-settled-{}", work.task_id), says, move || {
-        row.clone()
-    })
+    let id = format!("kept-settled-{}", work.task_id);
+    kept(draw, &work.thread_id, id, says, move || row.clone())
 }
 
 fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
@@ -1875,10 +1881,7 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     if shown.shelf == Shelf::Kept && !lanes.kept.is_empty() {
         return column.children([board_list(
             &id_of("list", "kept"),
-            lanes
-                .kept
-                .iter()
-                .map(|work| draw.reached(&work.thread_id, kept_row(shown, draw, work))),
+            lanes.kept.iter().map(|work| kept_row(shown, draw, work)),
         )
         .into_any_element()]);
     }
@@ -1893,7 +1896,7 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             lanes.settled.iter().map(|work| {
                 // Moved into Settled before, or settled before this window looked: drawn there without moving or
                 // coming in.
-                let row = draw.reached(&work.thread_id, settled_row(shown, draw, work));
+                let row = settled_row(shown, draw, work);
                 let row = div().w_full().child(row);
                 (draw.lists)
                     .item(work.task_id.clone(), row)
