@@ -50,7 +50,7 @@
 //!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
 //! `@starting-style`, a box turned by other than quarters (its icons and letters are; the box is drawn at the nearest
-//! quarter), a `clip-path` other than a square `inset()`, `pointer-events`, a border
+//! quarter), a `clip-path` other than a square `inset()`, a border
 //! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
 //! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
 //! written in Rust beside its `El`.
@@ -2859,7 +2859,7 @@ impl Build {
             // What loops is moved by the scene, its light drawn by its component.
             let layers = layers_of(&css, &look, font, scale)
                 .filter(|_| !css.extra.loops() && !css.extra.filled);
-            let (part, held_in) = Dress {
+            let dress = Dress {
                 css: &css,
                 look: &look,
                 font,
@@ -2867,8 +2867,14 @@ impl Build {
                 held: (layers.into_iter().map(IntoElement::into_any_element))
                     .chain(text.into_iter().map(IntoElement::into_any_element))
                     .collect(),
-            }
-            .style(div());
+            };
+            // Behind what the element holds, which hears the pointer itself.
+            let behind = css.extra.z_index.flatten().is_some_and(|level| level < 0);
+            let host = dress.heard(div());
+            let (part, held_in) = dress.style(match behind {
+                true => host.pointer_events(false),
+                false => host,
+            });
             let element = part.children(held_in).into_any_element();
             let element = match name {
                 Some(name) => crate::observe::pseudo_part(
@@ -3504,7 +3510,8 @@ impl Build {
             (self.tree.node(self.parts[at].node).parent)
                 .is_some_and(|parent| self.tree.node(parent).items)
         };
-        let level = (css.extra.z_index.flatten()).filter(|_| css.position.is_some() || item());
+        let level =
+            (css.extra.z_index.flatten()).filter(|_| css.extra.positioned == Some(true) || item());
         let holds_in = css.extra.isolated == Some(true)
             || css.extra.transform.is_some()
             || css
@@ -4082,13 +4089,34 @@ struct Dress<'a> {
 }
 
 impl Dress<'_> {
-    fn on<E: Styled + ParentElement>(self, host: E) -> E {
+    fn on<E: Styled + ParentElement + InteractiveElement>(self, host: E) -> E {
+        let host = self.heard(host);
         let (mut part, held) = self.style(host);
         // An outline, a container's measure and anything placed out of the flow stand on this element.
         if part.style().position.is_none() {
             part.style().position = Some(gpui_kit::Position::Relative);
         }
         part.children(held)
+    }
+
+    /// `host` hit as CSS hits a box: the topmost under the pointer hears it, with what that stands in, and nothing else
+    /// behind. What can lie over something else is hit though it does nothing of its own; and `pointer-events: none`
+    /// lets the pointer through it and what is in it.
+    fn heard<E: InteractiveElement>(&self, host: E) -> E {
+        let css = self.css;
+        let pulled = |len: &Option<Len>| {
+            len.and_then(|len| len.px(self.font))
+                .is_some_and(|px| px < 0.)
+        };
+        let covers = css.extra.positioned == Some(true)
+            || css.extra.z_index.flatten().is_some()
+            || self.look.drawn_apart()
+            || css.margin.iter().any(pulled);
+        let host = host.pointer_box(covers);
+        match css.extra.pointer_events {
+            Some(hears) => host.pointer_events(hears),
+            None => host,
+        }
     }
 
     /// `host` in the style, and what it was to hold.
@@ -4746,6 +4774,59 @@ mod tests {
         assert!(!shown(cx));
     }
 
+    /// What floats over a thread takes the press, though it does nothing of its own there, and what is under it hears
+    /// nothing: the asides' pill over a card's button. What it stands in is still hovered and pressed; and what says
+    /// `pointer-events: none` lets the pointer through, but for what in it says `auto`.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_topmost_box_alone_is_pressed_and_what_it_stands_in() {
+        let mut app = app();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let kept = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let part = |name: &'static str| {
+                let heard = kept.clone();
+                El::new().id(name).on(div()
+                    .id(name)
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        heard.borrow_mut().push(name)
+                    }))
+            };
+            let over = |el: El, left: &'static str| {
+                el.style("position", "absolute")
+                    .style("top", "0")
+                    .style("left", left)
+                    .style("width", "50px")
+                    .style("height", "40px")
+            };
+            part("face")
+                .style("position", "relative")
+                .style("width", "300px")
+                .style("height", "100px")
+                .child(part("card").style("height", "100px"))
+                .child(over(part("strip"), "0").child(over(El::new(), "50px")))
+                .child(
+                    over(El::new(), "100px")
+                        .style("width", "150px")
+                        .style("pointer-events", "none")
+                        .child(over(part("fade"), "0"))
+                        .child(over(part("auto"), "50px").style("pointer-events", "auto")),
+                )
+                .into_any_element()
+        });
+        let mut at = |x: f32, y: f32| {
+            cx.simulate_mouse_down(inside(x, y), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(inside(x, y), MouseButton::Left, Modifiers::none());
+            heard.take()
+        };
+        assert_eq!(at(10., 10.), ["strip", "face"]);
+        assert_eq!(at(60., 10.), ["strip", "face"]);
+        assert_eq!(at(110., 10.), ["card", "face"]);
+        assert_eq!(at(160., 10.), ["auto", "face"]);
+        assert_eq!(at(210., 10.), ["card", "face"]);
+        assert_eq!(at(10., 60.), ["card", "face"]);
+    }
+
     /// A `z-index` counts in the stacking context around it, not among siblings alone: a button in a row's cell is over
     /// the cover that follows the cell, for the eye and for the pointer, and one held in by its cell isn't.
     #[cfg(feature = "test-support")]
@@ -4762,7 +4843,6 @@ mod tests {
                         .id(name)
                         .on(div()
                             .id(name)
-                            .occlude()
                             .on_mouse_down(MouseButton::Left, move |_, _, _| {
                                 heard.borrow_mut().push(name)
                             }))
