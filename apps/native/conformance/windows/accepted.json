@@ -177,5 +177,18 @@
     },
     "reason": "The line of the last minutes is as long as the app has run",
     "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*+w1280",
+    "component": "TaskFolders",
+    "threshold": 1,
+    "area": {
+      "x": 365,
+      "y": 722,
+      "width": 265,
+      "height": 24
+    },
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
   }
 ]
