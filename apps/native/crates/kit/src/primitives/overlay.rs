@@ -1783,24 +1783,7 @@ pub fn loop_tab(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let from = window.focused(cx);
-    // At most once round the window's stops, to the next one inside.
-    for _ in 0..512 {
-        match backward {
-            true => window.focus_prev(cx),
-            false => window.focus_next(cx),
-        }
-        let now = window.focused(cx);
-        if now.as_ref() == from.as_ref() {
-            break;
-        }
-        if container.contains_focused(window, cx) && !container.is_focused(window) {
-            return true;
-        }
-    }
-    if let Some(from) = from {
-        window.focus(&from, cx);
-    }
+    window.focus_next_in(container, backward, cx);
     true
 }
 
@@ -1808,10 +1791,7 @@ pub fn loop_tab(
 /// auto focus on mounting).
 pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     container.focus(window, cx);
-    window.focus_next(cx);
-    if !container.contains_focused(window, cx) {
-        container.focus(window, cx);
-    }
+    window.focus_next_in(container, false, cx);
 }
 
 thread_local! {

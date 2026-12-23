@@ -3,9 +3,8 @@
 //! the whole once every size is in, and its size. What a place can do shows over its end on hover or focus: copy its
 //! path, and open it in the system's file manager. The place that can be freed leads, with the way to free it in sight.
 //!
-//! Stood in for: the web's `.places > .place[data-opened]` (a place that says something keeps no paper of its own) is
-//! a transparent background on the item, as `SettingItem` takes no class of the consumer's; the refused path's field
-//! is an editable `Field` (the kit's has no read-only), focused as it appears but not selected.
+//! Stood in for: the refused path's field is an editable `Field` (the kit's has no read-only), focused as it appears
+//! but not selected.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -20,7 +19,7 @@ use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -190,7 +189,9 @@ impl RenderOnce for Storage {
                     on(window, cx)
                 }
             });
-        let mut items = SettingItems::new((id.clone(), "places")).label(t.title);
+        let mut items = SettingItems::new((id.clone(), "places"))
+            .class(&STYLES, "places")
+            .label(t.title);
         for place in ordered {
             let lead = self
                 .free_up
@@ -204,6 +205,7 @@ impl RenderOnce for Storage {
             let said = place.problem.is_some() || is_refused || unreadable > 0;
             let item_id: ElementId = (id.clone(), place.id.clone()).into();
             let mut item = SettingItem::new(item_id.clone(), place.title.clone())
+                .class(&STYLES, "place")
                 .icon(place.icon.unwrap_or(IconName::Folder))
                 .aside(
                     El::new()
@@ -345,8 +347,6 @@ impl RenderOnce for Storage {
                     }));
                 }
                 item = item.opened(true).open(words_said);
-                // What a place says under itself is no fold the person opened: it keeps no paper of its own.
-                item.style().background = Some(transparent_black().into());
             }
             items = items.item(item);
         }

@@ -77,6 +77,16 @@ pub fn model_choice(
     choice_among(id, owner, (known, agents, false), value, saved, on_change)
 }
 
+/// The key of the model `value` stands for: its agent's own default where it names none and that is known.
+pub fn current_key(known: &[AgentModels], agents: &[AgentStatus], value: &Choice) -> String {
+    let keeping = Keeping {
+        apart: true,
+        ..Keeping::default()
+    };
+    let catalog = catalog_of(known, agents, keeping);
+    info_of(&catalog, &value.agent_id, value.model.as_deref()).id
+}
+
 /// `few`: with none of them pinned, all are listed.
 fn choice_among(
     id: impl Into<ElementId>,

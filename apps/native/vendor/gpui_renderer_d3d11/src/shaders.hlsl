@@ -1354,6 +1354,9 @@ struct PolychromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
+    // The middles of its tile's first and last texels: a picture drawn larger than it is reads no further, past which is
+    // what is round it in the atlas.
+    nointerpolation float4 tile_middles: TEXCOORD2;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1373,11 +1376,16 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
         && !is_rounded(sprite.rounding);
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 first = float2(sprite.tile.bounds.origin) + 0.5;
+    float2 last = first + float2(sprite.tile.bounds.size) - 1.0;
+    output.tile_middles = float4(first / atlas_size, last / atlas_size);
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float4 color = t_sprite.Sample(s_sprite, input.tile_position);
+    float4 color = t_sprite.Sample(s_sprite, clamp(input.tile_position, input.tile_middles.xy, input.tile_middles.zw));
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return float4(color.rgb, color.a * input.opacity);
     }
