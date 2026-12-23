@@ -9,6 +9,8 @@ mod support;
 use std::rc::Rc;
 
 use althar_client::Failed;
+use althar_client::reads::Heard;
+use althar_client::reads::touches::Touching;
 use althar_contract::{ErrorCode, ErrorCodeNotFound};
 use althar_window::features::finder::entries::Borrowed;
 use althar_window::features::finder::finder::{
@@ -645,4 +647,32 @@ fn a_page_opens_on_the_room_and_section_it_names_and_shows_the_item_found() {
     assert_eq!(take_for("th2"), None);
     assert_eq!(take_for("th1").as_deref(), Some("i3"));
     assert_eq!(take_for("th1"), None);
+}
+
+#[test]
+fn reads_what_it_finds_again_a_second_after_the_work_changes_while_it_is_open() {
+    let finder = open_with(Some("p1"), None, |_| {});
+    finder.settle();
+    let asked = || finder.opened.calls.made_of("GetSearchDocuments").len();
+    let heard = |kind: &str| {
+        let touching = Touching::new(kind, "t1", Some("th1"), Some("p1"));
+        (finder.opened.workspace.feed()).heard(&Heard::changed(touching));
+    };
+    let first = asked();
+    // Several at once are one read, a second after the first; what nothing is found by, none.
+    heard("node");
+    heard("task");
+    heard("thread_item");
+    finder.opened.runtime.adjust(900);
+    finder.settle();
+    assert_eq!(asked(), first);
+    finder.opened.runtime.adjust(200);
+    finder.settle();
+    assert_eq!(asked(), first + 1);
+    // Closed, it reads nothing.
+    finder.model.escape();
+    heard("task");
+    finder.opened.runtime.adjust(1_500);
+    finder.settle();
+    assert_eq!(asked(), first + 1);
 }

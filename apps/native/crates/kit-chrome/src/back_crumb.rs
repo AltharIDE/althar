@@ -329,8 +329,6 @@ fn edit(
             }
         }
     };
-    // `maxLength`: `Field` has no limit to give yet, so a title longer than it is kept as typed.
-    let _ = max_length;
     el(&STYLES, "edit")
         .tag("span")
         .on(div().id((id.clone(), "edit")).on_key_down(escape))
@@ -338,6 +336,7 @@ fn edit(
         .element(TitleField {
             id: (id.clone(), "field").into(),
             title: title.clone(),
+            max_length,
             problem,
             kept: kept.clone(),
             on_rename,
@@ -360,6 +359,7 @@ fn edit(
 struct TitleField {
     id: ElementId,
     title: SharedString,
+    max_length: Option<usize>,
     problem: bool,
     kept: gpui_kit::Entity<Kept>,
     on_rename: Option<OnRename>,
@@ -414,6 +414,7 @@ impl RenderOnce for TitleField {
         Field::new(self.id)
             .aria_label(self.label)
             .invalid(self.problem)
+            .when_some(self.max_length, Field::max_length)
             .focus_when(focus)
             .w_full()
             .h(px(24.))
