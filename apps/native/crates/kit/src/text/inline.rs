@@ -16,7 +16,7 @@
 //!   whatever follows it, a full stop or a slash too, where UAX #14 would keep them on the line. A break is the
 //!   business of the character before it: none inside `nowrap`. Spaces that end a line where it wraps hang past its
 //!   edge; kept spaces that end a paragraph (`pre`, `pre-wrap`) take their room. A word wider than the line
-//!   overflows it, or under `overflow-wrap: anywhere` breaks between letters, once it has a line of its own;
+//!   overflows it, or under `overflow-wrap: anywhere` or `break-word` breaks between letters, once it has a line of its own;
 //!   `word-break: break-all` breaks between any two. Lines break first-fit, or, under `text-wrap: balance` and
 //!   `pretty`, where Chromium's `ScoreLineBreaker` scores them best ([`TextWrap`]).
 //! - **Words are shaped** each line by its runs of one font and size, whatever their colours, so letters kern across
@@ -715,8 +715,19 @@ impl Bidi {
 
 struct Laid {
     wrap: Option<Pixels>,
+    /// [`Core::least`], as it was laid out.
+    least: bool,
     lines: Vec<LineBox>,
     size: Size<Pixels>,
+}
+
+/// How large the context is at a width, [`Core::least`] or not, and where its first line's baseline is, its lines let go.
+#[derive(Debug)]
+struct Tried {
+    wrap: Option<Pixels>,
+    least: bool,
+    size: Size<Pixels>,
+    baseline: Option<Pixels>,
 }
 
 /// The context, read and shaped, and its lines at the widths asked of it.
@@ -744,8 +755,11 @@ struct Core {
     clamp: Option<usize>,
     scale: f32,
     laid: Vec<Laid>,
-    /// How large it is at each width asked, and where its first line's baseline is, where one was only measured.
-    measured: Vec<(Option<Pixels>, Size<Pixels>, Option<Pixels>)>,
+    /// Whether it is as narrow as it goes that is asked: its min-content width, in which a word that breaks only where it is
+    /// too wide for its line (`overflow-wrap: break-word`) counts whole.
+    least: bool,
+    /// How large it is at each width asked.
+    measured: Vec<Tried>,
     /// Where it was last drawn, and how wide.
     origin: Point<Pixels>,
     width: Pixels,
@@ -1277,6 +1291,7 @@ impl Core {
                 clamp: inline.clamp.filter(|lines| *lines > 0),
                 scale: window.scale_factor(),
                 laid: Vec::new(),
+                least: false,
                 measured: Vec::new(),
                 origin: Point::default(),
                 width: px(0.),
@@ -1670,8 +1685,8 @@ impl Core {
         (x, fit)
     }
 
-    /// Where a line that can't hold its first word breaks inside it, under `overflow-wrap: anywhere`: after the
-    /// last letter that fits, or after the first where none does.
+    /// Where a line that can't hold its first word breaks inside it, under `overflow-wrap: anywhere` or `break-word`:
+    /// after the last letter that fits, or after the first where none does.
     fn inside(&self, from: Stop, to: Stop, room: Pixels, cloned: &[Pixels]) -> Option<Stop> {
         let mut found = None;
         let lead = cloned[from.piece];
@@ -1681,10 +1696,12 @@ impl Core {
             // Words that don't wrap don't break inside either: `white-space: nowrap` holds over
             // `overflow-wrap: anywhere`.
             let style = &self.styles[piece.style];
-            if piece.kind != Kind::Text
-                || style.text.overflow_wrap != OverflowWrap::Anywhere
-                || !style.white_space.wraps()
-            {
+            let breaks = match style.text.overflow_wrap {
+                OverflowWrap::Normal => false,
+                OverflowWrap::Anywhere => true,
+                OverflowWrap::BreakWord => !self.least,
+            };
+            if piece.kind != Kind::Text || !breaks || !style.white_space.wraps() {
                 continue;
             }
             let start = piece.at.max(from.at);
@@ -2029,12 +2046,10 @@ impl Core {
     fn truncate(&self, line: &mut LineBox, room: Pixels, window: &Window) {
         let root = &self.styles[0];
         let ellipsis: SharedString = "…".into();
-        let shaped = window.text_system().shape_line(
-            ellipsis.clone(),
-            root.size,
-            &[root.text.to_run(ellipsis.len())],
-            None,
-        );
+        // Chromium shapes it by the font alone: the words' `letter-spacing` isn't its.
+        let mut run = root.text.to_run(ellipsis.len());
+        run.font.letter_spacing = px(0.);
+        let shaped = (window.text_system()).shape_line(ellipsis, root.size, &[run], None);
         let wide = shaped.width;
         let mut keep = line.frags.len();
         let mut after = None;
@@ -2173,6 +2188,7 @@ impl Core {
         let wrapped = lines.len() > 1 && lines.iter().any(|line| !self.forced_at(line.range.end));
         Laid {
             wrap,
+            least: self.least,
             size: size(
                 match wrap {
                     // A block that wrapped is as wide as it was given, as CSS's fit-content is. One that cuts its
@@ -2878,7 +2894,8 @@ impl Core {
 
     /// The lines at a width, laid out once for each width asked.
     fn at_width(&mut self, wrap: Option<Pixels>, window: &Window) -> &Laid {
-        let found = self.laid.iter().position(|laid| laid.wrap == wrap);
+        let found =
+            (self.laid.iter()).position(|laid| laid.wrap == wrap && laid.least == self.least);
         let index = found.unwrap_or_else(|| {
             let whole = self.fit(wrap);
             let laid = self.lay_out(wrap, window);
@@ -2894,12 +2911,18 @@ impl Core {
     /// How large it is at a width, and where its first line's baseline is. Its lines are kept only where they may be the
     /// ones drawn: at its least width each word, or each letter, is one.
     fn measure(&mut self, wrap: Option<Pixels>, window: &Window) -> (Size<Pixels>, Option<Pixels>) {
-        if let Some((_, size, baseline)) = self.measured.iter().find(|(of, ..)| *of == wrap) {
-            return (*size, *baseline);
+        let known = (self.measured.iter()).find(|at| at.wrap == wrap && at.least == self.least);
+        if let Some(known) = known {
+            return (known.size, known.baseline);
         }
         let laid = self.at_width(wrap, window);
         let (size, baseline) = (laid.size, laid.lines.first().map(|line| line.baseline));
-        self.measured.push((wrap, size, baseline));
+        self.measured.push(Tried {
+            wrap,
+            least: self.least,
+            size,
+            baseline,
+        });
         if wrap.is_none_or(|wrap| wrap <= px(0.)) {
             self.laid.retain(|laid| laid.wrap != wrap);
         }
@@ -2924,7 +2947,7 @@ impl Core {
     }
 
     fn drawn(&self) -> Option<&Laid> {
-        (self.laid.iter()).find(|laid| laid.wrap == Some(self.width))
+        (self.laid.iter()).find(|laid| laid.wrap == Some(self.width) && !laid.least)
     }
 
     fn cut(&mut self, lines: usize, window: &Window) {
@@ -2936,7 +2959,8 @@ impl Core {
             self.at_width(Some(width), window);
             return;
         }
-        let Some(at) = (self.laid.iter()).position(|laid| laid.wrap == Some(width)) else {
+        let Some(at) = (self.laid.iter()).position(|laid| laid.wrap == Some(width) && !laid.least)
+        else {
             return;
         };
         self.laid[at].lines.truncate(lines);
@@ -3041,6 +3065,7 @@ impl Element for Inline {
                     AvailableSpace::MinContent => Some(px(0.)),
                     AvailableSpace::MaxContent => None,
                 });
+                core.least = known.width.is_none() && available.width == AvailableSpace::MinContent;
                 let (size, baseline) = core.measure(wrap, window);
                 if let Some(baseline) = baseline {
                     window.report_first_baseline(baseline);
@@ -3099,6 +3124,7 @@ impl Element for Inline {
             }
             core.origin = bounds.origin;
             core.width = bounds.size.width;
+            core.least = false;
             core.at_width(Some(bounds.size.width), window);
             // The lines at the other widths tried are drawn nowhere, and this is kept for as long as it shows.
             core.laid.retain(|laid| laid.wrap == Some(core.width));
