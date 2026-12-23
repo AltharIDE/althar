@@ -71,7 +71,12 @@ pub struct Block {
 struct Inner {
     list: ListState,
     blocks: RefCell<Vec<Block>>,
+    /// Where the thread was as last laid out, for its navigator.
+    place: RefCell<Option<Place>>,
 }
+
+/// Where a thread is, as its navigator says it: the message being read, and whether there is any other place to go.
+pub(crate) type Place = (Option<SharedString>, bool);
 
 /// A thread drawn in part, as its consumer keeps it: the blocks it has and where the person is in them.
 #[derive(Clone)]
@@ -97,6 +102,7 @@ impl Blocks {
         Blocks(Rc::new(Inner {
             list,
             blocks: RefCell::new(Vec::new()),
+            place: RefCell::default(),
         }))
     }
 
@@ -176,6 +182,16 @@ impl Blocks {
     /// The list's own state, for a scrollbar.
     pub fn list(&self) -> &ListState {
         &self.0.list
+    }
+
+    /// Where the thread was as last laid out ([`Self::set_place`]).
+    pub(crate) fn place(&self) -> Option<Place> {
+        self.0.place.borrow().clone()
+    }
+
+    /// Keeps where the thread is as it has just been laid out: whether that is elsewhere than before.
+    pub(crate) fn set_place(&self, place: Place) -> bool {
+        self.0.place.replace(Some(place.clone())) != Some(place)
     }
 
     /// Whether the thread is taller than its view, as last laid out.
@@ -659,6 +675,45 @@ mod tests {
                 .child(VirtualBlocks::new(&thread, draw_block).ending(ending))
                 .into_any_element()
         })
+    }
+
+    /// With its navigator, it comes to rest whatever its view's height, wherever that leaves its messages: a window that
+    /// went on being drawn cost a processor for as long as the thread was open.
+    #[test]
+    fn it_comes_to_rest_with_its_navigator_at_its_bottom() {
+        for height in (300..800).step_by(60) {
+            let mut app = app();
+            let (thread, _) = long_thread(20);
+            let drawn = Rc::new(std::cell::Cell::new(0));
+            let (shown, count) = (thread.clone(), drawn.clone());
+            let cx = open(&mut app, move |_, _| {
+                count.set(count.get() + 1);
+                // As the screens do: what a block holds may have changed.
+                shown.list().remeasure();
+                let blocks = VirtualBlocks::new(&shown, draw_block).ending(ending);
+                div()
+                    .w(px(520.))
+                    .h(px(height as f32))
+                    .child(TaskFace::new("face").blocks(&shown, blocks))
+                    .into_any_element()
+            });
+            let next = |cx: &mut gpui_kit::VisualTestContext| {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+            };
+            for _ in 0..5 {
+                next(cx);
+            }
+            assert!(thread.follows());
+            // As a caret, or a figure in the bar, has it drawn again.
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let before = drawn.get();
+            for _ in 0..10 {
+                next(cx);
+            }
+            assert_eq!(drawn.get(), before, "a view {height} px tall");
+        }
     }
 
     #[test]
