@@ -128,7 +128,13 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
                 .as_str()
                 .context("a node has an id")?
                 .parse()?;
-            let record = recorded.get(&id).with_context(|| {
+            let record = recorded.get(&id);
+            // A line between a menu's items is said to a screen reader and stands for nothing drawn: the case keeps no
+            // separator that can't be focused, as the web's doesn't.
+            if record.is_none() && aria_role == "separator" {
+                continue;
+            }
+            let record = record.with_context(|| {
                 format!("the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)")
             })?;
             let focusable = record.node.supports_action(accesskit::Action::Focus);
