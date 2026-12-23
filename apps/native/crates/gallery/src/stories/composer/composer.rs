@@ -266,6 +266,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         images: now.images.clone(),
         files: now.files.clone(),
         file_note: props.get("fileNote").or(now.note.clone()),
+        stop: props.get("stop"),
     };
 
     let set = |f: fn(&mut Host, SharedString)| {
