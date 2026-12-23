@@ -50,10 +50,8 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Home, the board, the edge and the finder
 
-- The idea over Home's composer turns while the person is in it, and changes at once where Electron's glides.
-- A chat opened again doesn't take the keys (to check).
-- A project tab's dot and Home's count stay lit after Merge until the runtime answers (to check).
-- The finder ranks on the window's own thread, so a large catalog may hold up what is typed (to check).
+- The words of the idea over Home's composer fade in and out as they change; Electron's blur too, which GPUI has none of
+  for a part.
 
 ## Settings and setting up
 
