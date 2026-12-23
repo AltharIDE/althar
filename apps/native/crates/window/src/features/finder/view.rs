@@ -533,6 +533,16 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
     };
     (dialog.on(host))
         .finish(move |dialog| dialog.aria(covers).observe().into_any_element())
+        // `<Dialog.Title>`, in Radix's `VisuallyHidden`: read, and not drawn.
+        .element(
+            div()
+                .id("finder-title")
+                .absolute()
+                .size_0()
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(shown.label),
+        )
         .child(inner)
         .into_any_element()
 }

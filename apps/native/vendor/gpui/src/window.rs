@@ -3531,12 +3531,7 @@ impl Window {
 
     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
-    pub fn focus_next_in(
-        &mut self,
-        container: &FocusHandle,
-        backward: bool,
-        cx: &mut App,
-    ) -> bool {
+    pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
         if !self.focus_enabled {
             return false;
         }
@@ -9512,14 +9507,27 @@ impl Window {
         if !self.a11y.is_active() {
             return;
         }
+        let bounds = self.accessible_bounds(bounds);
+        self.a11y.nodes.push_text(text, bounds);
+    }
+
+    /// A line drawn at `bounds` between two groups, for assistive technology, as `role="separator"` is.
+    pub fn accessible_separator(&mut self, bounds: Bounds<Pixels>) {
+        if self.a11y.is_active() {
+            let mut node = accesskit::Node::new(accesskit::Role::Splitter);
+            node.set_bounds(self.accessible_bounds(bounds));
+            self.a11y.nodes.push_part(node);
+        }
+    }
+
+    fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
         let scale = self.scale_factor();
-        let bounds = accesskit::Rect {
+        accesskit::Rect {
             x0: f64::from(bounds.left().0 * scale),
             y0: f64::from(bounds.top().0 * scale),
             x1: f64::from(bounds.right().0 * scale),
             y1: f64::from(bounds.bottom().0 * scale),
-        };
-        self.a11y.nodes.push_text(text, bounds);
+        }
     }
 
     /// What `prepaint` prepaints is hidden from assistive technology, as `aria-hidden` hides it.

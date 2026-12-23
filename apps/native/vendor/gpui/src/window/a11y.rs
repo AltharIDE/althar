@@ -385,7 +385,7 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
-    /// How many texts each node on the stack holds, which their ids are made of.
+    /// How many texts and other parts with no id each node on the stack holds, which their ids are made of.
     texts: SmallVec<[usize; 16]>,
     /// How many of what is being drawn say they are hidden from assistive technology.
     hidden: usize,
@@ -507,15 +507,23 @@ impl A11yNodeBuilder {
         if self.nodes_stack.iter().any(said) {
             return;
         }
-        let (Some(parent), Some(at)) = (self.ids_stack.last(), self.texts.last_mut()) else {
-            return;
-        };
-        let mut hasher = std::hash::DefaultHasher::default();
-        (parent.0, "text", *at).hash(&mut hasher);
-        *at += 1;
         let mut node = accesskit::Node::new(accesskit::Role::Label);
         node.set_value(text);
         node.set_bounds(bounds);
+        self.push_part(node);
+    }
+
+    /// A node of what has no id, in the current one: known from frame to frame by how many such came before it there.
+    pub(crate) fn push_part(&mut self, node: accesskit::Node) {
+        let (Some(parent), Some(at)) = (self.ids_stack.last(), self.texts.last_mut()) else {
+            return;
+        };
+        if self.hidden > 0 {
+            return;
+        }
+        let mut hasher = std::hash::DefaultHasher::default();
+        (parent.0, "part", *at).hash(&mut hasher);
+        *at += 1;
         self.push_leaf(NodeId(hasher.finish()), node);
     }
 
@@ -807,7 +815,6 @@ fn holds_no_words(role: accesskit::Role) -> bool {
             | EmailInput
             | NumberInput
             | UrlInput
-            | ComboBox
             | EditableComboBox
             | Slider
             | SpinButton
