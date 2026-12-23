@@ -309,6 +309,13 @@ jobs:
         run: >-
           cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
           --test-threads=1
+      # The clipboard as GPUI reads it there, by its own tests (vendor/tests): files as programs copy them now and as they did,
+      # and then what Finder's own Copy leaves.
+      - if: ${{ !cancelled() }}
+        run: python3 vendor/tests/run.py gpui_platform_macos pasteboard
+      - if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: vendor/tests/finder.sh
 
   # What moves with a person from the Electron app: the shipped Electron and the native app open each other's sealed sign-ins,
   # with either's key, against each system's own keyring; and opening at login, turned on, read back from the system and
