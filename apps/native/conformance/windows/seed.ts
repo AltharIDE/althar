@@ -1,7 +1,8 @@
 /*
  * The home both apps are opened on (windows.ts), seeded as a person would fill it, through the desktop's own specs' steps
  * (apps/desktop/e2e/driver/flows.ts) with their fake agents and their fake GitHub: a project with a task that was
- * reviewed, fixed and has its draft pull request, one that kept an artifact, and one that changed several files.
+ * reviewed, fixed and has its draft pull request, one that kept an artifact, one that changed several files, and an
+ * automation, paused.
  *
  * What it says of when is moved three days back once the app is closed, so "3 days ago" is the same however long after
  * one app the other is opened. It is kept in out/windows/seed.tar and put back in the same place before each launch, as
@@ -20,7 +21,7 @@ import { connectGitHub, openFirstProject, say, showPanes, startTask, toConversat
 import { author, repository } from '../../../desktop/tests/repository'
 
 /** Raised when what is seeded changes, so a kept home is seeded again. */
-const SEED_VERSION = 2
+const SEED_VERSION = 4
 
 export const PROJECT = 'kestrel'
 /** Reviewed, a finding fixed, reviewed again, its draft pull request open. */
@@ -29,6 +30,8 @@ export const REVIEWED = 'Add a retry to the checkout call'
 export const DRAWN = 'Sell gift cards'
 /** Its lead's change is several files. */
 export const CHANGED = 'Rate-limit refunds per partner'
+/** An automation, paused: one that is on would be due once what is said of when is moved back. */
+export const AUTOMATED = 'Release notes'
 
 const HOME = join(tmpdir(), 'althar-windows', 'home')
 /** An empty home, for the welcome. */
@@ -94,17 +97,27 @@ const seed = async () => {
     if (worktree === undefined) throw new Error(`No worktree of ${CHANGED}`)
     write(worktree, {
       'src/refunds.ts':
-        'import { limit } from ./limits\n\nexport const refund = async (order: Order) => {\n  if (order.refunded) return\n  await limit(order.partner)\n  await pay(-order.total)\n}\n'.replace(
-          './limits',
-          "'./limits'",
-        ),
+        "import { limit } from './limits'\n\nexport const refund = async (order: Order) => {\n  if (order.refunded) return\n  await limit(order.partner)\n  await pay(-order.total)\n}\n",
       'src/limits.ts':
         'const window = 60_000\n\n/** Ten refunds a minute, for each partner. */\nexport const limit = (partner: string) => take(partner, 10, window)\n',
       'test/limits.test.ts':
         "import { limit } from '../src/limits'\n\ntest('ten a minute', () => expect(limit('kite')).resolves.toBe(true))\n",
     })
-    git(worktree, 'add', '.')
+    // Two commits: what a card says of one is a pixel wider than a narrow one, and the web rounds it either way.
+    git(worktree, 'add', 'src')
     git(worktree, 'commit', '-q', '-m', 'Limit refunds per partner')
+    git(worktree, 'add', '.')
+    git(worktree, 'commit', '-q', '-m', 'Test the limit')
+
+    const views = window.getByRole('radiogroup', { name: 'View' })
+    await views.getByRole('radio', { name: /^Automations/ }).click()
+    await window.getByRole('button', { name: 'New automation' }).click()
+    await window.getByPlaceholder('Name it').fill(AUTOMATED)
+    await window.getByPlaceholder('What should each run do?').fill('Write release notes from what merged since the last ones.')
+    await window.getByRole('button', { name: 'Turn on' }).click()
+    await window.getByRole('switch', { name: 'On' }).click()
+    await expect(window.getByRole('switch', { name: 'On' })).not.toBeChecked()
+    await views.getByRole('radio', { name: 'Tasks' }).click()
 
     await showPanes(window, { conversation: true, board: true })
   } finally {
@@ -119,7 +132,7 @@ const seed = async () => {
       .getByRole('button', { name: new RegExp(`^${PROJECT}`) })
       .first()
       .click()
-    await expect(again.window.getByRole('button', { name: 'Push 1 commit to #2' }).first()).toBeVisible({ timeout: 120_000 })
+    await expect(again.window.getByRole('button', { name: 'Push 2 commits to #2' }).first()).toBeVisible({ timeout: 120_000 })
   } finally {
     await again.close()
   }
