@@ -1017,7 +1017,7 @@ mod tests {
             "{said:?}"
         );
         click(cx, "Keep");
-        harness::gone(cx);
+        harness::after(althar_tokens::EXIT, cx);
         assert!(heard.borrow().dismissed.is_empty());
         assert!(names(cx, Role::Dialog).is_empty());
 

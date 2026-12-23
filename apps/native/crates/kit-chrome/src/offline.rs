@@ -300,12 +300,6 @@ pub(crate) mod harness {
         frame(cx);
     }
 
-    /// Until what was shut is gone: its exit, and the frame after the one that ends it, as a browser takes it away.
-    pub(crate) fn gone(cx: &mut VisualTestContext) {
-        after(althar_tokens::EXIT, cx);
-        after(Duration::from_millis(16), cx);
-    }
-
     /// A press at `at`, down and up, and the frame after it.
     pub(crate) fn click(at: Point<Pixels>, cx: &mut VisualTestContext) {
         cx.simulate_click(at, Modifiers::none());

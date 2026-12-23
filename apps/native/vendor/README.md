@@ -487,7 +487,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 106. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
     going round the window's stops until one was inside, and since patch 97 each one passed was scrolled into view, so the
     page behind moved. `Window::focus_next_in` finds the next one inside before the focus moves.
-107. **Assistive technology is given the words, what can be pressed, and a dialog alone** (`gpui`). Text without an id had
+107. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
+    one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
+    compiled of it for good.
+109. **Assistive technology is given the words, what can be pressed, and a dialog alone** (`gpui`). Text without an id had
     no node, so a screen reader heard the buttons and nothing written between them: `Window::accessible_text` gives the
     words GPUI's text draws, and the kit's own, but in a control whose name says them. What opens by the pointer going
     down, or by its keys, says it can be pressed, and is by its keys, wherever it is scrolled to.

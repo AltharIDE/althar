@@ -406,6 +406,14 @@ pub fn panic(message: String) -> Value {
     json!({})
 }
 
+/// `fault`: the app reads what isn't there, as a fault in it does, which no handler brings it back from.
+pub fn fault() -> ! {
+    let nowhere = std::hint::black_box(std::ptr::without_provenance::<u8>(8));
+    // SAFETY: none: it faults, which is what is asked for.
+    unsafe { nowhere.read_volatile() };
+    std::process::abort()
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
