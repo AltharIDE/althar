@@ -30,7 +30,7 @@ wrong. Two rounds of the worst were taken into the running app on 23 December (`
 or Windows unless said:
 
 - A notification as the system shows it, and Settings › Notifications' state.
-- The lights in a Mac's bar; Quit from the Dock, a logout and a shutdown waiting for the answer.
+- The lights in a Mac's bar.
 - Opened at login on a Mac: no window, and the work goes on.
 - The island round the notch, and hidden while Althar is in front; the sheet over the taskbar; the mark's colour as the
   taskbar's.
@@ -51,8 +51,9 @@ release on the person's own folders, updated into the native package by its own 
 - Settings, light or dark. Spec and package.
 - Text zoom, to the nearest step: 120% becomes 125%. It was lost until 23 December. Spec.
 - Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
-  `scripts/moves/sealing.ts`, on the three systems; a paired workspace itself hasn't been carried through a move.
-- Dictation's model, read from the same folder by the same name. By reading both apps, not tried.
+  `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
+  in the native app as the same device, on Linux with a real keyring.
+- Dictation's model, which isn't downloaded again. Spec, with a stand-in for the model.
 
 **Noticed**
 
@@ -62,8 +63,21 @@ release on the person's own folders, updated into the native package by its own 
 - Windows open where the system puts them, as Electron's did: neither app keeps where a window stood.
 - Words typed in the last seconds before the Electron app quits can be missing. Electron loses them, whichever app opens next.
 
-**Left behind**: Chromium's caches and the pages' cookies (`Partitions`) stay in the window folder; the native app reads neither
-and clears neither. Whether it should is open: with them gone, a person who goes back signs in to those sites again.
+**Going back**, tried with the last release, 0.12.1, installed over the native app:
+
+- It opens no window. The native app's runtime moves the store on (from migration 120 to 129 today), and an older release refuses
+  a store newer than it knows (`DatabaseSchemaTooNew`), saying only that its runtime keeps stopping. The same happens between two
+  Electron releases with a migration between them.
+- With the copy Althar keeps from before the move (`backups/althar-0120-….sqlite` in the profile) put in the store's place, it
+  opens as it was left, its drafts too, without what was done since. No one is told of this there.
+- An Electron app with the same migrations opens on all of it, what was done in the native app too. Spec. So going back works
+  whole only to an Electron release that has every migration the native one has.
+
+**Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
+window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
+`Partitions`: their cookies, storage and caches. After one short use of 0.12.1, on CI, 7 to 13 MB, most of it compiled code and
+graphics caches; how large a person's own grow, `Partitions` above all, wasn't measured. A later step, for the owner to decide:
+once nobody goes back, clear the folders the native app doesn't read.
 
 **Not known**: a Mac's own update from Electron. Squirrel takes only an app signed by the same Developer ID, which no check's
 package has, so the first signed one has to be tried; and with it whether the Mac asks for the microphone, the screen and
@@ -100,14 +114,14 @@ none of the cookies the Electron app kept for pages.
 | `canvases` | 30 | 0 | 0 | 4 |
 | `files` | 8 | 0 | 1 | 1 |
 | `computer` | 24 | 0 | 0 | 1 |
-| `diagnostics` | 21 | 3 | 0 | 2 |
+| `diagnostics` | 24 | 0 | 0 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
 | `places` | 25 | 0 | 0 | 0 |
 | `preferences` | 9 | 0 | 0 | 0 |
 | `report` | 12 | 0 | 0 | 0 |
 | `system` | 15 | 0 | 0 | 2 |
 | `updates` | 8 | 0 | 0 | 0 |
-| all | 491 | 3 | 1 | 33 |
+| all | 494 | 0 | 1 | 33 |
 
 ## boot.ts
 
@@ -267,7 +281,7 @@ none of the cookies the Electron app kept for pages.
 | Keep working in the background offered with a tray or island; closes windows, remembered; Quit forgets it | yes | the tray answer may be stale (edge row) | shell/src/quit/mod.rs:276-338 | asks_without_counts…; e2e quit | Linux, in the app |
 | The waiting update's version said | yes |  | app/src/quitting.rs:76 | quitting.rs test | its unit tests: Linux, macOS, Windows |
 | Last window closed off a Mac: tray, stay or quit; said once in the tray, a click opens (win/linux) | yes |  | shell/src/quit/mod.rs:349-381 | says_once_for_the_profile…; e2e inTray | Linux, in the app |
-| (native only) Dock quit, logout, shutdown wait for the answer | yes | more than Electron | app/src/main.rs:537; gpui patch 59; app/src/signals.rs | app/tests/launch.rs | its unit tests: Linux, macOS, Windows |
+| (native only) Dock quit, logout, shutdown wait for the answer | yes | more than Electron | app/src/main.rs:537; gpui patch 59; app/src/signals.rs | app/tests/launch.rs waits_for_the_person_as_the_system_asks… | the app itself, asked by the system: macOS (the quit event of the Dock and a logout), Windows (the session’s end), on CI |
 | ALTHAR_QUIT_WITHOUT_ASKING / QUIT_UNANSWERED | yes |  | shell/src/quit/mod.rs:166-175 | e2e quit | Linux, in the app |
 
 ### quit/quitWork.ts
@@ -1044,10 +1058,10 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | $exception only: masked, 20 crashes + 10 handled, once each, fatal/error, field allow-list, twice retried, stops with the switch | yes |  | shell/diagnostics/crash_reports.rs:60-645,711 | ut:crash_reports.rs; crashReports.spec; crashes.spec | Linux, in the app |
-| Error's causes (up to 5) and frames sent | partly | A panic is sent with its stack where the program carries its symbols; a packaged one is stripped, so it sends the panic's own place alone. A panic has no causes. Runtime stacks are parsed | shell/diagnostics/crash_reports.rs:241; crashes.rs | ut:crashes.rs; crashReports.spec | Linux, in the app |
+| Error's causes (up to 5) and frames sent | yes | A panic has no causes. A development build's frames are by file and line; a packaged one's by how far into the program each is (`althar-native+0x…`), as it carries no symbols: naming them takes that build's own, which no release step keeps yet | shell/diagnostics/crash_reports.rs:241; crashes.rs | ut:crashes.rs, crash_reports.rs sends_a_packaged_panic_s_stack…; crashReports.spec | Linux, in the app; a packaged one's its unit test |
 | Process gone badly (crashed, oom, abnormal-exit, launch-failed, integrity-failure) reported | yes | By how each process of the app's exited: the runtime, speech, computer use and the pages' helper. No `oom` or `integrity-failure`, which only Chromium tells apart | shell/diagnostics/processes.rs | ut:processes.rs, crash_reports.rs | its unit tests: Linux |
 | "Runtime keeps stopping" report | yes |  | shell/services.rs:440 | ut:services.rs (log line) | its unit tests: Linux, macOS, Windows |
-| Native crash said once next launch; remembered in desktop.json even with the switch off; at most 200 | partly | A marker, not a minidump (no dump on disk), of the app's own process; its helpers' crashes are said at once instead (processes.rs). An abort on Windows leaves none. Electron's old dumps still read | shell/diagnostics/crash_reports.rs:825; crashes.rs | ut:crash_reports.rs, crashes.rs; crashReports.spec | Linux, in the app |
+| Native crash said once next launch; remembered in desktop.json even with the switch off; at most 200 | yes | Accepted: a marker, not a minidump. Electron's minidump never left the computer and only its being there was said, so the person and the report have the same. Of the app's own process; its helpers' crashes are said at once (processes.rs). An abort on Windows, which no program can hear of itself, leaves none. Electron's old dumps still read | shell/diagnostics/crash_reports.rs:825; crashes.rs | ut:crash_reports.rs, crashes.rs; crashReports.spec | Linux, in the app |
 
 ### diagnostics/crashes.ts
 
@@ -1067,7 +1081,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | partly | The engine says how long each took (GPUI patches 89, 103). A press is said by its event and the role of what it was on; a frame without what held it, as there are no scripts to name | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
+| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | yes | Accepted: the engine says how long each took (GPUI patches 89, 103), a press by its event and the role of what it was on. A frame doesn't say what held it: Electron named the script, and there are none | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
 
 ### diagnostics/launch.ts
 

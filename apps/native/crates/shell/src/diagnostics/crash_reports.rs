@@ -938,6 +938,23 @@ mod tests {
     }
 
     #[test]
+    fn sends_a_packaged_panic_s_stack_by_how_far_into_the_program_each_place_is() {
+        let masker = Masker::new(&MaskOptions::default());
+        let mask = |text: &str| masker.mask(text);
+        // As `crashes::stack_here` writes a place in a program that carries no symbols.
+        let thrown = Thrown {
+            name: "panic".into(),
+            message: "called `Option::unwrap()` on a `None` value".into(),
+            stack: "    at althar-native+0x1a2b3c\n    at libc.so.6+0x2a1ca".into(),
+        };
+        let kept = exceptions_of(&exception_list_of(&thrown, false), &mask, None, "/");
+        let places: Vec<&str> = (kept[0]["stacktrace"]["frames"].as_array().unwrap().iter())
+            .map(|frame| frame["filename"].as_str().unwrap())
+            .collect();
+        assert_eq!(places, ["libc.so.6+0x2a1ca", "althar-native+0x1a2b3c"]);
+    }
+
+    #[test]
     fn makes_a_frame_s_file_whole_again_before_masking_it() {
         assert_eq!(
             whole_path("Users/ana/Projects/kestrel/a.js", "/"),
