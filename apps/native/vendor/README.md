@@ -449,6 +449,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 91. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
     out or painted, which is where what goes by a measured size asks for it: after the window changed size, a container
     query or a line cut to its room kept the last size's until something else drew. The next frame draws it now.
+93. **A box is hit as CSS hits one** (`gpui`). Every hitbox under the pointer heard a press, so what floats over a button
+    pressed it too. An element that says so (`pointer_box`) is the only one hit where it is the topmost, with those it
+    stands in (`Window::within_hitbox`), for presses, hover, titles and cursors; the wheel is for what scrolls among them,
+    or else behind, as in Chromium. `pointer_events` lets the pointer through an element and what is in it.
 
 ### What the patches don't do yet
 
