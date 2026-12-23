@@ -13,6 +13,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::picture::Picture,
+    motion::named::names,
     observe::Observe as _,
     primitives::{
         ClickHandler, Field, Opener, Opening, Placement, Pressable, Tooltip, VisuallyHidden,
@@ -219,7 +220,7 @@ impl RenderOnce for BackCrumb {
                         None => shown.clone(),
                         Some(_) => t.rename_named(t.rename, &title).into(),
                     };
-                    let whole = title.clone();
+                    let (whole, shown_as) = (title.clone(), shown.clone());
                     move |inside: El| match level {
                         None => el(&STYLES, "title").tag("span").child(inside),
                         Some(level) => el(&STYLES, "title")
@@ -238,6 +239,7 @@ impl RenderOnce for BackCrumb {
                                 .aria_level(level as usize)
                                 .aria_label(name.clone()))
                             .observed()
+                            .element(names(&shown_as))
                             .child(inside),
                     }
                 };

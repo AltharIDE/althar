@@ -1744,6 +1744,8 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// Whether a redraw was asked for as the window was drawn: the next frame, once this one is done.
+    refresh_once_drawn: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -3151,6 +3153,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            refresh_once_drawn: false,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -3406,6 +3409,8 @@ impl Window {
                 }
                 None => self.refresh_whole(),
             }
+        } else {
+            self.refresh_whole();
         }
     }
 
@@ -3414,6 +3419,9 @@ impl Window {
         if self.invalidator.not_drawing() {
             self.refreshing = true;
             self.invalidator.set_dirty(true);
+        } else {
+            // Asked for as the frame is laid out or painted, by what goes by a size only then known: the next frame.
+            self.refresh_once_drawn = true;
         }
     }
 
@@ -4347,8 +4355,8 @@ impl Window {
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
+            self.refresh_whole();
         }
-        self.refresh_whole();
     }
 
     /// The size of an em for the base font of the application. Adjusting this value allows the
@@ -4969,7 +4977,7 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
-        if self.focus != focus_before_listeners {
+        if mem::take(&mut self.refresh_once_drawn) || self.focus != focus_before_listeners {
             self.refresh_whole();
         }
         self.needs_present.set(true);
@@ -8234,6 +8242,7 @@ impl Window {
             return;
         }
 
+        let focus = self.focus_generation;
         if event.is::<crate::MouseDownEvent>() {
             self.scrolls_by_key.press_starts();
         }
@@ -8264,6 +8273,18 @@ impl Window {
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
         if event.is::<crate::MouseDownEvent>() {
+            // Pressed where nothing takes the focus, what had it lets go of it, as in a browser. What takes it, or means
+            // to leave it where it is, prevents the default; and a window is moved by its bar with the focus kept.
+            let moves_the_window = (self.rendered_frame.window_control_hitboxes.iter())
+                .any(|(_, hitbox)| self.mouse_hit_test.ids.contains(&hitbox.id));
+            if cx.propagate_event
+                && !self.default_prevented
+                && self.focus.is_some()
+                && self.focus_generation == focus
+                && !moves_the_window
+            {
+                self.blur(cx);
+            }
             self.scrolls_by_key.pressed(self.focus_generation);
         }
 
@@ -10280,6 +10301,49 @@ mod tests {
         WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
         prelude::FluentBuilder as _, px, size,
     };
+
+    /// What is as wide as its room was measured to be the frame before, as a container query is.
+    struct Measured {
+        width: Rc<Cell<Pixels>>,
+        drawn: Rc<Cell<Pixels>>,
+    }
+
+    impl Render for Measured {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl crate::IntoElement {
+            self.drawn.set(self.width.get());
+            let width = self.width.clone();
+            div().size_full().child(
+                canvas(
+                    move |bounds, window, _| {
+                        if width.replace(bounds.size.width) != bounds.size.width {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_redraw_asked_for_as_the_window_is_drawn_comes_after_it(cx: &mut TestAppContext) {
+        let drawn = Rc::new(Cell::new(px(0.)));
+        let (_, cx) = cx.add_window_view({
+            let drawn = drawn.clone();
+            move |_, _| Measured {
+                width: Rc::default(),
+                drawn,
+            }
+        });
+        for width in [px(900.), px(400.)] {
+            cx.simulate_resize(size(width, px(300.)));
+            cx.run_until_parked();
+            // The next frame, which a platform draws of a window that asks for one.
+            cx.update(|_, _| {});
+            assert_eq!(drawn.get(), width);
+        }
+    }
 
     #[gpui::test]
     async fn test_focus_handle_release(cx: &mut TestAppContext) {

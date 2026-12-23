@@ -511,6 +511,11 @@ pub trait Host {
         None
     }
 
+    /// The address an editor's own icon is drawn from, by the editor's id, where this computer has one to draw.
+    fn editor_picture(&self, _editor: &str) -> Option<String> {
+        None
+    }
+
     /// The icons offered now.
     fn app_icons(&self) -> Vec<AppIconChoice> {
         Vec::new()

@@ -4,6 +4,8 @@
 pub mod clone_into;
 #[cfg(feature = "views")]
 pub mod entries;
+#[cfg(feature = "views")]
+pub mod fork_offer;
 pub mod model;
 #[cfg(feature = "views")]
 pub mod page_view;

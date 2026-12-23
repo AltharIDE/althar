@@ -11,8 +11,8 @@ use std::{
 use gpui_kit::{
     AnyElement, AnyTooltip, App, AppContext as _, Bounds, Context, Element, ElementId, Global,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
-    LayoutId, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollEvent, SharedString, Styled as _, Task, Window, WindowId, div, point, px,
+    LayoutId, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Refineable as _,
+    Render, ScrollEvent, SharedString, Styled as _, Task, Window, WindowId, div, point, px,
 };
 
 use crate::{
@@ -29,6 +29,8 @@ const FOR: Duration = Duration::from_secs(10);
 const UNDER: f32 = 18.;
 /// How wide they are at the most, before they wrap.
 const WIDEST: f32 = 400.;
+/// The room on either side of them.
+const PAD: f32 = 7.;
 
 static LEFT_OUT: AtomicBool = AtomicBool::new(false);
 
@@ -74,19 +76,38 @@ fn put_away(window: &mut Window, cx: &mut App) {
 
 struct Words(SharedString);
 
+/// How wide the widest line of `words` is in `kind`, none of them wrapped.
+fn widest_line(words: &str, kind: Type, window: &Window) -> Pixels {
+    let mut text = window.text_style();
+    text.refine(div().type_style(kind).text_style());
+    let size = text.font_size.to_pixels(window.rem_size());
+    (words.lines())
+        .map(|line| {
+            let run = text.to_run(line.len());
+            (window.text_system())
+                .shape_line(line.to_owned().into(), size, &[run], None)
+                .width
+        })
+        .fold(px(0.), Pixels::max)
+}
+
 impl Render for Words {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.theme().tokens;
+        let kind = Type::new(400., 11.5, Line::Times(1.4), Family::Sans);
+        // GPUI lays a tooltip out as narrow as it goes, which would wrap the words at each letter: they say how wide
+        // they are, up to the widest.
+        let wide = widest_line(&self.0, kind, window).ceil() + px(2. * (PAD + 1.));
         div()
-            .max_w(px(WIDEST))
-            .px(px(7.))
+            .w(wide.min(px(WIDEST)))
+            .px(px(PAD))
             .py(px(4.))
             .rounded(px(5.))
             .border_1()
             .border_color(colour(tokens.line_2))
             .bg(colour(tokens.float))
             .shadow_md()
-            .type_style(Type::new(400., 11.5, Line::Times(1.4), Family::Sans))
+            .type_style(kind)
             .text_color(colour(tokens.t_1))
             .child(self.0.clone())
     }

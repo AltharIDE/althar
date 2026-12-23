@@ -57,6 +57,12 @@ pub struct Here {
     began: Cell<Option<Instant>>,
 }
 
+/// The end-to-end tests' stand-in for a runtime that never serves (`ALTHAR_NO_RUNTIME`): the window's failure screen, at
+/// once. Only in a build with their hooks.
+fn never_connects() -> bool {
+    cfg!(feature = "test-hooks") && std::env::var("ALTHAR_NO_RUNTIME").is_ok_and(|on| on == "1")
+}
+
 impl Here {
     pub fn new(runtime: Arc<Runtime>, workspaces: Rc<Workspaces>, launch: Launch) -> Rc<Here> {
         let connected = workspaces.add(HERE, true);
@@ -171,7 +177,10 @@ impl Here {
         let thread = std::thread::Builder::new()
             .name("althar-window-connect".into())
             .spawn(move || {
-                let _ = said.send_blocking(open_connection(&runtime));
+                let _ = said.send_blocking(match never_connects() {
+                    true => Err(Unopened::NotServed),
+                    false => open_connection(&runtime),
+                });
             });
         if let Err(error) = thread {
             eprintln!("the window can't connect to the runtime: {error}");

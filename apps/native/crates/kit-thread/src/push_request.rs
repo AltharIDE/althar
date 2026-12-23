@@ -153,8 +153,10 @@ impl RenderOnce for PushRequest {
         let name = match &on_open {
             Some(on) => {
                 let on = on.clone();
-                el(&STYLES, "where").tag("button").styling(
+                // Its class is the link's own, under its hover: laid over it, it would keep its ink from it.
+                El::new().tag("button").styling(
                     LinkButton::new(child("open"), wher.clone())
+                        .class(&STYLES, "where")
                         .aria_label(t.open_label(&wher))
                         .on_click(move |_, window, cx| on(window, cx)),
                 )
@@ -315,7 +317,7 @@ mod tests {
         use std::cell::Cell;
 
         use super::*;
-        use crate::harness::{app, attr, find, node, open, page, press, text_of, with_role};
+        use crate::harness::{after, app, attr, find, node, open, page, press, text_of, with_role};
         use gpui_kit::{AnyElement, ParentElement as _, VisualTestContext};
 
         const WHERE: &str = "PR #106";
@@ -394,6 +396,34 @@ mod tests {
             );
             press(Role::Button, &t.push_label(2., WHERE), cx);
             assert_eq!(pushes.get(), 1);
+        }
+
+        /// Where it pushes darkens under the pointer where it opens, as the kit's link does, over its class's ink.
+        #[test]
+        fn where_it_opens_darkens_under_the_pointer() {
+            let mut app = app();
+            let cx = open(&mut app, |_, _| {
+                (div().w(px(600.)))
+                    .child(PushRequest::new("push", props(commits())).on_open(|_, _| {}))
+                    .into_any_element()
+            });
+            let t = words().kit.thread.push_request;
+            let link = node(Role::Button, &t.open_label(WHERE), cx);
+            let ink = |cx: &mut VisualTestContext| {
+                page(cx);
+                cx.update(|window, _| {
+                    (althar_kit::observe::painted_text(window).into_iter())
+                        .find(|line| line.text == WHERE)
+                        .map(|line| line.color)
+                })
+                .expect("where it pushes")
+            };
+            let rest = ink(cx);
+            cx.simulate_mouse_move(link.bounds.center(), None, gpui_kit::Modifiers::none());
+            after(std::time::Duration::from_secs(1), cx);
+            after(std::time::Duration::from_secs(1), cx);
+            let over = ink(cx);
+            assert!(over.l < rest.l, "{over:?} {rest:?}");
         }
 
         /// Its button and its list's last line count the commits it doesn't list.

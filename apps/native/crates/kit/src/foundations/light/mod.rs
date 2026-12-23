@@ -22,7 +22,8 @@ use althar_tokens::{CubicBezier, motion::spring_easing};
 use gpui_kit::{
     App, Bounds, Corners, Element, ElementId, Global, GlobalElementId, Hsla, InspectorElementId,
     IntoElement, LayoutId, LoopPose, ParentElement, Pixels, Refineable, RenderImage, RenderOnce,
-    Rgba, SharedString, Style, StyleRefinement, Styled, Window, div, point, px, relative, size,
+    Rgba, SharedString, Style, StyleRefinement, Styled, Window, div, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 
 pub use columns::{
@@ -733,20 +734,36 @@ impl RenderOnce for LightFrame {
                             .left(relative(((column.left - width / 2.) / 100.) as f32))
                             .w(relative((width / 100.) as f32))
                             .h(relative(height as f32))
-                            .child(div().relative().size_full().left(px(lean as f32)).child(
-                                Picture::canvas(
-                                    column_svg(column, Some(&live), dark),
-                                    picture::WIDTH,
-                                    picture::HEIGHT,
-                                ),
-                            ))
+                            .child(
+                                div()
+                                    .relative()
+                                    .size_full()
+                                    .left(px(lean as f32))
+                                    .child(Picture::canvas(
+                                        column_svg(column, Some(&live), dark),
+                                        picture::WIDTH,
+                                        picture::HEIGHT,
+                                    ))
+                                    .sized_part("column"),
+                            )
                     }),
             )
-            .child(div().absolute().inset_0().opacity(self.grain).child(Grain {
-                strength: grain,
-                stretch: 1.,
-                tall: 0.62,
-            }))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(self.grain)
+                    // It takes some milliseconds to make, which the first frame, where none of it shows, doesn't wait for.
+                    .when(self.grain > 0., |held| {
+                        held.child(Grain {
+                            strength: grain,
+                            stretch: 1.,
+                            tall: 0.62,
+                        })
+                    })
+                    .part("grain"),
+            )
+            .part("light")
     }
 }
 

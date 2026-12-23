@@ -18,7 +18,7 @@ use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Refineable, RenderOnce, Role, SharedString,
+    MouseDownEvent, ParentElement, Refineable, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, StyleRefinement, Styled, WeakFocusHandle, Window, div, point,
     prelude::FluentBuilder as _, px,
 };
@@ -49,9 +49,9 @@ type OnEscapeKey = Rc<dyn Fn(&mut EscapeKey, &mut Window, &mut App)>;
 /// Where focus goes as it closes, when what opened it is gone.
 type GivesFocusTo = Rc<dyn Fn(&mut Window, &mut App) -> Option<FocusHandle>>;
 
-/// How far up a tall dialog's buttons reach over what scrolls: their box (12 over a 30px button, 18 under it) less
-/// the 18 it reaches into the dialog's padding.
-const UNDER: f32 = 42.;
+/// How far up a tall dialog's buttons reach over what scrolls, which goes on to the dialog's foot: their box, 12 over a
+/// 30px button and 18 under it.
+const UNDER: f32 = 60.;
 
 /// What a story's JSON gives a dialog, beside its children, actions and handlers.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -403,7 +403,7 @@ impl RenderOnce for Dialog {
             ),
         };
 
-        let theme = cx.theme().tokens;
+        let theme = super::retheme::page(cx);
         let viewport = window.viewport_size();
         let words = &words().kit.primitives.dialog;
         let heading = div()
@@ -451,6 +451,15 @@ impl RenderOnce for Dialog {
         // `.tall .actions { position: sticky }`: a tall dialog with buttons keeps them in sight, over its foot, as
         // what is above them scrolls.
         let stuck = props.tall && !self.actions.is_empty();
+        let scrolled = window
+            .use_keyed_state((id.clone(), "scrolled"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        // The bar runs down beside them too, and they end where what is above them does.
+        let beside = match stuck && scrolled.max_offset().y > px(0.) {
+            true => cx.scrollbar_room(),
+            false => px(0.),
+        };
         let actions = (!self.actions.is_empty()).then(|| {
             div()
                 .flex()
@@ -463,6 +472,7 @@ impl RenderOnce for Dialog {
                         .pt(px(12.))
                         .pb(px(18.))
                         .mb(px(-18.))
+                        .mr(beside)
                         .bg(colour(theme.paper))
                 })
                 .children(self.actions)
@@ -517,8 +527,8 @@ impl RenderOnce for Dialog {
                 .child(drawn)
         });
         dialog = match stuck {
-            // The head and body scroll from the top to under the buttons, which are drawn over them (`UNDER`: the
-            // buttons' box less the padding it reaches into), and their margin above them scrolls too.
+            // The head and body scroll from the top to under the buttons, which are drawn over them (`UNDER`:
+            // their box), and their margin above them scrolls too.
             true => dialog.overflow_hidden().child(
                 div()
                     .id((id.clone(), "scroll"))
@@ -526,6 +536,7 @@ impl RenderOnce for Dialog {
                     .flex_col()
                     .min_h(px(0.))
                     .overflow_y_scroll()
+                    .track_scroll(&scrolled)
                     .mb(px(-UNDER))
                     // Out to the dialog's own edges, which are what cuts what scrolls: a control's focus ring at the
                     // end of a row stays whole.
@@ -692,6 +703,40 @@ mod tests {
             .into_iter()
             .find(|node| node.node.role() == role && node.node.label() == Some(name))
             .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    /// A tall dialog's buttons end where the fields above them do, whether a scrollbar takes room beside those or not.
+    #[test]
+    fn a_tall_dialogs_buttons_end_where_its_fields_do() {
+        use gpui_kit::{ScrollbarLook, Scrollbars, Styled as _, div};
+        for (tall, beside) in [(100., false), (4000., true)] {
+            let mut app = app();
+            app.update(|cx| {
+                cx.set_scrollbars(Some(Scrollbars {
+                    look: Some(ScrollbarLook::Classic),
+                    size: gpui_kit::ScrollbarSize::Auto,
+                    color: gpui_kit::ScrollbarColor {
+                        thumb: gpui_kit::black(),
+                        track: gpui_kit::white(),
+                    },
+                }));
+            });
+            let cx = open(&mut app, move |_, _| {
+                Dialog::new("dialog", "Report a problem", |_, _| {})
+                    .tall(true)
+                    .child(Field::area("field").aria_label("What happened"))
+                    .child(div().h(px(tall)))
+                    .actions([crate::primitives::Button::new("send", "Send").into_any_element()])
+                    .into_any_element()
+            });
+            after(Duration::from_millis(400), cx);
+            let mut end = |role, name| named(role, name, cx).bounds.right();
+            let send = end(accesskit::Role::Button, "Send");
+            let field = end(accesskit::Role::MultilineTextInput, "What happened");
+            assert_eq!(send, field, "{tall}");
+            let dialog = end(accesskit::Role::Dialog, "Report a problem");
+            assert_eq!(dialog - send > px(24.), beside);
+        }
     }
 
     fn value(name: &str, cx: &mut VisualTestContext) -> String {

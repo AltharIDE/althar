@@ -1,6 +1,6 @@
 //! A part of a component drawn again only when what it is drawn from isn't the same: a row of a long list, a card, a
 //! block of a thread. The rest of the frames it comes from the last one (GPUI's `kept`, vendor/README.md, patch
-//! 91), so the pointer over one row, or a switch turned in it, costs that row.
+//! 92), so the pointer over one row, or a switch turned in it, costs that row.
 //!
 //! [`kept`] takes a key: everything the part reads that isn't a GPUI entity, compared by `PartialEq`. What reaches the part
 //! from around it is compared for it ([`Around`]): the elements it stands in and beside, whose classes, attributes, states
