@@ -31,8 +31,7 @@ What a person loses or meets, first; each line has its row below.
 3. A report made with no runtime names no agents.
 4. The window's slow frames, the processes that stopped and half the startup marks aren't in `main.log`, and a process
    other than the runtime that dies isn't reported.
-5. A page's file inputs show the system's picker without the kinds of file they take, and a run's preview for a
-   workspace elsewhere is a blank window where the page engine isn't there.
+5. A page's file inputs show the system's picker without the kinds of file they take.
 6. On a Mac: a notch on a screen added later, a season's icon, some of the Edit menu, the sheet on a second screen.
 7. In computer use, a minimized window of Althar's still blocks where it stood; on X11 a change of screens stops nothing.
 8. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
@@ -55,7 +54,7 @@ none of the cookies the Electron app kept for pages.
 | `ipc` | 2 | 0 | 0 | 3 |
 | `workspaces` | 77 | 1 | 1 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
-| `browser` | 94 | 21 | 4 | 6 |
+| `browser` | 118 | 1 | 0 | 6 |
 | `canvases` | 22 | 8 | 0 | 4 |
 | `files` | 6 | 1 | 2 | 1 |
 | `computer` | 21 | 3 | 0 | 1 |
@@ -66,7 +65,7 @@ none of the cookies the Electron app kept for pages.
 | `report` | 10 | 2 | 0 | 0 |
 | `system` | 10 | 3 | 2 | 2 |
 | `updates` | 7 | 1 | 0 | 0 |
-| all | 413 | 66 | 16 | 33 |
+| all | 435 | 47 | 13 | 33 |
 
 ## boot.ts
 
@@ -633,7 +632,7 @@ none of the cookies the Electron app kept for pages.
 | navigation verdict, sign-in in a frame left alone | yes |  | web/src/guards.rs:19, wired web-helper/src/schemes.rs:402 | rules; live:a_page_beside_the_conversation_goes_only_where_the_guards_let_it; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | pop-up: web page in same view, sign-in outside, else refused | yes |  | web/src/guards.rs:34, wired web-helper/src/cef_page.rs:482 | rules:opens_a_pop_ups…; same live test; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | one permission only: sanitized clipboard write | yes | by CEF default, not by this fn; every prompt that reaches the handler is denied | web/src/guards.rs:71 (used only by tests); actual refusal cef_page.rs:614,641 | rules:gets_writing…; live:what_a_page_copies_is_on_the_system_s_clipboard… | engine alone: Linux, macOS, Windows |
-| line says what a refused permission was | partly | notifications and geolocation are denied by CEF's Alloy runtime before the handler, so NO line appears (web/src/lib.rs note, live test comment); plain `midi` (non-sysex) not mapped; host is the page's own, not the requesting frame's (beside.rs:1052) | web/src/guards.rs:76, wired cef_page.rs:631,658 | rules:says_what_a_refused_request…; live guards test asserts denial only; e2e browser (camera only) | Linux, in the app; engine alone: Linux, macOS, Windows |
+| line says what a refused permission was | yes | the requesting frame's host; a document asks for notifications and MIDI once, as Chromium has it, where Electron said each time | web/src/guards.rs; cef_page.rs PagePermissions | rules:says_what_a_refused_request…; live guards test (notifications, location, MIDI, clipboard); e2e browser (camera). The screen: none | Linux, in the app; engine alone on Linux: not run on macOS or Windows since |
 | download offered to browser only when from a web address | yes |  | web/src/guards.rs:100, wired cef_page.rs:590 | rules:keeps_no_download…; live guards test | engine alone: Linux, macOS, Windows |
 | blocked file: link read from console, said under the bar | yes | any frame's message counts (Electron: top frame only) | web/src/guards.rs:109, wired beside.rs:1095 | rules:hears_a_file_link…; live:the_person_s_bar_moves…; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 
@@ -711,10 +710,10 @@ none of the cookies the Electron app kept for pages.
 | "The page stopped" when its renderer dies, with Reload | yes |  | beside.rs:1060 handles it; nothing sends it | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | (native only) the whole helper dies | yes |  | beside.rs state, person_move | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
 | download refused, named, "Download in your browser" | yes |  | cef_page.rs on_before_download | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
-| HID, serial, USB, Bluetooth choosers answered with none | partly | no explicit handler; relies on CEF Alloy offering no chooser (not verified) |  | none | nowhere |
+| HID, serial, USB, Bluetooth choosers answered with none | yes | the engine offers none | none needed | live guards test (HID, serial, USB; Bluetooth isn't there on Linux) | engine alone on Linux: not run on macOS or Windows since |
 | page asking to stay (beforeunload) as the PERSON leaves: page's to stop | yes |  | cef_page.rs on_before_unload_dialog; beside.rs works | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
 | same as an AGENT leaves: left, and the agent told | yes |  | cef_page.rs:554; beside.rs:972; driven.rs:332 | e2e leadDrivesPage | Linux, in the app |
-| alert/confirm/prompt answered by the person | yes | drawn in the page, a prompt with its field | web-view/src/lib.rs:922-972, 305 | live:a_dialog_holds_the_page…; e2e pagePrompt, leadDrivesPage (an agent’s answer) | Linux, in the app |
+| alert/confirm/prompt answered by the person | yes | drawn in the page; a prompt has a field, which Electron, with no `prompt()`, never had | web-view/src/lib.rs; beside.rs watch | live:a_dialog_holds_the_page…; e2e pagePrompt, leadDrivesPage (agent's answer). A dialog open before its view: none | Linux, in the app; engine alone: Linux, macOS, Windows |
 | back, forward, reload, stop from the bar; clears failed/gone line | yes | also clears `preview` | beside.rs:748 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
 | keys in the page: ⌘/Ctrl+R, F5, ⌘[ ], Alt+arrows, ⌘L | yes |  | web-view/src/pane.rs:107,588 | pane.rs unit; e2e browser | Linux, in the app |
 | ⇧⌘C (comment) and ⇧⌘D (dictate) from inside the page | yes | left to the window's own shortcuts | web-view/src/lib.rs:882 | pane.rs unit | its unit tests: Linux, macOS, Windows |
@@ -731,7 +730,7 @@ none of the cookies the Electron app kept for pages.
 | page's own address / download opened in the browser | yes |  | beside.rs:800; pane.rs:634 | live:the_person_s_bar…; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | line dismissed; cleared by a new page | yes |  | beside.rs:794,951 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
 | close: cookies go where kept "until the page closes" | yes | folder removed 2 s later unless reopened | beside.rs:818 | live:a_page_s_cookies_go_as_it_closes… | engine alone: Linux, macOS, Windows |
-| clear one owner's cookies and storage, then reload | partly | needs an open page; clears cookies, cache, and storage of sites in althar-sites.json, not HTTP auth cache | beside.rs:850,871 | live:clearing_a_page_clears… | engine alone: Linux, macOS, Windows |
+| clear one owner's cookies and storage, then reload | yes | storage goes by the sites its pages showed (althar-sites.json); the names and passwords given to sites go too, which nothing tests | beside.rs clear, forgets | live:clearing_a_page_clears… | engine alone on Linux: not run on macOS or Windows since |
 | Settings › Browser: clear every page's cookies (clearAll) | yes |  | window/src/host.rs:371 default `None` | live:clearing_a_page… | engine alone on Linux: not run on macOS or Windows since |
 | quit: clears where kept until quit | yes |  | beside.rs:234; app/src/main.rs:1198 | live:a_page_s_cookies_go… | engine alone: Linux, macOS, Windows |
 | start: clears what a quit cut short left | yes |  | beside.rs:218 | none | nowhere |
@@ -741,7 +740,7 @@ none of the cookies the Electron app kept for pages.
 | states of open pages for a window opened later | yes | window reads the keeper directly | app/src/pages.rs:417 | e2e browser | Linux, in the app |
 | preview progress: files counted, told every 10 | yes |  | beside.rs:1037; pane.rs:254 | pane.rs unit; live:a_page_reaches_a_run… | engine alone: Linux, macOS, Windows |
 | failed script or stylesheet of a worker run said | yes |  | beside.rs:1030 | live:a_page_reaches_a_run… | engine alone: Linux, macOS, Windows |
-| file inputs show the system picker (Chromium's own in Electron) | partly | `accept` filters and folder inputs not passed on | web/src/web.rs:330,493; web-view/src/lib.rs:386 | live:a_file_input_pressed… | engine alone: Linux, macOS, Windows |
+| file inputs show the system picker (Chromium's own in Electron) | partly | the picker isn't told the kinds of file (`accept`): GPUI's takes none | web/src/web.rs chooses, gives_folder; web-view/src/lib.rs | live:a_file_input_pressed… (a file, several, a folder) | engine alone on Linux: not run on macOS or Windows since |
 | page_state | yes | but see asleep row | driven.rs:528 | live:the_runtime_s_page_calls… | engine alone: Linux, macOS, Windows |
 | page_open: guards, waits for load, offered to the window, words | yes |  | driven.rs opening | live:an_agent_drives…; e2e leadDrivesPage. The second wait and a sign-in that wakes: none | Linux, in the app; engine alone: Linux, macOS, Windows |
 | page_move, with no earlier/later page said | yes |  | driven.rs:389 | live:an_agent_drives…; e2e leadDrivesPage | Linux, in the app; engine alone: Linux, macOS, Windows |
@@ -807,7 +806,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | one tunnel a run, per owner, closed with the last page | yes |  | web/src/tunnels/mod.rs:104,146 | tunnels units | its unit tests: Linux, macOS, Windows |
-| secret goes only with the tunnel's own page or where Althar sent it (30 s) | partly | "sent" is read from CEF's transition type; a page's own history.back() to a tunnel counts as sent | tunnels/mod.rs:187; schemes.rs:337,390 | tunnels unit; live:a_page_reaches_a_run… | engine alone: Linux, macOS, Windows |
+| secret goes only with the tunnel's own page or where Althar sent it (30 s) | yes |  | tunnels/mod.rs carries; schemes.rs on_before_browse; cef_page.rs `moved` | tunnels unit; live:a_page_reaches_a_run… | engine alone on Linux: not run on macOS or Windows since |
 | every tunnel closed at quit | not needed | sockets go with the process | none explicit |  |  |
 
 ### browser/workerPreviewLoopback.ts
@@ -820,7 +819,7 @@ none of the cookies the Electron app kept for pages.
 | bodyless read retried once | yes |  | loopback.rs:713 | loop:tries_a_read_once_more…, tries_again_a_module… | its unit tests: Linux, macOS, Windows |
 | WebSocket joined | yes |  | loopback.rs:906 | loop:joins_a_websocket…; live | engine alone: Linux, macOS, Windows |
 | reason page in words, in light or dark | yes | dark depends on the colour scheme row below | loopback.rs:233 | loop:says_why… | its unit tests: Linux, macOS, Windows |
-| older workspace: page read whole | partly | only for a workspace elsewhere; this computer's returns none | loopback.rs:731; app/src/tunnels.rs:137 | loop:reads_a_page_whole… | its unit tests: Linux, macOS, Windows |
+| older workspace: page read whole | yes | this computer's workspace is always the app's own release, which has the sockets | loopback.rs:731; app/src/tunnels.rs:137 | loop:reads_a_page_whole… | its unit tests: Linux, macOS, Windows |
 
 ### browser/workerPreviewTransport.ts
 
@@ -832,7 +831,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| run's window for a workspace elsewhere: 1080×740, max 4, brought forward, confined to its run, nothing kept | partly | with no engine its window is blank | app/src/previews.rs:85; web-helper/src/pages.rs:214 | live:a_preview_reaches_its_own_run…; e2e none | engine alone: Linux, macOS, Windows |
+| run's window for a workspace elsewhere: 1080×740, max 4, brought forward, confined to its run, nothing kept | yes | with no engine for the computer its window says so, which nobody has seen | app/src/previews.rs:85; web-helper/src/pages.rs:214 | live:a_preview_reaches_its_own_run…; e2e none | engine alone: Linux, macOS, Windows |
 | closes with its workspace's window | yes |  | app/src/previews.rs:142; windows.rs:779 | none | nowhere |
 | spared from language reload | not needed | no renderer reload |  |  |  |
 
