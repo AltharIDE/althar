@@ -1,7 +1,6 @@
 //! What a builder reads a component's props with, and the nodes it is given to draw (React's `ReactNode`: a string, a
 //! number, an element, an array of them, a `Fragment`, or nothing).
 
-use althar_kit::primitives::ProblemWords;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -157,14 +156,6 @@ impl<'a> Props<'a> {
                 let part = if inline { div().flex() } else { div() };
                 Some(part.children(nodes).into_any_element())
             }
-        }
-    }
-
-    /// A `ReactNode` prop said as a problem's words: words, broken as the problem breaks them, or what a story drew.
-    pub fn problem(&self, key: &str) -> Option<ProblemWords> {
-        match self.str(key) {
-            Some(said) => Some(said.to_owned().into()),
-            None => self.node(key).map(Into::into),
         }
     }
 

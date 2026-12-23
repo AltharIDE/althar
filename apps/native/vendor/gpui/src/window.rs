@@ -810,10 +810,10 @@ impl HitboxId {
 }
 
 impl HitboxId {
-    /// Checks if the hitbox with this ID is currently hovered. Returns `false` during keyboard
-    /// input modality so that keyboard navigation suppresses hover highlights. Except when handling
-    /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
-    /// events or paint hover styles.
+    /// Checks if the hitbox with this ID is currently hovered: whether the pointer is over it, a key
+    /// pressed since or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this
+    /// is typically what you want when determining whether to handle mouse events or paint hover
+    /// styles.
     ///
     /// See [`Hitbox::is_hovered`] for details.
     pub fn is_hovered(self, window: &Window) -> bool {
@@ -825,25 +825,7 @@ impl HitboxId {
     /// [`Self::is_hovered`], with nothing drawn by the answer.
     pub(crate) fn is_hovered_now(self, window: &Window) -> bool {
         // If this hitbox has captured the pointer, it's always considered hovered
-        if window.captured_hitbox == Some(self) {
-            return true;
-        }
-        if window.last_input_modality == InputModality::Keyboard {
-            return false;
-        }
-        self.hit_test(window)
-    }
-
-    /// Checks if the hitbox with this ID is currently hovered, regardless of the last
-    /// input modality used.
-    ///
-    /// See [`HitboxId::is_hovered`] for more details.
-    pub(crate) fn is_hovered_ignoring_last_input(self, window: &Window) -> bool {
-        // If this hitbox has captured the pointer, it's always considered hovered
-        if window.captured_hitbox == Some(self) {
-            return true;
-        }
-        self.hit_test(window)
+        window.captured_hitbox == Some(self) || self.hit_test(window)
     }
 
     fn hit_test(self, window: &Window) -> bool {
@@ -898,15 +880,13 @@ pub(crate) struct HitboxPlace {
 }
 
 impl Hitbox {
-    /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
-    /// so that keyboard navigation suppresses hover highlights. Except when handling
-    /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
-    /// events or paint hover styles.
+    /// Checks if the hitbox is currently hovered: whether the pointer is over it, a key pressed since
+    /// or not, as a browser's `:hover` has it. Except when handling `ScrollEvent`, this is typically
+    /// what you want when determining whether to handle mouse events or paint hover styles.
     ///
     /// This can return `false` even when the hitbox contains the mouse, if a hitbox in front of
     /// this sets `HitboxBehavior::BlockMouse` (`InteractiveElement::occlude`) or
-    /// `HitboxBehavior::BlockMouseExceptScroll` (`InteractiveElement::block_mouse_except_scroll`),
-    /// or if the current input modality is keyboard (see [`Window::last_input_was_keyboard`]).
+    /// `HitboxBehavior::BlockMouseExceptScroll` (`InteractiveElement::block_mouse_except_scroll`).
     ///
     /// Handling of `ScrollEvent` should typically use `should_handle_scroll` instead.
     /// Concretely, this is due to use-cases like overlays that cause the elements under to be
@@ -1299,11 +1279,9 @@ impl Frame {
             .rev()
             .fold_while(None, |style, request| match request.hitbox_id {
                 None => Done(Some(request.style)),
-                Some(hitbox_id) => Continue(style.or_else(|| {
-                    hitbox_id
-                        .is_hovered_ignoring_last_input(window)
-                        .then_some(request.style)
-                })),
+                Some(hitbox_id) => Continue(
+                    style.or_else(|| hitbox_id.is_hovered_now(window).then_some(request.style)),
+                ),
             })
             .into_inner()
     }
@@ -8275,9 +8253,7 @@ impl Window {
         self.window_profiler.begin_input(event.kind_name());
         self.press_came(&event, cx);
         let update_count_before = self.invalidator.update_count();
-        // Track input modality for focus-visible styling and hover suppression.
-        // Hover is suppressed during keyboard modality so that keyboard navigation
-        // doesn't show hover highlights on the item under the mouse cursor.
+        // Track input modality for focus-visible styling. Hover doesn't go by it: it stays through typing.
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
@@ -10177,6 +10153,21 @@ impl Window {
             pressed_button: None,
         });
         let _ = self.dispatch_event(event, cx);
+    }
+
+    /// How many states elements have used in this frame so far.
+    pub(crate) fn states_used(&self) -> usize {
+        self.next_frame.accessed_element_states.len()
+    }
+
+    /// The states used since [`Self::states_used`] gave `from`.
+    pub(crate) fn states_used_since(&self, from: usize) -> Vec<(GlobalElementId, TypeId)> {
+        self.next_frame.accessed_element_states[from..].to_vec()
+    }
+
+    /// Keeps states for another frame, whose elements aren't in this one.
+    pub(crate) fn keep_states(&mut self, states: &[(GlobalElementId, TypeId)]) {
+        (self.next_frame.accessed_element_states).extend_from_slice(states);
     }
 
     #[inline(never)]
