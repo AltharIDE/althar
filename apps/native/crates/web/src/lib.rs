@@ -74,6 +74,7 @@
 //!   makes a key from the Mac's own key code and AppKit's characters, which the helper fills in, and leaves
 //!   Command+C and its kin to the app, which the helper carries out on the frame with the focus ([`mac_keys`]).
 
+pub mod accepts;
 pub mod accessible;
 mod acting;
 pub mod addresses;

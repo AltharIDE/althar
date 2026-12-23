@@ -228,8 +228,10 @@ impl Element for Moved {
         let (whole, rest) = self.moved(bounds, window.scale_factor());
         let origin = self.origin_in(bounds, whole);
         let (scale, child) = (self.scale, &mut self.child);
-        Moved::painted(scale, rest, origin, window, |window| {
-            child.paint(window, cx)
+        window.with_paint_corner(bounds.origin + whole, |window| {
+            Moved::painted(scale, rest, origin, window, |window| {
+                child.paint(window, cx)
+            })
         });
     }
 }

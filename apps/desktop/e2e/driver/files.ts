@@ -28,14 +28,14 @@ const freePort = () =>
   })
 
 /** Launches the app on `home` as every spec does, with a way into what its viewer draws. */
-export const launchWithFiles = async (home: string): Promise<{ app: App; files: Files }> => {
+export const launchWithFiles = async (home: string, env: Record<string, string> = {}): Promise<{ app: App; files: Files }> => {
   if (appKind() === 'electron') {
-    const app = await launch(home)
+    const app = await launch(home, env)
     return { app, files: { shownIn: (panel) => Promise.resolve(locatorOf(panel)), close: async () => {} } }
   }
   // Chromium's own debugging, which the helper has only where it is built with its test hooks.
   const port = await freePort()
-  const app = await launch(home, { ALTHAR_WEB_DEVTOOLS_PORT: String(port) })
+  const app = await launch(home, { ...env, ALTHAR_WEB_DEVTOOLS_PORT: String(port) })
   let browser: Browser | undefined
   const files: Files = {
     shownIn: async (panel, file) => {

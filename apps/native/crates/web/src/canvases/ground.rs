@@ -80,6 +80,7 @@ impl Chip {
 }
 
 /// What the ground is started with.
+#[derive(Clone)]
 pub struct Laid {
     /// `overlay/ground.js`.
     pub script: String,
