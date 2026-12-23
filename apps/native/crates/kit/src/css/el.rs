@@ -3155,15 +3155,23 @@ impl Build {
                 offset => snapped(offset.abs(), window.scale_factor()).copysign(offset),
             };
             // Its corners as they are drawn, each its own: the consumer's, where it sets them.
-            let refined = self.parts[at].refine.as_ref().and_then(|refine| {
-                match refine.corner_radii.top_left? {
+            let part_at = at;
+            let refined = |at: usize| {
+                let set = &self.parts[part_at].refine.as_ref()?.corner_radii;
+                match [
+                    set.top_left,
+                    set.top_right,
+                    set.bottom_right,
+                    set.bottom_left,
+                ][at]?
+                {
                     gpui_kit::AbsoluteLength::Pixels(radius) => Some(f32::from(radius)),
                     gpui_kit::AbsoluteLength::Rems(_) => None,
                 }
-            });
+            };
             // A square corner stays square, however far out the ring is.
             let corner = |at: usize| {
-                let radius = refined.or_else(|| css.radius[at].and_then(|len| len.px(font)));
+                let radius = refined(at).or_else(|| css.radius[at].and_then(|len| len.px(font)));
                 match radius.unwrap_or(0.) {
                     0. => px(0.),
                     radius => px((radius + offset + width).max(0.)),
@@ -3176,15 +3184,13 @@ impl Build {
                 .rounded_bl(corner(3));
             ring.style().border_style = css.extra.outline_line;
             // Round a corner that is a share of its box, the same share of the ring's: a circle's ring is a circle.
-            if refined.is_none() {
-                let share = |at: usize| match css.radius[at] {
-                    Some(Len::Percent(share)) => Some(Some(share)),
-                    _ => None,
-                };
-                let shares = &mut ring.style().corner_shares;
-                (shares.top_left, shares.top_right) = (share(0), share(1));
-                (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
-            }
+            let share = |at: usize| match css.radius[at] {
+                Some(Len::Percent(share)) if refined(at).is_none() => Some(Some(share)),
+                _ => None,
+            };
+            let shares = &mut ring.style().corner_shares;
+            (shares.top_left, shares.top_right) = (share(0), share(1));
+            (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
             match scrolls {
                 true => over.push(ring.into_any_element()),
                 false => held.push(ring.into_any_element()),
@@ -3355,7 +3361,7 @@ impl Build {
                     made: Cell::new(0),
                 })),
                 focus: None,
-                hears: css.extra.pointer_events,
+                hears: hears(&css),
                 child: component(dress),
             }
             .into_any_element(),
@@ -4095,6 +4101,12 @@ struct Dress<'a> {
     held: Vec<AnyElement>,
 }
 
+/// Whether the pointer reaches an element with `css`, where it says. A script's pointer shows on nothing
+/// ([`crate::control::unfelt_pointer`]), so what takes it only as it is hovered would never say it does: it is given to it.
+fn hears(css: &Css) -> Option<bool> {
+    (css.extra.pointer_events).filter(|hears| *hears || !crate::control::unfelt())
+}
+
 impl Dress<'_> {
     fn on<E: Styled + ParentElement + InteractiveElement>(self, host: E) -> E {
         let host = self.heard(host);
@@ -4119,10 +4131,11 @@ impl Dress<'_> {
             || css.extra.z_index.flatten().is_some()
             || self.look.drawn_apart()
             || css.margin.iter().any(pulled);
-        let host = host.pointer_box(covers);
-        match css.extra.pointer_events {
-            Some(hears) => host.pointer_events(hears),
-            None => host,
+        match hears(css) {
+            // A script's press is given to the element itself, whatever it says; it covers nothing all the same.
+            None if css.extra.pointer_events == Some(false) => host.pointer_box(false),
+            None => host.pointer_box(covers),
+            Some(hears) => host.pointer_box(covers).pointer_events(hears),
         }
     }
 
@@ -7554,35 +7567,46 @@ mod tests {
         assert_eq!(drawn(cx), (rest, unlit));
     }
 
-    /// An outline follows each corner of its box, and a square one stays square however far out the ring is.
+    /// An outline follows each corner of its box, the consumer's where it sets one, and a square one stays square however
+    /// far out the ring is.
     #[cfg(feature = "test-support")]
     #[test]
     fn an_outline_follows_each_corner() {
-        let mut app = app();
-        let cx = open(&mut app, |_, _| {
-            El::new()
-                .style("width", "100px")
-                .style("height", "40px")
-                .style("border-radius", "10px 10px 0 0")
-                .style("outline", "2px solid #f00")
-                .style("outline-offset", "3px")
-                .into_any_element()
-        });
-        let quads = cx.update(|window, _| window.painted_quads());
-        let ring = (quads.iter())
-            .find(|quad| quad.border_widths.top.as_f32() > 0.)
-            .expect("the ring");
-        let scale = cx.update(|window, _| window.scale_factor());
-        let corners = ring.corner_radii.map(|radius| radius.as_f32() / scale);
-        assert_eq!(
-            [
-                corners.top_left,
-                corners.top_right,
-                corners.bottom_right,
-                corners.bottom_left
-            ],
-            [15., 15., 0., 0.]
-        );
+        // A split button's end: its corners are the consumer's on one side alone.
+        let end = StyleRefinement::default().rounded_l_none();
+        for (given, corners) in [
+            (StyleRefinement::default(), [15., 15., 0., 0.]),
+            (end, [0., 15., 0., 0.]),
+            (
+                StyleRefinement::default().rounded_br(px(4.)),
+                [15., 15., 9., 0.],
+            ),
+        ] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                El::new()
+                    .style("width", "100px")
+                    .style("height", "40px")
+                    .style("border-radius", "10px 10px 0 0")
+                    .style("outline", "2px solid #f00")
+                    .style("outline-offset", "3px")
+                    .refine(&given)
+                    .into_any_element()
+            });
+            let quads = cx.update(|window, _| window.painted_quads());
+            let ring = (quads.iter())
+                .find(|quad| quad.border_widths.top.as_f32() > 0.)
+                .expect("the ring");
+            let scale = cx.update(|window, _| window.scale_factor());
+            let drawn = ring.corner_radii.map(|radius| radius.as_f32() / scale);
+            let drawn = [
+                drawn.top_left,
+                drawn.top_right,
+                drawn.bottom_right,
+                drawn.bottom_left,
+            ];
+            assert_eq!(drawn, corners);
+        }
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on
