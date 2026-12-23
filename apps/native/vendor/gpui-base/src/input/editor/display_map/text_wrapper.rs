@@ -77,8 +77,8 @@ fn measured_wrap_boundaries(
         .grapheme_indices(true)
         .map(|(ix, grapheme)| ix + grapheme.len())
         .collect();
-    let opportunities: Vec<usize> = unicode_linebreak::linebreaks(text)
-        .map(|(ix, _)| ix)
+    let opportunities: Vec<usize> = gpui::line_break_opportunities(text)
+        .into_iter()
         .filter(|ix| ends.binary_search(ix).is_ok())
         .collect();
     let mut result = Vec::new();
@@ -231,9 +231,10 @@ fn measured_wrap_ranges(
     } = scratch;
     let ends = GraphemeEnds::new(text, ends);
     opportunities.clear();
+    // As a browser breaks a line, and GPUI the text beside it: "a/b" and "a|b" stay whole.
     opportunities.extend(
-        unicode_linebreak::linebreaks(text)
-            .map(|(ix, _)| ix)
+        gpui::line_break_opportunities(text)
+            .into_iter()
             .filter(|&ix| ends.contains(ix)),
     );
     let opportunities = opportunities.as_slice();

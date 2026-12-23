@@ -162,7 +162,9 @@ function Row({ p, t, ways }: { p: ProjectListItem; t: ProjectListText; ways: Row
     <>
       <ProjectMark seed={p.project.seed} ink={p.project.ink} size={30} quiet={quiet} className={s.mark} />
       <span className={s.words}>
-        <span className={s.name}>{p.project.name}</span>
+        <span dir="auto" className={s.name}>
+          {p.project.name}
+        </span>
         {said && <span className={s.said}>{said}</span>}
       </span>
       {p.yours > 0 ? (
