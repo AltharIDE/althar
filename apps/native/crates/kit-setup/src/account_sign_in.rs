@@ -191,6 +191,7 @@ pub struct AccountSignIn {
     on_back: Option<Do>,
     on_done: Option<Say>,
     on_cancel: Option<Do>,
+    checking: Option<SharedString>,
 }
 
 macro_rules! handler {
@@ -227,7 +228,15 @@ impl AccountSignIn {
             on_back: None,
             on_done: None,
             on_cancel: None,
+            checking: None,
         }
+    }
+
+    /// What it says while it checks a sign-in that isn't a key's, in place of the kit's words (the web's
+    /// `text.checking`): an agent that connects to its host says so.
+    pub fn checking_said(mut self, said: impl Into<SharedString>) -> AccountSignIn {
+        self.checking = Some(said.into());
+        self
     }
 
     /// Hears the way chosen.
@@ -363,7 +372,7 @@ impl RenderOnce for AccountSignIn {
             }),
             AccountSignInStep::Checking { key } => Some(match key {
                 true => said.checking_key.into(),
-                false => said.checking(&agent).into(),
+                false => (self.checking.clone()).unwrap_or_else(|| said.checking(&agent).into()),
             }),
             AccountSignInStep::Same { name } => Some(said.same(name).into()),
             AccountSignInStep::Named { who, .. } => who.clone(),
@@ -1181,6 +1190,23 @@ mod tests {
         assert_eq!(
             field(cx).expect("the name's field").node.value(),
             Some("Work")
+        );
+    }
+
+    #[test]
+    fn says_what_checking_does_in_the_words_it_is_given() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            AccountSignIn::new("s", props(json!({ "kind": "checking" }), json!({})))
+                .checking_said("Connecting elsewhere…")
+                .into_any_element()
+        });
+        frame(cx);
+        let said = painted(cx);
+        assert!(
+            said.iter()
+                .any(|line| line.contains("Connecting elsewhere…")),
+            "{said:?}"
         );
     }
 }

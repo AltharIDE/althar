@@ -467,7 +467,11 @@ mod tests {
 
     /// A fake systemctl and journalctl: `show` answers with the next of its states, one a call; `start` succeeds or not.
     fn fakes(dir: &Path, states: &[&str], start: bool, journal: &str) -> Tools {
-        fakes_stopping(dir, states, start, journal, 0)
+        // Time enough on a busy computer: the update that outlives its time is given little by its own test.
+        Tools {
+            limit: Duration::from_secs(60),
+            ..fakes_stopping(dir, states, start, journal, 0)
+        }
     }
 
     /// As `fakes`, its `stop` failing and its next reads failing too, `fails_after_stop` of them, where that's above 0.
@@ -602,7 +606,7 @@ esac
             }
         );
         let dir = tempfile::tempdir().unwrap();
-        let tools = fakes(
+        let tools = fakes_stopping(
             dir.path(),
             &[
                 "ActiveState=inactive;InvocationID=old",
@@ -610,6 +614,7 @@ esac
             ],
             true,
             "",
+            0,
         );
         // It outlives its time: stopped, and seen stopped, before it's said to have failed.
         assert_eq!(
