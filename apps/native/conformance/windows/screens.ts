@@ -86,6 +86,33 @@ const projectSettings = (section: string): Screen => ({
   },
 })
 
+/**
+ * What a press opens over a screen: a menu, a popover or a dialog, pressed by the name `press` has where it shows, and put
+ * away by Escape.
+ */
+const over = (name: string, what: string, from: (app: App) => Promise<void>, press: string | RegExp, role: 'menu' | 'dialog'): Screen => ({
+  name,
+  what,
+  on: 'seeded',
+  open: async (app) => {
+    await from(app)
+    const button = app.window.getByRole('button', { name: press, exact: typeof press === 'string' }).filter({ visible: true })
+    await button.first().click()
+    await expect(app.window.getByRole(role).filter({ visible: true }).first()).toBeVisible()
+  },
+  close: escape(),
+})
+
+const view =
+  (name: string) =>
+  async ({ window }: App) => {
+    await project(window)
+    await window
+      .getByRole('radiogroup', { name: 'View' })
+      .getByRole('radio', { name: new RegExp(`^${name}`) })
+      .click()
+  }
+
 const SETTINGS = [
   'agents',
   'mcp-servers',
@@ -121,6 +148,24 @@ export const SCREENS: ReadonlyArray<Screen> = [
     open: async ({ window }) => {
       await project(window)
       await window.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Artifacts' }).click()
+    },
+  },
+  { name: 'project--automations', what: 'A project’s automations, with none yet', on: 'seeded', open: view('Automations') },
+  {
+    name: 'project--artifact',
+    what: 'An artifact in its room',
+    on: 'seeded',
+    open: async (app) => {
+      await view('Artifacts')(app)
+      await app.window
+        .getByRole('button', { name: /Store screens/ })
+        .filter({ visible: true })
+        .first()
+        .click()
+      await expect(app.window.getByRole('button', { name: 'Back to Artifacts' })).toBeVisible()
+    },
+    close: async ({ window }) => {
+      await window.getByRole('button', { name: 'Back to Artifacts' }).click()
     },
   },
   { name: 'task--thread', what: 'A task’s conversation', on: 'seeded', open: face(REVIEWED, /Conversation/) },
@@ -206,6 +251,15 @@ export const SCREENS: ReadonlyArray<Screen> = [
     },
     close: escape(),
   },
+  over('menus--coordinator-model', 'Who the coordinator runs on', panes(true, false), /^Coordinator: /, 'dialog'),
+  over('menus--microphone', 'The microphones, from the composer', panes(true, false), 'Choose the microphone', 'menu'),
+  over('menus--branch', 'The branch tasks work toward', panes(true, true), 'main', 'dialog'),
+  over('menus--run', 'What the project runs', panes(true, true), 'Run', 'dialog'),
+  over('menus--machine', 'How busy this computer is', panes(true, true), /^CPU /, 'dialog'),
+  over('menus--task-more', 'The menu of a task’s header', face(REVIEWED, /Conversation/), 'More for this task', 'menu'),
+  over('menus--task-parts', 'A task’s parts', face(REVIEWED, /Conversation/), /^Parts, /, 'dialog'),
+  over('menus--task-lead', 'Who leads a task', face(REVIEWED, /Conversation/), /^Lead: /, 'dialog'),
+  over('menus--ship-route', 'How far Ship goes', face(CHANGED, /Outputs/), 'How far it goes', 'menu'),
   {
     name: 'dialogs--connect-a-workspace',
     what: 'Connect a workspace',
@@ -231,6 +285,14 @@ export const SCREENS: ReadonlyArray<Screen> = [
   },
   ...PROJECT_SECTIONS.map(projectSettings),
   ...SETTINGS.map(settings),
+  {
+    name: 'news--althar',
+    what: 'What’s new in Althar',
+    on: 'seeded',
+    open: async ({ window }) => {
+      await window.go('#/althar')
+    },
+  },
   // The last: its tab stays, with a mark of its own.
   {
     name: 'project--new',

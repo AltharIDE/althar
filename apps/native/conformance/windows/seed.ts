@@ -79,8 +79,8 @@ const seed = async () => {
 
     await startTask(window, DRAWN, '[lead:artifact] [lead:finish]')
     await window
+      .getByRole('article', { name: DRAWN })
       .getByRole('button', { name: /Open task/ })
-      .last()
       .click()
     await toConversation(window)
     await expect(window.getByRole('figure').filter({ hasText: 'Store screens' }).getByText(/^v1/)).toBeVisible({ timeout: 120_000 })
@@ -107,10 +107,21 @@ const seed = async () => {
     git(worktree, 'commit', '-q', '-m', 'Limit refunds per partner')
 
     await showPanes(window, { conversation: true, board: true })
-    // Its card kept as it is, not as it was before the commit.
-    await expect(window.getByText('1 commit not shipped').first()).toBeVisible({ timeout: 120_000 })
   } finally {
     await app.close()
+  }
+  // Its board works out a card's commits again as it is read, and Home reads the card as it was kept: opened once more on
+  // the board, both say what was committed since.
+  const again = await launchElectron(HOME, ENV, {})
+  try {
+    await again.window
+      .getByRole('navigation', { name: 'Projects' })
+      .getByRole('button', { name: new RegExp(`^${PROJECT}`) })
+      .first()
+      .click()
+    await expect(again.window.getByRole('button', { name: 'Push 1 commit to #2' }).first()).toBeVisible({ timeout: 120_000 })
+  } finally {
+    await again.close()
   }
 }
 
