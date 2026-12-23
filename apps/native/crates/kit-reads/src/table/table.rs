@@ -425,9 +425,13 @@ impl RenderOnce for Table {
             }
             let mut inner = El::new().style("min-width", "0");
             if fixed {
+                // It is cut at the cell's edge, past its padding, which a letter and its "…" may reach into.
+                let padding = if props.flat { 18 } else { 12 };
                 inner = inner
                     .style("overflow", "hidden")
-                    .style("text-overflow", "ellipsis");
+                    .style("text-overflow", "ellipsis")
+                    .style("padding-right", format!("{padding}px"))
+                    .style("margin-right", format!("-{padding}px"));
             }
             el = el.on(host).observed().child((cell.fill)(inner));
             if phase < 2 {

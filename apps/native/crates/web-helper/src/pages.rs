@@ -90,6 +90,12 @@ fn quit_if_done() {
 /// How long the helper, told to end, waits for its pages to close and their cookies to be kept.
 const ENDS: i64 = 3_000;
 
+wrap_completion_callback! {
+    struct Forgot;
+
+    impl CompletionCallback {}
+}
+
 wrap_task! {
     struct End;
 
@@ -351,10 +357,14 @@ fn make(making: Making, context: &mut RequestContext) {
 /// The page a line is about, where it is about one.
 fn page_in(message: &ToHelper) -> Option<PageId> {
     match message {
-        ToHelper::Open { .. } | ToHelper::Respond { .. } | ToHelper::Quit => None,
+        ToHelper::Open { .. }
+        | ToHelper::Respond { .. }
+        | ToHelper::Rest { .. }
+        | ToHelper::Quit => None,
         ToHelper::Resize { page, .. }
         | ToHelper::Navigate { page, .. }
         | ToHelper::Move { page, .. }
+        | ToHelper::ForgetSignIns { page }
         | ToHelper::Working { page, .. }
         | ToHelper::Mouse { page, .. }
         | ToHelper::Accessible { page, .. }
@@ -366,6 +376,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Text { page, .. }
         | ToHelper::Focus { page, .. }
         | ToHelper::Shown { page, .. }
+        | ToHelper::Muted { page }
         | ToHelper::Devtools { page, .. }
         | ToHelper::Answer { page, .. }
         | ToHelper::Chosen { page, .. }
@@ -437,6 +448,7 @@ fn handle(message: ToHelper) {
                 fell: Mutex::new(None),
                 ways: Mutex::new(ways),
                 sent: Mutex::new(None),
+                moved: AtomicBool::new(false),
                 working: AtomicBool::new(false),
                 setting_out: Mutex::default(),
                 stands_at: Mutex::default(),
@@ -488,12 +500,21 @@ fn handle(message: ToHelper) {
                 frame.load_url(Some(&text(&url)));
             }
         }),
-        ToHelper::Move { page, to } => with_page(page, |browser, _| match to.as_str() {
-            "back" => browser.go_back(),
-            "forward" => browser.go_forward(),
-            "reload" => browser.reload(),
-            "stop" => browser.stop_load(),
-            _ => {}
+        ToHelper::Move { page, to } => with_page(page, |browser, shared| {
+            shared.moved.store(to != "stop", Ordering::SeqCst);
+            match to.as_str() {
+                "back" => browser.go_back(),
+                "forward" => browser.go_forward(),
+                "reload" => browser.reload(),
+                "stop" => browser.stop_load(),
+                _ => {}
+            }
+        }),
+        ToHelper::ForgetSignIns { page } => with_page(page, |browser, _| {
+            if let Some(context) = browser.host().and_then(|host| host.request_context()) {
+                // CEF calls back whatever it is given, none too.
+                context.clear_http_auth_credentials(Some(&mut Forgot::new()));
+            }
         }),
         ToHelper::Mouse {
             page,
@@ -676,6 +697,7 @@ fn handle(message: ToHelper) {
         }),
         ToHelper::Focus { page, focused } => host(page, |host| host.set_focus(i32::from(focused))),
         ToHelper::Shown { page, shown } => host(page, |host| host.was_hidden(i32::from(!shown))),
+        ToHelper::Muted { page } => host(page, |host| host.set_audio_muted(1)),
         ToHelper::Devtools { page, message } => host(page, |host| {
             host.send_dev_tools_message(Some(message.as_bytes()));
         }),
@@ -684,9 +706,11 @@ fn handle(message: ToHelper) {
             status,
             headers,
             body,
+            length,
         } => {
-            crate::schemes::respond(request, status, headers, body);
+            crate::schemes::respond(request, status, headers, body, length);
         }
+        ToHelper::Rest { request, body } => crate::schemes::rest(request, body),
         ToHelper::Answer {
             page,
             accept,

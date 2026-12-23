@@ -43,6 +43,8 @@ pub struct Previews {
     wants: async_channel::Sender<Wanted>,
     tunnels: RefCell<HashMap<String, Arc<Tunnels>>>,
     open: RefCell<Vec<Open>>,
+    /// Those whose window is opening, by workspace and run: a second press opens no second one.
+    coming: RefCell<Vec<(String, String)>>,
     next: Cell<u64>,
 }
 
@@ -61,6 +63,7 @@ impl Previews {
             wants,
             tunnels: RefCell::default(),
             open: RefCell::default(),
+            coming: RefCell::default(),
             next: Cell::new(0),
         })
     }
@@ -95,7 +98,9 @@ impl Previews {
             let _ = window.update(cx, |_, window, _| window.activate_window());
             return true;
         }
-        if self.open.borrow().len() >= LIMIT {
+        let coming = (workspace.to_owned(), target.launch_id.clone());
+        let full = self.open.borrow().len() + self.coming.borrow().len() >= LIMIT;
+        if full || self.coming.borrow().contains(&coming) {
             return true;
         }
         let number = self.next.get();
@@ -122,17 +127,25 @@ impl Previews {
             cx.new(|cx| Preview::new(address, ways, held, cx))
         });
         let (this, workspace) = (Rc::downgrade(self), workspace.to_owned());
-        cx.spawn(async move |_| match opening.await {
-            Ok((window, _)) => {
-                if let Some(this) = this.upgrade() {
-                    this.open.borrow_mut().push(Open {
-                        workspace,
-                        launch: target.launch_id,
-                        window,
-                    });
-                }
+        self.coming.borrow_mut().push(coming.clone());
+        cx.spawn(async move |_| {
+            let opened = opening.await;
+            let this = this.upgrade();
+            if let Some(this) = &this {
+                this.coming.borrow_mut().retain(|one| *one != coming);
             }
-            Err(error) => eprintln!("a preview didn't open: {error}"),
+            match opened {
+                Ok((window, _)) => {
+                    if let Some(this) = this {
+                        this.open.borrow_mut().push(Open {
+                            workspace,
+                            launch: target.launch_id,
+                            window,
+                        });
+                    }
+                }
+                Err(error) => eprintln!("a preview didn't open: {error}"),
+            }
         })
         .detach();
         true
@@ -237,6 +250,17 @@ impl Render for Preview {
             self.title = said.to_owned();
             window.set_window_title(&self.title);
         }
-        div().size_full().bg(white()).children(self.page.clone())
+        let Some(page) = self.page.clone() else {
+            return div()
+                .size_full()
+                .bg(white())
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .text_size(px(13.))
+                .child(pages::no_engine());
+        };
+        div().size_full().bg(white()).child(page)
     }
 }

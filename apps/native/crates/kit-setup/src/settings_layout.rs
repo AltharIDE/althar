@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     css::{Module, el},
-    primitives::{Heading, HeadingLevel},
+    primitives::{Heading, HeadingLevel, Provide},
 };
 use althar_words::words;
 use gpui_kit::{
@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::{
     said::Said,
-    setting_parts::{InSettingsPage, SettingInfo},
+    setting_parts::{InSection, InSettingsPage, SettingInfo},
 };
 
 static STYLES: Module = Module::new("setup/SettingsLayout/SettingsLayout.module.css");
@@ -228,7 +228,7 @@ impl RenderOnce for SettingsLayout {
                             .element(measuring(kept.clone(), |kept| &kept.main)),
                     ),
             );
-        InSettingsPage::scrolled(kept.scroll.clone(), page)
+        InSettingsPage::scrolled(kept.scroll.clone(), Provide::new(Rc::new(InSection), page))
     }
 }
 

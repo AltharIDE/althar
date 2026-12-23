@@ -119,6 +119,7 @@ impl RenderOnce for MergeLine {
                     .on(div()
                         .id(child(name))
                         .role(Role::Link)
+                        .tab_index(0)
                         .aria_label(format!("{label} {}", t.new_tab))
                         .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                     .observed()

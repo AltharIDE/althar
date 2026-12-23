@@ -291,7 +291,7 @@ pub fn resolve(
     };
     let agent = match pseudo {
         Some(_) => &[][..],
-        None => agent(tree, node),
+        None => agent(tree, node, media),
     };
     // The colour it inherits: its parent's, and its own for its pseudo-element.
     let inherited = match pseudo {
@@ -369,12 +369,19 @@ pub fn resolve(
 
 /// What the browser's own sheet declares of `node`, weaker than every rule: the lists' (`html.css`): a list's
 /// margins (none in another list), its padding for its markers and its markers' type, by how deep it is in lists,
-/// and its items' `display: list-item`.
-fn agent(tree: &Tree, node: u32) -> &'static [(&'static str, &'static str)] {
+/// and its items' `display: list-item`. And a link's: `-webkit-link` and its line, the colour lighter where the page's
+/// `color-scheme` is dark, as the kit's dark theme sets it.
+fn agent(tree: &Tree, node: u32, media: &Media) -> &'static [(&'static str, &'static str)] {
     let lists = |tag: &str| matches!(tag, "ul" | "ol" | "menu" | "dir");
     let tag = &*tree.node(node).tag;
     if tag == "li" {
         return &[("display", "list-item")];
+    }
+    if tag == "a" && tree.node(node).attr("href").is_some() {
+        return match media.dark() {
+            true => &[("color", "#9e9eff"), ("text-decoration", "underline")],
+            false => &[("color", "#0000ee"), ("text-decoration", "underline")],
+        };
     }
     if !lists(tag) {
         return &[];

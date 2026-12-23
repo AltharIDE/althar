@@ -219,6 +219,7 @@ impl IssueDraft {
                     .on(div()
                         .id(named(&id, "key"))
                         .role(Role::Link)
+                        .tab_index(0)
                         .aria_label(format!("{} {}", issue.key, text.new_tab))
                         .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
                     .observed()
