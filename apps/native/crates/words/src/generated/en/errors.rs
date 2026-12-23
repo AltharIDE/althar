@@ -892,6 +892,25 @@ pub(crate) const ERRORS: Errors = Errors {
                 issue_assigned: "When an issue is assigned to me",
             },
             issue_labeled: crate::generated::en::errors::work::work_schedule_issue_labeled,
+            only: crate::generated::en::errors::work::work_schedule_only,
+            filter: crate::generated::en::errors::work::work_schedule_filter,
+            fields: ErrorsWorkScheduleFields {
+                title: "its title",
+                author: "its author",
+                source: "its branch",
+                target: "the branch it goes into",
+                check: "a failed check",
+                comment: "the comment",
+                commenter: "who commented",
+                label: "its label",
+            },
+            matches: ErrorsWorkScheduleMatches {
+                contains: crate::generated::en::errors::work::work_schedule_matches_contains,
+                excludes: crate::generated::en::errors::work::work_schedule_matches_excludes,
+                is: crate::generated::en::errors::work::work_schedule_matches_is,
+                is_not: crate::generated::en::errors::work::work_schedule_matches_is_not,
+                matches: crate::generated::en::errors::work::work_schedule_matches_matches,
+            },
             in_line: crate::generated::en::errors::work::work_schedule_in_line,
         },
         screenshot_note: ErrorsWorkScreenshotNote {
@@ -2306,14 +2325,49 @@ pub(crate) mod work {
         format!("Every hour at :{}", minute)
     }
 
+    /// `errors.work.schedule.filter`
+    pub(crate) fn work_schedule_filter(field: &str, compared: &str) -> String {
+        format!("{} {}", field, compared)
+    }
+
     /// `errors.work.schedule.inLine`
     pub(crate) fn work_schedule_in_line(said: &str) -> String {
         format!("{}{}", ((js::char_at(said, 0.0)).as_str()).to_lowercase(), js::slice(said, 1.0, None))
     }
 
     /// `errors.work.schedule.issueLabeled`
-    pub(crate) fn work_schedule_issue_labeled(label: &str) -> String {
-        format!("When an issue is labelled “{}”", label)
+    pub(crate) fn work_schedule_issue_labeled(label: &str, r#match: &str) -> String {
+        if r#match == "is" { format!("When an issue is labelled “{}”", label) } else { if r#match == "contains" { format!("When an issue gets a label that contains “{}”", label) } else { format!("When an issue gets a label that matches /{}/", label) } }
+    }
+
+    /// `errors.work.schedule.matches.contains`
+    pub(crate) fn work_schedule_matches_contains(value: &str) -> String {
+        format!("contains “{}”", value)
+    }
+
+    /// `errors.work.schedule.matches.excludes`
+    pub(crate) fn work_schedule_matches_excludes(value: &str) -> String {
+        format!("doesn’t contain “{}”", value)
+    }
+
+    /// `errors.work.schedule.matches.is`
+    pub(crate) fn work_schedule_matches_is(value: &str) -> String {
+        format!("is “{}”", value)
+    }
+
+    /// `errors.work.schedule.matches.isNot`
+    pub(crate) fn work_schedule_matches_is_not(value: &str) -> String {
+        format!("isn’t “{}”", value)
+    }
+
+    /// `errors.work.schedule.matches.matches`
+    pub(crate) fn work_schedule_matches_matches(value: &str) -> String {
+        format!("matches /{}/", value)
+    }
+
+    /// `errors.work.schedule.only`
+    pub(crate) fn work_schedule_only(event: &str, filters: &[&str]) -> String {
+        format!("{}, if {}", event, crate::formats::EN_GB.list(filters, ListType::Conjunction))
     }
 
     /// `errors.work.screenshotsRefused.no_pictures`

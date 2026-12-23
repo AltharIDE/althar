@@ -493,8 +493,13 @@ export const threadReads = (
       // A small change's card opens its thread, where the person meets it first: read from the task, so it is current.
       const card = page.before === undefined ? yield* smallChangeOfThread(threadId) : undefined
       const all = [...(card === undefined ? [] : [card]), ...shown.flatMap((item) => (item === undefined ? [] : [item]))]
-      return { items: all, earlier, turns: yield* turnsOf(all) }
+      return { items: all, earlier, turns: yield* page.limit === 0 ? newestTurnsOf(threadId) : turnsOf(all) }
     })
+
+  const turnTimeOf = (row: { readonly id: string; readonly timings: string | null }): Array<TurnTime> => {
+    const timings = timingsFrom(row.timings)
+    return timings === null ? [] : [{ id: row.id, ...timings }]
+  }
 
   /** Where the time went of each turn the items came in, that kept it (sessions/turns/times.ts). */
   const turnsOf = (items: ReadonlyArray<ThreadItem>) =>
@@ -504,10 +509,17 @@ export const threadReads = (
       const sql = yield* SqlClient.SqlClient
       const rows = yield* sql<{ id: string; timings: string | null }>`
         SELECT id, timings FROM turn_deliveries WHERE id IN ${sql.in(ids)} AND timings IS NOT NULL`
-      return rows.flatMap((row): Array<TurnTime> => {
-        const timings = timingsFrom(row.timings)
-        return timings === null ? [] : [{ id: row.id, ...timings }]
-      })
+      return rows.flatMap(turnTimeOf)
+    })
+
+  /** Of the thread's newest turns, for a read of its head alone (`limit: 0`): its items are what the client keeps of it. */
+  const newestTurnsOf = (threadId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* sql<{ id: string; timings: string | null }>`
+        SELECT id, timings FROM turn_deliveries WHERE thread_id = ${threadId} AND timings IS NOT NULL
+        ORDER BY requested_at DESC, id DESC LIMIT ${PAGE}`
+      return rows.flatMap(turnTimeOf)
     })
 
   /**
@@ -1112,7 +1124,7 @@ export const threadReads = (
           : yield* pageOf(threadId, { until: mark.from, limit: CARRIED, open: true }).pipe(Effect.map((one) => one.items))
       const { earlier } = read
       const items = [...carried, ...read.items]
-      const turns = yield* turnsOf(items)
+      const turns = yield* page.limit === 0 ? newestTurnsOf(threadId) : turnsOf(items)
       // What it used today, since this computer's midnight, of each account it ran on (ADR-084).
       const midnight = new Date(yield* Clock.currentTimeMillis)
       midnight.setHours(0, 0, 0, 0)

@@ -32,7 +32,7 @@ use althar_kit::{
     foundations::{Icon, IconName},
     primitives::{
         ActionButton, IconButton, IconButtonSize, LinkButton, NoteForm, NoteFormText, Pressable,
-        Problem, SidePanel, SidePanelTitle, Skeleton, Tipped as _, Width,
+        Problem, Reveal, Revealed, SidePanel, SidePanelTitle, Skeleton, Tipped as _, Width,
     },
 };
 use althar_words::{types::CanvasPanelText, words};
@@ -178,6 +178,9 @@ struct Kept {
     asked_seen: u32,
     /// How many times the comment has opened: each opening has a fresh field.
     opened: usize,
+    /// The last time a comment was asked to be brought into view, and what scrolls the foot there.
+    brought: u32,
+    reveal: Reveal,
 }
 
 /// In an artifact's room: the panel's versions and actions, for the end of the room's one row, and the panel under
@@ -212,6 +215,7 @@ pub struct CanvasPanel {
     extra: Vec<AnyElement>,
     bar: Option<AnyElement>,
     children: Vec<AnyElement>,
+    brought: Option<(SharedString, u32)>,
     text: CanvasPanelText,
 }
 
@@ -234,6 +238,7 @@ impl CanvasPanel {
             extra: Vec::new(),
             bar: None,
             children: Vec::new(),
+            brought: None,
             text: words().kit.thread.canvas_panel,
         }
     }
@@ -273,6 +278,13 @@ impl CanvasPanel {
         on: impl Fn(&str, &mut Window, &mut App) + 'static,
     ) -> CanvasPanel {
         self.on_comment_pick = Some(Rc::new(on));
+        self
+    }
+
+    /// Brings the comment `id` into view in the list under the canvas, as its pin pressed on the canvas does, once for
+    /// each new `asked`.
+    pub fn bring_into_view(mut self, id: impl Into<SharedString>, asked: u32) -> CanvasPanel {
+        self.brought = Some((id.into(), asked));
         self
     }
 
@@ -326,6 +338,7 @@ impl CanvasPanel {
             extra,
             bar,
             children,
+            brought,
             text: t,
         } = self;
         let child =
@@ -337,6 +350,8 @@ impl CanvasPanel {
                 aimed: None,
                 asked_seen: asked,
                 opened: 0,
+                brought: 0,
+                reveal: Reveal::default(),
             }
         });
         // Asked from outside (a chip the canvas's own view draws): the comment opens, as Comment opens it.
@@ -351,6 +366,16 @@ impl CanvasPanel {
                 kept.writing = true;
             });
         }
+        if let Some((_, asked)) = &brought
+            && kept.read(cx).brought != *asked
+        {
+            let asked = *asked;
+            kept.update(cx, |kept, _| {
+                kept.brought = asked;
+                kept.reveal.ask();
+            });
+        }
+        let reveal = kept.read(cx).reveal.clone();
         let (writing, aimed, opened) = {
             let kept = kept.read(cx);
             (kept.writing, kept.aimed.clone(), kept.opened)
@@ -484,7 +509,10 @@ impl CanvasPanel {
             content.push(Piece::Any(bar));
         }
         if writing || !props.comments.is_empty() {
-            let mut foot = el(&STYLES, "foot").id(child("foot"));
+            let mut foot = el(&STYLES, "foot").on(div()
+                .id(child("foot"))
+                .overflow_y_scroll()
+                .track_scroll(reveal.scroll()));
             if let (true, Some(on), true) = (writing, &on_comment, comments_here) {
                 let (on, aimed_at, put_away_sent) = (on.clone(), aimed.clone(), put_away.clone());
                 let cancel = put_away.clone();
@@ -575,6 +603,11 @@ impl CanvasPanel {
                         comment.answer.clone().filter(|answer| !answer.is_empty()),
                     ) {
                         item = item.child(el(&STYLES, "answer").tag("span").text(answer));
+                    }
+                    // Over all of it, taking no room: where it lies is where the foot scrolls to.
+                    if brought.as_ref().is_some_and(|(id, _)| *id == comment.id) {
+                        item =
+                            item.element(Revealed::new(div().absolute().inset_0(), true, &reveal));
                     }
                     list = list.child(item);
                 }
@@ -880,5 +913,57 @@ mod tests {
             })
         );
         assert!(read.fill && !read.in_room);
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
+
+    use super::{CanvasPanel, CanvasPanelProps};
+    use crate::harness::{app, frame, open, with_role};
+
+    #[test]
+    fn a_comment_asked_for_is_scrolled_into_view_in_the_list_under_the_canvas() {
+        let comments: Vec<String> = (1..=20)
+            .map(|n| {
+                format!(
+                    r#"{{ "id": "c{n}", "version": 1, "body": "Say what happens.", "place": "button.go",
+                         "answered": false, "n": {n} }}"#
+                )
+            })
+            .collect();
+        let props: CanvasPanelProps = serde_json::from_str(&format!(
+            r#"{{ "title": "Sign-in flow", "version": 1, "latest": 1, "chip": {{}}, "comments": [{}] }}"#,
+            comments.join(",")
+        ))
+        .unwrap();
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let asked = asked.clone();
+            move |_, _| {
+                let mut panel = CanvasPanel::new("canvas", props.clone(), |_, _| {});
+                if asked.get() > 0 {
+                    panel = panel.bring_into_view("c20", asked.get());
+                }
+                div()
+                    .w(px(420.))
+                    .h(px(500.))
+                    .flex()
+                    .flex_col()
+                    .child(panel)
+                    .into_any_element()
+            }
+        });
+        let shows = |cx: &mut gpui_kit::VisualTestContext| {
+            let items = with_role(Role::ListItem, cx);
+            items.last().expect("the comments are listed").visible
+        };
+        assert!(!shows(cx), "the last is under the foot's end");
+        asked.set(1);
+        frame(cx);
+        frame(cx);
+        assert!(shows(cx));
     }
 }

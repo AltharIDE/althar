@@ -151,6 +151,8 @@ pub struct HomeScreen {
     /// The chat open in the middle, by its task: the address's `chat`; and its conversation, by its thread.
     chat: Option<String>,
     conversation: Option<(String, Entity<TaskScreen>)>,
+    /// A chat was opened, and its conversation hasn't been told.
+    opening: bool,
     starting: Option<(String, Entity<StartingChat>)>,
     removing: State<Removing>,
     models: Models,
@@ -232,6 +234,7 @@ impl HomeScreen {
             opens,
             chat: None,
             conversation: None,
+            opening: false,
             starting: None,
             removing: State::new(Removing::default(), &scope),
             models: Models::of(&workspace),
@@ -297,6 +300,7 @@ impl HomeScreen {
         if self.chat == chat {
             return;
         }
+        self.opening = chat.is_some();
         self.chat = chat;
         if let Some((_, chats)) = &self.chats {
             chats.set_open(self.chat.as_deref());
@@ -1109,12 +1113,15 @@ impl HomeScreen {
                     let chat = cx.new(|cx| {
                         let mut chat = TaskScreen::aside(id, live, goes, saved, &preferences, cx);
                         chat.set_shown(shows, cx);
-                        chat.take_keys(cx);
+                        chat.opened(cx);
                         chat
                     });
                     self.conversation = Some((thread_id, chat));
                 }
                 let (_, chat) = self.conversation.as_ref()?;
+                if std::mem::take(&mut self.opening) {
+                    chat.update(cx, |chat, cx| chat.opened(cx));
+                }
                 let mut drawn = div().size_full().flex().flex_col();
                 if let Some(failed) = failed {
                     drawn = drawn

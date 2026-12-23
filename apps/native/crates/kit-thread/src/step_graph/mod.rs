@@ -951,7 +951,10 @@ impl Card {
         }
         // Named by what it holds, as the web's button is: its label, its state, its number, its corner, who, its outcome.
         let who_name = match &self.who {
-            StepGraphWho::Model { model } => model.short.clone(),
+            StepGraphWho::Model { model } => match &model.via {
+                Some(via) => format!("{} , {via}", model.short).into(),
+                None => model.short.clone(),
+            },
             StepGraphWho::Althar { name } => name.clone(),
         };
         let mut parts = vec![

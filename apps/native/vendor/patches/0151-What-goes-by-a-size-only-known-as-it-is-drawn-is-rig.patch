@@ -1,25 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 19:09:23 +0000
+Date: Wed, 23 Dec 2026 20:52:13 +0000
 Subject: [PATCH] What goes by a size only known as it is drawn is right in the
  frame that shows
 
-A redraw asked for as the frame is laid out came in the next one, so what goes
-by its room's measured width stood for a frame as the width it began with would
-have it. `Window::refresh_before_shown` has the parts being drawn drawn anew at
-once, in a frame that takes this one's place: the queue a part under the pointer
-already goes through (`Window::draw`). Where what asks is in no part, the frame
-is drawn whole again.
 ---
  gpui/src/kept.rs   |  9 +++++
  gpui/src/window.rs | 83 ++++++++++++++++++++++++++++++++++++++++++++++
  2 files changed, 92 insertions(+)
 
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index f73077c..a19da34 100644
+index c7181ac..5f58822 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
-@@ -1272,6 +1272,15 @@ impl Window {
+@@ -1380,6 +1380,15 @@ impl Window {
          }
      }
  
@@ -36,10 +30,10 @@ index f73077c..a19da34 100644
      pub(crate) fn take_drawn_again(&mut self) -> SmallVec<[EntityId; 2]> {
          mem::take(&mut self.keeping.again)
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 684f349..ea13559 100644
+index 43ba20b..087cfcc 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -3517,6 +3517,19 @@ impl Window {
+@@ -3522,6 +3522,19 @@ impl Window {
          }
      }
  
@@ -59,7 +53,7 @@ index 684f349..ea13559 100644
      /// Has the whole window drawn again, nothing in it from the last frame.
      pub fn refresh_whole(&mut self) {
          if self.invalidator.not_drawing() {
-@@ -11301,6 +11314,76 @@ mod tests {
+@@ -11375,6 +11388,76 @@ mod tests {
          }
      }
  

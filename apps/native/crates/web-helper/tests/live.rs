@@ -3257,6 +3257,7 @@ fn a_canvas_of_boards_is_laid_out_and_pointed_at() {
             boards,
             locale: "en".into(),
             chip: None,
+            wanted: Default::default(),
         },
         move |said| {
             let _ = say.send(said);

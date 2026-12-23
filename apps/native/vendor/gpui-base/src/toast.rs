@@ -927,10 +927,10 @@ mod tests {
 
         cx.executor().advance_clock(Duration::from_millis(200));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(
-            cx.debug_bounds("first-toast").unwrap().origin.y,
-            initial_y + px(14.)
-        );
+        // On its way still, by less than a pixel: a box stands where it is laid
+        // out, on no whole one.
+        let away = initial_y + px(14.) - cx.debug_bounds("first-toast").unwrap().origin.y;
+        assert!(away >= px(0.) && away < px(0.5), "{away:?}");
         assert!(
             cx.debug_bounds("first-toast").unwrap().size.width
                 < cx.debug_bounds("second-toast").unwrap().size.width
