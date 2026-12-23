@@ -113,8 +113,43 @@ pub enum Kept {
     TopLeft,
 }
 
+impl Kept {
+    /// As `preserveAspectRatio` says it.
+    fn align(self) -> &'static str {
+        match self {
+            Kept::Center => "xMidYMid slice",
+            Kept::Top => "xMidYMin slice",
+            Kept::TopLeft => "xMinYMin slice",
+        }
+    }
+}
+
 /// `svg` laid to cover a box `width` by `height`, its shape kept and what `kept` says in view (`object-fit: cover`).
 fn covering(svg: &str, width: i32, height: i32, kept: Kept) -> Option<String> {
+    let at = Bounds {
+        origin: point(0., 0.),
+        size: size(width as f32, height as f32),
+    };
+    placed(svg, at, kept.align())
+}
+
+/// `svg` at a place in a document `width` by `height`, stretched to it, or covering it.
+fn laid(
+    svg: &str,
+    at: Bounds<f32>,
+    (width, height): (i32, i32),
+    cover: Option<Kept>,
+) -> Option<String> {
+    let start = svg.find("<svg")?;
+    let inner = placed(&svg[start..], at, cover.map_or("none", Kept::align))?;
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}\" \
+         height=\"{height}\">{inner}</svg>"
+    ))
+}
+
+/// `svg` with its root at `at`, its shape kept in it as `ratio` (`preserveAspectRatio`) says.
+fn placed(svg: &str, at: Bounds<f32>, ratio: &str) -> Option<String> {
     let (natural_width, natural_height) = natural(svg)?;
     let start = svg.find("<svg")?;
     let end = start + svg[start..].find('>')?;
@@ -130,19 +165,19 @@ fn covering(svg: &str, width: i32, height: i32, kept: Kept) -> Option<String> {
         let value = &left[equals + 2..value_end];
         match name {
             "viewBox" => view_box = Some(value.to_owned()),
-            "width" | "height" | "preserveAspectRatio" => {}
+            "x" | "y" | "width" | "height" | "preserveAspectRatio" => {}
             _ => rest.push_str(&format!(" {name}=\"{value}\"")),
         }
         left = &left[value_end + 1..];
     }
     let view_box = view_box.unwrap_or_else(|| format!("0 0 {natural_width} {natural_height}"));
-    let align = match kept {
-        Kept::Center => "xMidYMid",
-        Kept::Top => "xMidYMin",
-        Kept::TopLeft => "xMinYMin",
+    let place = match (at.origin.x, at.origin.y) {
+        (0., 0.) => String::new(),
+        (x, y) => format!(" x=\"{x}\" y=\"{y}\""),
     };
+    let (width, height) = (at.size.width, at.size.height);
     Some(format!(
-        "{}<svg{rest} width=\"{width}\" height=\"{height}\" viewBox=\"{view_box}\" preserveAspectRatio=\"{align} slice\"{}",
+        "{}<svg{rest}{place} width=\"{width}\" height=\"{height}\" viewBox=\"{view_box}\" preserveAspectRatio=\"{ratio}\"{}",
         &svg[..start],
         &svg[end..]
     ))
@@ -150,7 +185,26 @@ fn covering(svg: &str, width: i32, height: i32, kept: Kept) -> Option<String> {
 
 #[cfg(test)]
 mod covering_tests {
-    use super::{Kept, covering, data_svg};
+    use gpui_kit::{Bounds, point, size};
+
+    use super::{Kept, covering, data_svg, laid};
+
+    /// In its place in a larger document, its own root's size and place replaced, and only those.
+    #[test]
+    fn lays_a_document_at_a_place() {
+        let svg =
+            "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\"><path/></svg>";
+        let at = Bounds {
+            origin: point(0.5, 0.25),
+            size: size(15.5, 15.5),
+        };
+        let laid = laid(svg, at, (16, 17), None).expect("a document");
+        assert!(laid.contains(
+            "<svg fill=\"none\" x=\"0.5\" y=\"0.25\" width=\"15.5\" height=\"15.5\" viewBox=\"0 0 24 24\" \
+             preserveAspectRatio=\"none\"><path/></svg></svg>"
+        ), "{laid}");
+        assert!(laid.contains("width=\"16\" height=\"17\">"), "{laid}");
+    }
 
     #[test]
     fn reads_a_document_from_its_address() {
@@ -497,36 +551,24 @@ impl Picture {
         // The box snapped to device pixels as Chromium snaps an `<svg>`'s (`PixelSnappedIntRect`: each edge to the
         // nearest, a half going up), so the picture is drawn one pixel for one where a browser draws it. A canvas's
         // picture is stretched to its box unsnapped, as a browser stretches one.
-        // Under a `transform: scale()` it is drawn as large as it shows, as a browser draws an `<svg>` again at its scale;
-        // near its own size, as what pops open passes through, one drawing stretched does.
-        let scaled = window.paint_scale();
-        let near = (0.9..=1.1).contains(&scaled.scale);
-        let shown = match near {
-            true => bounds,
-            false => scaled.map_bounds(bounds),
-        };
+        // Under a `transform: scale()` it is drawn again where that puts it, as a browser draws an `<svg>` ([`Self::scaled`]).
+        if self.scaled(bounds, window, cx) {
+            return;
+        }
         let scale = window.scale_factor();
         let edge = |logical: Pixels| (f32::from(logical) * scale + 0.5).floor();
-        let given = bounds;
-        let bounds = shown;
         let (left, top) = (edge(bounds.left()), edge(bounds.top()));
         let (right, bottom) = (edge(bounds.right()), edge(bounds.bottom()));
         let (width, height) = self
             .pixels
             .unwrap_or(((right - left) as i32, (bottom - top) as i32));
         let bounds = match self.pixels {
-            Some(_) => given,
+            Some(_) => bounds,
             // What is moved round it is put on a pixel first, and it is where that leaves it: GPUI rounds the two as one.
-            None if near && !scaled.is_identity() => given,
+            None if !window.paint_scale().is_identity() => bounds,
             None => {
-                let snapped = [(left, top), (right, bottom)].map(|(x, y)| {
-                    let corner = point(px(x / scale), px(y / scale));
-                    match near {
-                        true => corner,
-                        false => scaled.unmap_point(corner),
-                    }
-                });
-                Bounds::from_corners(snapped[0], snapped[1])
+                let corner = |x: f32, y: f32| point(px(x / scale), px(y / scale));
+                Bounds::from_corners(corner(left, top), corner(right, bottom))
             }
         };
         if width <= 0
@@ -536,13 +578,72 @@ impl Picture {
         {
             return;
         }
+        let Some(picture) = self.drawing(None, (width, height), window, cx) else {
+            return;
+        };
+        let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
+    }
+
+    /// Draws it under a scale, over the whole pixels it touches and in them where the scale puts it, to an eighth of one.
+    /// Whether it did: not where nothing is scaled, nor for a canvas's, which is stretched, nor for a large one near its
+    /// own size, as what pops open passes through, where one drawing stretched does.
+    fn scaled(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
+        const LARGE: f32 = 256. * 256.;
+        let scaled = window.paint_scale();
+        if scaled.is_identity() || self.pixels.is_some() {
+            return false;
+        }
+        let shown = window.drawn_bounds(bounds);
+        let eighth = |edge: f32| (edge * 8.).round() / 8.;
+        let (left, top) = (eighth(shown.left().0), eighth(shown.top().0));
+        let (right, bottom) = (eighth(shown.right().0), eighth(shown.bottom().0));
+        let near = (0.9..=1.1).contains(&scaled.scale);
+        if near && (right - left) * (bottom - top) > LARGE {
+            return false;
+        }
+        if right <= left || bottom <= top {
+            return true;
+        }
+        let (x, y) = (left.floor(), top.floor());
+        let whole = (
+            (right.ceil() - x).max(1.) as i32,
+            (bottom.ceil() - y).max(1.) as i32,
+        );
+        let at = Bounds {
+            origin: point(left - x, top - y),
+            size: size(right - left, bottom - top),
+        };
+        let Some(picture) = self.drawing(Some(at), whole, window, cx) else {
+            return true;
+        };
+        let device = window.scale_factor();
+        let over = Bounds {
+            origin: point(px(x / device), px(y / device)),
+            size: size(px(whole.0 as f32 / device), px(whole.1 as f32 / device)),
+        };
+        let corners = self.corners.map(|radius| *radius * scaled.scale);
+        window.without_paint_scale(|window| {
+            let _ = window.paint_image(over, over, corners, picture, 0, false);
+        });
+        true
+    }
+
+    /// It drawn in `width` by `height` pixels: over all of them, or `at` a place in them.
+    fn drawing(
+        &self,
+        at: Option<Bounds<f32>>,
+        (width, height): (i32, i32),
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
         let current = window.text_style().color;
         let cover = self.cover;
         let draw = |cx: &App| {
             let svg = with_current_colour(&self.svg, current);
-            let svg = match cover.and_then(|kept| covering(&svg, width, height, kept)) {
-                Some(laid) => laid,
-                None => svg,
+            let svg = match (at, cover) {
+                (Some(at), _) => laid(&svg, at, (width, height), cover).unwrap_or(svg),
+                (None, Some(kept)) => covering(&svg, width, height, kept).unwrap_or(svg),
+                (None, None) => svg,
             };
             let renderer = cx.svg_renderer();
             // The kit's own documents, made by its code: one that doesn't parse leaves its box empty, as a browser
@@ -557,26 +658,26 @@ impl Picture {
                 })
                 .ok()
         };
-        let picture = if self.kept {
-            let mut hasher = DefaultHasher::new();
-            self.svg.hash(&mut hasher);
-            cover.hash(&mut hasher);
-            let key = (hasher.finish(), packed(current), width, height);
-            match cx.default_global::<Drawn>().0.drawn(&key) {
-                Some(picture) => picture,
-                None => {
-                    let Some(picture) = draw(cx) else { return };
-                    let drawn = &mut cx.default_global::<Drawn>().0;
-                    drawn.keep(key, picture.clone(), most(window));
-                    picture
-                }
-            }
-        } else {
-            // Held by the frame that shows it alone: the window lets its pixels go once a frame no longer paints it.
-            let Some(picture) = draw(cx) else { return };
-            picture
-        };
-        let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
+        // Held by the frame that shows it alone: the window lets its pixels go once a frame no longer paints it.
+        if !self.kept {
+            return draw(cx);
+        }
+        let mut hasher = DefaultHasher::new();
+        self.svg.hash(&mut hasher);
+        cover.hash(&mut hasher);
+        if let Some(at) = at {
+            [at.origin.x, at.origin.y, at.size.width, at.size.height]
+                .map(f32::to_bits)
+                .hash(&mut hasher);
+        }
+        let key = (hasher.finish(), packed(current), width, height);
+        if let Some(picture) = cx.default_global::<Drawn>().0.drawn(&key) {
+            return Some(picture);
+        }
+        let picture = draw(cx)?;
+        let drawn = &mut cx.default_global::<Drawn>().0;
+        drawn.keep(key, picture.clone(), most(window));
+        Some(picture)
     }
 }
 

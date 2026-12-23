@@ -3,6 +3,8 @@
 /** A call that failed with nothing from the workspace to say (data/client.ts). */
 const client = {
   noAnswer: "Althar's runtime didn't answer. If it keeps happening, restart Althar.",
+  /** The same, where the disk Althar keeps everything on has no room left. */
+  diskFull: 'This computer’s disk is full, so Althar couldn’t save that. Free some space, then try again.',
   changedWorkspace: 'This connection changed its expected workspace or authority.',
   cancelled: 'The connection was cancelled.',
 }

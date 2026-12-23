@@ -9,6 +9,7 @@ use std::{collections::VecDeque, rc::Rc};
 use althar_kit::{
     ActiveTheme, Appearance,
     css::{El, Module, el},
+    engine,
     foundations::{IconName, picture::Picture},
     primitives::{ActionButton, ActionSize, CopyButton, Problem, ProblemSize, Tooltip},
 };
@@ -260,7 +261,13 @@ impl Diagram {
         if kept.read(cx).asked.as_ref() == Some(&(dark, source.clone())) {
             return;
         }
-        kept.update(cx, |kept, _| kept.asked = Some((dark, source.clone())));
+        let first = kept.read(cx).asked.is_none();
+        kept.update(cx, |kept, cx| {
+            kept.asked = Some((dark, source.clone()));
+            if first {
+                engine::follow(cx);
+            }
+        });
         if let Some(result) = cx.global::<Diagrams>().found(dark, &source) {
             kept.update(cx, |kept, _| kept.shown = Some((source, result)));
             return;
@@ -302,7 +309,22 @@ impl RenderOnce for Diagram {
             (shown, kept.as_source, kept.big)
         };
         let drawn = match shown {
-            None => return code_block(child("copy"), &self.source),
+            None => {
+                let block = code_block(child("copy"), &self.source);
+                // What draws it is still downloading: said under the source, which stays to be read.
+                let said = (self.done && kept.read(cx).asked.is_some())
+                    .then(|| engine::coming(cx))
+                    .flatten();
+                return match said {
+                    None => block,
+                    Some(said) => block.child(
+                        el(&STYLES, "diagramError")
+                            .on(div().id(child("coming")).role(Role::Note))
+                            .observed()
+                            .child(El::new().text(said)),
+                    ),
+                };
+            }
             Some(Err(why)) => {
                 return code_block(child("copy"), &self.source).child(
                     el(&STYLES, "diagramError")
@@ -503,6 +525,32 @@ mod tests {
         assert_eq!(*coming.borrow(), 1);
         assert!(asked.borrow().is_empty());
         assert!(!nodes(cx).iter().any(|node| node.node.role() == Role::Image));
+    }
+
+    #[test]
+    fn one_whose_engine_is_downloading_says_how_far_it_is_under_its_source() {
+        let mut app = app();
+        app.update(|cx| {
+            Diagrams::set(
+                |_, _, cx| cx.background_executor().spawn(std::future::pending()),
+                cx,
+            )
+        });
+        let cx = open(&mut app, |_, _| {
+            Markdown::new("md", format!("```mermaid\n{SOURCE}\n```")).into_any_element()
+        });
+        let notes = |cx: &mut gpui_kit::VisualTestContext| {
+            let all = nodes(cx).into_iter();
+            all.filter(|node| node.node.role() == Role::Note).count()
+        };
+        after(Duration::from_millis(16), cx);
+        assert_eq!(notes(cx), 0);
+        cx.update(|_, cx| engine::says(Some("Downloading, 40%".into()), cx));
+        frame(cx);
+        assert_eq!(notes(cx), 1);
+        cx.update(|_, cx| engine::says(None, cx));
+        frame(cx);
+        assert_eq!(notes(cx), 0);
     }
 
     #[test]
