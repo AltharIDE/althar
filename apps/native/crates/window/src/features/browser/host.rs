@@ -9,7 +9,7 @@ use gpui_kit::{AnyView, App, Global, SharedString, Task, Window};
 
 use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, link_note, run_goes};
 use crate::features::canvases::actions::DownloadFormat;
-use crate::features::canvases::model::{BoardPart, Pin};
+use crate::features::canvases::model::{BoardPart, BoardsKey, Pin};
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::composer::chips_view::Reopens;
 use crate::shared::composer::picked::{Picked, Rect};
@@ -51,12 +51,24 @@ pub trait PageHost {
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
     fn outside(&self, address: &str, cx: &mut App);
     /// Draws a version of a canvas, a page or boards; none where this computer can draw no page.
-    fn canvas(&self, _: CanvasAt, _: HearsCanvas, _: &mut App) -> Option<CanvasPlace> {
+    fn canvas(
+        &self,
+        _: CanvasAt,
+        _: ShownBefore,
+        _: HearsCanvas,
+        _: &mut App,
+    ) -> Option<CanvasPlace> {
         None
     }
     /// Shows a file in the viewer, `drawn` told once it is there to be looked at; none where this computer can draw no
-    /// page.
-    fn viewer(&self, _: FileAt, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<AnyView> {
+    /// page. One it can't show is offered in its own app, by `opens_app`, where its kind has one.
+    fn viewer(
+        &self,
+        _: FileAt,
+        _opens_app: Option<OpensApp>,
+        _drawn: Rc<dyn Fn(&mut App)>,
+        _: &mut App,
+    ) -> Option<AnyView> {
         None
     }
     /// Clears what a deleted canvas's pages kept, by its project's id and its own.
@@ -99,6 +111,9 @@ pub struct FilePieces {
 /// Reads so many bytes of a file from a place in it.
 pub type ReadPiece = Arc<dyn Fn(u64, u64) -> std::io::Result<Vec<u8>> + Send + Sync>;
 
+/// Opens a file in the app its kind has.
+pub type OpensApp = Rc<dyn Fn(&mut App)>;
+
 /// A file for the viewer.
 #[derive(Clone)]
 pub enum FileAt {
@@ -119,6 +134,9 @@ pub struct CanvasAt {
     pub boards: Option<Chip>,
 }
 
+/// How a canvas of boards last showed, for its ground to start by: empty where it never did.
+pub type ShownBefore = serde_json::Map<String, serde_json::Value>;
+
 /// What a canvas's chip says beside a conversation, where the canvas's own view draws it: its title, and whether it
 /// takes a comment on all of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,6 +156,8 @@ pub enum CanvasNews {
     Pin(u32),
     /// A key the window acts on: `escape`, `older`, `newer`, or its chip's `open`, `close` and `comment`.
     Key(String),
+    /// How a canvas of boards shows now, as its ground has it.
+    Shown(serde_json::Value),
 }
 
 /// A part of a board the person pointed at.
@@ -170,6 +190,8 @@ pub trait CanvasHand {
     fn find(&self, part: &BoardPart, cx: &mut App) -> Task<Option<Box<CanvasPointed>>>;
     /// Takes away the outline of what was pointed at.
     fn clear(&self, cx: &mut App);
+    /// On a canvas of boards: what a key pressed beside it asks of it.
+    fn asked(&self, asked: BoardsKey, cx: &mut App);
 }
 
 struct Host(Rc<dyn PageHost>);

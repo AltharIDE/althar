@@ -271,6 +271,26 @@ fn alignment_overflows(
     [main, other]
 }
 
+/// Shuts what is open as its window leaves the front, another app or window having come to it, as a browser's page loses
+/// its focus: for a menu or a select, which hold the keys and the pointer while they are open. Held for as long.
+pub(super) fn leaves<T: 'static>(
+    kept: &Entity<T>,
+    changer: &Changer,
+    window: &mut Window,
+    cx: &mut App,
+) -> Subscription {
+    let changer = changer.clone();
+    kept.update(cx, |_, cx| {
+        cx.observe_window_activation(window, move |_, window, cx| {
+            if !window.is_window_active() {
+                let changer = changer.clone();
+                // Apart, as what it changes may be drawn from what hears this.
+                window.defer(cx, move |window, cx| changer.change(false, window, cx));
+            }
+        })
+    })
+}
+
 #[cfg(test)]
 fn place(
     anchor: Rect,
@@ -1236,6 +1256,18 @@ impl Kept {
             Kept::new(default_open)
         })
     }
+
+    /// [`Self::of`], for one open only while it is pointed at or focused: hidden with what it is in, it is shut.
+    pub fn passing(
+        id: &ElementId,
+        default_open: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Kept> {
+        window.use_passing_state((id.clone(), "kept"), cx, move |_, _| {
+            Kept::new(default_open)
+        })
+    }
 }
 
 /// How an overlay's openness changed since it was last drawn.
@@ -1260,7 +1292,7 @@ pub fn follow(
     // What the layer does as it closes keeps `kept`, which keeps the layer: so what holds it open is apart, and goes as
     // the overlay is taken off the page, open or not.
     let id = ElementId::NamedInteger("layer".into(), kept.entity_id().as_u64());
-    let held = window.use_keyed_state(id, cx, |_, _| None::<Rc<()>>);
+    let held = window.use_passing_state(id, cx, |_, _| None::<Rc<()>>);
     // Drawn again, still open, after it was off the page: its layer went with it.
     let was = was && (!open || held.read(cx).is_some());
     match (was, open) {
@@ -1842,6 +1874,14 @@ pub(super) fn opener_of(focus: &FocusHandle, window: &Window) -> Option<WeakFocu
 thread_local! {
     /// What a popover or a menu that has shut gives the focus back to, until it has gone and does.
     static GIVES_BACK: RefCell<Option<(WindowId, WeakFocusHandle)>> = const { RefCell::new(None) };
+}
+
+/// Puts down the focus where it is in `content`, a menu or a list going: it is `inert` on the web, so nothing in it has the
+/// focus, nor what is around it `:focus-within`, and a key is the page's until the focus is given back.
+pub(super) fn drop_focus(content: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if content.contains_focused(window, cx) {
+        window.blur(cx);
+    }
 }
 
 /// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).

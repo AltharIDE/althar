@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 20:52:13 +0000
+Subject: [PATCH] What goes by a size only known as it is drawn is right in the
+ frame that shows
+
+---
+ gpui/src/kept.rs   |  9 +++++
+ gpui/src/window.rs | 83 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 92 insertions(+)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index c7181ac..5f58822 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -1380,6 +1380,15 @@ impl Window {
+         }
+     }
+ 
++    /// Has these parts drawn anew in a frame drawn at once in this one's place.
++    pub(crate) fn draw_anew(&mut self, parts: Vec<EntityId>) {
++        for part in parts {
++            if !self.keeping.again.contains(&part) {
++                self.keeping.again.push(part);
++            }
++        }
++    }
++
+     /// The parts that turned out to have to be drawn anew, as the frame was painted.
+     pub(crate) fn take_drawn_again(&mut self) -> SmallVec<[EntityId; 2]> {
+         mem::take(&mut self.keeping.again)
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 43ba20b..087cfcc 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3522,6 +3522,19 @@ impl Window {
+         }
+     }
+ 
++    /// As [`Self::refresh`], asked as the window is drawn, but before the frame is shown: what goes by a size only known
++    /// now is laid out by it in a frame drawn at once in this one's place, as a browser lays out again before it paints.
++    /// Out of a draw, it is [`Self::refresh`].
++    pub fn refresh_before_shown(&mut self) {
++        if self.invalidator.not_drawing() {
++            return self.refresh();
++        }
++        match self.parts_open() {
++            Some(parts) => self.draw_anew(parts),
++            None => self.keeping.unsound = true,
++        }
++    }
++
+     /// Has the whole window drawn again, nothing in it from the last frame.
+     pub fn refresh_whole(&mut self) {
+         if self.invalidator.not_drawing() {
+@@ -11375,6 +11388,76 @@ mod tests {
+         }
+     }
+ 
++    /// A row beside a room `room` wide, itself drawn by how wide that room was last measured to be, in a part kept from
++    /// frame to frame or in none.
++    struct MeasuredFirst {
++        room: Rc<Cell<Pixels>>,
++        measured: Rc<Cell<Pixels>>,
++        drawn: Rc<RefCell<Vec<Pixels>>>,
++        kept: bool,
++    }
++
++    impl Render for MeasuredFirst {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl crate::IntoElement {
++            let (room, measured, drawn) =
++                (self.room.get(), self.measured.clone(), self.drawn.clone());
++            let row = move || {
++                drawn.borrow_mut().push(measured.get());
++                let measured = measured.clone();
++                div().size_full().child(
++                    canvas(
++                        move |bounds, window, _| {
++                            if measured.replace(bounds.size.width) != bounds.size.width {
++                                window.refresh_before_shown();
++                            }
++                        },
++                        |_, _, _, _| {},
++                    )
++                    .size_full(),
++                )
++            };
++            let row = match self.kept {
++                true => crate::kept("row", (), move |_, _| row()).into_any_element(),
++                false => row().into_any_element(),
++            };
++            div().w(room).h(px(100.)).child(row)
++        }
++    }
++
++    #[gpui::test]
++    fn a_size_known_as_the_window_is_drawn_is_gone_by_before_it_is_shown(cx: &mut TestAppContext) {
++        for kept in [false, true] {
++            let room = Rc::new(Cell::new(px(300.)));
++            let drawn = Rc::<RefCell<Vec<Pixels>>>::default();
++            let (view, cx) = cx.add_window_view({
++                let (room, drawn) = (room.clone(), drawn.clone());
++                move |_, _| MeasuredFirst {
++                    room,
++                    measured: Rc::default(),
++                    drawn,
++                    kept,
++                }
++            });
++            assert_eq!(drawn.take().last(), Some(&px(300.)));
++            room.set(px(200.));
++            let shown = cx.update(|window, cx| {
++                window.refresh();
++                // One frame as the platform asks for it: what it leaves is shown.
++                window.draw(cx).clear(cx);
++                drawn.take()
++            });
++            assert_eq!(shown, [px(300.), px(200.)], "kept: {kept}");
++            // Measured as it was, it is drawn once.
++            let shown = cx.update(|window, cx| {
++                window.refresh_whole();
++                window.draw(cx).clear(cx);
++                drawn.take()
++            });
++            assert_eq!(shown, [px(200.)], "kept: {kept}");
++            drop(view);
++        }
++    }
++
+     #[gpui::test]
+     async fn test_focus_handle_release(cx: &mut TestAppContext) {
+         let (handle, survivor) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));

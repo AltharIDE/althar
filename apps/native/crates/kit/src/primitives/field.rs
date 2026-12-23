@@ -619,6 +619,10 @@ impl RenderOnce for Field {
                             }
                             on_change(value, window, cx)
                         }
+                        // A line left shows from its start again, as an `<input>` does.
+                        InputEvent::Blur => state.update(cx, |input, cx| {
+                            input.set_scroll_offset(gpui_kit::point(px(0.), px(0.)), cx)
+                        }),
                         InputEvent::PressEnter { .. } => {
                             let submit = handler
                                 .upgrade()
@@ -1199,7 +1203,9 @@ mod tests {
     /// A text area's rows run to its padding's edge, as a browser's do, and its placeholder wraps as its text would.
     #[test]
     fn an_areas_rows_run_to_its_edge() {
-        const WORDS: &str = "one more word";
+        // Kerned, it is narrower than its letters add up to.
+        const WORDS: &str =
+            "How you like agents to work and talk with you: the language to write in";
         let mut app = app();
         let held = Rc::new(RefCell::new(SharedString::default()));
         let given = held.clone();

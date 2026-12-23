@@ -7361,6 +7361,56 @@ R - .was
 D color var(--t-3)
 D text-decoration line-through
 D text-decoration-color var(--t-3)
+R - .whenRow
+D grid-template-columns 22px minmax(56px, auto) minmax(0, auto) minmax(0, 1fr) auto
+R - .whenRow .who
+D flex-wrap wrap
+D gap 6px
+D padding 5px 0
+R - .filter
+D grid-template-columns 22px minmax(56px, auto) minmax(0, 1fr)
+R - .addition
+D justify-items start
+D min-height 30px
+R - .addition > *
+D grid-column 3
+R - .filter .who
+D flex-wrap wrap
+D gap 6px
+D padding 4px 0
+R - .and
+D color var(--t-3)
+R - .compared
+D display inline-flex
+D flex 1 1 230px
+D gap 6px
+D min-width 0
+D max-width 420px
+R - .whenRow .compared
+D flex 0 1 260px
+R - .field
+R - .match
+D height 26px
+D font-weight 400
+D background var(--paper)
+R - .field
+D width 118px
+R - .match
+D flex none
+D width 122px
+R - .whenRow .match
+D width 118px
+R - .value
+D flex 1
+D min-width 90px
+D height 26px
+R - .pattern
+D font-family var(--mono)
+D font-size 12px
+R - .filterError
+D grid-column 3 / -1
+D margin-top -8px
+D padding-bottom 6px
 R - .another
 D display flex
 D flex-wrap wrap
@@ -7406,17 +7456,13 @@ D font-size 12.5px
 D color var(--t-3)
 R - .time
 D width 96px
-R - .labelField
-D flex 1
-D min-width 140px
-D max-width 240px
 R - .anotherEnd
 D display inline-flex
 D align-items center
 D gap 10px
 D margin-left auto
 D font-size 12px
-R - .anotherError
+R - .whenError
 D flex-basis 100%
 R - .limits
 D margin 0 16px 12px 48px
@@ -7453,6 +7499,15 @@ D margin-top -6px
 D padding-bottom 6px
 R 1 .why:empty
 D display none
+R 1 .filter
+D grid-template-columns 16px 50px minmax(0, 1fr)
+R 1 .filter .who
+D display grid
+D grid-template-columns minmax(0, 1fr) auto
+R 1 .filter .compared
+D grid-row 2
+D grid-column 1 / -1
+D max-width none
 R 1 .another
 D padding-left 8px
 R 1 .days
@@ -11093,8 +11148,9 @@ R - .note
 D margin 0 0 10px
 D font-size 12px
 D color var(--t-2)
-R - .diff
+R - .code .diff
 D min-width min-content
+D overflow clip
 R - .quiet
 D display flex
 D align-items center

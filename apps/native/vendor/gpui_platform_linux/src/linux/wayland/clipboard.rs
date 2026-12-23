@@ -10,12 +10,15 @@ use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{PIPE_READ_TIMEOUT, copied_files, read_fd_with_timeout};
+use crate::linux::platform::{
+    PIPE_READ_TIMEOUT, copied_files, read_fd_with_timeout, with_its_encoding,
+};
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
 pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
     ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+pub(crate) const HTML_MIME_TYPE: &str = "text/html";
 pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 
 /// Text mime types that we'll accept from other programs.
@@ -72,7 +75,7 @@ impl<T: ReceiveData> DataOffer<T> {
         self.mime_types.push(mime_type)
     }
 
-    fn has_mime_type(&self, mime_type: &str) -> bool {
+    pub(crate) fn has_mime_type(&self, mime_type: &str) -> bool {
         self.mime_types.iter().any(|t| t == mime_type)
     }
 
@@ -143,6 +146,16 @@ impl<T: ReceiveData> DataOffer<T> {
     }
 }
 
+/// What was copied, as `mime_type`.
+fn said_as(contents: Option<&ClipboardItem>, mime_type: &str) -> Option<Vec<u8>> {
+    let contents = contents?;
+    let said = match mime_type {
+        HTML_MIME_TYPE => with_its_encoding(contents.html()?),
+        _ => contents.text()?,
+    };
+    Some(said.into_bytes())
+}
+
 impl Clipboard {
     pub fn new(connection: Connection, loop_handle: LoopHandle<'static, ()>) -> Self {
         Self {
@@ -182,19 +195,15 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        if let Some(bytes) = said_as(self.contents.as_ref(), &mime_type) {
+            self.send_bytes(fd, bytes);
         }
     }
 
-    pub fn send_primary(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self
-            .primary_contents
-            .as_ref()
-            .and_then(|contents| contents.text())
-        {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+    pub fn send_primary(&self, mime_type: String, fd: OwnedFd) {
+        if let Some(bytes) = said_as(self.primary_contents.as_ref(), &mime_type) {
+            self.send_bytes(fd, bytes);
         }
     }
 

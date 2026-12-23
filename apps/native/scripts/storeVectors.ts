@@ -1152,6 +1152,11 @@ const write = (vector: { readonly seed: number; readonly table: ReadonlyArray<un
  *   { a }                        a list: each by its shape
  *   { k, m, f, n?, d? }          an open union by `k`: a member by its tag in `m`; one it doesn't know `{ [k]: f }`, or
  *                                null where `n` (KnownOrNull), or left out of its list where `d` (KnownArray)
+ *   { w, c }                     an open union `w` some of whose members a newer workspace may narrow in ways this client
+ *                                doesn't know (HeardSchedule): one whose narrowing, by its tag in `c`, doesn't hold reads as
+ *                                the union's fallback. Each field's, where it is said: `{ l }`, one of these; or `{ a, m, s, p? }`,
+ *                                at most `m` structs, their fields `a` each one of these, and `s`, the field with words, its
+ *                                most characters and the match whose words are a pattern (`p`), which must read
  *   { l, f }                     open literals: one of `l`, or `f`
  *   { u }                        a union: the first of `[kind, shape]` the value is of
  */
@@ -1221,6 +1226,47 @@ const shapes = () => {
     return { k: last.key, m: members, f: last.fallback }
   }
 
+  /** A field's own type, where it may be left out. */
+  const said = (ast: Ast): Ast => (ast._tag === 'Union' && ast.types.at(-1)._tag === 'Undefined' ? ast.types[0] : ast)
+  /** The most a schema's `isMaxLength` lets through. */
+  const mostOf = (ast: Ast): number | undefined =>
+    ast.checks?.find((one: Ast) => one.annotations?.representation?.id === 'effect/schema/isMaxLength')?.annotations.representation.payload
+      .maxLength
+  /** What narrows an event, and what it may be: its label's match, and its filters, whose fields its own check says. */
+  const narrowing = (member: Ast, path: string): Record<string, unknown> => {
+    const by: Record<string, unknown> = {}
+    for (const field of member.propertySignatures) {
+      const type = said(field.type)
+      if (field.name === 'match') by.match = { l: literals(type) }
+      if (field.name !== 'only') continue
+      const filter: Ast = type.rest[0]
+      const part = (name: string): Ast => filter.propertySignatures.find((one: Ast) => one.name === name).type
+      const takes = (only: ReadonlyArray<unknown>) => type.checks.every((check: Ast) => check.run(only, type, {}) === undefined)
+      const fields = (literals(part('field')) ?? []).filter((name) => takes([{ field: name, match: 'contains', value: 'x' }]))
+      const [most, longest] = [mostOf(type), mostOf(part('value'))]
+      if (most === undefined || longest === undefined) problems.push(`${path}: filters of any number, or any length`)
+      by.only = { a: { field: fields, match: literals(part('match')) }, m: most, s: ['value', longest], p: ['match', 'matches'] }
+    }
+    return by
+  }
+  /** An open union, then its members again, narrowed as only a newer workspace does, each decoded as the union's fallback. */
+  const narrowed = (ast: Ast, path: string): Shape | undefined => {
+    if (ast.types.length !== 2) return undefined
+    const union = open(ast.types[0], path)
+    const last = fallbackOf(ast.types[0]._tag === 'Union' ? ast.types[0].types.at(-1) : ast)
+    const again: ReadonlyArray<Ast> = ast.types[1]._tag === 'Union' ? ast.types[1].types : [ast.types[1]]
+    if (union === undefined || last === undefined) return undefined
+    if (!again.every((one) => fallbackOf(one)?.key === last.key && fallbackOf(one)?.fallback === last.fallback)) return undefined
+    const by: Record<string, unknown> = {}
+    const each = (one: Ast) => {
+      if (one._tag === 'Union') return one.types.forEach(each)
+      const how = narrowing(one, path)
+      if (Object.keys(how).length > 0) for (const tag of tagsOf(one, last.key)) by[tag] = how
+    }
+    ast.types[0].types.slice(0, -1).forEach(each)
+    return { w: union, c: by }
+  }
+
   const of = (ast: Ast, path: string): Shape => {
     if (ast._tag === 'Suspend') return of(ast.thunk(), path)
     const known = made.get(ast)
@@ -1273,7 +1319,7 @@ const shapes = () => {
         return each === '*' ? '*' : { a: each }
       }
       case 'Union': {
-        const union = open(ast, path)
+        const union = open(ast, path) ?? narrowed(ast, path)
         if (union !== undefined) return union
         // OpenLiterals: the literals, and any other text decoded as the fallback.
         const last: Ast = ast.types.at(-1)
@@ -1334,6 +1380,18 @@ const newer = (value: unknown): unknown =>
 const drawnSent = (schema: Schema.Top, seed: string, count: number): ReadonlyArray<unknown> =>
   Effect.runSync(Arbitrary.sampleEffect(Arbitrary.schema(Schema.toEncoded(Schema.toCodecJson(schema))), { count, size: 6, seed }))
 
+/** An automation, but for when it runs. */
+const DEFINITION = {
+  name: 'Morning review',
+  prompt: 'Review them.',
+  zone: 'Europe/London',
+  lead: { agentId: 'claude-code', model: null, effort: null },
+  work: { kind: 'review' },
+  allowEverything: true,
+  minutes: 45,
+  late: 'once',
+}
+
 /** Objects, reads and the feed's events as a newer workspace sends them, each beside what the contract's schemas decode it as. */
 const decodedVectors = () => {
   const objects = Schema.decodeUnknownSync(Schema.toCodecJson(FeedObjects))
@@ -1366,6 +1424,65 @@ const decodedVectors = () => {
     { kind: 'widget', id: 'widget_1', at: 3 },
     { kind: 'gone', of: 'widget', id: 'widget_1', at: 4 },
   ])
+  /*
+   * An automation's card, which none drawn is, on each schedule a workspace may send: narrowed as this client knows, or by
+   * a field, a match, a number of filters or words it doesn't, which reads as a kind it doesn't know, as one of another
+   * kind does; what it was changed from is read the same.
+   */
+  const [fix, most] = [{ field: 'title', match: 'contains', value: 'fix' }, 11]
+  const opened = { every: 'pullRequestOpened' }
+  const schedules: ReadonlyArray<Record<string, unknown>> = [
+    { every: 'week', days: [1, 5], at: '09:00' },
+    opened,
+    { ...opened, only: [] },
+    { ...opened, only: null },
+    { ...opened, only: [fix, { field: 'author', match: 'isNot', value: 'dependabot' }] },
+    { every: 'checksFailed', only: [{ field: 'check', match: 'matches', value: '^e2e(?=-)' }] },
+    // What its title is compared with isn't said by an event with no title.
+    { every: 'branchChecksFailed', only: [fix] },
+    { ...opened, only: [{ ...fix, field: 'milestone' }] },
+    { ...opened, only: [fix, { ...fix, match: 'startsWith' }] },
+    { ...opened, only: [{ ...fix, field: 'check' }] },
+    { ...opened, only: Array.from({ length: most }, () => fix) },
+    { ...opened, only: [{ ...fix, value: ' \ufeff' }] },
+    { ...opened, only: [{ ...fix, value: 'é'.repeat(200) }] },
+    { ...opened, only: [{ ...fix, value: '🙂'.repeat(101) }] },
+    { ...opened, only: [{ ...fix, match: 'matches', value: '(' }] },
+    { every: 'issueLabeled', label: 'bug' },
+    { every: 'issueLabeled', label: '^area/', match: 'matches', only: [fix] },
+    { every: 'issueLabeled', label: 'bug', match: 'startsWith' },
+    { every: 'issueLabeled', label: 'bug', only: [{ ...fix, field: 'milestone' }] },
+    { every: 'fullMoon', phase: 1 },
+  ]
+  const automation = (schedule: unknown, was: unknown) => ({
+    kind: 'item',
+    id: 'item_1',
+    threadId: 'thread_1',
+    at: 7,
+    item: {
+      id: 'item_1',
+      turnId: null,
+      kind: 'automation',
+      agentId: null,
+      state: 'completed',
+      sequence: 3,
+      createdAt: '2026-12-23T09:00:00.000Z',
+      content: {
+        automationId: 'auto_1',
+        definition: { ...DEFINITION, schedule },
+        was: was === undefined ? null : { ...DEFINITION, schedule: was },
+        ask: null,
+        state: 'on',
+        nextAt: null,
+        revision: 2,
+      },
+    },
+  })
+  const cards = schedules.map((schedule, at) => automation(schedule, at % 2 === 0 ? undefined : schedules[at - 1]))
+  // Each decodes: one that didn't would be left out unsaid.
+  for (const card of cards)
+    if ((decode('object', card) as { item: unknown }).item === null) throw new Error('An automation\u2019s card read as none')
+  add('object', cards)
   add('read', drawnSent(CollectionRead, 'decoded:read', 12))
   add('read', [
     { _tag: 'Range', members: [], from: null, version: null, log: null, restarted: 'sideways' },

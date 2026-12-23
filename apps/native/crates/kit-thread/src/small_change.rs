@@ -611,7 +611,12 @@ impl RenderOnce for SmallChange {
             };
             item = item.child(name(stop.key));
             if !stop.sub.is_empty() {
-                item = item.child(el(&STYLES, "sub").tag("span").text(stop.sub.clone()));
+                item = item.child(
+                    el(&STYLES, "sub")
+                        .tag("span")
+                        .attr("title", stop.sub.clone())
+                        .text(stop.sub.clone()),
+                );
             }
             list = list.child(item);
         }

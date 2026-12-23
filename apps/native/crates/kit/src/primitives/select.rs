@@ -16,7 +16,8 @@ use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
     Point, RenderOnce, Role, ScrollbarSize, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Task, Window, canvas, div, prelude::FluentBuilder as _, px,
+    StyleRefinement, Styled, Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _,
+    px,
 };
 use serde::Deserialize;
 
@@ -213,6 +214,8 @@ struct SelectKept {
     giving_back: Option<Option<FocusHandle>>,
     /// The list's scroll, which keeps the option a key moved to in sight.
     reveal: Reveal,
+    /// Hears the window lose the front, while its list is open.
+    leaves: Option<Subscription>,
 }
 
 /// What the field and every option need.
@@ -347,6 +350,8 @@ impl RenderOnce for Select {
         };
         match follow(&kept, shown, on_escape, window, cx) {
             Change::Opened => {
+                let leaves = super::overlay::leaves(&select_kept, &changer, window, cx);
+                select_kept.update(cx, |kept, _| kept.leaves = Some(leaves));
                 // It opens on the value chosen.
                 let (choosing, content) = (choosing.clone(), content_focus.clone());
                 after_frame(window, cx, move |window, cx| match choosing.first() {
@@ -360,7 +365,10 @@ impl RenderOnce for Select {
             Change::Shut => {
                 select_kept.update(cx, |kept, _| {
                     kept.press = None;
+                    kept.leaves = None;
                 });
+                super::overlay::drop_focus(&content_focus, window, cx);
+                super::overlay::gives_back(Some(&trigger_focus), window);
                 let was = window.focused(cx);
                 select_kept.update(cx, |kept, _| kept.giving_back = Some(was));
             }
@@ -466,6 +474,7 @@ impl RenderOnce for Select {
         if (shown || !pop.shown)
             && let Some(was) = select_kept.update(cx, |kept, _| kept.giving_back.take())
         {
+            super::overlay::gives_back(None, window);
             let now = window.focused(cx);
             let since = now.is_some() && now != was;
             if !shown && !since && self.return_focus.as_ref().is_none_or(|back| back(cx)) {
@@ -909,8 +918,9 @@ impl RenderOnce for SearchTrigger {
 }
 
 /// Given to the control a settings row holds: a select there is never wider than what it stands in
-/// (`.rowControl > [style*='width']`), which a row can't say of an element made already.
-pub struct GivesWidthUp;
+/// (`.rowControl > [style*='width']`), which a row can't say of an element made already. `false` for one that is in
+/// something else there, which keeps its width.
+pub struct GivesWidthUp(pub bool);
 
 /// `.trigger` with its variant: what both fields are, before what they hold.
 fn trigger_el(props: &SelectProps, open: bool) -> El {
@@ -925,10 +935,10 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
         )
         .attr("data-state", if open { "open" } else { "closed" })
         .when_some(props.width, |el, width| {
-            el.style("width", format!("{width}px"))
-                .when(provided::<GivesWidthUp>().is_some(), |el| {
-                    el.style("max-width", "100%")
-                })
+            el.style("width", format!("{width}px")).when(
+                provided::<GivesWidthUp>().is_some_and(|gives| gives.0),
+                |el| el.style("max-width", "100%"),
+            )
         })
 }
 

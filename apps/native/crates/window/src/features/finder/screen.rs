@@ -6,9 +6,11 @@ use std::rc::Rc;
 
 use althar_client::{HERE, Workspace};
 use althar_kit::foundations::mod_key;
+use althar_kit::primitives::after_frame;
 use althar_words::words;
 use gpui_kit::{
-    App, ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+    App, ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, WeakFocusHandle,
+    Window,
 };
 use jiff::Timestamp;
 
@@ -16,6 +18,7 @@ use super::entries::{Borrowed, settings_sections};
 use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
 use super::reveal_search::reveal_search;
 use super::view::{FinderIntent, FinderShown, On, finder};
+use super::worker::Ranker;
 use crate::host::Hosted;
 use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
@@ -38,6 +41,8 @@ pub struct FinderOverlay {
     goes: Goes,
     host: Hosted,
     dictations: Dictations,
+    /// What had the focus as it opened, while it is open: it goes back there as it closes.
+    opener: Option<Option<WeakFocusHandle>>,
     _telling: Task<()>,
     _observing: Subscription,
 }
@@ -71,7 +76,6 @@ impl FinderOverlay {
             from: from(at, &live, cx),
             placing,
             remote: workspace.id != HERE,
-            https_answers: false,
             dictation: dictation(cx).is_some(),
             borrowed: Borrowed {
                 sections: settings_sections(),
@@ -81,6 +85,7 @@ impl FinderOverlay {
                 dictate_key: shortcut(),
             },
             now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
+            ranker: Ranker::Apart,
             drafts: Drafts::of(&saved, &scope),
         };
         let dictations = Dictations::of(&saved, &scope);
@@ -98,6 +103,7 @@ impl FinderOverlay {
             goes,
             host,
             dictations,
+            opener: None,
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
                 if !this.model.closed() {
@@ -120,6 +126,22 @@ impl FinderOverlay {
             self.model.close();
         }
         cx.notify();
+    }
+
+    /// Keeps what had the focus as it opens, and gives it back as it closes: where that still shows, and nothing it opened
+    /// took the focus since.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut App) {
+        match (self.model.closed(), self.opener.take()) {
+            (false, None) => self.opener = Some(window.focused(cx).map(|had| had.downgrade())),
+            (true, Some(had)) => after_frame(window, cx, move |window, cx| {
+                let taken = (window.focused(cx)).is_some_and(|focus| focus.is_rendered(window));
+                let had = had.and_then(|had| had.upgrade());
+                if let Some(had) = had.filter(|had| !taken && had.is_rendered(window)) {
+                    had.focus(window, cx);
+                }
+            }),
+            (_, opener) => self.opener = opener,
+        }
     }
 
     /// What Enter opened, done as the window does it.
@@ -231,7 +253,8 @@ impl FinderOverlay {
 }
 
 impl Render for FinderOverlay {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<FinderOverlay>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<FinderOverlay>) -> impl IntoElement {
+        self.keep_focus(window, cx);
         let me = cx.entity().downgrade();
         let on: On = Rc::new(move |intent: FinderIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));

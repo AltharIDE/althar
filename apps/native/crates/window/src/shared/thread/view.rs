@@ -59,7 +59,10 @@ use althar_words::args::{
     AppConversationThreadBlocksSetupFailedSetup, SetupShown, WorkerCantFetchItem,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, FocusHandle, IntoElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, Role, SharedString,
+    StatefulInteractiveElement as _, Window, div,
+};
 use indexmap::IndexMap;
 
 use super::blocks::{ArrivalBlock, Block, Delivery, TurnBlock, YouBlock};
@@ -362,11 +365,16 @@ pub fn id_of(kind: &str, id: &str) -> SharedString {
     SharedString::from(format!("{kind}:{id}"))
 }
 
-/// A link that opens in the person's browser, among words.
-fn external(id: SharedString, label: &str, url: &str, on: &OnAct) -> LinkButton {
+/// A link that opens in the person's browser, among words: an `<a>`, as the line it is in draws its links.
+fn external(id: SharedString, label: &str, url: &str, on: &OnAct) -> El {
     let (on, url) = (on.clone(), url.to_owned());
-    LinkButton::new(id, label.to_owned())
-        .on_click(move |_, window, cx| on(ThreadAct::OpenUrl(url.clone()), window, cx))
+    let host = div()
+        .id(id)
+        .role(Role::Link)
+        .aria_label(label.to_owned())
+        .tab_index(0)
+        .on_click(move |_, window, cx| on(ThreadAct::OpenUrl(url.clone()), window, cx));
+    (El::new().tag("a").on(host).observed()).text(label.to_owned())
 }
 
 /// One piece of a line: its words, or a link among them.
@@ -619,7 +627,7 @@ impl Draws {
                 .enumerate()
                 .fold(line, |line, (at, piece)| match piece {
                     LinkedPiece::Words(words) => line.text(words),
-                    LinkedPiece::Link { label, url } => line.inline(external(
+                    LinkedPiece::Link { label, url } => line.child(external(
                         SharedString::from(format!("{id}:link:{at}")),
                         &label,
                         &url,
@@ -2060,6 +2068,9 @@ impl Draws {
     }
 }
 
+/// The margin under an artifact's picture (ArtifactPicture.module.css, `.picture`), in px.
+pub const UNDER_ARTIFACT: f32 = 6.;
+
 /// How a block ends, which the block after it is spaced against.
 pub fn ending_of(block: &Block) -> Ending {
     match block {
@@ -2075,6 +2086,10 @@ pub fn ending_of(block: &Block) -> Ending {
                     part.as_message()
                         .is_some_and(|message| !message.text.trim().is_empty())
                 }),
+            ..Ending::default()
+        },
+        Block::Artifact { .. } => Ending {
+            under: UNDER_ARTIFACT,
             ..Ending::default()
         },
         _ => Ending::default(),

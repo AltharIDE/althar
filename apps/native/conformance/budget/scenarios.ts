@@ -22,7 +22,7 @@ export interface Scenario {
   /** What the profile holds and what is on show, in a sentence. */
   readonly what: string
   /** How the profile is seeded (seed.ts). */
-  readonly seed: 'thread' | 'history' | 'startup' | 'tasks' | 'pictures'
+  readonly seed: 'thread' | 'history' | 'startup' | 'tasks' | 'pictures' | 'busy'
   /** From the window as it opens to the screen measured. */
   readonly screen: ReadonlyArray<Step>
   /** What is done on the screen before it is measured again, where the scenario has something; and the phase's name. */
@@ -100,4 +100,17 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
   },
 ]
 
-export const scenarioNamed = (name: string): Scenario | undefined => SCENARIOS.find((one) => one.name === name)
+/** What presses.ts alone measures: held to nothing, and none of the budget's. */
+const PRESSED: ReadonlyArray<Scenario> = [
+  {
+    name: 'board-200',
+    what: 'A board of 200 cards, half of them settled, beside its coordinator’s conversation of 400 turns, both on show.',
+    seed: 'busy',
+    screen: [
+      { do: 'project', name: KESTREL },
+      { do: 'panes', conversation: true, board: true },
+    ],
+  },
+]
+
+export const scenarioNamed = (name: string): Scenario | undefined => [...SCENARIOS, ...PRESSED].find((one) => one.name === name)

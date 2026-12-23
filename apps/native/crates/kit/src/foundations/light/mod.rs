@@ -529,6 +529,9 @@ impl RenderOnce for Light {
             false => None,
         };
         if moving && drift.is_none() {
+            if drifting {
+                crate::observe::never_ends();
+            }
             window.request_animation_frame();
         }
         let (poses, swayed) = match &drift {
@@ -635,7 +638,7 @@ impl Drift {
         // It fills much of the window, soft pictures over each other: where the processor draws them, it drifts in ten steps a
         // second.
         // And what moves beside it steps as it does, for as long as this state is asked for, each time it is drawn drifting.
-        window.use_keyed_state((id.clone(), "lit"), cx, |window, _| loops::lit(window));
+        window.use_passing_state((id.clone(), "lit"), cx, |window, _| loops::lit(window));
         let every = loops::pace(window);
         let sways = Moving::since(
             (id.clone(), "sways"),
