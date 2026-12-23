@@ -455,6 +455,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     went to the field or the button left behind. What takes the focus, or prevents a press's default, is as it was.
 96. **A picture larger than an icon is drawn from a copy as small as it is** (`gpui`). Patch 70 did so past a megapixel; a
     smaller one, drawn at a sixth of its size, passed most of its pixels over. It starts at 256 by 256.
+99. **A picker shows the kinds of file it is for** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
+    `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
+    as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
+    panel, which nobody has seen.
 
 ### What the patches don't do yet
 
