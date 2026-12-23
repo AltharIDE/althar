@@ -600,10 +600,13 @@ pub enum OverflowWrap {
     /// A word too wide for its line overflows it, alone on a line of its own: CSS's `normal`,
     /// a browser's default.
     Normal,
-    /// A word too wide for its line breaks between letters: CSS's `anywhere` (and
-    /// `break-word`), and GPUI's own wrapping.
+    /// A word too wide for its line breaks between letters: CSS's `anywhere`, and GPUI's own
+    /// wrapping.
     #[default]
     Anywhere,
+    /// As [`Self::Anywhere`], but its min-content width is its longest word, not its widest
+    /// letter: CSS's `break-word`.
+    BreakWord,
 }
 
 /// How to truncate text that overflows the width of the element

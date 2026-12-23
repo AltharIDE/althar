@@ -921,7 +921,7 @@ fn file(
             {
                 let side = f32::from(last.laid.size.width) * moves.scale;
                 let around = f32::from(last.bounds.size.width) / side.max(f32::EPSILON);
-                if side > 0. && (around - 1.).abs() > 0.0005 {
+                if side > 0. {
                     let size = last.laid.size;
                     let by = |at: usize, side: Pixels| {
                         px((moves.shift[at] + moves.shift[at + 2] * f32::from(side)) * around)
@@ -930,6 +930,16 @@ fn file(
                         last.bounds.center() - point(by(0, size.width), by(1, size.height)),
                         size.map(|side| side * around),
                     );
+                }
+            }
+            // What moves it by less than a pixel is what it is in, painted that much on from where it is laid out.
+            if rest.moves.is_none()
+                && let Some(last) = drawn.last()
+                && last.bounds.size == last.laid.size
+            {
+                let by = last.bounds.origin - last.laid.origin;
+                if by.x.abs() < px(1.) && by.y.abs() < px(1.) {
+                    rest.bounds = last.bounds;
                 }
             }
             // A pseudo-element's own transform is all the web reads of it: gone, it rests at none.
@@ -1372,14 +1382,8 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         return Some(true);
     }
     let ran = said.iter().any(|(moves, _)| moves.ran);
-    // What a press or a first measure moves at once is moved by the web's first sample, as the page lays itself out
-    // before it is read; here it is by the frame after. A move that runs is under way in the samples that follow.
-    let settled = match said.len() {
-        0..=2 => &said[..],
-        _ => &said[1..],
-    };
-    let (first, _) = settled.first()?;
-    let moved = settled.iter().any(|(moves, _)| {
+    let (first, _) = said.first()?;
+    let moved = said.iter().any(|(moves, _)| {
         !near(moves.opacity, first.opacity)
             || !near(moves.scale, first.scale)
             || !near(moves.turns, first.turns)

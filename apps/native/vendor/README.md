@@ -560,6 +560,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
     container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
     with the others where the web's keeps the most a tab may take.
+135. **A word that breaks where its line ends counts whole in its min-content width** (`gpui`). CSS's `overflow-wrap:
+    break-word` breaks a word too wide for its line as `anywhere` does, but what holds it is never narrower than its
+    longest word: only `anywhere` counts a letter there. `OverflowWrap` gains `BreakWord`.
 
 ### What the patches don't do yet
 
