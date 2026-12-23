@@ -23,8 +23,6 @@ use super::{Desktop, Notice, NoticeEvent};
 
 /// The app's name as the notification server and the session's inhibitors read it.
 const APP: &str = "Althar";
-/// The desktop file the packages install (`desktopName` in scripts/package.ts), which names the app to the launcher.
-const DESKTOP_ENTRY: &str = "althar";
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
@@ -242,7 +240,7 @@ async fn notify(server: &Server, notice: &Notice) -> Result<u32, String> {
         Vec::new()
     };
     let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
-    hints.insert("desktop-entry", Variant::from(DESKTOP_ENTRY));
+    hints.insert("desktop-entry", Variant::from(crate::desktop_id()));
     if notice.sound == Sound::Silent {
         hints.insert("suppress-sound", Variant::from(true));
     }
@@ -284,7 +282,10 @@ pub(super) async fn launcher_count(bus: &Connection, count: u64) -> zbus::Result
         "/com/canonical/unity/launcherentry/althar",
         "com.canonical.Unity.LauncherEntry",
         "Update",
-        &(format!("application://{DESKTOP_ENTRY}.desktop"), properties),
+        &(
+            format!("application://{}.desktop", crate::desktop_id()),
+            properties,
+        ),
     )
     .await
 }

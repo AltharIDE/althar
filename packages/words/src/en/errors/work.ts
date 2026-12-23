@@ -517,8 +517,36 @@ export const work = {
       issueOpened: 'When an issue opens',
       issueAssigned: 'When an issue is assigned to me',
     },
-    /** An issue comes to have the label named. */
-    issueLabeled: (label: string) => `When an issue is labelled “${label}”`,
+    /** An issue comes to have the label named, or one that contains it, or matches it as a pattern. */
+    issueLabeled: (label: string, match: 'is' | 'contains' | 'matches') =>
+      match === 'is'
+        ? `When an issue is labelled “${label}”`
+        : match === 'contains'
+          ? `When an issue gets a label that contains “${label}”`
+          : `When an issue gets a label that matches /${label}/`,
+    /** An event and what narrows it, each a filter in words: When a pull request opens, if its title contains “fix”. */
+    only: (event: string, filters: ReadonlyArray<string>) => `${event}, if ${list(filters)}`,
+    /** A filter: what it reads, then how it compares. */
+    filter: (field: string, compared: string) => `${field} ${compared}`,
+    /** What a filter reads, by its field (`FilterField`). */
+    fields: {
+      title: 'its title',
+      author: 'its author',
+      source: 'its branch',
+      target: 'the branch it goes into',
+      check: 'a failed check',
+      comment: 'the comment',
+      commenter: 'who commented',
+      label: 'its label',
+    },
+    /** How it compares, by its match (`FilterMatch`). */
+    matches: {
+      contains: (value: string) => `contains “${value}”`,
+      excludes: (value: string) => `doesn’t contain “${value}”`,
+      is: (value: string) => `is “${value}”`,
+      isNot: (value: string) => `isn’t “${value}”`,
+      matches: (value: string) => `matches /${value}/`,
+    },
     /** The schedule inside a sentence, after “runs”: every weekday at 9:00. */
     inLine: (said: string) => `${said.charAt(0).toLowerCase()}${said.slice(1)}`,
   },

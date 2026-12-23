@@ -204,7 +204,12 @@ impl Automations {
                                     .finish(|name| name.observe().into_any_element())
                                     .text(one.name.clone()),
                             )
-                            .child(el(&STYLES, "cardWhen").tag("span").text(one.when.clone())),
+                            .child(
+                                el(&STYLES, "cardWhen")
+                                    .tag("span")
+                                    .attr("title", one.when.clone())
+                                    .text(one.when.clone()),
+                            ),
                     )
                     .child(el(&STYLES, state).tag("span").text(one.standing.clone())),
             )

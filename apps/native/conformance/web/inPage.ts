@@ -440,7 +440,8 @@ export const markForDevTools = () => {
   }
   visit(document.body)
 
-  const storyRoot = document.getElementById('storybook-root')
+  // The page's own part: a story's, or the app's window.
+  const storyRoot = document.getElementById('storybook-root') ?? document.getElementById('root')
   const floating = (element: Element) => {
     const position = getComputedStyle(element).position
     return position === 'absolute' || position === 'fixed'

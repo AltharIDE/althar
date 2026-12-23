@@ -254,7 +254,16 @@ impl Drawing<'_> {
                 }
             });
         let in_link = std::mem::replace(&mut self.in_link, true);
-        let link = fill(self, El::new().tag("a").on(host).observed());
+        let link = fill(
+            self,
+            El::new()
+                .tag("a")
+                .when_some(title.map(str::to_owned), |link, title| {
+                    link.attr("title", title)
+                })
+                .on(host)
+                .observed(),
+        );
         self.in_link = in_link;
         // The note is in its name alone: an element of its own among the words would make the link a box that never
         // breaks.
@@ -286,7 +295,16 @@ impl Drawing<'_> {
                     anchors.bring(&wanted, event.position(), window, cx)
                 });
             let in_link = std::mem::replace(&mut self.in_link, true);
-            let link = fill(self, El::new().tag("a").on(host).observed());
+            let link = fill(
+                self,
+                El::new()
+                    .tag("a")
+                    .when_some(title.map(str::to_owned), |link, title| {
+                        link.attr("title", title)
+                    })
+                    .on(host)
+                    .observed(),
+            );
             self.in_link = in_link;
             return parent.child(link);
         }
@@ -298,11 +316,12 @@ impl Drawing<'_> {
             return fill(self, parent);
         };
         let id = self.next_id("file-link");
+        let said = title.unwrap_or(&path).to_owned();
         let host = div()
             .id(id)
             .role(Role::Button)
             .aria_label(words.to_owned())
-            .aria_description(title.unwrap_or(&path).to_owned())
+            .aria_description(said.clone())
             .tab_index(0)
             .on_click(move |_, window, cx| open(&path, window, cx));
         let in_link = std::mem::replace(&mut self.in_link, true);
@@ -312,6 +331,7 @@ impl Drawing<'_> {
             el(&STYLES, "fileLink")
                 .tag("button")
                 .style("display", "inline-block")
+                .attr("title", said)
                 .on(host)
                 .observed(),
         );

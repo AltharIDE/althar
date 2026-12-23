@@ -1447,7 +1447,8 @@ struct PolychromeSprite {
     order: u32,
     pad: u32,
     tile: AtlasTile,
-    grayscale: u32,
+    // How much of its colour is gone: 1 is grey.
+    grayscale: f32,
     opacity: f32,
     bounds: Bounds,
     content_mask: Bounds,
@@ -1474,7 +1475,7 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.position = to_device_position_impl(clipped.position);
     out.tile_position = to_tile_position(clipped.unit_vertex, sprite.tile);
     out.tile_middles = tile_middles(sprite.tile);
-    let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u
+    let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0.0
         && !is_rounded(sprite.rounding);
     out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
     out.opacity = sprite.opacity;
@@ -1490,8 +1491,9 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     }
 
     let sprite = load_poly_sprite(input.sprite_id);
-    if (sprite.grayscale != 0u) {
-        color = vec4<f32>(vec3<f32>(dot(color.rgb, GRAYSCALE_FACTORS)), color.a);
+    if (sprite.grayscale != 0.0) {
+        let grey = vec3<f32>(dot(color.rgb, GRAYSCALE_FACTORS));
+        color = vec4<f32>(mix(color.rgb, grey, sprite.grayscale), color.a);
     }
     let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
     let rounding = rounding_alpha(input.position.xy, sprite.rounding);
