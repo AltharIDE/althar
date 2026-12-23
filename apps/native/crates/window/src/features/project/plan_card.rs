@@ -7,11 +7,12 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use althar_client::reads::{Watch, keys};
-use althar_client::{HERE, Workspace};
+use althar_client::reads::{Again, Watch, keys};
+use althar_client::{HERE, Workspace, command_id};
 use althar_contract::{
-    BoardTaskPlan, PlanStep, PlanStepKey, Preset, ProjectWorker, TaskBlocker, TaskCard, TaskEnd,
-    TaskPhase, WorksIn,
+    BoardTaskPlan, DeclinePresetOfferPayload, Lane, PlanStep, PlanStepKey, Preset, PresetParts,
+    ProjectWorker, RemovePresetPayload, SavePresetPayload, TaskBlocker, TaskCard, TaskEnd,
+    TaskPhase, WorksIn, calls,
 };
 use futures_lite::future::BoxedLocal;
 use serde_json::json;
@@ -101,6 +102,14 @@ struct Inner {
 /// The plans of a project's coordinator. Clones are the same.
 #[derive(Clone)]
 pub struct Plans(Rc<Inner>);
+
+/// The person's presets changed: Settings and the project's own list read them again.
+fn presets_again(workspace: &Workspace) {
+    let reads = workspace.reads();
+    for key in reads.keys("presets", None) {
+        reads.invalidate(&key, Again::Shown, Lane::Immediate);
+    }
+}
 
 /// A plan counting down to its start.
 pub fn counting(card: &TaskCard, plan: &BoardTaskPlan) -> bool {
@@ -534,6 +543,68 @@ impl Plans {
         });
         let sent = self.0.room.hold_plan(&id);
         self.then(sent, move |plans, _| plans.settled(&id, request));
+    }
+
+    /// Stops a command a task's lead left running, which keeps a place the waiting plans wait for.
+    pub fn stop_background(&self, thread_id: &str, id: &str) {
+        self.0.scope.detach({
+            let sent = self.0.room.stop_background(thread_id, id);
+            async move {
+                sent.await;
+            }
+        });
+    }
+
+    /// Keeps a task's parts as a new preset, by the name given; why it wasn't kept, where it wasn't.
+    pub fn keep_preset(
+        &self,
+        name: &str,
+        parts: &PresetParts,
+        task_id: &str,
+    ) -> impl Future<Output = Result<(), String>> + 'static {
+        let kept = (self.0.workspace.calls()).call::<calls::SavePreset>(SavePresetPayload {
+            command_id: command_id(),
+            name: name.to_owned(),
+            parts: Some(parts.clone()),
+            task_id: Some(task_id.to_owned()),
+            as_new: Some(true),
+            ..SavePresetPayload::default()
+        });
+        let workspace = self.0.workspace.clone();
+        async move {
+            kept.await.map_err(|failed| failed.words())?;
+            presets_again(&workspace);
+            Ok(())
+        }
+    }
+
+    /// Takes back a preset kept from a task's card.
+    pub fn remove_preset(&self, id: &str) {
+        let gone = (self.0.workspace.calls()).call::<calls::RemovePreset>(RemovePresetPayload {
+            command_id: command_id(),
+            id: id.to_owned(),
+            ..RemovePresetPayload::default()
+        });
+        let workspace = self.0.workspace.clone();
+        self.0.scope.detach(async move {
+            if gone.await.is_ok() {
+                presets_again(&workspace);
+            }
+        });
+    }
+
+    /// Never offers a task's parts to keep again.
+    pub fn decline_preset(&self, task_id: &str) {
+        let declined = (self.0.workspace.calls()).call::<calls::DeclinePresetOffer>(
+            DeclinePresetOfferPayload {
+                command_id: command_id(),
+                task_id: task_id.to_owned(),
+                ..DeclinePresetOfferPayload::default()
+            },
+        );
+        self.0.scope.detach(async move {
+            let _ = declined.await;
+        });
     }
 
     /// Stops a task waiting for another: gone at once, and back with a line where it didn't go.

@@ -13,10 +13,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use althar_client::{HERE, Workspace};
 use althar_contract::{
     AgentModels, AttachedFile, AttachedFileKind, LineComment, Picture, SentCanvasComment, SentFile,
 };
 use althar_words::words;
+use futures_lite::future::{BoxedLocal, FutureExt as _};
 
 use super::drafts::Drafts;
 use super::history::{Step, put_back};
@@ -266,6 +268,11 @@ impl Added {
     }
 }
 
+fn refused_elsewhere(name: String) -> BoxedLocal<Option<Attached>> {
+    let why = files::Why::Elsewhere;
+    async move { Some(Attached::Refused { name, why }) }.boxed_local()
+}
+
 /// Why the host couldn't read an image, in a line over the field.
 fn image_refused(name: &str, why: ImageRefused) -> String {
     let text = &words().app.conversation.images;
@@ -292,6 +299,8 @@ pub struct Attachments {
     /// was read comes back with Undo as its reading came to.
     read_images: ReadAs<Waiting>,
     read_files: ReadAs<WaitingFile>,
+    /// The window is on another computer's workspace, which files and folders don't reach yet.
+    away: bool,
 }
 
 impl Attachments {
@@ -308,7 +317,14 @@ impl Attachments {
             note: State::new(None, scope),
             read_images: Rc::default(),
             read_files: Rc::default(),
+            away: false,
         }
+    }
+
+    /// For the composer of `workspace`: on another computer, a file or folder added says why it isn't; pictures go.
+    pub fn on(mut self, workspace: &Workspace) -> Attachments {
+        self.away = workspace.id != HERE;
+        self
     }
 
     /// The line over the composer about what was added or can't go yet.
@@ -404,6 +420,7 @@ impl Attachments {
                     .picture
                     .then(|| words().app.conversation.images.refused(&receiver.name));
                 let reading = match one.from {
+                    AddedFrom::Path(_) if self.away => Some(refused_elsewhere(name.clone())),
                     AddedFrom::Path(path) => Some(host.attach(path)),
                     AddedFrom::Bytes(_) => None,
                 };

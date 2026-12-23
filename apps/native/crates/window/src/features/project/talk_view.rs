@@ -206,6 +206,8 @@ pub struct TalkScreen {
     first_card: Rc<FirstCard>,
     /// What was picked to bring in from other tools and never reached the runtime.
     unsent: Rc<UnsentBringIn>,
+    /// The conversation from before a cleared view shows.
+    earlier_open: bool,
     board: Entity<BoardScreen>,
     /// The board's chats on Scratch and every task on it, as the person's moves leave them; none before it is read.
     boarded: Option<Boarded>,
@@ -334,7 +336,6 @@ impl TalkScreen {
                     },
                     sent: Rc::new(move |cx: &mut App| {
                         let _ = me.update(cx, |this: &mut TalkScreen, cx| {
-                            this.blocks.to_bottom();
                             this.refresh(cx);
                             cx.emit(Said);
                             cx.notify();
@@ -423,6 +424,7 @@ impl TalkScreen {
                 project_id,
                 &scope,
             ),
+            earlier_open: false,
             unsent: Rc::new(UnsentBringIn::new(
                 workspace.clone(),
                 UnsentBringIns::new(kept.clone()),
@@ -1158,6 +1160,7 @@ impl TalkScreen {
             saved: self.saved.clone(),
             browsing: self.browsing.clone(),
             plans: self.model.plans().clone(),
+            // Every waiting card has the same holders, so only the newest says them.
             holders_on: crate::shared::cards::holders::newest_waiting(&self.model.items()),
             asked: {
                 let session = self.model.head().and_then(|head| {
@@ -1196,7 +1199,6 @@ impl TalkScreen {
                     self.on_card(CardAct::Open(thread), cx);
                 }
             }
-            CardAct::StopBackground { thread, id } => self.model.stop_background(&thread, &id),
             CardAct::OpenUrl(url) => self.act(ThreadAct::OpenUrl(url), cx),
             // The coordinator is asked for it in the person's words, which show in the thread at once.
             CardAct::PlanDraft { task, title, slug } => {
@@ -1404,6 +1406,12 @@ impl Render for TalkScreen {
         let view = &head.view;
         let cleared = cleared_line_shown(view.cleared, self.model.earlier(), view.earlier_open)
             .then(|| (self.model.clone(), view.earlier_open));
+        // With the conversation from before it open, the line brings itself to the top: the way back is there.
+        let back = cleared.as_ref().is_some_and(|(_, open)| *open);
+        if back && !std::mem::replace(&mut self.earlier_open, back) {
+            self.blocks.to_top();
+        }
+        self.earlier_open = back;
         // A new project's first word: what its tasks will need later, while its conversation hasn't begun.
         let new = self.model.items().is_empty() && !self.model.earlier() && !view.cleared;
         let first = new.then(|| (self.first_card.clone(), head.project.name.clone()));
@@ -2159,6 +2167,11 @@ impl Render for TalkComposer {
             images,
             files,
             file_note: note,
+            stop: Some(
+                (words().app.conversation.composer_commands.interrupt)
+                    .does(text.coordinator_in_sentence)
+                    .into(),
+            ),
             ..ComposerProps::default()
         };
         let heard = |then: fn(&mut TalkComposer, SharedString, &mut Context<TalkComposer>)| {

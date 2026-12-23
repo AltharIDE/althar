@@ -116,7 +116,8 @@ impl TalkModel {
         };
         let lead = Lead::new(scope, choose);
         let draft = draft_key::coordinator(project_id);
-        let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope);
+        let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope)
+            .on(&workspace);
         let composer = Composer::new(
             &draft,
             &composing.drafts,
@@ -564,11 +565,6 @@ impl TalkModel {
     /// Runs one of the project's runnables, its card in this thread.
     pub fn run_again(&self, ran: &RanAt) {
         self.conversation.go(self.plans.room().run_again(ran));
-    }
-
-    /// Stops a command a task's lead left running, which keeps a place another waits for.
-    pub fn stop_background(&self, thread_id: &str, id: &str) {
-        (self.conversation).go(self.plans.room().stop_background(thread_id, id));
     }
 
     /// The tasks the coordinator is drafting in it now.

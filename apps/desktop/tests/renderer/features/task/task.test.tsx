@@ -2269,6 +2269,9 @@ describe('a task', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     expect(client.takeBack).toHaveBeenCalledWith({ itemId: edited.id })
     await waitFor(() => expect((busy as HTMLTextAreaElement).value).toBe('Use the helper'))
+    // Ready to be changed: the field has the focus, its caret after the words.
+    await waitFor(() => expect(document.activeElement).toBe(busy))
+    expect((busy as HTMLTextAreaElement).selectionStart).toBe('Use the helper'.length)
     expect(screen.queryByRole('region', { name: /queued/ })).toBeNull()
     expect(screen.queryByText('Skip the docs')).toBeNull()
   })

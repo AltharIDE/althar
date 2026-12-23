@@ -266,6 +266,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         images: now.images.clone(),
         files: now.files.clone(),
         file_note: props.get("fileNote").or(now.note.clone()),
+        stop: props.get("stop"),
     };
 
     let set = |f: fn(&mut Host, SharedString)| {
@@ -590,7 +591,7 @@ pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
                     if let Some(on) = remove.clone() {
                         chip = chip.on_remove(move |_, _| on.call(key.to_string()));
                     }
-                    chip.into_any_element()
+                    chip
                 })
                 .collect(),
         );
