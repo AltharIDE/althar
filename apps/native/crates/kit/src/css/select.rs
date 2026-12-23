@@ -151,6 +151,12 @@ pub trait Element<'a>: Copy {
     /// The element before it among its parent's children.
     fn prev(self) -> Option<Self>;
     fn next(self) -> Option<Self>;
+    /// How many of its siblings before it aren't known here, or, `after`, after it: a component's own element stands
+    /// among its consumer's others.
+    fn unseen(self, after: bool) -> i32 {
+        let _ = after;
+        0
+    }
     fn first_child(self) -> Option<Self>;
     /// Whether it is the element `other`.
     fn same(self, other: Self) -> bool;
@@ -325,7 +331,7 @@ impl Test {
                     true => element.next(),
                     false => element.prev(),
                 };
-                let mut index = 1;
+                let mut index = 1 + element.unseen(*from_end);
                 let mut other = step(element);
                 while let Some(sibling) = other {
                     if !of_type || sibling.tag().eq_ignore_ascii_case(element.tag()) {
