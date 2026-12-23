@@ -387,7 +387,8 @@ impl Recorder {
         let mut left = by;
         loop {
             let until = self.until_sample();
-            if until > left {
+            // Nor any past the last there is, however long a play goes on.
+            if until > left || self.next_sample() > CAP {
                 self.tick(left, tree)?;
                 self.now += left;
                 return Ok(());
@@ -1143,7 +1144,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     }
     // What the kit's CSS engine draws, it says itself, as the web's capture reads an element's own style: its own opacity
     // and transform changed, or its size or its colours did where an animation or a transition of its own ran.
-    if let Some(own) = moves_as_styled(&pairs) {
+    if let Some(own) = moves_as_styled(&pairs, matches!(key, Key::Node(_))) {
         let styled = pairs.iter().all(|(row, _)| row.styled);
         // One a component names, that the engine draws and eases nothing of, was laid out anew: a card that grew by
         // what a choice in it opened. What a component sizes or moves itself says so (`sized_part`).
@@ -1338,7 +1339,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
 }
 
 /// Whether what the kit's CSS engine draws moved of itself, by what the engine says of it; `None` of anything else.
-fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
+fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
     let said: Vec<(Moves, &Row)> = pairs
         .iter()
         .filter_map(|(row, _)| Some((row.moves?, *row)))
@@ -1354,7 +1355,7 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         0..=2 => &said[..],
         _ => &said[1..],
     };
-    let (first, _) = settled.first()?;
+    let (first, placed) = settled.first()?;
     let moved = settled.iter().any(|(moves, _)| {
         !near(moves.opacity, first.opacity)
             || !near(moves.scale, first.scale)
@@ -1368,12 +1369,15 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         let size = row.laid.size;
         (f32::from(size.width), f32::from(size.height))
     };
-    let (width, height) = size(row);
-    let changed = said.iter().any(|(moves, other)| {
+    // A node's size only from there too: words a press changes give it another at once, whatever of its colours eases
+    // meanwhile. A part is named for what its own CSS moves (a fold that opens at once).
+    let (width, height) = size(if node { placed } else { row });
+    let sized = settled.iter().any(|(_, other)| {
         let (wide, tall) = size(other);
-        !near(wide, width) || !near(tall, height) || (!moves.sized && colours(other) != ink)
+        !near(wide, width) || !near(tall, height)
     });
-    Some(moved || (ran && changed))
+    let inked = (said.iter()).any(|(moves, other)| !moves.sized && colours(other) != ink);
+    Some(moved || (ran && (sized || inked)))
 }
 
 /// Whether a thing was only put elsewhere by the layout: it kept its size, it is painted where it is laid out as

@@ -621,7 +621,7 @@ fn file_card(
     };
     let path = el(&STYLES, "filePath")
         .tag("code")
-        .element(Path::new(part("path"), file.r#where.clone()));
+        .element(Path::new(part("path"), file.r#where.clone()).hover(false));
     let mut card = el(&STYLES, "file")
         .tag("article")
         .on(div()
