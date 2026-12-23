@@ -260,6 +260,26 @@ fn arguments_for(target: &SshTarget, command: &str) -> Result<Vec<String>, Box<A
     Ok(arguments)
 }
 
+/// What of the app's environment goes on to OpenSSH, by the names it is read by here.
+const PASSED_ON: [&str; 16] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "SSH_AUTH_SOCK",
+    "SSH_ASKPASS",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "SystemRoot",
+    "WINDIR",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+];
+
 /// The environment OpenSSH runs with: only what it needs to find the person's config, agent and askpass, in a known
 /// language. Provider tokens and the app's own variables have no purpose in an SSH transport or on the server.
 pub fn ssh_environment(source: &HashMap<String, String>) -> HashMap<String, String> {
@@ -267,48 +287,32 @@ pub fn ssh_environment(source: &HashMap<String, String>) -> HashMap<String, Stri
         ("LANG".to_owned(), "C.UTF-8".to_owned()),
         ("LC_ALL".to_owned(), "C.UTF-8".to_owned()),
     ]);
-    for name in [
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "PATH",
-        "SSH_AUTH_SOCK",
-        "SSH_ASKPASS",
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "XDG_RUNTIME_DIR",
-        "SystemRoot",
-        "WINDIR",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "TEMP",
-        "TMP",
-    ] {
-        if let Some(value) = named(source, name) {
+    for name in PASSED_ON {
+        if let Some(value) = source.get(name) {
             result.insert(name.to_owned(), value.clone());
         }
     }
     result
 }
 
-/// A variable by its name, which Windows takes in any case: a shell there may have handed `SYSTEMROOT` on for `SystemRoot`,
-/// and without it a program can't so much as make a random number.
-pub fn named<'a>(environment: &'a HashMap<String, String>, name: &str) -> Option<&'a String> {
-    environment.get(name).or_else(|| {
-        let mut all = environment.iter();
-        cfg!(windows)
-            .then(|| all.find(|(one, _)| one.eq_ignore_ascii_case(name)))
-            .flatten()
-            .map(|(_, value)| value)
-    })
-}
-
 /// This process's environment, as `ssh_environment` and `wsl_environment` read it.
 pub fn process_environment() -> HashMap<String, String> {
-    std::env::vars_os()
-        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .collect()
+    let given = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+    match cfg!(windows) {
+        true => given.map(|(name, value)| (named(name), value)).collect(),
+        false => given.collect(),
+    }
+}
+
+/// A variable's name as it is read by here. Windows tells no case apart, and gives a name as whoever set it wrote it:
+/// `Path` from the system, `SYSTEMROOT` from a Unix shell, without which Node, among others, doesn't start.
+fn named(name: String) -> String {
+    let known = |one: &&str| one.eq_ignore_ascii_case(&name);
+    PASSED_ON
+        .into_iter()
+        .find(known)
+        .map_or_else(|| name.clone(), str::to_owned)
 }
 
 /// The ssh a workspace is reached by: one given (a build from source's own tools), the Flatpak's way out to the device's
@@ -322,7 +326,8 @@ pub fn ssh_program(executable: Option<&Path>, environment: &HashMap<String, Stri
         return PathBuf::from("/app/bin/althar-host-ssh");
     }
     if cfg!(windows) {
-        let root = named(environment, "SystemRoot")
+        let root = environment
+            .get("SystemRoot")
             .cloned()
             .unwrap_or_else(|| "C:\\Windows".to_owned());
         return Path::new(&root)
@@ -669,17 +674,14 @@ async fn write_value<W: futures_lite::AsyncWrite + Unpin>(
         .map_err(|_| super::handshake::owner_refused())
 }
 
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::*;
+#[cfg(test)]
+mod tests {
+    use super::named;
 
     #[test]
-    fn hands_windows_own_folder_on_whatever_case_its_name_came_in() {
-        let from = HashMap::from([("SYSTEMROOT".to_owned(), "C:\\Windows".to_owned())]);
-        let environment = ssh_environment(&from);
-        assert_eq!(
-            environment.get("SystemRoot").map(String::as_str),
-            Some("C:\\Windows")
-        );
+    fn a_variable_is_read_by_its_name_in_any_case() {
+        assert_eq!(named("SYSTEMROOT".to_owned()), "SystemRoot");
+        assert_eq!(named("Path".to_owned()), "PATH");
+        assert_eq!(named("Mine".to_owned()), "Mine");
     }
 }

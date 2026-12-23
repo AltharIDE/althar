@@ -161,7 +161,8 @@ pub fn look_at_wsl(
     if !windows {
         return none;
     }
-    let system = althar_contract::transport::ssh::named(env, "SystemRoot")
+    let system = env
+        .get("SystemRoot")
         .map_or("C:\\Windows", String::as_str)
         .trim_end_matches(['\\', '/']);
     let read = run(

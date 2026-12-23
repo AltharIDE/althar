@@ -142,6 +142,17 @@ pub struct Picture {
     corners: Corners<Pixels>,
 }
 
+/// `svg` as pixels, as large as a square of `room` CSS px holds it, its shape kept (`object-fit: contain`), at `scale`
+/// device pixels to each: for what takes a decoded picture, as a filter does.
+pub fn pixels(svg: &str, room: f32, scale: f32, cx: &App) -> Option<Arc<RenderImage>> {
+    let (width, height) = natural(svg).filter(|(width, height)| *width > 0. && *height > 0.)?;
+    let fit = room * scale / width.max(height);
+    let side = |own: f32| DevicePixels(((own * fit).round() as i32).max(1));
+    let renderer = cx.svg_renderer();
+    let parsed = renderer.parse_svg(svg.as_bytes()).ok()?;
+    (renderer.render_parsed(&parsed, SvgSize::ExactSize(size(side(width), side(height))))).ok()
+}
+
 /// A document's own size: its root's `width` and `height`, or its `viewBox`'s.
 fn natural(svg: &str) -> Option<(f32, f32)> {
     let root = &svg[svg.find("<svg")?..];

@@ -152,7 +152,8 @@ pub fn role(does: Does, platform: &str) -> Item {
 }
 
 /// A Mac's menu bar (`setAppMenu`): Electron's own, as it was before Althar set one, with Check for Updates… under
-/// About where the app updates, Computers in File, and Help holding Report a Problem….
+/// About where the app updates, Computers in File, and Help holding Report a Problem…. Its menus are Electron's roles, whose
+/// names it doesn't take from Althar's words, whatever language the app is in.
 fn mac_menu(asked: MenuFor) -> Vec<Menu> {
     let said = &words().main.app.menu;
     let p = asked.platform;

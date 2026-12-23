@@ -147,8 +147,9 @@ use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
-    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, PaintedText,
-    ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window, div, px,
+    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, Keystroke,
+    PaintedText, ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window,
+    div, px,
 };
 use serde_json::{Value, json};
 
@@ -421,6 +422,7 @@ fn on_window(
         "tree" => said(tree(window, cx)),
         _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
+        _ if line.starts_with("insert ") => said(insert(&line["insert ".len()..], window, cx)),
         "close" => said(
             cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
                 .map(|()| json!({}))
@@ -433,6 +435,29 @@ fn on_window(
                 .execute(line, cx)
                 .unwrap_or_else(|| json!({ "ok": true }).to_string())
         }),
+    }
+}
+
+/// Words put in the field that has the keys, all at once, as a page's `fill` puts them: `type` draws a frame for each letter.
+fn insert(words: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let words: String = serde_json::from_str(words).map_err(|_| "which words, as JSON")?;
+    let taken = cx.update(|cx| {
+        window.update(cx, |_, window, cx| {
+            // The field of the last frame drawn takes them.
+            window.render_frame(cx);
+            let whole = Keystroke {
+                key_char: Some(words),
+                ..Keystroke::default()
+            };
+            let taken = window.dispatch_keystroke(whole, cx);
+            window.render_frame(cx);
+            taken
+        })
+    });
+    match taken {
+        Ok(true) => Ok(json!({})),
+        Ok(false) => Err("no field has the keys".to_owned()),
+        Err(_) => Err("the window has closed".to_owned()),
     }
 }
 

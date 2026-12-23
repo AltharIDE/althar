@@ -33,10 +33,10 @@ What a person loses or meets, first; each line has its row below.
    other than the runtime that dies isn't reported.
 5. A page's file inputs show the system's picker without the kinds of file they take, and a run's preview for a
    workspace elsewhere is a blank window where the page engine isn't there.
-6. On a Mac: a notch on a screen added later, a season's icon, some of the Edit menu, the sheet on a second screen.
-7. In computer use, a minimized window of Althar's still blocks where it stood; on X11 a change of screens stops nothing.
+6. ✓ On a Mac: a notch on a screen added later, a season's icon, some of the Edit menu, the sheet on a second screen.
+7. ✓ In computer use, a minimized window of Althar's still blocks where it stood; on X11 a change of screens stops nothing.
 8. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
-9. Folder pickers open where the system likes, with no title: GPUI's takes neither.
+9. ✓ Folder pickers open where the system likes, with no title: GPUI's takes neither.
 
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
