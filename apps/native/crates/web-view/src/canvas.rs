@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use crate::PageView;
-use crate::unopened::{Opens, unopened};
+use crate::unopened::{Opens, unopened, waits};
 
 /// The size a canvas opens at before the window lays it out.
 const UNSHOWN: (u32, u32) = (1280, 800);
@@ -80,6 +80,7 @@ impl CanvasPage {
                 }
             })
         });
+        althar_kit::engine::follow(cx);
         let opening = opens(cx);
         Self {
             web,
@@ -193,7 +194,7 @@ impl Render for CanvasPage {
             return place.child(div().absolute().inset_0().child(view.clone()));
         }
         let Some(why) = self.failed.clone() else {
-            return place;
+            return place.children(waits(cx));
         };
         let failed = words().kit.thread.canvas_panel.failed;
         let again = cx.listener(|this, _, _, cx| this.again(cx));
