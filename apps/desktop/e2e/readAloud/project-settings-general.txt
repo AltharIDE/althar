@@ -1,0 +1,83 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+heading "kestrel" level=1
+button "kestrel"
+banner "kestrel"
+text "nothing running"
+radiogroup "view"
+radio "tasks" on=false
+radio "artifacts" on=false
+radio "automations" on=false
+radio "settings" on=true
+button "main" expanded=false opens=dialog
+button "run" expanded=false opens=dialog
+button "more" expanded=false opens=menu
+navigation "project settings"
+list
+listitem
+button "general" focused
+listitem
+button "code and issues"
+list
+listitem
+button "tasks"
+listitem
+button "rules"
+listitem
+button "running"
+list
+listitem
+button "instructions"
+listitem
+button "notes"
+button "remove from althar…"
+region "general"
+heading "general" level=2
+textbox "name" value="kestrel"
+text "0 merged since month"
+image "0 merged over 0 weeks"
+button "the ink before"
+radiogroup "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+radio "colour"
+button "the ink after"
+button "surprise me"
+region "where it lives"
+heading "where it lives" level=3
+text "kept on"
+button "more about kept on"
+text "this computer"
+button "computers"
+text "task folders"
+button "more about task folders"
+text "made with its first task"
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"

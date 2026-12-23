@@ -28,6 +28,7 @@ use serde::Deserialize;
 /// The Switch's module, whose classes a switch at a row's end takes.
 static SWITCH: Module = Module::new("primitives/Switch/Switch.module.css");
 
+use crate::dom::Unsaid;
 use crate::primitives::handlers::{Asks, On};
 use crate::primitives::reveal::{Reveal, Revealed};
 use crate::primitives::tabbing::Tabbing as _;
@@ -1295,7 +1296,7 @@ fn group(label: SharedString, children: impl IntoElement, cx: &App) -> AnyElemen
         .aria_label(label.clone())
         .flex()
         .flex_col()
-        .child(heading(&label, cx))
+        .child(Unsaid::new(heading(&label, cx)))
         .child(children)
         .observe()
         .into_any_element()

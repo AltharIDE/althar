@@ -1,0 +1,54 @@
+navigation "projects"
+list
+listitem
+button "home , 0 call waits on you"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel , 0 call waits on you"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+navigation "where you are"
+button "back to kestrel"
+heading "rename: add a retry to the checkout call" level=1
+button "rename: add a retry to the checkout call"
+banner "add a retry to the checkout call"
+text "nothing built"
+button "done"
+button "keep for later"
+button "parts, 0" expanded=false opens=dialog
+radiogroup "face"
+radio "conversation c" on=true
+radio "outputs o" on=false
+radio "graph g" on=false
+button "run" expanded=false opens=menu
+button "more for this task" expanded=false opens=menu
+region "thread"
+article "you"
+text "add a retry to the checkout call coordinator plan no review lead finish when"
+article
+text "when checkout retries once when the payment call fails in"
+button "open src/checkout.ts" expanded=false opens=dialog
+text "try a checkout with the network off althar the task ends on its branch"
+article "claude small"
+text "claude small via claude code when althar has your summary nothing was built so there is nothing to review the task is ready for the person"
+button "copy"
+textbox "tell claude code something"
+button "lead: claude small medium" expanded=false opens=dialog
+text "via code"
+button "add files"
+button "dictate" expanded=false
+button "choose the microphone" expanded=false opens=menu
+text "tab"
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"
