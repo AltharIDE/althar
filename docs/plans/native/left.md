@@ -9,15 +9,8 @@ Automations are left out, as they are being moved to main's newer ones.
 
 - What a preset offers to keep of a plan's parts never shows; the kit's `PresetOffer` is there, unused.
 - What didn't come in from the person's other tools is one line: no list of what and why, and no Try again.
-- An artifact in the thread that started it has an empty well where its picture goes (`artifact_picture.rs`).
-- The servers other tasks left running that hold a place, under the newest waiting task's card.
-- Code named in a message opens as it is now even where its lines were rewritten since: the contract's type reads the wire's
-  `null` as nothing said (`CodeFileSince.now`).
-- Code opened from a document beside the thread has no Back, and closing it leaves the document; opened from a canvas, it
-  closes the canvas.
 - Show earlier, after clearing the chat, doesn't bring the line where the cleared part starts to the top.
 - After Undo from here, or clearing the chat, the composer may not get the keys (to check).
-- A trackpad's pinch on the step graph, and the arrow keys among sub-agents' rows.
 
 ## The composer
 
@@ -31,8 +24,6 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Changes, code and tables
 
-- In a diff, the arrows don't go from line number to line number, nor Shift with them pick several, so the keys can't
-  comment on any line but the first.
 - Nothing sticks (`position: sticky` is read as `relative`): line numbers slide away as code scrolls sideways, and the head
   of a table in its panel, the model browser's headings, the notes under a wide diff's lines, and what a task changed beside
   its outputs scroll out of sight.
@@ -72,10 +63,9 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Names cut short
 
-The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them: the
-run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code names; a
-server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; and the workspace
-leading the bar.
+The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them:
+the run or terminal in the foot's head; a model's short name; a server's or skill's tile; the names in Setting up a
+project, on its board and in the workspace's welcome; and the workspace leading the bar.
 
 ## What a browser gives by itself
 
