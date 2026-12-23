@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use althar_kit::theme::colour;
 use althar_kit::{ActiveTheme as _, Appearance};
 use althar_web::protocol::PageId;
 use althar_web::viewer::{self, Look, Viewed};
@@ -12,10 +11,11 @@ use althar_web::web::{PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
-    Task, Window, div, px,
+    Task, Window, div,
 };
 
 use crate::PageView;
+use crate::unopened::{Opens, unopened};
 
 /// The size a file opens at before the window lays it out.
 const UNSHOWN: (u32, u32) = (800, 1000);
@@ -29,6 +29,8 @@ pub struct FilePage {
     dark: bool,
     /// Why it couldn't be opened, where it couldn't.
     failed: Option<SharedString>,
+    /// Opens it, asked for again by Try again.
+    opens: Opens<Self>,
     _opening: Task<()>,
 }
 
@@ -38,38 +40,44 @@ fn is_dark(cx: &App) -> bool {
 
 impl FilePage {
     /// Opens a file in the viewer at `bundle` once the browser engine is there (`ready`, which fetches it where it
-    /// isn't), and draws it; `drawn` is told once it is there to be looked at.
+    /// isn't), and draws it; `drawn` is told once it is there to be looked at. `asks` is both the file and the engine,
+    /// asked for once more where the person tries again.
     pub fn new(
         web: Web,
         bundle: PathBuf,
-        viewed: impl Future<Output = Option<Viewed>> + 'static,
-        ready: Task<Result<(), String>>,
+        asks: impl Fn(&mut App) -> (Task<Option<Viewed>>, Task<Result<(), String>>) + 'static,
         drawn: Rc<dyn Fn(&mut App)>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let opening = cx.spawn(async move |this, cx| {
-            let (viewed, ready) = (viewed.await, ready.await);
-            let (say, said) = async_channel::bounded::<()>(1);
-            let opened = this.update(cx, |this, cx| {
-                match (ready, viewed) {
-                    (Ok(()), Some(viewed)) => this.open(bundle, viewed, say, cx),
-                    (Err(why), _) => this.failed = Some(why.into()),
-                    (_, None) => {
-                        let gone = words().kit.files.file_viewer.trouble.gone;
-                        this.failed = Some(gone.into());
+        let opens: Opens<Self> = Rc::new(move |cx| {
+            let (viewed, ready) = asks(cx);
+            let (bundle, drawn) = (bundle.clone(), drawn.clone());
+            cx.spawn(async move |this, cx| {
+                let (viewed, ready) = (viewed.await, ready.await);
+                let (say, said) = async_channel::bounded::<()>(1);
+                let opened = this.update(cx, |this, cx| {
+                    match (ready, viewed) {
+                        (Ok(()), Some(viewed)) => this.open(bundle, viewed, say, cx),
+                        (Err(why), _) => this.failed = Some(why.into()),
+                        (_, None) => {
+                            let gone = words().kit.files.file_viewer.trouble.gone;
+                            this.failed = Some(gone.into());
+                        }
                     }
+                    cx.notify();
+                });
+                if opened.is_ok() && said.recv().await.is_ok() {
+                    cx.update(|cx| drawn(cx));
                 }
-                cx.notify();
-            });
-            if opened.is_ok() && said.recv().await.is_ok() {
-                cx.update(|cx| drawn(cx));
-            }
+            })
         });
+        let opening = opens(cx);
         Self {
             web,
             page: None,
             dark: is_dark(cx),
             failed: None,
+            opens,
             _opening: opening,
         }
     }
@@ -101,6 +109,14 @@ impl FilePage {
             }
             Err(why) => self.failed = Some(why.words().into()),
         }
+    }
+
+    /// Opens it again, where it couldn't be: what was said of it goes at once.
+    fn again(&mut self, cx: &mut Context<Self>) {
+        self.failed = None;
+        let opens = self.opens.clone();
+        self._opening = opens(cx);
+        cx.notify();
     }
 
     /// Its page as drawn, where it opened.
@@ -144,13 +160,42 @@ impl Render for FilePage {
         let Some(why) = self.failed.clone() else {
             return place;
         };
-        let theme = cx.theme().tokens;
-        place.child(
-            div()
-                .p(px(16.))
-                .text_size(px(13.))
-                .text_color(colour(theme.t_2))
-                .child(why),
-        )
+        let again = cx.listener(|this, _, _, cx| this.again(cx));
+        place.child(unopened("file-again", None, why, again, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+    use std::cell::Cell;
+
+    /// An engine that couldn't be downloaded is asked for again by Try again, and what was said goes as it is.
+    #[gpui_kit::test]
+    fn trying_again_asks_for_the_engine_once_more(cx: &mut TestAppContext) {
+        cx.update(althar_kit::init);
+        let asked = Rc::new(Cell::new(0));
+        let asks = {
+            let asked = asked.clone();
+            move |_: &mut App| {
+                asked.set(asked.get() + 1);
+                (Task::ready(None), Task::ready(Err("No network.".into())))
+            }
+        };
+        let nowhere = std::env::temp_dir().join("althar-no-engine");
+        let web = Web::new(nowhere.join("helper"), nowhere.clone(), "test");
+        let page = cx.new(|cx| FilePage::new(web, nowhere, asks, Rc::new(|_| ()), cx));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.failed.as_deref(), Some("No network."));
+        });
+        page.update(cx, |page, cx| {
+            page.again(cx);
+            assert_eq!(page.failed, None, "said while it is asked for again");
+        });
+        cx.run_until_parked();
+        assert_eq!(asked.get(), 2);
+        page.read_with(cx, |page, _| assert!(page.failed.is_some()));
     }
 }

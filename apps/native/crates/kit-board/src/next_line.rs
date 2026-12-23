@@ -621,20 +621,24 @@ impl RenderOnce for NextLine {
         if dragging.is_none() && state.read(cx).escape.is_some() {
             state.update(cx, |kept, _| kept.escape = None);
         }
-        // On a board that moves its cards, its rows are among them (a task goes from the line to Running); the drag's
-        // rows are held, and the update that ends it moves nothing.
-        let board = match self.lists.take() {
-            Some(lists) => {
-                lists.line("line", &shown, dragging.is_some(), cx);
-                Some(lists)
-            }
-            None => provided::<Lists>().map(|lists| (*lists).clone()),
+        // On a board that moves its cards, its rows are among them (a task goes from the line to Running): the lists it
+        // is given, whose line within keeps its own order as one is dragged, or those the board provides, where the
+        // drag's rows are held, and the update that ends it moves nothing.
+        let handed = self.lists.take();
+        let board = match &handed {
+            Some(_) => None,
+            None => provided::<Lists>(),
         };
-        let held = dragging.is_some() || state.read(cx).dragged;
+        let held = board.is_some() && (dragging.is_some() || state.read(cx).dragged);
         state.update(cx, |kept, _| kept.dragged = dragging.is_some());
-        let lists = match &board {
-            Some(board) => board.clone(),
-            None => list_motion(
+        let outer = handed.is_some() || board.is_some();
+        let lists = match (&handed, &board) {
+            (Some(lists), _) => {
+                lists.line("line", &shown, dragging.is_some(), cx);
+                lists.clone()
+            }
+            (None, Some(board)) => (**board).clone(),
+            (None, None) => list_motion(
                 (id.clone(), "motion"),
                 vec![(SharedString::from("line"), shown.clone())],
                 MotionOptions {
@@ -858,9 +862,9 @@ impl RenderOnce for NextLine {
                 .inset_0(),
             )
             .children(rows);
-        match board {
-            Some(_) => list.into_any_element(),
-            None => lists.root(list).into_any_element(),
+        match outer {
+            true => list.into_any_element(),
+            false => lists.root(list).into_any_element(),
         }
     }
 }

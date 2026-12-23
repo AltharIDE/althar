@@ -561,7 +561,7 @@ impl RenderOnce for HoverCard {
             });
 
         let card = pop.shown.then(|| {
-            let theme = cx.theme().tokens;
+            let theme = super::retheme::page(cx);
             let viewport = window.viewport_size();
             // A card given a width of its own has its own limit too (`.preview`'s `max-width`), over `.card`'s.
             let widest = props.width.map_or(280., |width| width.max(280.));
