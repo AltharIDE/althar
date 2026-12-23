@@ -38,7 +38,7 @@ pub struct KeptRowProps {
 }
 
 /// One row of what was kept for later. Put it in a [`board_list`](crate::board_list).
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct KeptRow {
     id: ElementId,
     props: KeptRowProps,
