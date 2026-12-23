@@ -4,7 +4,7 @@
 //! rotated about its middle. It is a part, which the motion capture lists where it turned, as the web's lists the
 //! element its transition moves.
 
-use std::f32::consts::PI;
+use std::{cell::Cell, f32::consts::PI, rc::Rc};
 
 use althar_kit::{
     control::eased_number_over,
@@ -131,6 +131,8 @@ impl RenderOnce for Turning {
 pub(crate) struct Cross {
     id: ElementId,
     shown: bool,
+    /// Set where its button's own CSS shows it: a tab the pointer is on, as a story forces one.
+    lit: Rc<Cell<bool>>,
 }
 
 /// How far the × is turned back, and how small it is, at rest.
@@ -144,7 +146,13 @@ impl Cross {
         Cross {
             id: id.into(),
             shown,
+            lit: Rc::default(),
         }
+    }
+
+    pub(crate) fn lit(mut self, lit: Rc<Cell<bool>>) -> Cross {
+        self.lit = lit;
+        self
     }
 }
 
@@ -158,18 +166,15 @@ pub(crate) fn cross_at(shown: f32) -> (f32, f32) {
 
 impl RenderOnce for Cross {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let target = if self.shown { 1. } else { 0. };
+        let turned = self.shown || self.lit.get();
+        let target = if turned { 1. } else { 0. };
         // `@media (prefers-reduced-motion: reduce)`: `transition: none`, so it is where it goes at once.
         let shown = match cx.reduce_motion() {
             true => target,
             false => eased_number_over(
                 (self.id, "cross"),
                 target,
-                if self.shown {
-                    tokens::ENTER
-                } else {
-                    tokens::EXIT
-                },
+                if turned { tokens::ENTER } else { tokens::EXIT },
                 tokens::EASE_OUT,
                 window,
                 cx,
