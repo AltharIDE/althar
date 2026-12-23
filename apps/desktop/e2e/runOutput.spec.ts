@@ -120,17 +120,19 @@ test('a real run crosses its output tail limit over several polls, follows, hold
     await card.getByRole('button', { name: 'Stop npm run dev' }).click()
     await expect(card).toContainText('Stopped')
     await card.getByRole('button', { name: 'Output' }).click()
-    all += 'FINAL shutdown\n'
+    // Windows ends a program without a word it could answer: what it had printed stays, and there is no last line.
+    const final = process.platform === 'win32' ? line(count).slice(0, 9) : 'FINAL shutdown'
+    if (process.platform !== 'win32') all += `${final}\n`
     await expect.poll(printed).toEqual(read(tail()))
     // Its end still shows, nearer the foot: nothing is being written under it any more.
-    await expect.poll(() => foot('FINAL shutdown')).toBeGreaterThanOrEqual(0)
-    expect(await foot('FINAL shutdown')).toBeLessThanOrEqual(rests + 1)
+    await expect.poll(() => foot(final)).toBeGreaterThanOrEqual(0)
+    expect(await foot(final)).toBeLessThanOrEqual(rests + 1)
     await expect(latest).toHaveCount(0)
     await page.still()
     await output.screenshot({ path: 'test-results/run-output-stopped.png' })
     writeFileSync(
       'test-results/run-output.json',
-      JSON.stringify({ printedBytes: all.length, keptBytes: tail().length, batches: [160, 8, 8, 8], finalLine: 'FINAL shutdown' }),
+      JSON.stringify({ printedBytes: all.length, keptBytes: tail().length, batches: [160, 8, 8, 8], finalLine: final }),
     )
   } finally {
     await app.close()

@@ -8,6 +8,7 @@
 //! answer what it was given (`testing::FakeCalls`), by each call's name, its payload and answer as JSON.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use althar_contract::{
     AnswerPayload, ApiError, Call, Client, ClientRole, ConnectionInfo, Lane, ThreadGoalSetBy, calls,
@@ -39,13 +40,9 @@ pub trait CallPort {
     fn failed(&self, error: Box<ApiError>) -> Failed {
         Failed::of(error)
     }
-    /// Whether the workspace has `tag`: where a client is open, as its connection's information says.
-    fn can_call(&self, tag: &str) -> bool {
-        self.client().is_none_or(|client| {
-            client
-                .info()
-                .is_none_or(|info| !althar_contract::client::workspace_too_old_for(info, tag))
-        })
+    /// What the workspace said it has and this connection may call; none for this computer's own runtime.
+    fn info(&self) -> Option<Arc<ConnectionInfo>> {
+        None
     }
 }
 
@@ -127,10 +124,16 @@ impl Calls {
         self.port.client()
     }
 
-    /// Whether the workspace can be asked `tag` (the renderer's `canCall`): not where it is of an older release that
-    /// lacks it. A screen leaves out what it can't do there rather than show it failing.
+    /// Whether this window may ask the workspace `tag` ([`can_call`]). A screen leaves out what it can't do there rather
+    /// than show it failing.
     pub fn can_call(&self, tag: &str) -> bool {
-        self.port.can_call(tag)
+        can_call(self.port.info().as_deref(), tag)
+    }
+
+    /// Whether a permission can be answered from this window: by its call, or, on a workspace paired over HTTPS, once the
+    /// person confirms it with their security key.
+    pub fn can_answer(&self) -> bool {
+        self.can_call("Answer") || self.port.answers().is_some()
     }
 
     /// Whether this window sets goals there ([`sets_goals`]).
@@ -143,6 +146,15 @@ impl Calls {
         self.client()
             .map_or(ThreadGoalSetBy::Person, |client| goal_set_by(client.info()))
     }
+}
+
+/// Whether a window may make `tag` (the renderer's `canCall`): any on this computer's own runtime (`info` none); on another
+/// computer's workspace, one it has and lists for this connection. One from before it listed allows none.
+pub fn can_call(info: Option<&ConnectionInfo>, tag: &str) -> bool {
+    info.is_none_or(|info| {
+        let names = |calls: &Vec<String>| calls.iter().any(|call| call == tag);
+        info.has.as_ref().is_none_or(names) && info.calls.as_ref().is_some_and(names)
+    })
 }
 
 /// Whether a window sets goals, as `/goal` and the goal's controls offer to (the renderer's `setsGoals`): any, on this
@@ -202,6 +214,10 @@ impl CallPort for ThroughConnection {
     }
     fn answers(&self) -> Option<Answers> {
         self.0.answers()
+    }
+
+    fn info(&self) -> Option<Arc<ConnectionInfo>> {
+        self.0.info()
     }
 
     fn request(&self, _: &'static str, _: Value, _: Lane) -> BoxedLocal<Result<Value, Failed>> {

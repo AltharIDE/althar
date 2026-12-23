@@ -56,8 +56,6 @@ Automations are left out, as they are being moved to main's newer ones.
 - MCP servers, Skills, Instructions, Rules, the coordinator's notes and Repositories are blank while they are read.
 - Code hosts and trackers that couldn't be read have no Try again.
 - Remove from Althar shows where the workspace wouldn't take it.
-- Whether a call may be made here is asked only of the workspace's version (`Calls::can_call`), not of what it says this
-  connection may call; the finder never offers Allow on a workspace paired over HTTPS.
 - A microphone plugged in while Settings is open (to check).
 - Editing an issue draft, Enter doesn't save.
 - The welcome's scenes are uncovered without the pencil sketch traced under them first.

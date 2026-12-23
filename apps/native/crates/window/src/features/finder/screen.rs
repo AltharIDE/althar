@@ -72,7 +72,6 @@ impl FinderOverlay {
             from: from(at, &live, cx),
             placing,
             remote: workspace.id != HERE,
-            https_answers: false,
             dictation: dictation(cx).is_some(),
             borrowed: Borrowed {
                 sections: settings_sections(),
