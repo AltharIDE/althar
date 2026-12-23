@@ -26,8 +26,8 @@ use crate::{
     primitives::overlay::{
         Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnEscapeKeyDown,
         OnInteractOutside, OnOpenChange, Opener, Opening, Outside, Placement, Placing, Trigger,
-        WithOverlay, after_frame, close_layer, current_layer, focus_first, follow, give_focus_back,
-        loop_tab, opener,
+        WithOverlay, after_frame, close_layer, current_layer, focus_first_opened, follow,
+        give_focus_back, loop_tab, opener,
     },
     primitives::provide::Provide,
     text::Typed,
@@ -326,7 +326,7 @@ impl RenderOnce for Popover {
                         props.initial_focus == InitialFocus::First,
                     );
                     after_frame(window, cx, move |window, cx| match first {
-                        true => focus_first(&panel, window, cx),
+                        true => focus_first_opened(&panel, window, cx),
                         false => panel.focus(window, cx),
                     });
                 }

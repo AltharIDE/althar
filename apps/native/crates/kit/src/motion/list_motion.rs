@@ -40,8 +40,8 @@ use std::{
 
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Size,
-    Styled, Window, div, point, px,
+    InspectorElementId, IntoElement, LayoutId, Notes, ParentElement, Pixels, Point, SharedString,
+    Size, Styled, Window, div, point, px,
 };
 
 use super::{ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop};
@@ -145,6 +145,8 @@ struct State {
     held: HashSet<SharedString>,
     /// The items drawn this frame: a list folded away holds what it did, and draws none of it.
     placed: HashSet<SharedString>,
+    /// Emptied with `placed`, for the items of what is copied to be placed again.
+    notes: Notes,
 }
 
 /// A line within, whose order is its own ([`Lists::line`]): as it last was, and whether a drag had it.
@@ -219,6 +221,7 @@ impl State {
         self.reduced = reduced;
         self.held.clear();
         self.placed.clear();
+        self.notes.empty();
         let Some(was) = self.version.replace(lists) else {
             return;
         };
@@ -698,6 +701,16 @@ impl Element for ItemElement {
                 state.journeys.remove(&key);
             }
             state.place(&key, bounds, seen, copy, viewport, now)
+        });
+        let notes = self.state.read(cx).notes.clone();
+        window.note(&notes, {
+            // Copied, it stands where it stood.
+            let state = self.state.clone();
+            move |cx| {
+                state.update(cx, |state, _| {
+                    state.placed.insert(key.clone());
+                })
+            }
         });
         let by = journey.and_then(|it| it.by_at(now)).unwrap_or_default();
         if journey.is_some() || !self.enter.is_none() {
@@ -1243,5 +1256,55 @@ mod tests {
             it.lanes = lanes(&[&["b", "a"]]);
         });
         assert_eq!(drawn.at("a"), (0., 20.));
+    }
+
+    /// An item in a part that is copied stands where it stood: it isn't taken for one that went.
+    #[test]
+    fn an_item_in_a_part_copied_is_there_still() {
+        struct Lane {
+            keys: Vec<&'static str>,
+            state: Option<Entity<State>>,
+        }
+        impl Render for Lane {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let keys = self
+                    .keys
+                    .iter()
+                    .map(|key| SharedString::from(*key))
+                    .collect();
+                let version = vec![("lane".into(), keys)];
+                let lists = list_motion("lists", version, Options::default(), window, cx);
+                self.state = Some(lists.state.clone());
+                let item = lists.clone();
+                let part = gpui_kit::kept("part", (), move |_, _| {
+                    let copy = |_: &mut Window, _: &mut App| div().into_any_element();
+                    let row = item.item("a", div().h(px(20.)).w(px(100.)));
+                    div().child(row.copy(copy))
+                });
+                lists.root(div().child(part))
+            }
+        }
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::Theme::set(crate::Appearance::Light, cx);
+        });
+        let (lane, cx) = app.add_window_view(|_, _| Lane {
+            keys: vec!["a"],
+            state: None,
+        });
+        // "b" comes, and goes: an update each, in frames "a" is copied into.
+        for keys in [vec!["a"], vec!["a", "b"], vec!["a"]] {
+            lane.update(cx, |lane, cx| {
+                lane.keys = keys;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let state = lane.read_with(cx, |lane, _| lane.state.clone().expect("drawn"));
+            let stands = state.read_with(cx, |state, _| {
+                (state.stood.contains_key("a"), state.gone.len())
+            });
+            assert_eq!(stands, (true, 0));
+        }
     }
 }

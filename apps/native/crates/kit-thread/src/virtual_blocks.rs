@@ -19,12 +19,7 @@
 //! (`althar_kit::dom::virtual_thread`, which draws its block first), and its blocks' heights for the thread opened
 //! again ([`Blocks::remembered`]).
 
-use std::{
-    any::Any,
-    cell::{Cell, RefCell},
-    collections::VecDeque,
-    rc::Rc,
-};
+use std::{any::Any, cell::RefCell, collections::VecDeque, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el, kept},
@@ -33,7 +28,7 @@ use althar_kit::{
         virtual_thread::{VirtualStop, VirtualThread},
     },
     observe::Observe as _,
-    text::selection::{kept_words, whole},
+    text::selection::whole,
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
@@ -584,19 +579,13 @@ impl RenderOnce for VirtualBlocks {
                 return make(at, window, cx);
             };
             let set = kept_set(at);
-            let (id, make, drawn) = (set.key.clone(), make.clone(), Rc::new(Cell::new(false)));
-            let told = drawn.clone();
-            let part = kept(
+            let (id, make) = (set.key.clone(), make.clone());
+            kept(
                 SharedString::from(format!("kept-{id}")),
                 (from, set, wide),
-                {
-                    move |window, cx| {
-                        told.set(true);
-                        make(at, window, cx)
-                    }
-                },
-            );
-            kept_words(SharedString::from(format!("words-{id}")), drawn, part).into_any_element()
+                move |window, cx| make(at, window, cx),
+            )
+            .into_any_element()
         })
         .size_full();
         drawn.style().scrollbar_gutter = Some(self.gutter);
