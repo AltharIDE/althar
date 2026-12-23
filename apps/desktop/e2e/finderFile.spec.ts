@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 
 import { test } from '@playwright/test'
 
@@ -21,9 +21,10 @@ test('opens a file of the task in the editor from the finder, with Enter pressed
   const [projects, bin, log] = [join(home, 'Projects'), join(home, 'bin'), join(home, 'opened.log')]
   mkdirSync(projects)
   mkdirSync(bin)
-  // Linux finds it as Cursor; a Mac starts whichever editor it has with `open`.
+  // Linux and Windows find it as Cursor, Windows by a script's ending; a Mac starts whichever editor it has with `open`.
   for (const name of ['open', 'cursor']) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 })
-  const app = await launch(home, { PATH: `${bin}:${appPath(home)}` })
+  writeFileSync(join(bin, 'cursor.cmd'), `@echo %*>> "${log}"\r\n`)
+  const app = await launch(home, { PATH: `${bin}${delimiter}${appPath(home)}` })
   const { window } = app
   try {
     await openFirstProject(app, repository(projects))
@@ -37,7 +38,7 @@ test('opens a file of the task in the editor from the finder, with Enter pressed
     await finder.getByRole('option', { name: /^change\.txt/ }).waitFor()
     await window.keyboard.press('Enter')
     await expect(finder).toHaveCount(0)
-    await expect.poll(() => (existsSync(log) ? readFileSync(log, 'utf8') : '')).toContain('/change.txt')
+    await expect.poll(() => (existsSync(log) ? readFileSync(log, 'utf8').replaceAll('\\', '/') : '')).toContain('/change.txt')
   } finally {
     await app.close()
   }
