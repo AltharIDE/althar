@@ -2,12 +2,16 @@
 //! shows, what is read of it, its comments and its pins; how it is drawn is the view's).
 mod support;
 
-use althar_contract::{CanvasDetail, ErrorCode, ErrorCodeNotFound};
+use althar_client::Failed;
+use althar_contract::{ApiError, CanvasDetail, ErrorCode, ErrorCodeNotFound};
+use althar_window::features::canvases::draft_versions::DraftVersions;
 use althar_window::features::canvases::model::{
     BoardPart, CanvasModel, Drawn, OpenCanvas, comments_shown, number_of, pins_of, shown_version,
 };
 use althar_window::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment};
 use althar_window::shared::composer::picked::{Picked, Rect};
+use althar_window::shared::conversation::Composing;
+use althar_window::state::Saved;
 use serde_json::{Value, json};
 use support::{Opened, opened};
 
@@ -306,4 +310,55 @@ fn a_comment_on_a_part_stays_on_the_version_it_was_pointed_at_on() {
     let (pins, numbers) = pins_of(&[], &[comment], CANVAS);
     assert_eq!(numbers.get("c1"), Some(&1));
     assert_eq!((pins[0].part.clone(), pins[0].draft), (part, true));
+}
+
+#[test]
+fn a_draft_comment_whose_version_or_canvas_is_gone_is_marked_as_on_an_earlier_one() {
+    let opened = opened();
+    opened.calls.answer("GetCanvas", |asked| {
+        if asked["canvasId"] == CANVAS {
+            Ok(detail(&documents(2), json!([]), None))
+        } else {
+            let gone = ErrorCode::NotFound(ErrorCodeNotFound::default());
+            Err(Failed::of(ApiError::coded(gone, "Refused.")))
+        }
+    });
+    let comments = Composing::of(&Saved::in_memory(), &opened.scope).comments;
+    for (id, canvas_id, version) in [
+        ("here", CANVAS, 2.),
+        ("older", CANVAS, 7.),
+        ("lost", "cnv_gone", 1.),
+    ] {
+        comments.gather(
+            "draft",
+            GatheredComment::new(
+                id,
+                "Say what happens.",
+                CommentOn::Canvas(CanvasSpot {
+                    canvas_id: canvas_id.into(),
+                    name: "sign-in-flow".into(),
+                    title: "Sign-in flow".into(),
+                    version,
+                    anchor: althar_contract::CanvasAnchor::Whole(Default::default()),
+                    picked: None,
+                }),
+            ),
+        );
+    }
+    let mut versions =
+        DraftVersions::new(opened.workspace.clone(), &comments, "draft", &opened.scope);
+    versions.check();
+    opened.runtime.run();
+    versions.check();
+    let marked: Vec<(String, bool)> = (comments.comments_of("draft").into_iter())
+        .map(|one| (one.id, one.earlier))
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("here".to_owned(), false),
+            ("older".to_owned(), true),
+            ("lost".to_owned(), true)
+        ]
+    );
 }
