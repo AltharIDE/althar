@@ -81,7 +81,7 @@ pub(crate) fn kit_project(project: &ProjectRef) -> Option<KitProject> {
 /// What waits on the person and what is in progress, as an edge model has it now.
 pub(crate) fn glance_of(model: &EdgeModel) -> HomeGlance {
     let name = model.agent_name();
-    let none = HashMap::new();
+    let (none, names) = (HashMap::new(), model.names());
     let home = model.home();
     home_glance_of(
         home.as_ref(),
@@ -89,13 +89,12 @@ pub(crate) fn glance_of(model: &EdgeModel) -> HomeGlance {
             answered: model.answered(),
             merging: &HashSet::new(),
             merged_here: &HashSet::new(),
-            // Where the person's chats on no project go, once the native window keeps them.
-            places: &none,
+            places: &model.places(),
         },
         &Saying {
             refs: &none,
             agent_name: &name,
-            model_name: &|agent_id, _| name(Some(agent_id)),
+            model_name: &|agent_id, model| names.model(Some(agent_id), model, None).name,
             glance: &|command| {
                 let glance = command_glance(command);
                 Glance {

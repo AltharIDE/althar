@@ -8,19 +8,16 @@ pub mod brands;
 pub mod chrome;
 pub mod frame;
 pub mod live;
+pub mod opens;
 pub mod parts;
 pub mod settling;
 pub mod style;
 pub mod window;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::{
-    App, Context, Div, FocusHandle, InteractiveElement, MouseButton, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Subscription, Window, div,
-};
+use gpui_kit::App;
 
 use crate::host::Hosted;
 use crate::navigation::Place;
@@ -34,6 +31,7 @@ pub use crate::features::task::screen::TaskScreen;
 pub use chrome::WindowChrome;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
+pub use opens::opens;
 #[cfg(feature = "test-hooks")]
 pub use window::DRAWN;
 pub use window::{Ask, Screen, WindowView};
@@ -54,8 +52,10 @@ pub enum Going {
         from: Place,
         to: Place,
     },
-    /// The pointer comes to rest on what opens a place, or on nothing that does.
-    Rests(Option<Place>),
+    /// The pointer comes to rest on what opens a place.
+    Rests(Place),
+    /// The pointer leaves what opens a place.
+    Left(Place),
     /// The pointer presses on what opens a place: its click is on its way.
     Pressed(Place),
     /// The keys' focus comes to what opens a place.
@@ -173,80 +173,6 @@ impl Goes {
     }
 }
 
-/// What opens a place on a screen, each with a focus of its own: the keys reach it (Tab, then Enter), and the window
-/// hears the focus come to it and leave, as it hears the pointer rest on it and press it.
-#[derive(Default)]
-pub struct Openers {
-    each: HashMap<String, Opener>,
-}
-
-struct Opener {
-    focus: FocusHandle,
-    _came: Subscription,
-    _left: Subscription,
-}
-
-impl Openers {
-    /// The focus of what opens `place`, by `id`, made the first time it is drawn.
-    pub fn focus<V: 'static>(
-        &mut self,
-        id: &str,
-        place: &Place,
-        goes: &Goes,
-        window: &mut Window,
-        cx: &mut Context<V>,
-    ) -> FocusHandle {
-        if let Some(opener) = self.each.get(id) {
-            return opener.focus.clone();
-        }
-        let focus = cx.focus_handle();
-        let (came_to, came) = (place.clone(), goes.clone());
-        let (left_from, left) = (place.clone(), goes.clone());
-        let opener = Opener {
-            _came: cx.on_focus(&focus, window, move |_, _, cx| {
-                came.tell(Going::Focused(came_to.clone()), cx)
-            }),
-            _left: cx.on_blur(&focus, window, move |_, _, cx| {
-                left.tell(Going::FocusLeft(left_from.clone()), cx)
-            }),
-            focus: focus.clone(),
-        };
-        self.each.insert(id.to_owned(), opener);
-        focus
-    }
-
-    /// Lets go of what no longer opens anything here.
-    pub fn keep_only(&mut self, ids: &[&str]) {
-        self.each.retain(|id, _| ids.contains(&id.as_str()));
-    }
-}
-
-/// What opens a place: goes there on a click, or Enter once the keys' focus is on it, and is read ahead as the person
-/// reaches for it, by the pointer resting on it or pressing it, or the keys' focus coming to it.
-pub fn opener(
-    id: String,
-    label: String,
-    place: Place,
-    goes: &Goes,
-    focus: &FocusHandle,
-) -> Stateful<Div> {
-    let (to, going) = (place.clone(), goes.clone());
-    let (rests_on, resting) = (place.clone(), goes.clone());
-    let (pressed_on, pressing) = (place, goes.clone());
-    div()
-        .id(SharedString::from(id))
-        .role(Role::Link)
-        .aria_label(SharedString::from(label))
-        .track_focus(&focus.clone().tab_index(0).tab_stop(true))
-        .on_click(move |_, _, cx| going.go(to.clone(), cx))
-        .on_hover(move |rests, _, cx| {
-            resting.tell(Going::Rests(rests.then(|| rests_on.clone())), cx)
-        })
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            pressing.tell(Going::Pressed(pressed_on.clone()), cx)
-        })
-}
-
 /// The app's host, for a part drawn deep in a screen that asks it something (a composer, of a file dropped on it).
 struct KeptHost(Hosted);
 
@@ -270,8 +196,13 @@ pub fn host(cx: &gpui_kit::App) -> Hosted {
 /// Whether a key is another's: a field's being typed in, or what is open over the page's, which Escape closes first. A
 /// screen's keys leave it alone.
 pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
+    althar_kit::primitives::overlaid(window, cx) || typed(window)
+}
+
+/// Whether a key is a field's being typed in, or was taken already. What only looks at the page, as a peek the pointer opened
+/// over a name, keeps no key by this.
+pub fn typed(window: &gpui_kit::Window) -> bool {
     window.default_prevented()
-        || althar_kit::primitives::overlaid(window, cx)
         || window
             .context_stack()
             .iter()

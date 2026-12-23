@@ -435,7 +435,8 @@ mod tests {
         );
         (0..3).for_each(|_| frame(cx));
         let text = cx.update(|_, cx| talk.selection.read(cx).text());
-        let lines: Vec<&str> = text.lines().collect();
+        // A blank line parts its paragraphs.
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
         // More than the 300px pane ever shows at once, with none left out on the way.
         assert!(lines.len() > 12, "{lines:?}");
         assert!(lines.last().unwrap().starts_with(last), "{lines:?}");

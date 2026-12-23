@@ -27,12 +27,12 @@
 //!
 //! The renderer's motion (`morph.ts`) is the view's, and left out.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use althar_client::reads::keys;
-use althar_client::reads::{Again, Watch};
+use althar_client::reads::{Again, Heard, Watch};
 use althar_client::{HERE, Workspace, command_id};
 use althar_contract::{
     AnswerPayload, AnswerPayloadDecision, FinderQuery, FinderQueryKind, GetSearchFilesSuccess,
@@ -551,6 +551,26 @@ struct Inner {
     from: RefCell<From>,
     projects: Watch<ProjectList>,
     core: RefCell<Core>,
+    /// Hears the workspace's changes while the box is there.
+    hears: Cell<u64>,
+}
+
+/// What it finds by: a change to one of these moves what is found, as a log read again may.
+const FOUND_BY: [&str; 8] = [
+    "project",
+    "task",
+    "thread_item",
+    "user_input",
+    "project_note",
+    "external_link",
+    "run",
+    "card",
+];
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.workspace.feed().unlisten(self.hears.get());
+    }
 }
 
 /// Where the person was as the box was last opened.
@@ -762,11 +782,25 @@ impl FinderModel {
             open,
             from: RefCell::new(from),
             core: RefCell::new(core),
+            hears: Cell::new(0),
         });
         {
             let mut core = inner.core.borrow_mut();
             inner.watch_catalog(&mut core, true);
         }
+        let heard = Rc::downgrade(&inner);
+        inner.hears.set(workspace.feed().listen(move |event| {
+            let moves = match event {
+                Heard::SnapshotRequired { .. } => true,
+                Heard::Changed { touching, .. } => {
+                    FOUND_BY.contains(&touching.aggregate_type.as_str())
+                }
+                _ => false,
+            };
+            if moves && let Some(inner) = heard.upgrade() {
+                FinderModel { inner }.moved();
+            }
+        }));
         let model = FinderModel { inner };
         model.refresh();
         model
