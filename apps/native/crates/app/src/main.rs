@@ -134,6 +134,11 @@ fn main() {
     let started = Instant::now();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     give_back_what_is_freed();
+    // SAFETY: nothing else runs yet.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        althar_shell::system::graphics::load_only_its_drivers()
+    };
     #[cfg(feature = "test-hooks")]
     hooks::fix_clock();
     let places = Places::here();
@@ -1231,6 +1236,7 @@ impl Shell {
         self.app_quit
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        pages::quitting();
         self.services.log().info("Althar quitting", &[]);
         self.here.close();
         self.elsewhere.close();

@@ -1837,7 +1837,8 @@ impl Build {
             }
             // What stands for a control drawn inside it has the focus while the control does; one that takes
             // text shows it however it came, as Chromium's `:focus-visible` does, another only from the keyboard.
-            let control = matches!(&*node.tag, "input" | "textarea" | "select");
+            // So has a link, whose host takes the focus itself.
+            let control = matches!(&*node.tag, "input" | "textarea" | "select" | "a");
             let followed = within | if control { focus } else { 0 };
             if asked & followed != 0 {
                 let (handle, holds) = kept(ElementId::from((key.clone(), "css-focus")), window, cx);
@@ -3096,12 +3097,21 @@ impl Build {
             held.insert(0, marker.into_any_element());
         }
 
+        let scrolls = css.overflows().is_some_and(|(x, y)| {
+            x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
+        });
+        // What is drawn of a box that scrolls itself, under and over what it holds, stays still as that scrolls.
+        let (mut under, mut over) = (Vec::new(), Vec::new());
+
         // `background-image`: its gradients, under everything it holds.
         let layers = layers_of(&css, &look, font, window.scale_factor());
         let filling = css.extra.filled && layers.is_some();
         let layers = match layers {
             Some(layers) if !filling => {
-                held.insert(0, layers.into_any_element());
+                match scrolls {
+                    true => under.push(layers.into_any_element()),
+                    false => held.insert(0, layers.into_any_element()),
+                }
                 None
             }
             layers => layers.map(|layers| layers.layers),
@@ -3114,10 +3124,11 @@ impl Build {
                 ..Css::default()
             };
             let wash = corners.apply_box(div().absolute().inset_0(), font);
-            held.push(
-                wash.bg(gpui_kit::black().opacity(look.dim))
-                    .into_any_element(),
-            );
+            let wash = wash.bg(gpui_kit::black().opacity(look.dim));
+            match scrolls {
+                true => over.push(wash.into_any_element()),
+                false => held.push(wash.into_any_element()),
+            }
         }
 
         // `outline`: base.css's focus ring, or the module's own, round its corners.
@@ -3143,7 +3154,10 @@ impl Build {
                 (shares.top_left, shares.top_right) = (Some(Some(share)), Some(Some(share)));
                 (shares.bottom_right, shares.bottom_left) = (Some(Some(share)), Some(Some(share)));
             }
-            held.push(ring.into_any_element());
+            match scrolls {
+                true => over.push(ring.into_any_element()),
+                false => held.push(ring.into_any_element()),
+            }
         }
 
         let part = &mut self.parts[at];
@@ -3172,9 +3186,41 @@ impl Build {
                 .into_any_element(),
             );
         }
+        // Under its gradients, its colour and what it casts: drawn with them, so not by itself.
+        let framed = (!under.is_empty() || !over.is_empty()).then(|| {
+            let edges = Css {
+                radius: css.radius,
+                border: css.border,
+                ..Css::default()
+            };
+            let frame = |held: Vec<AnyElement>| {
+                let frame = edges.apply_box(div().relative().size_full(), font);
+                frame.opacity(look.opacity).children(held)
+            };
+            let ground = (!under.is_empty()).then(|| {
+                let mut ground = frame(std::mem::take(&mut under));
+                ground.style().background = look.background.map(Into::into);
+                let cast = look.shadows.iter().flat_map(|shadows| &shadows.0);
+                let cast: Vec<_> = cast.filter(|shadow| !shadow.inset).cloned().collect();
+                ground.style().box_shadow = Some(cast);
+                ground.into_any_element()
+            });
+            (ground, frame(std::mem::take(&mut over)).into_any_element())
+        });
+        let bare = framed
+            .as_ref()
+            .is_some_and(|(ground, _)| ground.is_some())
+            .then(|| {
+                let mut bare = look.clone();
+                bare.background = None;
+                if let Some(shadows) = &mut bare.shadows {
+                    shadows.0.retain(|shadow| shadow.inset);
+                }
+                bare
+            });
         let dress = Dress {
             css: &css,
-            look: &look,
+            look: bare.as_ref().unwrap_or(&look),
             font,
             refine: part.refine.take(),
             held,
@@ -3185,9 +3231,6 @@ impl Build {
         let icon = &*self.tree.node(part.node).tag == "svg";
         let observed =
             part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_)) && !icon;
-        let scrolls = css.overflows().is_some_and(|(x, y)| {
-            x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
-        });
         let host = std::mem::replace(&mut part.host, Host::Plain);
         // Where a link leads, which its host says.
         let href = {
@@ -3330,6 +3373,15 @@ impl Build {
             }
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
+        };
+        let element = match framed {
+            Some((under, over)) => Framed {
+                child: element,
+                under,
+                over,
+            }
+            .into_any_element(),
+            None => element,
         };
         // An element with no role of its own is sampled by its class, as the web's motion capture samples any element
         // that an animation or a transition of its own moves, or that is drawn elsewhere or faded.
@@ -3697,6 +3749,70 @@ impl Element for Masked {
                 self.child.paint(window, cx)
             })
         });
+    }
+}
+
+/// `child`, which scrolls, with what is drawn under and over what it holds, each as large as it: still as that scrolls.
+struct Framed {
+    child: AnyElement,
+    under: Option<AnyElement>,
+    over: AnyElement,
+}
+
+impl Element for Framed {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let room = bounds.size.map(gpui_kit::AvailableSpace::Definite);
+        if let Some(under) = &mut self.under {
+            under.prepaint_as_root(bounds.origin, room, window, cx);
+        }
+        self.child.prepaint(window, cx);
+        self.over.prepaint_as_root(bounds.origin, room, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(under) = &mut self.under {
+            under.paint(window, cx);
+        }
+        self.child.paint(window, cx);
+        self.over.paint(window, cx);
     }
 }
 
@@ -4097,6 +4213,35 @@ mod tests {
             .find(|node| node.node.role() == role)
             .unwrap_or_else(|| panic!("no {role:?}"))
             .bounds
+    }
+
+    /// The gradient and the focus ring of a box that scrolls are no content of it: it scrolls no further for them.
+    #[test]
+    fn what_a_scrolling_box_draws_of_itself_is_no_content() {
+        let mut app = app();
+        let handle = gpui_kit::ScrollHandle::new();
+        let held = handle.clone();
+        let cx = open(&mut app, move |_, _| {
+            use gpui_kit::StatefulInteractiveElement as _;
+            let host = div().id("scroller").track_scroll(&held);
+            El::new()
+                .id("scroller")
+                .on(host)
+                .style("overflow-y", "auto")
+                .style("padding", "40px")
+                .style("height", "200px")
+                .style("width", "100px")
+                .style(
+                    "background",
+                    "radial-gradient(circle, #000, transparent), #fff",
+                )
+                .style("outline", "2px solid #00f")
+                .child(El::new().style("height", "150px"))
+                .into_any_element()
+        });
+        frame(cx);
+        let max = handle.max_offset();
+        assert_eq!((f32::from(max.x), f32::from(max.y)), (0., 30.));
     }
 
     /// A custom property set above a component is what the component reads (`--signal: var(--signal-on-ink)`), and the

@@ -83,3 +83,7 @@ pub mod workbench;
 
 #[cfg(test)]
 pub(crate) mod harness;
+
+/// The key context of an ask's choice, a radio or a checkbox, while it has the keys: on the web it is an `input`, whose
+/// keys a screen leaves alone.
+pub const CHOICE: &str = "AltharChoice";

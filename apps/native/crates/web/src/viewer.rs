@@ -47,6 +47,15 @@ pub struct Viewed {
     /// Its name, which says what it is shown as.
     pub name: String,
     pub bytes: Bytes,
+    /// For a phone's photo, which Chromium draws none of: the JPEG made of it, kept while it is shown.
+    pub made: Option<Made>,
+}
+
+/// A JPEG made of a photo: where it is, held by whatever keeps it there.
+#[derive(Clone)]
+pub struct Made {
+    pub at: PathBuf,
+    pub kept: Arc<dyn std::any::Any + Send + Sync>,
 }
 
 /// The most of a file given at once: the helper asks for the next as the page reads it, so a long video plays from where
@@ -261,14 +270,15 @@ fn wanted(bundle: &Path, viewed: &Viewed, url: &str) -> Option<Wanted> {
         .and_then(|path| path.split(['?', '#']).next())
         .and_then(decode_component)?;
     if path == FILE {
-        let (size, read) = match &viewed.bytes {
-            Bytes::At(at) => on_disk(at)?,
-            Bytes::Pieces { size, read } => (*size, read.clone()),
+        let (name, (size, read)) = match (&viewed.made, &viewed.bytes) {
+            (Some(made), _) => ("photo.jpg", on_disk(&made.at)?),
+            (None, Bytes::At(at)) => (viewed.name.as_str(), on_disk(at)?),
+            (None, Bytes::Pieces { size, read }) => (viewed.name.as_str(), (*size, read.clone())),
         };
         return Some(Wanted {
             size,
             read,
-            name: viewed.name.clone(),
+            name: name.to_owned(),
             immutable: false,
         });
     }
@@ -398,7 +408,8 @@ mod tests {
         std::fs::write(&at, "0123456789").unwrap();
         let name = "Q3 report.pdf".to_owned();
         let bytes = Bytes::At(at);
-        (folder, Viewed { name, bytes })
+        let made = None;
+        (folder, Viewed { name, bytes, made })
     }
 
     fn header(answer: &Answered, name: &str) -> Option<String> {
@@ -412,6 +423,7 @@ mod tests {
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let viewed = Viewed {
             name: "demo.mov".to_owned(),
+            made: None,
             bytes: Bytes::Pieces {
                 size,
                 read: {
@@ -460,6 +472,7 @@ mod tests {
         ] {
             let gone = Viewed {
                 name: "demo.mov".to_owned(),
+                made: None,
                 bytes: Bytes::Pieces {
                     size,
                     read: Arc::new(move |_, _| Err(kind.into())),

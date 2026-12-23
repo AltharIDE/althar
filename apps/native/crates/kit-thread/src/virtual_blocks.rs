@@ -11,7 +11,8 @@
 //! one another. The thread's rhythm (Thread.module.css) reads a part against the one before it, so each block
 //! starts with a stand-in for the end of the block before: an element that draws nothing and carries its rhythm
 //! ([`Ending`]), as the web's gap takes the rhythm of the block it stands after. What follows is spaced as it would
-//! be in a thread drawn whole.
+//! be in a thread drawn whole. A margin under a block's last part would stay in its own row, over the next one's: the
+//! block leaves it out, and the stand-in carries it, so the two collapse as they do between siblings.
 //!
 //! What it keeps working: a reply streaming in place (a block in view is laid out again each frame), the thread
 //! following its bottom, the navigator's stops and a search or link that takes the person to an item
@@ -51,12 +52,14 @@ const LEAD_AFTER_YOU: f32 = 6.;
 const MEMORIES: usize = 40;
 
 /// How a block ends: what the block after it is spaced against.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Ending {
     /// Its last part's rhythm.
     pub rhythm: Option<Rhythm>,
     /// Its last part is a turn with an actions row, which is the space under it already.
     pub actions: bool,
+    /// The margin under its last part, in px, which collapses with the next block's space over it.
+    pub under: f32,
 }
 
 /// What a block is to the rest of the window: its key, which stays with it as blocks come before or after it, the
@@ -71,7 +74,12 @@ pub struct Block {
 struct Inner {
     list: ListState,
     blocks: RefCell<Vec<Block>>,
+    /// Where the thread was as last laid out, for its navigator.
+    place: RefCell<Option<Place>>,
 }
+
+/// Where a thread is, as its navigator says it: the message being read, and whether there is any other place to go.
+pub(crate) type Place = (Option<SharedString>, bool);
 
 /// A thread drawn in part, as its consumer keeps it: the blocks it has and where the person is in them.
 #[derive(Clone)]
@@ -97,6 +105,7 @@ impl Blocks {
         Blocks(Rc::new(Inner {
             list,
             blocks: RefCell::new(Vec::new()),
+            place: RefCell::default(),
         }))
     }
 
@@ -176,6 +185,16 @@ impl Blocks {
     /// The list's own state, for a scrollbar.
     pub fn list(&self) -> &ListState {
         &self.0.list
+    }
+
+    /// Where the thread was as last laid out ([`Self::set_place`]).
+    pub(crate) fn place(&self) -> Option<Place> {
+        self.0.place.borrow().clone()
+    }
+
+    /// Keeps where the thread is as it has just been laid out: whether that is elsewhere than before.
+    pub(crate) fn set_place(&self, place: Place) -> bool {
+        self.0.place.replace(Some(place.clone())) != Some(place)
     }
 
     /// Whether the thread is taller than its view, as last laid out.
@@ -343,9 +362,12 @@ impl VirtualBlocks {
 }
 
 /// What stands for the end of the block before: nothing drawn, with its rhythm and its actions row for the
-/// selectors that read them.
+/// selectors that read them, and the margin under it.
 fn stand_in(ending: Ending) -> El {
-    let mut before = El::new().style("display", "none");
+    let mut before = match ending.under > 0. {
+        true => El::new().style("margin-bottom", format!("{}px", ending.under)),
+        false => El::new().style("display", "none"),
+    };
     if let Some(rhythm) = ending.rhythm {
         before = before.attr("data-rhythm", rhythm.name());
     }
@@ -357,7 +379,8 @@ fn stand_in(ending: Ending) -> El {
 
 /// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it, named by
 /// its `key`, which stays with it as blocks come before it. `last` is the thread's end: its column's, for the rule that
-/// keeps the last turn's actions out of the room left there, as each block is a column of its own here.
+/// keeps the last turn's actions out of the room left there, as each block is a column of its own here. `under` is the
+/// margin under its last part that the block after it has instead.
 fn block(
     key: &SharedString,
     held: Vec<Held>,
@@ -365,10 +388,15 @@ fn block(
     wide: bool,
     last: bool,
     room: f32,
+    under: f32,
 ) -> AnyElement {
     let mut thread = el(&STYLES, "thread")
         .attr("data-arrivals", "")
         .when(last, |thread| thread.attr("data-thread-column", ""))
+        // Collapsed with its last part's own, it leaves nothing.
+        .when(under > 0., |thread| {
+            thread.style("margin-bottom", format!("-{under}px"))
+        })
         .id(SharedString::from(format!("block-{key}")));
     if let Some(before) = before {
         thread = thread.child(stand_in(before));
@@ -477,7 +505,16 @@ impl RenderOnce for VirtualBlocks {
             // The room over the thread is the first block's own: the list's padding is out of its view, and a block
             // scrolled into it would go before it is out of sight.
             let room = if at == 0 { top } else { 0. };
-            block(&key, render(at, window, cx), before, wide, last, room)
+            let under = if at + 1 < count { ending(at).under } else { 0. };
+            block(
+                &key,
+                render(at, window, cx),
+                before,
+                wide,
+                last,
+                room,
+                under,
+            )
         });
         let whole = Whole {
             count: self.blocks.len(),
@@ -512,6 +549,7 @@ mod tests {
     };
 
     use althar_kit::{
+        css::El,
         dom::{Rhythm, virtual_thread::VirtualThread as _},
         foundations::vocabulary::ToolKind,
         primitives::ModelInfo,
@@ -644,6 +682,7 @@ mod tests {
         Ending {
             rhythm: at.is_multiple_of(2).then_some(Rhythm::You),
             actions: at % 2 == 1,
+            under: 0.,
         }
     }
 
@@ -659,6 +698,45 @@ mod tests {
                 .child(VirtualBlocks::new(&thread, draw_block).ending(ending))
                 .into_any_element()
         })
+    }
+
+    /// With its navigator, it comes to rest whatever its view's height, wherever that leaves its messages: a window that
+    /// went on being drawn cost a processor for as long as the thread was open.
+    #[test]
+    fn it_comes_to_rest_with_its_navigator_at_its_bottom() {
+        for height in (300..800).step_by(60) {
+            let mut app = app();
+            let (thread, _) = long_thread(20);
+            let drawn = Rc::new(std::cell::Cell::new(0));
+            let (shown, count) = (thread.clone(), drawn.clone());
+            let cx = open(&mut app, move |_, _| {
+                count.set(count.get() + 1);
+                // As the screens do: what a block holds may have changed.
+                shown.list().remeasure();
+                let blocks = VirtualBlocks::new(&shown, draw_block).ending(ending);
+                div()
+                    .w(px(520.))
+                    .h(px(height as f32))
+                    .child(TaskFace::new("face").blocks(&shown, blocks))
+                    .into_any_element()
+            });
+            let next = |cx: &mut gpui_kit::VisualTestContext| {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+            };
+            for _ in 0..5 {
+                next(cx);
+            }
+            assert!(thread.follows());
+            // As a caret, or a figure in the bar, has it drawn again.
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let before = drawn.get();
+            for _ in 0..10 {
+                next(cx);
+            }
+            assert_eq!(drawn.get(), before, "a view {height} px tall");
+        }
     }
 
     #[test]
@@ -770,6 +848,42 @@ mod tests {
             .filter(|node| node.node.role() == Role::Article)
             .count();
         assert!(articles > 2 && articles < 60, "{articles} articles drawn");
+    }
+
+    /// The margin under a block's last part collapses with the space over the next, as between siblings.
+    #[test]
+    fn a_margin_under_a_block_collapses_with_the_next_ones_space() {
+        let tops = |under: f32| {
+            let thread = Blocks::default();
+            thread.set(blocks(&["b0", "b1", "b2"]));
+            let mut app = app();
+            let drawn = thread.clone();
+            let cx = open(&mut app, move |_, _| {
+                let blocks = VirtualBlocks::new(&drawn, move |_, _, _| {
+                    vec![Held::El(
+                        El::new()
+                            .style("margin-bottom", format!("{under}px"))
+                            .element(div().w_full().h(px(100.))),
+                    )]
+                })
+                .ending(move |_| Ending {
+                    under,
+                    ..Ending::default()
+                });
+                div()
+                    .w(px(600.))
+                    .h(px(800.))
+                    .child(blocks)
+                    .into_any_element()
+            });
+            frame(cx);
+            let mut top = |key: &str| cx.update(|_, cx| thread.top_of(key, cx)).unwrap();
+            (top("b1") - top("b0"), top("b2") - top("b1"))
+        };
+        assert_eq!(tops(0.), (100., 130.));
+        assert_eq!(tops(4.), (100., 130.));
+        // Taller than the space over the next, it is what stands between them.
+        assert_eq!(tops(40.), (100., 140.));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 23:29:50 +0000
-Subject: [PATCH] A window says how long each frame and each press took
+Subject: [PATCH 86/87] A window says how long each frame and each press took
 
 Window::on_took hears how long each frame took, from when it was asked for until it was handed to the system, and each
 press until the frame it changed was, so the app logs its slow ones without the profiler built in.
@@ -10,10 +10,10 @@ press until the frame it changed was, so the app logs its slow ones without the 
  1 file changed, 160 insertions(+)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 4e3dc77..f60c9db 100644
+index dd557f2..9f51538 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -1649,6 +1649,12 @@ pub struct Window {
+@@ -1651,6 +1651,12 @@ pub struct Window {
      scene_animation_interval: Rc<Cell<Option<Duration>>>,
      /// How many frames it has shown.
      presented: usize,
@@ -26,7 +26,7 @@ index 4e3dc77..f60c9db 100644
      /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
      /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
      pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
-@@ -1681,6 +1687,23 @@ pub struct Window {
+@@ -1683,6 +1689,23 @@ pub struct Window {
      pub(crate) a11y: A11y,
  }
  
@@ -50,7 +50,7 @@ index 4e3dc77..f60c9db 100644
  #[derive(Clone, Debug, Default)]
  struct ModifierState {
      modifiers: Modifiers,
-@@ -2572,6 +2595,7 @@ impl Window {
+@@ -2574,6 +2597,7 @@ impl Window {
                      return;
                  }
  
@@ -58,7 +58,7 @@ index 4e3dc77..f60c9db 100644
                  let pending_next_frame_callbacks = next_frame_callbacks.take();
                  if !pending_next_frame_callbacks.is_empty() {
                      handle
-@@ -2611,6 +2635,7 @@ impl Window {
+@@ -2613,6 +2637,7 @@ impl Window {
                                  window.advance_scene_animations(cx);
                                  window.present();
                                  arena_clear_needed.clear(cx);
@@ -66,7 +66,7 @@ index 4e3dc77..f60c9db 100644
                              })
                              .with_context(|| {
                                  format!(
-@@ -3030,6 +3055,9 @@ impl Window {
+@@ -3033,6 +3058,9 @@ impl Window {
              needs_present,
              scene_animation_interval,
              presented: 0,
@@ -76,7 +76,7 @@ index 4e3dc77..f60c9db 100644
              input_rate_tracker,
              #[cfg(feature = "profiler")]
              window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
-@@ -3641,6 +3669,56 @@ impl Window {
+@@ -3644,6 +3672,56 @@ impl Window {
          self.on_next_frame(move |_, cx| cx.notify(entity));
      }
  
@@ -133,7 +133,7 @@ index 4e3dc77..f60c9db 100644
      /// How many frames it has shown since it was opened, whether its views were drawn for them or the scene alone moved.
      pub fn frames_presented(&self) -> usize {
          self.presented
-@@ -4782,6 +4860,7 @@ impl Window {
+@@ -4790,6 +4868,7 @@ impl Window {
          #[cfg(feature = "profiler")]
          let present_start = Instant::now();
          self.platform_window.draw(&self.rendered_frame.scene);
@@ -141,7 +141,7 @@ index 4e3dc77..f60c9db 100644
          #[cfg(feature = "profiler")]
          self.window_profiler.record_present(
              present_start,
-@@ -7531,6 +7610,7 @@ impl Window {
+@@ -7558,6 +7637,7 @@ impl Window {
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
          #[cfg(feature = "profiler")]
          self.window_profiler.begin_input(event.kind_name());
@@ -149,7 +149,7 @@ index 4e3dc77..f60c9db 100644
          let update_count_before = self.invalidator.update_count();
          // Track input modality for focus-visible styling and hover suppression.
          // Hover is suppressed during keyboard modality so that keyboard navigation
-@@ -9894,6 +9974,7 @@ mod tests {
+@@ -9943,6 +10023,7 @@ mod tests {
  
      use smallvec::SmallVec;
  
@@ -157,7 +157,7 @@ index 4e3dc77..f60c9db 100644
      use crate::executor::TaskExt as _;
      use crate::{
          AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
-@@ -11237,6 +11318,85 @@ mod tests {
+@@ -11286,6 +11367,85 @@ mod tests {
          );
      }
  

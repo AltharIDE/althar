@@ -30,10 +30,6 @@ use crate::picked::{PageSize, crop_of};
 /// Why a call into a page stopped: the page opened a dialog, or shows one.
 pub(crate) const DIALOG_OPEN: &str = "\u{0}a dialog is open";
 
-/// How many of the screen's pixels one of the page's is drawn with, and the part of the page that shows.
-const PIXELS: &str = "(() => { const { pageLeft, pageTop, width, height } = visualViewport; \
-     return { ratio: devicePixelRatio, shows: { x: pageLeft, y: pageTop, width, height } } })()";
-
 /// The page drawn again, or a moment for it.
 const REPAINTED: &str = "new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))); setTimeout(() => done(true), 150) })";
 
@@ -72,6 +68,10 @@ pub(crate) trait Around {
     fn yields(&self);
     /// The runtime gave up on the call: an action stops at its next step.
     fn gave_up(&self) -> bool {
+        false
+    }
+    /// It closed, or another took its place.
+    fn gone(&self) -> bool {
         false
     }
     /// The document its last snapshot's references are of; none where it went meanwhile.
@@ -423,6 +423,12 @@ impl<C: Cdp> Acting<'_, C> {
             let _ = self.agent.in_driver(REPAINTED);
         }
         let now = self.around.now();
+        // At 1×: a screen at 2× draws twice as many pixels, which the agent would read for nothing.
+        let ratio = (self.agent.in_driver("devicePixelRatio").ok())
+            .and_then(|ratio| ratio.as_f64())
+            .filter(|ratio| *ratio > 1.0)
+            .unwrap_or(1.0);
+        let once = 1.0 / ratio;
         let place = if now.shown {
             "beside the conversation"
         } else {
@@ -451,24 +457,26 @@ impl<C: Cdp> Acting<'_, C> {
                 })?;
                 let clip = json!({
                     "x": crop.x + layout.scroll_x, "y": crop.y + layout.scroll_y,
-                    "width": crop.width, "height": crop.height, "scale": 1,
+                    "width": crop.width, "height": crop.height, "scale": once,
                 });
                 (
                     Some(clip),
                     format!(", the element {}", target_words(Some(target))),
                 )
             }
-            None if full_page => {
+            // A page drawn smaller than its size (a device in a narrow panel) has no whole page to take this way.
+            None if full_page && now.scale == 1.0 => {
                 let clip = json!({
                     "x": 0, "y": 0, "width": layout.content_width.ceil().max(1.0),
-                    "height": layout.content_height.ceil().clamp(1.0, f64::from(TALLEST)), "scale": 1,
+                    "height": layout.content_height.ceil().clamp(1.0, f64::from(TALLEST)), "scale": once,
                 });
                 (Some(clip), ", the whole page".to_owned())
             }
             None => (None, String::new()),
         };
-        let takes = |clip: Option<&Value>| -> Result<Option<Picture>, String> {
-            let mut params = json!({ "format": "png", "captureBeyondViewport": clip.is_some() });
+        let whole = target.is_none() && full_page;
+        let taken = |clip: Option<&Value>, beyond: bool| -> Result<Option<Picture>, String> {
+            let mut params = json!({ "format": "png", "captureBeyondViewport": beyond });
             if let Some(clip) = clip {
                 params["clip"] = clip.clone();
             }
@@ -482,24 +490,40 @@ impl<C: Cdp> Acting<'_, C> {
                 })
             }))
         };
-        // On a fine screen it is drawn at the screen's own pixels, two for each of the page's: taken at the page's own,
-        // so what an agent measures in it is where the page has it.
-        let fine = self.agent.in_driver(PIXELS).unwrap_or_default();
-        let ratio = fine["ratio"].as_f64().unwrap_or(1.0);
-        let clip = if ratio > 1.01 {
-            let mut clip = clip.unwrap_or_else(|| fine["shows"].clone());
-            clip["scale"] = json!(1.0 / ratio);
-            Some(clip)
-        } else {
-            clip
+        let first = match &clip {
+            // One that can't be taken whole is what shows.
+            Some(clip) if whole => match taken(Some(clip), true) {
+                Err(why) if why == DIALOG_OPEN => return Err(why),
+                picture => picture.ok().flatten(),
+            },
+            Some(clip) => taken(Some(clip), true)?,
+            None => None,
         };
-        let picture = takes(clip.as_ref())?;
+        let (what, note) = if whole && first.is_none() {
+            (
+                String::new(),
+                " The whole page couldn’t be taken, so this is what shows.",
+            )
+        } else {
+            (what, "")
+        };
+        let picture = match first {
+            Some(picture) => Some(picture),
+            None if target.is_some() => None,
+            None => {
+                let shows = json!({
+                    "x": layout.scroll_x, "y": layout.scroll_y,
+                    "width": layout.width, "height": layout.height, "scale": once,
+                });
+                taken((ratio > 1.0 && now.scale == 1.0).then_some(&shows), false)?
+            }
+        };
         let Some(picture) = picture else {
             return Err("The page drew nothing to take a picture of. If it is loading or blank, wait a moment and try again.".into());
         };
         Ok(Answer {
             text: format!(
-                "{head}{what}, {tail}: {}×{} pixels, at 1×.",
+                "{head}{what}, {tail}: {}×{} pixels, at 1×.{note}",
                 picture.width, picture.height
             ),
             picture: Some(picture),
@@ -736,10 +760,13 @@ impl<C: Cdp> Acting<'_, C> {
         text: Option<&str>,
         gone: Option<&str>,
         target: Option<&Target>,
-    ) -> Vec<String> {
+        until: Instant,
+    ) -> (Vec<String>, bool) {
         let mut unanswered = false;
+        // The time asked for is the time it takes, however long each look at the page takes.
+        let agent = self.agent.until(until);
         let mut look = |query: Value| {
-            let found = self.agent.ask("has", &[query]);
+            let found = agent.ask("has", &[query]);
             unanswered |= found.is_err();
             found.ok().map(|found| found == Value::Bool(true))
         };
@@ -762,7 +789,7 @@ impl<C: Cdp> Acting<'_, C> {
         if unanswered {
             lacking.push(UNANSWERED.to_owned());
         }
-        lacking
+        (lacking, unanswered)
     }
 
     fn waiting(
@@ -780,16 +807,21 @@ impl<C: Cdp> Acting<'_, C> {
         }
         let until = Instant::now() + within;
         let held = || match self.around.now().dialog {
+            _ if self.around.gone() => Err("The page closed while waiting.".to_owned()),
             _ if self.around.gave_up() => Err(GAVE_UP.to_owned()),
             Some(dialog) => Err(dialog_words(&dialog, false)),
             None => Ok(()),
         };
-        let mut lacking = self.unmet(text, gone, target);
+        let (mut lacking, mut unanswered) = self.unmet(text, gone, target, until);
         while !lacking.is_empty() && Instant::now() < until {
             let left = until.saturating_duration_since(Instant::now());
             std::thread::sleep(ms(PACE.poll).min(left));
             held()?;
-            lacking = self.unmet(text, gone, target);
+            // One cut short as the time ends says nothing the look before it didn't.
+            let looked = self.unmet(text, gone, target, until);
+            if !looked.1 || unanswered {
+                (lacking, unanswered) = looked;
+            }
         }
         held()?;
         if lacking.is_empty() {
