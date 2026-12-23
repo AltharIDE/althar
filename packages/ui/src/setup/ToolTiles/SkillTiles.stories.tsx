@@ -192,6 +192,19 @@ export const Crowded: Story = {
   },
 }
 
+/** Removing one added from GitHub asks first, and back at the tiles it is gone. */
+export const Removing: Story = {
+  args: { defaultOpen: 'release-checklist' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Remove…' }))
+    const dialog = within(await within(document.body).findByRole('dialog', { name: 'Remove release-checklist?' }))
+    await expect(dialog.getByText('Its links come out of each agent’s folder. Add it from GitHub again to bring it back.')).toBeVisible()
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(canvas.queryByRole('switch', { name: 'release-checklist' })).toBeNull())
+  },
+}
+
 export const Loading: Story = { args: { loading: true } }
 
 export const ReadFailed: Story = { args: { error: 'Claude Code’s skill folder can’t be read: permission denied.', onRetry: fn() } }
