@@ -530,6 +530,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
     before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
     nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
+124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
+    worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
 
 ### What the patches don't do yet
 
