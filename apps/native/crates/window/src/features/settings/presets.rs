@@ -71,6 +71,9 @@ pub struct Opened {
 #[derive(Default)]
 struct Inner {
     opened: Option<Opened>,
+    /// The row just kept, drawn one frame more beside what keeping it added to the row: Tab goes on from its Save, which
+    /// comes after that.
+    kept: Option<Opened>,
     failed: Option<String>,
 }
 
@@ -175,6 +178,16 @@ impl PresetsModel {
         });
     }
 
+    /// The row just kept, until it has been drawn once more ([`PresetsModel::left`]).
+    pub fn kept(&self) -> Option<Opened> {
+        self.inner.read(|inner| inner.kept.clone())
+    }
+
+    /// What was just kept was drawn beside what keeping it added.
+    pub fn left(&self) {
+        self.inner.update(|inner| inner.kept = None);
+    }
+
     pub fn close(&self) {
         let was = self.inner.update(|inner| inner.opened.take());
         // Tuned again: the read is theirs to show, not a reset held from before.
@@ -252,8 +265,9 @@ impl PresetsModel {
             match went {
                 Ok(()) => {
                     me.read_again().await;
-                    if me.opened().is_some_and(|now| now.id == opened.id) {
+                    if let Some(now) = me.opened().filter(|now| now.id == opened.id) {
                         me.close();
+                        me.inner.update(|inner| inner.kept = Some(now));
                     }
                 }
                 Err(failed) => me.inner.update(|inner| {

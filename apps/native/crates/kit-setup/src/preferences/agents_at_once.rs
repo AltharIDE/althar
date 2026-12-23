@@ -425,7 +425,12 @@ impl AgentsAtOnce {
                     .when(held.is_some(), |thumb| thumb.class(&STYLES, "held"))
                     .when(clicked, |thumb| thumb.class(&STYLES, "clicked"))
                     .on(div().id((id.clone(), SharedString::from(format!("thumb-{clicks}")))))
-                    .finish(|thumb| thumb.part("thumb").into_any_element())
+                    // The web lists the one made anew as its own, not as the one before it moved.
+                    .finish(move |thumb| {
+                        thumb
+                            .keyed_part("thumb", &clicks.to_string())
+                            .into_any_element()
+                    })
                     .style("left", glided)
                     .style("border", edge),
             )
