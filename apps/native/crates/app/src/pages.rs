@@ -236,6 +236,24 @@ fn draw_diagrams(cx: &mut App) {
         },
         cx,
     );
+    KitDiagrams::get_ready_by(
+        |_| {
+            let _ = std::thread::Builder::new()
+                .name("diagram-ready".into())
+                .spawn(ready_to_draw);
+        },
+        cx,
+    );
+}
+
+/// Opens the page that draws diagrams for one that is coming.
+fn ready_to_draw() {
+    if let Some(core) = CORE.get()
+        && let Some(diagrams) = core.diagrams.as_ref()
+        && ensure_cef(core).is_ok()
+    {
+        diagrams.ready();
+    }
 }
 
 fn draw_diagram(source: &str, colours: &serde_json::Value) -> Result<DrawnDiagram, SharedString> {

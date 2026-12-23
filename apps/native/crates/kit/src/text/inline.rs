@@ -225,8 +225,10 @@ impl Styled for Span {
 pub struct Atom {
     element: AnyElement,
     baseline: Baseline,
-    /// Where the line is told to put it: where its own element says, if it isn't ([`say_align`]).
+    /// Where the line is told to put it: where its own element says, if it isn't ([`say_in_line`]).
     align: Option<VerticalAlign>,
+    /// Whether it is told to be no wider than a share of its block ([`Said::capped`]).
+    capped: Option<bool>,
     /// The element it is, where its words can be selected.
     pub(crate) standing: Option<Stand>,
 }
@@ -237,8 +239,15 @@ impl Atom {
             element: element.into_any_element(),
             baseline: Baseline::Auto,
             align: None,
+            capped: None,
             standing: None,
         }
+    }
+
+    /// Whether it is no wider than a share of its block, whatever it holds.
+    pub(crate) fn capped(mut self, capped: bool) -> Self {
+        self.capped = Some(capped);
+        self
     }
 
     pub fn baseline(mut self, baseline: Baseline) -> Self {
@@ -252,24 +261,32 @@ impl Atom {
     }
 }
 
+/// What the outermost element of a box in a line says of itself there.
+#[derive(Clone, Copy)]
+pub(crate) struct Said {
+    /// Where it sits in the line (`vertical-align`).
+    pub align: Option<VerticalAlign>,
+    /// Whether it is no wider than a share of its block, whatever it holds (`max-width: 100%`).
+    pub capped: bool,
+}
+
 thread_local! {
     /// Whether a box in a line is being laid out whose own element hasn't been met yet.
     static ASKED: Cell<bool> = const { Cell::new(false) };
-    /// Where that element says it sits in the line.
-    static SAID: Cell<Option<VerticalAlign>> = const { Cell::new(None) };
+    /// What that element says of itself there.
+    static SAID: Cell<Option<Said>> = const { Cell::new(None) };
 }
 
-/// What an element's own CSS says of where it sits in a line (`vertical-align`), said as it is laid out: heard where it
-/// is the outermost of a box in one. So a component's root is placed by its own module's rule, as on the web, whoever
-/// puts it in the line.
-pub(crate) fn say_align(align: impl FnOnce() -> Option<VerticalAlign>) {
+/// What an element's own CSS says of it in a line, said as it is laid out: heard where it is the outermost of a box in
+/// one. So a component's root is placed by its own module's rule, as on the web, whoever puts it in the line.
+pub(crate) fn say_in_line(said: impl FnOnce() -> Said) {
     if ASKED.replace(false) {
-        SAID.set(align());
+        SAID.set(Some(said()));
     }
 }
 
-/// Lays out a box in a line, and gives back where its own element says it sits in it.
-fn asking<R>(lay_out: impl FnOnce() -> R) -> (R, Option<VerticalAlign>) {
+/// Lays out a box in a line, and gives back what its own element says of itself there.
+fn asking<R>(lay_out: impl FnOnce() -> R) -> (R, Option<Said>) {
     let outer = (ASKED.replace(true), SAID.take());
     let laid = lay_out();
     let said = SAID.replace(outer.1);
@@ -533,6 +550,8 @@ struct AtomBox {
     align: VerticalAlign,
     /// Narrower, it is as much shorter.
     shaped: bool,
+    /// Whether it is no wider than a share of its block, whatever it holds ([`Said::capped`]).
+    capped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1206,7 +1225,9 @@ impl Core {
                     reader.core.atoms.push(AtomBox {
                         size: measured,
                         baseline,
-                        align: atom.align.or(said).unwrap_or_default(),
+                        align: (atom.align.or(said.and_then(|said| said.align)))
+                            .unwrap_or_default(),
+                        capped: (atom.capped.or(said.map(|said| said.capped))).unwrap_or(true),
                         shaped,
                     });
                     inline.drawn.push(drawn);
@@ -2605,20 +2626,25 @@ impl Element for Inline {
         let mut clicks = Vec::new();
         // A box wider than the block is laid out again in the block's width, now that it is known: an inline block
         // is as wide as what it holds, but no wider than its containing block where it can be narrower, and a
-        // `max-width` of a share of the block is that share.
-        let wide: Vec<usize> = {
+        // `max-width` of a share of the block is that share. Words that never wrap can't be: it is as wide as they are.
+        let wide: Vec<(usize, bool)> = {
             let core = self.layout.0.borrow();
             core.as_ref().map_or_else(Vec::new, |core| {
                 (core.atoms.iter().enumerate())
                     .filter(|(_, atom)| atom.size.width > bounds.size.width)
-                    .map(|(index, _)| index)
+                    .map(|(index, atom)| (index, atom.capped))
                     .collect()
             })
         };
         let fitted: Vec<_> = (wide.into_iter())
-            .map(|index| {
-                let width = AvailableSpace::Definite(bounds.size.width);
-                (index, self.drawn[index].measure(width, window, cx))
+            .map(|(index, capped)| {
+                let atom = &mut self.drawn[index];
+                let least = match capped {
+                    true => px(0.),
+                    false => atom.measure(AvailableSpace::MinContent, window, cx).0.width,
+                };
+                let width = AvailableSpace::Definite(bounds.size.width.max(least));
+                (index, atom.measure(width, window, cx))
             })
             .collect();
         {

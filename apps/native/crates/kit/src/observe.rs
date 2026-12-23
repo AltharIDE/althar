@@ -413,6 +413,26 @@ pub fn styled_part(
     }
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    /// How many frames the frame being drawn asked for by a script's own motion ([`moves_by_script`]).
+    static BY_SCRIPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Told as a part asks for its next frame, where a script of its own moves it on the web (frame after frame of
+/// `requestAnimationFrame`), not an animation of the page's: Storybook waits for the page's alone before it forces a
+/// story's states. Nothing, unless the gallery is reading.
+pub fn moves_by_script() {
+    #[cfg(feature = "test-support")]
+    BY_SCRIPT.set(BY_SCRIPT.get() + 1);
+}
+
+/// How many of the frames asked for since the last call were scripts' own.
+#[cfg(feature = "test-support")]
+pub fn asked_by_script() -> usize {
+    BY_SCRIPT.take()
+}
+
 /// What a browser draws beside the page's words that is no text of the page (a list item's `::marker`): its lines are
 /// painted and kept as any other's ([`painted_text`]), and left out of the page's own ([`page_text`]), as the web's
 /// capture reads text nodes alone. Itself, unless the gallery is reading.
@@ -1701,7 +1721,8 @@ mod recording {
                 }
                 Some(Recorded::Dom(index)) => {
                     let start = take_lines(window);
-                    paint(window);
+                    // Its opacity is for what is recorded round it to read, where that is.
+                    inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx);
                     let end = take_lines(window);
                     FRAMES.with(|frames| {
                         if let Some(dom) = frames
