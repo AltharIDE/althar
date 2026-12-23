@@ -12,10 +12,6 @@ struct OpenedBy(Opens);
 
 impl Global for OpenedBy {}
 
-struct OutsideBy(Opens);
-
-impl Global for OutsideBy {}
-
 /// Has `opens` open every link pressed from now on.
 pub fn opened_by(opens: impl Fn(&str, &mut App) + 'static, cx: &mut App) {
     cx.set_global(OpenedBy(Rc::new(opens)));
@@ -29,14 +25,17 @@ pub fn open(address: &str, cx: &mut App) {
     }
 }
 
-/// Has `opens` open what goes to the person's own browser from now on, whatever they have links do.
+struct OutsideBy(Opens);
+
+impl Global for OutsideBy {}
+
+/// Has `opens` open what goes to the person's own browser from now on ([`outside`]).
 pub fn outside_by(opens: impl Fn(&str, &mut App) + 'static, cx: &mut App) {
     cx.set_global(OutsideBy(Rc::new(opens)));
 }
 
-/// Opens the page at `address` in the person's own browser: a sign-in a page of Althar's asks for, or what a page's Open
-/// in your browser hands it.
-pub fn open_outside(address: &str, cx: &mut App) {
+/// Opens `address` in the person's own browser, never in a page of Althar's: a sign-in, or a page's Open in your browser.
+pub fn outside(address: &str, cx: &mut App) {
     match cx.try_global::<OutsideBy>().map(|by| by.0.clone()) {
         Some(opens) => opens(address, cx),
         None => cx.open_url(address),
