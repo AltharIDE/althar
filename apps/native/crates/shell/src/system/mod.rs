@@ -13,4 +13,6 @@ pub mod open;
 pub mod oscrypt;
 pub mod proxies;
 pub mod sealing;
+#[cfg(target_os = "linux")]
+mod secret_portal;
 pub mod sounds;

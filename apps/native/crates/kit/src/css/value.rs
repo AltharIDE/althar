@@ -489,7 +489,7 @@ impl Css {
         let extra = &mut self.extra;
         match name {
             "display" => self.display = None,
-            "position" => self.position = None,
+            "position" => (self.position, self.extra.positioned) = (None, None),
             "inset" => self.inset = [None; 4],
             "top" | "right" | "bottom" | "left" => {
                 self.inset[side(name).unwrap_or(0)] = None;
@@ -747,11 +747,13 @@ impl Css {
                 })
             }
             "position" => {
-                self.position = Some(match ident() {
+                let said = ident();
+                self.position = Some(match said {
                     Some("relative" | "static" | "sticky") => Position::Relative,
                     Some("absolute" | "fixed") => Position::Absolute,
                     _ => return false,
-                })
+                });
+                self.extra.positioned = Some(said != Some("static"));
             }
             "top" | "right" | "bottom" | "left" => {
                 let side = ["top", "right", "bottom", "left"]
