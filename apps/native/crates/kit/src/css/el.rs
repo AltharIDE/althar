@@ -4452,7 +4452,7 @@ impl Dress<'_> {
         };
         let covers = css.extra.positioned == Some(true)
             || css.extra.z_index.flatten().is_some()
-            || self.look.drawn_apart()
+            || self.look.stacks_apart()
             || css.margin.iter().any(pulled);
         match hears(css) {
             // A script's press is given to the element itself, whatever it says; it covers nothing all the same.
@@ -5304,6 +5304,60 @@ mod tests {
             ..still()
         };
         assert!(faded.stacks_apart());
+    }
+
+    /// A row whose colour has eased, as one the pointer has been over, still stacks what it holds with what the rows beside
+    /// it hold: a line one of them runs into the next one's node stays under it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_colour_that_eases_makes_no_stack() {
+        let mut app = app();
+        let lit = Rc::new(Cell::new(false));
+        let state = lit.clone();
+        let cx = open(&mut app, move |_, _| {
+            let part = |name: &'static str, level: &'static str, colour: &'static str| {
+                El::new()
+                    .id(name)
+                    .style("position", "absolute")
+                    .style("inset", "0")
+                    .style("z-index", level)
+                    .style("background", colour)
+            };
+            let row = El::new()
+                .id("row")
+                .style("height", "40px")
+                .style("transition", "background 100ms linear")
+                .style(
+                    "background",
+                    if state.get() {
+                        "rgb(0 255 0)"
+                    } else {
+                        "rgb(0 0 0)"
+                    },
+                )
+                .child(part("node", "2", "rgb(255 0 0)"));
+            El::new()
+                .id("rows")
+                .style("position", "relative")
+                .style("width", "100px")
+                .style("height", "40px")
+                .child(part("line", "1", "rgb(0 0 255)"))
+                .child(row)
+                .into_any_element()
+        });
+        let last = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                let solid = |quad: &gpui_kit::Quad| quad.background.as_solid();
+                window.painted_quads().iter().rev().find_map(solid)
+            })
+        };
+        let red = |colour: Option<Hsla>| colour.is_some_and(|colour| colour.to_rgb().r > 0.5);
+        assert!(red(last(cx)), "at rest");
+        lit.set(true);
+        for ms in [0, 50, 50, 100] {
+            after(Duration::from_millis(ms), cx);
+            assert!(red(last(cx)), "{ms} ms on");
+        }
     }
 
     /// A button's `:active` is followed where its component doesn't say it, and its `transform` eased as its
