@@ -37,7 +37,10 @@ use gpui_kit::{
     px, size, transparent_black,
 };
 
-use crate::primitives::{Provide, provided};
+use crate::{
+    observe::gliding,
+    primitives::{Provide, provided},
+};
 
 use super::{ENTER, EXIT, MOVE, Moved, Transform, mix, moved, reduced_motion};
 
@@ -555,7 +558,7 @@ impl Element for Glider {
         let child = self.child.as_mut().expect("drawn once");
         window.with_element_offset(whole, |window| {
             Moved::painted(scale, rest, about, window, |window| {
-                child.prepaint(window, cx)
+                gliding(by, scale, None, || child.prepaint(window, cx))
             })
         });
         Glided {

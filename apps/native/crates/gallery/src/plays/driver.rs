@@ -173,7 +173,7 @@ impl<'a, H: Host> Driver<'a, H> {
                 // Drawn once for where everything is now, and again for what still asks to go on from there: what has
                 // just ended is done with at its last frame, and what follows shows at the next.
                 self.frame()?;
-                let asked = self.frame()?;
+                let animating = self.op(Op::Frame)?.animating;
                 let now = self.page()?.focus;
                 if now.is_some() && now != held {
                     // The last one only where nothing it waited for goes on: a menu gives focus back as it goes, while
@@ -188,7 +188,7 @@ impl<'a, H: Host> Driver<'a, H> {
                     held = now;
                     continue;
                 }
-                if asked == 0 || self.elapsed >= until {
+                if !animating || self.elapsed >= until {
                     break false;
                 }
                 self.op(Op::Tick(self.window.next_frame()))?;
