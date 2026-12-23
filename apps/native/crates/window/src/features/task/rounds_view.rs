@@ -14,7 +14,7 @@ use althar_contract::{
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
 use althar_kit::foundations::{IconName, Verdict as KitVerdict};
-use althar_kit::primitives::{LinkButton, ModelInfo as KitModel};
+use althar_kit::primitives::{LinkButton, ModelInfo as KitModel, Provide};
 use althar_kit_reads::checked::{Checked, CheckedProps};
 use althar_kit_reads::markdown::Markdown;
 use althar_kit_thread::althar_line::AltharLine;
@@ -34,6 +34,7 @@ use gpui_kit::{App, IntoElement, SharedString, Window};
 use super::helper_work::{HelperWork, LineKind, Shows};
 use super::review_outcomes::ReviewOutcomes;
 use crate::shared::cards::issue_view::change_card;
+use crate::shared::code::view::{NamedIn, SaidIn};
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::cards_view;
@@ -430,9 +431,11 @@ impl Rounds {
     /// What it says, then what it shows and hands back, each a part of the round: its own pictures large.
     fn said(&self, one: &Said, text: String, showing: Vec<Held>) -> Vec<Held> {
         let draws = &self.draws;
-        let mut held = vec![Held::any(
-            Markdown::new(id_of("said", &one.id), text).streaming(one.live),
-        )];
+        let words = Markdown::new(id_of("said", &one.id), text).streaming(one.live);
+        let mut held = vec![Held::any(Provide::new(
+            Rc::new(SaidIn(one.id.clone())),
+            words,
+        ))];
         held.extend(self.pictures_of(&one.id, &one.handed));
         held.extend(showing);
         held.extend(draws.handed_back(
@@ -614,7 +617,10 @@ impl Rounds {
                 .built
                 .clone()
                 .unwrap_or_else(|| report.result.summary.clone());
-            held.push(Held::any(Markdown::new(id_of("report", &report.id), said)));
+            held.push(Held::any(Provide::new(
+                Rc::new(NamedIn(report.id.clone())),
+                Markdown::new(id_of("report", &report.id), said),
+            )));
             held.extend(showing());
         }
         held.extend(pictures(&block.shown.after));
@@ -931,9 +937,9 @@ pub(super) fn review_report(
     });
     held.push(Held::any(reviewer));
     if !result.summary.is_empty() {
-        held.push(Held::any(Markdown::new(
-            id_of("review-said", id),
-            result.summary.clone(),
+        held.push(Held::any(Provide::new(
+            Rc::new(NamedIn(id.to_owned())),
+            Markdown::new(id_of("review-said", id), result.summary.clone()),
         )));
     }
     held

@@ -580,6 +580,39 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from before a thread to its first row in view, past those a browser has on the page and scrolls to. While the person
     moves by Tab (`Window::focus_next`, `focus_prev`) they are drawn, as where the page is read whole; the first such move
     waits for the frame that draws them, and a press or another key ends it. `focus_next_in` doesn't ask for them.
+128. **What a part told those around it is told again as it is copied** (`gpui`). Some start afresh each frame and hear what is
+    drawn in them: where a list's items stand, the words that can be selected. A kept part copied from the last frame (patch
+    107) says nothing, and was taken for gone. What tells them says so by `Window::note`, and what hears empties its `Notes`:
+    the copy tells it again, in its place among the rest, only where it was emptied since.
+129. **Words that read from the right wrap, and stand where they are seen** (`gpui`, `gpui_renderer_wgpu`, `gpui-base`,
+    and a field in `gpui_platform_apple`'s and `gpui_platform_windows`'s lines). A line was wrapped by walking its glyphs
+    from the left, so one in Arabic or Hebrew never did. A line with such words now keeps its letters in the order they are
+    read (`text_system/bidi.rs`): it is wrapped over them, each row is put in the order UAX #9 has it seen, and the rows
+    stand one after another along the line as any other's do. The caret, a press, a selection (a stretch of it on each side
+    of words that read the other way), a cut's "…" and a run's colours go by the same letters. A paragraph that starts with
+    such a word starts at its right, and in a field Left goes on through it. A line with none is asked only whether it has
+    any.
+130. **Keys in a field as a browser has them** (`gpui-base`). Home and End, and what selects or deletes to a line's ends, go
+    to the ends of the row the caret is on in a text field too, not in code alone, and stay there pressed again; a Mac's
+    Control+A, E and K keep to the paragraph. Backspace takes a letter's last mark alone (an accent, a vowel sign, a
+    point), and an emoji whole. A row ends where Chromium ends one, by its table rather than by UAX #14's: "a/b" and "a|b"
+    are whole.
+131. **What an input method gives up is taken away** (`gpui_platform_linux`). On X11, Escape while composing left the letters
+    in the field, and a terminal lost the next Enter to them. An input method says it by ending its composing ("preedit
+    done"), which wasn't heard; and ibus (1.5.29) says nothing at all, so an Escape it took while composing, with nothing
+    heard from it by the key's release, is one that gave the letters up.
+132. **A fallback font as a browser chooses and draws one** (`cosmic-text`, `gpui_renderer_wgpu`). Only a face at exactly the
+    weight asked for was looked at in a script's own family, so Arabic at a title's weight fell to a monospaced font: the
+    nearest is taken. It is drawn at that weight where it varies, or bolder and slanted as Skia draws a face with no bold
+    or italic, where a fallback was drawn regular and upright. Words of two scripts are shaped apart: Hindi after a Latin
+    word was shaped by Latin's rules, its vowel signs out of place. And an emoji's cluster (a flag, a keycap, what a
+    variation selector asks for) is drawn in colour, whichever text font has its characters.
+133. **A window is zoomed as a browser zooms a page** (`gpui`, `gpui-base`). Zoomed by its painting alone, a window was still
+    asked for its size unzoomed: a layout for less room was never taken, a popover didn't know the window's edge, and the
+    pointer was said in px its elements weren't laid out in. `Window::set_page_zoom` has the zoom in the window's scale
+    factor, as Chromium's is: its size, the pointer, files dragged in and a scroll are in its own px, larger ones, and an
+    input method's place in the screen's. A scrollbar is as thick on the screen however far it is zoomed, as Chromium's. And
+    `Window::next_tab_stop_in` says where Tab would go in a part, for what gives it the focus without scrolling to it.
 134. **What is zoomed is drawn on whole pixels** (`gpui`). A box under CSS's `zoom` is laid out at the size it is drawn, so
     Chromium puts its edges and its borders on whole pixels there; it was drawn between them, as what a transform scales
     is, its edges blurred. `PaintScale::zoomed` says which a scale is; what a transform draws in a zoom, or round one,
@@ -591,6 +624,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     scroller's own edge, or its middle, so in a thread it stood under the fade at the top, and 15 px from where Chromium
     puts it. `Style` gains `scroll_padding`, and the box a stop is brought into view in is what that leaves, for one taller
     than it too.
+137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
+    it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
+    whole disc. It is posed by the app's clock, as for the screen.
 
 ### What the patches don't do yet
 
@@ -648,7 +684,7 @@ python3 apps/native/vendor/vendor.py --check               # fails where the tre
 Moving the pin is the same, with the new versions and checksums in `vendor.py`. The first build after a change to
 GPUI rebuilds everything that uses it, several minutes.
 
-GPUI's own tests, and Taffy's, run on the vendored crates by `python3 apps/native/vendor/tests/run.py`, which puts them
+GPUI's own tests, Taffy's, and on Linux its text system's run on the vendored crates by `python3 apps/native/vendor/tests/run.py`, which puts them
 in a workspace of their own with the two fonts of Zed's that they read (`tests/fonts`, under the SIL Open Font License,
 in nothing that ships); `run.py gpui kept::` runs some of one's. CI runs both on Linux. A patch that changes what one of
 them asserts changes the test with it.

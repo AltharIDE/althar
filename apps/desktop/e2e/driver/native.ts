@@ -250,13 +250,17 @@ const xWindow = (pid: number) => {
 const xShot = (pid: number, path: string) => execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
 
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
-/** Puts the file it is given on a Mac's clipboard as Finder does, by its address, failing where the clipboard takes none. */
+/**
+ * Puts the file it is given on a Mac's clipboard as Finder does, by its address, failing where the clipboard takes none. It
+ * stays a moment, as Finder does for good: a program gone as soon as it has copied can take what it copied with it.
+ */
 const COPIES_FILE = `
 ObjC.import('AppKit')
 function run([path]) {
   const board = $.NSPasteboard.generalPasteboard
   board.clearContents
   if (!board.writeObjects($([$.NSURL.fileURLWithPath(path)]))) throw new Error('The clipboard took no file')
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.5))
 }`
 
 /** What a Mac's clipboard holds, read by another program than the app: which of the two lost a file copied. */
@@ -266,6 +270,7 @@ const board = $.NSPasteboard.generalPasteboard
 const items = ObjC.unwrap(board.pasteboardItems) || []
 const held = items.map((item) => ObjC.deepUnwrap(item.types) + ': ' + ObjC.unwrap(item.stringForType('public.file-url')))
 'change ' + board.changeCount + ', ' + items.length + ' items; ' + held.join('; ')`
+const clipboardOnMac = () => execFileSync('osascript', ['-l', 'JavaScript', '-e', SAYS_CLIPBOARD], { encoding: 'utf8' })
 
 /** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
 export const NAMED = new WeakMap<Win, { name: string }>()
@@ -403,6 +408,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const answered = (command: string) =>
       ask(command).catch((error: unknown) => {
         if (!(error instanceof Gone && error.what === 'app')) throw error
+        return undefined
       })
 
     const tree = async () => (await ask('tree')) as unknown as Tree
@@ -433,6 +439,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       // All of it beside the shots, for who looks into the failure.
       mkdirSync('test-results', { recursive: true })
       writeFileSync(join('test-results', `native-tree-${child.pid}.json`), JSON.stringify(now, null, 1))
+      // And the end of what its runtime wrote down, which says why something wasn't done.
+      const runtime = join(home, 'profile', 'logs', 'runtime.log')
+      if (existsSync(runtime))
+        writeFileSync(join('test-results', `native-runtime-${child.pid}.log`), readFileSync(runtime, 'utf8').slice(-100_000))
       const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
       const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
       return `the window shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
@@ -608,7 +618,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         }
         const seen = async () => {
           const { found, tree: now } = await one(steps, true, timeout)
-          return { box: boundsOf(found), shows: middleShows(now, found) && !covered(now, found) }
+          return {
+            box: boundsOf(found),
+            on: 'element' in found ? found.element.bounds : null,
+            shows: middleShows(now, found) && !covered(now, found),
+          }
         }
         for (let tries = 1; ; tries++) {
           await shown()
@@ -622,14 +636,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
             at = next
           }
           // What it is in may have moved it under something as it came to rest, as a thread still settling does: again.
-          if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2 }
+          if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2, on: at.on }
         }
       }
       const click = async (options?: { readonly timeout?: number; readonly trial?: boolean }) => {
-        const at = await middle(options?.timeout)
-        if (options?.trial === true) return
-        pointer = at
-        await answered(`click ${pointer.x} ${pointer.y}`)
+        for (let tries = 1; ; tries++) {
+          const { on, ...at } = await middle(options?.timeout)
+          if (options?.trial === true) return
+          pointer = at
+          // Looked for again as the pointer is on it: what came in since, a line of the thread, may have moved it from there.
+          const held = on === null || tries === TRIES ? '' : ` on ${on.x} ${on.y} ${on.width} ${on.height}`
+          const said = await answered(`click ${at.x} ${at.y}${held}`)
+          if (said?.moved !== true) return
+        }
       }
       // Focus asks only that the part is there, as Playwright's does: a button clipped away until it is focused takes it.
       /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
@@ -1118,8 +1137,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       // Copied by another program, as File Explorer and Finder do: GPUI puts files on Linux's clipboard alone, and only takes
       // them elsewhere.
       if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
-      else if (process.platform === 'darwin') execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
-      else await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      else if (process.platform === 'darwin') {
+        // Copied again where even another program finds nothing there: the copy is this driver's to make, the reading the app's.
+        for (let tries = 0; tries < 3; tries++) {
+          execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
+          if (!clipboardOnMac().includes(' 0 items')) break
+        }
+      } else await hooks.ask(`copy files ${JSON.stringify([path])}`)
       // Another program's copy is the system's to hand on: what is pasted is what the app has of it by then.
       await expect
         .poll(async () => ((await hooks.ask('clipboard')) as { readonly files: ReadonlyArray<string> }).files.map((one) => basename(one)), {
@@ -1127,8 +1151,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         })
         .toEqual([basename(path)])
         .catch((error: Error) => {
-          if (process.platform === 'darwin')
-            error.message += `\nAnother program reads the clipboard as: ${execFileSync('osascript', ['-l', 'JavaScript', '-e', SAYS_CLIPBOARD], { encoding: 'utf8' })}`
+          if (process.platform === 'darwin') error.message += `\nAnother program reads the clipboard as: ${clipboardOnMac()}`
           throw error
         })
       await field.press('ControlOrMeta+v')

@@ -73,7 +73,7 @@ import {
 } from './inPage'
 import { motionFile, motionPlan } from './motion'
 import { motionFinished, motionItems, motionPlayed, unmarkMotion, virtualClock } from './motionInPage'
-import { holdFocusForScript, inputs, runScript, scriptOf, withoutPlay } from './plays'
+import { holdFocusForScript, inputs, replayFor, runScript, scriptOf, withoutPlay } from './plays'
 
 const conformance = resolve(import.meta.dir, '..')
 const repository = resolve(conformance, '../../..')
@@ -621,6 +621,8 @@ const captureMotion = async (
   const outcome = await page.evaluate(motionFinished)
   if (outcome.error) throw new Error(`the motion clock stopped: ${outcome.error}`)
   if (!outcome.started) throw new Error('the story was never drawn on the motion clock')
+  const again = replayFor(script, outcome.threw, () => scriptOf(wanted.story))
+  if (again) return captureMotion(tab, wanted, folder, stillNodes, again)
   const measured = await page.evaluate(motionItems)
   if (measured.length === 0) {
     await page.evaluate(unmarkMotion)

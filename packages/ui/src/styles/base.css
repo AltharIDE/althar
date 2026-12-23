@@ -34,10 +34,16 @@
 }
 :where(.ch-root) :where(button) {
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 :where(.ch-root) :where(button:disabled) {
   cursor: default;
+}
+
+/* What people and agents write starts at the side its first letter reads from, each paragraph by its own, as a field of
+   it does: Arabic and Hebrew at the right. Code has no rule: it keeps to the left. A name or a title says dir="auto". */
+:where(.ch-root) :where(p, li, h1, h2, h3, h4, h5, h6, blockquote, dt, dd, td, th, input, textarea, [dir='auto']) {
+  unicode-bidi: plaintext;
 }
 
 :where(.ch-root) ::selection {
