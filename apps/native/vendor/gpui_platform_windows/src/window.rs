@@ -1249,6 +1249,51 @@ impl WindowsDragDropHandler {
     }
 }
 
+/// What another app drags in: its files, else its words, which a link's address is too. `None` where it holds neither.
+fn dragged_in(data: &IDataObject, position: Point<Pixels>) -> Option<FileDropEvent> {
+    let held = |format: CLIPBOARD_FORMAT| {
+        let config = FORMATETC {
+            cfFormat: format.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as _,
+        };
+        // SAFETY: `config` outlives both calls, and what is given is released below.
+        unsafe {
+            if data.QueryGetData(&config) != S_OK {
+                return None;
+            }
+            data.GetData(&config).log_err()
+        }
+    };
+    if let Some(mut files) = held(CF_HDROP) {
+        // SAFETY: asked for as an HGLOBAL, so it is one, and it is released once read.
+        let global = unsafe { files.u.hGlobal };
+        let mut paths = SmallVec::<[PathBuf; 2]>::new();
+        if !global.is_invalid() {
+            with_file_names(HDROP(global.0), |file_name| {
+                if let Some(path) = PathBuf::from_str(&file_name).log_err() {
+                    paths.push(path);
+                }
+            });
+        }
+        // SAFETY: as above.
+        unsafe { ReleaseStgMedium(&mut files) };
+        let paths = ExternalPaths(paths);
+        return Some(FileDropEvent::Entered { position, paths });
+    }
+    let mut words = held(CF_UNICODETEXT)?;
+    // SAFETY: asked for as an HGLOBAL, so it is one, and it is released once read.
+    let text = unsafe {
+        let text = crate::clipboard::text_of(words.u.hGlobal);
+        ReleaseStgMedium(&mut words);
+        text
+    };
+    let text = ExternalText(text?.into());
+    Some(FileDropEvent::TextEntered { position, text })
+}
+
 #[allow(non_snake_case)]
 impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     fn DragEnter(
@@ -1260,44 +1305,17 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     ) -> windows::core::Result<()> {
         unsafe {
             let idata_obj = pdataobj.ok()?;
-            let config = FORMATETC {
-                cfFormat: CF_HDROP.0,
-                ptd: std::ptr::null_mut() as _,
-                dwAspect: DVASPECT_CONTENT.0,
-                lindex: -1,
-                tymed: TYMED_HGLOBAL.0 as _,
-            };
             let cursor_position = POINT { x: pt.x, y: pt.y };
-            if idata_obj.QueryGetData(&config as _) == S_OK {
+            let mut in_window = cursor_position;
+            ScreenToClient(self.0.hwnd, &mut in_window).ok().log_err();
+            let position = logical_point(
+                in_window.x as f32,
+                in_window.y as f32,
+                self.0.state.scale_factor.get(),
+            );
+            if let Some(dragged) = dragged_in(idata_obj, position) {
                 *pdweffect = DROPEFFECT_COPY;
-                let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
-                    return Ok(());
-                };
-                if idata.u.hGlobal.is_invalid() {
-                    return Ok(());
-                }
-                let hdrop = HDROP(idata.u.hGlobal.0);
-                let mut paths = SmallVec::<[PathBuf; 2]>::new();
-                with_file_names(hdrop, |file_name| {
-                    if let Some(path) = PathBuf::from_str(&file_name).log_err() {
-                        paths.push(path);
-                    }
-                });
-                ReleaseStgMedium(&mut idata);
-                let mut cursor_position = cursor_position;
-                ScreenToClient(self.0.hwnd, &mut cursor_position)
-                    .ok()
-                    .log_err();
-                let scale_factor = self.0.state.scale_factor.get();
-                let input = PlatformInput::FileDrop(FileDropEvent::Entered {
-                    position: logical_point(
-                        cursor_position.x as f32,
-                        cursor_position.y as f32,
-                        scale_factor,
-                    ),
-                    paths: ExternalPaths(paths),
-                });
-                self.handle_drag_drop(input);
+                self.handle_drag_drop(PlatformInput::FileDrop(dragged));
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
@@ -1822,6 +1840,27 @@ mod tests {
     use super::ClickState;
     use gpui::{DevicePixels, MouseButton, point};
     use std::time::Duration;
+
+    /// The clipboard's own data object is one another app could drag in: its words come in.
+    #[test]
+    fn words_another_app_dragged_in_are_taken() {
+        use super::dragged_in;
+        use gpui::{ClipboardItem, FileDropEvent};
+        use windows::Win32::System::Ole::{OleGetClipboard, OleInitialize};
+
+        // SAFETY: once on this thread, before anything of OLE's is asked for.
+        unsafe { OleInitialize(None).unwrap() };
+        crate::clipboard::write_to_clipboard(ClipboardItem::new_string(
+            "https://example.com/\nGröße".into(),
+        ));
+        // SAFETY: OLE was initialized above.
+        let data = unsafe { OleGetClipboard().unwrap() };
+        let Some(FileDropEvent::TextEntered { text, .. }) = dragged_in(&data, Default::default())
+        else {
+            panic!("no words were dragged in");
+        };
+        assert_eq!(text.0.as_ref(), "https://example.com/\nGröße");
+    }
 
     #[test]
     fn test_double_click_interval() {
