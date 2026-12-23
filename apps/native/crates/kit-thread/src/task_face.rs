@@ -15,8 +15,8 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, ScrollbarGutter, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    RenderOnce, ScrollHandle, ScrollbarGutter, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
         ThreadNavigator,
         navigation::{self, ThreadStop},
     },
-    virtual_blocks::{Blocks, VirtualBlocks},
+    virtual_blocks::{Blocks, Place, VirtualBlocks},
 };
 
 static STYLES: Module = Module::new("thread/TaskFace/TaskFace.module.css");
@@ -142,7 +142,7 @@ impl TaskFace {
 }
 
 /// What the navigator reads of where the thread is: the stop being read, and whether there is any other place to go.
-fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> (Option<SharedString>, bool) {
+fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> Place {
     let active = navigation::active(stops, |key| blocks.message_top(key, cx));
     (active, blocks.overflows())
 }
@@ -150,7 +150,8 @@ fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> (Option<SharedSt
 /// The navigator of a thread drawn in part: a stop for each message of the person's, which takes them to it.
 fn navigator_of(id: impl Into<ElementId>, blocks: &Blocks, cx: &App) -> ThreadNavigator {
     let stops = navigation::index(blocks.stops(cx));
-    let (active, overflow) = place_of(blocks, &stops, cx);
+    // As last laid out: until it is again, its list has no place for what it hasn't drawn, nor for its end.
+    let (active, overflow) = (blocks.place()).unwrap_or_else(|| place_of(blocks, &stops, cx));
     let blocks = blocks.clone();
     ThreadNavigator::new(id, stops)
         .active(active)
@@ -161,15 +162,13 @@ fn navigator_of(id: impl Into<ElementId>, blocks: &Blocks, cx: &App) -> ThreadNa
         })
 }
 
-/// Draws the navigator again where the thread, laid out after it, turns out to be elsewhere than it was read to be, as it
-/// is when it first shows.
-fn reads_again(blocks: &Blocks, cx: &App) -> impl IntoElement {
+/// Reads where the thread is once it is laid out, and draws the navigator again where that is elsewhere than before.
+fn placed(blocks: &Blocks) -> impl IntoElement {
     let blocks = blocks.clone();
-    let stops = navigation::index(blocks.stops(cx));
-    let was = place_of(&blocks, &stops, cx);
     canvas(
         move |_, window, cx| {
-            if place_of(&blocks, &stops, cx) != was {
+            let stops = navigation::index(blocks.stops(cx));
+            if blocks.set_place(place_of(&blocks, &stops, cx)) {
                 window.on_next_frame(|window, _| window.refresh());
             }
         },
@@ -239,7 +238,7 @@ impl IntoEl for TaskFace {
         let navigator = match (self.navigator, &blocks) {
             (Some(navigator), _) => Some(navigator),
             (None, Some(blocks)) => {
-                area = area.element(reads_again(blocks, cx));
+                area = area.element(placed(blocks));
                 Some(navigator_of((id.clone(), "navigator"), blocks, cx))
             }
             (None, None) => None,

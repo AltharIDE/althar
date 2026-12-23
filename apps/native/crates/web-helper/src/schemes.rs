@@ -480,7 +480,7 @@ impl PageRequests {
         let own = (self.shared.purpose == Purpose::Preview)
             .then(|| tunnels::host_of(url))
             .flatten();
-        let sent = (self.shared.sent.lock()).unwrap_or_else(|poison| poison.into_inner());
+        let sent = self.shared.sent_to();
         let asked = tunnels::Asked {
             url,
             main_frame: self.navigation && main,

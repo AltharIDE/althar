@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 23:42:18 +0000
-Subject: [PATCH] A file dialog says its title and message, opens at a folder,
- and offers one kind of file
+Subject: [PATCH 87/87] A file dialog says its title and message, opens at a
+ folder, and offers one kind of file
 
 PathPromptOptions gains a title, a Mac's message, the folder the dialog opens at and whether hidden files show, and
 App::prompt_for_new_file asks where a file of one kind goes, which the dialog says and offers alone.
@@ -81,10 +81,10 @@ index 2a48c82..7cbec55 100644
          });
  
 diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
-index 1cfe35e..3af8cef 100644
+index 8b7598a..4ff32c1 100644
 --- a/gpui/src/platform.rs
 +++ b/gpui/src/platform.rs
-@@ -497,6 +497,15 @@ pub trait Platform: 'static {
+@@ -498,6 +498,15 @@ pub trait Platform: 'static {
          directory: &Path,
          suggested_name: Option<&str>,
      ) -> oneshot::Receiver<Result<Option<PathBuf>>>;
@@ -100,7 +100,7 @@ index 1cfe35e..3af8cef 100644
      fn can_select_mixed_files_and_dirs(&self) -> bool;
      fn reveal_path(&self, path: &Path);
      fn open_with_system(&self, path: &Path);
-@@ -3190,7 +3199,7 @@ pub enum TextRenderingMode {
+@@ -3196,7 +3205,7 @@ pub enum TextRenderingMode {
  }
  
  /// The options that can be configured for a file dialog prompt
@@ -109,7 +109,7 @@ index 1cfe35e..3af8cef 100644
  pub struct PathPromptOptions {
      /// Should the prompt allow files to be selected?
      pub files: bool,
-@@ -3200,6 +3209,23 @@ pub struct PathPromptOptions {
+@@ -3206,6 +3215,23 @@ pub struct PathPromptOptions {
      pub multiple: bool,
      /// The prompt to show to a user when selecting a path
      pub prompt: Option<SharedString>,

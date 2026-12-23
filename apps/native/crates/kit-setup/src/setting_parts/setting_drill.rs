@@ -119,8 +119,8 @@ impl RenderOnce for SettingDrill {
                     el(&CONTROL, "detailHead")
                         .tag("header")
                         // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a
-                        // settings page it is inside the page's section, and isn't one.
-                        .when(!super::in_settings_page(), |head| {
+                        // settings page it may be inside the page's section, and isn't one there.
+                        .when(!super::in_section(), |head| {
                             head.on(div().id((id.clone(), "head")).role(gpui_kit::Role::Banner))
                                 .observed()
                         })

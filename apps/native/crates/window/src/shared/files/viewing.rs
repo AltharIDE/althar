@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_client::{Failed, Workspace};
-use althar_contract::{ErrorCode, FilePiece, ReadFilePiecePayload, calls};
+use althar_contract::{ErrorCode, FilePiece, ReadCanvasPiecePayload, ReadFilePiecePayload, calls};
 use althar_kit::css::El;
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption, Skeleton, SkeletonShape};
 use althar_kit_files::{ImageView, bar};
@@ -22,8 +22,7 @@ use gpui_kit::{
 };
 
 use super::address::FileAsked;
-use super::heic;
-use super::shown::{is_photo, name_of, shows_file};
+use super::shown::{name_of, shows_file};
 use crate::features::browser::host::{self, FileAt, FilePieces};
 
 /// How much of a file is read at a time (the contract's `FILE_PIECE`).
@@ -63,7 +62,7 @@ pub fn shows(path: &str, cx: &App) -> bool {
 }
 
 /// Why a file can't be shown, in words.
-type Trouble = &'static str;
+pub type Trouble = &'static str;
 
 fn trouble_of(failed: &Failed) -> Trouble {
     let said = &words().kit.files.file_viewer.trouble;
@@ -74,37 +73,63 @@ fn trouble_of(failed: &Failed) -> Trouble {
     }
 }
 
-/// A piece of a file as its workspace has it: of the version read first, where one was.
-async fn piece(
-    workspace: &Workspace,
-    asked: &FileAsked,
-    offset: i64,
-    length: i64,
-    version: Option<String>,
-) -> Result<FilePiece, Failed> {
-    let wanted = ReadFilePiecePayload {
-        thread_id: asked.thread_id.clone(),
-        path: asked.path.clone(),
-        side: asked.side,
-        offset,
-        length,
-        version,
-        ..Default::default()
-    };
-    workspace.calls().call::<calls::ReadFilePiece>(wanted).await
+/// What a workspace gives the bytes of a piece at a time: a thread's file, or a version of a canvas that is one.
+#[derive(Clone)]
+pub enum Source {
+    File(FileAsked),
+    Canvas { canvas_id: String, number: u32 },
+}
+
+impl Source {
+    /// A piece of it as its workspace has it: of the version read first, where one was.
+    async fn piece(
+        &self,
+        workspace: &Workspace,
+        offset: i64,
+        length: i64,
+        version: Option<String>,
+    ) -> Result<FilePiece, Failed> {
+        let calls = workspace.calls();
+        match self {
+            Source::File(asked) => {
+                let wanted = ReadFilePiecePayload {
+                    thread_id: asked.thread_id.clone(),
+                    path: asked.path.clone(),
+                    side: asked.side,
+                    offset,
+                    length,
+                    version,
+                    ..Default::default()
+                };
+                calls.call::<calls::ReadFilePiece>(wanted).await
+            }
+            Source::Canvas { canvas_id, number } => {
+                let wanted = ReadCanvasPiecePayload {
+                    canvas_id: canvas_id.clone(),
+                    number: i64::from(*number),
+                    offset,
+                    length,
+                    version,
+                    ..Default::default()
+                };
+                calls.call::<calls::ReadCanvasPiece>(wanted).await
+            }
+        }
+    }
 }
 
 /// Reads a picture whole from its workspace.
-async fn read_whole(
+pub async fn read_whole(
     workspace: &Workspace,
-    asked: &FileAsked,
+    asked: &Source,
     cx: &mut AsyncApp,
 ) -> Result<Vec<u8>, Trouble> {
     let said = &words().kit.files.file_viewer.trouble;
     let mut bytes = Vec::new();
     let mut version = None::<String>;
     loop {
-        let piece = piece(workspace, asked, bytes.len() as i64, PIECE, version.clone())
+        let piece = asked
+            .piece(workspace, bytes.len() as i64, PIECE, version.clone())
             .await
             .map_err(|failed| trouble_of(&failed))?;
         if piece.bytes > PICTURE_BYTES {
@@ -156,13 +181,14 @@ type Wanted = (i64, i64, async_channel::Sender<io::Result<Vec<u8>>>);
 /// A file for the app's page, read from its workspace as the page wants its bytes, so a long video plays from where the
 /// person is and a large file is never held whole here (Electron's `serveFile`): its first piece is read now, which says
 /// how large it is. What is wanted is read on the window's thread, for as long as the task given is held.
-async fn pieces_of(
+pub async fn pieces_of(
     workspace: Rc<Workspace>,
-    asked: FileAsked,
+    asked: Source,
     cx: &mut AsyncApp,
 ) -> Result<(FilePieces, Task<()>), Trouble> {
     let said = &words().kit.files.file_viewer.trouble;
-    let first = piece(&workspace, &asked, 0, PIECE, None)
+    let first = asked
+        .piece(&workspace, 0, PIECE, None)
         .await
         .map_err(|failed| trouble_of(&failed))?;
     let (size, version) = (first.bytes, first.version);
@@ -176,7 +202,8 @@ async fn pieces_of(
             let (workspace, asked, version) = (workspace.clone(), asked.clone(), version.clone());
             cx.spawn(async move |cx| {
                 let read = async {
-                    let next = piece(&workspace, &asked, offset, length, Some(version.clone()))
+                    let next = asked
+                        .piece(&workspace, offset, length, Some(version.clone()))
                         .await
                         .map_err(|failed| unread(&failed))?;
                     if next.version != version {
@@ -266,14 +293,14 @@ impl Viewer {
         let reading = cx.spawn(async move |this, cx| {
             let name = named(&reads);
             let format = picture_format(&name);
-            let shown = if let Some(format) = format {
-                (read_whole(&workspace, &reads, cx).await)
-                    .map(|bytes| Shown::Picture(format, bytes))
-            } else if is_photo(&name) {
-                photo(&workspace, &reads, cx).await
-            } else {
-                (pieces_of(workspace, reads.clone(), cx).await)
-                    .map(|(pieces, reading)| Shown::Page(pieces, reading))
+            let source = Source::File(reads.clone());
+            let shown = match format {
+                Some(format) => read_whole(&workspace, &source, cx)
+                    .await
+                    .map(|bytes| Shown::Picture(format, bytes)),
+                None => pieces_of(workspace, source, cx)
+                    .await
+                    .map(|(pieces, reading)| Shown::Page(pieces, reading)),
             };
             let _ = this.update(cx, |this, cx| {
                 let stage = match shown {
@@ -312,21 +339,6 @@ impl Viewer {
 enum Shown {
     Picture(ImageFormat, Vec<u8>),
     Page(FilePieces, Task<()>),
-}
-
-/// A phone's photo as the picture the system makes of it.
-async fn photo(
-    workspace: &Workspace,
-    asked: &FileAsked,
-    cx: &mut AsyncApp,
-) -> Result<Shown, Trouble> {
-    let bytes = read_whole(workspace, asked, cx).await?;
-    let making = cx
-        .background_executor()
-        .spawn(async move { heic::to_jpeg(&bytes) });
-    let undrawn = words().kit.files.file_viewer.undrawn;
-    let made = making.await.ok_or(undrawn)?;
-    Ok(Shown::Picture(ImageFormat::Jpeg, made))
 }
 
 /// The app's page for a file; why there is none, where this computer can draw no page.

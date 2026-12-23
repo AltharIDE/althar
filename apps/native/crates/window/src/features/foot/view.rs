@@ -342,8 +342,13 @@ impl FootView {
                     self.show_terminal(&last, window, cx);
                 }
             }
-            _ => self.open_terminal(self.at.task_id.as_deref(), None, &self.at.place, window, cx),
+            _ => self.new_terminal(window, cx),
         }
+    }
+
+    /// A new terminal where the screen is: in the task's folder on a task, the project's on the project.
+    pub fn new_terminal(&self, window: &mut Window, cx: &mut App) {
+        self.open_terminal(self.at.task_id.as_deref(), None, &self.at.place, window, cx);
     }
 
     /// Opens a terminal, raised, with the keys.
@@ -696,10 +701,9 @@ impl Render for FootView {
                     dismisses.dismiss(choice_of(&dismisses.get(), id));
                 })
                 .on_new_terminal(move |window, cx| {
-                    opens.clone().update(cx, |this, cx| {
-                        let at = this.at.clone();
-                        this.open_terminal(at.task_id.as_deref(), None, &at.place, window, cx);
-                    });
+                    opens
+                        .clone()
+                        .update(cx, |this, cx| this.new_terminal(window, cx));
                 })
                 .new_terminal_kbd(t.terminal_key),
         )

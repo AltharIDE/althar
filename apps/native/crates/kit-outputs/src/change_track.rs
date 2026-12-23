@@ -349,6 +349,7 @@ impl RenderOnce for ChangeTrack {
                         .on(div()
                             .id((id.clone(), SharedString::from(format!("link-{at}"))))
                             .role(Role::Link)
+                            .tab_index(0)
                             .aria_label(w.on_host_label(&stop.name, &stop.number, &host.name))
                             .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                         .observed()
