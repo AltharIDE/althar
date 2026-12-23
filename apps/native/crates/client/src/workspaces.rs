@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use althar_contract::Lane;
 use althar_store::sync::{Driver, Options, Runtime, workspace_of};
 
 use crate::api::Calls;
@@ -140,7 +141,8 @@ impl Workspaces {
         self.with(id, |entry| entry.standing.clone())
     }
 
-    /// Says how a workspace's connection stands, and tells whoever listens where that changed it.
+    /// Says how a workspace's connection stands, and tells whoever listens where that changed it. Connected again, what
+    /// a screen shows as failed is read again: it failed for want of the connection, and nothing else would say so.
     pub fn set_standing(&self, id: &str, standing: Standing) {
         let changed = self
             .with_mut(id, |entry| {
@@ -149,9 +151,15 @@ impl Workspaces {
                 changed
             })
             .unwrap_or(false);
-        if changed {
-            self.tell(id);
+        if !changed {
+            return;
         }
+        if self.standing(id) == Some(Standing::Connected)
+            && let Some(workspace) = self.workspace(id)
+        {
+            workspace.reads().refetch_failed(Lane::Immediate);
+        }
+        self.tell(id);
     }
 
     /// Its connection, which holds the client of the connection open.

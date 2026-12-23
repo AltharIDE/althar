@@ -28,6 +28,7 @@ mod editor_icons;
 mod editors_elsewhere;
 mod elsewhere;
 mod elsewhere_host;
+mod engine_ahead;
 mod executor;
 mod freed;
 mod heard;
