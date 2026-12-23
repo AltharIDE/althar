@@ -142,6 +142,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/primitives/filtered.rs", "Kept", Cache),
     ("kit/src/primitives/hover_card.rs", "PressedFocus", Event),
     ("kit/src/primitives/hover_card.rs", "Showing", Event),
+    // A card takes where its Merge is and keeps it itself: a Merge copied stands where it stood, and one moved is drawn anew.
+    ("kit/src/primitives/merge_button.rs", "Drawn", Stays),
     ("kit/src/primitives/merge_feel.rs", "Spell", Event),
     ("kit/src/primitives/overlay.rs", "Layers", Stays),
     ("kit/src/primitives/overlay.rs", "Overlays", Stays),
@@ -162,6 +164,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("window/src/shared/computer.rs", "Host", Event),
     ("window/src/shared/dictation/mod.rs", "Host", Event),
     ("window/src/views/mod.rs", "KeptHost", Event),
+    ("window/src/views/opens.rs", "Shows", Stays),
 ];
 
 /// The statics in `thread_local!` in `text`, by name, and the types that are the app's globals.
