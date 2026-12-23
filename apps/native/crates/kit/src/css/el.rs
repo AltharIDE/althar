@@ -50,7 +50,7 @@
 //!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
 //! `@starting-style`, a box turned by other than quarters (its icons and letters are; the box is drawn at the nearest
-//! quarter), a `clip-path` other than a square `inset()`, `pointer-events`, a border
+//! quarter), a `clip-path` other than a square `inset()`, a border
 //! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
 //! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
 //! written in Rust beside its `El`.
@@ -496,6 +496,8 @@ pub fn colour_here(name: &str, plain: Hsla, window: &Window, cx: &App) -> Hsla {
 struct Scoped {
     above: Option<Rc<Above>>,
     focus: Option<FocusHandle>,
+    /// `pointer-events` of a component drawn as an element of the tree, which takes no more of its style than a look.
+    hears: Option<bool>,
     child: AnyElement,
 }
 
@@ -545,7 +547,8 @@ impl Element for Scoped {
         if let Some(focus) = &self.focus {
             window.set_focus_handle(focus, cx);
         }
-        self.within(|child| child.prepaint(window, cx));
+        let hears = self.hears;
+        self.within(|child| window.with_pointer_events(hears, |window| child.prepaint(window, cx)));
     }
 
     fn paint(
@@ -2610,6 +2613,7 @@ impl Build {
                         made: Cell::new(0),
                     });
                     let scoped = Scoped {
+                        hears: None,
                         above: Some(above),
                         focus,
                         child: element,
@@ -2860,7 +2864,7 @@ impl Build {
             // What loops is moved by the scene, its light drawn by its component.
             let layers = layers_of(&css, &look, font, scale)
                 .filter(|_| !css.extra.loops() && !css.extra.filled);
-            let (part, held_in) = Dress {
+            let dress = Dress {
                 css: &css,
                 look: &look,
                 font,
@@ -2868,8 +2872,14 @@ impl Build {
                 held: (layers.into_iter().map(IntoElement::into_any_element))
                     .chain(text.into_iter().map(IntoElement::into_any_element))
                     .collect(),
-            }
-            .style(div());
+            };
+            // Behind what the element holds, which hears the pointer itself.
+            let behind = css.extra.z_index.flatten().is_some_and(|level| level < 0);
+            let host = dress.heard(div());
+            let (part, held_in) = dress.style(match behind {
+                true => host.pointer_events(false),
+                false => host,
+            });
             let element = part.children(held_in).into_any_element();
             let element = match name {
                 Some(name) => crate::observe::pseudo_part(
@@ -3020,6 +3030,7 @@ impl Build {
                         made: Cell::new(0),
                     });
                     let scoped = Scoped {
+                        hears: None,
                         above: Some(above),
                         focus,
                         child: element,
@@ -3145,15 +3156,23 @@ impl Build {
                 offset => snapped(offset.abs(), window.scale_factor()).copysign(offset),
             };
             // Its corners as they are drawn, each its own: the consumer's, where it sets them.
-            let refined = self.parts[at].refine.as_ref().and_then(|refine| {
-                match refine.corner_radii.top_left? {
+            let part_at = at;
+            let refined = |at: usize| {
+                let set = &self.parts[part_at].refine.as_ref()?.corner_radii;
+                match [
+                    set.top_left,
+                    set.top_right,
+                    set.bottom_right,
+                    set.bottom_left,
+                ][at]?
+                {
                     gpui_kit::AbsoluteLength::Pixels(radius) => Some(f32::from(radius)),
                     gpui_kit::AbsoluteLength::Rems(_) => None,
                 }
-            });
+            };
             // A square corner stays square, however far out the ring is.
             let corner = |at: usize| {
-                let radius = refined.or_else(|| css.radius[at].and_then(|len| len.px(font)));
+                let radius = refined(at).or_else(|| css.radius[at].and_then(|len| len.px(font)));
                 match radius.unwrap_or(0.) {
                     0. => px(0.),
                     radius => px((radius + offset + width).max(0.)),
@@ -3166,15 +3185,13 @@ impl Build {
                 .rounded_bl(corner(3));
             ring.style().border_style = css.extra.outline_line;
             // Round a corner that is a share of its box, the same share of the ring's: a circle's ring is a circle.
-            if refined.is_none() {
-                let share = |at: usize| match css.radius[at] {
-                    Some(Len::Percent(share)) => Some(Some(share)),
-                    _ => None,
-                };
-                let shares = &mut ring.style().corner_shares;
-                (shares.top_left, shares.top_right) = (share(0), share(1));
-                (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
-            }
+            let share = |at: usize| match css.radius[at] {
+                Some(Len::Percent(share)) if refined(at).is_none() => Some(Some(share)),
+                _ => None,
+            };
+            let shares = &mut ring.style().corner_shares;
+            (shares.top_left, shares.top_right) = (share(0), share(1));
+            (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
             match scrolls {
                 true => over.push(ring.into_any_element()),
                 false => held.push(ring.into_any_element()),
@@ -3354,6 +3371,7 @@ impl Build {
                     made: Cell::new(0),
                 })),
                 focus: None,
+                hears: hears(&css),
                 child: component(dress),
             }
             .into_any_element(),
@@ -3468,6 +3486,7 @@ impl Build {
         };
         let element = match self.parts[at].focus.take() {
             Some(focus) => Scoped {
+                hears: None,
                 above: None,
                 focus: Some(focus),
                 child: element,
@@ -3514,7 +3533,8 @@ impl Build {
             (self.tree.node(self.parts[at].node).parent)
                 .is_some_and(|parent| self.tree.node(parent).items)
         };
-        let level = (css.extra.z_index.flatten()).filter(|_| css.position.is_some() || item());
+        let level =
+            (css.extra.z_index.flatten()).filter(|_| css.extra.positioned == Some(true) || item());
         let holds_in = css.extra.isolated == Some(true)
             || css.extra.transform.is_some()
             || css
@@ -3568,6 +3588,14 @@ fn placed_still(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
     let element = match look.turns.rem_euclid(4.) == 0. {
         true => element,
         false => Rotated::new(element, look.turns, point(x, y)).into_any_element(),
+    };
+    // `zoom`, from its top left: only what it draws. The room it takes is its own size's, so what holds it gives it
+    // the zoomed one.
+    let element = match css.zoom.filter(|zoom| *zoom != 1.) {
+        Some(zoom) => {
+            (motion::scaled(element, zoom).origin(point(0., 0.)).zoom()).into_any_element()
+        }
+        None => element,
     };
     if look.scale == 1. && look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0. {
         return element;
@@ -4091,14 +4119,42 @@ struct Dress<'a> {
     held: Vec<AnyElement>,
 }
 
+/// Whether the pointer reaches an element with `css`, where it says. A script's pointer shows on nothing
+/// ([`crate::control::unfelt_pointer`]), so what takes it only as it is hovered would never say it does: it is given to it.
+fn hears(css: &Css) -> Option<bool> {
+    (css.extra.pointer_events).filter(|hears| *hears || !crate::control::unfelt())
+}
+
 impl Dress<'_> {
-    fn on<E: Styled + ParentElement>(self, host: E) -> E {
+    fn on<E: Styled + ParentElement + InteractiveElement>(self, host: E) -> E {
+        let host = self.heard(host);
         let (mut part, held) = self.style(host);
         // An outline, a container's measure and anything placed out of the flow stand on this element.
         if part.style().position.is_none() {
             part.style().position = Some(gpui_kit::Position::Relative);
         }
         part.children(held)
+    }
+
+    /// `host` hit as CSS hits a box: the topmost under the pointer hears it, with what that stands in, and nothing else
+    /// behind. What can lie over something else is hit though it does nothing of its own; and `pointer-events: none`
+    /// lets the pointer through it and what is in it.
+    fn heard<E: InteractiveElement>(&self, host: E) -> E {
+        let css = self.css;
+        let pulled = |len: &Option<Len>| {
+            len.and_then(|len| len.px(self.font))
+                .is_some_and(|px| px < 0.)
+        };
+        let covers = css.extra.positioned == Some(true)
+            || css.extra.z_index.flatten().is_some()
+            || self.look.drawn_apart()
+            || css.margin.iter().any(pulled);
+        match hears(css) {
+            // A script's press is given to the element itself, whatever it says; it covers nothing all the same.
+            None if css.extra.pointer_events == Some(false) => host.pointer_box(false),
+            None => host.pointer_box(covers),
+            Some(hears) => host.pointer_box(covers).pointer_events(hears),
+        }
     }
 
     /// `host` in the style, and what it was to hold.
@@ -4789,6 +4845,93 @@ mod tests {
         assert!(!shown(cx));
     }
 
+    /// What floats over a thread takes the press, though it does nothing of its own there, and what is under it hears
+    /// nothing: the asides' pill over a card's button. What it stands in is still hovered and pressed; and what says
+    /// `pointer-events: none` lets the pointer through, but for what in it says `auto`.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_topmost_box_alone_is_pressed_and_what_it_stands_in() {
+        let mut app = app();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let kept = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let part = |name: &'static str| {
+                let heard = kept.clone();
+                El::new().id(name).on(div()
+                    .id(name)
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        heard.borrow_mut().push(name)
+                    }))
+            };
+            let over = |el: El, left: &'static str| {
+                el.style("position", "absolute")
+                    .style("top", "0")
+                    .style("left", left)
+                    .style("width", "50px")
+                    .style("height", "40px")
+            };
+            part("face")
+                .style("position", "relative")
+                .style("width", "300px")
+                .style("height", "100px")
+                .child(part("card").style("height", "100px"))
+                .child(over(part("strip"), "0").child(over(El::new(), "50px")))
+                .child(
+                    over(El::new(), "100px")
+                        .style("width", "150px")
+                        .style("pointer-events", "none")
+                        .child(over(part("fade"), "0"))
+                        .child(over(part("auto"), "50px").style("pointer-events", "auto")),
+                )
+                .into_any_element()
+        });
+        let mut at = |x: f32, y: f32| {
+            cx.simulate_mouse_down(inside(x, y), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(inside(x, y), MouseButton::Left, Modifiers::none());
+            heard.take()
+        };
+        assert_eq!(at(10., 10.), ["strip", "face"]);
+        assert_eq!(at(60., 10.), ["strip", "face"]);
+        assert_eq!(at(110., 10.), ["card", "face"]);
+        assert_eq!(at(160., 10.), ["auto", "face"]);
+        assert_eq!(at(210., 10.), ["card", "face"]);
+        assert_eq!(at(10., 60.), ["card", "face"]);
+    }
+
+    /// A component drawn as an element of the tree hears the pointer as that element's rules say: the asides' × and +, whose
+    /// strip lets the pointer through and gives it back to what stands in it (`.strip > *`).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_component_hears_the_pointer_as_its_element_says() {
+        static ASIDES: Module = Module::new("thread/Asides/Asides.module.css");
+        for (rule, heard) in [("strip", true), ("", false)] {
+            let mut app = app();
+            let pressed = Rc::new(Cell::new(false));
+            let hears = pressed.clone();
+            let cx = open(&mut app, move |_, _| {
+                let hears = hears.clone();
+                let add = crate::primitives::IconButton::new(
+                    "add",
+                    crate::foundations::IconName::Plus,
+                    "New aside",
+                )
+                .on_click(move |_, _, _| hears.set(true));
+                el(&ASIDES, rule)
+                    .style("width", "100px")
+                    .style("pointer-events", "none")
+                    .child(el(&ASIDES, "float").styling(add))
+                    .into_any_element()
+            });
+            let add = nodes(cx)
+                .into_iter()
+                .find(|node| node.node.role() == Role::Button)
+                .expect("the button");
+            cx.simulate_click(add.bounds.center(), Modifiers::none());
+            frame(cx);
+            assert_eq!(pressed.get(), heard, "under {rule:?}");
+        }
+    }
+
     /// A `z-index` counts in the stacking context around it, not among siblings alone: a button in a row's cell is over
     /// the cover that follows the cell, for the eye and for the pointer, and one held in by its cell isn't.
     #[cfg(feature = "test-support")]
@@ -4805,7 +4948,6 @@ mod tests {
                         .id(name)
                         .on(div()
                             .id(name)
-                            .occlude()
                             .on_mouse_down(MouseButton::Left, move |_, _, _| {
                                 heard.borrow_mut().push(name)
                             }))
@@ -6463,6 +6605,45 @@ mod tests {
         assert_eq!(f32::from(bounds_of(cx, Role::Note).size.height), 20.);
     }
 
+    /// `columns: 2` sets what it holds in two columns, `column-gap` apart and 1em apart where nothing says so, the
+    /// first filled before the second and both as short as they can be (What's New's `.alsoList`). Chromium gives
+    /// the boxes below.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_block_sets_what_it_holds_in_columns() {
+        for (gap, second) in [(Some("40px"), 170.), (None, 157.)] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let list = El::new()
+                    .id("list")
+                    .style("columns", "2")
+                    .style("font-size", "14px")
+                    .style("width", "300px");
+                let list = match gap {
+                    Some(gap) => list.style("column-gap", gap),
+                    None => list,
+                };
+                div()
+                    .child(
+                        list.child(seen("a", Role::Heading, "30px"))
+                            .child(seen("b", Role::Image, "30px"))
+                            .child(seen("c", Role::Note, "50px")),
+                    )
+                    .child(seen("after", Role::Article, "10px"))
+                    .into_any_element()
+            });
+            let first = bounds_of(cx, Role::Heading);
+            let below = bounds_of(cx, Role::Image);
+            let beside = bounds_of(cx, Role::Note);
+            let after = bounds_of(cx, Role::Article);
+            assert_eq!(f32::from(first.size.width), 300. - second);
+            assert_eq!(f32::from(below.origin.y - first.origin.y), 30.);
+            assert_eq!(f32::from(beside.origin.x - first.origin.x), second);
+            assert_eq!(beside.origin.y, first.origin.y);
+            assert_eq!(f32::from(after.origin.y - first.origin.y), 60.);
+        }
+    }
+
     /// `grid-row: span 2` and `grid-column: span 2` take as many tracks from where the grid places the item
     /// (Permission's `.allowedStep`, ComingNext's `.top`), and `span 2 / 5` as many before a line. Chromium gives the
     /// boxes below, in three columns of 50 px and rows of 20.
@@ -7517,35 +7698,46 @@ mod tests {
         }
     }
 
-    /// An outline follows each corner of its box, and a square one stays square however far out the ring is.
+    /// An outline follows each corner of its box, the consumer's where it sets one, and a square one stays square however
+    /// far out the ring is.
     #[cfg(feature = "test-support")]
     #[test]
     fn an_outline_follows_each_corner() {
-        let mut app = app();
-        let cx = open(&mut app, |_, _| {
-            El::new()
-                .style("width", "100px")
-                .style("height", "40px")
-                .style("border-radius", "10px 10px 0 0")
-                .style("outline", "2px solid #f00")
-                .style("outline-offset", "3px")
-                .into_any_element()
-        });
-        let quads = cx.update(|window, _| window.painted_quads());
-        let ring = (quads.iter())
-            .find(|quad| quad.border_widths.top.as_f32() > 0.)
-            .expect("the ring");
-        let scale = cx.update(|window, _| window.scale_factor());
-        let corners = ring.corner_radii.map(|radius| radius.as_f32() / scale);
-        assert_eq!(
-            [
-                corners.top_left,
-                corners.top_right,
-                corners.bottom_right,
-                corners.bottom_left
-            ],
-            [15., 15., 0., 0.]
-        );
+        // A split button's end: its corners are the consumer's on one side alone.
+        let end = StyleRefinement::default().rounded_l_none();
+        for (given, corners) in [
+            (StyleRefinement::default(), [15., 15., 0., 0.]),
+            (end, [0., 15., 0., 0.]),
+            (
+                StyleRefinement::default().rounded_br(px(4.)),
+                [15., 15., 9., 0.],
+            ),
+        ] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                El::new()
+                    .style("width", "100px")
+                    .style("height", "40px")
+                    .style("border-radius", "10px 10px 0 0")
+                    .style("outline", "2px solid #f00")
+                    .style("outline-offset", "3px")
+                    .refine(&given)
+                    .into_any_element()
+            });
+            let quads = cx.update(|window, _| window.painted_quads());
+            let ring = (quads.iter())
+                .find(|quad| quad.border_widths.top.as_f32() > 0.)
+                .expect("the ring");
+            let scale = cx.update(|window, _| window.scale_factor());
+            let drawn = ring.corner_radii.map(|radius| radius.as_f32() / scale);
+            let drawn = [
+                drawn.top_left,
+                drawn.top_right,
+                drawn.bottom_right,
+                drawn.bottom_left,
+            ];
+            assert_eq!(drawn, corners);
+        }
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on

@@ -790,6 +790,17 @@ impl Interactivity {
         self.hitbox_behavior = HitboxBehavior::BlockMouseExceptScroll;
     }
 
+    /// Have this element hit as a box of CSS. The imperative API equivalent to [`InteractiveElement::pointer_box`].
+    pub fn pointer_box(&mut self, covers: bool) {
+        self.pointer_box = Some(covers);
+    }
+
+    /// Whether this element and what is in it hear the pointer. The imperative API equivalent to
+    /// [`InteractiveElement::pointer_events`].
+    pub fn pointer_events(&mut self, hears: bool) {
+        self.pointer_events = Some(hears);
+    }
+
     fn has_pinch_listeners(&self) -> bool {
         !self.pinch_listeners.is_empty()
     }
@@ -1296,6 +1307,21 @@ pub trait InteractiveElement: Sized {
         predicate: impl Fn(&dyn Any, &mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         self.interactivity().can_drop(predicate);
+        self
+    }
+
+    /// Have this element hit as a box of CSS ([`HitboxBehavior::Box`]): the topmost box under the pointer hears it, and
+    /// what that stands in, and nothing else behind. `covers` says it is hit though it does nothing of its own, as what
+    /// can lie over something else is; otherwise it is only where it hears the pointer.
+    fn pointer_box(mut self, covers: bool) -> Self {
+        self.interactivity().pointer_box(covers);
+        self
+    }
+
+    /// Whether this element and what is in it hear the pointer, as CSS's `pointer-events` says it: what doesn't lets it
+    /// through to what is behind ([`Window::with_pointer_events`]).
+    fn pointer_events(mut self, hears: bool) -> Self {
+        self.interactivity().pointer_events(hears);
         self
     }
 
@@ -2326,6 +2352,10 @@ pub struct Interactivity {
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) hitbox_behavior: HitboxBehavior,
+    /// Whether it is hit as a box of CSS, and whether though it does nothing of its own ([`Self::pointer_box`]).
+    pub(crate) pointer_box: Option<bool>,
+    /// Whether it and what is in it hear the pointer, where it says ([`Self::pointer_events`]).
+    pub(crate) pointer_events: Option<bool>,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
@@ -2564,62 +2594,87 @@ impl Interactivity {
                     }
                 }
 
+                // What isn't drawn isn't hit, nor what is in it, which isn't either.
+                let hidden = self.pointer_box.is_some() && style.visibility == Visibility::Hidden;
+                let hears = if hidden {
+                    Some(false)
+                } else {
+                    self.pointer_events
+                };
                 window.with_text_style(style.text_style().cloned(), |window| {
-                    window.with_rounded_mask(
-                        style.overflow_mask(bounds, window.rem_size()),
-                        style.overflow_radii(bounds.size, window.rem_size()),
-                        |window| {
-                            let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
-                            } else {
-                                None
-                            };
+                    window.with_pointer_events(hears, |window| {
+                        window.with_rounded_mask(
+                            style.overflow_mask(bounds, window.rem_size()),
+                            style.overflow_radii(bounds.size, window.rem_size()),
+                            |window| {
+                                let covers =
+                                    self.pointer_box == Some(true) && window.pointer_events;
+                                let behavior = match self.hitbox_behavior {
+                                    HitboxBehavior::Normal if self.pointer_box.is_some() => {
+                                        HitboxBehavior::Box
+                                    }
+                                    behavior => behavior,
+                                };
+                                let hitbox =
+                                    if covers || self.should_insert_hitbox(&style, window, cx) {
+                                        let hitbox = window.insert_hitbox(bounds, behavior);
+                                        if self.scroll_offset.is_some() {
+                                            window.hitbox_scrolls(&hitbox);
+                                        }
+                                        Some(hitbox)
+                                    } else {
+                                        None
+                                    };
 
-                            // Window prepaint checks whether the active tooltip is still hovered
-                            // after this, so it needs the bounds from this frame rather than the
-                            // ones from when the tooltip was scheduled.
-                            if self.tooltip_builder.is_some()
-                                && let Some(hitbox) = hitbox.as_ref()
-                                && let Some(element_state) = element_state.as_mut()
-                            {
-                                element_state
-                                    .tooltip_source_bounds
-                                    .get_or_insert_with(Default::default)
-                                    .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
-                            }
+                                // Window prepaint checks whether the active tooltip is still hovered
+                                // after this, so it needs the bounds from this frame rather than the
+                                // ones from when the tooltip was scheduled.
+                                if self.tooltip_builder.is_some()
+                                    && let Some(hitbox) = hitbox.as_ref()
+                                    && let Some(element_state) = element_state.as_mut()
+                                {
+                                    element_state
+                                        .tooltip_source_bounds
+                                        .get_or_insert_with(Default::default)
+                                        .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
+                                }
 
-                            let mut scrolling = (self.scroll_offset.is_some())
-                                .then(|| self.scrolling(bounds, &style, window, cx));
-                            let scroll_offset = self.clamp_scroll_position(
-                                bounds,
-                                &style,
-                                scrolling.as_mut(),
-                                window,
-                                cx,
-                            );
-                            self.beside_scrollbars =
-                                scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
-                            let result =
-                                window.with_content_mask(self.beside_scrollbars, |window| {
-                                    window.with_element_opacity(style.opacity, |window| {
-                                        f(&style, scroll_offset, hitbox, window, cx)
-                                    })
-                                });
-                            self.scrollbars = scrolling.and_then(|scrolling| {
-                                scrollbars::prepaint(
+                                let mut scrolling = (self.scroll_offset.is_some())
+                                    .then(|| self.scrolling(bounds, &style, window, cx));
+                                let scroll_offset = self.clamp_scroll_position(
+                                    bounds,
                                     &style,
-                                    &scrolling,
-                                    || {
-                                        let kept = &mut element_state.as_mut()?.scrollbars;
-                                        Some(kept.get_or_insert_default().clone())
-                                    },
+                                    scrolling.as_mut(),
                                     window,
                                     cx,
-                                )
-                            });
-                            (result, element_state)
-                        },
-                    )
+                                );
+                                self.beside_scrollbars =
+                                    scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
+                                let own = hitbox.clone();
+                                let result =
+                                    window.with_content_mask(self.beside_scrollbars, |window| {
+                                        window.with_element_opacity(style.opacity, |window| {
+                                            window.within_hitbox(own.as_ref(), |window| {
+                                                f(&style, scroll_offset, hitbox, window, cx)
+                                            })
+                                        })
+                                    });
+                                self.scrollbars = scrolling.and_then(|scrolling| {
+                                    scrollbars::prepaint(
+                                        &style,
+                                        &scrolling,
+                                        || {
+                                            let kept = &mut element_state.as_mut()?.scrollbars;
+                                            Some(kept.get_or_insert_default().clone())
+                                        },
+                                        window,
+                                        cx,
+                                    )
+                                });
+                                (result, element_state)
+                            },
+                        )
+                    })
                 })
             },
         )
@@ -2707,10 +2762,7 @@ impl Interactivity {
                 padded_content_size = padded_content_size + borders + scrolling.room;
             }
             let scroll_max = (self.scroll_range)
-                .map_or(
-                    Point::from(padded_content_size - bounds.size),
-                    Point::from,
-                )
+                .map_or(Point::from(padded_content_size - bounds.size), Point::from)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
@@ -2801,7 +2853,10 @@ impl Interactivity {
                                         // every item, and `focus_next` from a container would jump
                                         // to the first item in the whole window instead of its own.
                                         if let Some(focus_handle) = &self.tracked_focus_handle {
-                                            window.next_frame.tab_stops.insert(focus_handle);
+                                            window
+                                                .next_frame
+                                                .tab_stops
+                                                .insert(focus_handle, bounds);
                                         }
                                         if let Some(hitbox) = hitbox {
                                             #[cfg(debug_assertions)]
@@ -2856,11 +2911,16 @@ impl Interactivity {
                                             }
                                         }
 
+                                        let mut scrolled = false;
                                         if let Some(drawn) = &self.scrollbars
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
                                             let scrolls = Rc::new(ScrolledBox(offset));
-                                            drawn.hear_keys(scrolls, hitbox, window);
+                                            let area = drawn
+                                                .hear_keys(scrolls, hitbox, window)
+                                                .area(bounds);
+                                            window.next_frame.tab_stops.begin_area(area);
+                                            scrolled = true;
                                         }
 
                                         window.stack_content();
@@ -2868,6 +2928,9 @@ impl Interactivity {
                                             .with_content_mask(self.beside_scrollbars, |window| {
                                                 f(&style, window, cx)
                                             });
+                                        if scrolled {
+                                            window.next_frame.tab_stops.end_area();
+                                        }
                                         if let Some(drawn) = self.scrollbars.take()
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
@@ -3200,6 +3263,7 @@ impl Interactivity {
             });
         }
 
+        let role = self.override_role;
         if let Some(element_state) = element_state {
             if !click_listeners.is_empty()
                 || !aux_click_listeners.is_empty()
@@ -3229,6 +3293,7 @@ impl Interactivity {
                             && (event.button == MouseButton::Left || has_aux_click_listeners)
                             && hitbox.is_hovered(window)
                         {
+                            window.press_is_on(role);
                             *pending_mouse_down.borrow_mut() = Some(event.clone());
                             window.refresh();
                         }
@@ -3301,6 +3366,7 @@ impl Interactivity {
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
                                 if is_activation_key {
+                                    window.press_is_on(role);
                                     window.scrolls_by_key.presses();
                                 }
                             }
