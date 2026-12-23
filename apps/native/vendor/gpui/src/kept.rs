@@ -381,6 +381,8 @@ pub(crate) struct Keeping {
     counts: (usize, usize),
     /// The parts being drawn, the innermost last.
     open: RefCell<Vec<Rc<Facts>>>,
+    /// Whether those are only some of them: what is drawn is drawn with nothing around it.
+    cut: bool,
     /// The parts drawn anew in a frame copied around them, until they are painted.
     alone: Vec<Alone>,
     /// Where in the frame's element states those of parts are, as what holds the parts asks for its layout.
@@ -678,6 +680,13 @@ impl Window {
         result.expect("what is around a part draws it")
     }
 
+    /// The part being drawn and all those it is in; none where what is being drawn is in none, or in one drawn with nothing
+    /// around it, whose own aren't known here.
+    pub(crate) fn parts_open(&self) -> Option<Vec<EntityId>> {
+        let open = self.keeping.open.borrow();
+        (!self.keeping.cut && !open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
+    }
+
     /// The part being drawn, for what it puts over the window, which reads for it.
     pub(crate) fn open_part(&self) -> Option<Rc<Facts>> {
         self.keeping.open.borrow().last().cloned()
@@ -691,10 +700,12 @@ impl Window {
         draw: impl FnOnce(&mut Self, &mut App) -> R,
     ) -> R {
         let open = mem::take(self.keeping.open.get_mut());
+        let cut = mem::replace(&mut self.keeping.cut, true);
         let result = match part {
             Some(part) => self.drawing_part(part, cx, draw),
             None => draw(self, cx),
         };
+        self.keeping.cut = cut;
         *self.keeping.open.get_mut() = open;
         result
     }
@@ -925,12 +936,14 @@ impl Window {
         let path = mem::replace(&mut self.element_id_stack, path);
         let styles = mem::replace(&mut self.text_style_stack, text_styles);
         let open = mem::take(self.keeping.open.get_mut());
+        let cut = mem::replace(&mut self.keeping.cut, true);
         let at = place.map(|place| self.set_place(place));
         let result = self.with_rem_size(Some(rem_size), |window| draw(window, cx));
         if let Some(at) = at {
             self.put_back(at);
         }
         *self.keeping.open.get_mut() = open;
+        self.keeping.cut = cut;
         self.text_style_stack = styles;
         self.element_id_stack = path;
         result
@@ -2386,5 +2399,61 @@ lines"
         assert_ne!(since(cx), Some(false), "the pointer moving keeps it");
         cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
         assert_eq!(since(cx), Some(false));
+    }
+
+    /// Two parts, one of which knows its width only as it is laid out, and is drawn by it from the next frame.
+    struct Measured {
+        drawn: Rc<RefCell<Vec<&'static str>>>,
+        width: Rc<Cell<Pixels>>,
+    }
+
+    impl Render for Measured {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (said, width) = (self.drawn.clone(), self.width.clone());
+            let measures = kept("measures", (), move |_, _| {
+                said.borrow_mut().push("measures");
+                let (known, now) = (width.get(), width.clone());
+                let measure = crate::canvas(
+                    move |bounds, window, _| {
+                        if now.replace(bounds.size.width) != bounds.size.width {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                );
+                div()
+                    .child(measure.w_full().h(px(5.)))
+                    .child(div().w(known / 2.).h(px(5.)).bg(rgb(0xff0000)))
+            });
+            let said = self.drawn.clone();
+            let beside = kept("beside", (), move |_, _| {
+                said.borrow_mut().push("beside");
+                div().size(px(20.))
+            });
+            div().size_full().child(measures).child(beside)
+        }
+    }
+
+    #[gpui::test]
+    fn a_redraw_asked_for_as_a_part_is_laid_out_draws_that_part_and_none_beside_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (drawn, width) = (Rc::<RefCell<Vec<_>>>::default(), Rc::new(Cell::new(px(0.))));
+        let shown = (drawn.clone(), width.clone());
+        let (_, cx) = cx.add_window_view(|_, _| Measured {
+            drawn: shown.0,
+            width: shown.1,
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        drawn.borrow_mut().clear();
+        width.set(px(1.));
+        cx.simulate_resize(size(px(300.), px(100.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn = mem::take(&mut *drawn.borrow_mut());
+        let times = |name| drawn.iter().filter(|one| **one == name).count();
+        assert!(times("measures") > times("beside"), "{drawn:?}");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 }

@@ -188,7 +188,8 @@ jobs:
             files+=("e2e/$spec.spec.ts")
           done
           on=()
-          if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --); fi
+          # Xvfb starts over as its last window goes, and refuses an app that starts just then: -noreset has it stay.
+          if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session --); fi
           # Git by its own way in: a shell of Git's finds first the one beneath, which on the short PATH the app is given finds
           # no shell of its own to fetch with.
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
@@ -230,7 +231,7 @@ jobs:
           pairing=(bunx playwright test e2e/pairing.spec.ts --trace off --reporter=list,github --output test-results/pairing)
           case "$RUNNER_OS" in
             Linux)
-              xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash -c \
+              xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c \
                 'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' pairing "${pairing[@]}" ;;
             Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
             *) "${pairing[@]}" ;;
