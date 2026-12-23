@@ -21,7 +21,8 @@ use althar_contract::{
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 
-use super::schedule::known_definition;
+use super::changing::{Changing, define};
+use super::schedule::{Left, known_definition};
 use crate::model::{Scope, State};
 
 /// What a press made of the card, from the press: held through any card that comes back before its answer, and gone with
@@ -62,6 +63,9 @@ pub struct AutomationInThread {
     /// The card's item: what turning it on, running it and undoing it name, where it asks.
     item_id: String,
     inner: State<Inner>,
+    changing: Changing,
+    /// What each start of its card was left on.
+    pub left: Left,
 }
 
 type Show = Box<dyn FnOnce(&mut HeardAutomationCard)>;
@@ -78,6 +82,8 @@ impl AutomationInThread {
             workspace,
             project_id: project_id.to_owned(),
             item_id: item_id.to_owned(),
+            changing: Changing::default(),
+            left: Left::default(),
             inner: State::new(
                 Inner {
                     card,
@@ -148,7 +154,7 @@ impl AutomationInThread {
     /// Each press sends the definition the card shows: one the coordinator changed since is refused, and the card read
     /// again.
     fn revision(&self) -> Option<i64> {
-        self.inner.get().card.revision
+        self.card().revision
     }
 
     /// Sends a press, showing what it makes of the card; one that shows nothing keeps the card pressed.
@@ -202,27 +208,35 @@ impl AutomationInThread {
     }
 
     fn turning_on(&self) -> BoxedLocal<Result<(), Failed>> {
-        self.workspace
-            .calls()
-            .call::<calls::TurnOnAutomation>(TurnOnAutomationPayload {
-                automation_id: self.automation_id(),
-                command_id: command_id(),
-                item_id: Some(self.item_id.clone()),
-                revision: self.revision(),
-                ..Default::default()
-            })
+        let payload = TurnOnAutomationPayload {
+            automation_id: self.automation_id(),
+            command_id: command_id(),
+            item_id: Some(self.item_id.clone()),
+            revision: self.revision(),
+            ..Default::default()
+        };
+        let (changed, workspace) = (self.changing.over(), self.workspace.clone());
+        Box::pin(async move {
+            changed.await?;
+            let sent = workspace.calls().call::<calls::TurnOnAutomation>(payload);
+            sent.await
+        })
     }
 
     fn running_now(&self) -> BoxedLocal<Result<(), Failed>> {
-        self.workspace
-            .calls()
-            .call::<calls::RunAutomationNow>(RunAutomationNowPayload {
-                automation_id: self.automation_id(),
-                command_id: command_id(),
-                item_id: Some(self.item_id.clone()),
-                revision: self.revision(),
-                ..Default::default()
-            })
+        let payload = RunAutomationNowPayload {
+            automation_id: self.automation_id(),
+            command_id: command_id(),
+            item_id: Some(self.item_id.clone()),
+            revision: self.revision(),
+            ..Default::default()
+        };
+        let (changed, workspace) = (self.changing.over(), self.workspace.clone());
+        Box::pin(async move {
+            changed.await?;
+            let sent = workspace.calls().call::<calls::RunAutomationNow>(payload);
+            sent.await
+        })
     }
 
     pub fn turn_on(&self) {
@@ -287,7 +301,7 @@ impl AutomationInThread {
             sent,
             Some(Box::new(|card| {
                 if let Some(was) = card.was.take() {
-                    card.definition = was;
+                    define(&mut card.definition, &mut card.revision, was);
                 }
             })),
         );
@@ -307,9 +321,17 @@ impl AutomationInThread {
                     definition: known,
                     extra: Default::default(),
                 });
+        // What runs it waits for it.
+        let change = self.changing.sends();
         self.act(
-            sent,
-            Some(Box::new(move |card| card.definition = definition)),
+            Box::pin(async move {
+                let answer = sent.await;
+                change.over(&answer);
+                answer
+            }),
+            Some(Box::new(move |card| {
+                define(&mut card.definition, &mut card.revision, definition);
+            })),
         );
     }
 }

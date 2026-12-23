@@ -15,11 +15,15 @@ import { openFirstProject, projectSettings, say } from './driver/flows'
 
 const top = async (part: Loc) => (await part.boundingBox())?.y ?? Number.NaN
 
-/** Presses `key`, and waits until `part` has moved that way and come to rest. */
-const moves = async (window: Win, key: string, part: Loc, way: 'up' | 'down') => {
-  const before = await top(part)
-  await window.keyboard.press(key)
-  await expect.poll(async () => ((await top(part)) - before) * (way === 'up' ? -1 : 1), { message: key }).toBeGreaterThan(20)
+/** Whether `part` is drawn in the window, 640 px high: the thread draws only what is near. */
+const inView = async (part: Loc) => {
+  if ((await part.count()) === 0) return false
+  const y = await top(part)
+  return y > 0 && y < 640
+}
+
+/** Waits until `part` has come to rest. */
+const settled = async (part: Loc) => {
   let last = Number.NaN
   await expect
     .poll(async () => {
@@ -29,6 +33,14 @@ const moves = async (window: Win, key: string, part: Loc, way: 'up' | 'down') =>
       return still
     })
     .toBe(true)
+}
+
+/** Presses `key`, and waits until `part` has moved that way and come to rest. */
+const moves = async (window: Win, key: string, part: Loc, way: 'up' | 'down') => {
+  const before = await top(part)
+  await window.keyboard.press(key)
+  await expect.poll(async () => ((await top(part)) - before) * (way === 'up' ? -1 : 1), { message: key }).toBeGreaterThan(20)
+  await settled(part)
 }
 
 test('the keys scroll the conversation, Settings and a dialog, and what is typed keeps them', async () => {
@@ -41,15 +53,24 @@ test('the keys scroll the conversation, Settings and a dialog, and what is typed
     await window.setSize(1100, 640)
     await openFirstProject(app, repository(projects))
     for (const n of [1, 2]) await say(window, `Question ${n}: what does the checkout retry do?`)
-    const words = window.getByText('Question 1: what does the checkout retry do?', { exact: true }).first()
+    // The person's own, not the reply's echo of it, which is drawn alone while the thread is far from its start.
+    const words = window
+      .getByRole('article', { name: 'You' })
+      .getByText('Question 1: what does the checkout retry do?', { exact: true })
+      .first()
     await expect(window.getByText(/^read_turn says whether/).first()).toBeVisible()
 
-    // The conversation, from its end, the pointer pressed on its words.
+    // The conversation, the pointer pressed on its words.
     await window
       .getByText(/^echo: You are the coordinator/)
       .first()
       .click()
-    await moves(window, 'Home', words, 'down')
+    // From its end, wherever the press on them scrolled it to.
+    await window.keyboard.press('End')
+    await expect.poll(() => inView(words)).toBe(false)
+    await window.keyboard.press('Home')
+    await expect.poll(() => inView(words)).toBe(true)
+    await settled(words)
     const start = await top(words)
     await window
       .getByText(/^echo: You are the coordinator/)

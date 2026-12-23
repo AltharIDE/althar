@@ -88,9 +88,16 @@ pub fn content_of(page: &Page, at: usize) -> Option<Size<Pixels>> {
     let start = kept.bounds.origin + *kept.scroll.as_ref()?.borrow();
     let held = page.dom.iter().filter(|dom| dom.parent == Some(at));
     let first = held.fold(start, |first, dom| first.min(&dom.bounds.origin));
+    // What is laid out in it, and the room its padding keeps around that.
+    let padding = |side: &str| {
+        let kept = computed(&page.dom[at], side).and_then(|far| far.strip_suffix("px"));
+        px(kept.and_then(|far| far.parse().ok()).unwrap_or_default())
+    };
     Some(size(
-        kept.content.width - (start.x - first.x),
-        kept.content.height - (start.y - first.y),
+        kept.content.width + padding("padding-left") + padding("padding-right")
+            - (start.x - first.x),
+        kept.content.height + padding("padding-top") + padding("padding-bottom")
+            - (start.y - first.y),
     ))
 }
 
@@ -1221,6 +1228,25 @@ mod tests {
         assert_eq!(pressed(50., 30.), Some(super::element_at(&page, 2)));
         assert_eq!(pressed(15., 85.), Some(super::element_at(&page, 3)));
         assert_eq!(pressed(150., 30.), None);
+    }
+
+    /// A scroller goes as far as its padding and what it holds are longer than it, as `scrollHeight` counts them.
+    #[test]
+    fn a_scroller_goes_to_the_end_of_its_padding() {
+        let mut page = Page::default();
+        let place = Bounds::new(point(px(0.), px(40.)), size(px(100.), px(200.)));
+        let mut scroller = element("div", place, None);
+        scroller.computed = vec![("padding-top".into(), "30px".into())];
+        scroller.interactive = Some(gpui_kit::KeptInteractive {
+            bounds: place,
+            focus: None,
+            scroll: Some(Default::default()),
+            content: size(px(100.), px(400.)),
+        });
+        let held = Bounds::new(point(px(0.), px(70.)), size(px(100.), px(400.)));
+        page.dom = vec![scroller, element("div", held, Some(0))];
+        let (far, most) = super::scroll_of(&page, 0).unwrap();
+        assert_eq!((far.y, most.y), (px(0.), px(230.)));
     }
 
     /// `getByTitle` finds an element with no node by the `title` the CSS engine drew it with, as the web finds

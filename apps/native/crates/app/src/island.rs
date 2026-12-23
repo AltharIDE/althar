@@ -275,7 +275,7 @@ impl Island {
             is_minimizable: false,
             window_background: WindowBackgroundAppearance::Transparent,
             display_id: Some(screen),
-            app_id: Some("althar".into()),
+            app_id: Some(althar_shell::desktop_id().into()),
             ..Default::default()
         };
         let notch = drawn_for(&notch);

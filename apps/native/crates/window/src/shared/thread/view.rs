@@ -2055,6 +2055,9 @@ impl Draws {
     }
 }
 
+/// The margin under an artifact's picture (ArtifactPicture.module.css, `.picture`), in px.
+pub const UNDER_ARTIFACT: f32 = 6.;
+
 /// How a block ends, which the block after it is spaced against.
 pub fn ending_of(block: &Block) -> Ending {
     match block {
@@ -2070,6 +2073,10 @@ pub fn ending_of(block: &Block) -> Ending {
                     part.as_message()
                         .is_some_and(|message| !message.text.trim().is_empty())
                 }),
+            ..Ending::default()
+        },
+        Block::Artifact { .. } => Ending {
+            under: UNDER_ARTIFACT,
             ..Ending::default()
         },
         _ => Ending::default(),

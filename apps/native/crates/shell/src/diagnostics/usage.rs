@@ -338,12 +338,7 @@ fn millis(at: SystemTime) -> u64 {
 impl Usage {
     /// Starts it, once the preferences are read: Althar opened (at login or in front), and an update installed where
     /// it opens on another version than last time.
-    pub fn start(
-        target: Target,
-        preferences: Arc<Preferences>,
-        app: &AppFacts,
-        at_login: bool,
-    ) -> Usage {
+    pub fn start(target: Target, preferences: Arc<Preferences>, app: &AppFacts) -> Usage {
         let install = install_of(&preferences.profile(), &app.version);
         let mut base = Map::new();
         base.insert("$app_version".into(), app.version.clone().into());
@@ -352,14 +347,20 @@ impl Usage {
         // Anonymous: no person profile is made or updated.
         base.insert("$process_person_profile".into(), false.into());
         let posthog = target.sends().then(|| PostHog::start(target, "usage"));
-        let usage = Usage {
+        Usage {
             preferences,
             posthog,
-            install: install.clone(),
+            install,
             base,
             seen: Arc::default(),
-        };
-        usage.record(
+        }
+    }
+
+    /// The app has opened, by the system at login or by the person: said once the system can say which, which on a Mac
+    /// is as the app finishes launching.
+    pub fn opened(&self, at_login: bool) {
+        let install = &self.install;
+        self.record(
             &json!({ "name": "app_opened", "properties": {
                 "launch": if at_login { "login" } else { "foreground" },
                 "install": if install.first { "new" } else { "returning" },
@@ -367,12 +368,11 @@ impl Usage {
             SystemTime::now(),
         );
         if let Some(from) = &install.updated_from {
-            usage.record(
+            self.record(
                 &json!({ "name": "update_installed", "properties": { "from": from } }),
                 SystemTime::now(),
             );
         }
-        usage
     }
 
     /// This install's one id, whether or not the switch is on.
@@ -540,8 +540,8 @@ mod tests {
             },
             preferences.clone(),
             &app,
-            false,
         );
+        usage.opened(false);
         usage.welcome("step", Some("projects"), None);
         usage.welcome("step", Some("projects"), None);
         usage.welcome("step", Some("/etc/passwd"), None);

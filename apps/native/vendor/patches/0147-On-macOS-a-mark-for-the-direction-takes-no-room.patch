@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 20:01:33 +0000
+Subject: [PATCH] On macOS a mark for the direction takes no room
+
+CoreText gives a mark its font lacks (U+200F, U+200E, U+061C) the room of a space, so a paragraph of Hebrew or Arabic that begins
+with one stood 3.6 px in from its edge. What a mark is given is taken back from all that follows it, and it takes no letter
+spacing, as in a browser.
+---
+ gpui_platform_apple/src/text_system.rs | 80 ++++++++++++++++++++++++--
+ 1 file changed, 74 insertions(+), 6 deletions(-)
+
+diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
+index e172586..3958599 100644
+--- a/gpui_platform_apple/src/text_system.rs
++++ b/gpui_platform_apple/src/text_system.rs
+@@ -762,6 +762,8 @@ impl AppleTextSystemState {
+         };
+         let mut spacing_offset = 0.0f32;
+         let mut previous_cluster: Option<(usize, f32)> = None;
++        // The room given to marks nobody sees, taken back from what follows them.
++        let mut unseen = 0.0f32;
+         for run in glyph_runs.into_iter() {
+             let attributes = run.attributes().unwrap();
+             let font = unsafe {
+@@ -784,10 +786,21 @@ impl AppleTextSystemState {
+                     &mut runs.last_mut().unwrap().glyphs
+                 }
+             };
+-            for ((&glyph_id, position), &glyph_utf16_ix) in run
++            let positions = run.positions();
++            let run_end = positions
++                .first()
++                .map_or(0.0, |first| first.x + run.get_typographic_bounds().width);
++            // Where each glyph ends: where the next begins.
++            let ends = positions
++                .iter()
++                .skip(1)
++                .map(|next| next.x)
++                .chain(std::iter::once(run_end));
++            for (((&glyph_id, position), end), &glyph_utf16_ix) in run
+                 .glyphs()
+                 .iter()
+-                .zip(run.positions().iter())
++                .zip(positions.iter())
++                .zip(ends)
+                 .zip(run.string_indices().iter())
+             {
+                 let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
+@@ -796,6 +809,10 @@ impl AppleTextSystemState {
+                     ix_converter = StringIndexConverter::new(text);
+                 }
+                 ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
++                let is_mark = text[ix_converter.utf8_ix..]
++                    .chars()
++                    .next()
++                    .is_some_and(is_direction_mark);
+                 if has_spacing {
+                     match previous_cluster {
+                         Some((ix, _)) if ix == glyph_utf16_ix => {}
+@@ -803,17 +820,28 @@ impl AppleTextSystemState {
+                             if let Some((_, spacing)) = previous_cluster {
+                                 spacing_offset += spacing;
+                             }
+-                            previous_cluster = Some((glyph_utf16_ix, spacing_at(glyph_utf16_ix)));
++                            let spacing = if is_mark {
++                                0.0
++                            } else {
++                                spacing_at(glyph_utf16_ix)
++                            };
++                            previous_cluster = Some((glyph_utf16_ix, spacing));
+                         }
+                     }
+                 }
+                 glyphs.push(ShapedGlyph {
+                     id: GlyphId(glyph_id as u32),
+-                    position: point(position.x as f32 + spacing_offset, position.y as f32)
+-                        .map(px),
++                    position: point(
++                        position.x as f32 + spacing_offset - unseen,
++                        position.y as f32,
++                    )
++                    .map(px),
+                     index: ix_converter.utf8_ix,
+                     is_emoji: self.is_emoji(font_id),
+                 });
++                if is_mark {
++                    unseen += (end - position.x) as f32;
++                }
+             }
+         }
+         let typographic_bounds = line.get_typographic_bounds();
+@@ -821,7 +849,7 @@ impl AppleTextSystemState {
+         LineLayout {
+             runs,
+             font_size,
+-            width: (typographic_bounds.width as f32 + spacing_total).into(),
++            width: (typographic_bounds.width as f32 + spacing_total - unseen).into(),
+             ascent: max_ascent.into(),
+             descent: max_descent.into(),
+             len: text.len(),
+@@ -830,6 +858,12 @@ impl AppleTextSystemState {
+     }
+ }
+ 
++/// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
++/// lacks the room of a space.
++fn is_direction_mark(character: char) -> bool {
++    matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}')
++}
++
+ #[derive(Debug, Clone)]
+ struct StringIndexConverter<'a> {
+     text: &'a str,
+@@ -1353,6 +1387,40 @@ mod tests {
+         assert_eq!(layout.runs[0].glyphs[1].id, GlyphId(69u32)); // b
+     }
+ 
++    /// A mark for the direction takes no room, wherever it stands and however the letters are spaced.
++    #[test]
++    fn test_layout_line_direction_marks_take_no_room() {
++        let fonts = AppleTextSystem::new();
++        fonts
++            .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
++                "../../../assets/fonts/lilex/Lilex-Regular.ttf"
++            ))])
++            .unwrap();
++        for spacing in [0., -0.5] {
++            let mut lilex = font("Lilex");
++            lilex.letter_spacing = px(spacing);
++            let font_id = fonts.font_id(&lilex).unwrap();
++            let width = |text: &str| {
++                let len = text.len();
++                let layout = fonts.layout_line(text, px(16.), &[FontRun { font_id, len }]);
++                f32::from(layout.width)
++            };
++            let bare = width("one two");
++            for marked in [
++                "\u{200f}one two",
++                "one\u{200e} two",
++                "one two\u{200f}",
++                "\u{61c}one two",
++            ] {
++                let marked_width = width(marked);
++                assert!(
++                    (marked_width - bare).abs() < 0.01,
++                    "{marked:?}: {marked_width}, not {bare}"
++                );
++            }
++        }
++    }
++
+     #[test]
+     fn test_layout_line_zwnj_insertion() {
+         let fonts = AppleTextSystem::new();

@@ -5,8 +5,9 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use althar_contract::{AnswerPayload, ApiError, Client};
+use althar_contract::{AnswerPayload, ApiError, Client, ConnectionInfo};
 use futures_lite::future::BoxedLocal;
 
 use crate::errors::Failed;
@@ -28,6 +29,8 @@ struct Link {
     /// The client held, and its number: each one taken has a number of its own.
     client: Option<(u64, Client)>,
     taken: u64,
+    /// What the workspace said as the client last held connected: it stands until the next, though that one has gone.
+    info: Option<Arc<ConnectionInfo>>,
     answers: Option<Answers>,
     full: Option<DiskFull>,
 }
@@ -40,6 +43,11 @@ impl Connected {
             .client
             .as_ref()
             .map(|(_, client)| client.clone())
+    }
+
+    /// What the workspace last said it has and this connection may call; none for this computer's own runtime.
+    pub fn info(&self) -> Option<Arc<ConnectionInfo>> {
+        self.0.borrow().info.clone()
     }
 
     /// How a permission is answered there, where not by its call.
@@ -106,6 +114,7 @@ impl Connected {
         }
         link.taken += 1;
         let number = link.taken;
+        link.info = client.shared_info();
         link.client = Some((number, client));
         Some(number)
     }
