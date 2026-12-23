@@ -36,7 +36,7 @@ interface Allowed {
 const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
 /**
  * Work runs: its views aren't drawn for it. A frame costs a little of the processor where a graphics card draws it; Linux's
- * and Windows' runners have none, and there it draws every pixel itself, 15 frames a second.
+ * and Windows' runners have none, and there it draws every pixel itself, 9 frames a second.
  */
 const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
 /**

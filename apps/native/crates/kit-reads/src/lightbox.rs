@@ -749,7 +749,7 @@ impl Lightbox {
                         let height = f32::from(bounds.size.height).round();
                         if told.read(cx).caption != Some(height) {
                             told.update(cx, |kept, _| kept.caption = Some(height));
-                            window.refresh();
+                            window.refresh_before_shown();
                         }
                     },
                     |_, _, _, _| {},

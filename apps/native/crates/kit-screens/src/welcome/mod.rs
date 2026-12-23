@@ -972,7 +972,7 @@ fn scene_fit(
     } else {
         1.
     };
-    // What is laid out is heard as it is, and the next frame drawn to it where it changed.
+    // What is laid out is heard as it is, and drawn to where it changed, before it is shown.
     let hears = |set: fn(&mut Fit, (f32, f32))| {
         let fit = fit.clone();
         canvas(
@@ -982,7 +982,7 @@ fn scene_fit(
                 set(&mut now, size);
                 if now != *fit.read(cx) {
                     fit.update(cx, |fit, _| *fit = now);
-                    window.on_next_frame(|window, _| window.refresh());
+                    window.refresh_before_shown();
                 }
             },
             |_, _, _, _| {},
