@@ -1,18 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 13:12:03 +0000
+Date: Wed, 23 Dec 2026 13:12:55 +0000
 Subject: [PATCH] A small drawing's strokes cover their pixels as Chromium's do
 
 tiny-skia puts an edge to a quarter of a pixel, where Skia works out how much of each pixel it covers. An icon's stroke is
 1.25 pixels wide with its edges at eighths, and was drawn as 1: fainter than the web's. An SVG with strokes, no larger than
 an icon, is drawn four times as large each way and averaged; what is kept of it is as large as before. One of fills alone
 is drawn as it was: Chromium draws the small dots of a mark a little lighter than they are, as tiny-skia does.
-
-Taffy's own test of the size of its styles has the fields patches 100 and 111 gave them.
 ---
  gpui/src/svg_renderer.rs | 81 +++++++++++++++++++++++++++++++++++++---
- taffy/src/style/mod.rs   |  2 +-
- 2 files changed, 77 insertions(+), 6 deletions(-)
+ 1 file changed, 76 insertions(+), 5 deletions(-)
 
 diff --git a/gpui/src/svg_renderer.rs b/gpui/src/svg_renderer.rs
 index 36f07f3..e679702 100644
@@ -120,15 +117,3 @@ index 36f07f3..e679702 100644
      #[test]
      fn test_is_emoji_presentation() {
          let cases = [
-diff --git a/taffy/src/style/mod.rs b/taffy/src/style/mod.rs
-index 75c3c5e..fa54658 100644
---- a/taffy/src/style/mod.rs
-+++ b/taffy/src/style/mod.rs
-@@ -1858,6 +1858,6 @@ mod tests {
-         assert_type_size::<GridTemplateComponent<Arc<str>>>(56);
-         assert_type_size::<GridPlacement<Arc<str>>>(24);
-         assert_type_size::<Line<GridPlacement<Arc<str>>>>(48);
--        assert_type_size::<Style<Arc<str>>>(528);
-+        assert_type_size::<Style<Arc<str>>>(536);
-     }
- }

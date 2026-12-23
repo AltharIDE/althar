@@ -267,6 +267,11 @@ impl Attention {
         state.waiting + state.workspaces_waiting.values().sum::<u64>()
     }
 
+    /// Whether this computer runs on its battery now.
+    pub fn on_battery(&self) -> bool {
+        self.shared.awake.on_battery()
+    }
+
     /// The person's choices on keeping this computer awake, as kept.
     pub fn wants(&self, now: &AppPreferences) {
         self.shared.awake.wants(Wants {

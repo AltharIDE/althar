@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 13:12:03 +0000
+Date: Wed, 23 Dec 2026 13:12:55 +0000
 Subject: [PATCH] A picture drawn small is read from a half of it
 
 A picture drawn at under half its size was read at four texels to a pixel, and what lies between them was left out: a
@@ -134,10 +134,10 @@ index 0cd7799..1d49021 100644
      fn empty_render_image_does_not_panic() {
          let image = RenderImage::new(SmallVec::new());
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index fee8ff4..bdf5054 100644
+index e86e4f1..c235092 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -7498,6 +7498,9 @@ impl Window {
+@@ -7500,6 +7500,9 @@ impl Window {
              return Ok(());
          }
  
@@ -147,7 +147,7 @@ index fee8ff4..bdf5054 100644
          // One made as it is drawn is drawn as it stands, in a tile that goes once the next one's takes its place.
          let made = data.held();
          if made.is_none() && data.is_made() {
-@@ -7634,12 +7637,14 @@ impl Window {
+@@ -7636,12 +7639,14 @@ impl Window {
  
      /// Removes an image from the sprite atlas.
      pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {

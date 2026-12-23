@@ -135,6 +135,9 @@ jobs:
           node-version-file: .node-version
       - if: runner.os != 'Linux'
         run: cargo test --locked --release -p althar-shell --no-fail-fast
+      # Whether this computer's connection is counted, as the system says it here: read by eye, as no test can know it.
+      - if: ${{ !cancelled() && runner.os != 'Linux' }}
+        run: cargo test --locked --release -p althar-shell --lib this_computers_connection_is_read_in_time -- --nocapture
       # A notification Windows itself takes, and what it says became of it.
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test --locked --release -p althar-shell --lib toasts -- --ignored --nocapture
@@ -309,6 +312,13 @@ jobs:
         run: >-
           cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
           --test-threads=1
+      # The clipboard as GPUI reads it there, by its own tests (vendor/tests): files as programs copy them now and as they did,
+      # and then what Finder's own Copy leaves.
+      - if: ${{ !cancelled() }}
+        run: python3 vendor/tests/run.py gpui_platform_macos pasteboard
+      - if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: vendor/tests/finder.sh
 
   # What moves with a person from the Electron app: the shipped Electron and the native app open each other's sealed sign-ins,
   # with either's key, against each system's own keyring; and opening at login, turned on, read back from the system and
@@ -374,7 +384,7 @@ jobs:
         composerPicks sendMidTurn sentPictures drafting earlierTurns firstWord firstWordMotion markdown
         threadNavigator stillThread stillThreadSeen foundInConversation boards boardPlace upNext lanes
         dividerCards settingsSections runningSettings rules floating keyboardReaches scrollKeys escapeBack
-        home homeChat homeLayout homeReturn homeTab homeWork code
+        home homeChat homeLayout homeReturn homeTab homeWork code rounds
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
       parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4, 5, 6]' }}
       web: true

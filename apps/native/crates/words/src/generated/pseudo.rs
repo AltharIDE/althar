@@ -1052,7 +1052,7 @@ marked!(AppProjectsChatOpen: placeholder);
 marked!(AppProjectsHandOff: );
 marked!(AppProjectsRunsOn: any none_free gone workspace workspace_said use_home reading unread checking unconfirmed);
 marked!(AppShared: client checked_watch workspace_connection host_repositories remotes read_failed pending edge app_icons merge_here time workspace_name standing ship after_merge steps local blockers stand_in running);
-marked!(AppSharedClient: no_answer changed_workspace cancelled);
+marked!(AppSharedClient: no_answer disk_full changed_workspace cancelled);
 marked!(AppSharedCheckedWatch: history_changed another_workspace disconnected);
 marked!(AppSharedWorkspaceConnection: unavailable did_not_connect runtime_did_not_start disconnected unverified);
 marked!(AppSharedHostRepositories: project repository browser atlassian_token token);

@@ -535,13 +535,20 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     put on whole pixels under a scale too, up to half a pixel off and grown to a whole size, so its strokes were dimmer
     than Chromium's (`Window::drawn_bounds` and `without_paint_scale` let the kit's own drawings do the same). And what a
     faded box holds at a `z-index` was painted after the box's fade had ended, whole.
+119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
+    before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
+    nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
 121. **What a scale moves says where it shows** (`gpui`, `gpui-base`). A node's box, that of its words and what the tests
     read of both were where it is laid out: a card drawn at nine tenths told a screen reader of a box it isn't in, and
     was pressed for it there.
+124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
+    worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
+125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
+    container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
+    with the others where the web's keeps the most a tab may take.
 120. **A small drawing's strokes cover their pixels as Chromium's do** (`gpui`). tiny-skia puts an edge to a quarter of a
     pixel, so an icon's stroke 1.25 pixels wide was drawn as 1. An SVG with strokes, no larger than an icon, is drawn four
-    times as large each way and averaged. Also, taffy's test of how large its styles are has the fields patches 100 and
-    111 added (`taffy`).
+    times as large each way and averaged.
 123. **A picture drawn small is read from a half of it** (`gpui`), the one nearest the size it is drawn at, as Chromium reads
     one from its mip levels. Read at four texels to a pixel, a screenshot under half its size lost the stems of its
     letters. Each half is made once; one that moves, or is decoded at the size it is drawn, has none.
