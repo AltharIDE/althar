@@ -2014,6 +2014,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         self.select_all(window, cx);
+        self.keep_as_primary(cx);
     }
 
     pub(super) fn select_to_start(
@@ -3209,6 +3210,57 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selected_unit = None;
         self.column_select_start = None;
         self.auto_scroll.stop();
+    }
+
+    /// The words selected become the primary selection, where the system has one: the middle button pastes them.
+    pub(super) fn keep_as_primary(&self, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if self.is_copyable() {
+            cx.write_to_primary(ClipboardItem::new_string(self.selected_texts().join("\n")));
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = cx;
+    }
+
+    /// The middle button pastes the primary selection where it is pressed.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn on_middle_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(primary) = cx.read_from_primary() {
+            self.insert_at(event.position, primary, window, cx);
+        }
+    }
+
+    /// Words dragged in from another app land where they are let go.
+    fn on_text_dropped(
+        &mut self,
+        text: &gpui::ExternalText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let words = ClipboardItem::new_string(text.0.to_string());
+        self.insert_at(window.mouse_position(), words, window, cx);
+    }
+
+    /// Insert at a point of the window as a paste does, the caret and the focus going there first.
+    fn insert_at(
+        &mut self,
+        position: Point<Pixels>,
+        item: ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_editable() {
+            return;
+        }
+        self.focus(window, cx);
+        let (offset, line_end_affinity) = self.index_for_mouse_position(position);
+        self.move_to_with_affinity(offset, None, line_end_affinity, cx);
+        self.insert_clipboard(item, window, cx);
     }
 
     /// Pressing the secondary modifier over a symbol arms go-to-definition at
@@ -4849,6 +4901,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selections.merge_overlapping();
 
         self.scroll_to(self.cursor(), None, cx);
+        self.keep_as_primary(cx);
         cx.notify()
     }
 
@@ -4998,6 +5051,11 @@ impl<M: InputModeKind> InputBaseState<M> {
             cursor.stop(cx);
         });
         self.clamp_number_value(window, cx);
+        // Chromium shows a field's start again once it isn't typed in
+        // (`TextFieldInputType::HandleBlurEvent`).
+        if self.is_single_line() {
+            self.reset_scroll_to_start();
+        }
         cx.emit(InputEvent::Blur);
         cx.notify();
     }
@@ -6467,6 +6525,14 @@ impl<M: InputModeKind> InputBaseState<M> {
                 MouseButton::Right,
                 window.listener_for(&entity, InputBaseState::on_mouse_down),
             )
+            .when(self.is_editable(), |this| {
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                let this = this.on_mouse_down(
+                    MouseButton::Middle,
+                    window.listener_for(&entity, InputBaseState::on_middle_mouse_down),
+                );
+                this.on_drop(window.listener_for(&entity, InputBaseState::on_text_dropped))
+            })
             .on_mouse_up(
                 MouseButton::Left,
                 window.listener_for(&entity, InputBaseState::on_mouse_up),
@@ -9447,6 +9513,31 @@ mod tests {
                 assert_eq!(state.unmask_value(), "1234");
             });
         });
+    }
+
+    #[gpui::test]
+    fn a_field_shows_its_start_again_once_it_is_left(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.replace_text_in_range(None, &"a long value ".repeat(40), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let scrolled = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| input.read_with(cx, |state, _| state.scroll_handle.offset().x))
+        };
+        assert!(scrolled(&mut cx) < px(0.), "typed past its end");
+        cx.update(|window, cx| input.update(cx, |state, cx| state.on_blur(window, cx)));
+        cx.update(|window, cx| {
+            window.blur();
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(scrolled(&mut cx), px(0.));
     }
 
     #[gpui::test]
@@ -12650,6 +12741,85 @@ mod tests {
             actual_cursors, expected_cursors,
             "Cursor mismatch:\nExpected: {expected_cursors:?}\nActual:   {actual_cursors:?}"
         );
+    }
+
+    /// Words dragged in from another app land where they are let go, not where the caret was, and the field takes the
+    /// focus; one that can't be written in takes none.
+    #[gpui::test]
+    fn words_dragged_in_land_where_they_are_let_go(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        setup_cursors(&mut cx, &view.input, "alpha beta|");
+        let drop = |cx: &mut VisualTestContext, words: &str| {
+            let position = view.input.read_with(cx, |state, _| {
+                let before_beta = state.range_to_bounds(&(6..6)).unwrap();
+                before_beta.origin + point(px(1.), before_beta.size.height / 2.)
+            });
+            for event in [
+                gpui::FileDropEvent::TextEntered {
+                    position,
+                    text: gpui::ExternalText(words.to_owned().into()),
+                },
+                gpui::FileDropEvent::Pending { position },
+                gpui::FileDropEvent::Submit { position },
+            ] {
+                cx.simulate_event(event);
+            }
+        };
+        drop(&mut cx, "https://example.com/ ");
+        cx.update(|window, cx| {
+            let state = view.input.read(cx);
+            assert_eq!(state.value(), "alpha https://example.com/ beta\n");
+            assert_eq!(state.cursor(), "alpha https://example.com/ ".len());
+            assert!(state.focus_handle.is_focused(window));
+        });
+        view.input.update(&mut cx, |state, _| state.readonly = true);
+        cx.run_until_parked();
+        drop(&mut cx, "more ");
+        view.input.read_with(&cx, |state, _| {
+            assert_eq!(state.value(), "alpha https://example.com/ beta\n");
+        });
+    }
+
+    /// Words selected, by the pointer or by the keys, are the primary selection, and the middle button pastes it where
+    /// it is pressed. A press that selects nothing leaves it as it was.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn the_middle_button_pastes_what_was_selected(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        setup_cursors(&mut cx, &view.input, "|alpha beta");
+        let at = |cx: &mut VisualTestContext, offset: usize| {
+            view.input.read_with(cx, |state, _| {
+                let at = state.range_to_bounds(&(offset..offset)).unwrap();
+                at.origin + point(px(1.), at.size.height / 2.)
+            })
+        };
+        let primary = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.read_from_primary().and_then(|item| item.text()))
+        };
+        let (start, end) = (at(&mut cx, 0), at(&mut cx, 5));
+        cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(end, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        assert_eq!(primary(&mut cx).as_deref(), Some("alpha"));
+
+        let last = at(&mut cx, 10);
+        cx.simulate_mouse_down(last, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(last, MouseButton::Left, Default::default());
+        assert_eq!(primary(&mut cx).as_deref(), Some("alpha"));
+
+        let middle = at(&mut cx, 6);
+        cx.simulate_mouse_down(middle, MouseButton::Middle, Default::default());
+        cx.simulate_mouse_up(middle, MouseButton::Middle, Default::default());
+        view.input.read_with(&cx, |state, _| {
+            assert_eq!(state.value(), "alpha alphabeta\n");
+            assert_eq!(state.cursor(), 11);
+        });
+        cx.dispatch_action(SelectAll);
+        assert_eq!(primary(&mut cx).as_deref(), Some("alpha alphabeta\n"));
     }
 
     /// While the window is inactive, Cmd-hover and Cmd-click read the current

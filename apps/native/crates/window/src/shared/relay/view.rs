@@ -102,6 +102,11 @@ impl RelayPlace {
         sign_in_code(id, self.sign_in(), &self.host, move || again.sign_in())
     }
 
+    /// Whether the workspace is reached from anywhere now.
+    pub fn is_on(&self) -> bool {
+        (self.reach()).is_some_and(|reach| stage_of(&reach) == RelayStage::On)
+    }
+
     /// The setting, on the account's page, under who they are; `phone`, the first the workspace has paired.
     pub fn card(&self, phone: Option<String>) -> Vec<AnyElement> {
         let Some(reach) = self.reach() else {
