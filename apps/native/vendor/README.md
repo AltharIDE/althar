@@ -490,6 +490,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
+108. **A box a scale leaves between pixels hides what is under it** (`gpui`), on the pixels all its own: they are drawn as a
+    plain rectangle, and only those its edges cross are cut to it (patch 101).
 
 ### What the patches don't do yet
 
