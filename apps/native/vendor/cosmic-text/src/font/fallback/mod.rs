@@ -74,6 +74,20 @@ pub trait Fallback: Send + Sync {
 
     /// Fallbacks to use per script
     fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str];
+
+    /// Fallbacks to use for the characters of a word, before those of its script, where it is set in a monospaced font
+    /// or another
+    fn word_fallback(&self, _word: &str, _monospaced: bool) -> Vec<WordFallback> {
+        Vec::new()
+    }
+}
+
+/// A family to use for the characters of a word ([`Fallback::word_fallback`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WordFallback {
+    pub family: &'static str,
+    /// Its regular face whatever weight the word is in, else the one nearest that weight, the heavier of two as near
+    pub regular: bool,
 }
 
 #[derive(Debug, Default)]
@@ -189,6 +203,9 @@ pub struct FontFallbackIter<'a> {
     default_i: usize,
     scripts: &'a [Script],
     word: &'a str,
+    /// The families for the word's own characters, once its own font lacks one.
+    word_families: Option<Vec<WordFallback>>,
+    word_i: usize,
     script_i: (usize, usize),
     common_i: usize,
     other_i: usize,
@@ -216,6 +233,8 @@ impl<'a> FontFallbackIter<'a> {
             default_i: 0,
             scripts,
             word,
+            word_families: None,
+            word_i: 0,
             script_i: (0, 0),
             common_i: 0,
             other_i: 0,
@@ -290,6 +309,16 @@ impl<'a> FontFallbackIter<'a> {
     /// as fontconfig chooses it for a browser: a family with no face at exactly that weight is
     /// still the one its script is read in.
     fn nearest_in_family(&mut self, family_name: &str) -> Option<Arc<Font>> {
+        self.face_in_family(family_name, self.ideal_weight, false)
+    }
+
+    /// The face of a family at the weight nearest `weight`, the heavier or the lighter of two as near.
+    fn face_in_family(
+        &mut self,
+        family_name: &str,
+        weight: fontdb::Weight,
+        heavier: bool,
+    ) -> Option<Arc<Font>> {
         let id = self
             .font_match_keys
             .iter()
@@ -298,11 +327,15 @@ impl<'a> FontFallbackIter<'a> {
                 let away = if m_key.variable_weight_match {
                     0
                 } else {
-                    m_key.font_weight.abs_diff(self.ideal_weight.0)
+                    m_key.font_weight.abs_diff(weight.0)
                 };
                 (
                     away,
-                    m_key.font_weight,
+                    if heavier {
+                        u16::MAX - m_key.font_weight
+                    } else {
+                        m_key.font_weight
+                    },
                     m_key.font_style_diff,
                     m_key.font_stretch_diff,
                 )
@@ -446,6 +479,36 @@ impl<'a> FontFallbackIter<'a> {
                     return Some(font);
                 }
             }
+        }
+
+        let word_families = match self.word_families.take() {
+            Some(families) => families,
+            None => {
+                let monospaced = self
+                    .default_families
+                    .first()
+                    .map(|family| self.font_system.db().family_name(family))
+                    .and_then(|name| {
+                        let mut keys = self.font_match_keys.iter();
+                        keys.find(|m_key| self.face_contains_family(m_key.id, name))
+                    })
+                    .is_some_and(|m_key| self.font_system.is_monospace(m_key.id));
+                let fallback = &self.font_system.dyn_fallback;
+                fallback.word_fallback(self.word, monospaced)
+            }
+        };
+        let mut found = None;
+        while found.is_none() && self.word_i < word_families.len() {
+            let WordFallback { family, regular } = word_families[self.word_i];
+            found = match regular {
+                true => self.face_in_family(family, fontdb::Weight::NORMAL, false),
+                false => self.face_in_family(family, self.ideal_weight, true),
+            };
+            self.word_i += 1;
+        }
+        self.word_families = Some(word_families);
+        if found.is_some() {
+            return found;
         }
 
         while self.script_i.0 < self.scripts.len() {
