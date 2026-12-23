@@ -199,7 +199,7 @@ impl RenderOnce for SettingChange {
             } else {
                 &lines[..count.min(CARD_FEW)]
             };
-            let more = toggle(CARD_FEW).map(|toggle| el(&STYLES, "more").tag("p").element(toggle));
+            let more = toggle(CARD_FEW).map(|toggle| el(&STYLES, "more").tag("p").inline(toggle));
             let foot = self.on_answer.map(|on| {
                 let (no, yes) = (on.clone(), on);
                 let (first, second) = (answered.clone(), answered.clone());

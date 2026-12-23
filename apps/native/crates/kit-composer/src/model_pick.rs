@@ -492,39 +492,46 @@ impl RenderOnce for ModelPick {
                 )
         });
 
-        let row =
-            |key: &'static str, words: SharedString, remove: bool, count: Option<f64>, on: Then| {
-                let set_open = set_open.clone();
-                let row_id: ElementId = (id.clone(), key).into();
-                RowButton {
-                    id: row_id,
-                    words,
-                    remove,
-                    count,
-                    chevron: !(remove && key == "remove"),
-                    on: Rc::new(move |window, cx| {
-                        set_open(false, window, cx);
-                        on(window, cx);
-                    }),
-                }
-            };
+        let row = |key: &'static str,
+                   words: SharedString,
+                   remove: bool,
+                   follows: bool,
+                   count: Option<f64>,
+                   on: Then| {
+            let set_open = set_open.clone();
+            let row_id: ElementId = (id.clone(), key).into();
+            RowButton {
+                id: row_id,
+                words,
+                remove,
+                follows,
+                count,
+                chevron: !(remove && key == "remove"),
+                on: Rc::new(move |window, cx| {
+                    set_open(false, window, cx);
+                    on(window, cx);
+                }),
+            }
+        };
 
+        let (browses, teams) = (self.on_browse.is_some(), self.on_team.is_some());
         let pop = el(&STYLES, "pop")
             .child(el(&STYLES, "head").text(p.owner.clone()))
             .child(pins)
             .when_some(ask, |pop, ask| pop.child(ask))
             .when_some(section, |pop, section| pop.child(section))
             .when_some(self.on_browse.clone(), |pop, on| {
-                pop.element(row("browse", t.all.into(), false, p.count, on))
+                pop.element(row("browse", t.all.into(), false, false, p.count, on))
             })
             .when_some(self.on_team.clone(), |pop, on| {
-                pop.element(row("team", t.team.into(), true, None, on))
+                pop.element(row("team", t.team.into(), true, browses, None, on))
             })
             .when_some(self.on_remove.clone(), |pop, on| {
                 pop.element(row(
                     "remove",
                     p.text.remove.clone().unwrap_or(t.remove.into()),
                     true,
+                    browses || teams,
                     None,
                     on,
                 ))
@@ -693,6 +700,8 @@ struct RowButton {
     id: ElementId,
     words: SharedString,
     remove: bool,
+    /// Another row is over it: the space between is none (`.all + .remove`), which each, in a tree of its own, can't see.
+    follows: bool,
     count: Option<f64>,
     chevron: bool,
     on: Then,
@@ -714,6 +723,7 @@ impl RenderOnce for RowButton {
         el(&STYLES, "all")
             .tag("button")
             .when(self.remove, |row| row.class(&STYLES, "remove"))
+            .when(self.follows, |row| row.style("margin-top", "0"))
             .id(self.id)
             .pointer(pointer)
             .on(root)
