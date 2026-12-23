@@ -42,7 +42,7 @@ const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 /** A feed with nobody there: the real one's last release would else be installed over the native app as it quits. */
-const NOWHERE = 'http://127.0.0.1:9/'
+const NOWHERE = 'http://127.0.0.1:47999/'
 /** A version newer than any. */
 const NEWER = '99.0.0'
 const DRAFT = 'Written before the move'
@@ -180,17 +180,13 @@ const { chromium } = createRequire(join(desktop, 'package.json'))('@playwright/t
   readonly chromium: { readonly connectOverCDP: (address: string) => Promise<Browser> }
 }
 
-/** Quits an app on Windows by its Ctrl+Q, as a person does: closing its window would leave it in the tray. */
-const quitByKey = async (app: Started) => {
-  const script = `$keys = New-Object -ComObject WScript.Shell; if ($keys.AppActivate(${app.pid})) { Start-Sleep -Milliseconds 500; $keys.SendKeys('^q') }`
-  for (let tried = 0; tried < 5 && !ended(app); tried += 1) {
-    spawnSync('powershell', ['-NoProfile', '-Command', script], { stdio: 'inherit' })
-    await until(() => ended(app), 10)
-  }
-}
+/** The app's own processes on Windows, whichever app it is. */
+const running = () =>
+  windows && spawnSync('tasklist', ['/FI', `IMAGENAME eq ${productName}.exe`], { encoding: 'utf8' }).stdout.includes(`${productName}.exe`)
 
-/** Opens the Electron release, with its window to use. */
+/** Opens the Electron release, with its window to use. `quits` says whether it did. */
 const openElectron = async (feed?: string) => {
+  const updating = feed !== undefined
   const port = 9300 + Math.floor(Math.random() * 500)
   // A runner lets no program but a system's own have Chromium's sandbox (Ubuntu's AppArmor).
   const sandbox = process.platform === 'linux' ? ['--no-sandbox'] : []
@@ -215,14 +211,36 @@ const openElectron = async (feed?: string) => {
     )
   const quits = async () => {
     if (mac) app.kill('SIGTERM')
-    else if (windows) await quitByKey(app)
-    else await page.getByRole('button', { name: 'Close the window' }).click()
+    else if (windows) {
+      // By its tray alone, which nothing here can press: it has no key there, and closing its window leaves it in the tray. So a
+      // person moves by Restart in its Updates, as here where one waits; and else it is only ended.
+      const updates = page.getByRole('button', { name: /^Updates: / })
+      if (updating) {
+        await updates.waitFor({ timeout: 60_000 })
+        await updates.click()
+        await page.getByRole('button', { name: 'Restart', exact: true }).click()
+      } else spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'])
+    } else await page.getByRole('button', { name: 'Close the window' }).click()
     const gone = await until(() => ended(app), 60)
     await browser.close().catch(() => undefined)
     return gone
   }
   return { page, quits }
 }
+
+const mainLogs = () => {
+  const found = [profile, windowFolder, join(home, 'Library', 'Logs')]
+    .filter((folder) => existsSync(folder))
+    .flatMap((folder) =>
+      readdirSync(folder, { recursive: true, encoding: 'utf8' })
+        .filter((name) => /(^|[\\/])main\.log$/.test(name))
+        .map((name) => join(folder, name)),
+    )
+  return [...new Set(found)]
+}
+const everything = () => mainLogs().map(read).join('\n')
+/** How much of it the Electron release had written as it was quit: the native app writes in the same log. */
+let said = 0
 
 /** The Electron release as a person has it: used, its draft on the disk, and quit with the native package waiting. */
 const throughElectron = async (feed: string | undefined) => {
@@ -248,7 +266,9 @@ const throughElectron = async (feed: string | undefined) => {
     })
   check(`${before} opens where a person's does, and keeps a draft`, await until(written, 60), windowFolder)
   if (feed !== undefined) check('its updater finds the native app and brings it down', await until(downloaded, 180))
-  check('it quits', await quits())
+  if (windows) onceOnWindows(before)
+  said = everything().length
+  check(windows ? 'it restarts into it' : 'it quits', await quits())
 }
 
 /**
@@ -316,7 +336,7 @@ const holds = (folder: string): number => {
 
 check(`the last Electron release, ${before}, installs`, await install())
 mkdirSync(profile, { recursive: true })
-// Closing its window quits it, as a person may choose; opened at login; and dark, to be found again.
+// On Linux closing its window quits it, as a person may choose; opened at login; and dark, to be found again.
 writeFileSync(join(profile, 'desktop.json'), JSON.stringify({ keepWorkingOnClose: false, openAtLogin: true, appearance: 'dark' }))
 // And as the release's switch in Settings puts it in Windows, by the name moves/login.ts has it write itself.
 if (windows) {
@@ -326,7 +346,6 @@ if (windows) {
 const was = statSync(program).ctimeMs
 const feed = mac ? undefined : await serve()
 await throughElectron(feed?.url)
-if (windows) onceOnWindows(before)
 
 if (mac) {
   // As dragging the new one onto the old does: the old goes whole.
@@ -343,21 +362,10 @@ if (process.platform !== 'linux') {
 feed?.close()
 
 const state = join(windowFolder, 'window-state.json')
-const mainLogs = () => {
-  const found = [profile, windowFolder, join(home, 'Library', 'Logs')]
-    .filter((folder) => existsSync(folder))
-    .flatMap((folder) =>
-      readdirSync(folder, { recursive: true, encoding: 'utf8' })
-        .filter((name) => /(^|[\\/])main\.log$/.test(name))
-        .map((name) => join(folder, name)),
-    )
-  return [...new Set(found)]
-}
-const everything = () => mainLogs().map(read).join('\n')
-// Only what the native app says: the Electron one wrote in the same log.
-const said = everything().length
 const log = () => everything().slice(said)
-const app = start({})
+// On Windows the update has opened it already, as it does for a person.
+const app = windows ? undefined : start({})
+if (windows) check('the update opens it', await until(running, 120))
 // The first launch reads what Electron's window kept and writes it down as its own.
 check(
   'the native app opens on what it left, the draft among it',
@@ -381,9 +389,14 @@ process.stdout.write(
     .join(', ')}\n`,
 )
 const pid = /message="Althar started".* pid=(\d+)/.exec(log())?.[1]
-if (windows) spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'])
-else if (!ended(app)) process.kill(Number(pid ?? app.pid), 'SIGTERM')
-await until(() => ended(app), 60)
+if (app === undefined) {
+  // Opened by the installer, so by no id known here: every one there is.
+  spawnSync('taskkill', ['/IM', `${productName}.exe`, '/T', '/F'])
+  await until(() => !running(), 60)
+} else {
+  if (!ended(app)) process.kill(Number(pid ?? app.pid), 'SIGTERM')
+  await until(() => ended(app), 60)
+}
 if (failed > 0) process.stdout.write(`--- main.log\n${log().slice(-6000)}\n`)
 
 await backToElectron()

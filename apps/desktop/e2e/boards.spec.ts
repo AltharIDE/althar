@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 import { test } from '@playwright/test'
 
@@ -215,7 +215,7 @@ test('a lead lays out boards; the person sees every board, one at a time and eve
     await page.getByRole('menuitem', { name: /PNG, a board each/ }).click()
     await expect.poll(() => pngsIn(into).length).toBe(7)
     const pngs = pngsIn(into)
-    expect(pngs.map((one) => one.split('/').slice(-2).join('/'))).toEqual([
+    expect(pngs.map((one) => one.split(sep).slice(-2).join('/'))).toEqual([
       'Directions/A present first.png',
       'Directions/Phone.png',
       'Directions/Pick the class.png',
@@ -224,7 +224,7 @@ test('a lead lays out boards; the person sees every board, one at a time and eve
       'Receipt/Email.png',
       'Receipt/Stamp.png',
     ])
-    const sizes = Object.fromEntries(pngs.map((one) => [one.split('/').slice(-2).join('/'), sizeOf(one)]))
+    const sizes = Object.fromEntries(pngs.map((one) => [one.split(sep).slice(-2).join('/'), sizeOf(one)]))
     expect(sizes['Directions/A present first.png']).toEqual({ width: 1440, height: 900 })
     expect(sizes['Directions/Phone.png']).toEqual({ width: 390, height: 844 })
     expect(sizes['Receipt/Email.png']).toEqual({ width: 600, height: 900 })

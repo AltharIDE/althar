@@ -331,6 +331,10 @@ impl<H: Host> Driver<'_, H> {
         let focuses = !shown.is_empty() && !focused && targets::focused(self.page()?, element);
         for Scrolled { scroller, was, set } in shown.into_iter().filter(|_| !focuses) {
             let page = self.page()?;
+            // What took the focus stays in view, as a browser scrolls to what it focuses.
+            if targets::focused(page, element) {
+                break;
+            }
             let now = targets::scroll_of(page, scroller).map(|(far, _)| far);
             if now == Some(set) {
                 self.op(Op::ScrollTo(Held::Dom(scroller), was))?;

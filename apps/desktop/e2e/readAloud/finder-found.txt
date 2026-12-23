@@ -1,0 +1,12 @@
+dialog "search"
+heading "search" level=2
+combobox "search or do anything…" value="retry" expanded=true opens=listbox focused
+text "ask the coordinator tab"
+listbox "results"
+option "add a retry to the checkout call · ready" selected
+text "coordinator plan no review lead finish"
+option "planned add-a-retry-to-the-checkout-call. it starts in 0 seconds unless the person holds or changes it; they see it as a card, so there's no need to describe the plan again. · conversation"
+option "add a retry to the checkout call [coordinator:plan-no-review] [lead:finish] · conversation"
+option "althar has your summary. nothing was built, so there is nothing to review; the task is ready for the person. · add a retry to the checkout call"
+option "ask the coordinator “retry” tab"
+option "start a task “retry” kestrel"
