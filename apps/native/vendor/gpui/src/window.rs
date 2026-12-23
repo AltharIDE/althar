@@ -12480,6 +12480,8 @@ mod tests {
     struct Rows {
         rows: Vec<(usize, FocusHandle)>,
         scroll: ScrollHandle,
+        /// What it keeps clear at its top.
+        clear: Pixels,
     }
 
     impl Render for Rows {
@@ -12489,6 +12491,7 @@ mod tests {
                 .h(px(100.))
                 .w(px(100.))
                 .overflow_y_scroll()
+                .scroll_padding_top(self.clear)
                 .track_scroll(&self.scroll)
                 .children(
                     self.rows
@@ -12507,6 +12510,7 @@ mod tests {
                     .map(|at| (at, cx.focus_handle().tab_stop(true)))
                     .collect(),
                 scroll,
+                clear: px(0.),
             }
         });
         let handles = cx
@@ -12605,6 +12609,38 @@ mod tests {
         // From the last to the first.
         assert_eq!(reach(1, false), 0.);
         assert_eq!(reach(1, true), 300.);
+    }
+
+    /// What a scroller keeps clear at its top is no place for what Tab reaches: `scroll-padding-top`, as under a thread's
+    /// fade.
+    #[gpui::test]
+    fn tab_scrolls_what_it_reaches_clear_of_the_scroll_padding(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_scrollbars(Some(crate::Scrollbars {
+                look: Some(crate::ScrollbarLook::Hidden),
+                size: crate::ScrollbarSize::Thin,
+                color: crate::ScrollbarColor {
+                    thumb: crate::black(),
+                    track: crate::transparent_black(),
+                },
+            }));
+        });
+        let (window, _, scroll) = rows(cx);
+        (window.update(cx, |rows, _, cx| {
+            rows.clear = px(20.);
+            cx.notify();
+        }))
+        .unwrap();
+        cx.run_until_parked();
+        let mut reach = |back: bool| {
+            tab(window, back, cx);
+            cx.run_until_parked();
+            -f32::from(scroll.offset().y)
+        };
+        assert_eq!([reach(false), reach(false), reach(false)], [0., 0., 20.]);
+        // The fourth comes to the middle of what is left, and going back the third stops under what is kept clear.
+        assert_eq!(reach(false), 80.);
+        assert_eq!(reach(true), 60.);
     }
 
     /// A view that takes a while over each press on it, and changes for those that say so.
