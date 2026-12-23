@@ -42,7 +42,7 @@ thread_local! {
 }
 
 /// A fixture the stories file imports, read as `T`.
-fn fixture<T: DeserializeOwned>(props: &Props, name: &str) -> T {
+pub(super) fn fixture<T: DeserializeOwned>(props: &Props, name: &str) -> T {
     let value = DATA
         .with(|data| data.fixture(&format!("setup/setup#/{name}")))
         .expect("the setup fixtures are exported");
@@ -51,7 +51,7 @@ fn fixture<T: DeserializeOwned>(props: &Props, name: &str) -> T {
 
 /// What the story writes that keeps nothing, written as the export writes it (`$element`, `$fixture`, `$fn`), drawn
 /// by the tree under `key`.
-fn drawn(props: &Props, key: &str, written: Json) -> Vec<AnyElement> {
+pub(super) fn drawn(props: &Props, key: &str, written: Json) -> Vec<AnyElement> {
     let raw: Value = serde_json::from_value(written).expect("a value as the export writes one");
     let value = DATA
         .with(|data| Resolver::fixtures(data).value(&raw))
@@ -63,14 +63,14 @@ fn drawn(props: &Props, key: &str, written: Json) -> Vec<AnyElement> {
 }
 
 /// The first thing [`drawn`] draws.
-fn one(props: &Props, key: &str, written: Json) -> AnyElement {
+pub(super) fn one(props: &Props, key: &str, written: Json) -> AnyElement {
     drawn(props, key, written)
         .into_iter()
         .next()
         .unwrap_or_else(|| div().into_any_element())
 }
 
-fn mock(name: &str) -> Json {
+pub(super) fn mock(name: &str) -> Json {
     json!({ "$fn": name, "mock": true })
 }
 

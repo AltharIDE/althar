@@ -13,6 +13,7 @@ use althar_contract::{
     TaskPhase, ThreadItem, ThreadSnapshot,
 };
 use althar_kit::css::{Module, el};
+use althar_kit::dom::InFront;
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit::text::Selection;
@@ -1317,9 +1318,10 @@ impl Render for TalkScreen {
         }
         let every = self.browsing.over("plan-models");
         let under = |face: AnyElement| {
-            let pane = div().relative().size_full().flex().flex_col().child(face);
-            let pane = pane.children(every);
-            pane.children(pill).into_any_element()
+            // The conversations' tabs come first, read and by Tab, and are drawn over what they are of.
+            let pane = div().relative().size_full().flex().flex_col();
+            let pane = pane.children(pill.map(InFront::new)).child(face);
+            pane.children(every).into_any_element()
         };
         match &open {
             AsideOpen::Aside { thread_id, .. } => {

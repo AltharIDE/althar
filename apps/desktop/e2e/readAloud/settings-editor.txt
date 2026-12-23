@@ -1,0 +1,79 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "settings"
+button "close settings"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+switch "keep awake" on=true
+button "keep awake while work runs"
+switch "notifications" on=true
+button "notifications when you’re away"
+switch "sound" on=false
+button "sound silent"
+switch "cpu and memory" on=true
+button "cpu and memory in the bar"
+navigation "settings"
+list
+listitem
+button "agents"
+listitem
+button "mcp servers"
+listitem
+button "skills"
+listitem
+button "instructions"
+listitem
+button "code hosts and trackers"
+list
+listitem
+button "tasks"
+listitem
+button "pull requests"
+listitem
+button "computers"
+listitem
+button "work on this computer"
+listitem
+button "notifications"
+listitem
+button "appearance"
+listitem
+button "editor and browser" focused
+list
+listitem
+button "about althar"
+region "editor and browser"
+heading "editor and browser" level=1
+region "open files in"
+heading "open files in" level=2
+button "about open files in"
+radiogroup "open files in"
+radio "files" on=true
+region "pages beside conversations"
+heading "pages beside conversations" level=2
+text "links from threads"
+button "more about links from threads"
+radiogroup "links from threads"
+radio "local only" on=true
+radio "all beside" on=false
+radio "all in your browser" on=false
+text "keep cookies each task s pages keep their own apart from your browser s and other tasks"
+combobox "keep cookies" value="Until the task is done" expanded=false opens=listbox
+text "cookies and storage what every page beside a conversation has kept"
+button "clear all"

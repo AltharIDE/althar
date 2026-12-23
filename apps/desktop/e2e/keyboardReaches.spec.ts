@@ -78,3 +78,28 @@ test('Tab reaches a review’s line in the conversation, and goes round inside t
     await app.close()
   }
 })
+
+test('the settings keep the keys where they are as a page opens in place of another', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repository(home))
+    await page.getByRole('button', { name: /^Althar settings/ }).click()
+    await page.getByRole('button', { name: /^All settings/ }).click()
+    const settings = page.getByRole('navigation', { name: 'Settings', exact: true })
+    await settings.getByRole('button', { name: 'Computers', exact: true }).press('Enter')
+    // A computer opens in place of all of them: its name has the focus, and Tab goes on from there.
+    await page.getByRole('button', { name: /^This computer Keeps your projects/ }).press('Enter')
+    await expect(page.getByRole('heading', { name: 'This computer', level: 2 })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('slider', { name: 'Agents at once' }).first()).toBeFocused()
+    // What opens a page from beside it keeps the focus.
+    const quick = page.getByRole('button', { name: /^Notifications When you’re away/ })
+    await quick.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible()
+    await expect(quick).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
