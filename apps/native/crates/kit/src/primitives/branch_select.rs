@@ -534,7 +534,9 @@ impl RenderOnce for Button {
             .aria_label(self.name)
             .aria_expanded(open)
             .when(!self.disabled, |button| {
-                button.track_focus(&focus).cursor_pointer()
+                button
+                    .track_focus(&focus.clone().tab_stop(true))
+                    .cursor_pointer()
             })
             .relative()
             .flex()

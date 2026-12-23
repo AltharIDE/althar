@@ -27,7 +27,7 @@ use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
-    RenderOnce, Role, StatefulInteractiveElement as _, Task, Window, div,
+    RenderOnce, Role, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
 };
 
 use super::connect::{Connect, Method, Stage, View};
@@ -637,7 +637,8 @@ impl ConnectWorkspace {
         let footer = self.model.footer(setup);
         let (model, close) = (self.model.clone(), self.close.clone());
         let mut actions = vec![match footer.secondary {
-            Secondary::Stop => Button::new("connect-stop", t.connect_workspace.stop)
+            // Stop and Cancel are one button, as the web's: it keeps focus from one to the other.
+            Secondary::Stop => Button::new("connect-cancel", t.connect_workspace.stop)
                 .on_click(move |_, _, _| model.stop())
                 .into_any_element(),
             Secondary::Cancel => {
@@ -702,13 +703,20 @@ struct RouteCard<'a> {
 
 fn route_card(card: RouteCard, on_pick: impl Fn(&mut Window, &mut App) + 'static) -> El {
     let id = gpui_kit::SharedString::from(card.id.to_owned());
+    // Named by what it holds, as a button is.
+    let name = match card.tag {
+        Some(tag) => format!("{} {tag} {}", card.title, card.line),
+        None => format!("{} {}", card.title, card.line),
+    };
     let mut route = el(&CONNECT, "route").tag("button").id(id.clone()).on(div()
         .id(id)
         .role(Role::RadioButton)
-        .aria_label(format!("{} {}", card.title, card.line))
+        .aria_label(name)
         .aria_toggled(card.on.into())
         .when(!card.disabled, |route| {
-            route.on_click(move |_, window, cx| on_pick(window, cx))
+            route
+                .tab_index(0)
+                .on_click(move |_, window, cx| on_pick(window, cx))
         }));
     route = route.attr("aria-checked", if card.on { "true" } else { "false" });
     if card.faint {
@@ -854,7 +862,11 @@ pub(super) fn more(id: &'static str, module: &'static Module, label: &'static st
         };
         (opens.into_any_element(), true)
     }));
-    Disclosure::new(id).child(DisclosureTrigger::new(trigger))
+    // A column, so the line is as wide as its words, as an inline button is.
+    Disclosure::new(id)
+        .flex()
+        .flex_col()
+        .child(DisclosureTrigger::new(trigger))
 }
 
 /// A connection's options, a field each: its port, its SSH config, its profile and its launcher.

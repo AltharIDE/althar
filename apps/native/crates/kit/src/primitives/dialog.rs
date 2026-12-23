@@ -65,6 +65,8 @@ pub struct DialogProps {
     pub width: f32,
     /// A form longer than a question: it sits higher, and may take more of the window.
     pub tall: bool,
+    /// How far down it stands and how tall it may be, as shares of the window's height, where a dialog has its own.
+    pub stands: Option<(f32, f32)>,
 }
 
 impl Default for DialogProps {
@@ -75,6 +77,7 @@ impl Default for DialogProps {
             holding: false,
             width: 420.,
             tall: false,
+            stands: None,
         }
     }
 }
@@ -210,6 +213,12 @@ impl Dialog {
         self
     }
 
+    /// It stands `top` of the window's height down, and takes `most` of it at the most.
+    pub fn stands(mut self, top: f32, most: f32) -> Dialog {
+        self.props.stands = Some((top, most));
+        self
+    }
+
     pub fn tall(mut self, tall: bool) -> Dialog {
         self.props.tall = tall;
         self
@@ -330,6 +339,7 @@ impl RenderOnce for Dialog {
         match (open, layer) {
             (true, None) => {
                 let layer = Layer::open(current_layer(), on_escape, window, cx);
+                layer.traps_focus(&content, cx);
                 let opener = window.focused(cx).map(|focus| focus.downgrade());
                 kept.update(cx, |kept, _| {
                     kept.layer = Some(layer);
@@ -478,7 +488,12 @@ impl RenderOnce for Dialog {
                 .children(self.actions)
         });
         let width = px(props.width).min(viewport.width - px(32.));
-        let max_height = viewport.height * if props.tall { 0.86 } else { 0.7 };
+        let (top, most) = props.stands.unwrap_or(if props.tall {
+            (0.07, 0.86)
+        } else {
+            (0.18, 0.7)
+        });
+        let max_height = viewport.height * most;
         let mut dialog = div()
             .id((id.clone(), "content"))
             .when(live, |dialog| {
@@ -551,9 +566,17 @@ impl RenderOnce for Dialog {
             false => dialog
                 .overflow_y_scroll()
                 .pt(px(20.))
-                .child(head)
-                .children(description)
-                .children(body),
+                // In a box of the same id as a tall one's, so growing tall keeps what is in it, and its focus.
+                .child(
+                    div()
+                        .id((id.clone(), "scroll"))
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .child(head)
+                        .children(description)
+                        .children(body),
+                ),
         }
         .children(actions);
         dialog.style().refine(&self.style);
@@ -590,7 +613,7 @@ impl RenderOnce for Dialog {
             Some(submit) => Provide::new(Rc::new(Form { submit }), dialog).into_any_element(),
             None => dialog,
         };
-        let top = viewport.height * if props.tall { 0.07 } else { 0.18 };
+        let top = viewport.height * top;
         let bounds_of = layer.clone();
         let overlay = div()
             .id((id.clone(), "overlay"))
@@ -690,7 +713,7 @@ mod tests {
 
     use super::Dialog;
     use crate::primitives::{
-        Field, Select, SelectOption,
+        Button, Field, Select, SelectOption,
         harness::{Count, after, app, click, keys, nodes, open},
     };
 
@@ -761,6 +784,29 @@ mod tests {
         });
         after(Duration::from_secs(1), cx);
         cx
+    }
+
+    /// It grows tall as what it holds does, and the field being typed in keeps the focus and its words.
+    #[test]
+    fn growing_tall_keeps_the_field_in_use() {
+        let tall = Count::default();
+        let app = Box::leak(Box::new(app()));
+        let grows = tall.clone();
+        let cx = open(app, move |_, _| {
+            Dialog::new("naming", "Name it", |_, _| {})
+                .tall(grows.get() > 0)
+                .actions([Button::new("go", "Go").into_any_element()])
+                .child(Field::new("first").aria_label("First"))
+                .into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        cx.simulate_input("a");
+        tall.bump();
+        cx.update(|window, _| window.refresh());
+        after(Duration::from_secs(1), cx);
+        cx.simulate_input("b");
+        after(Duration::ZERO, cx);
+        assert_eq!(value("First", cx), "ab");
     }
 
     /// In the app's window, whose Root binds Tab to its own moves, Tab and Shift-Tab go round inside a modal dialog.
