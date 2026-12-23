@@ -40,7 +40,7 @@ export const NODE_PTY_PATCH: Patched = {
 /** The repository's patch for the package at this version. */
 export const patchFor = (repository: string, patched: Patched, version: string | undefined) => {
   if (version === undefined) throw new Error(`The app does not depend on ${patched.what}, so there is nothing to patch`)
-  return join(repository, 'patches', `${patched.name.replace('/', '%2F')}@${version}.patch`)
+  return join(repository, 'patches', `${patched.name.replaceAll('/', '%2F')}@${version}.patch`)
 }
 
 /** Fails unless the package in this folder has the patch. */
