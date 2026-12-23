@@ -315,6 +315,10 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   )
 }
 
+/** Whether two lines are seen through the same list, so one shows and one doesn't only for where it is scrolled to. */
+const seenAlike = ({ clip: a }: Line, { clip: b }: Line) =>
+  a !== undefined && b !== undefined && a.height > 0 && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+
 /** Whether `next` goes on from `line` as the next line of one paragraph: straight under it, as tall, over the same width. */
 const goesOn = (line: Line, next: Line) => {
   const [a, b] = [line.bounds, next.bounds]
@@ -323,7 +327,7 @@ const goesOn = (line: Line, next: Line) => {
     Math.abs(b.y - (a.y + a.height)) < 1.5 &&
     b.x < a.x + a.width &&
     a.x < b.x + b.width &&
-    line.visible === next.visible
+    (line.visible === next.visible || seenAlike(line, next))
   )
 }
 

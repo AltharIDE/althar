@@ -209,6 +209,14 @@ impl El {
         self
     }
 
+    /// Says that it is the `at`th, from 0, of `all` siblings, for one made on its own (a component that is one of a
+    /// row's), whose tree has none of them: `:first-child`, `:last-child` and `:nth-child()` go by it. Said nothing, one
+    /// on its own is an only child.
+    pub fn among(mut self, at: usize, all: usize) -> El {
+        self.node.unseen = (at as u16, all.saturating_sub(at + 1) as u16);
+        self
+    }
+
     /// Says whether it is in `state`; the engine then never follows that state itself.
     pub fn state(mut self, state: State, on: bool) -> El {
         self.node.states = self.node.states.with(state, on);
@@ -443,20 +451,39 @@ fn beneath(path: u64, kind: &str, index: usize) -> u64 {
 
 thread_local! {
     static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
+    /// What the first element of an `El` made at the page's root is found by, where it opened from inside another
+    /// ([`at_the_root`]), and how many were made there so far.
+    static ROOT: RefCell<Option<((ElementId, u64), usize)>> = const { RefCell::new(None) };
+}
+
+/// The identity of the next `El` made at the page's root.
+fn name_at_the_root() -> Option<(ElementId, u64)> {
+    ROOT.with_borrow_mut(|root| {
+        let ((id, path), made) = root.as_mut()?;
+        *made += 1;
+        Some((id.clone(), beneath(*path, "made", *made)))
+    })
 }
 
 /// Makes what `make` makes at the page's root, as a portal's content stands there on the web: under no element, so
-/// no rule reaches it and it inherits nothing.
+/// no rule reaches it and it inherits nothing. It is still found from one frame to the next by where it opened, which its
+/// hover, its focus and what it eases are kept by.
 pub(crate) fn at_the_root<R>(make: impl FnOnce() -> R) -> R {
     /// Puts what was above back however `make` ends.
-    struct Back(Vec<Rc<Above>>);
+    struct Back(Vec<Rc<Above>>, Option<((ElementId, u64), usize)>);
     impl Drop for Back {
         fn drop(&mut self) {
             let above = std::mem::take(&mut self.0);
             ABOVE.with(|kept| *kept.borrow_mut() = above);
+            ROOT.set(self.1.take());
         }
     }
-    let _back = Back(ABOVE.with(|above| std::mem::take(&mut *above.borrow_mut())));
+    let named = ABOVE.with_borrow(|above| above.last().map(|above| above.name()));
+    let named = named.unwrap_or_else(name_at_the_root);
+    let _back = Back(
+        ABOVE.with(|above| std::mem::take(&mut *above.borrow_mut())),
+        ROOT.replace(named.map(|named| (named, 0))),
+    );
     make()
 }
 
@@ -1586,7 +1613,10 @@ impl Build {
         let above = ABOVE.with_borrow(|above| above.last().cloned());
         let named = match el.id {
             Some(_) => None,
-            None => above.as_ref().and_then(|above| above.name()),
+            None => match &above {
+                Some(above) => above.name(),
+                None => name_at_the_root(),
+            },
         };
         let passed = above.as_ref().map(|above| above.inherited);
         let within = above
@@ -3165,6 +3195,9 @@ impl Build {
         let scrolls = css.overflows().is_some_and(|(x, y)| {
             x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
         });
+        let cuts = css
+            .overflows()
+            .is_some_and(|ways| ways != (gpui_kit::Overflow::Visible, gpui_kit::Overflow::Visible));
         // What is drawn of a box that scrolls itself, under and over what it holds, stays still as that scrolls.
         let (mut under, mut over) = (Vec::new(), Vec::new());
 
@@ -3244,7 +3277,8 @@ impl Build {
             let shares = &mut ring.style().corner_shares;
             (shares.top_left, shares.top_right) = (share(0), share(1));
             (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
-            match scrolls {
+            // An outline is none of what the box holds: one that cuts or scrolls what it holds still shows it whole.
+            match cuts {
                 true => over.push(ring.into_any_element()),
                 false => held.push(ring.into_any_element()),
             }
@@ -5656,10 +5690,9 @@ mod tests {
             // A circle's stroke is along its edge, half of it outside.
             let out = stroke / 2.;
             assert_eq!(at(shape.bounds.size.width), device(side) + 2. * out);
-            assert_eq!(
-                at(shape.bounds.origin.x) - f32::from(edge),
-                start - device(offset) - 7. - out
-            );
+            // Its box is drawn from a whole pixel, which half a line of one isn't on.
+            let off = at(shape.bounds.origin.x) - f32::from(edge);
+            assert!((off - (start - device(offset) - 7. / scale - out)).abs() <= out);
             // Where GPUI draws the line's baseline: from its top at a device pixel, a half up.
             let drawn_top = ((f32::from(line.bounds.origin.y) * scale * 64.).round() / 64. + 0.5)
                 .floor()
@@ -5671,7 +5704,7 @@ mod tests {
                     line.descent * scale,
                 )) / scale;
             let top = baseline - device(ascent) + device(3. * (ascent - offset) / 2.) - out;
-            assert_eq!(at(shape.bounds.origin.y), top);
+            assert!((at(shape.bounds.origin.y) - top).abs() <= out);
         }
         // The discs are filled, the circle stroked.
         assert_eq!(shapes[0].border_widths.left, gpui_kit::ScaledPixels(0.));
@@ -7476,6 +7509,61 @@ mod tests {
         assert_eq!(seen.get(), (1, 0));
     }
 
+    /// It is found by where it opened all the same, from one frame to the next: a part with no id of
+    /// its own in a popover shows that the focus is in it (`:focus-within`), as the asides' search does.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_stands_at_the_root_knows_its_focus() {
+        static LIGHTS: Module = Module::new("chrome/WindowButtons/WindowButtons.module.css");
+        let mut app = app();
+        let focus = Rc::new(RefCell::new(None::<FocusHandle>));
+        let cx = open(&mut app, {
+            let focus = focus.clone();
+            move |_, cx| {
+                let handle = (focus.borrow_mut())
+                    .get_or_insert_with(|| cx.focus_handle())
+                    .clone();
+                let panel = gpui_kit::canvas(
+                    move |bounds, window, cx| {
+                        let input = div().id("input").track_focus(&handle).size_full();
+                        let mut field = el(&LIGHTS, "lights")
+                            .child(el(&LIGHTS, "close").tag("button"))
+                            .element(input)
+                            .into_any_element();
+                        super::at_the_root(|| {
+                            field.layout_as_root(
+                                bounds.size.map(gpui_kit::AvailableSpace::Definite),
+                                window,
+                                cx,
+                            )
+                        });
+                        field.prepaint_at(bounds.origin, window, cx);
+                        field
+                    },
+                    |_, mut field, window, cx| field.paint(window, cx),
+                );
+                El::new()
+                    .id("pill")
+                    .style("width", "100px")
+                    .style("height", "20px")
+                    .element(panel.size_full())
+                    .into_any_element()
+            }
+        });
+        let fills = |cx: &mut gpui_kit::VisualTestContext| {
+            crate::primitives::harness::after(Duration::from_millis(200), cx);
+            crate::primitives::harness::after(Duration::from_millis(200), cx);
+            let quads = cx.update(|window, _| window.painted_quads());
+            (quads.iter().map(|quad| quad.background)).collect::<Vec<_>>()
+        };
+        let rest = fills(cx);
+        let handle = focus.borrow().clone().expect("the input's handle");
+        cx.update(|window, cx| handle.focus(window, cx));
+        assert_ne!(fills(cx), rest);
+        cx.update(|window, cx| window.blur(cx));
+        assert_eq!(fills(cx), rest);
+    }
+
     /// A part held to a least height gives its column that height and its margins, less than none here (`.dark` of the
     /// stories' stages): the margins aren't of what `min-height` holds.
     #[cfg(feature = "test-support")]
@@ -7789,6 +7877,36 @@ mod tests {
                 drawn.bottom_left,
             ];
             assert_eq!(drawn, corners);
+        }
+    }
+
+    /// An outline is drawn round a box that cuts what it holds, not cut with it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_outline_shows_round_a_box_that_cuts() {
+        for overflow in ["visible", "hidden", "clip", "auto"] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let ringed = El::new()
+                    .style("width", "50px")
+                    .style("height", "6px")
+                    .style("border-radius", "3px")
+                    .style("overflow", overflow)
+                    .style("outline", "2px solid #f00")
+                    .style("outline-offset", "3px");
+                (El::new().style("padding", "6px").child(ringed)).into_any_element()
+            });
+            // A ring is painted in bands, each cut to its own: all of them together show it whole.
+            let quads = cx.update(|window, _| window.painted_quads());
+            let bands: Vec<_> = (quads.iter())
+                .filter(|quad| quad.border_widths.top.as_f32() > 0.)
+                .collect();
+            let ring = bands.first().expect("the ring").bounds;
+            let shown = (bands.iter())
+                .map(|band| band.bounds.intersect(&band.content_mask.bounds))
+                .reduce(|one, two| one.union(&two))
+                .expect("a band");
+            assert_eq!(shown, ring, "overflow: {overflow}");
         }
     }
 

@@ -6,6 +6,7 @@ use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _, HasPopup},
     css::{El, State, el},
+    fonts::{Family, input_width},
     foundations::{Icon, IconName, keys, mod_key},
     observe::Observe as _,
     primitives::Kbd,
@@ -146,6 +147,7 @@ pub(super) fn spotlight(
         .observe();
 
     let to_field = focus.clone();
+    let wide = input_width(Family::Sans, 20, 12.5, window.scale_factor());
     let mut search = el(&STYLES, "search")
         .tag("label")
         .state(State::FocusWithin, focused)
@@ -164,8 +166,8 @@ pub(super) fn spotlight(
                 .attr("type", "search")
                 .style("height", "1.45em")
                 // And as wide as twenty letters where nothing says how wide it is.
-                .style("flex", "1 1 187px")
-                .style("width", "187px")
+                .style("flex", format!("1 1 {wide}px"))
+                .style("width", format!("{wide}px"))
                 .element(field),
         );
     if !typed.is_empty() {

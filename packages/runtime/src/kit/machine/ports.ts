@@ -130,7 +130,8 @@ const printedRan = (file: string, args: ReadonlyArray<string>): Effect.Effect<{ 
     return { out, ran: { command: file, ms: (yield* Clock.currentTimeMillis) - began, failed } }
   })
 
-const printed = (file: string, args: ReadonlyArray<string>): Effect.Effect<string | null> =>
+/** What a command printed; null where it gave nothing for not running. */
+export const printed = (file: string, args: ReadonlyArray<string>): Effect.Effect<string | null> =>
   Effect.map(printedRan(file, args), (result) => result.out)
 
 /**

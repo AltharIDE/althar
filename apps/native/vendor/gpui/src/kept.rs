@@ -212,6 +212,8 @@ pub(crate) enum Asked {
     /// Whether the person last pressed a key, or touched the screen.
     Keyboard,
     Touch,
+    /// Whether what has the focus shows that it does ([`Window::focus_is_visible`]).
+    Visible,
 }
 
 /// What is around a part that GPUI doesn't know of, for an app whose elements read what the ones above them say as they
@@ -1185,6 +1187,7 @@ impl Window {
             Asked::Within(id) => focus.is_some_and(|focus| tree.focus_contains(focus, id)),
             Asked::Keyboard => self.last_input_modality == InputModality::Keyboard,
             Asked::Touch => self.last_input_modality == InputModality::Touch,
+            Asked::Visible => self.keyed_since_press,
         }
     }
 
@@ -1581,6 +1584,7 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prelude::FluentBuilder as _;
     use crate::{
         self as gpui, Context, FocusHandle, InteractiveElement, Modifiers, ParentElement, Role,
         SharedString, StatefulInteractiveElement, Styled, TestAppContext, VisualTestContext,
@@ -2344,5 +2348,43 @@ lines"
         assert!(hit(true) > seen);
         assert_eq!(hit(false), seen);
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
+
+    /// Says whether focus shows, in a part.
+    struct Ringed(Rc<RefCell<Vec<bool>>>);
+
+    impl Render for Ringed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let said = self.0.clone();
+            div().size_full().child(kept("ring", (), move |window, _| {
+                let shows = window.focus_is_visible();
+                said.borrow_mut().push(shows);
+                div().size(px(20.)).when(shows, |ring| ring.border_1())
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_part_that_shows_the_focus_is_drawn_again_as_it_begins_and_ceases_to_show(
+        cx: &mut TestAppContext,
+    ) {
+        let said = Rc::<RefCell<Vec<_>>>::default();
+        let told = said.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Ringed(told));
+        let since = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let since = mem::take(&mut *said.borrow_mut());
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            said.borrow_mut().clear();
+            since.last().copied()
+        };
+        since(cx);
+        cx.simulate_keystrokes("a");
+        assert_eq!(since(cx), Some(true));
+        cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
+        assert_ne!(since(cx), Some(false), "the pointer moving keeps it");
+        cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
+        assert_eq!(since(cx), Some(false));
     }
 }

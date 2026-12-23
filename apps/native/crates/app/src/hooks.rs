@@ -110,6 +110,7 @@
 //! - `words watch <word>`, `words seen`: each line painted on any frame since that held the word;
 //! - `dock`: the picture last put on the Dock;
 //! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
+//! - `fault`: a fault of the app's own, which ends it, unanswered: it reads what isn't there;
 //! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one.
 //!
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
@@ -731,6 +732,7 @@ async fn run(
             });
             Ok(json!({}))
         }
+        ["fault"] => watch::fault(),
         ["panic", ..] => {
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
