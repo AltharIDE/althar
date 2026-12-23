@@ -1,13 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 
 import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
 import { openFirstProject, startTask } from './driver/flows'
-import { appPath } from './support'
+import { standInEditor } from './support'
 
 /*
  * A file a task changed, found in the finder and opened in the person's
@@ -18,13 +18,10 @@ import { appPath } from './support'
 
 test('opens a file of the task in the editor from the finder, with Enter pressed at once', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const [projects, bin, log] = [join(home, 'Projects'), join(home, 'bin'), join(home, 'opened.log')]
+  const projects = join(home, 'Projects')
   mkdirSync(projects)
-  mkdirSync(bin)
-  // Linux and Windows find it as Cursor, Windows by a script's ending; a Mac starts whichever editor it has with `open`.
-  for (const name of ['open', 'cursor']) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 })
-  writeFileSync(join(bin, 'cursor.cmd'), `@echo %*>> "${log}"\r\n`)
-  const app = await launch(home, { PATH: `${bin}${delimiter}${appPath(home)}` })
+  const editor = standInEditor(home)
+  const app = await launch(home, { PATH: editor.path })
   const { window } = app
   try {
     await openFirstProject(app, repository(projects))
@@ -38,7 +35,7 @@ test('opens a file of the task in the editor from the finder, with Enter pressed
     await finder.getByRole('option', { name: /^change\.txt/ }).waitFor()
     await window.keyboard.press('Enter')
     await expect(finder).toHaveCount(0)
-    await expect.poll(() => (existsSync(log) ? readFileSync(log, 'utf8').replaceAll('\\', '/') : '')).toContain('/change.txt')
+    await expect.poll(() => editor.asked().replaceAll('\\', '/')).toContain('/change.txt')
   } finally {
     await app.close()
   }
