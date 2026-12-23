@@ -1380,6 +1380,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn zoom(&self);
     fn toggle_fullscreen(&self);
     fn is_fullscreen(&self) -> bool;
+    /// Whether the window is put away: on the Dock, the taskbar or in the window manager's list. Wayland never says.
+    fn is_minimized(&self) -> bool {
+        false
+    }
     /// Platform-specific diagnostic state, for [`App::debug_state`].
     fn debug_state(&self) -> serde_json::Value {
         serde_json::Value::Null
@@ -3196,7 +3200,7 @@ pub enum TextRenderingMode {
 }
 
 /// The options that can be configured for a file dialog prompt
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PathPromptOptions {
     /// Should the prompt allow files to be selected?
     pub files: bool,
@@ -3206,6 +3210,14 @@ pub struct PathPromptOptions {
     pub multiple: bool,
     /// The prompt to show to a user when selecting a path
     pub prompt: Option<SharedString>,
+    /// What the picker's window is called, where the platform's has a title.
+    pub title: Option<SharedString>,
+    /// Words over what is picked from, which a Mac's picker has room for.
+    pub message: Option<SharedString>,
+    /// The folder it opens at, where it is there; the platform's own choice without it.
+    pub directory: Option<PathBuf>,
+    /// Hidden files show. On Linux the picker is the desktop's, which is asked for no such thing.
+    pub hidden: bool,
 }
 
 /// What kind of prompt styling to show

@@ -262,23 +262,43 @@ impl AppHost {
     }
 }
 
+/// How the system's picker of folders asks.
+#[derive(Default)]
+pub struct Asks {
+    /// What it is called, off a Mac.
+    pub title: &'static str,
+    /// What is picked, in words, which a Mac's picker shows.
+    pub message: SharedString,
+    /// Its button; the system's own word without one.
+    pub button: &'static str,
+    /// Where it opens; where the system likes without one.
+    pub at: Option<PathBuf>,
+    /// Hidden folders show, as an account's often is.
+    pub hidden: bool,
+}
+
+/// The person's home folder, where a picker for a place of theirs opens.
+fn home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
 /// The folders the person picks: those a spec said, in a test build, else the system's picker's; none where they cancel.
-/// GPUI's picker has no title or folder to open at of its own, which Electron's has.
-pub fn picking(
-    prompt: impl Into<SharedString>,
-    several: bool,
-    cx: &AsyncApp,
-) -> BoxedLocal<Vec<PathBuf>> {
+pub fn picking(asks: Asks, several: bool, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
     #[cfg(feature = "test-hooks")]
     if let Some(chosen) = crate::hooks::chosen_folders() {
         let most = if several { chosen.len() } else { 1 };
         return async move { chosen.into_iter().take(most).collect() }.boxed_local();
     }
+    let said = |words: SharedString| (!words.is_empty()).then_some(words);
     let options = PathPromptOptions {
         files: false,
         directories: true,
         multiple: several,
-        prompt: Some(prompt.into()),
+        prompt: said(asks.button.into()),
+        title: said(asks.title.into()),
+        message: said(asks.message),
+        directory: asks.at,
+        hidden: asks.hidden,
     };
     asked_for(options, cx)
 }
@@ -342,10 +362,10 @@ impl AppHost {
     /// Asks for one folder, and gives what `then` makes of it off the window's thread.
     fn pick_one<A: Send + 'static>(
         &self,
-        prompt: impl Into<SharedString>,
+        asks: Asks,
         then: impl FnOnce(&Services, &Path) -> Option<A> + Send + 'static,
     ) -> BoxedLocal<Option<A>> {
-        let picked = picking(prompt, false, &self.cx);
+        let picked = picking(asks, false, &self.cx);
         let (services, executor) = (self.services.clone(), self.cx.background_executor().clone());
         async move {
             let path = picked.await.into_iter().next()?;
@@ -421,17 +441,33 @@ impl Host for AppHost {
 
     fn pick_folder(&self, purpose: PickFor) -> BoxedLocal<Option<String>> {
         let folders = words().main.app.folders;
-        let prompt = match purpose {
-            PickFor::Project => folders.repository,
-            PickFor::Account => folders.account,
+        let asks = match purpose {
+            PickFor::Project => Asks {
+                message: folders.repository.into(),
+                ..Asks::default()
+            },
+            // An account's folder is often hidden, as ~/.codex-work is: those show too.
+            PickFor::Account => Asks {
+                message: folders.account.into(),
+                at: home(),
+                hidden: true,
+                ..Asks::default()
+            },
         };
-        self.pick_one(prompt, |services, path| {
+        self.pick_one(asks, |services, path| {
             services.allow_folder(path, GRANT_WAIT)
         })
     }
 
     fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
-        let picked = picking(words().main.app.folders.project_folders, true, &self.cx);
+        let picked = picking(
+            Asks {
+                message: words().main.app.folders.project_folders.into(),
+                ..Asks::default()
+            },
+            true,
+            &self.cx,
+        );
         let (granting, executor) = (self.granting.clone(), self.cx.background_executor().clone());
         async move {
             let paths = picked.await;
@@ -449,12 +485,19 @@ impl Host for AppHost {
 
     fn pick_place(&self, name: &str) -> BoxedLocal<Option<String>> {
         let folders = words().main.app.folders;
-        let prompt = if name.is_empty() {
+        let message = if name.is_empty() {
             folders.place.to_owned()
         } else {
             folders.place_named(name)
         };
-        self.pick_one(prompt, |services, path| {
+        let asks = Asks {
+            title: folders.place_title,
+            message: message.into(),
+            button: folders.make_here,
+            at: home(),
+            ..Asks::default()
+        };
+        self.pick_one(asks, |services, path| {
             services.allow_folder(path, GRANT_WAIT)
         })
     }
@@ -473,7 +516,15 @@ impl Host for AppHost {
     }
 
     fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
-        self.pick_one(words().main.app.folders.clone, |services, path| {
+        let folders = words().main.app.folders;
+        let asks = Asks {
+            title: folders.clone_title,
+            message: folders.clone.into(),
+            button: folders.clone_here,
+            at: Some(code_home()),
+            ..Asks::default()
+        };
+        self.pick_one(asks, |services, path| {
             Some(ClonePlace {
                 grant: services.allow_folder(path, GRANT_WAIT)?,
                 place: shown_at(path, &code_home()),
@@ -558,7 +609,8 @@ impl Host for AppHost {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(prompt.into()),
+            message: Some(prompt.into()),
+            ..PathPromptOptions::default()
         };
         let picked = asked_for(options, &self.cx);
         let executor = self.cx.background_executor().clone();
@@ -789,13 +841,13 @@ impl Host for AppHost {
 
     fn set_app_icon(&self, icon: &str) -> BoxedLocal<bool> {
         let (profile, icon) = (self.places.profile.clone(), icon.to_owned());
-        let shown = icon.clone();
+        let (shown, cx) = (icon.clone(), self.cx.clone());
         let keeping = self
             .behind(move || icons::set_app_icon(&profile, &icon, jiff::Timestamp::now()).is_ok());
         async move {
             let kept = keeping.await;
             if kept {
-                crate::dock::show_icon(&shown);
+                cx.update(|cx| crate::dock::wear(&shown, cx));
             }
             kept
         }
