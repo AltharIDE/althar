@@ -786,6 +786,10 @@ const open = async (context: BrowserContext, variants: readonly string[], clock 
   if (clock) await page.addInitScript(virtualClock, motionPlan)
   else await page.addInitScript(watchFrames)
   await page.addInitScript(holdFocusForScript)
+  // A story that rolls a die rolls the same each time, as native's does, or no two captures of it agree.
+  await page.addInitScript(() => {
+    if (new URLSearchParams(location.search).get('id')?.endsWith('--rolling')) Math.random = () => 0
+  })
   const cdp = await context.newCDPSession(page)
   if (clock) {
     await cdp.send('Animation.enable')
