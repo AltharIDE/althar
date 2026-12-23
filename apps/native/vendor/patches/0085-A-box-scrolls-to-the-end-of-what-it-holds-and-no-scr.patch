@@ -1,19 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 22:52:35 +0000
-Subject: [PATCH 83/85] A box scrolls to the end of what it holds, and no
- scrollbar says otherwise
+Subject: [PATCH] A box scrolls to the end of what it holds, and no scrollbar
+ says otherwise
 
 ---
  gpui/src/elements/div.rs        | 12 +++++-
- gpui/src/elements/scrollbars.rs | 38 ++++++++++++++++++-
+ gpui/src/elements/scrollbars.rs | 68 ++++++++++++++++++++++++++++++++-
  gpui/src/taffy.rs               | 10 +++++
  gpui/src/window.rs              |  8 ++++
- taffy/src/tree/taffy_tree.rs    | 67 ++++++++++++++++++++++-----------
- 5 files changed, 110 insertions(+), 25 deletions(-)
+ taffy/src/tree/taffy_tree.rs    | 67 +++++++++++++++++++++-----------
+ 5 files changed, 140 insertions(+), 25 deletions(-)
 
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index dac29a7..0cb1b67 100644
+index c41f928..7ebfbd0 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
 @@ -2137,6 +2137,10 @@ impl Element for Div {
@@ -36,7 +36,7 @@ index dac29a7..0cb1b67 100644
      /// What its content shows in, where scrollbars take room beside it.
      pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
      pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
-@@ -2693,7 +2699,11 @@ impl Interactivity {
+@@ -2700,7 +2706,11 @@ impl Interactivity {
                  let borders = bounds.size - scrolling.inside.size;
                  padded_content_size = padded_content_size + borders + scrolling.room;
              }
@@ -50,19 +50,19 @@ index dac29a7..0cb1b67 100644
                  .max(&Default::default());
              // Clamp scroll offset in case scroll max is smaller now (e.g., if children
 diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
-index 4c4bb28..2b35d64 100644
+index 4322eb5..7fcc258 100644
 --- a/gpui/src/elements/scrollbars.rs
 +++ b/gpui/src/elements/scrollbars.rs
-@@ -673,7 +673,7 @@ pub(crate) fn prepaint(
+@@ -690,7 +690,7 @@ pub(crate) fn prepaint(
      let (scrollbars, look) = cx.scrollbars?;
      let size = scrollbars.size_in(style);
      let shows = |axis: Axis| {
 -        style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.)
 +        style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.5)
      };
-     if size == ScrollbarSize::None
-         || look == ScrollbarLook::Hidden
-@@ -1256,6 +1256,42 @@ mod tests {
+     if !(shows(Axis::Vertical) || shows(Axis::Horizontal)) {
+         return None;
+@@ -1517,6 +1517,72 @@ mod tests {
          assert_eq!(size_of("grows").height, px(20.));
      }
  
@@ -102,6 +102,36 @@ index 4c4bb28..2b35d64 100644
 +        assert_eq!(range(1), point(px(30.), px(0.)));
 +    }
 +
++    /// What lies over a box and its padding makes nothing to scroll to; what reaches past it does, as far as it goes.
++    #[crate::test]
++    fn what_is_out_of_the_flow_adds_no_padding(cx: &mut TestAppContext) {
++        let (fits, past) = (ScrollHandle::new(), ScrollHandle::new());
++        let boxes = {
++            let (fits, past) = (fits.clone(), past.clone());
++            move || {
++                let over = || div().absolute().top_0().left_0();
++                let scroller = |handle: &ScrollHandle, name: &'static str, tall: f32| {
++                    div()
++                        .id(name)
++                        .relative()
++                        .size(px(100.))
++                        .p(px(20.))
++                        .overflow_scroll()
++                        .track_scroll(handle)
++                        .child(over().w_full().h(px(tall)))
++                        .child(div().h(px(30.)))
++                };
++                div()
++                    .child(scroller(&fits, "fits", 100.))
++                    .child(scroller(&past, "past", 130.))
++                    .into_any_element()
++            }
++        };
++        shown(ScrollbarLook::Overlay, cx, boxes);
++        assert_eq!(Point::from(fits.max_offset()), at(0., 0.));
++        assert_eq!(Point::from(past.max_offset()), at(0., 30.));
++    }
++
      /// `scrollbar-gutter: stable both-edges` keeps its room either side though nothing overflows, and though no
      /// scrollbar is drawn.
      #[crate::test]
@@ -127,10 +157,10 @@ index 3eef310..f8fc285 100644
      pub fn scrollbar_room(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
          let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c467c02..c306c97 100644
+index 6b3c67c..dd557f2 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -7046,6 +7046,14 @@ impl Window {
+@@ -7049,6 +7049,14 @@ impl Window {
          )
      }
  

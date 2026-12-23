@@ -6,8 +6,8 @@ use std::rc::Rc;
 use althar_contract::{
     AgentsAtOnceMachine, AppSettingsRunOutside, AppSettingsSendMidTurn, PlansAndReviewsRoundsOut,
 };
-use althar_kit::css::{Module, el};
-use althar_kit::foundations::{Icon, IconName};
+use althar_kit::css::{El, Module, el};
+use althar_kit::foundations::{Icon, IconName, picture::Picture};
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption};
 use althar_kit::seal::SealFacts;
 use althar_kit_chrome::update_ready::UpdateReady;
@@ -52,6 +52,18 @@ const COMMUNITY: &str = "https://discord.gg/QA2g8MwKda";
 
 /// The most agents the person can have work at once (the contract's `MOST_AT_ONCE`).
 pub(super) const MOST_AT_ONCE: u32 = 16;
+
+/// Althar's face on a code host: the AltharAi account's picture, dark by day and by night.
+fn althar_face() -> El {
+    El::new()
+        .tag("img")
+        .style("display", "block")
+        .style("width", "100%")
+        .style("height", "100%")
+        .element(Picture::new(include_str!(
+            "../../../../../../desktop/resources/faces/althar-ai.svg"
+        )))
+}
 
 /// Whether what every page beside a conversation kept is being cleared, or was, from here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -735,7 +747,7 @@ pub fn pull_requests(choices: &Rc<Choices>, author: Option<String>) -> Vec<AnyEl
                     SettingSwitch::new("co-author", t.co_author_title, on, move |on, _, _| {
                         switching.set_co_author(on)
                     })
-                    .glyph(CoAuthorFace::new().size(30.)),
+                    .glyph(CoAuthorFace::new().picture(althar_face()).size(30.)),
                 ),
             )
             .child(
@@ -752,6 +764,7 @@ pub fn pull_requests(choices: &Rc<Choices>, author: Option<String>) -> Vec<AnyEl
                             when: t.commit.when.into(),
                         },
                     )
+                    .picture(althar_face())
                     .on_change(move |on, _, _| pressing.set_co_author(on)),
                 ),
             )

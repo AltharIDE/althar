@@ -417,14 +417,18 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 82. **What fades as one over one colour keeps no copy** (`gpui`). Patch 73 kept a copy of what is under a faded group.
     Under a view that fades in is its window's ground, one colour: that colour laid over it, as opaque as it isn't, gives
     the same pixels. The ten tasks' screen holds 8 MB less for it than with the copy, on Linux.
-83. **A box scrolls to the end of what it holds** (`gpui`, `taffy`). How far a box scrolled was the span of what it held, so
+83. **Full screen asked for as a Mac's window moves is done once it has** (`gpui_platform_macos`). AppKit hears no
+    `toggleFullScreen:` while it takes a window into full screen or out of it: a second press was lost. It is kept, and asked
+    again as the first is done, as Electron does.
+84. **What scrolls scrolls by the keys too** (`gpui`). The arrows, Page Up and Page Down, Home, End and Space did nothing
+    outside what handles them itself. They scroll the innermost box around the focus that can go that way, or the one
+    pressed last, as in Chromium, once nothing else has taken the key: a component that handles one stops it. A field
+    keeps all but Page Up and Page Down.
+85. **A box scrolls to the end of what it holds** (`gpui`, `taffy`). How far a box scrolled was the span of what it held, so
     a wash standing over its top and left made it scroll, and the margin before its first child was lost from its end. It
     is where the furthest of them ends now, with its margin and the box's padding (`TaffyTree::scroll_range`); less than
     half a pixel makes no scrollbar.
-84. **Full screen asked for as a Mac's window moves is done once it has** (`gpui_platform_macos`). AppKit hears no
-    `toggleFullScreen:` while it takes a window into full screen or out of it: a second press was lost. It is kept, and asked
-    again as the first is done, as Electron does.
-85. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
+86. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
     out or painted, which is where what goes by a measured size asks for it: after the window changed size, a container
     query or a line cut to its room kept the last size's until something else drew. The next frame draws it now.
 
@@ -476,7 +480,7 @@ sources, a few small test fixtures among them.
 ```sh
 python3 apps/native/vendor/vendor.py --git /tmp/vendored   # the published trees as one commit, then a commit per patch
 # change a crate in /tmp/vendored and commit, or amend the patch's commit; empty patches/, then
-git -C /tmp/vendored format-patch --zero-commit --no-signature -o "$PWD/apps/native/vendor/patches" ':/As published'
+git -C /tmp/vendored format-patch -N --zero-commit --no-signature -o "$PWD/apps/native/vendor/patches" ':/As published'
 python3 apps/native/vendor/vendor.py                       # writes the trees here again
 python3 apps/native/vendor/vendor.py --check               # fails where the trees here differ from it
 ```

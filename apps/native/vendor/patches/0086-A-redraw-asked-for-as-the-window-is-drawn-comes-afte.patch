@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 00:48:00 +0000
-Subject: [PATCH 85/85] A redraw asked for as the window is drawn comes after
- it
+Subject: [PATCH] A redraw asked for as the window is drawn comes after it
 
 `Window::refresh` did nothing while a frame was laid out or painted, where what goes by a measured size asks for it: a
 container query or a line cut to its room kept the size the window had before until something else drew. It is kept
@@ -12,10 +11,10 @@ until the frame is done, and the next draws it.
  1 file changed, 51 insertions(+), 2 deletions(-)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c306c97..386011b 100644
+index dd557f2..958ed09 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -1660,6 +1660,8 @@ pub struct Window {
+@@ -1662,6 +1662,8 @@ pub struct Window {
      long_press_timer: Option<Task<()>>,
      long_press_capture: Option<EntityId>,
      pub(crate) refreshing: bool,
@@ -24,7 +23,7 @@ index c306c97..386011b 100644
      pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
      pub(crate) focus: Option<FocusId>,
      focus_enabled: bool,
-@@ -3043,6 +3045,7 @@ impl Window {
+@@ -3046,6 +3048,7 @@ impl Window {
              long_press_timer: None,
              long_press_capture: None,
              refreshing: false,
@@ -32,7 +31,7 @@ index c306c97..386011b 100644
              activation_observers: SingleSubscriberSet::new(),
              focus: None,
              focus_enabled: true,
-@@ -3282,6 +3285,9 @@ impl Window {
+@@ -3285,6 +3288,9 @@ impl Window {
          if self.invalidator.not_drawing() {
              self.refreshing = true;
              self.invalidator.set_dirty(true);
@@ -42,7 +41,7 @@ index c306c97..386011b 100644
          }
      }
  
-@@ -4151,8 +4157,8 @@ impl Window {
+@@ -4154,8 +4160,8 @@ impl Window {
              if let Some(layout_engine) = self.layout_engine.as_mut() {
                  layout_engine.clear_layout_cache();
              }
@@ -52,7 +51,7 @@ index c306c97..386011b 100644
      }
  
      /// The size of an em for the base font of the application. Adjusting this value allows the
-@@ -4740,7 +4746,7 @@ impl Window {
+@@ -4743,7 +4749,7 @@ impl Window {
          // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
@@ -61,7 +60,7 @@ index c306c97..386011b 100644
              self.refresh();
          }
          self.needs_present.set(true);
-@@ -9922,6 +9928,49 @@ mod tests {
+@@ -9958,6 +9964,49 @@ mod tests {
          prelude::FluentBuilder as _, px, size,
      };
  

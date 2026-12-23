@@ -3,10 +3,13 @@
 //!
 //! An app turns them on for all its windows with [`App::set_scrollbars`]; until it does, none is drawn, measured or
 //! given room. What doesn't overflow costs a comparison.
+//!
+//! What scrolls so scrolls by the keys too, as in Chromium: the arrows, Page Up and Page Down, Home and End, and Space
+//! move the box the focus is in, or the one pressed last, once nothing else has taken the key.
 
 use std::{
     cell::RefCell,
-    rc::Rc,
+    rc::{Rc, Weak},
     time::{Duration, Instant},
 };
 
@@ -17,8 +20,9 @@ use smallvec::SmallVec;
 use crate::{
     AbsoluteLength, Along as _, App, Axis, Bounds, ContentMask, CursorStyle, DispatchPhase, Edges,
     Element, ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Overflow, PathBuilder, Pixels, Point, Rgba, Size, Style, Task, Window, fill, point, px, size,
+    InspectorElementId, KeyDownEvent, Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Overflow, PathBuilder, Pixels, Point, Rgba, Size, Style, Task,
+    Window, fill, point, px, size,
 };
 
 /// How every box that scrolls shows its scrollbars, but for what its own style says.
@@ -130,7 +134,7 @@ impl ScrollbarLook {
         }
     }
 
-    /// How far a press on the track goes in a box `visible` px long.
+    /// How far a press on the track, or Page Down, goes in a box `visible` px long.
     fn page(self, visible: f32) -> f32 {
         let most = match self {
             Self::Classic => 0.,
@@ -620,6 +624,8 @@ impl Shown {
 #[derive(Clone, Copy, Debug)]
 struct Glide {
     axis: Axis,
+    /// Whether it goes to the end, wherever that is once it is there: a list guesses how tall what it hasn't shown is.
+    to_end: bool,
     from: f32,
     to: f32,
     since: Instant,
@@ -644,8 +650,19 @@ pub(crate) struct ScrollbarState {
     hold: Option<Hold>,
     glide: Option<Glide>,
     offset: Option<Point<Pixels>>,
+    /// What the keys go by.
+    reach: Option<Reach>,
     shown: Point<Shown>,
     fading: Option<Task<()>>,
+}
+
+/// How far a box scrolls, and by how much at a time.
+#[derive(Clone, Copy)]
+struct Reach {
+    look: ScrollbarLook,
+    visible: Size<Pixels>,
+    /// None the way it doesn't scroll.
+    max: Point<Pixels>,
 }
 
 pub(crate) type KeptScrollbars = Rc<RefCell<ScrollbarState>>;
@@ -675,13 +692,25 @@ pub(crate) fn prepaint(
     let shows = |axis: Axis| {
         style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.5)
     };
-    if size == ScrollbarSize::None
-        || look == ScrollbarLook::Hidden
-        || !(shows(Axis::Vertical) || shows(Axis::Horizontal))
-    {
+    if !(shows(Axis::Vertical) || shows(Axis::Horizontal)) {
         return None;
     }
     let state = keep()?;
+    let far = |axis: Axis| match shows(axis) {
+        true => scrolling.max.along(axis),
+        false => px(0.),
+    };
+    state.borrow_mut().reach = Some(Reach {
+        look,
+        visible: scrolling.inside.size - scrolling.room,
+        max: point(far(Axis::Horizontal), far(Axis::Vertical)),
+    });
+    // The keys scroll one that shows none.
+    if size == ScrollbarSize::None || look == ScrollbarLook::Hidden {
+        state.borrow_mut().bars.clear();
+        let bars = SmallVec::new();
+        return Some(DrawnScrollbars { bars, state });
+    }
     let thin = size == ScrollbarSize::Thin;
     let color = style.scrollbar_color.unwrap_or(scrollbars.color);
     let thick = px(look.thickness(thin));
@@ -769,6 +798,35 @@ pub(crate) fn prepaint(
 }
 
 impl DrawnScrollbars {
+    /// Hears the keys in the box, whose hitbox is `inside`: before its content is painted, which is under it in the tree
+    /// a key goes up.
+    pub(crate) fn hear_keys(
+        &self,
+        scrolls: Rc<dyn Scrolls>,
+        inside: Option<&Hitbox>,
+        window: &mut Window,
+    ) {
+        let by_key = ScrolledByKey {
+            scrolls,
+            state: Rc::downgrade(&self.state),
+            view: window.current_view(),
+        };
+        if let Some(inside) = inside.cloned() {
+            let by_key = by_key.clone();
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _| {
+                if phase == DispatchPhase::Capture && inside.is_hovered(window) {
+                    // A box hears it before those in it, and they come first.
+                    window.scrolls_by_key.pressed.insert(0, by_key.clone());
+                }
+            });
+        }
+        window.on_key_event(move |event: &KeyDownEvent, phase, window, _| {
+            if phase == DispatchPhase::Bubble && KeyScroll::of(&event.keystroke).is_some() {
+                window.scrolls_by_key.around.push(by_key.clone());
+            }
+        });
+    }
+
     /// Paints them over the content, and hears the pointer on them.
     pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
         let view = window.current_view();
@@ -926,21 +984,38 @@ impl Target {
             }
             Part::Thumb => return,
         };
+        let to = self.bound_for(bar.offset);
+        self.go(bar.offset, (to + by).clamp(0., bar.max), false, window, cx);
+    }
+
+    /// Where it is on its way to, or else `at`, where it is.
+    fn bound_for(&self, at: f32) -> f32 {
         let glide = self.state.borrow().glide;
-        let (from, to) = glide.map_or((bar.offset, bar.offset), |glide| (bar.offset, glide.to));
-        let to = (to + by).clamp(0., bar.max);
+        glide
+            .filter(|glide| glide.axis == self.axis)
+            .map_or(at, |glide| glide.to)
+    }
+
+    /// Scrolls it there smoothly, or at once with less motion.
+    fn go(&self, from: f32, to: f32, to_end: bool, window: &mut Window, cx: &mut App) {
+        let glide = self.state.borrow().glide;
         if cx.reduce_motion() {
-            return self.scroll_to(to, window, cx);
+            self.scroll_to(to, window, cx);
+            if to_end {
+                self.clone().settle_at_end(window, ENDS);
+            }
+            return;
         }
         self.state.borrow_mut().glide = Some(Glide {
             axis: self.axis,
+            to_end,
             from,
             to,
             since: Instant::now(),
             // Chromium's: the root of the distance, in sixtieths of a second, to 0.72s.
             takes: Duration::from_secs_f32(((to - from).abs().sqrt() / 60.).min(0.72)),
         });
-        if glide.is_none() {
+        if glide.is_none_or(|glide| glide.axis != self.axis) {
             self.clone().glide(window);
         }
     }
@@ -961,8 +1036,30 @@ impl Target {
             );
             if along >= 1. {
                 self.state.borrow_mut().glide = None;
+                if glide.to_end {
+                    self.settle_at_end(window, ENDS);
+                }
             } else {
                 self.glide(window);
+            }
+        });
+    }
+
+    /// Goes on to the end as what comes into view there says how far it is, `times` frames at the most.
+    fn settle_at_end(self, window: &mut Window, times: usize) {
+        if times == 0 {
+            return;
+        }
+        window.on_next_frame(move |window, cx| {
+            let state = self.state.borrow();
+            let Some(reach) = state.reach.filter(|_| state.glide.is_none()) else {
+                return;
+            };
+            drop(state);
+            let max = f32::from(reach.max.along(self.axis));
+            if max + f32::from(self.scrolls.offset().along(self.axis)) > 0.5 {
+                self.scroll_to(max, window, cx);
+                self.settle_at_end(window, times - 1);
             }
         });
     }
@@ -1014,6 +1111,168 @@ impl Target {
             .apply_along(self.axis, |_| px(-offset));
         self.scrolls.scroll_to(to, window, cx);
         cx.notify(self.view);
+    }
+}
+
+/// How many frames a list may take to say where its end is, once it is shown there.
+const ENDS: usize = 8;
+
+/// How a key scrolls a box: which way, and whether forward.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct KeyScroll {
+    axis: Axis,
+    by: KeyStep,
+    forward: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyStep {
+    Line,
+    Page,
+    End,
+}
+
+impl KeyScroll {
+    /// As Chromium's `MapKeyCodeForScroll` has it, and a Mac's Command with an arrow.
+    fn of(keystroke: &Keystroke) -> Option<KeyScroll> {
+        let with = keystroke.modifiers;
+        let (axis, by, forward) = match keystroke.key.as_str() {
+            "up" => (Axis::Vertical, KeyStep::Line, false),
+            "down" => (Axis::Vertical, KeyStep::Line, true),
+            "left" => (Axis::Horizontal, KeyStep::Line, false),
+            "right" => (Axis::Horizontal, KeyStep::Line, true),
+            "pageup" => (Axis::Vertical, KeyStep::Page, false),
+            "pagedown" => (Axis::Vertical, KeyStep::Page, true),
+            "home" => (Axis::Vertical, KeyStep::End, false),
+            "end" => (Axis::Vertical, KeyStep::End, true),
+            // With Shift it goes back.
+            "space" => {
+                let alone = Modifiers {
+                    shift: false,
+                    ..with
+                };
+                return (!alone.modified()).then_some(KeyScroll {
+                    axis: Axis::Vertical,
+                    by: KeyStep::Page,
+                    forward: !with.shift,
+                });
+            }
+            _ => return None,
+        };
+        let upright = axis == Axis::Vertical && by == KeyStep::Line;
+        let mac = cfg!(target_os = "macos") && upright && !with.shift && !with.control;
+        let by = match (with.alt, with.platform) {
+            (false, false) => by,
+            (true, false) if mac => KeyStep::Page,
+            (false, true) if mac => KeyStep::End,
+            _ => return None,
+        };
+        let held = with.shift || with.control && by != KeyStep::End;
+        (!held).then_some(KeyScroll { axis, by, forward })
+    }
+}
+
+/// A box that the keys scroll.
+#[derive(Clone)]
+struct ScrolledByKey {
+    scrolls: Rc<dyn Scrolls>,
+    /// Its scrollbars', gone with it.
+    state: Weak<RefCell<ScrollbarState>>,
+    view: EntityId,
+}
+
+impl ScrolledByKey {
+    /// Whether it had any further to go that way, and so went.
+    fn scroll(&self, key: KeyScroll, window: &mut Window, cx: &mut App) -> bool {
+        let Some(state) = self.state.upgrade() else {
+            return false;
+        };
+        let Some(reach) = state.borrow().reach else {
+            return false;
+        };
+        let target = Target {
+            scrolls: self.scrolls.clone(),
+            state,
+            view: self.view,
+            axis: key.axis,
+        };
+        let max = f32::from(reach.max.along(key.axis));
+        let at = -f32::from(self.scrolls.offset().along(key.axis));
+        let from = target.bound_for(at);
+        let by = match key.by {
+            KeyStep::Line => LINE,
+            KeyStep::Page => reach.look.page(f32::from(reach.visible.along(key.axis))),
+            KeyStep::End => max,
+        };
+        let to = match key.forward {
+            true => (from + by).min(max),
+            false => (from - by).max(0.),
+        };
+        // Held down at its end, it keeps the key from what is around it until it has got there.
+        if to == from {
+            return from != at;
+        }
+        let to_end = key.forward && key.by == KeyStep::End;
+        target.go(at, to, to_end, window, cx);
+        true
+    }
+}
+
+/// The boxes a window's keys may scroll, the innermost first.
+#[derive(Default)]
+pub(crate) struct ScrollsByKey {
+    /// Those around the focus, as the key now dispatched meets them.
+    around: SmallVec<[ScrolledByKey; 4]>,
+    /// Those the pointer was last pressed in, and the focus's moves counted once it had been.
+    pressed: SmallVec<[ScrolledByKey; 4]>,
+    moves: u64,
+    /// Whether the key presses what has the focus, as Space does a button.
+    presses: bool,
+}
+
+impl ScrollsByKey {
+    pub(crate) fn key_starts(&mut self) {
+        self.around.clear();
+        self.presses = false;
+    }
+
+    pub(crate) fn presses(&mut self) {
+        self.presses = true;
+    }
+
+    pub(crate) fn press_starts(&mut self) {
+        self.pressed.clear();
+    }
+
+    pub(crate) fn pressed(&mut self, moves: u64) {
+        self.moves = moves;
+    }
+}
+
+impl Window {
+    /// Scrolls by a key nothing has taken: the innermost box around the focus that can go that way, or around where the
+    /// pointer was pressed, where the focus hasn't moved since. Whether any did.
+    pub(crate) fn scroll_by_key(
+        &mut self,
+        event: &KeyDownEvent,
+        types: bool,
+        cx: &mut App,
+    ) -> bool {
+        let Some(key) = KeyScroll::of(&event.keystroke) else {
+            return false;
+        };
+        let presses = self.scrolls_by_key.presses && event.keystroke.key == "space";
+        // In what is typed in, the keys but Page Up and Page Down move its caret, or are typed.
+        if presses || types && !matches!(event.keystroke.key.as_str(), "pageup" | "pagedown") {
+            return false;
+        }
+        let scrolls = &self.scrolls_by_key;
+        let pressed = (self.focus_generation == scrolls.moves).then_some(&scrolls.pressed);
+        let boxes: SmallVec<[ScrolledByKey; 8]> = (pressed.into_iter().flatten())
+            .chain(&scrolls.around)
+            .cloned()
+            .collect();
+        boxes.iter().any(|it| it.scroll(key, self, cx))
     }
 }
 
@@ -1141,7 +1400,9 @@ impl Element for ScrollbarsOver {
                 offset: self.scrolling.offset,
                 scroll_to: self.scroll_to.clone(),
             };
-            drawn.paint(Rc::new(asked), window, cx);
+            let asked = Rc::new(asked);
+            drawn.hear_keys(asked.clone(), None, window);
+            drawn.paint(asked, window, cx);
         }
     }
 }
@@ -1290,6 +1551,36 @@ mod tests {
         let range = |at: usize| handles[at].max_offset();
         assert_eq!(range(0), point(px(0.), px(0.)));
         assert_eq!(range(1), point(px(30.), px(0.)));
+    }
+
+    /// What lies over a box and its padding makes nothing to scroll to; what reaches past it does, as far as it goes.
+    #[crate::test]
+    fn what_is_out_of_the_flow_adds_no_padding(cx: &mut TestAppContext) {
+        let (fits, past) = (ScrollHandle::new(), ScrollHandle::new());
+        let boxes = {
+            let (fits, past) = (fits.clone(), past.clone());
+            move || {
+                let over = || div().absolute().top_0().left_0();
+                let scroller = |handle: &ScrollHandle, name: &'static str, tall: f32| {
+                    div()
+                        .id(name)
+                        .relative()
+                        .size(px(100.))
+                        .p(px(20.))
+                        .overflow_scroll()
+                        .track_scroll(handle)
+                        .child(over().w_full().h(px(tall)))
+                        .child(div().h(px(30.)))
+                };
+                div()
+                    .child(scroller(&fits, "fits", 100.))
+                    .child(scroller(&past, "past", 130.))
+                    .into_any_element()
+            }
+        };
+        shown(ScrollbarLook::Overlay, cx, boxes);
+        assert_eq!(Point::from(fits.max_offset()), at(0., 0.));
+        assert_eq!(Point::from(past.max_offset()), at(0., 30.));
     }
 
     /// `scrollbar-gutter: stable both-edges` keeps its room either side though nothing overflows, and though no
@@ -1499,5 +1790,151 @@ mod tests {
         assert!(at(625) > 0.4 && at(625) < 0.6);
         assert_eq!(shown.alpha(now + Duration::from_secs(9), true), 1.);
         assert_eq!(Shown::default().alpha(now, true), 0.);
+    }
+
+    fn key(cx: &mut VisualTestContext, keys: &str) {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    /// The keys scroll the box the focus is in, as far as each goes in Chromium, and what is around it once it is at its
+    /// end; what takes the key keeps it.
+    #[crate::test]
+    fn the_keys_scroll_the_box_the_focus_is_in(cx: &mut TestAppContext) {
+        let (outer, inner) = (ScrollHandle::new(), ScrollHandle::new());
+        let (part, taker) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let shows = {
+            let (outer, inner) = (outer.clone(), inner.clone());
+            let (part, taker) = (part.clone(), taker.clone());
+            move || {
+                let inside = div()
+                    .id("inner")
+                    .h(px(100.))
+                    .overflow_y_scroll()
+                    .track_scroll(&inner)
+                    .child(div().track_focus(&part).h(px(300.)));
+                let takes = div()
+                    .track_focus(&taker)
+                    .on_key_down(|_, _, cx| cx.stop_propagation());
+                div()
+                    .id("outer")
+                    .size(px(200.))
+                    .overflow_y_scroll()
+                    .track_scroll(&outer)
+                    .child(inside)
+                    .child(takes)
+                    .child(div().h(px(900.)))
+                    .into_any_element()
+            }
+        };
+        let cx = shown(ScrollbarLook::Classic, cx, shows);
+        let at = |handle: &ScrollHandle| -f32::from(handle.offset().y);
+        cx.update(|window, cx| part.focus(window, cx));
+        cx.run_until_parked();
+        for (keys, to) in [
+            ("down", 40.),
+            ("down", 80.),
+            ("up", 40.),
+            ("pagedown", 127.5),
+            ("space", 200.),
+            ("shift-space", 112.5),
+            ("home", 0.),
+            ("end", 200.),
+        ] {
+            key(cx, keys);
+            assert_eq!((at(&inner), at(&outer)), (to, 0.), "{keys}");
+        }
+        // With a key of its own held, it is another key.
+        key(cx, "shift-up");
+        assert_eq!(at(&inner), 200.);
+        key(cx, "down");
+        assert_eq!((at(&inner), at(&outer)), (200., 40.));
+        cx.update(|window, cx| taker.focus(window, cx));
+        key(cx, "end");
+        assert_eq!(at(&outer), 40.);
+    }
+
+    /// With the focus elsewhere, the keys scroll the box pressed last, until the focus moves; and Space presses a
+    /// button before it scrolls.
+    #[crate::test]
+    fn the_keys_scroll_the_box_pressed_last(cx: &mut TestAppContext) {
+        let (list, pressed) = (ScrollHandle::new(), Rc::new(Cell::new(0)));
+        let (elsewhere, button) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let shows = {
+            let (list, pressed) = (list.clone(), pressed.clone());
+            let (elsewhere, button) = (elsewhere.clone(), button.clone());
+            move || {
+                let pressed = pressed.clone();
+                let button = div()
+                    .id("button")
+                    .track_focus(&button)
+                    .size(px(20.))
+                    .on_click(move |_, _, _| pressed.set(pressed.get() + 1));
+                div()
+                    .child(div().track_focus(&elsewhere).size(px(20.)))
+                    .child(
+                        div()
+                            .id("list")
+                            .size(px(100.))
+                            .overflow_y_scroll()
+                            .track_scroll(&list)
+                            .child(button)
+                            .child(div().h(px(400.))),
+                    )
+                    .into_any_element()
+            }
+        };
+        let cx = shown(ScrollbarLook::Hidden, cx, shows);
+        let at_list = |list: &ScrollHandle| -f32::from(list.offset().y);
+        cx.update(|window, cx| elsewhere.focus(window, cx));
+        key(cx, "down");
+        assert_eq!(at_list(&list), 0.);
+        cx.simulate_click(at(50., 80.), Modifiers::default());
+        key(cx, "down");
+        assert_eq!(at_list(&list), 40.);
+        key(cx, "home");
+        cx.update(|window, cx| button.focus(window, cx));
+        key(cx, "space");
+        assert_eq!(at_list(&list), 0.);
+        key(cx, "end");
+        assert_eq!(at_list(&list), 320.);
+        cx.update(|window, cx| elsewhere.focus(window, cx));
+        key(cx, "home");
+        assert_eq!(at_list(&list), 320.);
+    }
+
+    /// A list goes to its end though it has guessed where that is.
+    #[crate::test]
+    fn the_end_key_takes_a_list_to_its_end(cx: &mut TestAppContext) {
+        let state = ListState::new(100, ListAlignment::Top, px(0.));
+        let part = cx.update(|cx| cx.focus_handle());
+        let shows = {
+            let (state, part) = (state.clone(), part.clone());
+            move || {
+                let rows = list(state.clone(), |at, _, _| {
+                    let tall = if at < 5 { 20. } else { 60. };
+                    div().h(px(tall)).w_full().into_any_element()
+                });
+                div()
+                    .track_focus(&part)
+                    .size(px(200.))
+                    .child(rows.size_full())
+                    .into_any_element()
+            }
+        };
+        let cx = shown(ScrollbarLook::Classic, cx, shows);
+        cx.update(|window, cx| part.focus(window, cx));
+        key(cx, "end");
+        for _ in 0..ENDS {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+            });
+            cx.run_until_parked();
+        }
+        let top = state.logical_scroll_top();
+        assert_eq!(top.item_ix, 96, "{top:?}");
+        key(cx, "home");
+        assert_eq!(state.logical_scroll_top().item_ix, 0);
     }
 }

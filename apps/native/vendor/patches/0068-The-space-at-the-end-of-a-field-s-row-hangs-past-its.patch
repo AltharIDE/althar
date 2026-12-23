@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 17:02:37 +0000
-Subject: [PATCH 68/85] The space at the end of a field's row hangs past its
+Subject: [PATCH] The space at the end of a field's row hangs past its
  edge
 
 A text area counted the space after a word in the word's width, so a word that
