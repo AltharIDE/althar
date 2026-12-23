@@ -6,11 +6,10 @@
 //!
 //! What it doesn't do as the web does:
 //!
-//! - The pill and the card reshape into each other through the kit's `edge_morph`, on an edge of the pill's own: the
-//!   web's edge is the composer's, so what else floats there glides too, which here it doesn't. Folding back, what only
-//!   the card has (its titles, where each stands) goes at once: only the pill has a still copy to fade from.
+//! - The pill and the card reshape into each other through the kit's `edge_morph`, on an edge of the pill's own, which
+//!   tells the composer's (`edge_held`) as it changes: what else floats there glides, and the notice comes and goes.
 //! - The web reads a piece's text size as drawn from its box over its whole-pixel height; the pill's words are given
-//!   that size here ([`PILL_WORDS`]), so they open into the card's as the web's do, and fold back a hair off them.
+//!   that size here ([`PILL_READ`]), so they open into the card's and fold back a hair off them, as the web's do.
 //! - The tokens keep to one line, and those with no room are marked `data-cut` and wait in the card, with "…" after
 //!   the last that fits. The web reads which wrapped past the line from the page; here it is read from the frame
 //!   where all of them are laid out, once for a set of rows ([`Cut`]), so a pill that is given more room later keeps
@@ -34,11 +33,11 @@ use althar_kit::{
     },
     motion::{
         MOVE,
-        edge_morph::{Edge, edge_morph},
+        edge_morph::{Edge, edge_around, edge_morph},
         reduced_motion,
     },
     observe::{Observe as _, ObservePart as _},
-    primitives::{LiveDot, Pressable, VisuallyHidden},
+    primitives::{LiveDot, Pressable, VisuallyHidden, provided},
 };
 use althar_words::words;
 use gpui_kit::{
@@ -49,6 +48,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, size,
 };
 use serde::Deserialize;
+
+use crate::composer::NoticeLeft;
 
 static STYLES: Module = Module::new("composer/MergingPill/MergingPill.module.css");
 
@@ -64,14 +65,17 @@ const ONE_ROW: f32 = 30.;
 /// The pill's text size (`.pill`), and the card's (`.card`): a mark's, which meets its match by centres.
 const PILL_FONT: f32 = 11.5;
 const CARD_FONT: f32 = 12.5;
-/// The pill's words as the web reads them drawn: their size by their line's height (1.45 of it) over that height in
-/// whole pixels, as `shootEdge` has it of an inline box.
-const PILL_WORDS: f32 = PILL_FONT * (PILL_FONT * 1.45) / 17.;
+/// The share of their size the web reads words drawn at, in the pill and in the card: their line's height (1.45 of
+/// their size) over that height in whole pixels, as `shootEdge` has it of an inline box.
+const PILL_READ: f32 = PILL_FONT * 1.45 / 17.;
+const CARD_READ: f32 = CARD_FONT * 1.45 / 18.;
 
 /// A piece of the kit's CSS engine named as the web names it, inside what moves it, so it is read where it is drawn.
-/// The card's are named and the pill's aren't: the capture knows a part by its name alone, and would read the pill's
-/// name and the card's as one that jumped.
-struct Named(Stateful<Div>, Option<&'static str>);
+/// A part of the pill's is another than the card's of its name: the capture would read the two as one that jumped.
+struct Named(Stateful<Div>, Option<Part>);
+
+/// What a part is named, and whether it is the card's.
+type Part = (&'static str, bool);
 
 impl Styled for Named {
     fn style(&mut self) -> &mut StyleRefinement {
@@ -84,7 +88,8 @@ impl IntoElement for Named {
 
     fn into_element(self) -> AnyElement {
         match self.1 {
-            Some(name) => self.0.sized_part(name).into_any_element(),
+            Some((name, true)) => self.0.sized_part(name).into_any_element(),
+            Some((name, false)) => self.0.shaped_part(name, "pill", None).into_any_element(),
             None => self.0.into_any_element(),
         }
     }
@@ -98,19 +103,25 @@ fn piece(
     key: String,
     center: bool,
     font: f32,
-    part: Option<&'static str>,
+    part: Option<Part>,
 ) -> El {
     let edge = edge.clone();
+    let read = match (center, font == CARD_FONT) {
+        (true, _) => 1.,
+        (_, true) => CARD_READ,
+        (_, false) => PILL_READ,
+    };
     el.on(div().id((id.clone(), key.clone())))
         .finish(move |host| {
             edge.piece(key, center, px(font), Named(host, part))
+                .read_at(read)
                 .into_any_element()
         })
 }
 
 /// What only one shape has (`data-m-in`): it fades in once what travels has all but landed.
 fn fresh(el: El, edge: &Edge, id: &ElementId, key: String, part: &'static str) -> El {
-    let part = Some(part);
+    let part = Some((part, true));
     let edge = edge.clone();
     el.on(div().id((id.clone(), key.clone())))
         .finish(move |host| edge.fresh(key, Named(host, part)))
@@ -124,7 +135,7 @@ fn reshaping(
     key: String,
     read: Entity<Read>,
     turned: bool,
-    named: bool,
+    card: bool,
 ) -> El {
     let edge = edge.clone();
     el.on(div().id((id.clone(), "surface")))
@@ -136,7 +147,7 @@ fn reshaping(
                 probe: None,
                 read,
                 turned,
-                named,
+                card,
             }
             .into_any_element()
         })
@@ -158,8 +169,8 @@ struct SurfaceRead {
     read: Entity<Read>,
     /// The shape changed this frame.
     turned: bool,
-    /// Whether it is read: the card's is ([`Named`]).
-    named: bool,
+    /// Whether it is the card's ([`Named`]).
+    card: bool,
 }
 
 impl Element for SurfaceRead {
@@ -196,7 +207,7 @@ impl Element for SurfaceRead {
         let now = cx.background_executor().now();
         let travel = !reduced_motion(cx);
         let turned = self.turned;
-        let drawn = self.read.update(cx, |read, _| {
+        let (drawn, plays) = self.read.update(cx, |read, _| {
             if turned {
                 read.from = read.shown.filter(|_| travel).map(|shown| (shown, now));
             }
@@ -218,12 +229,9 @@ impl Element for SurfaceRead {
             }
             let drawn = between.unwrap_or(bounds);
             read.shown = Some(drawn);
-            drawn
+            (drawn, read.from.is_some())
         });
         self.surface.prepaint(window, cx);
-        if !self.named {
-            return;
-        }
         // Laid out in the window rather than moved there, as GPUI moves an element by whole pixels.
         let mut probe = div()
             .size_full()
@@ -234,7 +242,11 @@ impl Element for SurfaceRead {
                     .top(drawn.origin.y)
                     .w(drawn.size.width)
                     .h(drawn.size.height)
-                    .sized_part("surface"),
+                    .shaped_part(
+                        "surface",
+                        if self.card { "card" } else { "pill" },
+                        Some(plays),
+                    ),
             )
             .into_any_element();
         probe.prepaint_as_root(
@@ -499,8 +511,8 @@ impl RenderOnce for MergingPill {
                 &id,
                 format!("{own}name"),
                 false,
-                if open { CARD_FONT } else { PILL_WORDS },
-                open.then_some("name"),
+                if open { CARD_FONT } else { PILL_FONT },
+                Some(("name", open)),
             )
         };
         let surface = || {
@@ -599,7 +611,7 @@ impl RenderOnce for MergingPill {
                         format!("{own}mark-{}", row.key),
                         true,
                         CARD_FONT,
-                        Some("rowMark"),
+                        Some(("rowMark", true)),
                     ),
                     el(&STYLES, "rowName").tag("span").child(piece(
                         El::new()
@@ -612,7 +624,7 @@ impl RenderOnce for MergingPill {
                         format!("{own}label-{}", row.key),
                         false,
                         CARD_FONT,
-                        Some("number"),
+                        Some(("number", true)),
                     )),
                 ];
                 if !row.title.is_empty() {
@@ -762,7 +774,11 @@ impl RenderOnce for MergingPill {
             .child(head)
             .child(list)
             .element(measure);
-        edge.scope(card).into_any_element()
+        // Folded back, a still copy of it fades where it was, what moved on into the pill hidden in it.
+        let still = move |here: &HashSet<SharedString>, _: &mut Window, _: &mut App| {
+            still_card(&id, &rows, branch.as_ref(), leaving, shown, here)
+        };
+        edge.scope(edge.ghost(still, card)).into_any_element()
     }
 }
 
@@ -901,8 +917,8 @@ impl MergingPill {
                                 &id,
                                 format!("{own}label-{}", row.key),
                                 false,
-                                PILL_WORDS,
-                                None,
+                                PILL_FONT,
+                                Some(("label", false)),
                             ),
                         }
                     })
@@ -968,6 +984,98 @@ impl MergingPill {
         };
         edge.scope(edge.ghost(still, pill)).into_any_element()
     }
+}
+
+/// The card as it stood, still: nothing of it takes a press, and what is `here` on the edge yet is hidden.
+fn still_card(
+    id: &ElementId,
+    rows: &[MergingRow],
+    branch: Option<&SharedString>,
+    leaving: bool,
+    room: f32,
+    here: &HashSet<SharedString>,
+) -> AnyElement {
+    let t = &words().kit.composer.merging_pill;
+    let own = format!("{:?}", id);
+    let hidden = |el: El, key: String| match here.contains(key.as_str()) {
+        true => el.style("visibility", "hidden"),
+        false => el,
+    };
+    let mut name =
+        el(&STYLES, "name")
+            .tag("span")
+            .text(if branch.is_none() { t.merging } else { t.into });
+    if let Some(branch) = branch {
+        name = name.child(el(&STYLES, "mono").tag("span").text(format!(" {branch}")));
+    }
+    let head = el(&STYLES, "head")
+        .tag("button")
+        .attr("type", "button")
+        .child(hidden(name, format!("{own}name")))
+        .child(
+            el(&STYLES, "fold").tag("span").child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::ChevronD).size(12.)),
+            ),
+        );
+    let items = rows.iter().map(|row| {
+        let link = row.url.as_ref().is_some_and(|url| safe_href(url).is_some());
+        let note = if row.trouble() {
+            &row.reason
+        } else {
+            &row.once
+        };
+        let body = el(&STYLES, if link { "row link" } else { "row" })
+            .tag(if link { "a" } else { "div" })
+            .child(hidden(
+                el(&STYLES, "rowMark")
+                    .tag("span")
+                    .child(mark(row, id, "still-row")),
+                format!("{own}mark-{}", row.key),
+            ))
+            .child(
+                el(&STYLES, "rowName")
+                    .tag("span")
+                    .child(hidden(
+                        El::new()
+                            .class(&STYLES, "number")
+                            .when(row.url.is_none(), |e| e.class(&STYLES, "unnumbered"))
+                            .tag("span")
+                            .text(row.label.clone()),
+                        format!("{own}label-{}", row.key),
+                    ))
+                    .when(!row.title.is_empty(), |e| {
+                        e.child(el(&STYLES, "title").tag("span").text(row.title.clone()))
+                    }),
+            )
+            .child(el(&STYLES, "state").tag("span").text(row.said()))
+            .when_some(note.as_ref().filter(|note| !note.is_empty()), |e, note| {
+                e.child(el(&STYLES, "note").tag("span").text(sentence(note)))
+            });
+        let mut item = El::new().tag("li");
+        if let Some(tone) = row.tone() {
+            item = item.class(&STYLES, tone);
+        }
+        item.child(body)
+    });
+    el(&STYLES, "card")
+        .when(leaving, |e| e.class(&STYLES, "going"))
+        .tag("section")
+        .when(!room.is_nan(), |e| {
+            e.style("--rows-room", format!("{room}px"))
+        })
+        .on(div().id((id.clone(), "still-card")))
+        .finish(|card| card.part("card").into_any_element())
+        .child(hidden(
+            el(&STYLES, "surface")
+                .tag("span")
+                .attr("aria-hidden", "true"),
+            own.clone(),
+        ))
+        .child(head)
+        .child(el(&STYLES, "rows").tag("ol").children(items))
+        .into_any_element()
 }
 
 /// The folded pill as it stood, still: nothing of it takes a press, and what is `here` on the edge yet is hidden.
@@ -1057,7 +1165,7 @@ impl MergingBack {
 }
 
 impl RenderOnce for MergingBack {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.composer.merging_pill;
         let back = self.rows.iter().find(|row| {
             row.trouble() && row.reason.as_ref().is_some_and(|reason| !reason.is_empty())
@@ -1073,10 +1181,24 @@ impl RenderOnce for MergingBack {
                 t.stood_at(back.state.text(merge_line_text()))
             },
         );
-        el(&STYLES, "backLine")
-            .child(el(&STYLES, "backWho").tag("span").text(line))
-            .text(format!(" {}", sentence(&reason)))
-            .into_any_element()
+        let said = format!(" {}", sentence(&reason));
+        let drawn = move || {
+            el(&STYLES, "backLine")
+                .child(el(&STYLES, "backWho").tag("span").text(line.clone()))
+                .text(said.clone())
+        };
+        // As the pill opens it goes from a still copy of the notice; as it folds, it fades back in.
+        if let Some(left) = provided::<NoticeLeft>() {
+            let drawn = drawn.clone();
+            left.leave(move || drawn().into_any_element());
+        }
+        match edge_around(cx) {
+            Some(edge) => drawn()
+                .on(div().id("merging-back"))
+                .finish(move |line| edge.fresh("merging-back", line))
+                .into_any_element(),
+            None => drawn().into_any_element(),
+        }
     }
 }
 
