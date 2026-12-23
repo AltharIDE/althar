@@ -1384,6 +1384,7 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
         !near(moves.opacity, first.opacity)
             || !near(moves.scale, first.scale)
             || !near(moves.turns, first.turns)
+            || !near(moves.left, first.left)
             || (moves.shift.iter().zip(first.shift)).any(|(one, two)| !near(*one, two))
     });
     let (_, row) = said.first()?;
@@ -1592,6 +1593,36 @@ mod tests {
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
+    }
+
+    /// An element whose `left` eases is moving of itself, as its offset is: the web lists a switch's thumb.
+    #[test]
+    fn an_eased_left_is_a_move() {
+        use althar_kit::observe::Moves;
+
+        let row = |left: f32| Row {
+            bounds: Bounds::default(),
+            opacity: 1.,
+            looped: None,
+            colours: None,
+            alias: None,
+            laid: Bounds::default(),
+            moves: Some(Moves {
+                left,
+                ran: true,
+                ..Default::default()
+            }),
+            styled: false,
+        };
+        let (still, gone, same) = (row(0.), row(8.), row(0.));
+        assert_eq!(
+            super::moves_as_styled(&[(&still, None), (&gone, None)], false),
+            Some(true)
+        );
+        assert_eq!(
+            super::moves_as_styled(&[(&still, None), (&same, None)], false),
+            Some(false)
+        );
     }
 
     /// What a growing box pushes down is carried by layout, and isn't listed as moving, as the web lists only what

@@ -234,6 +234,13 @@ mod tests {
         hover(on, cx);
         after(Duration::from_millis(400), cx);
         assert!(!peeks(cx), "open beside, it shows none");
+        // Left while it was open beside, it shows none once another is open there.
+        hover(off, cx);
+        after(Duration::from_millis(400), cx);
+        *opened.borrow_mut() = None;
+        cx.update(|window, _| window.refresh());
+        after(Duration::from_millis(400), cx);
+        assert!(!peeks(cx), "left, it isn't wanted any more");
     }
 
     const FILE: &str = r#"{ "kind": "file", "name": "src/a.ts:22-33", "path": "src/a.ts", "byName": false,
