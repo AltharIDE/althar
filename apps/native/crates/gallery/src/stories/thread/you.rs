@@ -40,9 +40,7 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     if let Some(at) = props.str("at") {
         you = you.at(at.to_owned());
     }
-    if let Some(unfurl) = props.node("unfurl") {
-        you = you.unfurl(unfurl);
-    }
+    you = you.unfurl(props.nodes("unfurl"));
     if let Some(comments) = props.node("comments") {
         you = you.comments(comments);
     }
