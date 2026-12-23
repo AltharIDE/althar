@@ -374,6 +374,15 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   look as it stands (`workflow/tasks/automationEvents.ts`), with what each
   automation has seen kept by it (`automation_seen`). Comments are read only
   on the pull requests updated since the last look.
+- **Built: filters.** An event can be narrowed by what it has, each filter a
+  field, how it is compared (contains, doesn't contain, is, isn't, matches a
+  regular expression, in any case) and with what; all of them must hold. A
+  pull request has its title, author, branch and target branch, and with
+  failing checks a check's name, with a comment its words and who wrote it;
+  an issue its title and labels. An issue's label can be compared by a part
+  of it or a pattern too, read of each open issue then, as trackers search
+  labels only by name. Not narrowed yet: a pull request by its labels, which
+  no listing says; the default branch's new commits; a review at a time.
 - **Not its own echo.** Runs act with the person's own token, so "ignore our
   bot" can't work. Althar keeps what it did outward, in three places today:
   receipts for opening, marking ready, merging, closing and replying, and

@@ -1,4 +1,12 @@
-import { BRANCH_EVENTS, ISSUE_EVENTS, PULL_REQUEST_EVENTS } from '@althar/contracts'
+import {
+  BRANCH_EVENTS,
+  EventFilter,
+  FILTER_FIELDS,
+  FILTER_MATCHES,
+  ISSUE_EVENTS,
+  LABEL_MATCHES,
+  PULL_REQUEST_EVENTS,
+} from '@althar/contracts'
 import { Schema } from 'effect'
 
 import { StepPick } from '../workflow/plans/stepPick'
@@ -20,18 +28,26 @@ export const When = Schema.Struct({
   nth_weekday: Schema.optional(Schema.Struct({ nth: Schema.Literals(NTH_NAMES), weekday: Schema.Literals(DAY_NAMES) })),
   on: Schema.optional(Schema.Literals(EVENTS)),
   label: Schema.optional(Schema.String),
+  label_match: Schema.optional(Schema.Literals(LABEL_MATCHES)),
+  only: Schema.optional(Schema.Array(EventFilter)),
 })
 
 /** What the coordinator is told when what it said isn't a schedule. */
 export const WHEN_REFUSED =
-  'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day); as every_hour_at, the minutes past the hour; as monthly, day_of_month (1 to 31, or -1 for the last day) or nth_weekday ({ nth: "first", weekday: "monday" }, nth first to fourth or last) with at, and no days; or as on, an event (on issueLabeled with its label). Only one of them.'
+  'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day); as every_hour_at, the minutes past the hour; as monthly, day_of_month (1 to 31, or -1 for the last day) or nth_weekday ({ nth: "first", weekday: "monday" }, nth first to fourth or last) with at, and no days; or as on, an event (on issueLabeled with its label), narrowed with only by what that event has. Only one of them.'
 
 /** What it said as a schedule, still to be decoded (null where it said more than one way, a monthly one with days of the week or two monthly ones, which is ambiguous). */
 export const askedSchedule = (when: typeof When.Type): unknown => {
   const at = /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? '')
   const kinds = [when.every_hour_at, when.day_of_month, when.nth_weekday, when.on].filter((one) => one !== undefined).length
   if (kinds > 1 || (kinds === 1 && when.days !== undefined)) return null
-  if (when.on !== undefined) return { every: when.on, ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}) }
+  if (when.on !== undefined)
+    return {
+      every: when.on,
+      ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}),
+      ...(when.on === 'issueLabeled' && when.label_match !== undefined ? { match: when.label_match } : {}),
+      ...(when.only === undefined || when.only.length === 0 ? {} : { only: when.only }),
+    }
   if (when.every_hour_at !== undefined) return { every: 'hour', minute: when.every_hour_at }
   if (when.day_of_month !== undefined) return { every: 'month', on: { day: when.day_of_month }, at }
   if (when.nth_weekday !== undefined) {
@@ -50,6 +66,30 @@ export const whenOn = {
       'Instead of a time, an event, looked for every few minutes, each run on one thing it happened to after it was turned on. Pull requests (anyone’s but those Althar’s tasks opened, while open): pullRequestOpened (ready for review, by anyone but you), reviewRequested (your review asked), pullRequestPushed, checksFailed, pullRequestConflicted, pullRequestApproved, changesRequested, pullRequestCommented, mentioned (you, in a comment), pullRequestMerged, pullRequestClosed (unmerged). The default branch: branchPushed, branchChecksFailed. Issues on the project’s trackers: issueOpened, issueAssigned (to you), issueLabeled (give label). Reviews only follow a pull request’s event.',
   },
   label: { type: 'string', description: 'For on: issueLabeled, the label, as the tracker names it.' },
+  label_match: {
+    type: 'string',
+    enum: [...LABEL_MATCHES],
+    description:
+      'How label is compared: is it (when left out), contains it, or matches it as a JavaScript regular expression. In any case.',
+  },
+  only: {
+    type: 'array',
+    description:
+      'With on: runs only where every one of these holds. Pull requests: title, author (login), source (its branch), target (the branch it goes into); for checksFailed and branchChecksFailed also check (a failed check’s name), for pullRequestCommented and mentioned also comment and commenter. Issues: title, label. branchPushed takes none.',
+    items: {
+      type: 'object',
+      properties: {
+        field: { type: 'string', enum: [...FILTER_FIELDS] },
+        match: {
+          type: 'string',
+          enum: [...FILTER_MATCHES],
+          description: 'excludes is doesn’t contain; matches takes a JavaScript regular expression. Any case.',
+        },
+        value: { type: 'string' },
+      },
+      required: ['field', 'match', 'value'],
+    },
+  },
 } as const
 
 const nthWeekday = { nth: { type: 'string', enum: [...NTH_NAMES] }, weekday: { type: 'string', enum: [...DAY_NAMES] } } as const

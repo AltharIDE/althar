@@ -56,6 +56,12 @@ export const shownAs = {
   paused: { state: 'paused', nextAt: null },
 } as const
 
+/** What changing one shows of it at once: the definition, and the number the runtime gives it, which a press after it is by. */
+export const definedAs = <D>(was: { readonly revision?: number | undefined }, definition: D) => ({
+  definition,
+  ...(was.revision === undefined ? {} : { revision: was.revision + 1 }),
+})
+
 export interface AutomationsModel {
   /** Null until it is read. */
   readonly snapshot: AutomationsSnapshot | null
@@ -124,7 +130,7 @@ export interface AutomationModel {
   /** Null until it is read. */
   readonly view: HeardAutomationView | null
   readonly error: string | null
-  /** Something asked of it is on its way. */
+  /** Something asked of it is on its way, short of a change, which shows at once and holds nothing. */
   readonly pending: boolean
   /** The whole of what it is, changed: its name, prompt, schedule, lead, work or limits. */
   readonly change: (definition: AutomationDefinition) => void
@@ -160,10 +166,12 @@ export const useAutomation = (automationId: string): AutomationModel => {
   const [pending, setPending] = useState(false)
   // Changes in the order they were made: only the latest failing reads again.
   const made = useRef(0)
-  // The definition last sent, kept over what is read until a read has it: a read already on its way when Done was pressed answers with
-  // what the automation was, and mustn't take the page back to it, or the label and the date apart, while the save is pending. It
-  // remembers the revision the page stood at, and how many writes of it are still on their way: once they are all done and a read is
-  // past that revision, whatever it says is the page's, a change made elsewhere since included.
+  // The last change on its way: what runs it waits for it, as leaving a field changes it in the press that turns it on.
+  const changing = useRef<Promise<unknown> | null>(null)
+  // The definition last sent, kept over what is read while it is saved: a read already on its way when Done was pressed answers with
+  // what the automation was, and mustn't take the page back to it, or the label and the date apart. It remembers the revision the
+  // page stood at, and how many writes of it are still on their way: once they are all done and what is read has it, or is past that
+  // revision (a change made elsewhere since), what is read is the page's.
   const [sent, setSent] = useState<{
     readonly definition: AutomationDefinition
     readonly revision: number
@@ -173,10 +181,12 @@ export const useAutomation = (automationId: string): AutomationModel => {
   const [scope, setScope] = useState<ReviewOptions | null>(null)
   const scopeWrite = useRef(0)
   const fresh = read.data?.automation ?? null
+  // Only once the writes are done: till then what the window keeps may be its own showing of them, which a late read writes over.
   const confirmed =
     fresh !== null &&
     sent !== null &&
-    (canonical(fresh.definition) === canonical(sent.definition) || (sent.open === 0 && (fresh.revision ?? 0) > sent.revision))
+    sent.open === 0 &&
+    (canonical(fresh.definition) === canonical(sent.definition) || (fresh.revision ?? 0) > sent.revision)
   const saved = fresh !== null && sent !== null && !confirmed ? editedBy(fresh, sent.definition) : fresh
   const view =
     saved !== null && saved.definition.work.kind === 'review' && scope !== null
@@ -188,7 +198,7 @@ export const useAutomation = (automationId: string): AutomationModel => {
           },
         }
       : saved
-  // A read has it: what it says is the page's again.
+  // What is read has it: what it says is the page's again.
   if (confirmed) setSent(null)
 
   /** Shows a change at once, as the window keeps the automation. */
@@ -204,13 +214,13 @@ export const useAutomation = (automationId: string): AutomationModel => {
   /**
    * Sends it. What it changes is read again as the feed says it changed; one
    * that couldn't be done, and is still the latest, says why, and reads again
-   * what the runtime kept: the page and the tab.
+   * what the runtime kept: the page and the tab. `holds`, its page's buttons wait for it.
    */
   const send = useCallback(
-    async (action: () => Promise<unknown>): Promise<boolean> => {
+    async (action: () => Promise<unknown>, holds = true): Promise<boolean> => {
       const at = ++made.current
       setError(null)
-      setPending(true)
+      if (holds) setPending(true)
       try {
         await action()
         return true
@@ -229,6 +239,10 @@ export const useAutomation = (automationId: string): AutomationModel => {
     [cache, automationId],
   )
 
+  /** The definition its page shows, by its number: with a change made in this same press, before the page has drawn it, the one that makes. */
+  const revisionShown = () =>
+    changing.current === null ? view?.revision : cache.getQueryData<AutomationSnapshot>(keys.automation(automationId))?.automation.revision
+
   return {
     view,
     error: error ?? (read.error === null ? null : failed(read.error)),
@@ -239,13 +253,17 @@ export const useAutomation = (automationId: string): AutomationModel => {
       const choice = scope !== null || options.requested !== previous.requested || options.pushes !== previous.pushes ? options : null
       const write = ++scopeWrite.current
       if (choice !== null) setScope(choice)
-      // Not written into the cache, which a read in flight would write over: kept beside it, until a read has it.
+      // Shown at once, in what the window keeps of it; and beside it until a read has it, as one already on its way would write over that.
+      shown((was) => ({ ...editedBy(was, definition), ...definedAs(was, definition) }))
       setSent((was) => ({
         definition,
         revision: was?.revision ?? view?.revision ?? 0,
         open: (was?.open ?? 0) + 1,
       }))
-      void send(() => client.changeAutomation({ automationId, definition })).then(async () => {
+      const change = client.changeAutomation({ automationId, definition })
+      changing.current = change
+      void send(() => change, false).then(async () => {
+        if (changing.current === change) changing.current = null
         setSent((was) => (was === null ? was : { ...was, open: Math.max(0, was.open - 1) }))
         if (choice === null || write !== scopeWrite.current) return
         await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
@@ -257,9 +275,12 @@ export const useAutomation = (automationId: string): AutomationModel => {
     },
     // As its page shows it (`revision`): one the coordinator changed since is refused, and read again.
     turnOn: () => {
-      const seen = view?.revision
+      const seen = revisionShown()
       shown((was) => ({ ...was, ...shownAs.on, pausedBy: null, pauseReason: null }))
-      void send(() => client.turnOnAutomation({ automationId, ...(seen === undefined ? {} : { revision: seen }) }))
+      void send(async () => {
+        await changing.current
+        return client.turnOnAutomation({ automationId, ...(seen === undefined ? {} : { revision: seen }) })
+      })
     },
     pause: () => {
       shown((was) => ({ ...was, ...shownAs.paused, pausedBy: 'person', pauseReason: null }))
@@ -267,8 +288,11 @@ export const useAutomation = (automationId: string): AutomationModel => {
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the run shows once the runtime has started it.
     runNow: () => {
-      const seen = view?.revision
-      void send(() => client.runAutomationNow({ automationId, ...(seen === undefined ? {} : { revision: seen }) }))
+      const seen = revisionShown()
+      void send(async () => {
+        await changing.current
+        return client.runAutomationNow({ automationId, ...(seen === undefined ? {} : { revision: seen }) })
+      })
     },
     setPostsReviews: (on) => {
       shown((was) => ({ ...was, postsReviews: on }))

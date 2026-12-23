@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
+import { FIELDS, LABEL_MATCHES, MATCHES, startsOf, TIMES } from '../../fixtures/work/automations'
 import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/world/models'
 import type { ModelInfo } from '../../primitives/Model/Model'
@@ -19,26 +20,23 @@ import {
   type AutomationPick,
   type AutomationTime,
 } from './AutomationCard'
+import type { AutomationFilter, AutomationLabel } from './AutomationWhen'
 
-const WHEN = [
-  { value: 'weekdays', label: 'Every weekday at 9:00' },
-  { value: 'daily', label: 'Every day at 9:00' },
-  { value: 'monday', label: 'Every Monday at 9:00' },
-  { value: 'friday', label: 'Every Friday at 16:00' },
-  { value: 'nightly', label: 'Every night at 2:00' },
-  { value: 'hourly', label: 'Every hour' },
-]
+const WHEN = startsOf()
 
-/** What it can run on, besides a time: each in its group, and one that asks for a label. */
-const EVENTS = [
-  { value: 'pullRequestOpened', label: 'When a pull request opens', group: 'Pull requests' },
-  { value: 'reviewRequested', label: 'When someone asks for my review', group: 'Pull requests' },
-  { value: 'checksFailed', label: 'When a pull request’s checks fail', group: 'Pull requests' },
-  { value: 'branchPushed', label: 'When the default branch gets new commits', group: 'Default branch' },
-  { value: 'branchChecksFailed', label: 'When the default branch’s checks fail', group: 'Default branch' },
-  { value: 'issueOpened', label: 'When an issue opens', group: 'Issues' },
-  { value: 'issueAssigned', label: 'When an issue is assigned to me', group: 'Issues' },
-] as const
+/** A schedule on the 31st of the month, beside the times offered. */
+const ON_THE_31ST = 'Monthly, on the 31st at 9:00'
+const WHEN_MONTHLY = startsOf([...TIMES, { value: 'month', label: ON_THE_31ST }])
+
+/** A pattern that doesn't read, as the window says it. */
+const wrong = ({ match, value }: AutomationLabel) => {
+  try {
+    if (match === 'matches') RegExp(value)
+    return undefined
+  } catch {
+    return 'This isn’t a valid regex'
+  }
+}
 
 const ENDS = [
   { value: 'none', label: 'Nothing leaves this Mac' },
@@ -89,10 +87,10 @@ function Card(props: Partial<AutomationCardProps>) {
   const [prompt, setPrompt] = useState(props.prompt ?? PROMPT)
   const [time, setTime] = useState<AutomationTime>({ days: [1, 2, 3, 4, 5], at: '09:00' })
   const [month, setMonth] = useState<AutomationMonth>({ on: { weekday: 1, nth: 1 }, at: '09:00' })
-  const own = WHEN.some((option) => option.value === when)
-    ? WHEN
+  const own = TIMES.some((option) => option.value === when)
+    ? TIMES
     : [
-        ...WHEN,
+        ...TIMES,
         {
           value: when,
           label:
@@ -106,7 +104,8 @@ function Card(props: Partial<AutomationCardProps>) {
       name="Nightly bump"
       project={PROJECT}
       stage="proposed"
-      when={own}
+      when={startsOf(own)}
+      whenWords={own.find((option) => option.value === when)?.label ?? when}
       next="tonight at 2:00"
       time={time}
       onTimeChange={(chosen) => {
@@ -155,6 +154,7 @@ const meta = {
     stage: 'proposed',
     when: WHEN,
     whenValue: 'nightly',
+    whenWords: 'Every night at 2:00',
     ends: ENDS,
     endsValue: 'draft',
     picker: () => 'Claude Opus 5',
@@ -290,8 +290,9 @@ export const MonthlyShortMonths: Story = {
   render: (args) => (
     <AutomationCard
       {...args}
-      when={[...WHEN, { value: 'month', label: 'Monthly, on the 31st at 9:00' }]}
+      when={WHEN_MONTHLY}
       whenValue="month"
+      whenWords={ON_THE_31ST}
       next="on 30 Apr at 9:00"
       whenNote="A month without a 31st runs on its last day."
       picker={() => 'Claude Opus 5'}
@@ -314,8 +315,9 @@ export const ChangedToMonthly: Story = {
       {...args}
       stage="changed"
       next="on 30 Apr at 9:00"
-      when={[...WHEN, { value: 'month', label: 'Monthly, on the 31st at 9:00' }]}
+      when={WHEN_MONTHLY}
       whenValue="month"
+      whenWords={ON_THE_31ST}
       whenWas="Every night at 2:00"
       whenNote="A month without a 31st runs on its last day."
       picker={() => 'Claude Opus 5'}
@@ -332,30 +334,42 @@ export const ChangedToMonthly: Story = {
   },
 }
 
-/** A card on times and events, as a consumer keeps it: when it runs, and the label one asks for. */
-function EventCard() {
+/** A card on times and events, as a consumer keeps it: when it runs, its label and what narrows it. */
+function EventCard({
+  value = 'nightly',
+  narrowed = [],
+  onTurnOn = fn(),
+}: {
+  value?: string
+  narrowed?: readonly AutomationFilter[]
+  onTurnOn?: () => void
+}) {
   const picker = usePicker()
-  const [when, setWhen] = useState('nightly')
-  const [label, setLabel] = useState('')
+  const [when, setWhen] = useState(value)
+  const [label, setLabel] = useState<AutomationLabel>({ match: 'is', value: 'bug' })
+  const [filters, setFilters] = useState(narrowed)
+  const event = !TIMES.some((option) => option.value === when)
   return (
     <AutomationCard
       name="Nightly bump"
       project={PROJECT}
       prompt={PROMPT}
       stage="proposed"
-      when={[
-        ...WHEN,
-        ...EVENTS,
-        ...(when === 'issueLabeled' ? [{ value: 'issueLabeled', label: `When an issue is labelled “${label}”`, group: 'Issues' }] : []),
-        { value: 'labelled', label: 'When an issue is labelled…', group: 'Issues', asks: 'label' },
-      ]}
+      when={WHEN}
       whenValue={when}
+      whenWords={when}
       onWhenChange={setWhen}
+      onStartChange={(start) => setWhen(WHEN.find((one) => one.value === start)?.choices[0]?.value ?? 'nightly')}
+      time={{ days: [1, 2, 3, 4, 5], at: '09:00' }}
+      onTimeChange={fn()}
       label={label}
-      onLabelChange={(_, chosen) => {
+      labelMatches={LABEL_MATCHES}
+      onLabelChange={(chosen) => {
         setLabel(chosen)
         setWhen('issueLabeled')
       }}
+      {...(event ? { only: { filters, fields: FIELDS, matches: MATCHES, most: 10, onChange: setFilters } } : {})}
+      wrong={wrong}
       picker={picker}
       ends={ENDS}
       endsValue="draft"
@@ -363,49 +377,108 @@ function EventCard() {
       review={{ on: false, onAdd: fn() }}
       limits={LIMITS}
       onTryOnce={fn()}
-      onTurnOn={fn()}
+      onTurnOn={onTurnOn}
     />
   )
 }
 
+/** Picks one of a menu's choices, from the button that opens it. */
+const pick = async (canvas: HTMLElement, button: string, choice: string) => {
+  await userEvent.click(within(canvas).getByRole('button', { name: button }))
+  await userEvent.click(await within(document.body).findByRole('menuitemradio', { name: choice }))
+}
+
 /**
- * Not at a time but as something happens: the When menu's events, each under what it happens to, apart from the times.
- * One asks for a label in place under When, as Another time… asks for days; with none it says so.
+ * Not at a time but as something happens: what it happens to is picked first, then what happens. One event takes a
+ * label right beside it; the picks say so as it is picked, and picking anything else, the one it was on too, drops it.
  */
 export const AsSomethingHappens: Story = {
-  render: () => <EventCard />,
-  play: async ({ canvasElement }) => {
+  args: { onTurnOn: fn() },
+  render: ({ onTurnOn }) => <EventCard {...(onTurnOn === undefined ? {} : { onTurnOn })} />,
+  play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
-    const page = within(document.body)
-    await userEvent.click(c.getByRole('button', { name: /Every night at 2:00/ }))
-    await expect(await page.findByRole('group', { name: 'When it runs' })).toBeInTheDocument()
-    const branch = page.getByRole('group', { name: 'Default branch' })
-    await expect(page.getByRole('group', { name: 'Pull requests' })).toBeInTheDocument()
-    await userEvent.click(within(branch).getByRole('menuitemradio', { name: 'When the default branch’s checks fail' }))
-    await waitFor(() => expect(c.getByRole('button', { name: /When the default branch’s checks fail/ })).toBeInTheDocument())
-    // Labelled…: the label, in place; Done with none says so, Enter sets it.
-    await userEvent.click(c.getByRole('button', { name: /When the default branch’s checks fail/ }))
-    await userEvent.click(
-      within(await page.findByRole('group', { name: 'Issues' })).getByRole('menuitem', { name: 'When an issue is labelled…' }),
-    )
+    await expect(c.queryByText('Only if')).toBeNull()
+    await pick(canvasElement, 'On a schedule', 'The default branch')
+    await waitFor(() => expect(c.getByRole('button', { name: 'gets new commits' })).toBeInTheDocument())
+    await pick(canvasElement, 'The default branch', 'An issue')
+    await pick(canvasElement, 'opens', 'gets a label')
+    // Picked and not kept: the pick says it, its label asked for beside it; turned on without one, it says so.
     const field = await c.findByRole('textbox', { name: 'Label' })
     await waitFor(() => expect(field).toHaveFocus())
-    await userEvent.click(c.getByRole('button', { name: 'Done' }))
+    await expect(c.getByRole('button', { name: 'gets a label' })).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Turn on' }))
     await expect(c.getByText('Name a label first')).toBeInTheDocument()
-    await userEvent.type(field, 'bug{Enter}')
-    await waitFor(() => expect(c.getByRole('button', { name: /When an issue is labelled “bug”/ })).toBeInTheDocument())
-    await expect(c.queryByRole('textbox', { name: 'Label' })).toBeNull()
-    // Opened again, the labelled one is the one it is on, and asked again it starts from its label; Escape leaves it.
-    await userEvent.click(c.getByRole('button', { name: /When an issue is labelled “bug”/ }))
-    await expect(await page.findByRole('menuitemradio', { name: 'When an issue is labelled “bug”' })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    )
-    await userEvent.click(page.getByRole('menuitem', { name: 'When an issue is labelled…' }))
-    await expect(await c.findByRole('textbox', { name: 'Label' })).toHaveValue('bug')
-    await userEvent.keyboard('{Escape}')
+    await expect(args.onTurnOn).not.toHaveBeenCalled()
+    // Back to the event it is still on: the label goes.
+    await pick(canvasElement, 'gets a label', 'opens')
     await waitFor(() => expect(c.queryByRole('textbox', { name: 'Label' })).toBeNull())
+    await expect(c.getByRole('button', { name: 'opens' })).toBeInTheDocument()
+    // Escape drops it too.
+    await pick(canvasElement, 'opens', 'gets a label')
+    await userEvent.type(await c.findByRole('textbox', { name: 'Label' }), 'x{Escape}')
+    await waitFor(() => expect(c.queryByRole('textbox', { name: 'Label' })).toBeNull())
+    // Named, it is on it, and stays beside its event to be changed.
+    await pick(canvasElement, 'opens', 'gets a label')
+    await userEvent.type(await c.findByRole('textbox', { name: 'Label' }), 'bug{Enter}')
+    await expect(c.getByRole('textbox', { name: 'Label' })).toHaveValue('bug')
+    await userEvent.click(c.getByRole('button', { name: 'Turn on' }))
+    await expect(args.onTurnOn).toHaveBeenCalled()
+    // Another time… is said as it is set, and dropped the same way.
+    await pick(canvasElement, 'An issue', 'On a schedule')
+    await waitFor(() => expect(c.queryByRole('textbox', { name: 'Label' })).toBeNull())
+    await userEvent.click(c.getByRole('button', { name: 'Every weekday at 9:00' }))
+    await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Another time…' }))
+    await c.findByRole('group', { name: 'Days' })
+    await pick(canvasElement, 'Another time…', 'Every weekday at 9:00')
+    await waitFor(() => expect(c.queryByRole('group', { name: 'Days' })).toBeNull())
   },
+}
+
+/** Only if: what narrows the event, a line each, by text or a regex; one half written isn't kept, and says why once left. */
+export const OnlyIf: Story = {
+  args: { onTurnOn: fn() },
+  render: ({ onTurnOn }) => <EventCard value="pullRequestOpened" {...(onTurnOn === undefined ? {} : { onTurnOn })} />,
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Any')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Add a filter' }))
+    const title = await c.findByRole('textbox', { name: 'Title' })
+    await waitFor(() => expect(title).toHaveFocus())
+    await userEvent.type(title, 'fix(')
+    await userEvent.tab()
+    await expect(c.queryByRole('alert')).toBeNull()
+    // The same text as a regex doesn't read: it says so, and nothing turns on with it.
+    await userEvent.click(c.getByRole('combobox', { name: 'How Title is compared' }))
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'matches regex' }))
+    await expect(await c.findByText('This isn’t a valid regex')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Turn on' }))
+    await expect(args.onTurnOn).not.toHaveBeenCalled()
+    await userEvent.type(c.getByRole('textbox', { name: 'Title' }), 'es|)')
+    await waitFor(() => expect(c.queryByText('This isn’t a valid regex')).toBeNull())
+    // Another, on another field; taken away again.
+    await userEvent.click(c.getByRole('button', { name: 'Add a filter' }))
+    await userEvent.type(await c.findByRole('textbox', { name: 'Author' }), 'dependabot{Enter}')
+    await expect(c.getByText('and')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Remove the Title filter' }))
+    await waitFor(() => expect(c.queryByRole('textbox', { name: 'Title' })).toBeNull())
+    await expect(c.getByRole('textbox', { name: 'Author' })).toHaveValue('dependabot')
+    await userEvent.click(c.getByRole('button', { name: 'Turn on' }))
+    await expect(args.onTurnOn).toHaveBeenCalled()
+  },
+}
+
+/** Several filters, one of them a pattern. */
+export const Narrowed: Story = {
+  render: () => (
+    <EventCard
+      value="pullRequestOpened"
+      narrowed={[
+        { field: 'title', match: 'matches', value: '^(fix|perf)(\\(.+\\))?:' },
+        { field: 'author', match: 'isNot', value: 'dependabot' },
+        { field: 'target', match: 'is', value: 'main' },
+      ]}
+    />
+  ),
 }
 
 /** What the coordinator changed, while it is on: the old values struck through; it holds from its next run, or is undone. */
@@ -417,8 +490,8 @@ export const Changed: Story = {
       stage="changed"
       holds
       next="Sunday at 3:00"
-      when={[...WHEN, { value: 'sunday', label: 'Every Sunday at 3:00' }]}
       whenValue="sunday"
+      whenWords="Every Sunday at 3:00"
       whenWas="Every night at 2:00"
       endsValue="ready"
       endsWas="Open a draft pull request"

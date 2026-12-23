@@ -47,6 +47,12 @@ function Room({ opening = null, onTask = vi.fn() }: { opening?: string | null; o
   )
 }
 
+/** Picks one of a menu's choices, from the button that opens it. */
+const pick = async (button: string, choice: string) => {
+  await userEvent.click(await screen.findByRole('button', { name: button }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: choice }))
+}
+
 const opened = () => screen.getByRole('status', { name: 'Open' }).textContent
 
 describe('the Automations tab', () => {
@@ -204,7 +210,8 @@ describe('the Automations tab', () => {
     expect(within(starters).getByText('When a pull request opens')).toBeTruthy()
     await userEvent.click(within(starters).getByRole('button', { name: /^Review pull requests that ask for my review/ }))
     expect((await screen.findByRole('textbox', { name: 'Name' })).getAttribute('value')).toBe('Review pull requests that ask for my review')
-    expect(screen.getByRole('button', { name: /When a pull request opens/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'A pull request' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'opens' })).toBeTruthy()
     // Each run a review of the one that opened, or a task of its own.
     expect(screen.getByRole('button', { name: /Review the pull request/ })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Pull requests to review' }).textContent).toContain('Only those that ask for my review')
@@ -232,7 +239,8 @@ describe('the Automations tab', () => {
     expect(within(starters).getByText('When the default branch’s checks fail')).toBeTruthy()
     expect(within(starters).getByText('When an issue is labelled “bug”')).toBeTruthy()
     await userEvent.click(within(starters).getByRole('button', { name: /^Fix failing checks/ }))
-    expect(await screen.findByRole('button', { name: /When the default branch’s checks fail/ })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'The default branch' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'has failing checks' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Open a draft pull request/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(client.makeAutomation).toHaveBeenCalledWith(
@@ -248,15 +256,13 @@ describe('the Automations tab', () => {
   it('keeps a new one a task once it runs as a pull request opens, and offers a review of it too', async () => {
     const { client } = fakeClient()
     withServices(<Room opening="new" />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
-    const menu = within(await screen.findByRole('group', { name: 'Pull requests' }))
-    await userEvent.click(menu.getByRole('menuitemradio', { name: 'When a pull request opens' }))
-    expect(screen.getByRole('button', { name: /When a pull request opens/ })).toBeTruthy()
+    await pick('On a schedule', 'A pull request')
+    expect(screen.getByRole('button', { name: 'opens' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Nothing leaves this Mac/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Review the pull request' }))
     expect(screen.getByRole('button', { name: /Review the pull request/ })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: /When a pull request opens/ }))
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Every night at 2:00' }))
+    await pick('A pull request', 'On a schedule')
+    await pick('Every weekday at 9:00', 'Every night at 2:00')
     // At a time again, it is still a review: of each new pull request.
     expect(screen.getByRole('button', { name: /Review each new pull request/ })).toBeTruthy()
   })
@@ -761,23 +767,16 @@ describe('an automation’s page', () => {
     expect(screen.queryByRole('button', { name: /Monthly/ })).toBeNull()
   })
 
-  it('runs as something happens, chosen from the When menu, and saves that schedule, a review of each kept where it can be', async () => {
+  it('runs as something happens: what it happens to picked first, then what; and saves that schedule, a review of each kept where it can be', async () => {
     const { client } = fakeClient()
     withServices(<Room opening="auto1" />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
-    // The events, each under what it happens to, after the times.
-    for (const group of ['When it runs', 'Pull requests', 'Default branch', 'Issues'])
-      expect(await screen.findByRole('group', { name: group })).toBeTruthy()
-    await userEvent.click(
-      within(screen.getByRole('group', { name: 'Pull requests' })).getByRole('menuitemradio', {
-        name: 'When a pull request’s checks fail',
-      }),
-    )
+    await pick('On a schedule', 'A pull request')
+    await pick('opens', 'has failing checks')
     expect(client.changeAutomation).toHaveBeenLastCalledWith({
       automationId: 'auto1',
       definition: definition({ schedule: { every: 'checksFailed' }, work: { kind: 'review' } }),
     })
-    expect(await screen.findByRole('button', { name: /When a pull request’s checks fail/ })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'has failing checks' })).toBeTruthy()
     // A review of the one whose checks failed: no choice of which, or of new pushes, and nothing to say of sleep.
     expect(screen.getByRole('button', { name: /Review the pull request/ })).toBeTruthy()
     expect(screen.queryByRole('combobox', { name: 'Pull requests to review' })).toBeNull()
@@ -785,11 +784,12 @@ describe('an automation’s page', () => {
     expect(screen.queryByRole('combobox', { name: 'If the Mac is asleep' })).toBeNull()
   })
 
-  it('makes a review a task once it runs as something happens to the default branch or an issue, where only a task can', async () => {
+  it('makes a review a task on the default branch or an issue, where only a task can be, and a review again back where it can', async () => {
     const { client } = fakeClient()
     withServices(<Room opening="auto1" />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'When the default branch’s checks fail' }))
+    await pick('Every weekday at 9:00', 'Every Friday at 16:00')
+    await pick('On a schedule', 'The default branch')
+    await pick('gets new commits', 'has failing checks')
     expect(client.changeAutomation).toHaveBeenLastCalledWith({
       automationId: 'auto1',
       definition: definition({ schedule: { every: 'branchChecksFailed' }, work: { kind: 'task', review: null, end: null } }),
@@ -799,23 +799,30 @@ describe('an automation’s page', () => {
     expect(await screen.findByRole('menuitemradio', { name: 'Open a draft pull request' })).toBeTruthy()
     expect(screen.queryByRole('menuitemradio', { name: /Review/ })).toBeNull()
     await userEvent.keyboard('{Escape}')
-    // Labelled asks for its label in place; Done sets it.
-    await userEvent.click(screen.getByRole('button', { name: /When the default branch’s checks fail/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'When an issue is labelled…' }))
-    await userEvent.type(await screen.findByRole('textbox', { name: 'Label' }), 'bug')
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    // Back to a schedule: the time it was on, and the review it was.
+    await pick('The default branch', 'On a schedule')
     expect(client.changeAutomation).toHaveBeenLastCalledWith({
       automationId: 'auto1',
-      definition: expect.objectContaining({ schedule: { every: 'issueLabeled', label: 'bug' } }),
+      definition: definition({ schedule: { every: 'week', days: [5], at: '16:00' } }),
     })
-    expect(await screen.findByRole('button', { name: /When an issue is labelled “bug”/ })).toBeTruthy()
   })
 
-  it('makes a review a task once labelled', async () => {
+  it('asks for a label beside its event: the pick says it at once, and picking the one it was on drops the label', async () => {
     const { client } = fakeClient()
     withServices(<Room opening="auto1" />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'When an issue is labelled…' }))
+    await pick('On a schedule', 'An issue')
+    const calls = vi.mocked(client.changeAutomation).mock.calls.length
+    await pick('opens', 'gets a label')
+    expect(await screen.findByRole('textbox', { name: 'Label' })).toBeTruthy()
+    // It says what was picked, not what it was on; nothing is saved until the label is named.
+    expect(screen.getByRole('button', { name: 'gets a label' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'opens' })).toBeNull()
+    expect(client.changeAutomation).toHaveBeenCalledTimes(calls)
+    await pick('gets a label', 'opens')
+    expect(screen.queryByRole('textbox', { name: 'Label' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'opens' })).toBeTruthy()
+    expect(client.changeAutomation).toHaveBeenCalledTimes(calls)
+    await pick('opens', 'gets a label')
     await userEvent.type(await screen.findByRole('textbox', { name: 'Label' }), 'needs triage{Enter}')
     expect(client.changeAutomation).toHaveBeenLastCalledWith({
       automationId: 'auto1',
@@ -824,6 +831,65 @@ describe('an automation’s page', () => {
         work: { kind: 'task', review: null, end: null },
       }),
     })
+    // Compared another way, in place.
+    await userEvent.click(screen.getByRole('combobox', { name: 'How Label is compared' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'contains' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ schedule: { every: 'issueLabeled', label: 'needs triage', match: 'contains' } }),
+    })
+    // Another event: the label goes with the one that asked for it.
+    await pick('gets a label', 'is assigned to me')
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label' })).toBeNull())
+  })
+
+  it('narrows an event by text or a regex, and won’t run it on one that doesn’t read', async () => {
+    const { client } = fakeClient()
+    withServices(<Room opening="auto1" />, client)
+    await screen.findByRole('button', { name: 'On a schedule' })
+    expect(screen.queryByRole('button', { name: 'Add a filter' })).toBeNull()
+    await pick('On a schedule', 'A pull request')
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a filter' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'fix({Enter}')
+    const only = (match: string, value: string) => ({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ schedule: { every: 'pullRequestOpened', only: [{ field: 'title', match, value }] } }),
+    })
+    expect(client.changeAutomation).toHaveBeenLastCalledWith(only('contains', 'fix('))
+    await userEvent.click(screen.getByRole('combobox', { name: 'How Title is compared' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'matches regex' }))
+    expect(await screen.findByText('This isn’t a valid regex')).toBeTruthy()
+    // Not saved, and not run as it was kept while it shows another.
+    expect(client.changeAutomation).toHaveBeenLastCalledWith(only('contains', 'fix('))
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(client.runAutomationNow).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Title' }), '|perf){Enter}')
+    expect(client.changeAutomation).toHaveBeenLastCalledWith(only('matches', 'fix(|perf)'))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove the Title filter' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ schedule: { every: 'pullRequestOpened' } }),
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(client.runAutomationNow).toHaveBeenCalled()
+  })
+
+  it('makes a new one only once its label is named', async () => {
+    const { client } = fakeClient()
+    withServices(<Room opening="new" />, client)
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Name' }), 'Bugs')
+    await userEvent.type(screen.getByRole('textbox', { name: 'What each run is asked' }), 'Look into it.')
+    await pick('On a schedule', 'An issue')
+    await pick('opens', 'gets a label')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.makeAutomation).not.toHaveBeenCalled()
+    expect(screen.getByText('Name a label first')).toBeTruthy()
+    // Typed and saved in one press: the field left keeps it first.
+    await userEvent.type(screen.getByRole('textbox', { name: 'Label' }), 'bug')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.makeAutomation).toHaveBeenCalledWith(
+      expect.objectContaining({ definition: expect.objectContaining({ schedule: { every: 'issueLabeled', label: 'bug' } }) }),
+    )
   })
 
   it('says what it can’t do, keeping what the runtime kept', async () => {
@@ -871,6 +937,55 @@ describe('an automation’s page', () => {
     expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1' })
     await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
+  })
+
+  it('turned on from a filter still being typed, keeps the filter first, then turns on what it made', async () => {
+    let kept: () => void = () => undefined
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({
+          state: 'proposed',
+          nextAt: null,
+          runs: [],
+          revision: 1,
+          definition: definition({ schedule: { every: 'pullRequestOpened' } }),
+        }),
+      })),
+      changeAutomation: vi.fn(() => new Promise<void>((resolve) => (kept = resolve))),
+    })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a filter' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'fix')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(client.changeAutomation).toHaveBeenCalledTimes(1)
+    expect(client.turnOnAutomation).not.toHaveBeenCalled()
+    await act(async () => kept())
+    // By the definition its own change made, not the one it was.
+    await waitFor(() => expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', revision: 2 }))
+  })
+
+  it('isn’t turned on where the change made in the same press couldn’t be kept, and says why', async () => {
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({
+          state: 'proposed',
+          nextAt: null,
+          revision: 1,
+          definition: definition({ schedule: { every: 'pullRequestOpened' } }),
+        }),
+      })),
+      changeAutomation: vi.fn(async () => {
+        throw new ApiError({ reason: 'Busy', message: 'Althar couldn’t change it.' })
+      }),
+    })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a filter' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'fix')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Althar couldn’t change it.')
+    expect(client.turnOnAutomation).not.toHaveBeenCalled()
   })
 
   it('is deleted, asked first, and goes back to the tab at once, gone from it though a read from before lands', async () => {
