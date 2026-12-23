@@ -364,6 +364,65 @@ mod window_tests {
         assert!(last < composer, "{last} {composer}");
     }
 
+    /// The bar's shadow over a thread that runs under it eases in as the thread goes beneath, as the web's `.edge` does.
+    #[test]
+    fn the_shadow_under_the_bar_eases_in() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(700.))
+                .h(px(400.))
+                .child(
+                    TaskFace::new("face")
+                        .under(true)
+                        .held([Held::any(div().h(px(1500.)))]),
+                )
+                .into_any_element()
+        });
+        let mut seen = Vec::new();
+        for _ in 0..20 {
+            let edge = cx.update(|window, _| {
+                let parts = althar_kit::observe::parts(window);
+                parts
+                    .iter()
+                    .find(|part| part.name == "edge")
+                    .map(|part| part.opacity)
+            });
+            seen.extend(edge);
+            after(std::time::Duration::from_millis(16), cx);
+        }
+        assert!(seen.iter().any(|at| *at > 0. && *at < 1.), "{seen:?}");
+        assert_eq!(seen.last(), Some(&1.), "{seen:?}");
+    }
+
+    #[test]
+    fn a_thread_drawn_whole_scrolls_to_its_very_end() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let thread = div()
+                .h(px(1500.))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(div().h(px(20.)).child("last message"));
+            div()
+                .w(px(700.))
+                .h(px(400.))
+                .child(
+                    TaskFace::new("face")
+                        .under(true)
+                        .held([Held::any(thread)])
+                        .composer(div().h(px(60.)).child("Tell the lead")),
+                )
+                .into_any_element()
+        });
+        after(std::time::Duration::from_millis(600), cx);
+        let composer = top("Tell the lead", cx).expect("the composer");
+        let last = top("last message", cx).expect("the last line is in sight at the bottom");
+        // Its line, the room kept at the thread's end, and the composer's own room over it.
+        assert_eq!(composer - last, 20. + 18. + 12.);
+    }
+
     /// A face whose composer comes from the last frame where only the face is drawn anew.
     struct Kept {
         floats: bool,
