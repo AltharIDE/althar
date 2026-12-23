@@ -601,6 +601,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sys-locale",
+ "tempfile",
  "tray-icon",
  "uuid",
  "windows-sys 0.61.2",
@@ -618,6 +619,7 @@ dependencies = [
  "async-channel",
  "async-io",
  "async-process",
+ "backtrace",
  "base64 0.22.1",
  "block2 0.6.2",
  "core-foundation",
@@ -777,6 +779,7 @@ dependencies = [
  "rusty-leveldb",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
 ]
 

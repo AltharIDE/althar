@@ -53,16 +53,16 @@ fn logged(log: &MainLog, window: u64, said: &SlowFrames) {
 /// Says in main.log what takes long in this window from now on.
 pub fn watch(log: MainLog, window: &mut Window, cx: &App) {
     let id = window.window_handle().window_id().as_u64();
-    let frames = Rc::new(RefCell::new(Frames::new(move |said| logged(&log, id, &said))));
+    let frames = Rc::new(RefCell::new(Frames::new(move |said| {
+        logged(&log, id, &said)
+    })));
     let cx = cx.to_async();
     window.on_took(move |took| {
         let Some(wait) = frames.borrow_mut().took(&[entry_of(took)]) else {
             return;
         };
         let later = frames.clone();
-        let timer = cx
-            .background_executor()
-            .timer(Duration::from_millis(wait));
+        let timer = cx.background_executor().timer(Duration::from_millis(wait));
         cx.foreground_executor()
             .spawn(async move {
                 timer.await;
@@ -77,7 +77,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn says_what_took_long_in_electrons_words_a_press_once_at_its_longest_and_nothing_that_was_quick() {
+    fn says_what_took_long_in_electrons_words_a_press_once_at_its_longest_and_nothing_that_was_quick()
+     {
         let dir = tempfile::tempdir().unwrap();
         let log = MainLog::open(dir.path());
         let mut frames = Frames::new({

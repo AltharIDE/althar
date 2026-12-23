@@ -87,7 +87,8 @@ pub fn has_own_app(path: &str) -> bool {
     format_of(path).is_some() && !path.to_ascii_lowercase().ends_with(".svg")
 }
 
-fn is_photo(path: &str) -> bool {
+/// Whether a file is a phone's photo, which only a Mac reads.
+pub(super) fn is_photo(path: &str) -> bool {
     format_of(path) == Some(FileFormat::Photo)
 }
 

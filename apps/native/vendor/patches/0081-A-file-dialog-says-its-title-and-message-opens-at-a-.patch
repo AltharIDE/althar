@@ -1,0 +1,700 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 23:42:18 +0000
+Subject: [PATCH] A file dialog says its title and message, opens at a folder,
+ and offers one kind of file
+
+PathPromptOptions gains a title, a Mac's message, the folder the dialog opens at and whether hidden files show, and
+App::prompt_for_new_file asks where a file of one kind goes, which the dialog says and offers alone.
+---
+ gpui/src/app.rs                           |  25 ++-
+ gpui/src/app/test_context.rs              |   4 +-
+ gpui/src/platform.rs                      |  28 +++-
+ gpui_platform_linux/src/linux/platform.rs | 168 +++++++++++--------
+ gpui_platform_macos/src/platform.rs       | 193 +++++++++++++---------
+ gpui_platform_windows/src/platform.rs     |  82 +++++++--
+ 6 files changed, 331 insertions(+), 169 deletions(-)
+
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 413ee0f..1c0082e 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -55,13 +55,13 @@ use crate::{
+     BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase,
+     DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload, FocusHandle,
+     FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, Keymap, Keystroke, LayoutId,
+-    Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay,
+-    PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority, PromptBuilder,
+-    PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
+-    Reservation, ScreenCaptureSource, SharedString, SubscriberSet, Subscription, SvgRenderer,
+-    SystemNotification, SystemNotificationResponse, Task, TextRenderingMode, TextSystem,
+-    ThermalState, Window, WindowAppearance, WindowButtonLayout, WindowHandle, WindowId,
+-    WindowInvalidator, WindowingRequest,
++    Menu, MenuItem, MissingGlyph, OwnedMenu, PathKind, PathPromptOptions, Pixels, Platform,
++    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority,
++    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
++    RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
++    Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
++    TextRenderingMode, TextSystem, ThermalState, Window, WindowAppearance, WindowButtonLayout,
++    WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
+     colors::{Colors, GlobalColors},
+     hash, init_app_menus,
+ };
+@@ -2323,6 +2323,17 @@ impl App {
+         self.platform.prompt_for_new_path(directory, suggested_name)
+     }
+ 
++    /// [`Self::prompt_for_new_path`] for a file of one kind, which the dialog says and offers alone.
++    pub fn prompt_for_new_file(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        kind: PathKind,
++    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++        self.platform
++            .prompt_for_new_file(directory, suggested_name, kind)
++    }
++
+     /// Reveals the specified path at the platform level, such as in Finder on macOS.
+     pub fn reveal_path(&self, path: &Path) {
+         self.platform.reveal_path(path)
+diff --git a/gpui/src/app/test_context.rs b/gpui/src/app/test_context.rs
+index 2a48c82..7cbec55 100644
+--- a/gpui/src/app/test_context.rs
++++ b/gpui/src/app/test_context.rs
+@@ -1560,7 +1560,7 @@ mod tests {
+                 files: false,
+                 directories: true,
+                 multiple: true,
+-                prompt: None,
++                ..Default::default()
+             })
+         });
+         assert!(cx.did_prompt_for_paths());
+@@ -1586,7 +1586,7 @@ mod tests {
+                 files: true,
+                 directories: false,
+                 multiple: false,
+-                prompt: None,
++                ..Default::default()
+             })
+         });
+ 
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 1cfe35e..3af8cef 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -497,6 +497,15 @@ pub trait Platform: 'static {
+         directory: &Path,
+         suggested_name: Option<&str>,
+     ) -> oneshot::Receiver<Result<Option<PathBuf>>>;
++    /// [`Self::prompt_for_new_path`] for a file of one kind, where the platform's dialog says kinds.
++    fn prompt_for_new_file(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        _kind: PathKind,
++    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++        self.prompt_for_new_path(directory, suggested_name)
++    }
+     fn can_select_mixed_files_and_dirs(&self) -> bool;
+     fn reveal_path(&self, path: &Path);
+     fn open_with_system(&self, path: &Path);
+@@ -3190,7 +3199,7 @@ pub enum TextRenderingMode {
+ }
+ 
+ /// The options that can be configured for a file dialog prompt
+-#[derive(Clone, Debug)]
++#[derive(Clone, Debug, Default)]
+ pub struct PathPromptOptions {
+     /// Should the prompt allow files to be selected?
+     pub files: bool,
+@@ -3200,6 +3209,23 @@ pub struct PathPromptOptions {
+     pub multiple: bool,
+     /// The prompt to show to a user when selecting a path
+     pub prompt: Option<SharedString>,
++    /// The dialog's title, where the system's has one (a Mac's shows none)
++    pub title: Option<SharedString>,
++    /// What the dialog says above the files, on a Mac
++    pub message: Option<SharedString>,
++    /// The folder the dialog opens at; else where the system last had it
++    pub directory: Option<PathBuf>,
++    /// Should hidden files show, where the system lets an app say so (a Mac)?
++    pub hidden: bool,
++}
++
++/// The one kind of file a save dialog offers
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PathKind {
++    /// What the dialog calls it, as "PNG picture"
++    pub name: SharedString,
++    /// Its extension, without the point
++    pub extension: SharedString,
+ }
+ 
+ /// What kind of prompt styling to show
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+index d5e283f..864df67 100644
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -33,10 +33,10 @@ use crate::linux::{
+ };
+ use gpui::{
+     Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
+-    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
+-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+-    PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState, WindowAppearance,
+-    WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
++    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathKind,
++    PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper,
++    PlatformTextSystem, PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState,
++    WindowAppearance, WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
+ };
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ use gpui::{Pixels, Point, px};
+@@ -551,6 +551,77 @@ impl LinuxPlatform {
+                 .and_then(|result| result)
+         })
+     }
++
++    /// Asks where a new file goes, saying its kind where there is one.
++    fn prompt_for_new(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        kind: Option<PathKind>,
++    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++        let (done_tx, done_rx) = oneshot::channel();
++
++        #[cfg(not(any(feature = "wayland", feature = "x11")))]
++        let _ = (done_tx.send(Ok(None)), directory, suggested_name, kind);
++
++        #[cfg(any(feature = "wayland", feature = "x11"))]
++        let identifier = self.connection.borrow().window_identifier();
++
++        #[cfg(any(feature = "wayland", feature = "x11"))]
++        self.foreground_executor()
++            .spawn({
++                let directory = directory.to_owned();
++                let suggested_name = suggested_name.map(|s| s.to_owned());
++
++                async move {
++                    let mut request_builder =
++                        ashpd::desktop::file_chooser::SaveFileRequest::default()
++                            .identifier(identifier.await)
++                            .modal(true)
++                            .title("Save File")
++                            .current_folder(directory)
++                            .expect("pathbuf should not be nul terminated");
++
++                    if let Some(suggested_name) = suggested_name {
++                        request_builder = request_builder.current_name(suggested_name.as_str());
++                    }
++                    if let Some(kind) = kind {
++                        let glob = format!("*.{}", kind.extension);
++                        let filter =
++                            ashpd::desktop::file_chooser::FileFilter::new(&kind.name).glob(&glob);
++                        request_builder = request_builder.filter(filter);
++                    }
++
++                    let request = match request_builder.send().await {
++                        Ok(request) => request,
++                        Err(err) => {
++                            let result = match err {
++                                ashpd::Error::PortalNotFound(_) => {
++                                    anyhow!(FILE_PICKER_PORTAL_MISSING)
++                                }
++                                err => err.into(),
++                            };
++                            let _ = done_tx.send(Err(result));
++                            return;
++                        }
++                    };
++
++                    let result = match request.response() {
++                        Ok(response) => Ok(response
++                            .uris()
++                            .first()
++                            .and_then(|uri: &ashpd::Uri| url::Url::parse(uri.as_str()).ok())
++                            .and_then(|uri: url::Url| uri.to_file_path().ok())),
++                        Err(ashpd::Error::Response(_)) => Ok(None),
++                        Err(e) => Err(e.into()),
++                    };
++                    let _ = done_tx.send(result);
++                }
++            })
++            .detach();
++
++        done_rx
++    }
+ }
+ 
+ impl Drop for LinuxPlatform {
+@@ -830,22 +901,29 @@ impl Platform for LinuxPlatform {
+         #[cfg(any(feature = "wayland", feature = "x11"))]
+         self.foreground_executor()
+             .spawn(async move {
+-                let title = if options.directories {
+-                    "Open Folder"
+-                } else {
+-                    "Open File"
++                let title = match &options.title {
++                    Some(title) => title.as_str(),
++                    None if options.directories => "Open Folder",
++                    None => "Open File",
+                 };
+ 
+-                let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
++                let mut asking = ashpd::desktop::file_chooser::OpenFileRequest::default()
+                     .identifier(identifier.await)
+                     .modal(true)
+                     .title(title)
+                     .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
+                     .multiple(options.multiple)
+-                    .directory(options.directories)
+-                    .send()
+-                    .await
+-                {
++                    .directory(options.directories);
++                if let Some(folder) = &options.directory {
++                    asking = match asking.current_folder(folder) {
++                        Ok(asking) => asking,
++                        Err(err) => {
++                            let _ = done_tx.send(Err(err.into()));
++                            return;
++                        }
++                    };
++                }
++                let request = match asking.send().await {
+                     Ok(request) => request,
+                     Err(err) => {
+                         let result = match err {
+@@ -880,62 +958,16 @@ impl Platform for LinuxPlatform {
+         directory: &Path,
+         suggested_name: Option<&str>,
+     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+-        let (done_tx, done_rx) = oneshot::channel();
+-
+-        #[cfg(not(any(feature = "wayland", feature = "x11")))]
+-        let _ = (done_tx.send(Ok(None)), directory, suggested_name);
+-
+-        #[cfg(any(feature = "wayland", feature = "x11"))]
+-        let identifier = self.connection.borrow().window_identifier();
+-
+-        #[cfg(any(feature = "wayland", feature = "x11"))]
+-        self.foreground_executor()
+-            .spawn({
+-                let directory = directory.to_owned();
+-                let suggested_name = suggested_name.map(|s| s.to_owned());
+-
+-                async move {
+-                    let mut request_builder =
+-                        ashpd::desktop::file_chooser::SaveFileRequest::default()
+-                            .identifier(identifier.await)
+-                            .modal(true)
+-                            .title("Save File")
+-                            .current_folder(directory)
+-                            .expect("pathbuf should not be nul terminated");
+-
+-                    if let Some(suggested_name) = suggested_name {
+-                        request_builder = request_builder.current_name(suggested_name.as_str());
+-                    }
+-
+-                    let request = match request_builder.send().await {
+-                        Ok(request) => request,
+-                        Err(err) => {
+-                            let result = match err {
+-                                ashpd::Error::PortalNotFound(_) => {
+-                                    anyhow!(FILE_PICKER_PORTAL_MISSING)
+-                                }
+-                                err => err.into(),
+-                            };
+-                            let _ = done_tx.send(Err(result));
+-                            return;
+-                        }
+-                    };
+-
+-                    let result = match request.response() {
+-                        Ok(response) => Ok(response
+-                            .uris()
+-                            .first()
+-                            .and_then(|uri: &ashpd::Uri| url::Url::parse(uri.as_str()).ok())
+-                            .and_then(|uri: url::Url| uri.to_file_path().ok())),
+-                        Err(ashpd::Error::Response(_)) => Ok(None),
+-                        Err(e) => Err(e.into()),
+-                    };
+-                    let _ = done_tx.send(result);
+-                }
+-            })
+-            .detach();
++        self.prompt_for_new(directory, suggested_name, None)
++    }
+ 
+-        done_rx
++    fn prompt_for_new_file(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        kind: PathKind,
++    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++        self.prompt_for_new(directory, suggested_name, Some(kind))
+     }
+ 
+     fn can_select_mixed_files_and_dirs(&self) -> bool {
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index 65caa75..942d120 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -13,10 +13,10 @@ use futures::channel::oneshot;
+ use gpui::{
+     Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem,
+     CursorStyle, ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu, MenuItem,
+-    OsMenu, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
+-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
+-    Task, ThermalState, WindowAppearance, WindowKind, WindowParams, WindowingRequest,
+-    popup::PopupNotSupportedError, SharedString,
++    OsMenu, OwnedMenu, PathKind, PathPromptOptions, Platform, PlatformDisplay,
++    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode,
++    Result, SharedString, SystemMenuType, Task, ThermalState, WindowAppearance, WindowKind,
++    WindowParams, WindowingRequest, popup::PopupNotSupportedError,
+ };
+ use gpui_platform_apple::{
+     keychain,
+@@ -519,6 +519,99 @@ impl MacPlatform {
+     }
+ }
+ 
++impl MacPlatform {
++    /// Asks where a new file goes, of one kind where there is one.
++    fn prompt_for_new(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        kind: Option<PathKind>,
++    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++        let url = NSURL::from_directory_path(directory);
++        let suggested_name = suggested_name.map(NSString::from_str);
++        let (done_tx, done_rx) = oneshot::channel();
++        self.foreground_executor()
++            .spawn(async move {
++                // Like openPanel, savePanel may return nil despite its nonnull annotation.
++                // The foreground executor ensures this call runs on the main thread.
++                // TODO: Switch back to NSSavePanel::savePanel when objc2-app-kit 0.4
++                // is published and adopted; it fixes the return type to be nullable:
++                // https://github.com/madsmtm/objc2/commit/b92857df57aa85dc41e9887534b1ccfa3fe902e4
++                let panel: Option<Retained<NSSavePanel>> =
++                    unsafe { msg_send![class!(NSSavePanel), savePanel] };
++                let Some(panel) = panel else {
++                    // The receiver may have been dropped while the panel was being created.
++                    _ = done_tx.send(Err(anyhow!("macOS could not create the save dialog")));
++                    return;
++                };
++                panel.setDirectoryURL(url.as_deref());
++
++                if let Some(suggested_name) = suggested_name {
++                    panel.setNameFieldStringValue(&suggested_name);
++                }
++                if let Some(kind) = kind {
++                    let types = NSArray::from_retained_slice(&[NSString::from_str(
++                        kind.extension.as_str(),
++                    )]);
++                    // Deprecated for UTType, which its own binding would bring a framework for; it still says a kind by
++                    // its extension.
++                    let _: () = unsafe { msg_send![&*panel, setAllowedFileTypes: &*types] };
++                }
++
++                let done_tx = Cell::new(Some(done_tx));
++                let handler = RcBlock::new({
++                    let panel = panel.clone();
++                    move |response: NSModalResponse| {
++                        let Some(done_tx) = done_tx.take() else {
++                            return;
++                        };
++
++                        let result = if response == NSModalResponseOK {
++                            panel
++                                .URL()
++                                .filter(|url| url.isFileURL())
++                                .and_then(|url| url.to_file_path())
++                                .map(|mut path| {
++                                    let Some(filename) = path.file_name() else {
++                                        return path;
++                                    };
++                                    let chunks = filename
++                                        .as_bytes()
++                                        .split(|&b| b == b'.')
++                                        .collect::<Vec<_>>();
++
++                                    // https://github.com/zed-industries/zed/issues/16969
++                                    // Workaround a bug in macOS Sequoia that adds an extra file-extension
++                                    // sometimes. e.g. `a.sql` becomes `a.sql.s` or `a.txtx` becomes `a.txtx.txt`
++                                    //
++                                    // This is conditional on OS version because I'd like to get rid of it, so that
++                                    // you can manually create a file called `a.sql.s`. That said it seems better
++                                    // to break that use-case than breaking `a.sql`.
++                                    if let &[_, second, third] = chunks.as_slice()
++                                        && second.starts_with(third)
++                                        && Self::os_version() >= Version::new(15, 0, 0)
++                                    {
++                                        path.set_extension("");
++                                    }
++
++                                    path
++                                })
++                        } else {
++                            None
++                        };
++
++                        _ = done_tx.send(Ok(result));
++                    }
++                });
++
++                panel.beginWithCompletionHandler(&handler);
++            })
++            .detach();
++
++        done_rx
++    }
++}
++
+ impl Platform for MacPlatform {
+     fn platform_info(&self) -> gpui::PlatformInfo {
+         gpui::PlatformInfo {
+@@ -948,6 +1041,13 @@ impl Platform for MacPlatform {
+                 if let Some(prompt) = options.prompt {
+                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
+                 }
++                if let Some(message) = options.message {
++                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
++                }
++                if let Some(folder) = options.directory {
++                    panel.setDirectoryURL(NSURL::from_directory_path(&folder).as_deref());
++                }
++                panel.setShowsHiddenFiles(options.hidden);
+ 
+                 panel.beginWithCompletionHandler(&handler);
+             })
+@@ -960,80 +1060,16 @@ impl Platform for MacPlatform {
+         directory: &Path,
+         suggested_name: Option<&str>,
+     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+-        let url = NSURL::from_directory_path(directory);
+-        let suggested_name = suggested_name.map(NSString::from_str);
+-        let (done_tx, done_rx) = oneshot::channel();
+-        self.foreground_executor()
+-            .spawn(async move {
+-                // Like openPanel, savePanel may return nil despite its nonnull annotation.
+-                // The foreground executor ensures this call runs on the main thread.
+-                // TODO: Switch back to NSSavePanel::savePanel when objc2-app-kit 0.4
+-                // is published and adopted; it fixes the return type to be nullable:
+-                // https://github.com/madsmtm/objc2/commit/b92857df57aa85dc41e9887534b1ccfa3fe902e4
+-                let panel: Option<Retained<NSSavePanel>> =
+-                    unsafe { msg_send![class!(NSSavePanel), savePanel] };
+-                let Some(panel) = panel else {
+-                    // The receiver may have been dropped while the panel was being created.
+-                    _ = done_tx.send(Err(anyhow!("macOS could not create the save dialog")));
+-                    return;
+-                };
+-                panel.setDirectoryURL(url.as_deref());
+-
+-                if let Some(suggested_name) = suggested_name {
+-                    panel.setNameFieldStringValue(&suggested_name);
+-                }
+-
+-                let done_tx = Cell::new(Some(done_tx));
+-                let handler = RcBlock::new({
+-                    let panel = panel.clone();
+-                    move |response: NSModalResponse| {
+-                        let Some(done_tx) = done_tx.take() else {
+-                            return;
+-                        };
+-
+-                        let result = if response == NSModalResponseOK {
+-                            panel
+-                                .URL()
+-                                .filter(|url| url.isFileURL())
+-                                .and_then(|url| url.to_file_path())
+-                                .map(|mut path| {
+-                                    let Some(filename) = path.file_name() else {
+-                                        return path;
+-                                    };
+-                                    let chunks = filename
+-                                        .as_bytes()
+-                                        .split(|&b| b == b'.')
+-                                        .collect::<Vec<_>>();
+-
+-                                    // https://github.com/zed-industries/zed/issues/16969
+-                                    // Workaround a bug in macOS Sequoia that adds an extra file-extension
+-                                    // sometimes. e.g. `a.sql` becomes `a.sql.s` or `a.txtx` becomes `a.txtx.txt`
+-                                    //
+-                                    // This is conditional on OS version because I'd like to get rid of it, so that
+-                                    // you can manually create a file called `a.sql.s`. That said it seems better
+-                                    // to break that use-case than breaking `a.sql`.
+-                                    if let &[_, second, third] = chunks.as_slice()
+-                                        && second.starts_with(third)
+-                                        && Self::os_version() >= Version::new(15, 0, 0)
+-                                    {
+-                                        path.set_extension("");
+-                                    }
+-
+-                                    path
+-                                })
+-                        } else {
+-                            None
+-                        };
+-
+-                        _ = done_tx.send(Ok(result));
+-                    }
+-                });
+-
+-                panel.beginWithCompletionHandler(&handler);
+-            })
+-            .detach();
++        self.prompt_for_new(directory, suggested_name, None)
++    }
+ 
+-        done_rx
++    fn prompt_for_new_file(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        kind: PathKind,
++    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++        self.prompt_for_new(directory, suggested_name, Some(kind))
+     }
+ 
+     fn can_select_mixed_files_and_dirs(&self) -> bool {
+@@ -1513,7 +1549,8 @@ fn answer_end(ends: bool) {
+     extern "C" fn answer(ends: *mut c_void) {
+         unsafe {
+             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+-            let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::new(!ends.is_null())];
++            let _: () =
++                msg_send![app, replyToApplicationShouldTerminate: Bool::new(!ends.is_null())];
+         }
+     }
+     let ends = if ends {
+diff --git a/gpui_platform_windows/src/platform.rs b/gpui_platform_windows/src/platform.rs
+index ea2d025..20eeef3 100644
+--- a/gpui_platform_windows/src/platform.rs
++++ b/gpui_platform_windows/src/platform.rs
+@@ -560,6 +560,26 @@ fn encode_restart_arguments(arguments: &[OsString]) -> OsString {
+     OsString::from_wide(&encoded)
+ }
+ 
++impl WindowsPlatform {
++    /// Asks where a new file goes, of one kind where there is one.
++    fn prompt_for_new(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        kind: Option<PathKind>,
++    ) -> Receiver<Result<Option<PathBuf>>> {
++        let directory = directory.to_owned();
++        let suggested_name = suggested_name.map(|s| s.to_owned());
++        let owner = self
++            .find_current_active_window()
++            .and_then(|hwnd| self.window_from_hwnd(hwnd))
++            .map(|window| window.dialog_owner.clone());
++        crate::dialog::show_dialog(owner, &self.foreground_executor, move |window| {
++            file_save_dialog(directory, suggested_name, kind, Some(window))
++        })
++    }
++}
++
+ impl Platform for WindowsPlatform {
+     fn platform_info(&self) -> gpui::PlatformInfo {
+         gpui::PlatformInfo {
+@@ -836,15 +856,16 @@ impl Platform for WindowsPlatform {
+         directory: &Path,
+         suggested_name: Option<&str>,
+     ) -> Receiver<Result<Option<PathBuf>>> {
+-        let directory = directory.to_owned();
+-        let suggested_name = suggested_name.map(|s| s.to_owned());
+-        let owner = self
+-            .find_current_active_window()
+-            .and_then(|hwnd| self.window_from_hwnd(hwnd))
+-            .map(|window| window.dialog_owner.clone());
+-        crate::dialog::show_dialog(owner, &self.foreground_executor, move |window| {
+-            file_save_dialog(directory, suggested_name, Some(window))
+-        })
++        self.prompt_for_new(directory, suggested_name, None)
++    }
++
++    fn prompt_for_new_file(
++        &self,
++        directory: &Path,
++        suggested_name: Option<&str>,
++        kind: PathKind,
++    ) -> Receiver<Result<Option<PathBuf>>> {
++        self.prompt_for_new(directory, suggested_name, Some(kind))
+     }
+ 
+     fn can_select_mixed_files_and_dirs(&self) -> bool {
+@@ -1694,6 +1715,16 @@ fn file_open_dialog(
+             let prompt: &str = &prompt;
+             folder_dialog.SetOkButtonLabel(&HSTRING::from(prompt))?;
+         }
++        if let Some(title) = options.title {
++            let title: &str = &title;
++            folder_dialog.SetTitle(&HSTRING::from(title))?;
++        }
++        if let Some(folder) = options.directory.and_then(folder_item) {
++            folder_dialog
++                .SetFolder(&folder)
++                .context("failed to set dialog folder")
++                .log_err();
++        }
+ 
+         if let Err(error) = folder_dialog.Show(window) {
+             if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+@@ -1719,9 +1750,22 @@ fn file_open_dialog(
+     Ok(Some(paths))
+ }
+ 
++/// A folder as a dialog opens at it; none where it isn't there.
++fn folder_item(directory: PathBuf) -> Option<IShellItem> {
++    let full_path = directory
++        .canonicalize()
++        .context("failed to canonicalize directory")
++        .log_err()?;
++    let full_path = dunce::simplified(&full_path).display().to_string();
++    unsafe { SHCreateItemFromParsingName(&HSTRING::from(full_path), None) }
++        .context("failed to find dialog folder")
++        .log_err()
++}
++
+ fn file_save_dialog(
+     directory: PathBuf,
+     suggested_name: Option<String>,
++    kind: Option<PathKind>,
+     window: Option<HWND>,
+ ) -> Result<Option<PathBuf>> {
+     let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)? };
+@@ -1753,10 +1797,22 @@ fn file_save_dialog(
+     }
+ 
+     unsafe {
+-        dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
+-            pszName: windows::core::w!("All files"),
+-            pszSpec: windows::core::w!("*.*"),
+-        }])?;
++        match &kind {
++            Some(kind) => {
++                let (name, extension): (&str, &str) = (&kind.name, &kind.extension);
++                let (name, extension) = (HSTRING::from(name), HSTRING::from(extension));
++                let spec = HSTRING::from(format!("*.{extension}"));
++                dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
++                    pszName: windows::core::PCWSTR(name.as_ptr()),
++                    pszSpec: windows::core::PCWSTR(spec.as_ptr()),
++                }])?;
++                dialog.SetDefaultExtension(&extension)?;
++            }
++            None => dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
++                pszName: windows::core::w!("All files"),
++                pszSpec: windows::core::w!("*.*"),
++            }])?,
++        }
+         if let Err(error) = dialog.Show(window) {
+             if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                 return Ok(None);

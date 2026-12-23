@@ -410,6 +410,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     it was asked for until it was handed to the system, and a press's until the frame it changed was, or until it was
     handled where it changed nothing. The app logs its slow ones by it (`app/src/slow_frames.rs`); GPUI's own profiler,
     which measures more, isn't built in.
+81. **A file dialog says its title and message, opens at a folder, and offers one kind of file** (`gpui`,
+    `gpui_platform_linux`, `gpui_platform_macos`, `gpui_platform_windows`). `PathPromptOptions` gains a title, a Mac's
+    message, the folder it opens at and whether hidden files show there; `App::prompt_for_new_file` asks where a file of
+    one kind goes. As Electron's `showOpenDialog` and `showSaveDialog` do.
 
 76. **What fades as one is drawn into the window's own texture** (`gpui_renderer_wgpu`), where the platform lets it be
     copied from. Patch 73 drew a frame that has a faded group into a texture as large as the window, and that to the

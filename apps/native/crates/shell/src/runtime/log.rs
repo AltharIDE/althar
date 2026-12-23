@@ -1,64 +1,45 @@
-//! runtime.log, as Electron's main keeps it (apps/desktop/src/main/diagnostics/logs.ts, and the runtime's
-//! `kit/files/logFile.ts`, whose file it is): what the runtime's process writes to stdout and stderr, a line at a time,
-//! each stamped as it arrives, stderr's tagged, so a crash's last words are kept. The file turns over at 2 MB, keeping the
-//! four before it. The shell's own lines about the runtime go there too, tagged `shell`.
+//! runtime.log, as Electron's main keeps it (apps/desktop/src/main/diagnostics/logs.ts, on the same `LogFile` main.log is
+//! kept in): what the runtime's process writes to stdout and stderr, a line at a time, each stamped as it arrives,
+//! stderr's tagged, so a crash's last words are kept. The file turns over at 2 MB, keeping the four before it, and nothing
+//! older than a week. The shell's own lines about the runtime go there too, tagged `shell`. In development what the runtime
+//! writes is passed on to the terminal too.
 
-use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::Duration;
 
-/// The size the file turns over at, and how many before it are kept.
+use crate::diagnostics::logs::{KEEP, LogFile};
+
+/// The size the file turns over at.
 const MAX_BYTES: u64 = 2_000_000;
-const KEEP: usize = 4;
-/// A line longer than this is cut, as the runtime's own log cuts one.
-const LONGEST_LINE: usize = 16 * 1024;
+/// The most of a line that is read, in bytes: more than the 4,000 characters the file keeps of one, whatever they are.
+const LONGEST_LINE: usize = 16 * 1024 + 1;
 
 /// runtime.log, shared by the threads that write to it.
 #[derive(Clone)]
 pub struct RuntimeLog {
-    file: Arc<Mutex<Turning>>,
-}
-
-struct Turning {
-    path: PathBuf,
-    file: Option<File>,
-    size: u64,
+    file: LogFile,
+    pass_on: bool,
 }
 
 impl RuntimeLog {
-    pub fn open(dir: &Path) -> io::Result<RuntimeLog> {
-        fs::create_dir_all(dir)?;
-        let path = dir.join("runtime.log");
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let size = file.metadata()?.len();
+    /// Opens it in `dir`; `pass_on` has what the runtime writes go to the terminal too, as in development.
+    pub fn open(dir: &Path, pass_on: bool) -> io::Result<RuntimeLog> {
+        std::fs::create_dir_all(dir)?;
         Ok(RuntimeLog {
-            file: Arc::new(Mutex::new(Turning {
-                path,
-                file: Some(file),
-                size,
-            })),
+            file: LogFile::open(dir, "runtime", MAX_BYTES, KEEP),
+            pass_on,
         })
     }
 
     /// Writes one line, stamped, after `tag` where there is one.
     pub fn line(&self, tag: Option<&str>, text: &str) {
-        let text = text.trim_end_matches(['\r', '\n']);
-        let cut = if text.len() > LONGEST_LINE {
-            &text[..floor_char(text, LONGEST_LINE)]
-        } else {
-            text
-        };
-        let ellipsis = if cut.len() < text.len() { "…" } else { "" };
-        let line = match tag {
-            Some(tag) => format!("{} {tag} {cut}{ellipsis}\n", stamp(SystemTime::now())),
-            None => format!("{} {cut}{ellipsis}\n", stamp(SystemTime::now())),
-        };
-        let Ok(mut turning) = self.file.lock() else {
-            return;
-        };
-        turning.write(line.as_bytes());
+        self.file.raw(text, tag);
+    }
+
+    /// Waits, up to `most`, for everything written so far to be on disk.
+    pub fn flush(&self, most: Duration) {
+        self.file.flush(most);
     }
 
     /// Copies a stream into the log a line at a time until it ends, as the runtime's stdout or stderr: on a thread of
@@ -77,14 +58,24 @@ impl RuntimeLog {
                 let mut line = Vec::new();
                 loop {
                     line.clear();
-                    // A byte more than a line keeps, so one cut says so (`…`).
-                    match read_line(&mut reader, &mut line, LONGEST_LINE + 1) {
+                    match read_line(&mut reader, &mut line, LONGEST_LINE) {
                         Ok(0) | Err(_) => break,
-                        Ok(_) => log.line(tag, &String::from_utf8_lossy(&line)),
+                        Ok(_) => {
+                            if log.pass_on {
+                                pass_on(&line);
+                            }
+                            log.line(tag, &String::from_utf8_lossy(&line));
+                        }
                     }
                 }
             })
     }
+}
+
+/// To the terminal, all of it by stderr: stdout is the app's own, which a test's driver may speak on. A terminal that is
+/// gone is no reason to stop.
+fn pass_on(line: &[u8]) {
+    let _ = io::stderr().write_all(line);
 }
 
 /// Reads a line into `line`, keeping at most `most` bytes of it and passing over the rest, so a process that writes
@@ -117,92 +108,9 @@ fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>, most: usize) -> io::
     }
 }
 
-impl Turning {
-    fn write(&mut self, bytes: &[u8]) {
-        if self.size > 0 && self.size + bytes.len() as u64 > MAX_BYTES {
-            self.turn_over();
-        }
-        let Some(file) = self.file.as_mut() else {
-            return;
-        };
-        // A log that can't be written to is no reason to stop what was logging.
-        if file.write_all(bytes).is_ok() {
-            self.size += bytes.len() as u64;
-        }
-    }
-
-    /// Each file moves one further on, the oldest kept going, and a fresh one opens.
-    fn turn_over(&mut self) {
-        self.file = None;
-        let numbered = |at: usize| self.path.with_file_name(format!("runtime.{at}.log"));
-        let _ = fs::remove_file(numbered(KEEP));
-        for at in (1..KEEP).rev() {
-            let _ = fs::rename(numbered(at), numbered(at + 1));
-        }
-        let _ = fs::rename(&self.path, numbered(1));
-        self.file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .ok();
-        self.size = 0;
-    }
-}
-
-/// The last char boundary at or before `at`.
-fn floor_char(text: &str, mut at: usize) -> usize {
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    at
-}
-
-/// A time as the log stamps it: ISO 8601, in UTC, to the millisecond, as JavaScript's `toISOString` says it.
-pub fn stamp(time: SystemTime) -> String {
-    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let seconds = since.as_secs();
-    let (days, of_day) = ((seconds / 86_400) as i64, seconds % 86_400);
-    // Days to a civil date (Howard Hinnant's `civil_from_days`).
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let of_era = shifted.rem_euclid(146_097);
-    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_shifted = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * month_shifted + 2) / 5 + 1;
-    let month = if month_shifted < 10 {
-        month_shifted + 3
-    } else {
-        month_shifted - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        of_day / 3_600,
-        of_day / 60 % 60,
-        of_day % 60,
-        since.subsec_millis()
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn stamps_as_javascript_says_a_time() {
-        assert_eq!(stamp(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
-        // 2026-12-20T15:52:07.123Z and a leap day.
-        assert_eq!(
-            stamp(UNIX_EPOCH + Duration::from_millis(1_797_781_927_123)),
-            "2026-12-20T15:52:07.123Z"
-        );
-        assert_eq!(
-            stamp(UNIX_EPOCH + Duration::from_secs(951_782_400)),
-            "2000-02-29T00:00:00.000Z"
-        );
-    }
 
     #[test]
     fn reads_a_line_no_longer_than_it_keeps_however_long_it_runs() {
@@ -224,12 +132,12 @@ mod tests {
 
     #[test]
     fn writes_each_line_stamped_and_tagged_and_turns_over_keeping_four() {
-        let dir = std::env::temp_dir().join(format!("althar-shell-log-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let log = RuntimeLog::open(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let log = RuntimeLog::open(dir.path(), false).unwrap();
         log.line(None, "level=INFO message=Startup\n");
         log.line(Some("stderr"), "warning");
-        let written = fs::read_to_string(dir.join("runtime.log")).unwrap();
+        log.flush(Duration::from_secs(5));
+        let written = std::fs::read_to_string(dir.path().join("runtime.log")).unwrap();
         let lines: Vec<_> = written.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(
@@ -239,18 +147,44 @@ mod tests {
         );
         assert!(lines[1].ends_with("Z stderr warning"), "{}", lines[1]);
 
+        // A line is cut at 4,000 characters, as main.log's are.
         let long = "x".repeat(10_000);
-        for _ in 0..1_200 {
+        for _ in 0..3_000 {
             log.line(None, &long);
         }
+        log.flush(Duration::from_secs(20));
         for at in 1..=KEEP {
             assert!(
-                dir.join(format!("runtime.{at}.log")).exists(),
+                dir.path().join(format!("runtime.{at}.log")).exists(),
                 "runtime.{at}.log"
             );
         }
-        assert!(!dir.join(format!("runtime.{}.log", KEEP + 1)).exists());
-        assert!(fs::metadata(dir.join("runtime.log")).unwrap().len() <= MAX_BYTES);
-        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            !dir.path()
+                .join(format!("runtime.{}.log", KEEP + 1))
+                .exists()
+        );
+        let current = std::fs::read_to_string(dir.path().join("runtime.log")).unwrap();
+        assert!(current.len() as u64 <= MAX_BYTES);
+        let last = current.lines().last().unwrap();
+        assert!(last.ends_with('…') && last.chars().count() < 4_100);
+    }
+
+    #[test]
+    fn turns_over_a_file_last_written_more_than_a_week_ago() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.log");
+        std::fs::write(&path, "old\n").unwrap();
+        let week = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(week).unwrap();
+        let log = RuntimeLog::open(dir.path(), false).unwrap();
+        log.line(None, "new");
+        log.flush(Duration::from_secs(5));
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            written.ends_with(" new\n") && !written.contains("old"),
+            "{written}"
+        );
     }
 }

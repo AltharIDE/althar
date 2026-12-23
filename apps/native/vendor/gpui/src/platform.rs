@@ -497,6 +497,15 @@ pub trait Platform: 'static {
         directory: &Path,
         suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>>;
+    /// [`Self::prompt_for_new_path`] for a file of one kind, where the platform's dialog says kinds.
+    fn prompt_for_new_file(
+        &self,
+        directory: &Path,
+        suggested_name: Option<&str>,
+        _kind: PathKind,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+        self.prompt_for_new_path(directory, suggested_name)
+    }
     fn can_select_mixed_files_and_dirs(&self) -> bool;
     fn reveal_path(&self, path: &Path);
     fn open_with_system(&self, path: &Path);
@@ -3190,7 +3199,7 @@ pub enum TextRenderingMode {
 }
 
 /// The options that can be configured for a file dialog prompt
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PathPromptOptions {
     /// Should the prompt allow files to be selected?
     pub files: bool,
@@ -3200,6 +3209,23 @@ pub struct PathPromptOptions {
     pub multiple: bool,
     /// The prompt to show to a user when selecting a path
     pub prompt: Option<SharedString>,
+    /// The dialog's title, where the system's has one (a Mac's shows none)
+    pub title: Option<SharedString>,
+    /// What the dialog says above the files, on a Mac
+    pub message: Option<SharedString>,
+    /// The folder the dialog opens at; else where the system last had it
+    pub directory: Option<PathBuf>,
+    /// Should hidden files show, where the system lets an app say so (a Mac)?
+    pub hidden: bool,
+}
+
+/// The one kind of file a save dialog offers
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathKind {
+    /// What the dialog calls it, as "PNG picture"
+    pub name: SharedString,
+    /// Its extension, without the point
+    pub extension: SharedString,
 }
 
 /// What kind of prompt styling to show

@@ -512,6 +512,7 @@ impl Web {
             | FromHelper::Devtools { page, .. }
             | FromHelper::Popup { page, .. }
             | FromHelper::Request { page, .. }
+            | FromHelper::More { page, .. }
             | FromHelper::Accessible { page, .. }
             | FromHelper::Refused { page, .. }
             | FromHelper::Fetched { page, .. }

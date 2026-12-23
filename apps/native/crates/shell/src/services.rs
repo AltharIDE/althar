@@ -689,7 +689,6 @@ impl Services {
     /// installed, and main.log is written out. Blocking: called on a thread of the quit's own.
     pub fn quit(&self, stop_runtime: impl FnOnce()) {
         self.quitting.store(true, Ordering::Relaxed);
-        self.log.info("Althar quitting", &[]);
         self.online
             .lock()
             .unwrap_or_else(|held| held.into_inner())
