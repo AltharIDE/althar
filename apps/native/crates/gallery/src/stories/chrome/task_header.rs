@@ -16,12 +16,10 @@ use crate::{
     tree::{Props, Registry},
 };
 
+const TASK_HEADER: &str = "src/chrome/TaskHeader/TaskHeader.tsx";
+
 pub fn register(registry: &mut Registry) {
-    registry.component(
-        "src/chrome/TaskHeader/TaskHeader.tsx",
-        "TaskHeader",
-        task_header,
-    );
+    registry.component(TASK_HEADER, "TaskHeader", task_header);
     registry.local(
         "src/chrome/TaskHeader/TaskHeader.stories.tsx",
         "Header",
@@ -66,6 +64,8 @@ fn header(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             None => entries.push((key.clone(), value.clone())),
         }
     }
+    // What the story takes away (`took: undefined`) the export never names, and `BASE` would give back.
+    entries.retain(|(key, _)| !props.takes_away(TASK_HEADER, key));
     let read = |entries: &[(std::rc::Rc<str>, Value)], key: &str| {
         entries
             .iter()
