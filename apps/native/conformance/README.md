@@ -207,8 +207,11 @@ opened by Enter, a card moved by a press) is in the samples, at the times
 times. Samples are taken at 0, 16, 33, 50, 75, 100, 150, 200, 300, 400, 500,
 700 and 1000 ms, then every 500 ms until nothing moves, to 5000 ms at most.
 Nothing moves when the play has finished, no finite animation runs, no frame
-is asked for and nothing in the page changed since the last sample; an
-infinite animation (a spinner) doesn't keep the window open. Between samples
+is asked for and nothing in the page changed since the last sample (what
+Storybook's addons put there isn't the story's); an infinite animation (a
+spinner) doesn't keep the window open. So a sample is always taken after the
+play has finished. A play that stops at a step is played up to that step, on
+both sides. Between samples
 the page is drawn every 1/60 s from the trigger, while anything moves or asks
 for a frame, and an animation starts, at its beginning, on the first frame
 after it was made.
