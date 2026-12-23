@@ -22,7 +22,8 @@ use althar_tokens::{CubicBezier, motion::spring_easing};
 use gpui_kit::{
     App, Bounds, Corners, Element, ElementId, Global, GlobalElementId, Hsla, InspectorElementId,
     IntoElement, LayoutId, LoopPose, ParentElement, Pixels, Refineable, RenderImage, RenderOnce,
-    Rgba, SharedString, Style, StyleRefinement, Styled, Window, div, point, px, relative, size,
+    Rgba, SharedString, Style, StyleRefinement, Styled, Window, div, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 
 pub use columns::{
@@ -752,10 +753,13 @@ impl RenderOnce for LightFrame {
                     .absolute()
                     .inset_0()
                     .opacity(self.grain)
-                    .child(Grain {
-                        strength: grain,
-                        stretch: 1.,
-                        tall: 0.62,
+                    // It takes some milliseconds to make, which the first frame, where none of it shows, doesn't wait for.
+                    .when(self.grain > 0., |held| {
+                        held.child(Grain {
+                            strength: grain,
+                            stretch: 1.,
+                            tall: 0.62,
+                        })
                     })
                     .part("grain"),
             )
