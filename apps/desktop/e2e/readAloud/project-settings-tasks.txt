@@ -1,0 +1,108 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+heading "kestrel" level=1
+button "kestrel"
+banner "kestrel"
+text "nothing running"
+radiogroup "view"
+radio "tasks" on=false
+radio "artifacts" on=false
+radio "automations" on=false
+radio "settings" on=true
+button "main" expanded=false opens=dialog
+button "run" expanded=false opens=dialog
+button "more" expanded=false opens=menu
+navigation "project settings"
+list
+listitem
+button "general"
+listitem
+button "code and issues"
+list
+listitem
+button "tasks" focused
+listitem
+button "rules"
+listitem
+button "running"
+list
+listitem
+button "instructions"
+listitem
+button "notes"
+button "remove from althar…"
+region "tasks"
+heading "tasks" level=2
+region "start"
+heading "start" level=3
+text "new tasks start in"
+button "more about new tasks start in"
+text "a worktree each side by side"
+radiogroup "new tasks start in"
+radio "local" on=false
+radio "worktree" on=true
+text "work toward"
+button "more about work toward"
+button "work toward: main" expanded=false opens=dialog
+region "while they work"
+heading "while they work" level=3
+text "when an account runs out"
+button "more about when an account runs out"
+text "on any of your plans with none left it waits for the reset"
+combobox "when an account runs out" value="Move to the strongest model with usage left" expanded=false opens=listbox
+text "a review after it merges"
+button "more about a review after it merges"
+text "minor findings and nits stay in the task s thread"
+combobox "a review after it merges" value="Bring back major findings" expanded=false opens=listbox
+region "when they finish"
+heading "when they finish" level=3
+figure "a branch as github shows it"
+text "althar dev 0 retry checkout had recent pushes 0 minutes ago leave it on its branch no code host althar knows"
+list
+listitem "finished"
+heading "finished" level=4
+text "a finished task opens"
+button "a draft pull request" expanded=false opens=menu
+text "on a branch named"
+button "althar/kes-0-fix-login" expanded=false opens=dialog
+text "and titled"
+button "fix login" expanded=false opens=dialog
+text "described in"
+button "althar’s own words" expanded=false opens=dialog
+text "push the lead s commits as it works"
+button "more about push the lead’s commits as it works"
+switch "push the lead’s commits as it works" on=true
+text "post screenshots on its pull request"
+button "more about post screenshots on its pull request"
+switch "post screenshots on its pull request" on=false
+text "resolve merge conflicts automatically"
+button "more about resolve merge conflicts automatically"
+button "look for conflicts now"
+switch "resolve merge conflicts automatically" on=true
+text "move issues along with their tasks"
+button "more about move issues along with their tasks"
+switch "move issues along with their tasks" on=true
+text "link pull requests on their issues"
+button "more about link pull requests on their issues"
+switch "link pull requests on their issues" on=true
+button "review bots and repository files" expanded=false
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"

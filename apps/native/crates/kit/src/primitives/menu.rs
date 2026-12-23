@@ -14,20 +14,21 @@
 //! ([`Descriptions::Foot`]); either way it is the item's accessible description. A setting can sit in it too, changed in
 //! place: a few choices side by side ([`MenuSegments`]), or a switch ([`MenuSwitchItem`]).
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, panic::Location, rc::Rc, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce, Role,
     SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
-    canvas, div, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
 /// The Switch's module, whose classes a switch at a row's end takes.
 static SWITCH: Module = Module::new("primitives/Switch/Switch.module.css");
 
+use crate::dom::Unsaid;
 use crate::primitives::handlers::{Asks, On};
 use crate::primitives::reveal::{Reveal, Revealed};
 use crate::primitives::tabbing::Tabbing as _;
@@ -419,6 +420,7 @@ impl RenderOnce for Menu {
                 if restore.is_some() {
                     super::overlay::gives_back(Some(&trigger_focus), window);
                 }
+                kept.update(cx, |kept, _| kept.moved_on = false);
                 menu_kept.update(cx, |kept, _| {
                     kept.restore = restore;
                     kept.search.clear();
@@ -428,13 +430,23 @@ impl RenderOnce for Menu {
         }
 
         let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        if pop.shown
+            && let Some(was) = &menu_kept.read(cx).restore
+            && let Some(now) = window.focused(cx)
+            && Some(&now) != was.as_ref()
+        {
+            kept.update(cx, |kept, _| kept.moved_on = true);
+        }
         if !pop.shown
             && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
         {
             super::overlay::gives_back(None, window);
             // Gone: focus goes back to its button, unless it was put somewhere since, as into another menu.
             let now = window.focused(cx);
-            let since = now.is_some() && now != was;
+            let since = match now.is_some() {
+                true => now != was,
+                false => kept.read(cx).moved_on,
+            };
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
             if !since && wanted && kept.read(cx).trigger_tracks {
                 let trigger = trigger_focus.clone();
@@ -1295,7 +1307,7 @@ fn group(label: SharedString, children: impl IntoElement, cx: &App) -> AnyElemen
         .aria_label(label.clone())
         .flex()
         .flex_col()
-        .child(heading(&label, cx))
+        .child(Unsaid::new(heading(&label, cx)))
         .child(children)
         .observe()
         .into_any_element()
@@ -1334,18 +1346,50 @@ impl RenderOnce for MenuGroup {
 }
 
 /// A hairline between items, out to the menu's edges.
-#[derive(IntoElement, Default)]
-pub struct MenuSeparator;
+#[derive(IntoElement)]
+pub struct MenuSeparator {
+    /// Where it was made, and which of those made there it is: what it is known by.
+    at: &'static Location<'static>,
+    nth: usize,
+}
 
 impl MenuSeparator {
+    #[track_caller]
     pub fn new() -> MenuSeparator {
-        MenuSeparator
+        MenuSeparator {
+            at: Location::caller(),
+            nth: 0,
+        }
+    }
+
+    /// One of those a loop makes: each in a menu is told apart by its number.
+    pub fn nth(mut self, nth: usize) -> MenuSeparator {
+        self.nth = nth;
+        self
+    }
+}
+
+impl Default for MenuSeparator {
+    #[track_caller]
+    fn default() -> MenuSeparator {
+        MenuSeparator::new()
     }
 }
 
 impl RenderOnce for MenuSeparator {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let MenuSeparator { at, nth } = self;
         div()
+            .id(ElementId::Name(
+                format!(
+                    "separator {}:{}:{} {nth}",
+                    at.file(),
+                    at.line(),
+                    at.column()
+                )
+                .into(),
+            ))
+            .role(Role::Splitter)
             .h(px(1.))
             .my(px(4.))
             .mx(px(-5.))
@@ -1353,13 +1397,7 @@ impl RenderOnce for MenuSeparator {
             .flex_shrink_1()
             .min_h_0()
             .bg(colour(cx.theme().tokens.line))
-            .child(
-                canvas(
-                    |bounds, window, _| window.accessible_separator(bounds),
-                    |_, _, _, _| {},
-                )
-                .size_full(),
-            )
+            .observe()
     }
 }
 

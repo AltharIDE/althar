@@ -236,7 +236,8 @@ impl IntoEl for You {
 
         if !self.attach.is_empty() {
             let set: Rc<[MessageAttachment]> = self.attach.into();
-            let mut attach = within_share(el(&STYLES, "attach"), (id.clone(), "attach"), None);
+            let mut attach =
+                within_share(el(&STYLES, "attach"), (id.clone(), "attach"), None, false);
             for (at, one) in set.iter().enumerate() {
                 attach = attach.element(Chip {
                     id: (id.clone(), SharedString::from(format!("attach-{at}"))).into(),
@@ -257,8 +258,8 @@ impl IntoEl for You {
                 el(&STYLES, "body"),
                 (id.clone(), "body"),
                 queued.then_some("body"),
-            )
-            .when(fills, |body| body.style("width", crate::part::BUBBLE));
+                fills,
+            );
             if let Some(fill) = self.said {
                 body = body.child(fill(
                     el(&STYLES, "said").tag("p").attr("data-thread-preview", ""),

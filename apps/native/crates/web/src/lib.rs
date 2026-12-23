@@ -80,6 +80,7 @@ mod acting;
 pub mod addresses;
 pub mod agent;
 pub mod beside;
+mod blocks;
 pub mod bridge;
 pub mod canvases;
 pub mod commenting;

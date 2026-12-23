@@ -281,6 +281,11 @@ pub fn compute_flexbox_layout(
         .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
+    // Its flex base size isn't clamped by its own least and largest widths, even where they are one.
+    let (min_size, max_size) = match inputs.measures_base_size() {
+        true => (Size { width: None, ..min_size }, Size { width: None, ..max_size }),
+        false => (min_size, max_size),
+    };
     let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
         style
             .size()
@@ -360,6 +365,10 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
         inputs.known_dimensions_are_definite,
         parent_size,
     );
+    if inputs.measures_base_size() {
+        constants.min_size.width = None;
+        constants.max_size.width = None;
+    }
 
     // A container with no children has no flex items or lines, so its size follows directly
     // from its own style and the available space.

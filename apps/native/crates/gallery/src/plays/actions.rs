@@ -287,6 +287,7 @@ impl<H: Host> Driver<'_, H> {
             self.focus(element)?;
             return (0..count.max(1)).try_for_each(|_| self.press_with("enter", Modifiers::none()));
         }
+        let focused = targets::focused(self.page()?, element);
         let shown = self.show(element)?;
         let raised = self.raise(element)?;
         // What is moved out of what clips it, with nothing to scroll it back by (a wheel's strip), has no place for a
@@ -325,9 +326,15 @@ impl<H: Host> Driver<'_, H> {
             self.op(Op::Raise(px(0.)))?;
             self.settle_input()?;
         }
-        // Scrolled back where it was, unless the press itself scrolled it.
-        for Scrolled { scroller, was, set } in shown {
+        // Scrolled back where it was, unless the press itself scrolled it, or gave focus to what it is on: a browser
+        // scrolls to what takes focus.
+        let focuses = !shown.is_empty() && !focused && targets::focused(self.page()?, element);
+        for Scrolled { scroller, was, set } in shown.into_iter().filter(|_| !focuses) {
             let page = self.page()?;
+            // What took the focus stays in view, as a browser scrolls to what it focuses.
+            if targets::focused(page, element) {
+                break;
+            }
             let now = targets::scroll_of(page, scroller).map(|(far, _)| far);
             if now == Some(set) {
                 self.op(Op::ScrollTo(Held::Dom(scroller), was))?;

@@ -302,7 +302,11 @@ mod window_tests {
 
     use std::{cell::Cell, rc::Rc};
 
-    use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, VisualTestContext, div, px};
+    use althar_kit::{css::kept::kept, dom::floats::telling_floats};
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+        VisualTestContext, Window, canvas, div, px,
+    };
 
     use super::TaskFace;
     use crate::virtual_blocks::{Block, Blocks, VirtualBlocks};
@@ -358,6 +362,91 @@ mod window_tests {
         let composer = top("Tell the lead", cx).expect("the composer");
         let last = top("last message", cx).expect("the last line follows the bottom");
         assert!(last < composer, "{last} {composer}");
+    }
+
+    /// A face whose composer comes from the last frame where only the face is drawn anew.
+    struct Kept {
+        floats: bool,
+        /// Where the thread's last line stands: its foot.
+        line: Rc<Cell<f32>>,
+        composed: Rc<Cell<usize>>,
+    }
+
+    impl Render for Kept {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Kept>) -> impl IntoElement {
+            let (line, composed, floats) = (self.line.clone(), self.composed.clone(), self.floats);
+            let last = canvas(
+                move |bounds, _, _| line.set(f32::from(bounds.bottom())),
+                |_, _, _, _| {},
+            );
+            let thread = div()
+                .h(px(1500.))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(last.h(px(20.)).w_full());
+            let composer = kept("composer", floats, move |window, cx| {
+                composed.set(composed.get() + 1);
+                let telling = floats
+                    .then(|| telling_floats("telling", window, cx))
+                    .flatten();
+                let edge = telling.map(|telling| {
+                    div()
+                        .absolute()
+                        .bottom_full()
+                        .h(px(60.))
+                        .w_full()
+                        .child(telling)
+                });
+                div()
+                    .relative()
+                    .h(px(80.))
+                    .children(edge)
+                    .into_any_element()
+            });
+            div().w(px(700.)).h(px(400.)).child(
+                TaskFace::new("face")
+                    .held([Held::any(thread)])
+                    .composer(composer),
+            )
+        }
+    }
+
+    /// The room for what floats on the composer stays while the composer comes from the last frame, and goes with what
+    /// floated.
+    #[test]
+    fn it_keeps_the_room_of_what_floats_on_a_composer_kept() {
+        let mut app = app();
+        let (line, composed) = (Rc::new(Cell::new(0.)), Rc::new(Cell::new(0)));
+        let face = app.update(|cx| {
+            cx.new(|_| Kept {
+                floats: true,
+                line: line.clone(),
+                composed: composed.clone(),
+            })
+        });
+        let cx = open(&mut app, {
+            let face = face.clone();
+            move |_, _| face.clone().into_any_element()
+        });
+        let settled = std::time::Duration::from_millis(600);
+        after(settled, cx);
+        let draw = |cx: &mut VisualTestContext| {
+            face.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let (clear, was) = (line.get(), composed.get());
+        for _ in 0..4 {
+            draw(cx);
+            assert_eq!(line.get(), clear);
+        }
+        assert_eq!(composed.get(), was, "the composer was drawn anew");
+        face.update(cx, |face, _| face.floats = false);
+        draw(cx);
+        after(settled, cx);
+        // 60 and the 16 over it, where 18 are left with nothing there.
+        assert_eq!(line.get(), clear + 58.);
     }
 
     /// The coordinator's thread starts clear of the pill over its top edge (`--thread-under`), and scrolls under it.
