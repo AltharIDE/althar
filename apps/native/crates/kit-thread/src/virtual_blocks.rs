@@ -185,33 +185,23 @@ impl Blocks {
         *kept = blocks;
     }
 
-    /// Has the blocks beyond the view that aren't drawn from what they were measured from measured again, and those that
-    /// don't say what they are drawn from: the list lays out what shows, and takes the height of the rest as it was, so a
-    /// card that came to say more out of sight left the scrollbar as if it said less. The web's `ResizeObserver` hears of it.
+    /// Has the blocks beyond the view that aren't drawn from what they were measured from measured again, those alone: the
+    /// list takes the height of what it doesn't show as it was, so a card that came to say more out of sight left the
+    /// scrollbar as if it said less. The web's `ResizeObserver` hears of it.
     fn measure_changed(&self, of: impl Fn(usize) -> Of) {
         let (list, count) = (&self.0.list, self.len());
         let top = match list.is_following_tail() {
             true => count,
             false => list.logical_scroll_top().item_ix,
         };
-        let changed: Vec<usize> = {
-            let (blocks, measured) = (self.0.blocks.borrow(), self.0.measured.borrow());
-            (top.saturating_sub(NEAR)..count.min(top + NEAR))
-                .filter(|&at| {
-                    let Some(was) = measured.get(&blocks[at].key) else {
-                        return false;
-                    };
-                    match was.0 {
-                        // Drawn every frame while it shows.
-                        None => list.bounds_for_item(at).is_none(),
-                        Some(_) => *was != of(at),
-                    }
-                })
-                .collect()
-        };
-        for at in changed {
-            list.remeasure_items(at..at + 1);
-        }
+        let (blocks, measured) = (self.0.blocks.borrow(), self.0.measured.borrow());
+        // What opens the thread goes with those near: it says it reads what came before while that comes in under it.
+        let near = top.saturating_sub(NEAR)..count.min(top + NEAR);
+        let changed = (0..near.start.min(1)).chain(near).filter(|&at| {
+            let was = measured.get(&blocks[at].key);
+            was.is_some_and(|was| *was != of(at))
+        });
+        list.measure_again(changed.collect::<Vec<_>>());
     }
 
     pub fn len(&self) -> usize {
@@ -402,6 +392,7 @@ type DrawnFrom = Rc<dyn Fn(usize) -> Option<DrawnOf>>;
 pub struct DrawnOf {
     of: Rc<dyn Any>,
     same: fn(&dyn Any, &dyn Any) -> bool,
+    every_frame: bool,
 }
 
 impl DrawnOf {
@@ -412,6 +403,16 @@ impl DrawnOf {
                 let (one, other) = (one.downcast_ref::<T>(), other.downcast_ref::<T>());
                 one.is_some() && one == other
             },
+            every_frame: false,
+        }
+    }
+
+    /// Of one drawn in every frame it shows in all the same: compared only to know, out of the view, whether it is as tall
+    /// as it was.
+    pub fn every_frame(self) -> DrawnOf {
+        DrawnOf {
+            every_frame: true,
+            ..self
         }
     }
 }
@@ -695,7 +696,7 @@ impl RenderOnce for VirtualBlocks {
             let of = of(at);
             let id = of.1.key.clone();
             (measured.0.measured.borrow_mut()).insert(id.clone(), of.clone());
-            if of.0.is_none() {
+            if of.0.as_ref().is_none_or(|of| of.every_frame) {
                 return make(at, window, cx);
             }
             let make = make.clone();
@@ -1111,8 +1112,8 @@ mod tests {
         thread: Blocks,
         /// Each block's key and how tall it is.
         list: Rc<RefCell<Vec<(String, f32)>>>,
-        /// One that doesn't say what it is drawn from.
-        unsaid: Rc<Cell<Option<usize>>>,
+        /// One drawn in every frame.
+        every: Rc<Cell<Option<usize>>>,
     }
 
     impl Column {
@@ -1149,12 +1150,17 @@ mod tests {
             let column = self.clone();
             open(app, move |_, _| {
                 let (list, tall) = (column.list.clone(), column.list.clone());
-                let unsaid = column.unsaid.get();
+                let every = column.every.get();
                 let blocks = VirtualBlocks::new(&column.thread, move |at, _, _| {
                     vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
                 })
                 .drawn_from(move |at| {
-                    (unsaid != Some(at)).then(|| DrawnOf::new(tall.borrow()[at].1))
+                    let of = DrawnOf::new(tall.borrow()[at].1);
+                    Some(if every == Some(at) {
+                        of.every_frame()
+                    } else {
+                        of
+                    })
                 });
                 div()
                     .w(px(600.))
@@ -1215,21 +1221,26 @@ mod tests {
         assert_eq!((most(&column), column.top("b6", cx)), (400., was));
     }
 
-    /// What opens a thread, which says nothing of what it is drawn from, is as tall as it is once it says less out of sight.
+    /// What opens a thread, drawn in every frame it shows in, is as tall as it is once it says less out of sight.
     #[test]
     fn it_hears_what_opens_the_thread_say_less() {
         let mut app = app();
         let column = Column::new(0, 12);
-        column.unsaid.set(Some(0));
+        column.every.set(Some(0));
         column.grow("b0", 184.);
         let cx = column.show(&mut app);
         let most = |column: &Column| f32::from(column.thread.0.list.max_offset_for_scrollbar().y);
         assert_eq!(most(&column), 484.);
+        // More come under it, and it is further off than the list measures.
+        let mut more = column.list.borrow().clone();
+        more.extend((12..28).map(|at| (format!("b{at}"), 100.)));
+        column.set(more);
+        frame(cx);
+        assert_eq!(most(&column), 2084.);
         column.grow("b0", 100.);
         frame(cx);
-        frame(cx);
-        assert_eq!(most(&column), 400.);
-        assert_eq!(column.top("b11", cx), 700.);
+        assert_eq!(most(&column), 2000.);
+        assert_eq!(column.top("b27", cx), 700.);
     }
 
     /// The room over the thread scrolls away with its first block: a block between the view's top and where the thread
