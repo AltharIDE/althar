@@ -271,6 +271,15 @@ chooses to; it is written with no GPUI in it so it can be.
   screenshot; copying rich text (HTML on the clipboard) and pasting it;
   dropping text and links, not only files; input methods, dead keys and the
   emoji picker; screen readers' text navigation; find in page.
+- **How the person set their system up for their eyes** reaches a page by
+  itself. Althar's zoom is a page zoom on GPUI's window, so layouts, popovers
+  and the pointer all go by the zoomed page (`e2e/zoom.spec.ts`). Less motion
+  is read where Chromium reads it: a Mac's Reduce motion, Windows' Animation
+  effects, a Linux desktop's animations through its Settings portal
+  (`e2e/lessMotion.spec.ts`). **A known difference:** Windows' contrast themes.
+  Chromium puts a page in the theme's own colours by itself (forced colours);
+  Althar asks for nothing there and has no style for it, and the native app
+  keeps its own colours.
 - **And what main does that no screen shows:** telemetry and crash reports;
   the lag and frame logs; Linux's window chrome per desktop; file pickers
   through portals; the login item; the seasonal icons and the dock badge;
