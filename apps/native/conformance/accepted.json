@@ -145,5 +145,33 @@
     "rules": ["motion"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-docpanel--with-diagrams/*@2",
+    "component": "DocPanel",
+    "rules": ["boxes", "pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
+  },
+  {
+    "case": "thread-markdown--diagram-dark/*@2",
+    "component": "Markdown",
+    "rules": ["boxes", "pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
+  },
+  {
+    "case": "thread-markdown--flowchart/*@2",
+    "component": "Markdown",
+    "rules": ["boxes", "pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
+  },
+  {
+    "case": "thread-markdown--wide-diagram/*@2",
+    "component": "Markdown",
+    "rules": ["pixels"],
+    "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
+    "by": "native-p3-talk, agreed by the lead"
   }
 ]

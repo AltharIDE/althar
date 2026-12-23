@@ -778,7 +778,7 @@ pub fn capture(
     cx.clone()
         .update_window(window, |_, window, _| window.remove_window())?;
     cx.run_until_parked();
-    Ok(file(&recorder, played, settled, &here, !same, root))
+    Ok(file(&recorder, played, settled, &here, !same, root, scale))
 }
 
 /// The samples as `motion.json`: each thing that moved, and its values at each sample where it was drawn, against
@@ -790,6 +790,7 @@ fn file(
     nodes: &[case::Node],
     tree_differs: bool,
     root: Bounds<Pixels>,
+    scale: f32,
 ) -> Option<Value> {
     let index: HashMap<u64, usize> = nodes
         .iter()
@@ -881,11 +882,14 @@ fn file(
         let mut rest = (recorder.rest.get(key).copied()).unwrap_or(**drawn.last()?);
         if !stays {
             rest.bounds = rest.laid;
-            // Its own move is laid out by the whole pixels of it, and painted by the rest (`motion::Moved`).
+            // Its own move is laid out by the whole device pixels of it, and painted by the rest (`motion::Moved::whole`).
             if let Some(moves) = rest.moves {
                 let size = rest.laid.size;
                 let whole = |at: usize, side: Pixels| {
-                    px((moves.shift[at] + moves.shift[at + 2] * f32::from(side)).trunc())
+                    px(
+                        ((moves.shift[at] + moves.shift[at + 2] * f32::from(side)) * scale).trunc()
+                            / scale,
+                    )
                 };
                 rest.bounds.origin -= point(whole(0, size.width), whole(1, size.height));
             }
