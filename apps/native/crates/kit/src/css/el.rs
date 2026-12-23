@@ -66,10 +66,11 @@ use std::{
 };
 
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, Bounds, BoxShadow, DefiniteLength, Div, Element, ElementId,
-    Entity, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, Length, LoopMotion, LoopPose, MouseButton, ParentElement, Pixels,
-    Radians, Refineable as _, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
+    AbsoluteLength, AnyElement, App, Bounds, BoxShadow, DefiniteLength, DispatchPhase, Div,
+    Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, Length, LoopMotion, LoopPose,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Radians,
+    Refineable as _, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
     StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, MotionStatus, Transition as Policy, transition_with_status},
     canvas, div, point, px,
@@ -121,7 +122,12 @@ enum Host {
 enum Child {
     El(Box<El>),
     Text(SharedString),
-    Any { element: AnyElement, inline: bool },
+    Any {
+        element: AnyElement,
+        inline: bool,
+        /// What a selector knows it as ([`El::element_like`]).
+        like: Option<Box<Node>>,
+    },
 }
 
 /// An element styled by CSS. See the module's doc.
@@ -345,6 +351,19 @@ impl El {
         self.children.push(Child::Any {
             element: element.into_any_element(),
             inline: false,
+            like: None,
+        });
+        self
+    }
+
+    /// [`El::element`], which a selector from around it knows as `like`, by its tag, classes and attributes: a component
+    /// whose element is made inside it, out of this one's sight (a disclosure's button). So `.row:has(> button.toggle:hover)`
+    /// lights the row, the engine following the pointer and the focus over it.
+    pub fn element_like(mut self, like: El, element: impl IntoElement) -> El {
+        self.children.push(Child::Any {
+            element: element.into_any_element(),
+            inline: false,
+            like: Some(Box::new(like.node)),
         });
         self
     }
@@ -354,6 +373,7 @@ impl El {
         self.children.push(Child::Any {
             element: element.into_any_element(),
             inline: true,
+            like: None,
         });
         self
     }
@@ -496,6 +516,8 @@ pub fn colour_here(name: &str, plain: Hsla, window: &Window, cx: &App) -> Hsla {
 struct Scoped {
     above: Option<Rc<Above>>,
     focus: Option<FocusHandle>,
+    /// Told whether the pointer is over it and holds it down, where a selector asks ([`Build::follow`]).
+    pointer: Option<Entity<Followed>>,
     /// `pointer-events` of a component drawn as an element of the tree, which takes no more of its style than a look.
     hears: Option<bool>,
     child: AnyElement,
@@ -515,7 +537,7 @@ impl Scoped {
 
 impl Element for Scoped {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<Hitbox>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -539,16 +561,24 @@ impl Element for Scoped {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Option<Hitbox> {
         if let Some(focus) = &self.focus {
             window.set_focus_handle(focus, cx);
         }
         let hears = self.hears;
-        self.within(|child| window.with_pointer_events(hears, |window| child.prepaint(window, cx)));
+        // Under what it holds, so that it is pointed at with it.
+        let hitbox =
+            (self.pointer.is_some()).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        self.within(|child| {
+            window.within_hitbox(hitbox.as_ref(), |window| {
+                window.with_pointer_events(hears, |window| child.prepaint(window, cx))
+            })
+        });
+        hitbox
     }
 
     fn paint(
@@ -557,10 +587,13 @@ impl Element for Scoped {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _request_layout: &mut (),
-        _prepaint: &mut (),
+        hitbox: &mut Option<Hitbox>,
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some((followed, hitbox)) = self.pointer.as_ref().zip(hitbox.as_ref()) {
+            follow_over(hitbox, followed, window, cx);
+        }
         let slot = (self.above.as_ref()).map(|above| place_of(&above.tree, above.slot));
         self.within(|child| match slot {
             Some(slot) => crate::observe::in_slot(slot, window, |window| child.paint(window, cx)),
@@ -1456,6 +1489,8 @@ enum Kid {
         /// The part's identity and its path there ([`Above::named`]).
         named: Option<(ElementId, u64)>,
         focus: Option<FocusHandle>,
+        /// The pointer over it, followed where a selector asks.
+        pointer: Option<Entity<Followed>>,
     },
 }
 
@@ -1493,11 +1528,7 @@ struct Part {
 impl Part {
     /// [`Part::key`] as a number, for what reads the engine from outside: the gallery's captures and what it forces.
     fn kept(&self) -> Option<u64> {
-        self.key().map(|key| {
-            let mut hasher = DefaultHasher::new();
-            key.hash(&mut hasher);
-            hasher.finish()
-        })
+        self.key().map(|key| crate::forced::kept(&key))
     }
 
     /// What its kept state is found by, where it has an identity.
@@ -1641,10 +1672,15 @@ impl Build {
                     Kid::Part(self.plant(*child, Spot::Under(node), below))
                 }
                 Child::Text(text) => Kid::Text(text),
-                Child::Any { element, inline } => {
+                Child::Any {
+                    element,
+                    inline,
+                    like,
+                } => {
                     // To a selector, an element it knows nothing of: it counts among its siblings, and the first
                     // element of an `El` drawn inside it stands in its place.
-                    let slot = self.tree().add(Some(node), Node::new(""));
+                    let like = like.map_or_else(|| Node::new(""), |like| *like);
+                    let slot = self.tree().add(Some(node), like);
                     Kid::Any {
                         element,
                         inline,
@@ -1652,6 +1688,7 @@ impl Build {
                         named: (below.as_ref())
                             .map(|(id, path)| (id.clone(), beneath(*path, "slot", index))),
                         focus: None,
+                        pointer: None,
                     }
                 }
             });
@@ -1881,12 +1918,27 @@ impl Build {
             // A foreign element, where a selector asked one of them of it.
             for (index, kid) in part.kids.iter_mut().enumerate() {
                 let Kid::Any {
-                    slot, focus: of, ..
+                    slot,
+                    focus: of,
+                    pointer: over,
+                    ..
                 } = kid
                 else {
                     continue;
                 };
                 let node = tree.node_mut(*slot);
+                if node.asked.get() & pointer != 0 {
+                    let name = SharedString::from(format!("css-pointer-{index}"));
+                    let id = ElementId::from((key.clone(), name));
+                    let followed = window.use_keyed_state(id, cx, |_, _| Followed::default());
+                    let now = *followed.read(cx);
+                    *over = Some(followed);
+                    let states = (node.states)
+                        .with(State::Hover, now.hover)
+                        .with(State::Active, now.active);
+                    changed |= states != node.states;
+                    node.states = states;
+                }
                 if node.asked.get() & (focus | within) == 0 {
                     continue;
                 }
@@ -2602,6 +2654,7 @@ impl Build {
                     slot,
                     named,
                     focus,
+                    pointer,
                     ..
                 } => {
                     let above = Rc::new(Above {
@@ -2616,6 +2669,7 @@ impl Build {
                         hears: None,
                         above: Some(above),
                         focus,
+                        pointer,
                         child: element,
                     };
                     pieces.push(Piece::Atom(Atom::new(scoped.into_any_element())));
@@ -3020,6 +3074,7 @@ impl Build {
                     slot,
                     named,
                     focus,
+                    pointer,
                 } => {
                     let above = Rc::new(Above {
                         tree: self.tree.clone(),
@@ -3033,6 +3088,7 @@ impl Build {
                         hears: None,
                         above: Some(above),
                         focus,
+                        pointer,
                         child: element,
                     };
                     place(
@@ -3356,6 +3412,7 @@ impl Build {
         let element = match (host, followed, key) {
             // What the component draws of its own is under this element, as far as selectors read it.
             (Host::Styled(component), ..) => Scoped {
+                pointer: None,
                 above: Some(Rc::new(Above {
                     tree: self.tree.clone(),
                     slot: part.node,
@@ -3480,6 +3537,7 @@ impl Build {
         };
         let element = match self.parts[at].focus.take() {
             Some(focus) => Scoped {
+                pointer: None,
                 hears: None,
                 above: None,
                 focus: Some(focus),
@@ -4051,6 +4109,48 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
             release_out(false, window, cx)
         })
+}
+
+/// [`follow_pointer`], over a foreign element's `hitbox`.
+fn follow_over(hitbox: &Hitbox, followed: &Entity<Followed>, window: &mut Window, cx: &App) {
+    let set = |change: fn(&mut Followed, bool)| {
+        let followed = followed.clone();
+        move |on: bool, window: &mut Window, cx: &mut App| {
+            let before = *followed.read(cx);
+            let mut after = before;
+            change(&mut after, on && !crate::control::unfelt());
+            if after != before {
+                followed.update(cx, |followed, _| *followed = after);
+                window.refresh();
+            }
+        }
+    };
+    let (over, hover) = (hitbox.clone(), set(|followed, on| followed.hover = on));
+    // What moved from under a still pointer isn't pointed at, though nothing was heard of it.
+    if followed.read(cx).hover && !over.is_hovered(window) {
+        let hover = set(|followed, on| followed.hover = on);
+        window.on_next_frame(move |window, cx| hover(false, window, cx));
+    }
+    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture {
+            hover(over.is_hovered(window), window, cx);
+        }
+    });
+    let (over, press) = (hitbox.clone(), set(|followed, on| followed.active = on));
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture
+            && event.button == MouseButton::Left
+            && over.is_hovered(window)
+        {
+            press(true, window, cx);
+        }
+    });
+    let release = set(|followed, on| followed.active = on);
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+            release(false, window, cx);
+        }
+    });
 }
 
 /// Whether an element lays out what it holds as items, not in lines.
