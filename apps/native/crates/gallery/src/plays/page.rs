@@ -515,7 +515,10 @@ fn selection_of(field: &Value, all: &serde_json::Map<String, Value>) -> Option<(
                 before += text.encode_utf16().count();
                 continue;
             }
-            let bytes: usize = (child["aria"]["character_lengths"].as_array()?.iter())
+            // An empty line, where a caret after a line's end is, has none.
+            let bytes: usize = (child["aria"]["character_lengths"].as_array())
+                .into_iter()
+                .flatten()
                 .take(characters)
                 .filter_map(Value::as_u64)
                 .sum::<u64>() as usize;

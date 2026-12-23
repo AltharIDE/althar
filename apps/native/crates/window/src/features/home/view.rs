@@ -867,11 +867,11 @@ impl HomeScreen {
         .picker(pickers);
         let chats = self.chats.as_ref().map(|(_, chats)| chats);
         if let Some(failed) = chats.and_then(ChatsModel::start_failed) {
-            composer = composer.notice(self.said("home-start-failed", failed, me, |chats| {
+            composer = composer.notice([self.said("home-start-failed", failed, me, |chats| {
                 chats.dismiss_start()
-            }));
+            })]);
         } else if place.is_none() && self.status.data().is_some() && agents.is_empty() {
-            composer = composer.notice(text.needs_agent);
+            composer = composer.notice([text.needs_agent]);
         }
         vec![ideas.into_any_element(), composer.into_any_element()]
     }

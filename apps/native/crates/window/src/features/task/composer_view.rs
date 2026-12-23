@@ -614,7 +614,7 @@ impl ComposerPane {
     }
 
     /// The lines over the composer: what went wrong, what waits on the person, and who takes over.
-    fn notice(&self, head: &ThreadSnapshot) -> Option<AnyElement> {
+    fn notice(&self, head: &ThreadSnapshot) -> Vec<AnyElement> {
         let text = &words().app.task.view;
         let task = &head.task;
         let mut lines: Vec<AnyElement> = Vec::new();
@@ -746,7 +746,7 @@ impl ComposerPane {
         if let Some(back) = self.pinned.back() {
             lines.push(merging_back(&back));
         }
-        (!lines.is_empty()).then(|| div().flex().flex_col().children(lines).into_any_element())
+        lines
     }
 
     /// What goes on outside the conversation, as one chip over its end: why it waits, what its lead left running, the pull
@@ -1196,9 +1196,7 @@ impl Render for ComposerPane {
             )
             .picks(model.composer().picks().iter().map(kit::picks).collect())
             .comments(self.comments());
-        if let Some(notice) = self.notice(&head) {
-            composer = composer.notice(notice);
-        }
+        composer = composer.notice(self.notice(&head));
         if let Some(moves) = (self.aside.as_ref()).and_then(|aside| (aside.moves)(&head)) {
             composer = composer.above(moves);
         }
