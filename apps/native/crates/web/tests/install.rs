@@ -136,7 +136,10 @@ fn a_download_cut_short_is_resumed_and_what_is_unpacked_is_kept() {
         Some(body.len() as u64 / 2),
         "starts where it stopped"
     );
-    assert!(states.contains(&State::Checking) && states.contains(&State::Unpacking));
+    assert!(
+        states.contains(&State::Checking)
+            && (states.iter()).any(|state| matches!(state, State::Unpacking { .. }))
+    );
     assert_eq!(states.last(), Some(&State::Ready { dir: dir.clone() }));
     assert_eq!(
         std::fs::read(dir.join("libcef.so")).unwrap(),
