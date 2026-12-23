@@ -105,13 +105,6 @@ impl Default for ArtifactPictureProps {
 /// The space round a picture in its well (`.well`'s padding).
 const ROUND: f32 = 12.;
 
-/// How large a picture of `own` size stands in a well `room` wide and tall: never larger than it is, at its shape.
-fn fitted(own: (f32, f32), room: (f32, f32)) -> (f32, f32) {
-    let part = ((room.0 - 2. * ROUND) / own.0).min((room.1 - 2. * ROUND) / own.1);
-    let part = part.clamp(0., 1.);
-    (own.0 * part, own.1 * part)
-}
-
 /// What stands in the picture's well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Well {
@@ -367,15 +360,18 @@ impl RenderOnce for ArtifactPicture {
                             .element(Picture::new(svg))
                     }
                     None => match src.and_then(|src| Some((addressed(src)?, read(src, cx)))) {
-                        // At its own size once it is read, or as much of the well as its shape lets it have.
+                        // As wide as it is, or as the well lets it be, and as tall as its shape makes that: the row the
+                        // well lays it in grows with it, so one taller than the well is cut by the well, from its top.
                         Some((picture, image_of)) => image
-                            .when_some(image_of.zip(wide_now.zip(height)), |image, (of, room)| {
+                            .when_some(image_of, |image, of| {
                                 let own = of.size(0);
-                                let (width, height) =
-                                    fitted((own.width.0 as f32, own.height.0 as f32), room);
+                                let (own, height) = (own.width.0 as f32, own.height.0 as f32);
+                                // A column shrinks under an `<img>`, as it doesn't under a box: said here.
+                                let width = wide_now.map_or(own, |wide| own.min(wide - 2. * ROUND));
                                 image
                                     .style("width", format!("{width}px"))
-                                    .style("height", format!("{height}px"))
+                                    .style("aspect-ratio", format!("{own} / {height}"))
+                                    .style("max-height", "none")
                             })
                             .element(picture.size_full().object_fit(ObjectFit::Contain)),
                         None => image,
@@ -560,15 +556,6 @@ mod tests {
             None
         );
         assert_eq!(view_box(r#"<svg viewBox="0 0 0 9">"#), None);
-    }
-
-    #[test]
-    fn a_kept_still_is_drawn_as_large_as_its_well_lets_it_be() {
-        // A page's still, 1280×800, in a well of the thread's width: as tall as the well, at its shape.
-        let (wide, tall) = fitted((1280., 800.), (626., 340.));
-        assert!((wide - 505.6).abs() < 0.01 && (tall - 316.).abs() < 0.01);
-        assert_eq!(fitted((1200., 100.), (624., 340.)), (600., 50.));
-        assert_eq!(fitted((40., 30.), (626., 340.)), (40., 30.));
     }
 
     #[test]
