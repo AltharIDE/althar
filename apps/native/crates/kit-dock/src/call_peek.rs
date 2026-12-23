@@ -12,8 +12,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
