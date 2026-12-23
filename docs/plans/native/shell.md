@@ -52,7 +52,7 @@ release on the person's own folders, updated into the native package by its own 
 - Text zoom, to the nearest step: 120% becomes 125%. It was lost until 23 December. Spec.
 - Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
   `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
-  in the native app as the same device, on Linux with a real keyring.
+  in the native app as the same device, on Linux and Windows with their own keyrings, on CI.
 - Dictation's model, which isn't downloaded again. Spec, with a stand-in for the model.
 
 **Noticed**
