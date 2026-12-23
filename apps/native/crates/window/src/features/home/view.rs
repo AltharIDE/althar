@@ -76,6 +76,7 @@ use crate::shared::words::short_folder;
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Live, scope};
+use crate::views::parts;
 use crate::views::window::MenuOf;
 use crate::views::{Bar, Goes, Going};
 
@@ -1111,7 +1112,7 @@ impl HomeScreen {
                 }
                 Some((
                     drawn
-                        .child(div().flex_1().min_h_0().child(chat.clone()))
+                        .child(div().flex_1().min_h_0().child(parts::view(chat)))
                         .into_any_element(),
                     bar,
                 ))
