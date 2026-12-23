@@ -22,6 +22,9 @@ import { standInEditor } from './support'
 /** The panel's button to the person's editor, or to the file manager where there is none; not the one to another editor. */
 const IN_EDITOR = /^(Open in (?!another)|Show in )/
 
+/** A path as the stand-in for the editor says it, on every system. */
+const slashed = (path: string) => path.replaceAll('\\', '/')
+
 /** What the editor is to be asked for a file at its line: the file at the line; the file manager, which takes no line, the file. */
 const askedFor = (label: string, file: string, line: number) => (label.startsWith('Show in') ? file : `${file}:${line}`)
 
@@ -65,7 +68,7 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     const inEditor = panel.getByRole('button', { name: IN_EDITOR })
     const label = (await inEditor.textContent()) ?? ''
     await inEditor.click()
-    await expect.poll(editor.asked).toContain(askedFor(label, join(realpathSync(checkout), 'README.md'), 1))
+    await expect.poll(editor.asked).toContain(askedFor(label, slashed(join(realpathSync(checkout), 'README.md')), 1))
 
     // Its edge drags it wider; the width stays.
     const edge = page.getByRole('separator', { name: 'Width of the panel' })
@@ -116,8 +119,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await file.getByRole('button', { name: IN_EDITOR }).click()
     await expect.poll(() => editor.asked().slice(before)).toContain(askedFor(label, '/change.txt', 1))
     const asked = editor.asked().slice(before)
-    expect(asked).toContain(realpathSync(join(home, 'worktrees')))
-    expect(asked).not.toContain(realpathSync(checkout))
+    expect(asked).toContain(slashed(realpathSync(join(home, 'worktrees'))))
+    expect(asked).not.toContain(slashed(realpathSync(checkout)))
     writeFileSync('test-results/code-opened.log', editor.asked())
   } finally {
     await app.close()
