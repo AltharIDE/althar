@@ -77,9 +77,10 @@ pub fn meta_of(folder: bool, bytes: f64, entries: Option<f64>) -> String {
 
 /// Whether Althar shows a file by its name (the renderer's `files/shown.ts`' `showsFile`) is told by the caller.
 /// The files and folders a message was sent with, as the kit's You draws them: a chip each, which opens one Althar
-/// shows.
+/// shows, once the message is `stored`: until then the file has no copy to open, and goes by an id of the window's own.
 pub fn file_attachments(
     files: &[AttachedFile],
+    stored: bool,
     shows_file: impl Fn(&str) -> bool,
 ) -> Vec<MessageAttachment> {
     files
@@ -104,7 +105,7 @@ pub fn file_attachments(
                 src: None,
                 thumb: None,
                 original: None,
-                opens: !folder && shows_file(&file.name),
+                opens: stored && !folder && shows_file(&file.name),
                 width: None,
                 height: None,
             }

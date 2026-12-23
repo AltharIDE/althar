@@ -36,6 +36,8 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+use crate::settings_nav::NavFocuses;
+
 static STYLES: Module = Module::new("setup/ControlCenter/ControlCenter.module.css");
 
 /// An id under `id`.
@@ -106,7 +108,11 @@ fn remembered(
     cx: &mut App,
 ) -> (gpui_kit::FocusHandle, Option<Press>) {
     let opened = provided::<Opening>();
-    let focus = focus_handle(id, window, cx);
+    // In a nav whose sections are each a page of their own, what is pressed goes with its page: the next page's has it.
+    let focus = match provided::<NavFocuses>() {
+        Some(focuses) => focuses.of(&format!("open {title}").into(), cx),
+        None => focus_handle(id, window, cx),
+    };
     if let Some(opened) = &opened
         && opened.take(title)
     {
