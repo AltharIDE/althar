@@ -8,6 +8,7 @@ use althar_contract::{
     AgentModels, AgentStatus, AppSettings, AppSettingsSendMidTurn, TaskKind, TaskPhase, ThreadItem,
     ThreadSnapshot,
 };
+use althar_kit::aria::{Aria, AriaExt as _, Live};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::brands::Brand;
 use althar_kit::foundations::{Icon, IconName};
@@ -621,12 +622,30 @@ impl ComposerPane {
         lines.extend(self.aside.as_ref().and_then(|aside| (aside.failed)()));
         if self.model.turn_undo().restored() {
             let said = words().app.task.turn_undo.restored;
-            lines.push(div().child(SharedString::from(said)).into_any_element());
+            lines.push(
+                div()
+                    .id("turn-restored")
+                    .role(Role::Status)
+                    .aria_label(said)
+                    .child(said)
+                    .aria(Aria {
+                        live: Some(Live::Polite),
+                        ..Aria::default()
+                    })
+                    .into_any_element(),
+            );
         }
         if let Some(note) = &self.goal_note {
             lines.push(
                 div()
+                    .id("goal-note")
+                    .role(Role::Alert)
+                    .aria_label(SharedString::from(note.clone()))
                     .child(SharedString::from(note.clone()))
+                    .aria(Aria {
+                        live: Some(Live::Assertive),
+                        ..Aria::default()
+                    })
                     .into_any_element(),
             );
         }
@@ -1196,7 +1215,9 @@ impl Render for ComposerPane {
             )
             .picks(model.composer().picks().iter().map(kit::picks).collect())
             .comments(self.comments());
-        composer = composer.notice(self.notice(&head));
+        for notice in self.notice(&head) {
+            composer = composer.notice(notice);
+        }
         if let Some(moves) = (self.aside.as_ref()).and_then(|aside| (aside.moves)(&head)) {
             composer = composer.above(moves);
         }
