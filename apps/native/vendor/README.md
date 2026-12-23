@@ -516,6 +516,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     inline size: what holds it is sized as if the box held nothing, and it takes its width from what holds it or from its
     own style. Taffy sized it by what it held, so a card with such a foot asked for more room in a row than the web's.
     `Contain` gains `INLINE_SIZE`, and GPUI's style `contain_inline_size`.
+112. **Hover stays through typing** (`gpui`). A key ended every hover until the mouse next moved, so what the pointer
+    rested on went plain as the person typed. As a browser's `:hover`, it goes by the pointer and what is under it alone,
+    and `HoverListenerMode`, which chose between the two, is gone. A tooltip still goes at a key.
 113. **Words and icons lean** (`gpui`), as CSS's `skewX()` leans them (`Window::with_paint_skew`); a box stays upright.
     And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
     read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
