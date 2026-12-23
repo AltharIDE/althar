@@ -38,7 +38,7 @@ use crate::places::Places;
 use crate::slow_frames;
 use crate::{
     ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
-    freed, pages, quiet, window_host, window_icon, window_size, workspace_updates,
+    freed, pages, quiet, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_shell::runtime::ToRuntime;
@@ -141,7 +141,7 @@ impl Shell {
         }
     }
 
-    /// Althar's icon clicked on the Dock: with no window open, one opens.
+    /// Althar's icon clicked on the Dock: with no window open, one opens, whatever panel round the notch is.
     pub(crate) fn reopened(self: &Rc<Shell>, cx: &mut App) {
         if self.windows.open.borrow().is_empty() && !self.quitting.get() {
             self.open_here(cx);
@@ -199,7 +199,7 @@ impl Shell {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
             titlebar: Some(titlebar),
-            app_id: Some("althar".into()),
+            app_id: Some(althar_shell::desktop_id().into()),
             // Its frame, or none, as the desktop has it (chrome.rs).
             window_decorations: Some(decorations),
             // Althar's icon for the window manager on X11, at the size its property takes (Electron's `windowIcon`).
@@ -228,8 +228,6 @@ impl Shell {
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
             // stays alive in it, as GPUI can't hide or move an OS window once open.
             let activated = shell.clone();
-            // Zoomed as the person chose (zoom.rs).
-            window.set_page_zoom(shell.zoom.get(), cx);
             let frame = cx.new(|cx| {
                 cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
@@ -257,6 +255,19 @@ impl Shell {
                 .detach();
                 Frame::new(shows.0, shows.1)
             });
+            // Zoomed as the person chose for the workspace on show (zoom.rs).
+            let zoomed = |frame: &Entity<Frame>, window: &mut gpui_kit::Window, cx: &mut App| {
+                let zoom = zoom::kept(frame.read(cx).shown().read(cx).saved());
+                if window.page_zoom() != zoom {
+                    window.set_page_zoom(zoom, cx);
+                }
+            };
+            zoomed(&frame, window, cx);
+            window
+                .observe(&frame, cx, move |frame, window, cx| {
+                    zoomed(&frame, window, cx)
+                })
+                .detach();
             cx.new(|_| chrome::Edged::new(frame, framed))
         });
         let (shell, id) = (self.clone(), id.to_owned());
@@ -453,6 +464,11 @@ impl Shell {
         self.services.usage().window_opened();
         self.count_windows();
         self.refocus(cx);
+        if let Some(token) = althar_shell::activation::take()
+            && !quiet::on()
+        {
+            let _ = (window.handle).update(cx, |_, window, _| window.activate_window_with(token));
+        }
         let view = window.frame.read(cx).shown().clone();
         if id == HERE {
             pages::show_beside(view.clone(), cx);
@@ -591,7 +607,12 @@ impl Shell {
         #[cfg(feature = "test-hooks")]
         hooks::came_forward();
         if !quiet::on() {
-            let _ = (window.handle).update(cx, |_, window, _| window.activate_window());
+            // By the click it comes forward for, where that was on something of the desktop's.
+            let token = althar_shell::activation::take();
+            let _ = (window.handle).update(cx, |_, window, _| match token {
+                Some(token) => window.activate_window_with(token),
+                None => window.activate_window(),
+            });
         }
         quiet::activate(cx);
     }

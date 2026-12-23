@@ -18,16 +18,17 @@ use std::rc::Rc;
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
+    control::press_began_on,
     css::{El, Module, State, el},
     forced::{self, Kind},
-    motion::list_motion::Lists,
+    motion::list_motion::{HeldPress, Lists},
     observe::Observe as _,
     primitives::{Pressable, provided},
 };
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _,
+    MouseButton, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 /// The board's own module: what its cards and rows share, its lanes and its columns.
@@ -35,24 +36,6 @@ pub static BOARD: Module = Module::new("board/Board/Board.module.css");
 
 /// What opens a card: its task, beside the board.
 pub type Open = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// How the pointer reaches for a card, before the click that opens it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reach {
-    /// It is on the card.
-    On,
-    /// It left it.
-    Off,
-    /// It presses it.
-    Down,
-}
-
-/// Hears the pointer reach for the card drawn in it ([`Provide`](althar_kit::primitives::Provide)), whose task is read
-/// before the click.
-pub struct Reaching(pub Reached);
-
-/// What hears it.
-pub type Reached = Box<dyn Fn(Reach, &mut Window, &mut App)>;
 
 /// Which of the two shells a card has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,21 +77,29 @@ pub(crate) fn moving_card(
 ) -> El {
     let lists = moves.and_then(|moves| Some((provided::<Lists>()?, moves)));
     let forced = forced::take(Kind::new("article"));
+    let held = provided::<HeldPress>().map(|held| held.0.clone());
+    let title = title_id(id);
     let host = div()
         .id(id.clone())
         .role(Role::Article)
-        .when_some(provided::<Reaching>(), |host, reaching| {
-            let pressed = reaching.clone();
-            host.on_hover(move |on, window, cx| {
-                (reaching.0)(if *on { Reach::On } else { Reach::Off }, window, cx)
-            })
-            .capture_any_mouse_down(move |_, window, cx| (pressed.0)(Reach::Down, window, cx))
-        })
         .when_some(on_open, |host, open| {
+            let opens = open.clone();
+            let down = held.clone();
             host.on_click(move |_, window, cx| {
+                if let Some(lists) = &held {
+                    lists.heard(cx);
+                }
                 if !OWN.with(|own| own.replace(false)) {
                     open(window, cx)
                 }
+            })
+            .when_some(down, |host, lists| {
+                // A press on it, not on a button of its own, opens it though it sets off for another lane while held.
+                host.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    if press_began_on().is_none_or(|began| began == title) {
+                        lists.press(event.position, opens.clone(), cx);
+                    }
+                })
             })
         });
     el(
@@ -158,6 +149,10 @@ pub(crate) struct Moves {
     pub copy: Option<StillCopy>,
 }
 
+fn title_id(card: &ElementId) -> ElementId {
+    (card.clone(), "open").into()
+}
+
 /// A card's or row's title: with `on_open`, the button that opens the card; without, its words. At most two lines show; the whole
 /// title is said where the pointer rests.
 pub fn card_title(
@@ -184,7 +179,7 @@ pub fn card_title(
             },
         )),
         ..Pressable::new(
-            (card.clone(), "open").into(),
+            title_id(card),
             title.clone(),
             forced::take(Kind::new("button")),
         )
@@ -216,4 +211,98 @@ pub fn board_list(id: &ElementId, rows: impl IntoIterator<Item = gpui_kit::AnyEl
                 .observed()
                 .element(row)
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    use althar_kit::{
+        motion::list_motion::{Options, list_motion},
+        primitives::Button,
+    };
+    use gpui_kit::{
+        App, IntoElement, Modifiers, MouseButton, ParentElement as _, RenderOnce, Styled as _,
+        Window, div, point, px,
+    };
+
+    use super::{Open, Shape, card, card_title};
+    use crate::harness::{after, app, frame, open};
+
+    /// A card with a button of its own, made as it is laid out, as the board's are.
+    #[derive(IntoElement)]
+    struct Work(Open);
+
+    impl RenderOnce for Work {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            let id = "card".into();
+            let work = card(&id, Shape::Card, false, Some(self.0.clone()));
+            let title = card_title(&id, "Fix login".into(), Some(self.0), window, cx);
+            let stop = Button::new("stop", "Stop").on_click(|_, _, cx| super::own_press(cx));
+            work.child(title).element(stop)
+        }
+    }
+
+    /// A card pressed as it sets off for another lane opens, as one that stays does: once, where the button comes up
+    /// where the card stood.
+    #[test]
+    fn a_card_that_changes_lanes_while_it_is_held_down_opens() {
+        let opened = Rc::new(Cell::new(0));
+        let lane = Rc::new(Cell::new(0));
+        let mut app = app();
+        let (o, l) = (opened.clone(), lane.clone());
+        let cx = open(&mut app, move |window, cx| {
+            let at = l.get();
+            let version = ["next", "running"].iter().enumerate();
+            let version = version.map(|(lane, name)| {
+                let keys = match lane == at {
+                    true => vec!["one".into()],
+                    false => Vec::new(),
+                };
+                ((*name).into(), keys)
+            });
+            let lists = list_motion("lists", version.collect(), Options::default(), window, cx);
+            let o = o.clone();
+            let opens: Open = Rc::new(move |_, _| o.set(o.get() + 1));
+            let lanes = [0, 1].map(|lane| {
+                let column = div().w(px(200.)).h(px(100.));
+                match lane == at {
+                    true => column.child(lists.item("one", div().child(Work(opens.clone())))),
+                    false => column,
+                }
+            });
+            lists.root(div().flex().children(lanes)).into_any_element()
+        });
+        frame(cx);
+        let on = point(px(60.), px(40.));
+        let none = Modifiers::none();
+        cx.simulate_click(on, none);
+        assert_eq!(opened.get(), 1, "one that stays, once");
+
+        cx.simulate_mouse_down(on, MouseButton::Left, none);
+        lane.set(1);
+        frame(cx);
+        after(Duration::from_millis(60), cx);
+        cx.simulate_mouse_up(on, MouseButton::Left, none);
+        assert_eq!(opened.get(), 2, "one that set off");
+
+        // Let go of away from where it stood, it is given up.
+        after(Duration::from_secs(1), cx);
+        cx.simulate_mouse_down(point(px(260.), px(40.)), MouseButton::Left, none);
+        lane.set(0);
+        frame(cx);
+        cx.simulate_mouse_up(point(px(700.), px(400.)), MouseButton::Left, none);
+        assert_eq!(opened.get(), 2, "one let go of elsewhere");
+
+        // Pressed on its way, where it shows, as it passes under the pointer.
+        after(Duration::from_secs(1), cx);
+        lane.set(1);
+        frame(cx);
+        after(Duration::from_millis(60), cx);
+        let on = point(px(150.), px(40.));
+        cx.simulate_mouse_down(on, MouseButton::Left, none);
+        after(Duration::from_millis(100), cx);
+        cx.simulate_mouse_up(on, MouseButton::Left, none);
+        assert_eq!(opened.get(), 3, "one on its way");
+    }
 }

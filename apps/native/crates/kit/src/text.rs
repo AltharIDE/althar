@@ -9,6 +9,7 @@
 
 pub mod clamp;
 pub mod inline;
+mod rich;
 pub mod selection;
 
 pub use selection::{Selection, selectable};

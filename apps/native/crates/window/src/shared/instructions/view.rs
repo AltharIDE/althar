@@ -15,6 +15,7 @@ use althar_words::words;
 use gpui_kit::{App, Context, IntoElement, ParentElement, Render, Task, Window};
 
 use super::model::{INSTRUCTIONS_LENGTH, InstructionsModel};
+use crate::shared::window::pending_view::part_pending;
 use crate::views::live::scope;
 
 /// Goes to Settings.
@@ -75,7 +76,8 @@ impl Render for InstructionsSection {
         // The parts of a section, as far apart as the page sets them.
         let parts = El::new().style("display", "grid").style("gap", "30px");
         if self.model.kept().is_none() {
-            return parts;
+            let reading = words().app.shared.pending.page;
+            return parts.child(part_pending("instructions-reading", reading));
         }
         let (title, note, level) = if self.project {
             (said.project.title, said.project.note, HeadingLevel::H3)

@@ -35,6 +35,7 @@ import { SqlClient } from 'effect/sql'
 
 import { fakeGitHub, install } from '../../../skills/tests/support'
 import { defineTool } from '../../src/store/tools/toolDefinition'
+import { lineWith } from '../../src/agents/accounts/accounts'
 import { ToolServer } from '../../src/agents/tools/toolServer'
 import { thisDevice } from '../../src/store/words/device'
 import { connection, services } from '../../src/api/api'
@@ -1533,7 +1534,7 @@ describe('accounts, through the API', () => {
           })
           assert.deepStrictEqual([client2.home, client2.adoptedFrom], [chosen, 'a folder you chose'])
           const signIn = yield* client.SignInAccount({ commandId: commandId(), accountId: work.id })
-          assert.deepStrictEqual(signIn, { line: `FAKE_HOME='${work.home}' fake-login codex`, opened: true })
+          assert.deepStrictEqual(signIn, { line: lineWith('FAKE_HOME', work.home ?? '', 'fake-login codex'), opened: true })
           assert.include(opened, signIn.line)
           yield* client.OrderAccounts({ commandId: commandId(), agentId: 'codex', accountIds: [client2.id] })
           yield* client.RenameAccount({ commandId: commandId(), accountId: work.id, name: 'Work plan' })

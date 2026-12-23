@@ -1780,6 +1780,8 @@ pub struct Window {
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
     /// What the scene moves by, and since when: for a picture of it, taken with no app at hand.
     scene_clock: (crate::BackgroundExecutor, Instant),
+    /// The views whose states are held while they aren't drawn.
+    pub(crate) held: crate::kept::Holding,
     /// How many frames it has shown.
     presented: usize,
     /// Who hears how long each frame and each press took ([`Window::on_took`]).
@@ -2291,6 +2293,8 @@ struct PendingInput {
 
 pub(crate) struct ElementStateBox {
     pub(crate) inner: Box<dyn Any>,
+    /// It goes with the first frame it isn't in, whoever holds the others ([`Window::use_passing_state`]).
+    pub(crate) passing: bool,
     #[cfg(debug_assertions)]
     pub(crate) type_name: &'static str,
 }
@@ -3227,6 +3231,7 @@ impl Window {
             needs_present,
             scene_animation_interval,
             scene_clock: (cx.background_executor().clone(), cx.synced_animation_epoch),
+            held: Default::default(),
             presented: 0,
             took: None,
             presses: SmallVec::new(),
@@ -3514,6 +3519,19 @@ impl Window {
                 Some(parts) => self.refresh_parts.extend(parts),
                 None => self.refresh_whole(),
             }
+        }
+    }
+
+    /// As [`Self::refresh`], asked as the window is drawn, but before the frame is shown: what goes by a size only known
+    /// now is laid out by it in a frame drawn at once in this one's place, as a browser lays out again before it paints.
+    /// Out of a draw, it is [`Self::refresh`].
+    pub fn refresh_before_shown(&mut self) {
+        if self.invalidator.not_drawing() {
+            return self.refresh();
+        }
+        match self.parts_open() {
+            Some(parts) => self.draw_anew(parts),
+            None => self.keeping.unsound = true,
         }
     }
 
@@ -4401,7 +4419,8 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
+        let insets =
+            (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -5184,6 +5203,8 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.held
+            .end_frame(&mut self.next_frame, &mut self.rendered_frame);
         self.keep_tab_place();
 
         self.invalidator.set_phase(DrawPhase::Focus);
@@ -6266,6 +6287,21 @@ impl Window {
         result
     }
 
+    /// Paints what `f` does as CSS's `filter: saturate()` has it: `saturation` of its colour left, 1 all of it and 0 none,
+    /// as `grayscale(1)`. One in another multiplies. What a blur behind a box shows keeps its colour.
+    pub fn with_paint_saturation<R>(
+        &mut self,
+        saturation: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let outer = self.next_frame.scene.drained;
+        self.next_frame.scene.drained = 1. - (1. - outer) * saturation.clamp(0., 1.);
+        let result = f(self);
+        self.next_frame.scene.drained = outer;
+        result
+    }
+
     /// Fills the glyphs and underlines `f` paints with a gradient across `bounds` (in the current element space), as
     /// CSS's `background-clip: text` does: `stops` are shares of its width, in order, each with its colour, which
     /// may be outside it. A colour runs to the next with its alpha multiplied in. What a glyph's own colour hides
@@ -6663,9 +6699,19 @@ impl Window {
         cx: &mut App,
         init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
     ) -> Entity<S> {
+        self.use_state_as(key.into(), false, cx, init)
+    }
+
+    fn use_state_as<S: 'static>(
+        &mut self,
+        key: ElementId,
+        passing: bool,
+        cx: &mut App,
+        init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
+    ) -> Entity<S> {
         let current_view = self.current_view();
-        self.with_global_id(key.into(), |global_id, window| {
-            window.with_element_state(global_id, |state: Option<Entity<S>>, window| {
+        self.with_global_id(key, |global_id, window| {
+            window.with_state_as(global_id, passing, |state: Option<Entity<S>>, window| {
                 if let Some(state) = state {
                     (state.clone(), state)
                 } else {
@@ -6675,6 +6721,17 @@ impl Window {
                 }
             })
         })
+    }
+
+    /// [`Self::use_keyed_state`], for what does something only while it is seen, or by being let go of: it goes with the first
+    /// frame it isn't in, where a view that isn't drawn has its states held ([`Kept::holding`](crate::Kept::holding)).
+    pub fn use_passing_state<S: 'static>(
+        &mut self,
+        key: impl Into<ElementId>,
+        cx: &mut App,
+        init: impl FnOnce(&mut Self, &mut Context<S>) -> S,
+    ) -> Entity<S> {
+        self.use_state_as(key.into(), true, cx, init)
     }
 
     /// Use a piece of state that exists as long this element is being rendered in consecutive frames, without needing to specify a key
@@ -6708,6 +6765,32 @@ impl Window {
     where
         S: 'static,
     {
+        self.with_state_as(global_id, false, f)
+    }
+
+    /// [`Self::with_element_state`], for a state that goes with the first frame it isn't in, as [`Self::use_passing_state`]'s.
+    pub fn with_passing_state<S, R>(
+        &mut self,
+        global_id: &GlobalElementId,
+        f: impl FnOnce(Option<S>, &mut Self) -> (R, S),
+    ) -> R
+    where
+        S: 'static,
+    {
+        self.with_state_as(global_id, true, f)
+    }
+
+    /// [`Self::with_element_state`], whose state, where it is made, is a `passing` one or not.
+    #[inline(always)]
+    pub(crate) fn with_state_as<S, R>(
+        &mut self,
+        global_id: &GlobalElementId,
+        passing: bool,
+        f: impl FnOnce(Option<S>, &mut Self) -> (R, S),
+    ) -> R
+    where
+        S: 'static,
+    {
         self.invalidator.debug_assert_paint_or_prepaint();
 
         let (key, state) = self.take_element_state(global_id, TypeId::of::<S>());
@@ -6715,6 +6798,7 @@ impl Window {
         if let Some(any) = state {
             let ElementStateBox {
                 inner,
+                passing: was_passing,
                 #[cfg(debug_assertions)]
                 type_name,
             } = any;
@@ -6750,6 +6834,7 @@ impl Window {
                 key,
                 ElementStateBox {
                     inner: state_box,
+                    passing: was_passing,
                     #[cfg(debug_assertions)]
                     type_name,
                 },
@@ -6761,6 +6846,7 @@ impl Window {
                 key,
                 ElementStateBox {
                     inner: Box::new(Some(state)),
+                    passing,
                     #[cfg(debug_assertions)]
                     type_name: std::any::type_name::<S>(),
                 },
@@ -7509,7 +7595,7 @@ impl Window {
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
                 pad: 0,
-                grayscale: false.into(),
+                grayscale: 0.,
                 bounds,
                 corner_radii: Default::default(),
                 content_mask,
@@ -7742,7 +7828,7 @@ impl Window {
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
             pad: 0,
-            grayscale: grayscale.into(),
+            grayscale: if grayscale { 1. } else { 0. },
             bounds: visible_bounds_snapped,
             content_mask,
             corner_radii,
@@ -9583,6 +9669,12 @@ impl Window {
         self.platform_window.activate();
     }
 
+    /// [`Self::activate_window`] by a token the desktop gave another program for it, which lets the window
+    /// come forward on Wayland with no press of its own.
+    pub fn activate_window_with(&self, token: String) {
+        self.platform_window.activate_with(token);
+    }
+
     /// Requests that the operating system draw attention to this window.
     pub fn request_attention(&self) {
         self.platform_window.request_attention();
@@ -10425,7 +10517,8 @@ impl Window {
             .next_frame
             .element_states
             .remove(&key)
-            .or_else(|| self.rendered_frame.element_states.remove(&key));
+            .or_else(|| self.rendered_frame.element_states.remove(&key))
+            .or_else(|| self.held.take(&key));
         (key, state)
     }
 
@@ -11298,6 +11391,76 @@ mod tests {
             // The next frame, which a platform draws of a window that asks for one.
             cx.update(|_, _| {});
             assert_eq!(drawn.get(), width);
+        }
+    }
+
+    /// A row beside a room `room` wide, itself drawn by how wide that room was last measured to be, in a part kept from
+    /// frame to frame or in none.
+    struct MeasuredFirst {
+        room: Rc<Cell<Pixels>>,
+        measured: Rc<Cell<Pixels>>,
+        drawn: Rc<RefCell<Vec<Pixels>>>,
+        kept: bool,
+    }
+
+    impl Render for MeasuredFirst {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl crate::IntoElement {
+            let (room, measured, drawn) =
+                (self.room.get(), self.measured.clone(), self.drawn.clone());
+            let row = move || {
+                drawn.borrow_mut().push(measured.get());
+                let measured = measured.clone();
+                div().size_full().child(
+                    canvas(
+                        move |bounds, window, _| {
+                            if measured.replace(bounds.size.width) != bounds.size.width {
+                                window.refresh_before_shown();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .size_full(),
+                )
+            };
+            let row = match self.kept {
+                true => crate::kept("row", (), move |_, _| row()).into_any_element(),
+                false => row().into_any_element(),
+            };
+            div().w(room).h(px(100.)).child(row)
+        }
+    }
+
+    #[gpui::test]
+    fn a_size_known_as_the_window_is_drawn_is_gone_by_before_it_is_shown(cx: &mut TestAppContext) {
+        for kept in [false, true] {
+            let room = Rc::new(Cell::new(px(300.)));
+            let drawn = Rc::<RefCell<Vec<Pixels>>>::default();
+            let (view, cx) = cx.add_window_view({
+                let (room, drawn) = (room.clone(), drawn.clone());
+                move |_, _| MeasuredFirst {
+                    room,
+                    measured: Rc::default(),
+                    drawn,
+                    kept,
+                }
+            });
+            assert_eq!(drawn.take().last(), Some(&px(300.)));
+            room.set(px(200.));
+            let shown = cx.update(|window, cx| {
+                window.refresh();
+                // One frame as the platform asks for it: what it leaves is shown.
+                window.draw(cx).clear(cx);
+                drawn.take()
+            });
+            assert_eq!(shown, [px(300.), px(200.)], "kept: {kept}");
+            // Measured as it was, it is drawn once.
+            let shown = cx.update(|window, cx| {
+                window.refresh_whole();
+                window.draw(cx).clear(cx);
+                drawn.take()
+            });
+            assert_eq!(shown, [px(200.)], "kept: {kept}");
+            drop(view);
         }
     }
 
@@ -13137,7 +13300,9 @@ mod tests {
                 click_count: 1,
                 ..Default::default()
             };
-            shown.clone().simulate_input(PlatformInput::MouseDown(event));
+            shown
+                .clone()
+                .simulate_input(PlatformInput::MouseDown(event));
         };
         // Where it would be unzoomed, and where it is.
         press(25., 25.);

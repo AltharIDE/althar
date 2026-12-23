@@ -29,7 +29,10 @@ use gpui_kit::{
 
 use super::actions::{self, DownloadFormat, Downloading};
 use super::artifacts::Then;
-use super::model::{CanvasModel, Drawn, OpenCanvas, Passage, number_of, on_board, pins_of};
+use super::model::{
+    BoardsKey, CanvasModel, Drawn, OpenCanvas, Passage, keep_shown, number_of, on_board, pins_of,
+    shown_before,
+};
 use super::passage::passage_in;
 use super::save::SaveModel;
 use crate::features::browser::host::{
@@ -40,6 +43,7 @@ use crate::shared::composer::picked::sized;
 use crate::shared::files::shown::name_of;
 use crate::shared::files::viewing::{Source, pieces_of, read_whole};
 use crate::views::live::{Live, scope};
+use crate::views::typed;
 
 /// The conversation's draft, where comments on the canvas wait for the person's message.
 #[derive(Clone)]
@@ -92,6 +96,8 @@ struct Writing {
 pub struct CanvasScreen {
     model: CanvasModel,
     writing: Option<Writing>,
+    /// The sent comment whose pin was last pressed, to bring into view in the list, and how many times one was.
+    brought: Option<(String, u32)>,
     /// The part a pin's comment is on, being found again.
     finding: Task<()>,
     /// The room a board's view has, as it was last laid out.
@@ -191,6 +197,7 @@ impl CanvasScreen {
             last_passage: None,
             model,
             writing: None,
+            brought: None,
             finding: Task::ready(()),
             page_room: Room::default(),
             draft,
@@ -372,6 +379,8 @@ impl CanvasScreen {
         }
         match news {
             CanvasNews::Drawn => self.drawn = Some(at.version),
+            // Kept for the next time it shows; nothing here draws by it.
+            CanvasNews::Shown(state) => return keep_shown(&at.canvas_id, &state),
             // Its comment opens, where there is a draft to keep it in.
             CanvasNews::Pointed(pointed) => match self.model.title_of(at.version) {
                 Some(title) if self.draft.is_some() => {
@@ -406,17 +415,22 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// A pin pressed: a comment still in the draft opens again, where its part shows now, to change its words or take it
-    /// away. It stays on the version, part and picture it was made on.
+    /// A pin pressed: a sent comment's shows it in the list under the canvas; one still in the draft opens again, where
+    /// its part shows now, to change its words or take it away. It stays on the version, part and picture it was made on.
     fn pinned(&mut self, n: u32, cx: &mut Context<CanvasScreen>) {
-        let Some(draft) = &self.draft else { return };
-        let drafts = draft.comments.comments_of(&draft.key);
+        let drafts = (self.draft.as_ref())
+            .map(|draft| draft.comments.comments_of(&draft.key))
+            .unwrap_or_default();
         let sent = self.model.comments();
         let (_, numbers) = pins_of(&sent, &drafts, &self.model.open().canvas_id);
         let Some(mine) = drafts
             .into_iter()
             .find(|one| numbers.get(&one.id) == Some(&n))
         else {
+            if let Some((id, _)) = numbers.into_iter().find(|(_, number)| *number == n) {
+                let asked = self.brought.as_ref().map_or(0, |(_, asked)| *asked);
+                self.brought = Some((id, asked + 1));
+            }
             return;
         };
         let CommentOn::Canvas(spot) = &mine.on else {
@@ -549,7 +563,9 @@ impl CanvasScreen {
             let hears = Rc::new(move |news: CanvasNews, cx: &mut App| {
                 let _ = me.update(cx, |this, cx| this.heard(&of, news, cx));
             });
-            let place = host::host(cx).and_then(|host| host.canvas(at.clone(), hears, cx));
+            // Boards show as they last did, at this version as at the one before it.
+            let before = shown_before(&at.canvas_id);
+            let place = host::host(cx).and_then(|host| host.canvas(at.clone(), before, hears, cx));
             // What was being written was on the view that goes.
             self.writing = None;
             self.placed = Some(Placed { at, place });
@@ -592,7 +608,7 @@ impl CanvasScreen {
                     };
                     Filed {
                         version: number,
-                        view: host::host(cx).and_then(|host| host.viewer(at, drawn, cx)),
+                        view: host::host(cx).and_then(|host| host.viewer(at, None, drawn, cx)),
                         reading: false,
                         _read: Task::ready(()),
                         _pieces: None,
@@ -610,8 +626,8 @@ impl CanvasScreen {
                                 if let Ok((pieces, reading)) = read {
                                     let name = name_of(&entry).to_owned();
                                     let at = FileAt::Pieces { name, pieces };
-                                    filed.view =
-                                        host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
+                                    filed.view = host::host(cx)
+                                        .and_then(|host| host.viewer(at, None, drawn, cx));
                                     filed._pieces = Some(reading);
                                 }
                                 cx.notify();
@@ -748,15 +764,25 @@ impl CanvasScreen {
         (self.pictured.as_ref()).is_some_and(|it| matches!(it.image, Some(Err(()))))
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<CanvasScreen>) {
+    /// Its keys, from anywhere on the panel but a field: `[` and `]` step its versions, and boards take their tools and
+    /// zoom as their ground does.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<CanvasScreen>) {
         let held = &event.keystroke.modifiers;
-        if held.platform || held.control || held.alt {
+        if held.platform || held.control || held.alt || typed(window) {
             return;
         }
         match event.keystroke.key.as_str() {
             "[" => self.step(-1, cx),
             "]" => self.step(1, cx),
-            _ => return,
+            key => {
+                let boards = (self.placed.as_ref())
+                    .filter(|placed| placed.at.boards.is_some())
+                    .and_then(|placed| placed.place.clone());
+                let (Some(place), Some(asked)) = (boards, BoardsKey::of(key, held.shift)) else {
+                    return;
+                };
+                place.hand.asked(asked, cx);
+            }
         }
         cx.stop_propagation();
     }
@@ -929,6 +955,9 @@ impl CanvasScreen {
                     place.hand.find(&part, cx).detach();
                 }
             });
+        }
+        if let Some((id, asked)) = &self.brought {
+            panel = panel.bring_into_view(id.clone(), *asked);
         }
         // The number a new comment will have, or the one it has.
         let n = (self.writing.as_ref())

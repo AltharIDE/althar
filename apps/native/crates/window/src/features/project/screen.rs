@@ -47,6 +47,7 @@ use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
 use crate::model::Scope;
 use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
+use crate::shared::cards::run_of::RanAt;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::code::view::steps;
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
@@ -59,7 +60,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Live, scope};
 use crate::views::parts;
-use crate::views::{Goes, host, taken};
+use crate::views::{Goes, host, taken, typed};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
@@ -129,8 +130,6 @@ pub struct ProjectScreen {
     /// The error the person dismissed, until another is said.
     dismissed: Option<String>,
     shown: bool,
-    /// Its board is read, or said why it can't be.
-    ready: bool,
     _saying: Option<[Subscription; 3]>,
     _telling: Task<()>,
     _observing: [Subscription; 7],
@@ -150,14 +149,15 @@ impl ProjectScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let model = ProjectModel::new(workspace.clone(), &project_id, &scope);
+        let room = ProjectRoom::new(
+            workspace.clone(),
+            &project_id,
+            model.conversation().clone(),
+            &scope,
+        );
+        let runs = (room.clone(), scope.clone());
         let board = {
             let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
-            let room = ProjectRoom::new(
-                workspace.clone(),
-                &project_id,
-                model.conversation().clone(),
-                &scope,
-            );
             let preferences = rooms.preferences.clone();
             cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, &preferences, cx))
         };
@@ -169,8 +169,19 @@ impl ProjectScreen {
                     FootAt::default(),
                     &saved,
                     None,
-                    // Its card in the coordinator's thread comes with the thread's own Run again.
-                    Rc::new(|_, _| false),
+                    // Its card in the coordinator's thread, as a card's Run again has it.
+                    Rc::new(move |launch, _| {
+                        let (room, scope) = &runs;
+                        let again = room.run_again(&RanAt {
+                            task_id: launch.task_id.clone(),
+                            runnable_id: launch.runnable_id.clone(),
+                            at: None,
+                        });
+                        scope.detach(async move {
+                            again.await;
+                        });
+                        true
+                    }),
                     cx,
                 )
             })
@@ -195,10 +206,7 @@ impl ProjectScreen {
                 }
             }),
             // The board moves: the header's counts follow, and the window hears the screen is ready.
-            cx.observe(&board, |this: &mut ProjectScreen, board, cx| {
-                this.ready = board.read(cx).ready();
-                cx.notify();
-            }),
+            cx.observe(&board, |_, _, cx| cx.notify()),
             // Asked from the board, the coordinator's composer takes the keys, whichever pane it is under.
             cx.subscribe(&board, |this: &mut ProjectScreen, _, _: &Talk, cx| {
                 if let Some(talk) = this.talk.clone() {
@@ -265,7 +273,6 @@ impl ProjectScreen {
             width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &scope),
             dismissed: None,
             shown: false,
-            ready: false,
             saved,
             _saying: None,
             _telling: telling,
@@ -348,7 +355,7 @@ impl ProjectScreen {
             let helped = talk.read(cx).composer().downgrade();
             self.foot.update(cx, |foot, _| {
                 foot.set_on_help(Rc::new(move |fix, printed, cx| {
-                    let _ = helped.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+                    let _ = helped.update(cx, |composer, _| composer.help(&fix, printed));
                 }));
             });
             let ways = {
@@ -550,7 +557,6 @@ impl ProjectScreen {
         self.repositories.set_shown(shown);
         self.header.set_shown(shown);
         self.follow(cx);
-        self.ready = self.board.read(cx).ready();
         cx.notify();
     }
 
@@ -596,9 +602,11 @@ impl ProjectScreen {
         }
     }
 
-    /// Read, or said why it can't be: it draws as itself once its board does.
-    pub fn ready(&self) -> bool {
-        self.ready
+    /// Read, or said why it can't be: it draws as itself once its board does, and its conversation's head is read, which
+    /// the header's Run and branch come with, or they would come in beside the views and move them from under the pointer.
+    pub fn ready(&self, cx: &App) -> bool {
+        let read = self.model.conversation().head().is_some() || self.model.error().is_some();
+        read && self.board.read(cx).ready()
     }
 
     /// Does what a key of the screen's does, wherever the focus is but where something is typed: whether it was one.
@@ -640,7 +648,7 @@ impl ProjectScreen {
         // ⌥↓ and ⌥↑: the next and the last of the code the conversation names.
         if let Some(forward) = steps(keystroke)
             && let Some(talk) = self.talk.clone().filter(|_| shown_of(self.room).talk)
-            && !taken(window, cx)
+            && !typed(window)
         {
             talk.update(cx, |talk, cx| talk.step(forward, cx));
             return true;

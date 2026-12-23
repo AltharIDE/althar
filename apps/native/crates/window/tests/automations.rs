@@ -11,7 +11,8 @@ use althar_window::features::automations::model::{
     AutomationModel, AutomationsModel, NewAutomationModel, new_definition, usual_lead,
 };
 use althar_window::features::automations::schedule::{
-    Subject, When, first_schedule, known_definition, when_choices,
+    FILTER_MATCHES, Filter, Subject, When, field_name, first_schedule, known_definition,
+    match_name, reads_as_pattern, when_starts,
 };
 use althar_window::features::automations::words::{
     Dot, ReviewOptions, RunState, Stands, Tone, ends_for, ends_in_pull_request, ends_value_of,
@@ -118,27 +119,183 @@ fn names_a_preset_as_the_menu_does_and_any_other_as_the_coordinator_says_it() {
     );
 }
 
+/// What a start offers, on a schedule.
+fn choices_of(when: &When, start: &str) -> Vec<(&'static str, String, bool)> {
+    (when_starts(when).into_iter())
+        .find(|one| one.value == start)
+        .map(|one| one.choices)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|one| (one.value, one.label, one.asks))
+        .collect()
+}
+
 #[test]
-fn offers_the_presets_and_its_own_then_each_event_and_labelled_last() {
+fn offers_the_times_and_its_own_where_it_is_none_of_them() {
     let own = When::weekly(&[6, 7], "10:00");
     assert_eq!(own.value(), "own");
-    let choices = when_choices(&own);
-    assert_eq!(choices[6].label, "Every weekend at 10:00");
+    let values: Vec<_> = (choices_of(&first_schedule(), "time").iter())
+        .map(|one| one.0)
+        .collect();
+    assert_eq!(
+        values,
+        ["weekdays", "daily", "monday", "friday", "nightly", "hourly"]
+    );
+    assert_eq!(
+        choices_of(&own, "time")[6],
+        ("own", "Every weekend at 10:00".to_owned(), false)
+    );
+    assert_eq!(
+        choices_of(&When::Unknown, "time")[6].1,
+        "A newer kind of schedule"
+    );
     assert!(When::chosen("own", &own).same(&own));
     assert_eq!(When::chosen("friday", &own), When::weekly(&[5], "16:00"));
-    let events: Vec<_> = choices.iter().filter(|one| one.group.is_some()).collect();
-    assert_eq!(events.len(), 16);
-    assert_eq!(events[0].group, Some("Pull requests"));
-    let last = choices.last().expect("some");
-    assert!(last.asks && last.label == "When an issue is labelled…");
-    // On a label, that one is offered as the one chosen, before Labelled.
-    let bug = When::labelled(" bug ");
-    assert_eq!(bug.label(), "bug");
-    assert_eq!(bug.value(), "issueLabeled");
-    let choices = when_choices(&bug);
+}
+
+#[test]
+fn offers_what_starts_it_first_each_with_only_its_own() {
+    let starts = when_starts(&first_schedule());
+    let said: Vec<_> = (starts.iter())
+        .map(|one| (one.value, one.label, one.timed, one.choices.len()))
+        .collect();
     assert_eq!(
-        choices[choices.len() - 2].label,
-        "When an issue is labelled “bug”"
+        said,
+        [
+            ("time", "On a schedule", true, 6),
+            ("pullRequest", "A pull request", false, 11),
+            ("branch", "The default branch", false, 2),
+            ("issue", "An issue", false, 3),
+        ]
+    );
+    let of = |start| choices_of(&first_schedule(), start);
+    assert_eq!(
+        of("pullRequest")[3],
+        ("checksFailed", "has failing checks".to_owned(), false)
+    );
+    assert_eq!(
+        of("issue")[2],
+        ("issueLabeled", "gets a label".to_owned(), true)
+    );
+    // Which it is on, and what each begins on once picked.
+    assert_eq!(first_schedule().start(), "time");
+    assert_eq!(When::Unknown.start(), "time");
+    assert_eq!(When::on("mentioned").start(), "pullRequest");
+    assert_eq!(When::labelled("is", "bug").start(), "issue");
+    assert_eq!(
+        ["time", "pullRequest", "branch", "issue"].map(When::first_of),
+        [
+            first_schedule(),
+            When::on("pullRequestOpened"),
+            When::on("branchPushed"),
+            When::on("issueOpened"),
+        ]
+    );
+}
+
+#[test]
+fn runs_on_an_issue_labelled_as_it_says() {
+    let sent = |when: &When| serde_json::to_value(when.schedule().expect("sent")).expect("json");
+    let bug = When::labelled("is", " bug ");
+    assert_eq!(
+        sent(&bug),
+        json!({ "every": "issueLabeled", "label": "bug" })
+    );
+    assert_eq!(bug.words(), "When an issue is labelled “bug”");
+    assert_eq!(bug.value(), "issueLabeled");
+    assert_eq!(first_schedule().label(), None);
+    let areas = When::labelled("matches", "^area/");
+    let json = json!({ "every": "issueLabeled", "label": "^area/", "match": "matches" });
+    assert_eq!(sent(&areas), json);
+    assert_eq!(heard(json), areas);
+    assert_eq!(
+        areas.words(),
+        "When an issue gets a label that matches /^area//"
+    );
+    assert_eq!(
+        When::labelled("contains", "bug").words(),
+        "When an issue gets a label that contains “bug”"
+    );
+    assert!(bug.same(&When::labelled("is", "bug")));
+    assert!(!bug.same(&When::labelled("contains", "bug")));
+    assert!(!bug.same(&When::labelled("is", "docs")));
+}
+
+#[test]
+fn narrows_an_event_by_what_it_has_and_never_a_time() {
+    let filter = |field, compare, value| Filter::read(field, compare, value).expect("a filter");
+    let (fix, bot) = (
+        filter("title", "matches", "^fix"),
+        filter("author", "isNot", "dependabot"),
+    );
+    assert_eq!(first_schedule().fields().len(), 0);
+    assert_eq!(
+        first_schedule().narrowed(std::slice::from_ref(&fix)),
+        first_schedule()
+    );
+    let opened = When::on("pullRequestOpened");
+    let fields: Vec<_> = opened.fields().iter().map(|one| field_name(one)).collect();
+    assert_eq!(fields, ["Title", "Author", "Branch", "Target branch"]);
+    assert_eq!(
+        FILTER_MATCHES.map(match_name),
+        [
+            "contains",
+            "doesn’t contain",
+            "is",
+            "isn’t",
+            "matches regex"
+        ]
+    );
+    let narrow = opened.clone().narrowed(&[fix.clone(), bot.clone()]);
+    assert!(!narrow.same(&opened));
+    assert_eq!(
+        narrow.words(),
+        "When a pull request opens, if its title matches /^fix/ and its author isn’t “dependabot”"
+    );
+    let sent = narrow.schedule().expect("sent");
+    assert_eq!(When::from(&sent), narrow);
+    assert_eq!(
+        serde_json::to_value(sent).expect("json")["only"][1],
+        json!({ "field": "author", "match": "isNot", "value": "dependabot" })
+    );
+    assert_eq!(narrow.clone().narrowed(&[]), opened);
+    // Another event keeps what it can be narrowed by, and drops the rest.
+    let chosen = |value| When::chosen(value, &narrow);
+    assert_eq!(chosen("checksFailed").only(), [fix.clone(), bot]);
+    assert_eq!(chosen("issueOpened").only(), [fix]);
+    assert_eq!(chosen("branchPushed").only(), []);
+    assert_eq!(chosen("daily").words(), "Every day at 9:00");
+    // Nothing it doesn't know, and nothing that says nothing.
+    assert_eq!(Filter::read("newer", "is", "x"), None);
+    assert_eq!(Filter::read("title", "startsWith", "x"), None);
+    assert_eq!(Filter::read("title", "is", " "), None);
+    assert_eq!(Filter::read("title", "matches", "fix("), None);
+    assert!(Filter::read("title", "contains", "fix(").is_some());
+    // As JavaScript reads one.
+    assert!(reads_as_pattern("^(?=fix)(?!.*wip)") && !reads_as_pattern("fix("));
+}
+
+#[test]
+fn one_narrowed_in_a_way_it_doesnt_know_is_a_newer_kind() {
+    let only = |field: &str, compare: &str| {
+        heard(json!({
+            "every": "pullRequestOpened", "only": [{ "field": field, "match": compare, "value": "fix" }],
+        }))
+    };
+    assert_eq!(only("title", "contains").only().len(), 1);
+    assert_eq!(only("milestone", "contains"), When::Unknown);
+    assert_eq!(only("title", "startsWith"), When::Unknown);
+    assert_eq!(
+        heard(json!({ "every": "issueLabeled", "label": "bug", "match": "startsWith" })),
+        When::Unknown
+    );
+    let changed = |schedule| known_definition(&definition(json!({ "schedule": schedule })));
+    assert!(
+        changed(json!({
+            "every": "pullRequestOpened", "only": [{ "field": "milestone", "match": "is", "value": "1" }],
+        }))
+        .is_none(),
+        "it would send another in its place"
     );
 }
 
@@ -160,10 +317,14 @@ fn tells_schedules_apart_and_sends_back_none_it_doesnt_know() {
 
 #[test]
 fn every_event_it_offers_is_one_the_contract_has() {
-    for choice in when_choices(&first_schedule()) {
-        let when = When::chosen(choice.value, &first_schedule());
+    for choice in (when_starts(&first_schedule()).into_iter()).flat_map(|start| start.choices) {
+        let when = match choice.asks {
+            true => When::labelled("contains", "bug"),
+            false => When::chosen(choice.value, &first_schedule()),
+        };
         let sent = when.schedule().expect("sent");
         assert!(When::from(&sent).same(&when), "{}", choice.value);
+        assert_eq!(when.value(), choice.value);
     }
 }
 
@@ -178,7 +339,7 @@ fn marks_what_starts_it() {
         heard(json!({ "every": "branchPushed" })).trigger(),
         Some(Subject::Branch)
     );
-    assert_eq!(When::labelled("bug").trigger(), Some(Subject::Issue));
+    assert_eq!(When::labelled("is", "bug").trigger(), Some(Subject::Issue));
 }
 
 #[test]
@@ -277,7 +438,7 @@ fn stands_where_it_is() {
     assert_eq!(next.status, "Runs next tomorrow at 9:00");
     assert_eq!(standing(json!({}), false).words, "On");
     let one = summary(json!({}));
-    let watching = When::On("checksFailed");
+    let watching = When::on("checksFailed");
     assert_eq!(
         standing_of(stands(&one, &watching, false), &noon()).words,
         "Watching"
@@ -318,7 +479,7 @@ fn ends_as_the_menu_says_keeping_a_tasks_reviewer() {
     );
     assert_eq!(work_of("none", &review), first_work());
     assert_eq!(work_of("review", &reviewed), review);
-    let failing = When::On("checksFailed");
+    let failing = When::on("checksFailed");
     assert_eq!(
         ends_words(&review, &first_schedule()),
         "Review each new pull request"
@@ -327,7 +488,7 @@ fn ends_as_the_menu_says_keeping_a_tasks_reviewer() {
     assert!(ends_in_pull_request(&work_of("draft", &reviewed)));
     assert!(!ends_in_pull_request(&reviewed) && !ends_in_pull_request(&review));
     assert_eq!(ends_for(&failing).len(), 4);
-    assert_eq!(ends_for(&When::labelled("bug")).len(), 3);
+    assert_eq!(ends_for(&When::labelled("is", "bug")).len(), 3);
 }
 
 #[test]
@@ -337,11 +498,11 @@ fn keeps_what_a_run_does_on_a_new_schedule_where_it_can() {
         pushes: true,
     });
     assert_eq!(work_on(&first_schedule(), &scoped), scoped);
-    assert_eq!(work_on(&When::On("pullRequestOpened"), &scoped), scoped);
-    let failing = work_on(&When::On("checksFailed"), &scoped);
+    assert_eq!(work_on(&When::on("pullRequestOpened"), &scoped), scoped);
+    let failing = work_on(&When::on("checksFailed"), &scoped);
     assert!(matches!(failing, AutomationWork::Review(_)));
     assert_eq!(review_options(&failing), ReviewOptions::default());
-    assert_eq!(work_on(&When::On("branchPushed"), &scoped), first_work());
+    assert_eq!(work_on(&When::on("branchPushed"), &scoped), first_work());
 }
 
 #[test]
@@ -445,6 +606,60 @@ fn a_change_is_the_whole_definition_again_and_a_reviews_choices_hold() {
         !review_options(&model.view().expect("read").definition.work).requested,
         "read back, it is as kept"
     );
+}
+
+/// Off yet, on each pull request opened, narrowed as it is turned on.
+fn narrowing() -> (support::Opened, std::rc::Rc<AutomationModel>) {
+    let opened = opened();
+    opened.calls.answer("GetAutomation", |_| {
+        let on = json!({ "schedule": { "every": "pullRequestOpened" } });
+        let over = json!({ "state": "proposed", "revision": 1, "definition": definition_json(on) });
+        Ok(view(over))
+    });
+    let model = AutomationModel::new(opened.workspace.clone(), "auto1", &opened.scope);
+    opened.runtime.run();
+    (opened, model)
+}
+
+fn narrow(model: &AutomationModel) {
+    let mut next = known_definition(&model.view().expect("read").definition).expect("one it knows");
+    let fix = Filter::read("title", "contains", "fix").expect("a filter");
+    next.schedule = (When::on("pullRequestOpened").narrowed(&[fix]).schedule()).expect("sent");
+    model.change(next);
+}
+
+#[test]
+fn turned_on_as_it_is_changed_it_waits_for_the_change_and_turns_on_what_it_made() {
+    let (opened, model) = narrowing();
+    opened.calls.hold("ChangeAutomation");
+    opened.calls.accept("ChangeAutomation");
+    opened.calls.accept("TurnOnAutomation");
+    narrow(&model);
+    assert!(!model.pending(), "a change holds nothing");
+    model.turn_on();
+    assert!(model.pending());
+    opened.runtime.run();
+    assert_eq!(opened.calls.made_of("ChangeAutomation").len(), 1);
+    assert_eq!(opened.calls.made_of("TurnOnAutomation").len(), 0);
+    opened.calls.let_go("ChangeAutomation");
+    opened.runtime.run();
+    // By the definition its own change made, not the one it was.
+    assert_eq!(opened.calls.made_of("TurnOnAutomation")[0]["revision"], 2);
+}
+
+#[test]
+fn it_isnt_turned_on_where_the_change_made_in_the_same_press_couldnt_be_kept() {
+    let (opened, model) = narrowing();
+    opened.calls.refuse(
+        "ChangeAutomation",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    opened.calls.accept("TurnOnAutomation");
+    narrow(&model);
+    model.turn_on();
+    opened.runtime.run();
+    assert_eq!(opened.calls.made_of("TurnOnAutomation").len(), 0);
+    assert!(model.error().is_some() && !model.pending());
 }
 
 #[test]

@@ -7,8 +7,8 @@ use objc2::{Message, class, msg_send, rc::Retained};
 )]
 use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardNameFind, NSPasteboardTypePNG, NSPasteboardTypeString,
-    NSPasteboardTypeTIFF,
+    NSPasteboard, NSPasteboardNameFind, NSPasteboardTypeHTML, NSPasteboardTypePNG,
+    NSPasteboardTypeString, NSPasteboardTypeTIFF,
 };
 use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 use smallvec::SmallVec;
@@ -172,7 +172,11 @@ impl Pasteboard {
                 }
             });
 
-        Some(ClipboardEntry::String(ClipboardString { text, metadata }))
+        Some(ClipboardEntry::String(ClipboardString {
+            text,
+            metadata,
+            html: None,
+        }))
     }
 
     fn data_for_type(&self, kind: &NSString) -> Option<Vec<u8>> {
@@ -203,6 +207,7 @@ impl Pasteboard {
                 let mut combined = ClipboardString {
                     text: String::new(),
                     metadata: None,
+                    html: None,
                 };
 
                 for entry in item.entries {
@@ -229,6 +234,15 @@ impl Pasteboard {
             let text_bytes = NSData::with_bytes(string.text.as_bytes());
             self.inner
                 .setData_forType(Some(&text_bytes), NSPasteboardTypeString);
+
+            if let Some(html) = string.html.as_ref() {
+                // Its encoding said, as Chromium says it: AppKit reads HTML as Latin-1 otherwise.
+                let html = format!("<meta charset='utf-8'>{html}");
+                self.inner.setData_forType(
+                    Some(&NSData::with_bytes(html.as_bytes())),
+                    NSPasteboardTypeHTML,
+                );
+            }
 
             if let Some(metadata) = string.metadata.as_ref() {
                 let hash_bytes = ClipboardString::text_hash(&string.text).to_be_bytes();
@@ -330,6 +344,31 @@ mod tests {
     use objc2_app_kit::NSPasteboardItem;
 
     use super::*;
+
+    #[test]
+    fn test_html_is_written_beside_the_text() {
+        let pasteboard = Pasteboard::unique();
+        pasteboard.write(ClipboardItem::new_string_with_html(
+            "Größe once".into(),
+            "Größe <strong>once</strong>".into(),
+        ));
+        // As AppKit's own text views read it: the words, bold where they are.
+        let read = pasteboard.data_for_type(&NSString::from_str("public.html"));
+        assert_eq!(
+            read.and_then(|bytes| String::from_utf8(bytes).ok())
+                .as_deref(),
+            Some("<meta charset='utf-8'>Größe <strong>once</strong>")
+        );
+        assert_eq!(
+            pasteboard.read().and_then(|item| item.text()).as_deref(),
+            Some("Größe once")
+        );
+        pasteboard.write(ClipboardItem::new_string("plain".into()));
+        assert_eq!(
+            pasteboard.data_for_type(&NSString::from_str("public.html")),
+            None
+        );
+    }
 
     #[test]
     fn test_string() {

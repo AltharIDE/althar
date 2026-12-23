@@ -366,9 +366,9 @@ impl RenderOnce for HoverCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let props = self.props;
-        let kept = Kept::of(&id, props.default_open, window, cx);
+        let kept = Kept::passing(&id, props.default_open, window, cx);
         let card_kept =
-            window.use_keyed_state((id.clone(), "card"), cx, |_, _| CardKept::default());
+            window.use_passing_state((id.clone(), "card"), cx, |_, _| CardKept::default());
         let delays = match provided::<Delays>() {
             Some(delays) => delays,
             None => {

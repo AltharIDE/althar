@@ -338,6 +338,53 @@ mod integrity {
     }
 }
 
+/// One page takes the helper's own process and six of Chromium's (two it starts others from, one inside the sandbox, one
+/// that draws, the network's, the page's): none kept ready for a page that may come, and none for Chrome's own
+/// extensions, whose pages no one sees.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_takes_no_process_it_has_no_use_for() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("live-processes", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: serve("<p>One page"),
+                width: 200,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-processes".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    // Those Chromium starts for later come a moment after the page.
+    let settled = Instant::now() + Duration::from_secs(5);
+    let mut most = Vec::new();
+    while Instant::now() < settled {
+        let now = under(web.helper_id().expect("the helper"));
+        if now.len() > most.len() {
+            most = now;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(most.len() <= 6, "{most:#?}");
+    web.close(page);
+    web.stop();
+}
+
 /// What a page runs is in Chromium's sandbox, as Electron's was: its renderer under a filter of the system calls it may
 /// make, in namespaces of its own, where it finds no other process. `ALTHAR_WEB_SANDBOX=1` says this system allows it,
 /// so a run where it should be there fails without it.
@@ -2130,6 +2177,7 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         let viewed = Viewed {
             name: name.into(),
             bytes: Bytes::At(at),
+            own_app: false,
             made: None,
         };
         let look = Look {
@@ -2225,6 +2273,7 @@ fn a_long_sound_plays_from_where_the_person_is_with_no_more_read_than_that_takes
     let read = Arc::new(Mutex::new(Vec::<u64>::new()));
     let viewed = Viewed {
         name: "long.wav".into(),
+        own_app: false,
         made: None,
         bytes: Bytes::Pieces {
             size: size as u64,
@@ -3208,6 +3257,7 @@ fn a_canvas_of_boards_is_laid_out_and_pointed_at() {
             boards,
             locale: "en".into(),
             chip: None,
+            wanted: Default::default(),
         },
         move |said| {
             let _ = say.send(said);

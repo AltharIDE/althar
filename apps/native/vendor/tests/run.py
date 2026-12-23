@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Runs the own tests of the vendored GPUI and Taffy, patches and all, and on a Mac or Windows those of its platform there.
+"""Runs the own tests of the vendored GPUI, gpui-base and Taffy, patches and all, and on a Mac or Windows its platform's.
 
-  python3 apps/native/vendor/tests/run.py                  GPUI's and Taffy's, and on Linux its text system's
+  python3 apps/native/vendor/tests/run.py                  all three's, and on Linux its text system's
   python3 apps/native/vendor/tests/run.py gpui <filter>    one of them, and what follows as `cargo test` takes it
   python3 apps/native/vendor/tests/run.py gpui_platform_macos pasteboard
   python3 apps/native/vendor/tests/run.py gpui_platform_windows direct_write
@@ -26,11 +26,17 @@ CRATES = {
     # GPUI's text system on Linux: which font a fallback is, and its glyphs.
     "gpui_renderer_wgpu": ["--features", "test-support"],
     "taffy": [],
+    # What the app's fields, lists and overlays stand on.
+    "gpui-base": ["--features", "test-support"],
     "gpui_platform_macos": ["--features", "runtime_shaders,test-support"],
     "gpui_platform_windows": ["--features", "test-support"],
 }
+# What a crate tests beside its library, in a program of its own: the box a Mac asks in is made on the main thread alone.
+TESTS = {"gpui_platform_macos": ["--test", "question"]}
+# Whose tests find what they drew by `debug_bounds`, which a release build leaves out but with its assertions on.
+ASSERTS = {"gpui-base"}
 # Those run where none is named: the platform's own needs its system, and is asked for by name there.
-USUAL = ["gpui", "taffy"] + (["gpui_renderer_wgpu"] if sys.platform == "linux" else [])
+USUAL = ["gpui", "gpui-base", "taffy"] + (["gpui_renderer_wgpu"] if sys.platform == "linux" else [])
 
 
 def copied(source: Path, to: Path) -> None:
@@ -49,6 +55,8 @@ def copied(source: Path, to: Path) -> None:
 def workspace() -> None:
     for crate in CRATES:
         copied(VENDOR / crate, SCRATCH / "crates" / crate)
+    # A test of gpui-base's reads its repository's README, for some Markdown.
+    shutil.copyfile(VENDOR / "gpui-base" / "README.md", SCRATCH / "README.md")
     copied(VENDOR / "tests" / "fonts", SCRATCH / "assets" / "fonts")
     # The renderer's tests name Lilex's bold, and ask no more of it than a second face.
     lilex = SCRATCH / "assets" / "fonts" / "lilex"
@@ -76,9 +84,11 @@ def main() -> int:
     toolchain = tomllib.loads((NATIVE.parent.parent / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
     failed = 0
     for crate in asked or USUAL:
-        command = ["cargo", "test", "--release", "-p", crate, *CRATES[crate], "--lib", "--no-fail-fast", *rest]
+        command = ["cargo", "test", "--release", "-p", crate, *CRATES[crate], "--lib", *TESTS.get(crate, []), "--no-fail-fast", *rest]
         # A target folder of its own: the app's keeps the same crates built otherwise.
         env = {**os.environ, "CARGO_TARGET_DIR": str(SCRATCH / "target"), "RUSTUP_TOOLCHAIN": toolchain}
+        if crate in ASSERTS:
+            env["CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS"] = "true"
         failed |= subprocess.run(command, cwd=SCRATCH, env=env, check=False).returncode
     return 1 if failed else 0
 

@@ -136,7 +136,7 @@ pub use gpui_util::arc_cow::ArcCow;
 pub use input::*;
 pub use inspector::*;
 pub use interactive::*;
-pub use kept::{Kept, Notes, Surroundings, kept};
+pub use kept::{HeldStates, Kept, Notes, Surroundings, kept};
 pub use keymap::*;
 pub(crate) use looped::PaintedLoop;
 pub use looped::{LoopMotion, LoopPose};

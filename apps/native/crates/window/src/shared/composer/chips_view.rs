@@ -5,22 +5,24 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, IntoElement, Window};
 
-use super::comments::{CommentOn, Comments};
+use super::comments::{CommentOn, Comments, GatheredComment};
 use super::kit;
 
 /// Opens a comment on a page again, by its id.
-pub type Reopens = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub type Reopens = Rc<dyn Fn(&GatheredComment, &mut Window, &mut App)>;
 
 /// The chips of the comments waiting under `key`, in their order, each by its number.
 pub fn comment_chips(comments: &Comments, key: &str, reopens: &Reopens) -> Vec<AnyElement> {
+    // A draft kept from before has its crops read as it shows, or it could never be sent.
+    comments.load_crops(key);
     let all = comments.comments_of(key);
     let chips = all.iter().enumerate().map(|(at, comment)| {
         let (dropping, of, id) = (comments.clone(), key.to_owned(), comment.id.clone());
         let mut chip =
             kit::comment(comment, at + 1).on_remove(move |_, _| dropping.take_off(&of, &id));
-        if matches!(comment.on, CommentOn::Page(_)) {
-            let (reopens, id) = (reopens.clone(), comment.id.clone());
-            chip = chip.on_open(move |window, cx| reopens(&id, window, cx));
+        if !matches!(comment.on, CommentOn::Diff(_)) {
+            let (reopens, on) = (reopens.clone(), comment.clone());
+            chip = chip.on_open(move |window, cx| reopens(&on, window, cx));
         }
         chip.into_any_element()
     });

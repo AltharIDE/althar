@@ -1,0 +1,391 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 21:49:10 +0000
+Subject: [PATCH] The system's box for a question is made apart from being
+ shown
+
+What a Mac's alert and Windows' task dialog say, their words and buttons, is
+put together by a function of its own, so a test reads it with no box on the
+screen: on a Mac in a program of its own, as AppKit makes one on the main
+thread alone.
+---
+ gpui_platform_macos/Cargo.toml                |   6 +
+ .../src/gpui_platform_macos.rs                |   5 +
+ gpui_platform_macos/src/window.rs             | 102 +++++++------
+ gpui_platform_macos/tests/question.rs         |  48 +++++++
+ gpui_platform_windows/src/window.rs           | 136 ++++++++++++------
+ 5 files changed, 205 insertions(+), 92 deletions(-)
+ create mode 100644 gpui_platform_macos/tests/question.rs
+
+diff --git a/gpui_platform_macos/Cargo.toml b/gpui_platform_macos/Cargo.toml
+index d44d9ad..d6a8513 100644
+--- a/gpui_platform_macos/Cargo.toml
++++ b/gpui_platform_macos/Cargo.toml
+@@ -49,6 +49,12 @@ name = "gpui_platform_macos"
+ path = "src/gpui_platform_macos.rs"
+ doctest = false
+ 
++[[test]]
++name = "question"
++path = "tests/question.rs"
++harness = false
++required-features = ["test-support"]
++
+ [dependencies.gpui]
+ version = "=0.3.0"
+ default-features = false
+diff --git a/gpui_platform_macos/src/gpui_platform_macos.rs b/gpui_platform_macos/src/gpui_platform_macos.rs
+index c117e0c..d3e44ba 100644
+--- a/gpui_platform_macos/src/gpui_platform_macos.rs
++++ b/gpui_platform_macos/src/gpui_platform_macos.rs
+@@ -45,6 +45,11 @@ pub(crate) use window::*;
+ 
+ pub use platform::MacPlatform;
+ 
++/// The box a question is asked in, for a test to read without showing it.
++#[cfg(feature = "test-support")]
++#[doc(hidden)]
++pub use window::alert_of;
++
+ trait BoolExt {
+     fn to_objc(self) -> Bool;
+ }
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index a852335..cbfdbf2 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -1839,51 +1839,7 @@ impl PlatformWindow for MacWindow {
+         detail: Option<&str>,
+         answers: &[PromptButton],
+     ) -> Option<oneshot::Receiver<usize>> {
+-        // NSAlert's first button keeps Return and Cancel keeps Escape, but the keyboard
+-        // focus (and therefore Space) defaults to Cancel, leaving the middle button of
+-        // prompts like "Save / Don't Save / Cancel" unreachable from the keyboard. Move
+-        // the initial focus onto the last non-cancel, non-default button instead.
+-        let initial_focus_ix = answers
+-            .iter()
+-            .enumerate()
+-            .rev()
+-            .find(|(_, label)| !label.is_cancel())
+-            .map(|(ix, _)| ix)
+-            .filter(|&ix| ix > 0);
+-
+-        let alert = NSAlert::new(self.1);
+-        alert.setAlertStyle(match level {
+-            PromptLevel::Critical => NSAlertStyle::Critical,
+-            PromptLevel::Warning => NSAlertStyle::Warning,
+-            PromptLevel::Info => NSAlertStyle::Informational,
+-        });
+-        let message = NSString::from_str(msg);
+-        alert.setMessageText(message.as_ref());
+-
+-        if let Some(detail) = detail {
+-            let detail_text = NSString::from_str(detail);
+-            alert.setInformativeText(detail_text.as_ref());
+-        }
+-
+-        let mut initial_focus_button: Option<Retained<NSButton>> = None;
+-        for (ix, answer) in answers.iter().enumerate() {
+-            let title = NSString::from_str(answer.label());
+-            let button = alert.addButtonWithTitle(&title);
+-            button.setTag(ix as NSInteger);
+-
+-            if answer.is_cancel() {
+-                if let Some(key) = core::char::from_u32(crate::events::ESCAPE_KEY as u32) {
+-                    let key = NSString::from_str(&key.to_string());
+-                    button.setKeyEquivalent(&key);
+-                }
+-            } else if Some(ix) == initial_focus_ix {
+-                initial_focus_button = Some(button);
+-            }
+-        }
+-
+-        if let Some(button) = initial_focus_button {
+-            alert.window().setInitialFirstResponder(Some(&button));
+-        }
++        let alert = alert_of(self.1, level, msg, detail, answers);
+ 
+         let (done_tx, done_rx) = oneshot::channel();
+         let done_tx = Cell::new(Some(done_tx));
+@@ -4545,6 +4501,62 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
+     }
+ }
+ 
++/// The system's box that asks `msg`, with its buttons in the order of `answers`, not shown yet.
++pub fn alert_of(
++    main_thread: MainThreadMarker,
++    level: PromptLevel,
++    msg: &str,
++    detail: Option<&str>,
++    answers: &[PromptButton],
++) -> Retained<NSAlert> {
++    // NSAlert's first button keeps Return and Cancel keeps Escape, but the keyboard
++    // focus (and therefore Space) defaults to Cancel, leaving the middle button of
++    // prompts like "Save / Don't Save / Cancel" unreachable from the keyboard. Move
++    // the initial focus onto the last non-cancel, non-default button instead.
++    let initial_focus_ix = answers
++        .iter()
++        .enumerate()
++        .rev()
++        .find(|(_, label)| !label.is_cancel())
++        .map(|(ix, _)| ix)
++        .filter(|&ix| ix > 0);
++
++    let alert = NSAlert::new(main_thread);
++    alert.setAlertStyle(match level {
++        PromptLevel::Critical => NSAlertStyle::Critical,
++        PromptLevel::Warning => NSAlertStyle::Warning,
++        PromptLevel::Info => NSAlertStyle::Informational,
++    });
++    let message = NSString::from_str(msg);
++    alert.setMessageText(message.as_ref());
++
++    if let Some(detail) = detail {
++        let detail_text = NSString::from_str(detail);
++        alert.setInformativeText(detail_text.as_ref());
++    }
++
++    let mut initial_focus_button: Option<Retained<NSButton>> = None;
++    for (ix, answer) in answers.iter().enumerate() {
++        let title = NSString::from_str(answer.label());
++        let button = alert.addButtonWithTitle(&title);
++        button.setTag(ix as NSInteger);
++
++        if answer.is_cancel() {
++            if let Some(key) = core::char::from_u32(crate::events::ESCAPE_KEY as u32) {
++                let key = NSString::from_str(&key.to_string());
++                button.setKeyEquivalent(&key);
++            }
++        } else if Some(ix) == initial_focus_ix {
++            initial_focus_button = Some(button);
++        }
++    }
++
++    if let Some(button) = initial_focus_button {
++        alert.window().setInitialFirstResponder(Some(&button));
++    }
++    alert
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/gpui_platform_macos/tests/question.rs b/gpui_platform_macos/tests/question.rs
+new file mode 100644
+index 0000000..418bad5
+--- /dev/null
++++ b/gpui_platform_macos/tests/question.rs
+@@ -0,0 +1,48 @@
++//! The system's box a question is asked in: its words and its buttons. AppKit makes one on the main thread alone, which
++//! no test of the usual harness runs on, so this one has a `main` of its own. It is never shown.
++
++#[cfg(target_os = "macos")]
++fn main() {
++    use gpui::{PromptButton, PromptLevel};
++    use objc2_app_kit::{NSAlertStyle, NSApplication};
++    use objc2_foundation::MainThreadMarker;
++
++    let main_thread = MainThreadMarker::new().expect("a program's main is on its main thread");
++    let _app = NSApplication::sharedApplication(main_thread);
++    let buttons = |level, msg: &str, detail: Option<&str>, answers: &[PromptButton]| {
++        let alert = gpui_platform_macos::alert_of(main_thread, level, msg, detail, answers);
++        assert_eq!(alert.messageText().to_string(), msg);
++        assert_eq!(alert.informativeText().to_string(), detail.unwrap_or(""));
++        let buttons = (alert.buttons().iter())
++            .map(|one| (one.title().to_string(), one.keyEquivalent().to_string()))
++            .collect::<Vec<_>>();
++        // What the box answers with is a button's tag, its place among those asked for.
++        let tags: Vec<_> = alert.buttons().iter().map(|one| one.tag()).collect();
++        assert_eq!(tags, (0..answers.len() as isize).collect::<Vec<_>>());
++        (alert.alertStyle(), buttons)
++    };
++    let named = |title: &str, key: &str| (title.to_owned(), key.to_owned());
++
++    let (style, stopped) = buttons(
++        PromptLevel::Critical,
++        "Althar stopped",
++        Some("Althar's runtime keeps stopping (code -1). Open Althar again to carry on."),
++        &[PromptButton::ok("OK")],
++    );
++    assert_eq!(style, NSAlertStyle::Critical);
++    assert_eq!(stopped, [named("OK", "\r")]);
++
++    // Return is the first's, Escape Cancel's, wherever it is.
++    let (style, asked) = buttons(
++        PromptLevel::Info,
++        "Add github to runner-1?",
++        None,
++        &[PromptButton::ok("Add"), PromptButton::cancel("Not now")],
++    );
++    assert_eq!(style, NSAlertStyle::Informational);
++    assert_eq!(asked, [named("Add", "\r"), named("Not now", "\u{1b}")]);
++    println!("the system's box asks as it is told");
++}
++
++#[cfg(not(target_os = "macos"))]
++fn main() {}
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+index b5ad934..9fcf064 100644
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -758,59 +758,28 @@ impl PlatformWindow for WindowsWindow {
+                     config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as _;
+                     config.hwndParent = handle;
+                     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+-                    let title;
+-                    let main_icon;
+-                    match level {
+-                        PromptLevel::Info => {
+-                            title = windows::core::w!("Info");
+-                            main_icon = TD_INFORMATION_ICON;
+-                        }
+-                        PromptLevel::Warning => {
+-                            title = windows::core::w!("Warning");
+-                            main_icon = TD_WARNING_ICON;
+-                        }
+-                        PromptLevel::Critical => {
+-                            title = windows::core::w!("Critical");
+-                            main_icon = TD_ERROR_ICON;
+-                        }
+-                    };
+-                    config.pszWindowTitle = title;
+-                    config.Anonymous1.pszMainIcon = main_icon;
+-                    let instruction = HSTRING::from(msg);
+-                    config.pszMainInstruction = PCWSTR::from_raw(instruction.as_ptr());
+-                    let hints_encoded;
+-                    if let Some(ref hints) = detail_string {
+-                        hints_encoded = HSTRING::from(hints);
+-                        config.pszContent = PCWSTR::from_raw(hints_encoded.as_ptr());
+-                    };
+-                    let mut button_id_map = Vec::with_capacity(answers.len());
+-                    let mut buttons = Vec::new();
+-                    let mut btn_encoded = Vec::new();
+-                    for (index, btn) in answers.iter().enumerate() {
+-                        let encoded = HSTRING::from(btn.label().as_ref());
+-                        let button_id = match btn {
+-                            PromptButton::Ok(_) => IDOK.0,
+-                            PromptButton::Cancel(_) => IDCANCEL.0,
+-                            // the first few low integer values are reserved for known buttons
+-                            // so for simplicity we just go backwards from -1
+-                            PromptButton::Other(_) => -(index as i32) - 1,
+-                        };
+-                        button_id_map.push(button_id);
+-                        buttons.push(TASKDIALOG_BUTTON {
+-                            nButtonID: button_id,
+-                            pszButtonText: PCWSTR::from_raw(encoded.as_ptr()),
+-                        });
+-                        btn_encoded.push(encoded);
++                    let said = Question::of(level, &msg, detail_string.as_deref(), &answers);
++                    config.pszWindowTitle = PCWSTR::from_raw(said.title.as_ptr());
++                    config.Anonymous1.pszMainIcon = said.icon;
++                    config.pszMainInstruction = PCWSTR::from_raw(said.instruction.as_ptr());
++                    if let Some(content) = &said.content {
++                        config.pszContent = PCWSTR::from_raw(content.as_ptr());
+                     }
++                    let buttons: Vec<_> = (said.buttons.iter())
++                        .map(|(id, label)| TASKDIALOG_BUTTON {
++                            nButtonID: *id,
++                            pszButtonText: PCWSTR::from_raw(label.as_ptr()),
++                        })
++                        .collect();
+                     config.cButtons = buttons.len() as _;
+                     config.pButtons = buttons.as_ptr();
+ 
+                     config.pfCallback = Some(crate::dialog::task_dialog_callback);
+-                    config.lpCallbackData = button_id_map.contains(&IDCANCEL.0) as isize;
++                    config.lpCallbackData = said.buttons.iter().any(|(id, _)| *id == IDCANCEL.0) as isize;
+                     let mut res = std::mem::zeroed();
+                     TaskDialogIndirect(&config, Some(&mut res), None, None)
+                         .context("unable to create task dialog")?;
+-                    Ok(button_id_map.iter().position(|&button_id| button_id == res))
++                    Ok(said.buttons.iter().position(|(id, _)| *id == res))
+                 }
+             },
+         );
+@@ -1817,11 +1786,84 @@ fn is_cloaked(hwnd: HWND) -> bool {
+     .is_ok_and(|()| cloaked != 0)
+ }
+ 
++/// What the system's box says as it asks: its words, and its buttons, each by the number it answers with.
++struct Question {
++    title: HSTRING,
++    icon: PCWSTR,
++    instruction: HSTRING,
++    content: Option<HSTRING>,
++    buttons: Vec<(i32, HSTRING)>,
++}
++
++impl Question {
++    fn of(
++        level: PromptLevel,
++        msg: &str,
++        detail: Option<&str>,
++        answers: &[PromptButton],
++    ) -> Question {
++        let (title, icon) = match level {
++            PromptLevel::Info => ("Info", TD_INFORMATION_ICON),
++            PromptLevel::Warning => ("Warning", TD_WARNING_ICON),
++            PromptLevel::Critical => ("Critical", TD_ERROR_ICON),
++        };
++        let buttons = (answers.iter().enumerate())
++            .map(|(index, button)| {
++                let id = match button {
++                    PromptButton::Ok(_) => IDOK.0,
++                    PromptButton::Cancel(_) => IDCANCEL.0,
++                    // the first few low integer values are reserved for known buttons
++                    // so for simplicity we just go backwards from -1
++                    PromptButton::Other(_) => -(index as i32) - 1,
++                };
++                (id, HSTRING::from(button.label().as_ref()))
++            })
++            .collect();
++        Question {
++            title: HSTRING::from(title),
++            icon,
++            instruction: HSTRING::from(msg),
++            content: detail.map(HSTRING::from),
++            buttons,
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+-    use super::ClickState;
+-    use gpui::{DevicePixels, MouseButton, point};
++    use super::{ClickState, Question};
++    use gpui::{DevicePixels, MouseButton, PromptButton, PromptLevel, point};
+     use std::time::Duration;
++    use windows::Win32::UI::{
++        Controls::TD_ERROR_ICON,
++        WindowsAndMessaging::{IDCANCEL, IDOK},
++    };
++
++    #[test]
++    fn a_prompt_says_its_words_and_its_buttons_in_the_systems_box() {
++        let detail = "Althar's runtime keeps stopping (code -1). Open Althar again to carry on.";
++        let answers = [
++            PromptButton::ok("OK"),
++            PromptButton::new("Restart now"),
++            PromptButton::cancel("Not now"),
++        ];
++        let said = Question::of(PromptLevel::Critical, "Althar stopped", Some(detail), &answers);
++        assert_eq!(said.instruction.to_string(), "Althar stopped");
++        assert_eq!(said.content.map(|content| content.to_string()).as_deref(), Some(detail));
++        assert_eq!(said.icon.0, TD_ERROR_ICON.0);
++        let buttons: Vec<_> = (said.buttons.iter())
++            .map(|(id, label)| (*id, label.to_string()))
++            .collect();
++        assert_eq!(
++            buttons,
++            [
++                (IDOK.0, "OK".to_owned()),
++                (-2, "Restart now".to_owned()),
++                (IDCANCEL.0, "Not now".to_owned()),
++            ]
++        );
++        assert!(Question::of(PromptLevel::Info, "Add it?", None, &[]).content.is_none());
++    }
+ 
+     #[test]
+     fn test_double_click_interval() {

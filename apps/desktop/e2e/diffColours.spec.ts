@@ -94,6 +94,14 @@ test('a task’s change shows in its file’s colours, light and dark', async ()
         animations: 'disabled',
       })
     }
+    // From the keyboard: the arrows go from line to line, and Shift takes them for a comment.
+    const numbers = diff.getByRole('button', { name: /^Comment on line / })
+    await numbers.first().focus()
+    await page.keyboard.press('ArrowDown')
+    await expect(numbers.nth(1)).toBeFocused()
+    await expect(page.getByRole('textbox', { name: /^Comment on/ })).toHaveCount(0)
+    await page.keyboard.press('Shift+ArrowDown')
+    await expect(page.getByRole('textbox', { name: /^Comment on lines \d+–\d+$/ })).toBeFocused()
   } finally {
     await app.close()
   }

@@ -35,7 +35,7 @@ pub mod testing;
 pub mod workspace;
 pub mod workspaces;
 
-pub use api::{CallPort, Calls, goal_set_by, sets_goals};
+pub use api::{CallPort, Calls, can_call, goal_set_by, sets_goals};
 pub use calls::{Commands, ContractCalls};
 pub use connected::Connected;
 pub use errors::{Failed, code_words, error_words, refusal_of};

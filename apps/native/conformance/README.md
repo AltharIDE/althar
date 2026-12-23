@@ -8,6 +8,7 @@ The Electron app and the React kit are the oracle.
 conformance/
   web/        captures the React kit's stories in Chromium (Bun + Playwright)
   compare/    compares a web capture with a native one, and writes the report
+  windows/    the two running apps, whole windows, on the same seeded home
   budget/     C4's memory budget: each app's window side on the same seeded scenarios
   held.json   stories that never settle, and when each is read
   accepted.json   differences accepted, each with its reason; it may only shrink
@@ -244,6 +245,10 @@ on this clock, stopped there for good, its loops wherever they have got to,
 and its motion's window ends there too, against where each thing stands then.
 A play it has is done by then, or the capture fails.
 
+The pointer is on nothing until a play puts it somewhere, as natively: the web's
+capture takes the mouse off each page it opens, since Chromium has one at a new
+page's corner and hovers what comes to lie there.
+
 **What moves.** A thing moves when its own opacity or transforms (`transform`,
 `translate`, `scale`, `rotate`) change, or its size, offsets (`margin-left`,
 `margin-top`, `left`, `top`) or colours change as an animation, a transition
@@ -380,7 +385,8 @@ their difference.
   {
     "case": "primitives-button--busy/*@*",  // a case's key, or a glob over keys
     "component": "Button",
-    "rules": ["pixels"],      // the rules whose failure it accepts; or, in their place,
+    "rules": ["pixels"],      // the rules whose failure it accepts, of which
+    "saying": ["a spot at *"],  // only the differences that say one of these, globs, where it is there; or, in their place,
     "threshold": 0.02,        // the share of the judged pixels that may differ, and with
     "area": { "x": 0, "y": 0, "width": 24, "height": 24 },  // an area (frame CSS px), only there
     "reason": "The spinner's arc is drawn by each engine's own path rasteriser",
@@ -426,6 +432,37 @@ what it lacks, each failing case with the rules it fails, and each error. A
 component is done in `totals` when every story is ported and every case of it
 passes or is accepted. Run the comparison over everything first: the ledger
 counts only the cases the last comparison compared.
+
+## Whole windows
+
+The stories hold the parts; `windows/` holds the apps put together. It seeds one home with the specs' fake agents and
+fake GitHub (`windows/seed.ts`: a project, a task reviewed and fixed, one with an artifact, one whose change is several
+files, an automation), opens Electron's app on it and then the native one, and brings each by the same steps, through the specs' driver
+(`apps/desktop/e2e/driver`), to every screen of `windows/screens.ts`: Home, a project's conversation, board and
+artifacts, a task's thread, graph, outputs and an open file, the finder, the menus and dialogs, each page of a project's
+settings and of Althar's, and the welcome. Each is read at 1280×840 and 880×600, in light and dark, as a story is
+([A case](#a-case), its root the whole window), and `compare.ts` holds the two by the rules under [Passing](#passing).
+
+```bash
+cd apps/native
+bun run --cwd ../desktop build                                         # Electron's app
+# The native one, or ALTHAR_NATIVE_APP, and what draws its pages, beside it.
+cargo build --release -p althar-native -p althar-web-helper --features althar-native/test-hooks
+bun run windows                                                        # both apps, every screen, then the comparison
+bun run windows --app native --screens 'task--*' --sizes 1280x840 --themes light
+bun run windows --list                                                 # the screens, by name
+```
+
+Results go to `out/windows`: `report.md`, `compare/<screen>/<case>/side.png` with both and their difference, and
+`failed/` with what a screen that couldn't be reached showed. What can't be closed is in `windows/accepted.json`, as
+[accepted.json](#passing) has a story's.
+
+What would differ by itself is taken away: the seeded home is put back before each app opens it, all it says of when is
+moved three days back, the computer is always as busy (`ALTHAR_FAKE_LOAD`), motion is reduced, the pointer is on the
+bar, and a screen is read once two reads of it say the same.
+
+The native app draws an artifact on the engine its built-in browser runs on, which it fetches: the first run waits for it
+and keeps it in `out/windows/web`, or `ALTHAR_NATIVE_WEB` names a folder that has one.
 
 ## The memory budget
 

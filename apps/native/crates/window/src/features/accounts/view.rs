@@ -1,8 +1,5 @@
 //! An agent's own sign-in, in the line it is for (`AgentSignIn` in the renderer's
 //! `features/accounts/AgentAccounts.tsx`): the ways in the agent offers, then each step of the way chosen.
-//!
-//! The kit's `AccountSignIn` takes no words of the window's yet, so `copilot-direct`'s Connecting GitHub is said as any
-//! check is, and a folder's button names this computer whichever workspace the window is on.
 
 use std::rc::Rc;
 
@@ -12,6 +9,7 @@ use althar_kit_setup::{
     AccountSignIn as Sheet, AccountSignInProps, AccountSignInStep, AccountSignInWays, FoundFolder,
     SigningAccount,
 };
+use althar_words::words;
 use gpui_kit::{App, ElementId, SharedString, Window};
 
 use super::sign_in::{AccountSignIn, Step, Way};
@@ -78,6 +76,11 @@ fn step_of(step: Step) -> AccountSignInStep {
     }
 }
 
+/// `copilot-direct` signs in inside Althar: what it does while it checks is connect to GitHub.
+fn checking_of(agent_id: &str) -> Option<&'static str> {
+    (agent_id == "copilot-direct").then(|| words().app.settings.agent_accounts.connecting_git_hub)
+}
+
 type Act = fn(&Rc<AccountSignIn>);
 type Say = fn(&Rc<AccountSignIn>, &str);
 
@@ -89,6 +92,7 @@ pub fn agent_sign_in(
     model: &Rc<AccountSignIn>,
     position: usize,
     account: Option<String>,
+    home: &str,
 ) -> Option<Sheet> {
     let flow = model
         .signing_in()
@@ -137,8 +141,13 @@ pub fn agent_sign_in(
         move |words: SharedString, _: &mut Window, _: &mut App| say(&model, &words)
     };
     let going = model.clone();
+    let said = &words().app.settings.agent_accounts;
+    let mut sheet = Sheet::new(id, props).folder_words(said.folder_on(home));
+    if let Some(said) = checking_of(&agent.id) {
+        sheet = sheet.checking_words(said);
+    }
     Some(
-        Sheet::new(id, props)
+        sheet
             .on_way(move |way, _, _| {
                 going.way(match way {
                     SignInWay::Browser => Way::Browser,
@@ -159,4 +168,16 @@ pub fn agent_sign_in(
             .on_done(say(|model, name| model.done(name)))
             .on_cancel(act(|model| model.cancel())),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checking_of;
+
+    #[test]
+    fn copilot_in_althar_says_it_is_connecting_to_github() {
+        assert_eq!(checking_of("copilot-direct"), Some("Connecting to GitHub…"));
+        assert_eq!(checking_of("copilot"), None);
+        assert_eq!(checking_of("codex"), None);
+    }
 }

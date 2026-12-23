@@ -45,7 +45,7 @@ impl Element for InFront {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_stacking(1, |window| self.0.prepaint(window, cx));
+        window.with_stacking(2, |window| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -58,6 +58,6 @@ impl Element for InFront {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_stacking(1, |window| self.0.paint(window, cx));
+        window.with_stacking(2, |window| self.0.paint(window, cx));
     }
 }

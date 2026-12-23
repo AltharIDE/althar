@@ -29,7 +29,7 @@ import { productName, version } from './stage.ts'
  * - installed: Windows' installer run silently, and what it leaves checked (the person's own folder, Start menu, Apps list and
  *   althar:// links); a Mac's app out of its zip, its signature checked; Linux's AppImage as it is;
  * - its own Node runs, and loads the speech engine, the computer's driver and a terminal's shell from its packages; no agent's own
- *   program ships; its speech process answers over the pipes the app asks it by;
+ *   program ships; its speech process answers over the pipes the app asks it by, and each agent's adapter its first message;
  * - Althar opens on a profile of its own, with no Node on its PATH, until its first screen is drawn from its runtime,
  *   and `althar` on the command line reaches it there;
  * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
@@ -84,7 +84,8 @@ const made = (end: string) => {
 const registry = (...args: ReadonlyArray<string>) => spawnSync('reg', ['query', ...args], { encoding: 'utf8' })
 
 // The real path: a Mac's temporary folder is behind a link, and its app must know itself by the one it runs from.
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'althar-smoke-')))
+// As a person's may be, with a space and letters that aren't Latin.
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'Éva 山田 ')))
 
 /** The installed app: its program, its resources, and how it is taken away. */
 interface Installed {
@@ -304,6 +305,45 @@ const said = inventory.said.split('\n').find((line) => line.startsWith('{"id":"1
 check('the computer process answers over its pipes', said !== undefined, inventory.said.slice(0, 200))
 process.stdout.write(`      ${said?.includes('"kind":"inventory"') === true ? 'with what is open' : said}\n`)
 check('and goes as they close', inventory.gone)
+/**
+ * What an agent's adapter answers to its first message, started as the runtime starts it: on the package's own Node, in the
+ * person's folder. The agent's own program isn't here: Claude Code's adapter answers without it, and Codex's that it isn't.
+ */
+const greeted = async (adapter: string) => {
+  const project = join(home, 'Мои проекты')
+  const [claude, codex] = [join(home, 'claude'), join(home, 'codex')]
+  for (const folder of [project, claude, codex]) mkdirSync(folder, { recursive: true })
+  const child = spawn(node, [join(modules, '@agentclientprotocol', adapter, 'dist', 'index.js')], {
+    cwd: project,
+    env: { ...process.env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, CODEX_PATH: join(home, 'no-codex') },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let [said, wrong] = ['', '']
+  child.stdout.setEncoding('utf8').on('data', (data: string) => (said += data))
+  child.stderr.setEncoding('utf8').on('data', (data: string) => (wrong += data))
+  const hello = { protocolVersion: 1, clientCapabilities: {} }
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: hello })}\n`)
+  const answer = () =>
+    said
+      .split('\n')
+      .slice(0, -1)
+      .find((line) => line.includes('"id":1'))
+  await until(() => answer() !== undefined || child.exitCode !== null, 60)
+  child.kill()
+  return { answer: answer() ?? '', wrong }
+}
+const claudeCode = await greeted('claude-agent-acp')
+check(
+  "Claude Code's adapter answers",
+  claudeCode.answer.includes('"protocolVersion":1'),
+  (claudeCode.answer || claudeCode.wrong).slice(0, 400),
+)
+const codexSaid = await greeted('codex-acp')
+check(
+  "Codex's adapter answers that Codex isn't there",
+  codexSaid.answer !== '' && codexSaid.wrong.includes('could not be started'),
+  `${codexSaid.answer} ${codexSaid.wrong}`.slice(0, 400),
+)
 check("no agent's own program ships", agentProgramsIn(resources).length === 0)
 
 const drawn = (started: Started) => until(() => read(started.main).includes('stage=first-screen-drawn'), 150)

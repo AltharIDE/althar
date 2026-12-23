@@ -1215,8 +1215,8 @@ mod tests {
             "the focus guard must not claim non-left mouse buttons"
         );
         assert!(
-            cx.update(|window, _| right_panel_focus.is_focused(window)),
-            "an occluding divider must leave the existing focus unchanged on right-click"
+            cx.update(|window, _| !right_panel_focus.is_focused(window)),
+            "a right-click on a divider lets go of the focus, as a press on nothing that takes it does"
         );
         cx.simulate_mouse_up(handle_point, MouseButton::Right, Modifiers::default());
 

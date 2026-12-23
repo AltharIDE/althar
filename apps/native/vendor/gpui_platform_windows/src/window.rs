@@ -758,59 +758,28 @@ impl PlatformWindow for WindowsWindow {
                     config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as _;
                     config.hwndParent = handle;
                     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-                    let title;
-                    let main_icon;
-                    match level {
-                        PromptLevel::Info => {
-                            title = windows::core::w!("Info");
-                            main_icon = TD_INFORMATION_ICON;
-                        }
-                        PromptLevel::Warning => {
-                            title = windows::core::w!("Warning");
-                            main_icon = TD_WARNING_ICON;
-                        }
-                        PromptLevel::Critical => {
-                            title = windows::core::w!("Critical");
-                            main_icon = TD_ERROR_ICON;
-                        }
-                    };
-                    config.pszWindowTitle = title;
-                    config.Anonymous1.pszMainIcon = main_icon;
-                    let instruction = HSTRING::from(msg);
-                    config.pszMainInstruction = PCWSTR::from_raw(instruction.as_ptr());
-                    let hints_encoded;
-                    if let Some(ref hints) = detail_string {
-                        hints_encoded = HSTRING::from(hints);
-                        config.pszContent = PCWSTR::from_raw(hints_encoded.as_ptr());
-                    };
-                    let mut button_id_map = Vec::with_capacity(answers.len());
-                    let mut buttons = Vec::new();
-                    let mut btn_encoded = Vec::new();
-                    for (index, btn) in answers.iter().enumerate() {
-                        let encoded = HSTRING::from(btn.label().as_ref());
-                        let button_id = match btn {
-                            PromptButton::Ok(_) => IDOK.0,
-                            PromptButton::Cancel(_) => IDCANCEL.0,
-                            // the first few low integer values are reserved for known buttons
-                            // so for simplicity we just go backwards from -1
-                            PromptButton::Other(_) => -(index as i32) - 1,
-                        };
-                        button_id_map.push(button_id);
-                        buttons.push(TASKDIALOG_BUTTON {
-                            nButtonID: button_id,
-                            pszButtonText: PCWSTR::from_raw(encoded.as_ptr()),
-                        });
-                        btn_encoded.push(encoded);
+                    let said = Question::of(level, &msg, detail_string.as_deref(), &answers);
+                    config.pszWindowTitle = PCWSTR::from_raw(said.title.as_ptr());
+                    config.Anonymous1.pszMainIcon = said.icon;
+                    config.pszMainInstruction = PCWSTR::from_raw(said.instruction.as_ptr());
+                    if let Some(content) = &said.content {
+                        config.pszContent = PCWSTR::from_raw(content.as_ptr());
                     }
+                    let buttons: Vec<_> = (said.buttons.iter())
+                        .map(|(id, label)| TASKDIALOG_BUTTON {
+                            nButtonID: *id,
+                            pszButtonText: PCWSTR::from_raw(label.as_ptr()),
+                        })
+                        .collect();
                     config.cButtons = buttons.len() as _;
                     config.pButtons = buttons.as_ptr();
 
                     config.pfCallback = Some(crate::dialog::task_dialog_callback);
-                    config.lpCallbackData = button_id_map.contains(&IDCANCEL.0) as isize;
+                    config.lpCallbackData = said.buttons.iter().any(|(id, _)| *id == IDCANCEL.0) as isize;
                     let mut res = std::mem::zeroed();
                     TaskDialogIndirect(&config, Some(&mut res), None, None)
                         .context("unable to create task dialog")?;
-                    Ok(button_id_map.iter().position(|&button_id| button_id == res))
+                    Ok(said.buttons.iter().position(|(id, _)| *id == res))
                 }
             },
         );
@@ -1817,11 +1786,84 @@ fn is_cloaked(hwnd: HWND) -> bool {
     .is_ok_and(|()| cloaked != 0)
 }
 
+/// What the system's box says as it asks: its words, and its buttons, each by the number it answers with.
+struct Question {
+    title: HSTRING,
+    icon: PCWSTR,
+    instruction: HSTRING,
+    content: Option<HSTRING>,
+    buttons: Vec<(i32, HSTRING)>,
+}
+
+impl Question {
+    fn of(
+        level: PromptLevel,
+        msg: &str,
+        detail: Option<&str>,
+        answers: &[PromptButton],
+    ) -> Question {
+        let (title, icon) = match level {
+            PromptLevel::Info => ("Info", TD_INFORMATION_ICON),
+            PromptLevel::Warning => ("Warning", TD_WARNING_ICON),
+            PromptLevel::Critical => ("Critical", TD_ERROR_ICON),
+        };
+        let buttons = (answers.iter().enumerate())
+            .map(|(index, button)| {
+                let id = match button {
+                    PromptButton::Ok(_) => IDOK.0,
+                    PromptButton::Cancel(_) => IDCANCEL.0,
+                    // the first few low integer values are reserved for known buttons
+                    // so for simplicity we just go backwards from -1
+                    PromptButton::Other(_) => -(index as i32) - 1,
+                };
+                (id, HSTRING::from(button.label().as_ref()))
+            })
+            .collect();
+        Question {
+            title: HSTRING::from(title),
+            icon,
+            instruction: HSTRING::from(msg),
+            content: detail.map(HSTRING::from),
+            buttons,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ClickState;
-    use gpui::{DevicePixels, MouseButton, point};
+    use super::{ClickState, Question};
+    use gpui::{DevicePixels, MouseButton, PromptButton, PromptLevel, point};
     use std::time::Duration;
+    use windows::Win32::UI::{
+        Controls::TD_ERROR_ICON,
+        WindowsAndMessaging::{IDCANCEL, IDOK},
+    };
+
+    #[test]
+    fn a_prompt_says_its_words_and_its_buttons_in_the_systems_box() {
+        let detail = "Althar's runtime keeps stopping (code -1). Open Althar again to carry on.";
+        let answers = [
+            PromptButton::ok("OK"),
+            PromptButton::new("Restart now"),
+            PromptButton::cancel("Not now"),
+        ];
+        let said = Question::of(PromptLevel::Critical, "Althar stopped", Some(detail), &answers);
+        assert_eq!(said.instruction.to_string(), "Althar stopped");
+        assert_eq!(said.content.map(|content| content.to_string()).as_deref(), Some(detail));
+        assert_eq!(said.icon.0, TD_ERROR_ICON.0);
+        let buttons: Vec<_> = (said.buttons.iter())
+            .map(|(id, label)| (*id, label.to_string()))
+            .collect();
+        assert_eq!(
+            buttons,
+            [
+                (IDOK.0, "OK".to_owned()),
+                (-2, "Restart now".to_owned()),
+                (IDCANCEL.0, "Not now".to_owned()),
+            ]
+        );
+        assert!(Question::of(PromptLevel::Info, "Add it?", None, &[]).content.is_none());
+    }
 
     #[test]
     fn test_double_click_interval() {

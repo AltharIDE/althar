@@ -25,14 +25,72 @@ pub fn open_external(url: &str) -> io::Result<()> {
         open.arg(url);
         opened(open)
     } else if cfg!(windows) {
-        let mut open = Command::new("explorer");
-        open.arg(url);
-        opened(open)
+        by_the_shell(url)
     } else {
         let mut open = Command::new("xdg-open");
         open.arg(url);
         opened(open)
     }
+}
+
+/// Opens a link or a folder as Windows' shell does (`ShellExecuteW`), as Electron's `openExternal` and `openPath` do:
+/// `explorer <link>` opens a folder in place of a link with a query. On a thread of its own, as the app that takes it may
+/// be long to answer.
+#[cfg(windows)]
+fn by_the_shell(target: &str) -> io::Result<()> {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows::core::{HSTRING, PCWSTR, w};
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let target = HSTRING::from(target);
+    std::thread::Builder::new()
+        .name("althar-open".into())
+        .spawn(move || {
+            // SAFETY: COM is this thread's own, started and ended here, as what the shell opens with may need it; the
+            // words are NUL-terminated and outlive the call.
+            let said = unsafe {
+                let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+                let said = ShellExecuteW(
+                    std::ptr::null_mut(),
+                    w!("open").as_ptr(),
+                    PCWSTR(target.as_ptr()).as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                );
+                if com.is_ok() {
+                    CoUninitialize();
+                }
+                said as usize
+            };
+            // Up to 32 is why it didn't.
+            if said <= 32 {
+                eprintln!("the system opened nothing: {said}");
+            }
+        })
+        .map(drop)
+}
+
+#[cfg(not(windows))]
+fn by_the_shell(_target: &str) -> io::Result<()> {
+    unreachable!("Windows' own")
+}
+
+/// Explorer with a file selected, its path quoted by itself: Explorer reads its own command line, and quotes around the
+/// whole of `/select,` and a path with spaces are not its way.
+fn selecting(path: &Path) -> Command {
+    let mut open = Command::new("explorer");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        open.raw_arg(format!("/select,\"{}\"", path.display()));
+    }
+    #[cfg(not(windows))]
+    open.arg(path);
+    open
 }
 
 /// Opens a folder in the file manager; one that isn't there says so, as Electron's `openPath` does, since the opener
@@ -56,9 +114,7 @@ pub fn show_in_folder(path: &Path) {
         open.arg("-R").arg(path);
         opened(open)
     } else if cfg!(windows) {
-        let mut open = Command::new("explorer");
-        open.arg(format!("/select,{}", path.display()));
-        opened(open)
+        opened(selecting(path))
     } else {
         #[cfg(target_os = "linux")]
         if shown_by_file_manager(path) {
@@ -150,6 +206,37 @@ fn download_dir_in(dirs: &str, home: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A link goes whole to the app Windows has for it, with its query: a scheme of the test's own, whose app writes down what
+    /// it is given.
+    #[cfg(windows)]
+    #[test]
+    fn opens_a_link_with_a_query_in_the_app_windows_has_for_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (script, heard) = (folder.path().join("take.cmd"), folder.path().join("heard"));
+        let takes = format!("@echo off\r\n>\"{}\" echo \"%~1\"\r\n", heard.display());
+        std::fs::write(&script, takes).unwrap();
+        let scheme = format!("althar-test-{}", std::process::id());
+        let class = format!(r"Software\Classes\{scheme}");
+        let user = windows_registry::CURRENT_USER;
+        let key = user.create(&class).unwrap();
+        key.set_string("URL Protocol", "").unwrap();
+        let command = user.create(format!(r"{class}\shell\open\command")).unwrap();
+        let runs = format!("cmd.exe /d /c \"\"{}\" \"%1\"\"", script.display());
+        command.set_string("", &runs).unwrap();
+        let link = format!("{scheme}://open?of=kestrel");
+        open_external(&link).unwrap();
+        let mut said = String::new();
+        for _ in 0..200 {
+            said = std::fs::read_to_string(&heard).unwrap_or_default();
+            if said.contains('?') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = user.remove_tree(&class);
+        assert!(said.contains(&link), "{said:?}");
+    }
 
     #[test]
     fn says_a_folder_that_isnt_there_doesnt_open() {

@@ -489,7 +489,10 @@ impl Css {
         let extra = &mut self.extra;
         match name {
             "display" => self.display = None,
-            "position" => (self.position, self.extra.positioned) = (None, None),
+            "position" => {
+                self.position = None;
+                (self.extra.positioned, self.extra.sticky) = (None, None);
+            }
             "inset" => self.inset = [None; 4],
             "top" | "right" | "bottom" | "left" => {
                 self.inset[side(name).unwrap_or(0)] = None;
@@ -758,6 +761,7 @@ impl Css {
                     _ => return false,
                 });
                 self.extra.positioned = Some(said != Some("static"));
+                self.extra.sticky = Some(said == Some("sticky"));
             }
             "top" | "right" | "bottom" | "left" => {
                 let side = ["top", "right", "bottom", "left"]
@@ -983,23 +987,34 @@ impl Css {
                 };
                 self.shadows = Some(shadows);
             }
-            // Of any other `filter`, only what darkens: a wash of black over what it holds, as brightness multiplies.
+            // Of any other `filter`, what darkens, a wash of black over what it holds, as brightness multiplies, and what
+            // takes of its colour.
             "filter" => {
-                let factor = match terms {
-                    [Term::Ident(none)] if none == "none" => Some(1.),
-                    [Term::Function(name, inner)] if name == "brightness" => {
-                        match self::terms(inner).as_slice() {
-                            [Term::Percent(share)] => Some(share / 100.),
-                            [term] => number_in(term, reading),
-                            _ => None,
-                        }
+                let (mut brightness, mut saturation) = (1., 1.);
+                for term in terms {
+                    let (name, inner) = match term {
+                        Term::Ident(none) if none == "none" && terms.len() == 1 => continue,
+                        Term::Function(name, inner) => (name.as_str(), inner),
+                        _ => return false,
+                    };
+                    let amount = match self::terms(inner).as_slice() {
+                        [Term::Percent(share)] => Some(share / 100.),
+                        [term] => number_in(term, reading),
+                        _ => None,
+                    };
+                    let Some(amount) = amount.filter(|amount| *amount >= 0.) else {
+                        return false;
+                    };
+                    match name {
+                        "brightness" if amount <= 1. => brightness *= amount,
+                        "saturate" if amount <= 1. => saturation *= amount,
+                        // More than all of it is all of it.
+                        "grayscale" => saturation *= 1. - amount.min(1.),
+                        _ => return false,
                     }
-                    _ => None,
-                };
-                let Some(factor) = factor.filter(|factor| (0. ..=1.).contains(factor)) else {
-                    return false;
-                };
-                self.extra.brightness = Some(factor);
+                }
+                self.extra.brightness = Some(brightness);
+                self.extra.saturation = Some(saturation);
             }
             "opacity" => {
                 let Some(opacity) = one().and_then(|term| number_in(term, reading)) else {
@@ -1623,7 +1638,11 @@ impl Css {
         if let Some(position) = self.position {
             style.position = Some(position);
         }
-        let [top, right, bottom, left] = self.inset;
+        // Of a box that sticks, they say how far it is kept in, not where it is laid out.
+        let [top, right, bottom, left] = match self.extra.sticky {
+            Some(true) => [None; 4],
+            _ => self.inset,
+        };
         let inset = &mut style.inset;
         for (slot, len) in [
             (&mut inset.top, top),
@@ -1826,6 +1845,12 @@ impl Css {
             (x, Overflow::Visible) if contains(x) => (x, Overflow::Scroll),
             ways => ways,
         })
+    }
+
+    /// Whether it is a scroll container, which `hidden` makes one too and `clip` doesn't.
+    pub fn scrolls_inside(&self) -> bool {
+        let contains = |way| matches!(way, Overflow::Hidden | Overflow::Scroll);
+        (self.overflows()).is_some_and(|(x, y)| contains(x) || contains(y))
     }
 
     /// The line under its words, of a font `em` px, `offset` being its `text-underline-offset` in px, its own or
@@ -3297,7 +3322,17 @@ mod tests {
         );
         let none = read(&[("filter", "brightness(0.97)"), ("filter", "none")]);
         assert_eq!(none.extra.brightness, Some(1.));
-        assert_eq!(read(&[("filter", "saturate(0.6)")]).unread.len(), 1);
+        let saturation = |filter: &str| {
+            let css = read(&[("filter", filter)]);
+            (css.extra.saturation, css.unread.len())
+        };
+        assert_eq!(saturation("saturate(0.6)"), (Some(0.6), 0));
+        assert_eq!(saturation("grayscale(1)"), (Some(0.), 0));
+        assert_eq!(saturation("grayscale(25%)"), (Some(0.75), 0));
+        assert_eq!(saturation("none"), (Some(1.), 0));
+        // More colour than it has isn't drawn.
+        assert_eq!(saturation("saturate(1.5)"), (None, 1));
+        assert_eq!(saturation("saturate(0.6) blur(2px)"), (None, 1));
         let token = read(&[("filter", "drop-shadow(0 2px 6px var(--shadow))")]);
         assert!(token.shadows.is_some_and(|shadows| shadows.len() == 1));
         // A shadow of what it draws is its box's, as `box-shadow` says one.
