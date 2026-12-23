@@ -4401,7 +4401,8 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
+        let insets =
+            (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -6266,6 +6267,21 @@ impl Window {
         result
     }
 
+    /// Paints what `f` does as CSS's `filter: saturate()` has it: `saturation` of its colour left, 1 all of it and 0 none,
+    /// as `grayscale(1)`. One in another multiplies. What a blur behind a box shows keeps its colour.
+    pub fn with_paint_saturation<R>(
+        &mut self,
+        saturation: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let outer = self.next_frame.scene.drained;
+        self.next_frame.scene.drained = 1. - (1. - outer) * saturation.clamp(0., 1.);
+        let result = f(self);
+        self.next_frame.scene.drained = outer;
+        result
+    }
+
     /// Fills the glyphs and underlines `f` paints with a gradient across `bounds` (in the current element space), as
     /// CSS's `background-clip: text` does: `stops` are shares of its width, in order, each with its colour, which
     /// may be outside it. A colour runs to the next with its alpha multiplied in. What a glyph's own colour hides
@@ -7509,7 +7525,7 @@ impl Window {
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
                 pad: 0,
-                grayscale: false.into(),
+                grayscale: 0.,
                 bounds,
                 corner_radii: Default::default(),
                 content_mask,
@@ -7742,7 +7758,7 @@ impl Window {
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
             pad: 0,
-            grayscale: grayscale.into(),
+            grayscale: if grayscale { 1. } else { 0. },
             bounds: visible_bounds_snapped,
             content_mask,
             corner_radii,
@@ -13137,7 +13153,9 @@ mod tests {
                 click_count: 1,
                 ..Default::default()
             };
-            shown.clone().simulate_input(PlatformInput::MouseDown(event));
+            shown
+                .clone()
+                .simulate_input(PlatformInput::MouseDown(event));
         };
         // Where it would be unzoomed, and where it is.
         press(25., 25.);
