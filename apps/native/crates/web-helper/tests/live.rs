@@ -2557,15 +2557,30 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
         boards: false,
     };
     let (tell, events) = mpsc::channel();
+    let (load, loads) = mpsc::channel();
     let page = canvases
-        .open(&target, 600, 400, 1.0, move |event| {
-            let _ = tell.send(event);
-        })
+        .open(
+            &target,
+            600,
+            400,
+            1.0,
+            move |event| {
+                let _ = tell.send(event);
+            },
+            move |status| {
+                let _ = load.send(status);
+            },
+        )
         .unwrap();
     wait_for(
         &events,
         "the canvas kept from Althar",
         |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Plan, kept out"),
+    );
+    assert_eq!(
+        loads.try_iter().collect::<Vec<_>>(),
+        [200],
+        "said once a load"
     );
     let devtools = web.devtools(page).unwrap();
     let colour = devtools
@@ -2931,9 +2946,16 @@ fn a_canvas_of_boards_is_laid_out_and_pointed_at() {
     };
     let (tell, events) = mpsc::channel();
     let page = canvases
-        .open(&target, 800, 600, 1.0, move |event| {
-            let _ = tell.send(event);
-        })
+        .open(
+            &target,
+            800,
+            600,
+            1.0,
+            move |event| {
+                let _ = tell.send(event);
+            },
+            |_| {},
+        )
         .unwrap();
     let devtools = web.devtools(page).unwrap();
     let (say, news) = mpsc::channel();

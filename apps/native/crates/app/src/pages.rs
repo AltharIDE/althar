@@ -1117,7 +1117,12 @@ impl PageHost for Opening {
         );
         cx.background_executor()
             .spawn(async move {
-                if let Err(why) = canvases.forget(&project, &canvas) {
+                if !canvases.keeps(&project) {
+                    return;
+                }
+                // A canvas may go before the engine drew anything this time.
+                let cleared = ensure_cef(core).and_then(|()| canvases.forget(&project, &canvas));
+                if let Err(why) = cleared {
                     eprintln!("a deleted canvas's storage wasn't cleared: {why}");
                 }
             })
@@ -1243,7 +1248,7 @@ async fn save_download(
     let chosen = match &download.saves {
         Saves::File { name, extension } => {
             let name = format!("{name}.{extension}");
-            save_as(&folder, &name, cx).await
+            (save_as(&folder, &name, cx).await).map(|at| with_extension(at, extension))
         }
         Saves::Folder => {
             let asks = Asks {
@@ -1258,6 +1263,15 @@ async fn save_download(
         .spawn(async move { canvases.save(&download, &at) })
         .await
         .map(Some)
+}
+
+/// Where a file is saved, by its kind's own extension where the person's name for it has none, as the system's dialog adds
+/// it for Electron's filters.
+fn with_extension(at: PathBuf, extension: &str) -> PathBuf {
+    if at.extension().is_some() {
+        return at;
+    }
+    at.with_extension(extension)
 }
 
 /// What a canvas's view says, as the window hears it; a board's download is the app's own ([`download_board`]).
@@ -1430,4 +1444,17 @@ pub fn clears_all() -> Option<impl FnOnce() -> bool + Send + 'static> {
 #[cfg(feature = "test-hooks")]
 pub fn beside() -> Option<Beside> {
     CORE.get().and_then(|core| core.beside.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_saved_under_a_name_with_no_extension_gets_its_kinds() {
+        let said = |name: &str| with_extension(name.into(), "png").display().to_string();
+        assert_eq!(said("Plan"), "Plan.png");
+        assert_eq!(said("Plan.png"), "Plan.png");
+        assert_eq!(said("Plan.jpeg"), "Plan.jpeg");
+    }
 }
