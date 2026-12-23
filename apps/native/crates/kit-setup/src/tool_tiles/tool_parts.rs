@@ -94,8 +94,8 @@ fn tile_glyph(name: &str, brand: Option<Brand>) -> AnyElement {
 
 /// A tool as a quick card: its picture turns it on or off, its words open its sheet.
 ///
-/// The web shows a name cut short with … whole on hover and as its words take focus (a `Tooltip`, shut unless the
-/// name is clipped, which it measures); that isn't done here yet: nothing is measured, and no tooltip is drawn.
+/// A name cut short with … shows whole on hover, as its `title`; the web's `Tooltip` shows it as its words take focus
+/// too, which isn't done here.
 #[derive(IntoElement)]
 pub struct ToolTile {
     /// The tile's key: what it is found by after its sheet shuts (`data-tile`).
@@ -177,7 +177,8 @@ impl RenderOnce for ToolTile {
             self.on,
             tile_glyph(&self.name, self.brand),
         )
-        .class(&STYLES, "tile");
+        .class(&STYLES, "tile")
+        .titled_when_cut();
         if let Some(line) = self.line {
             toggle = toggle.line(line);
         }
@@ -961,5 +962,45 @@ impl RenderOnce for ProjectPicks {
             );
         }
         group
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use althar_kit::css::titled::said;
+    use gpui_kit::{
+        IntoElement as _, Modifiers, ParentElement as _, Styled as _, VisualTestContext, div, px,
+    };
+
+    use super::ToolTile;
+    use crate::harness::{after, app, frame, named, open};
+
+    const LONG: &str = "a-server-with-a-name-far-too-long-for-its-tile";
+
+    /// The title shown once the pointer has rested on the tile's name.
+    fn rested(name: &'static str, cx: &mut VisualTestContext) -> Option<String> {
+        let button = named(cx, gpui_kit::Role::Button, name).expect("its words");
+        cx.simulate_mouse_move(button.bounds.center(), None, Modifiers::none());
+        frame(cx);
+        after(Duration::from_millis(700), cx);
+        cx.update(|window, cx| said(window, cx))
+            .map(|title| title.to_string())
+    }
+
+    /// A name cut short shows whole where the pointer rests on it; one that fits says nothing more.
+    #[test]
+    fn a_name_cut_short_shows_whole_on_hover() {
+        for (name, cut) in [(LONG, true), ("figma", false)] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let tile = ToolTile::new("tile", "key", name, true).on_open(|_, _| {});
+                div().w(px(180.)).child(tile).into_any_element()
+            });
+            frame(cx);
+            frame(cx);
+            assert_eq!(rested(name, cx), cut.then(|| name.to_owned()));
+        }
     }
 }

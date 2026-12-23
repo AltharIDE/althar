@@ -63,7 +63,7 @@ use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, Take, calls};
 use super::changes::ran_last;
-use super::changes_view::{OpenPath, changes, editor_line};
+use super::changes_view::{OpenPath, OpensIn, changes, editor_line};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane, Ways, lead_name};
 use super::computer_view::ComputerHere;
@@ -3461,8 +3461,15 @@ impl Render for TaskScreen {
             )
         });
         over.extend(
-            changes(&head, &self.model, &refused, now, open.0, open.1, image)
-                .map(IntoElement::into_any_element),
+            {
+                let opens_in = OpensIn {
+                    actions: open.0,
+                    open: open.1,
+                    own_app: self.opened.own_app(),
+                };
+                changes(&head, &self.model, &refused, now, opens_in, image)
+            }
+            .map(IntoElement::into_any_element),
         );
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()

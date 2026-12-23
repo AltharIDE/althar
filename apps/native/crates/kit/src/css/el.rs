@@ -83,6 +83,7 @@ use super::{
     resolve::{self, Media, Vars},
     select::State,
     sheet::Module,
+    sticky::{Holder, Sticky},
     titled::{self, Titled},
     tree::{Node, Tree},
     turned::{Leaning, Rotated, Turned},
@@ -1698,6 +1699,8 @@ struct Build {
     spans: Vec<crate::observe::DomSpan>,
     /// Where its first element is drawn: the place in another's tree ([`Above::slot`]).
     within: Option<crate::observe::Place>,
+    /// Whether a cell sticks in the table being emitted, which holds it.
+    cell_sticks: bool,
 }
 
 impl Build {
@@ -1738,6 +1741,7 @@ impl Build {
             media,
             spans: Vec::new(),
             within,
+            cell_sticks: false,
         };
         let root = build.plant(el, spot, named);
         if crate::observe::READS && crate::forced::any() {
@@ -3058,6 +3062,11 @@ impl Build {
             && css.extra.safe_justify == Some(true)
             && css.justify_items == Some(super::Align::Center);
         let mut held: Vec<AnyElement> = Vec::with_capacity(kids.len() + 3);
+        // Whether something in it sticks, which stays within it.
+        let mut stuck = [&before, &after]
+            .into_iter()
+            .flatten()
+            .any(|css| sticks(css));
         let mut run: Vec<Piece> = Vec::new();
         let clips = css
             .overflows()
@@ -3157,6 +3166,14 @@ impl Build {
                 None => element,
             };
             let element = placed(element, &css, &look);
+            let element = match sticks(&css) {
+                true => Stacked {
+                    child: Sticky::new(element, &css, font, false).into_any_element(),
+                    level: OVER,
+                }
+                .into_any_element(),
+                false => element,
+            };
             place(element, inline.then_some(&*css), None, run, held);
         };
         let [eased_before, eased_after] = eased;
@@ -3265,6 +3282,12 @@ impl Build {
                         true => self.spaces_round(kid, own.under(&style).run.white_space),
                         false => [false; 2],
                     };
+                    if sticks(&style) {
+                        match cell_tag(&self.tree.node(self.parts[kid].node).tag) {
+                            true => self.cell_sticks = true,
+                            false => stuck = true,
+                        }
+                    }
                     let stands = self.stands(kid, picks.is_some());
                     if let Some(element) = self.emit(kid, own, window, cx) {
                         let space = || Piece::Text(" ".into());
@@ -3607,6 +3630,7 @@ impl Build {
                         "position".into(),
                         match css.position {
                             Some(gpui_kit::Position::Absolute) => "absolute",
+                            _ if sticks(&css) => "sticky",
                             _ if css.extra.positioned == Some(true) => "relative",
                             _ => "static",
                         }
@@ -3834,8 +3858,25 @@ impl Build {
             }
             .into_any_element();
         }
+        // What scrolls what it holds, or holds what sticks, says where it is to that.
+        let table = &*self.tree.node(self.parts[at].node).tag == "table"
+            && std::mem::take(&mut self.cell_sticks);
+        let element = match cuts || stuck || table {
+            true => Holder::new(element, &css, font)
+                .scrolls(css.scrolls_inside())
+                .contains(stuck || table, table)
+                .into_any_element(),
+            false => element,
+        };
         let element = self.titled(at, element);
         let element = placed(element, &css, &look);
+        let element = match sticks(&css) {
+            true => {
+                let cell = cell_tag(&self.tree.node(self.parts[at].node).tag);
+                Sticky::new(element, &css, font, cell).into_any_element()
+            }
+            false => element,
+        };
         let element = match self.parts[at].around.take() {
             Some(around) => around(element),
             None => element,
@@ -3854,6 +3895,9 @@ impl Build {
                 .as_ref()
                 .is_some_and(|fades| !fades.is_empty())
             || look.stacks_apart();
+        // Between each level and the next is where CSS paints what is positioned with a level of no kind: over what is
+        // around it and under what is at level 1. Only what sticks is told apart so far.
+        let level = (level.map(|level| level * 2)).or(sticks(&css).then_some(OVER));
         Some(match level.or(holds_in.then_some(0)) {
             Some(level) => Stacked {
                 child: element,
@@ -3863,6 +3907,18 @@ impl Build {
             None => element,
         })
     }
+}
+
+/// The level of what is positioned and has no `z-index`, of levels twice the CSS's.
+const OVER: i32 = 1;
+
+fn sticks(css: &Css) -> bool {
+    css.extra.sticky == Some(true)
+}
+
+/// Whether an element of this tag is held by its table, however deep in it, where it sticks.
+fn cell_tag(tag: &str) -> bool {
+    matches!(tag, "th" | "td" | "tr" | "thead" | "tbody" | "tfoot")
 }
 
 /// `background-image`: the gradients of a style, under everything its box holds; `None` where it has none.

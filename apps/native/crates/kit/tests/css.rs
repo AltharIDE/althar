@@ -269,10 +269,11 @@ fn resolves_as_chromium_computes() {
             }
             if let Some(ours) = css.position {
                 let ours = match ours {
+                    _ if css.extra.sticky == Some(true) => "sticky",
                     Position::Relative => "relative",
                     Position::Absolute => "absolute",
                 };
-                if ours != theirs.position && !matches!(&*theirs.position, "fixed" | "sticky") {
+                if ours != theirs.position && &*theirs.position != "fixed" {
                     differs("position", ours.into(), theirs.position.clone());
                 }
             }

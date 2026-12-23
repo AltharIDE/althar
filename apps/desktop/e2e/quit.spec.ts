@@ -8,6 +8,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
 import { openFirstProject, pastTheTour, workingLead } from './driver/flows'
+import { tellToEnd } from './driver/signal'
 
 /** Quit asks, as it does for a person: the other specs' apps quit without asking (support.ts). */
 const ASKS = { ALTHAR_QUIT_WITHOUT_ASKING: '0' }
@@ -87,6 +88,28 @@ test('Quit twice in a row quits without asking again', async () => {
     await app.quit()
     await expect(window.getByRole('dialog', { name: 'Quit Althar?' })).toBeVisible()
     await app.quit()
+    await app.ended()
+  } finally {
+    await app.close().catch(() => undefined)
+  }
+})
+
+test('told to end by a signal, it asks as Quit does, and a second one ends it', async () => {
+  test.skip(process.platform === 'win32', 'Windows has no signal but the one that ends a program at once')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home, ASKS)
+  try {
+    const { window } = app
+    await openFirstProject(app, repository(home))
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await workingLead(window, home)
+
+    await tellToEnd(app)
+    const dialog = window.getByRole('dialog', { name: 'Quit Althar?' })
+    await expect(dialog).toContainText('Quitting stops 1 lead at work.')
+    await expect(window.getByText('Running', { exact: true }).first()).toBeVisible()
+
+    await tellToEnd(app)
     await app.ended()
   } finally {
     await app.close().catch(() => undefined)
