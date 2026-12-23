@@ -1,0 +1,72 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "settings"
+button "close settings"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+switch "keep awake" on=true
+button "keep awake while work runs"
+switch "notifications" on=true
+button "notifications when you’re away"
+switch "sound" on=false
+button "sound silent"
+switch "cpu and memory" on=true
+button "cpu and memory in the bar"
+navigation "settings"
+list
+listitem
+button "agents"
+listitem
+button "mcp servers"
+listitem
+button "skills"
+listitem
+button "instructions"
+listitem
+button "code hosts and trackers"
+list
+listitem
+button "tasks"
+listitem
+button "pull requests"
+listitem
+button "computers"
+listitem
+button "work on this computer"
+listitem
+button "notifications" focused
+listitem
+button "appearance"
+listitem
+button "editor and browser"
+list
+listitem
+button "about althar"
+region "notifications"
+heading "notifications" level=1
+text "a call waits on you a permission a plan to look at a question"
+switch "a call waits on you" on=true
+text "a task is ready for you"
+switch "a task is ready for you" on=true
+text "work stopped and couldn t start again"
+switch "work stopped and couldn’t start again" on=true
+text "count them on the launcher icon"
+switch "count them on the launcher icon" on=true
+text "sound"
+combobox "sound" value="None" expanded=false opens=listbox

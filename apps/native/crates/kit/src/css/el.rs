@@ -2675,7 +2675,13 @@ impl Build {
         let kids = std::mem::take(&mut self.parts[at].kids);
         // A link's host, filling its box, named by its words where it has no name of its own.
         let href = self.href(at);
+        let mut named = false;
         if let Host::Stateful(host) = std::mem::replace(&mut self.parts[at].host, Host::Plain) {
+            // A link or a button is read by its own name, so its words aren't read with those around it too.
+            named = matches!(
+                self.tree.node(self.parts[at].node).tag.as_ref(),
+                "a" | "button"
+            );
             let part = &mut self.parts[at];
             let host = match part.followed.take() {
                 Some(followed) => follow_pointer(host, followed),
@@ -2749,7 +2755,7 @@ impl Build {
             span = span.host(self.titled(at, div().size_full().into_any_element()));
         }
         span.standing = self.stands(at, picks);
-        span.unsaid = self.unsaid(at);
+        span.unsaid = named || self.unsaid(at);
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
         if let Some(css) = before {
