@@ -6,15 +6,17 @@
 //!   the system goes on saying where it is while a button pressed in the window is down;
 //! - `click <x> <y>`: the pointer there, pressed and let go, each as the system sends it: what it moves is heard before the
 //!   next, and a frame is drawn of what changed. `timed` counts from the button let go, which is what acts, as Electron's
-//!   does (timed.rs).
+//!   does (timed.rs);
+//! - `click <x> <y> on <x> <y> <width> <height>`: the same, on the part drawn in that box, looked for once the pointer is
+//!   there and before it is pressed, as Playwright does: where it is there no longer, nothing is pressed and `moved` says so.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px,
+    AnyWindowHandle, AsyncApp, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Window, point, px,
 };
 use serde_json::{Value, json};
 
@@ -83,16 +85,43 @@ fn presses(x: f32, y: f32) -> usize {
     count
 }
 
-/// Where a `click` that says nothing but where is.
-pub(super) fn clicks_at(line: &str) -> Option<(f32, f32)> {
-    let mut words = line.strip_prefix("click ")?.split_whitespace();
-    let at = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
-    words.next().is_none().then_some(at)
+/// Where a `click` is, and the box of the part it is on where it says one.
+pub(super) struct Click {
+    at: (f32, f32),
+    on: Option<[f32; 4]>,
 }
 
-/// The pointer moved to `x`, `y`, pressed and let go.
+/// What a `click` that says where it is by numbers asks.
+pub(super) fn clicks_at(line: &str) -> Option<Click> {
+    let words: Vec<&str> = line.strip_prefix("click ")?.split_whitespace().collect();
+    let numbers = |words: &[&str]| -> Option<Vec<f32>> {
+        words.iter().map(|word| word.parse().ok()).collect()
+    };
+    let (at, on) = match words.as_slice() {
+        [x, y] => ([x, y], None),
+        [x, y, "on", part @ ..] => ([x, y], Some(numbers(part)?.try_into().ok()?)),
+        _ => return None,
+    };
+    Some(Click {
+        at: (at[0].parse().ok()?, at[1].parse().ok()?),
+        on,
+    })
+}
+
+/// Whether a part is drawn in that box, to the pixel.
+fn stands(on: [f32; 4], window: &Window) -> bool {
+    window.elements().iter().any(|part| {
+        let Bounds { origin, size } = part.bounds();
+        [origin.x, origin.y, size.width, size.height]
+            .iter()
+            .zip(on)
+            .all(|(is, was)| (f32::from(*is) - was).abs() < 1.)
+    })
+}
+
+/// The pointer moved there, pressed and let go.
 pub(super) fn click(
-    (x, y): (f32, f32),
+    Click { at: (x, y), on }: Click,
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
@@ -124,6 +153,11 @@ pub(super) fn click(
     for event in does {
         if matches!(event, PlatformInput::MouseUp(_)) {
             timed::pressed();
+        }
+        if let (PlatformInput::MouseDown(_), Some(on)) = (&event, on)
+            && let Ok(false) = cx.update(|cx| window.update(cx, |_, window, _| stands(on, window)))
+        {
+            return Ok(json!({ "moved": true }));
         }
         // Apart, so what the event moved is heard before the frame.
         let sent = cx.update(|cx| {

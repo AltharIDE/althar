@@ -824,6 +824,44 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// The event as a window zoomed to `zoom` hears it ([`crate::Window::set_page_zoom`]): where it was in the window's
+    /// own pixels, and a scroll as far on the screen as it was.
+    pub(crate) fn in_page(mut self, zoom: f32) -> Self {
+        if zoom == 1. {
+            return self;
+        }
+        match &mut self {
+            PlatformInput::MouseDown(event) => event.position = event.position / zoom,
+            PlatformInput::MouseUp(event) => event.position = event.position / zoom,
+            PlatformInput::MousePressure(event) => event.position = event.position / zoom,
+            PlatformInput::MouseMove(event) => event.position = event.position / zoom,
+            PlatformInput::MouseExited(event) => event.position = event.position / zoom,
+            PlatformInput::Pinch(event) => event.position = event.position / zoom,
+            PlatformInput::Scroll(event) => {
+                event.position = event.position / zoom;
+                event.delta = match event.delta {
+                    ScrollDelta::Pixels(by) => ScrollDelta::Pixels(by / zoom),
+                    ScrollDelta::Lines(by) => ScrollDelta::Lines(by / zoom),
+                };
+            }
+            PlatformInput::Touch(event) => {
+                event.position = event.position / zoom;
+                event.predicted_position = event.predicted_position.map(|at| at / zoom);
+            }
+            PlatformInput::FileDrop(
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position },
+            ) => *position = *position / zoom,
+            PlatformInput::BackGesture(event) => {
+                event.start_position = event.start_position / zoom;
+            }
+            // What GPUI makes of the touches it hears, and what is nowhere.
+            _ => {}
+        }
+        self
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

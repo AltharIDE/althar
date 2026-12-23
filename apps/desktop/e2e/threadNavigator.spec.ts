@@ -33,7 +33,7 @@ test('a long conversation has a tick for each message, which shows it and goes t
       await expect(conversation.getByText(words)).toBeVisible()
       // Each answered before the next is asked, or they would be sent together.
       await expect(answers).toHaveCount(at + 1)
-      await expect(page.getByRole('button', { name: 'Interrupt the coordinator' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Interrupt the/ })).toHaveCount(0)
     }
     await expect(navigator.getByRole('button')).toHaveCount(asked.length)
     const first = navigator.getByRole('button', { name: /^Go to message 1: Why is checkout slow\?/ })
