@@ -22,7 +22,6 @@ use althar_kit_setup::project_setup::{
     SetupPicks, SetupRepositories, SetupSection, SetupSource, SetupStatus, SetupWay, SetupWays,
     SetupZone, project_setup_text,
 };
-use althar_kit_setup::repository_clone::under;
 use althar_kit_setup::repository_pick::{
     RepositoryChoice, RepositoryPick, RepositoryPickProps, RepositoryPickSaid,
 };
@@ -38,7 +37,7 @@ use crate::features::connections::ways::{hosts_code, service_id, service_named};
 use crate::features::workspaces::folder_offer_view::folder_offer;
 use crate::shared::repositories::found::facts_of;
 use crate::shared::repositories::host_repositories as hosted;
-use crate::shared::words::Brand;
+use crate::shared::words::{Brand, under};
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/newProject/NewProject.module.css");

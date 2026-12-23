@@ -145,7 +145,7 @@ fn sub(id: &ElementId, part: &'static str) -> ElementId {
 }
 
 /// `name` in `place`, with what that computer puts between folders: `~\code\api` on Windows.
-pub fn under(place: &str, name: &str) -> String {
+fn under(place: &str, name: &str) -> String {
     let between = if place.contains('\\') { '\\' } else { '/' };
     format!("{place}{between}{name}")
 }
