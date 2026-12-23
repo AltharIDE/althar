@@ -84,6 +84,7 @@ impl Chrome {
                 .facts
                 .double_click_maximizes
                 .unwrap_or(true),
+            toggle: althar_window::views::chrome::buttons::toggle_maximize,
         }
     }
 

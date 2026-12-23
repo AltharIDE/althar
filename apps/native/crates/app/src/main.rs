@@ -498,6 +498,7 @@ fn main() {
             })
             .detach();
         }
+        shell.here.unserved(cx);
         {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {

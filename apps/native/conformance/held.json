@@ -1,0 +1,47 @@
+[
+  {
+    "story": "screens-launch--opening",
+    "at": 500,
+    "why": "Plays from script as it opens"
+  },
+  {
+    "story": "screens-launch--waiting",
+    "at": 1000,
+    "why": "Its light sways from script for as long as it waits"
+  },
+  {
+    "story": "thread-artifactdrawing--room",
+    "at": 2000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-artifactdrawing--short",
+    "at": 2000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-artifactdrawing--tall",
+    "at": 1000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-artifactpicture--drawing",
+    "at": 2000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-reasoning--thinking-then-folding",
+    "at": 500,
+    "why": "Folds by itself after a while"
+  },
+  {
+    "story": "composer-composer--dictating-mid-sentence",
+    "at": 3000,
+    "why": "Its waveform is drawn from script for as long as it hears"
+  },
+  {
+    "story": "composer-composer--dictating-word-by-word",
+    "at": 3000,
+    "why": "Its waveform is drawn from script for as long as it hears"
+  }
+]

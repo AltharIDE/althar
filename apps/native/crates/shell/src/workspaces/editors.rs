@@ -71,7 +71,8 @@ fn found_on(
         vec!["/Applications".into(), home.join("Applications")]
     } else {
         let path = env("PATH").unwrap_or_default();
-        let path = std::env::split_paths(&path).filter(|folder| folder.is_absolute());
+        // From a root, as Node takes an absolute path: on Windows one with no drive too.
+        let path = std::env::split_paths(&path).filter(|folder| folder.has_root());
         path.chain(usual_folders(system, home, env)).collect()
     };
     let is_here = |known: &&Known| {
