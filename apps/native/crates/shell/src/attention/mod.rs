@@ -18,6 +18,7 @@ mod banners;
 pub mod bus;
 pub mod notify;
 pub mod nudge;
+mod power;
 #[cfg(windows)]
 mod toasts;
 
@@ -280,9 +281,15 @@ impl Attention {
         self.shared.awake.power_changed();
     }
 
-    /// Follows the power source: Linux may not say when it changes, so it is looked at each minute. Stops once
-    /// attention is gone.
+    /// Follows the power source: a Mac and Windows say when it changes; Linux may not, so it is looked at each minute.
+    /// Stops once attention is gone.
     pub fn follow_power(&self) {
+        let told = Arc::downgrade(&self.shared);
+        power::follow(move || {
+            if let Some(shared) = told.upgrade() {
+                shared.awake.power_changed();
+            }
+        });
         let this = Arc::downgrade(&self.shared);
         let _ = std::thread::Builder::new()
             .name("althar-power".into())

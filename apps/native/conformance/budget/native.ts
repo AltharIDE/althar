@@ -289,13 +289,10 @@ export const nativeDriver = (
       return performance.now() - started
     },
     shot: async (path) => {
-      try {
-        await (await driven()).ask(`screenshot ${path}`)
-      } catch (error) {
-        // GPUI renders to an image only on macOS and Windows: on Linux, the X window as the display has it.
-        if (process.platform !== 'linux' || process.env.DISPLAY === undefined) throw error
-        windowShot(launched().pid ?? 0, path)
-      }
+      // From outside where it can be: a picture the app draws of itself leaves some 7 MB of graphics memory with it, which
+      // the phases after it would count.
+      if (process.platform === 'linux' && process.env.DISPLAY !== undefined) windowShot(launched().pid ?? 0, path)
+      else await (await driven()).ask(`screenshot ${path}`)
     },
     close: async () => {
       if (app?.pid === undefined) return

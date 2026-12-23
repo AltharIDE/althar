@@ -58,7 +58,9 @@ use crate::linux::{
     reveal_path_internal,
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 };
-use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
+use crate::linux::{
+    LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info, subpixels::Subpixels,
+};
 
 use gpui::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
@@ -1716,10 +1718,7 @@ impl X11Client {
         let appearance = state.common.borrow().appearance;
         let compositor_gpu = state.compositor_gpu.take();
         let supports_xinput_gestures = state.supports_xinput_gestures;
-        let is_bgr = state
-            .resource_database
-            .get_string("Xft.rgba", "Xft.Rgba")
-            .is_some_and(|v| v.eq_ignore_ascii_case("bgr"));
+        let subpixels = Subpixels::said(state.resource_database.get_string("Xft.rgba", "Xft.Rgba"));
         let window = X11Window::new(
             handle,
             X11ClientStatePtr(Rc::downgrade(&self.0)),
@@ -1736,7 +1735,7 @@ impl X11Client {
             appearance,
             parent_window,
             supports_xinput_gestures,
-            is_bgr,
+            subpixels,
         )?;
         check_reply(
             || "Failed to set XdndAware property",

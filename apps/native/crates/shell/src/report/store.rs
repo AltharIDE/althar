@@ -1,12 +1,15 @@
 //! What a report can say with no runtime to ask: when it hasn't started, has stopped, or can't open the store, as after
 //! an update that couldn't move it (apps/desktop/src/main/report/mainFacts.ts). The store's migrations and the names to
-//! hide, read from it read-only by the Node Althar ships, which has SQLite. The agents and their versions aren't read:
-//! only the runtime knows them here.
+//! hide, read from it read-only by the Node Althar ships, which has SQLite; and each agent Althar knows, by its CLI's
+//! version and its adapter's, as the desktop's own code finds them (its `report/agents.ts`, built beside the runtime).
+//! Whether one is signed in is the runtime's to say, so it is unknown here.
 
 use std::path::Path;
 use std::time::Duration;
 
-use super::facts::{RuntimeFacts, facts_in};
+use serde_json::{Value, json};
+
+use super::facts::{AgentFacts, RuntimeFacts, facts_in};
 use crate::runtime::find_node;
 use crate::workspaces::run::{Cancel, RunOptions, run_program};
 
@@ -18,6 +21,37 @@ const WITHIN: Duration = Duration::from_secs(10);
 /// What the profile's store says; none where it can't be read, or there is no Node to read it by.
 pub fn store_facts(profile: &Path) -> Option<RuntimeFacts> {
     read(profile).ok()
+}
+
+/// How long the agents have to say their versions: each CLI has eight seconds, all at once, and Node its start.
+const AGENTS_WITHIN: Duration = Duration::from_secs(12);
+
+/// What a report says with no runtime: what the store says, and the agents as `agents` prints them; none where neither can be read.
+pub fn facts_without(profile: &Path, agents: Option<&Path>) -> Option<RuntimeFacts> {
+    let program = agents.map(Path::to_path_buf);
+    let asking = std::thread::Builder::new()
+        .name("althar-report-agents".into())
+        .spawn(move || agents_by(&program?));
+    let store = store_facts(profile);
+    let agents = asking.ok().and_then(|asking| asking.join().ok()).flatten();
+    if store.is_none() && agents.is_none() {
+        return None;
+    }
+    Some(RuntimeFacts {
+        agents: agents.unwrap_or_default(),
+        ..store.unwrap_or_default()
+    })
+}
+
+/// The agents as the desktop's `program` prints them; none where it can't be run.
+fn agents_by(program: &Path) -> Option<Vec<AgentFacts>> {
+    let ran = run_program(
+        &find_node(None).ok()?,
+        &[program.to_str()?.to_owned()],
+        RunOptions::new(Cancel::new(), AGENTS_WITHIN),
+    );
+    let said: Value = serde_json::from_str(&ran.stdout).ok()?;
+    Some(facts_in(&json!({ "agents": said }))?.agents)
 }
 
 /// As [`store_facts`], or why not, which names folders: for the tests alone.
@@ -88,5 +122,28 @@ mod tests {
             facts.repositories,
             ["api", "Kestrel API", "checkout", "notes", "hawks", "api"]
         );
+    }
+
+    #[test]
+    fn names_the_agents_as_the_desktops_own_program_prints_them_and_none_where_it_is_not_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("agents.js");
+        assert_eq!(agents_by(&program), None);
+        std::fs::write(
+            &program,
+            r#"console.log(JSON.stringify([
+                { id: 'codex', name: 'Codex', version: '1.2.3', adapter: '0.9.0', signIn: 'unknown' },
+                { id: 'other', name: 'Other', version: 7 },
+            ]))"#,
+        )
+        .unwrap();
+        let agents = agents_by(&program).unwrap();
+        assert_eq!(
+            agents.len(),
+            1,
+            "one that isn't what it should be is left out"
+        );
+        assert_eq!(agents[0].id, "codex");
+        assert_eq!(agents[0].version.as_deref(), Some("1.2.3"));
     }
 }

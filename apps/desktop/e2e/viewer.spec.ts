@@ -78,6 +78,8 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
         },
       ]),
       'chime.wav': wav(),
+      // More than is read of a file at a time.
+      'talk.wav': wav(200),
       'broken.docx': 'not a document',
     }
     for (const [name, bytes] of Object.entries(made)) writeFileSync(join(path, name), bytes)
@@ -85,7 +87,7 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     const panel = (name: string) => page.getByRole('complementary', { name })
     const open = async (name: string) => {
       const card = page.getByRole('article', { name, exact: true })
-      // Nine files' cards are more than the thread shows at once: scrolled to, down from its start.
+      // More files' cards than the thread shows at once: scrolled to, down from its start.
       const shows = card.getByRole('button', { name: 'View' })
       for (let at = 0; at <= 6_000 && !(await shows.isVisible()); at += 300) {
         await page.scrollTo(at)
@@ -156,6 +158,12 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     await expect.poll(() => sound.evaluate((one: HTMLAudioElement) => one.duration)).toBeGreaterThan(0)
     await sound.evaluate((one: HTMLAudioElement) => one.play())
     await expect.poll(() => sound.evaluate((one: HTMLAudioElement) => one.currentTime)).toBeGreaterThan(0)
+
+    // A long one is gone through to where not all of it has come.
+    const talk = (await view('talk.wav')).locator('audio')
+    await expect.poll(() => talk.evaluate((one: HTMLAudioElement) => Math.round(one.duration))).toBe(200)
+    await talk.evaluate((one: HTMLAudioElement) => void (one.currentTime = 190))
+    await expect.poll(() => talk.evaluate((one: HTMLAudioElement) => !one.seeking && one.readyState >= 2 && one.currentTime)).toBe(190)
 
     const broken = await view('broken.docx')
     await expect(broken.getByRole('button', { name: 'Try again' })).toBeVisible()
