@@ -23,7 +23,7 @@ use super::header_reads::{HeaderReads, made_of};
 use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
-use super::runs::{have_of, runs_of};
+use super::runs::{RunsLead, have_of, runs_of};
 use super::talk_view::{Said, ShowsTalk, TalkScreen, move_failed};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
@@ -311,15 +311,21 @@ impl ProjectScreen {
             self._saying = Some([saying, reading, showing]);
             let room = talk.read(cx).model().plans().room().clone();
             let me = cx.entity().downgrade();
+            let foot = self.foot.clone();
             self.runs = Some(runs_of(
                 room,
                 &self.live.read(cx).workspace().clone(),
                 self.model.project_id(),
                 &self.saved,
                 self.goes.clone(),
-                Rc::new(move |_, cx| {
-                    let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
-                }),
+                RunsLead {
+                    on_ask: Rc::new(move |_, cx| {
+                        let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
+                    }),
+                    on_terminal: Rc::new(move |window, cx| {
+                        foot.update(cx, |foot, cx| foot.new_terminal(window, cx));
+                    }),
+                },
                 &self.scope,
             ));
             self._changing
