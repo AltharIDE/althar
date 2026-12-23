@@ -415,6 +415,9 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    if let Some(at) = hand::clicks_at(line) {
+        return said(hand::click(at, window, cx));
+    }
     if line.starts_with("click ") {
         timed::pressed();
     }
