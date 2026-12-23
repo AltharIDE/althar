@@ -11,6 +11,7 @@ import { LIPO_ARCH, macBuild, wrongArchs } from './archs.ts'
 import { ADAPTERS, assertNoAgentPrograms, binariesFor, NATIVE, pruneAgentPrograms, prunePrebuilds, speechPackage } from './binaries.ts'
 import { entitlementsFor } from './entitlements.ts'
 import { joinFeeds, refresh } from './feed.ts'
+import { assertNoWorldWritable, closeWrites } from './modes.ts'
 import { fetchNode, NODE_IN_APP, nodeProgram } from './node.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from './notarize.ts'
 
@@ -307,6 +308,8 @@ for (const arch of arches) {
        */
       electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false },
       files: ['**/*'],
+      // On Linux, Electron's files come out of its zip as 0666 and 0777, so the packages would let any local user replace the program: closed before they are made from the unpacked app.
+      ...(mac || windows ? {} : { afterPack: (context: { readonly appOutDir: string }) => closeWrites(context.appOutDir) }),
       // The Node the adapters run on, with its license: `resources/node/bin/node` (node.exe on Windows), where the window's process names it to the runtime.
       extraResources: [{ from: node, to: NODE_IN_APP, filter: [`bin/${nodeProgram(process.platform)}`, 'LICENSE'] }],
       // The provider written into app-update.yml and the platform's latest*.yml feed; publication itself stays in the release workflow.
@@ -435,6 +438,7 @@ if (mac) {
     assertAdapterPatched(join(packaged, CLAUDE_ADAPTER))
     assertPlatformBinaries(packaged, process.arch)
     assertNoAgentPrograms(packaged)
+    assertNoWorldWritable(join(dist, name))
   }
   for (const name of made) process.stdout.write(`${join(dist, name)}\n`)
   process.stdout.write(`${feed}\n`)
