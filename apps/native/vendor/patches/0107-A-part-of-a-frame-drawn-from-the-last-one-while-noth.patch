@@ -27,19 +27,19 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/elements/list.rs           |    9 +
  gpui/src/elements/scrollbars.rs     |    5 +-
  gpui/src/gpui.rs                    |    5 +-
- gpui/src/kept.rs                    | 2518 +++++++++++++++++++++++++++
+ gpui/src/kept.rs                    | 2562 +++++++++++++++++++++++++++
  gpui/src/key_dispatch.rs            |   50 +-
  gpui/src/scene.rs                   |   36 +-
- gpui/src/taffy.rs                   |  278 ++-
+ gpui/src/taffy.rs                   |  300 +++-
  gpui/src/text_system/line_layout.rs |   14 +-
  gpui/src/touched.rs                 |   55 +
  gpui/src/view.rs                    |  119 +-
- gpui/src/window.rs                  |  425 ++++-
+ gpui/src/window.rs                  |  426 ++++-
  gpui/src/window/a11y.rs             |  259 ++-
  gpui/src/window/a11y/debug.rs       |   26 +-
  taffy/src/tree/cache.rs             |    8 +-
  taffy/src/tree/taffy_tree.rs        |   26 +
- 19 files changed, 3603 insertions(+), 304 deletions(-)
+ 19 files changed, 3670 insertions(+), 304 deletions(-)
  create mode 100644 gpui/src/kept.rs
  create mode 100644 gpui/src/touched.rs
 
@@ -407,10 +407,10 @@ index c8850ed..c801c59 100644
  pub use looped::{LoopMotion, LoopPose};
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
 new file mode 100644
-index 0000000..a55b902
+index 0000000..cb084dc
 --- /dev/null
 +++ b/gpui/src/kept.rs
-@@ -0,0 +1,2518 @@
+@@ -0,0 +1,2562 @@
 +//! Parts of a frame drawn again from what the last frame drew of them.
 +//!
 +//! A [`Kept`] element is drawn anew only when what it is drawn from isn't the same: its key, which its maker says holds
@@ -1299,6 +1299,7 @@ index 0000000..a55b902
 +                engine.shapes_around(top, was),
 +            )
 +        });
++        let stood = engine.stood(was);
 +        let (element, layout) =
 +            self.in_place_of(part, None, cx, |window, cx| window.lay_out_part(part, cx));
 +        // Notified, it is heard only if the frame read it: no element of what is around it says so.
@@ -1312,13 +1313,13 @@ index 0000000..a55b902
 +        if was != layout
 +            && let Some(engine) = &mut self.layout_engine
 +        {
-+            engine.put_in_place(was, layout);
++            engine.put_in_place(stood, layout);
 +        }
 +        let Some((top, input, shapes)) = row else {
 +            return true;
 +        };
 +        let top = if top == was { layout } else { top };
-+        self.lay_out_in_place(top, top, input, cx);
++        self.lay_out_in_place(top, top, None, input, cx);
 +        (self.layout_engine.as_ref())
 +            .is_some_and(|engine| engine.shapes_around(top, layout) == shapes)
 +    }
@@ -1858,11 +1859,12 @@ index 0000000..a55b902
 +                    return (None, held);
 +                }
 +                // Moved, or cut otherwise: drawn anew, on the layout it has.
-+                let input = (window.layout_engine.as_ref())
-+                    .and_then(|engine| engine.laid_out_with(laid.layout));
++                let engine = window.layout_engine.as_ref();
++                let input = engine.and_then(|engine| engine.laid_out_with(laid.layout));
++                let stood = engine.and_then(|engine| engine.stood(laid.layout));
 +                window.let_go_around(&facts);
 +                let (drawn, layout) = window.lay_out_part(&facts, cx);
-+                window.lay_out_in_place(laid.layout, layout, input, cx);
++                window.lay_out_in_place(laid.layout, layout, stood, input, cx);
 +                if layout != laid.layout {
 +                    // What it is in keeps the nodes it asked for, which aren't what holds this one now.
 +                    for around in window.keeping.open.get_mut() {
@@ -2396,9 +2398,18 @@ index 0000000..a55b902
 +        clips: bool,
 +        fades: bool,
 +        said: bool,
++        /// What it says of all the page to assistive technology, if anything.
++        says: Option<Says>,
 +        level: Option<i32>,
 +        focus: FocusHandle,
 +        drawn: Rc<RefCell<Vec<usize>>>,
++    }
++
++    /// It is a modal dialog, with nothing before it in reach; or the option a field elsewhere is on.
++    #[derive(Clone, Copy, Debug, PartialEq)]
++    enum Says {
++        Modal,
++        Option,
 +    }
 +
 +    impl Render for Branch {
@@ -2427,6 +2438,20 @@ index 0000000..a55b902
 +                .on_click(|_, _, _| {})
 +                .when(self.said, |body| {
 +                    body.role(Role::Group).aria_label(self.words.clone())
++                })
++                .when_some(self.says, |body, says| {
++                    let role = match says {
++                        Says::Modal => Role::Dialog,
++                        Says::Option => Role::ListBoxOption,
++                    };
++                    let tells = crate::canvas(
++                        move |_, window, _| match says {
++                            Says::Modal => window.accessibility_modal(),
++                            Says::Option => window.accessibility_option(),
++                        },
++                        |_, _, _, _| {},
++                    );
++                    body.role(role).child(tells)
 +                })
 +                .when(self.clips, |body| body.overflow_hidden().rounded(px(6.)))
 +                .when(self.fades, |body| body.opacity(0.7))
@@ -2544,6 +2569,7 @@ index 0000000..a55b902
 +                clips: name % 3 == 0,
 +                fades: name % 5 == 0,
 +                said: name % 2 == 0,
++                says: None,
 +                level: (name % 4 == 0).then_some(1),
 +                focus: cx.focus_handle(),
 +                drawn: drawn.clone(),
@@ -2630,7 +2656,7 @@ index 0000000..a55b902
 +        }
 +    }
 +
-+    #[gpui::test(iterations = 12)]
++    #[gpui::test(iterations = 24)]
 +    fn whatever_changes_nothing_shown_is_stale(
 +        cx: &mut TestAppContext,
 +        mut rng: rand::rngs::StdRng,
@@ -2638,8 +2664,25 @@ index 0000000..a55b902
 +        use rand::Rng as _;
 +        let drawn: Rc<RefCell<Vec<usize>>> = Rc::default();
 +        let (all, cx) = branches(cx, drawn);
++        let mut telling: Option<Entity<Branch>> = None;
 +        for step in 0..60 {
 +            let mut did = Vec::new();
++            // A dialog opens over the page, or a field goes to an option; and is gone again a few frames later.
++            if rng.random_range(0..5) == 0 {
++                let (part, says) = match telling.take() {
++                    Some(part) => (part, None),
++                    None => {
++                        let part = all[rng.random_range(0..all.len())].clone();
++                        telling = Some(part.clone());
++                        let modal = rng.random_range(0..2) == 0;
++                        (part, Some(if modal { Says::Modal } else { Says::Option }))
++                    }
++                };
++                part.update(cx, |part, cx| {
++                    part.says = says;
++                    cx.notify();
++                });
++            }
 +            if rng.random_range(0..12) == 0 {
 +                let to = point(
 +                    px(rng.random_range(0. ..300.)),
@@ -2693,7 +2736,8 @@ index 0000000..a55b902
 +            });
 +            cx.update(|window, cx| window.draw(cx).clear(cx));
 +            let stale = cx.update(|window, cx| window.stale_in_frame(cx));
-+            assert_eq!(stale, None, "after {step} steps, by {did:?}");
++            let says = telling.as_ref().map(|part| part.read_with(cx, |part, _| part.says));
++            assert_eq!(stale, None, "after {step} steps, by {did:?}, {says:?}");
 +        }
 +    }
 +
@@ -3109,7 +3153,7 @@ index 8570189..6d946dd 100644
      pub(crate) rounding: Rounding,
      pub(crate) depth: usize,
 diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
-index 25e6e44..f4070a6 100644
+index 25e6e44..b4fd509 100644
 --- a/gpui/src/taffy.rs
 +++ b/gpui/src/taffy.rs
 @@ -143,6 +143,8 @@ pub struct TaffyLayoutEngine {
@@ -3121,7 +3165,21 @@ index 25e6e44..f4070a6 100644
  }
  
  /// Layout nodes requested by elements under one element ID path, in request order.
-@@ -197,6 +199,7 @@ impl TaffyLayoutEngine {
+@@ -185,6 +187,13 @@ fn node_key(id: NodeId) -> DefaultKey {
+ 
+ const EXPECT_MESSAGE: &str = "we should avoid taffy layout errors by construction if possible";
+ 
++/// Where a node stands in the tree: in what, and between which.
++pub(crate) struct Stood {
++    parent: NodeId,
++    before: Vec<NodeId>,
++    after: Vec<NodeId>,
++}
++
+ impl TaffyLayoutEngine {
+     pub fn new() -> Self {
+         let mut taffy = TaffyTree::new();
+@@ -197,6 +206,7 @@ impl TaffyLayoutEngine {
              absolute_outer_origins: FxHashMap::default(),
              computed_layouts: FxHashSet::default(),
              layout_bounds_scratch_space: Vec::new(),
@@ -3129,7 +3187,7 @@ index 25e6e44..f4070a6 100644
          }
      }
  
-@@ -209,6 +212,7 @@ impl TaffyLayoutEngine {
+@@ -209,6 +219,7 @@ impl TaffyLayoutEngine {
          self.absolute_layout_bounds.clear();
          self.absolute_outer_origins.clear();
          self.computed_layouts.clear();
@@ -3137,7 +3195,7 @@ index 25e6e44..f4070a6 100644
      }
  
      /// Clears the layout cache when the window's scale factor changes. Taffy stores styles
-@@ -237,6 +241,7 @@ impl TaffyLayoutEngine {
+@@ -237,6 +248,7 @@ impl TaffyLayoutEngine {
          self.absolute_layout_bounds.clear();
          self.absolute_outer_origins.clear();
          self.computed_layouts.clear();
@@ -3145,7 +3203,7 @@ index 25e6e44..f4070a6 100644
      }
  
      pub fn request_layout(
-@@ -300,6 +305,133 @@ impl TaffyLayoutEngine {
+@@ -300,6 +312,148 @@ impl TaffyLayoutEngine {
          id.into()
      }
  
@@ -3232,12 +3290,13 @@ index 25e6e44..f4070a6 100644
 +        &mut self,
 +        was: LayoutId,
 +        now: LayoutId,
++        stood: Option<Stood>,
 +        input: Option<taffy::LayoutInput>,
 +        window: &mut Window,
 +        cx: &mut App,
 +    ) {
 +        if was != now {
-+            self.put_in_place(was, now);
++            self.put_in_place(stood, now);
 +            self.taffy.take_layout_of(now.0, was.0);
 +        }
 +        self.forget_bounds_under(now);
@@ -3253,14 +3312,28 @@ index 25e6e44..f4070a6 100644
 +        }
 +    }
 +
-+    /// Has `now` stand among `was`'s siblings in its place.
-+    pub(crate) fn put_in_place(&mut self, was: LayoutId, now: LayoutId) {
-+        if let Some(parent) = self.taffy.parent(was.0) {
-+            let children: Vec<NodeId> = (self.taffy.child_ids(parent))
-+                .map(|child| if child == was.0 { now.0 } else { child })
++    /// Where `id` stands, for [`Self::put_in_place`]: read before its nodes are asked for again, as what then holds other
++    /// things can have its root's node for one of them.
++    pub(crate) fn stood(&self, id: LayoutId) -> Option<Stood> {
++        let parent = self.taffy.parent(id.0)?;
++        let mut children = self.taffy.child_ids(parent);
++        let before = children.by_ref().take_while(|child| *child != id.0).collect();
++        Some(Stood {
++            parent,
++            before,
++            after: children.collect(),
++        })
++    }
++
++    /// Has `now` stand where what it is in place of `stood`.
++    pub(crate) fn put_in_place(&mut self, stood: Option<Stood>, now: LayoutId) {
++        if let Some(stood) = stood {
++            let children: Vec<NodeId> = (stood.before.into_iter())
++                .chain([now.0])
++                .chain(stood.after)
 +                .collect();
 +            self.taffy
-+                .set_children(parent, &children)
++                .set_children(stood.parent, &children)
 +                .expect(EXPECT_MESSAGE);
 +        }
 +    }
@@ -3279,7 +3352,7 @@ index 25e6e44..f4070a6 100644
      fn acquire_node(
          &mut self,
          scope: PathHash,
-@@ -314,6 +446,7 @@ impl TaffyLayoutEngine {
+@@ -314,6 +468,7 @@ impl TaffyLayoutEngine {
          let cache = &mut self.cache;
  
          let frame = cache.frame;
@@ -3287,7 +3360,7 @@ index 25e6e44..f4070a6 100644
          let scope = cache.scopes.entry(scope).or_default();
          let ordinal = scope.requested;
          scope.requested += 1;
-@@ -363,6 +496,7 @@ impl TaffyLayoutEngine {
+@@ -363,6 +518,7 @@ impl TaffyLayoutEngine {
          };
  
          cache.nodes[node_key(id)].frame = frame;
@@ -3295,7 +3368,7 @@ index 25e6e44..f4070a6 100644
          id
      }
  
-@@ -481,19 +615,7 @@ impl TaffyLayoutEngine {
+@@ -481,19 +637,7 @@ impl TaffyLayoutEngine {
          }
  
          if !self.computed_layouts.insert(id) {
@@ -3316,7 +3389,7 @@ index 25e6e44..f4070a6 100644
          }
  
          let scale_factor = window.scale_factor();
-@@ -509,71 +631,13 @@ impl TaffyLayoutEngine {
+@@ -509,71 +653,13 @@ impl TaffyLayoutEngine {
              transform(available_space.width),
              transform(available_space.height),
          );
@@ -3389,7 +3462,7 @@ index 25e6e44..f4070a6 100644
                  },
              )
              .expect(EXPECT_MESSAGE);
-@@ -656,6 +720,76 @@ impl TaffyLayoutEngine {
+@@ -656,6 +742,76 @@ impl TaffyLayoutEngine {
      }
  }
  
@@ -3723,7 +3796,7 @@ index ca1ab58..47a0692 100644
                  },
              )
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index f89de37..f5fc1dd 100644
+index f89de37..efd4592 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -279,6 +279,11 @@ impl WindowInvalidator {
@@ -4517,7 +4590,7 @@ index f89de37..f5fc1dd 100644
                      element_id_stack: deferred_draw.element_id_stack.clone(),
                      text_style_stack: deferred_draw.text_style_stack.clone(),
                      content_mask: deferred_draw.content_mask,
-@@ -5540,11 +5733,60 @@ impl Window {
+@@ -5540,11 +5733,61 @@ impl Window {
                      absolute_offset: deferred_draw.absolute_offset,
                      prepaint_range: deferred_draw.prepaint_range.clone(),
                      paint_range: deferred_draw.paint_range.clone(),
@@ -4545,11 +4618,12 @@ index f89de37..f5fc1dd 100644
 +        &mut self,
 +        was: LayoutId,
 +        now: LayoutId,
++        stood: Option<crate::taffy::Stood>,
 +        input: Option<taffy::LayoutInput>,
 +        cx: &mut App,
 +    ) {
 +        if let Some(mut engine) = self.layout_engine.take() {
-+            engine.lay_out_in_place(was, now, input, self, cx);
++            engine.lay_out_in_place(was, now, stood, input, self, cx);
 +            self.layout_engine = Some(engine);
 +        }
 +    }
@@ -4579,7 +4653,7 @@ index f89de37..f5fc1dd 100644
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
-@@ -5557,10 +5799,22 @@ impl Window {
+@@ -5557,10 +5800,22 @@ impl Window {
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
              painted_images_index: self.next_frame.painted_images.len(),
@@ -4603,7 +4677,7 @@ index f89de37..f5fc1dd 100644
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5608,6 +5862,7 @@ impl Window {
+@@ -5608,6 +5863,7 @@ impl Window {
              &self.rendered_frame.painted_images
                  [range.start.painted_images_index..range.end.painted_images_index],
          );
@@ -4611,7 +4685,7 @@ index f89de37..f5fc1dd 100644
      }
  
      /// Push a text style onto the stack, and call a function with that style active.
-@@ -6181,6 +6436,9 @@ impl Window {
+@@ -6181,6 +6437,9 @@ impl Window {
                  .accessed_element_states
                  .truncate(index.accessed_element_states_index);
              self.text_system.truncate_layouts(index.line_layout_index);
@@ -4621,7 +4695,7 @@ index f89de37..f5fc1dd 100644
          }
          result
      }
-@@ -6231,6 +6489,7 @@ impl Window {
+@@ -6231,6 +6490,7 @@ impl Window {
  
      /// Obtain the current element opacity. This method should only be called during the
      /// prepaint phase of element drawing.
@@ -4629,7 +4703,7 @@ index f89de37..f5fc1dd 100644
      #[inline]
      pub(crate) fn element_opacity(&self) -> f32 {
          self.invalidator.debug_assert_paint_or_prepaint();
-@@ -6452,7 +6711,7 @@ impl Window {
+@@ -6452,7 +6712,7 @@ impl Window {
              absolute_offset,
              prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
              paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -4638,7 +4712,7 @@ index f89de37..f5fc1dd 100644
          });
      }
  
-@@ -8012,7 +8271,7 @@ impl Window {
+@@ -8012,7 +8272,7 @@ impl Window {
              _ => {}
          }
          if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
@@ -4647,7 +4721,7 @@ index f89de37..f5fc1dd 100644
          }
  
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -8103,12 +8362,12 @@ impl Window {
+@@ -8103,12 +8363,12 @@ impl Window {
                      if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                          cx.active_drag.take();
                      }
@@ -4662,7 +4736,7 @@ index f89de37..f5fc1dd 100644
                      PlatformInput::FileDrop(FileDropEvent::Ended)
                  }
              },
-@@ -8197,7 +8456,7 @@ impl Window {
+@@ -8197,7 +8457,7 @@ impl Window {
          if self.platform_window.start_external_drag(&payload)
              && cx.hand_active_drag_to_platform(self.handle.window_id())
          {
@@ -4671,7 +4745,7 @@ index f89de37..f5fc1dd 100644
          }
      }
  
-@@ -8365,6 +8624,7 @@ impl Window {
+@@ -8365,6 +8625,7 @@ impl Window {
          // special purposes, such as detecting events outside of a given Bounds.
          for listener in &mut mouse_listeners {
              let listener = listener.as_mut().unwrap();
@@ -4679,7 +4753,7 @@ index f89de37..f5fc1dd 100644
              listener(event, DispatchPhase::Capture, self, cx);
              if !cx.propagate_event {
                  break;
-@@ -8375,6 +8635,7 @@ impl Window {
+@@ -8375,6 +8636,7 @@ impl Window {
          if cx.propagate_event {
              for listener in mouse_listeners.iter_mut().rev() {
                  let listener = listener.as_mut().unwrap();
@@ -4687,7 +4761,7 @@ index f89de37..f5fc1dd 100644
                  listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      break;
-@@ -8403,12 +8664,12 @@ impl Window {
+@@ -8403,12 +8665,12 @@ impl Window {
              if event.is::<MouseMoveEvent>() {
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
@@ -4702,7 +4776,7 @@ index f89de37..f5fc1dd 100644
              }
          }
  
-@@ -8723,6 +8984,7 @@ impl Window {
+@@ -8723,6 +8985,7 @@ impl Window {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
  
              for key_listener in node.key_listeners.clone() {
@@ -4710,7 +4784,7 @@ index f89de37..f5fc1dd 100644
                  key_listener(event, DispatchPhase::Capture, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8735,6 +8997,7 @@ impl Window {
+@@ -8735,6 +8998,7 @@ impl Window {
              // Handle low level key events
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for key_listener in node.key_listeners.clone() {
@@ -4718,7 +4792,7 @@ index f89de37..f5fc1dd 100644
                  key_listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8765,6 +9028,7 @@ impl Window {
+@@ -8765,6 +9029,7 @@ impl Window {
          for node_id in dispatch_path.iter().rev() {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for listener in node.modifiers_changed_listeners.clone() {
@@ -4726,7 +4800,7 @@ index f89de37..f5fc1dd 100644
                  listener(event, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -9002,6 +9266,7 @@ impl Window {
+@@ -9002,6 +9267,7 @@ impl Window {
                  if action_type == any_action.type_id() {
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4734,7 +4808,7 @@ index f89de37..f5fc1dd 100644
                      listener(any_action, DispatchPhase::Capture, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9026,6 +9291,7 @@ impl Window {
+@@ -9026,6 +9292,7 @@ impl Window {
                      cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4742,7 +4816,7 @@ index f89de37..f5fc1dd 100644
                      listener(any_action, DispatchPhase::Bubble, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9522,11 +9788,7 @@ impl Window {
+@@ -9522,11 +9789,7 @@ impl Window {
          action: accesskit::Action,
          listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
      ) {
@@ -4755,7 +4829,7 @@ index f89de37..f5fc1dd 100644
      }
  
      #[cfg(not(target_family = "wasm"))]
-@@ -9538,6 +9800,7 @@ impl Window {
+@@ -9538,6 +9801,7 @@ impl Window {
              let mut matched = false;
              for (action, listener) in &mut listeners {
                  if *action == request.action {
@@ -4763,7 +4837,7 @@ index f89de37..f5fc1dd 100644
                      listener(extra_data, self, cx);
                      matched = true;
                  }
-@@ -9605,7 +9868,7 @@ impl Window {
+@@ -9605,7 +9869,7 @@ impl Window {
                  None
              }
          };

@@ -886,6 +886,7 @@ impl Window {
                 engine.shapes_around(top, was),
             )
         });
+        let stood = engine.stood(was);
         let (element, layout) =
             self.in_place_of(part, None, cx, |window, cx| window.lay_out_part(part, cx));
         // Notified, it is heard only if the frame read it: no element of what is around it says so.
@@ -899,13 +900,13 @@ impl Window {
         if was != layout
             && let Some(engine) = &mut self.layout_engine
         {
-            engine.put_in_place(was, layout);
+            engine.put_in_place(stood, layout);
         }
         let Some((top, input, shapes)) = row else {
             return true;
         };
         let top = if top == was { layout } else { top };
-        self.lay_out_in_place(top, top, input, cx);
+        self.lay_out_in_place(top, top, None, input, cx);
         (self.layout_engine.as_ref())
             .is_some_and(|engine| engine.shapes_around(top, layout) == shapes)
     }
@@ -1445,11 +1446,12 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                     return (None, held);
                 }
                 // Moved, or cut otherwise: drawn anew, on the layout it has.
-                let input = (window.layout_engine.as_ref())
-                    .and_then(|engine| engine.laid_out_with(laid.layout));
+                let engine = window.layout_engine.as_ref();
+                let input = engine.and_then(|engine| engine.laid_out_with(laid.layout));
+                let stood = engine.and_then(|engine| engine.stood(laid.layout));
                 window.let_go_around(&facts);
                 let (drawn, layout) = window.lay_out_part(&facts, cx);
-                window.lay_out_in_place(laid.layout, layout, input, cx);
+                window.lay_out_in_place(laid.layout, layout, stood, input, cx);
                 if layout != laid.layout {
                     // What it is in keeps the nodes it asked for, which aren't what holds this one now.
                     for around in window.keeping.open.get_mut() {
@@ -1983,9 +1985,18 @@ mod tests {
         clips: bool,
         fades: bool,
         said: bool,
+        /// What it says of all the page to assistive technology, if anything.
+        says: Option<Says>,
         level: Option<i32>,
         focus: FocusHandle,
         drawn: Rc<RefCell<Vec<usize>>>,
+    }
+
+    /// It is a modal dialog, with nothing before it in reach; or the option a field elsewhere is on.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Says {
+        Modal,
+        Option,
     }
 
     impl Render for Branch {
@@ -2014,6 +2025,20 @@ mod tests {
                 .on_click(|_, _, _| {})
                 .when(self.said, |body| {
                     body.role(Role::Group).aria_label(self.words.clone())
+                })
+                .when_some(self.says, |body, says| {
+                    let role = match says {
+                        Says::Modal => Role::Dialog,
+                        Says::Option => Role::ListBoxOption,
+                    };
+                    let tells = crate::canvas(
+                        move |_, window, _| match says {
+                            Says::Modal => window.accessibility_modal(),
+                            Says::Option => window.accessibility_option(),
+                        },
+                        |_, _, _, _| {},
+                    );
+                    body.role(role).child(tells)
                 })
                 .when(self.clips, |body| body.overflow_hidden().rounded(px(6.)))
                 .when(self.fades, |body| body.opacity(0.7))
@@ -2131,6 +2156,7 @@ mod tests {
                 clips: name % 3 == 0,
                 fades: name % 5 == 0,
                 said: name % 2 == 0,
+                says: None,
                 level: (name % 4 == 0).then_some(1),
                 focus: cx.focus_handle(),
                 drawn: drawn.clone(),
@@ -2217,7 +2243,7 @@ mod tests {
         }
     }
 
-    #[gpui::test(iterations = 12)]
+    #[gpui::test(iterations = 24)]
     fn whatever_changes_nothing_shown_is_stale(
         cx: &mut TestAppContext,
         mut rng: rand::rngs::StdRng,
@@ -2225,8 +2251,25 @@ mod tests {
         use rand::Rng as _;
         let drawn: Rc<RefCell<Vec<usize>>> = Rc::default();
         let (all, cx) = branches(cx, drawn);
+        let mut telling: Option<Entity<Branch>> = None;
         for step in 0..60 {
             let mut did = Vec::new();
+            // A dialog opens over the page, or a field goes to an option; and is gone again a few frames later.
+            if rng.random_range(0..5) == 0 {
+                let (part, says) = match telling.take() {
+                    Some(part) => (part, None),
+                    None => {
+                        let part = all[rng.random_range(0..all.len())].clone();
+                        telling = Some(part.clone());
+                        let modal = rng.random_range(0..2) == 0;
+                        (part, Some(if modal { Says::Modal } else { Says::Option }))
+                    }
+                };
+                part.update(cx, |part, cx| {
+                    part.says = says;
+                    cx.notify();
+                });
+            }
             if rng.random_range(0..12) == 0 {
                 let to = point(
                     px(rng.random_range(0. ..300.)),
@@ -2280,7 +2323,8 @@ lines"
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let stale = cx.update(|window, cx| window.stale_in_frame(cx));
-            assert_eq!(stale, None, "after {step} steps, by {did:?}");
+            let says = telling.as_ref().map(|part| part.read_with(cx, |part, _| part.says));
+            assert_eq!(stale, None, "after {step} steps, by {did:?}, {says:?}");
         }
     }
 

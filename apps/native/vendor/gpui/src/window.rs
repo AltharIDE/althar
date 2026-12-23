@@ -5734,11 +5734,12 @@ impl Window {
         &mut self,
         was: LayoutId,
         now: LayoutId,
+        stood: Option<crate::taffy::Stood>,
         input: Option<taffy::LayoutInput>,
         cx: &mut App,
     ) {
         if let Some(mut engine) = self.layout_engine.take() {
-            engine.lay_out_in_place(was, now, input, self, cx);
+            engine.lay_out_in_place(was, now, stood, input, self, cx);
             self.layout_engine = Some(engine);
         }
     }
