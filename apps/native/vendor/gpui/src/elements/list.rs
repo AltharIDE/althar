@@ -588,22 +588,9 @@ impl ListState {
             state.follow_state.stop_following();
         }
 
-        let mut cursor = state.items.cursor::<ListItemSummary>(());
-        cursor.seek(&Count(current_offset.item_ix), Bias::Right);
-
-        let start_pixel_offset = cursor.start().height + current_offset.offset_in_item;
-        let new_pixel_offset = (start_pixel_offset + distance).max(px(0.));
-        if new_pixel_offset > start_pixel_offset {
-            cursor.seek_forward(&Height(new_pixel_offset), Bias::Right);
-        } else {
-            cursor.seek(&Height(new_pixel_offset), Bias::Right);
-        }
-
-        let scroll_top = ListOffset {
-            item_ix: cursor.start().count,
-            offset_in_item: new_pixel_offset - cursor.start().height,
-        };
-        drop(cursor);
+        // An item not measured yet stands as tall as guessed, as the wheel has it.
+        let to = (state.shown_top_of(&current_offset) + distance).max(px(0.));
+        let scroll_top = state.offset_at_shown(to);
         state.set_scroll_anchor(Some(scroll_top));
     }
 
@@ -929,10 +916,14 @@ impl StateInner {
         if self.scroll_anchor.is_none() && self.alignment == ListAlignment::Bottom {
             return max;
         }
-        let top = self.logical_scroll_top();
+        self.shown_top_of(&self.logical_scroll_top()).min(max)
+    }
+
+    /// How far down its content `top` is, with what isn't measured yet as tall as guessed.
+    fn shown_top_of(&self, top: &ListOffset) -> Pixels {
         let (start, _, _) =
             (self.items).find::<ListItemSummary, _>((), &Count(top.item_ix), Bias::Right);
-        (start.height + self.guess() * start.unknown as f32 + top.offset_in_item).min(max)
+        start.height + self.guess() * start.unknown as f32 + top.offset_in_item
     }
 
     /// What is at a height the scrollbar has scrolled to.
@@ -981,17 +972,17 @@ impl StateInner {
             return;
         }
 
-        let padding = self.last_padding.unwrap_or_default();
-        let scroll_max =
-            (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
+        // As the scrollbar has it: an item not measured yet stands as tall as guessed, so a scroll goes as far as it
+        // says over those never drawn, as it does in a browser.
+        let scroll_max = (self.shown_height() - height).max(px(0.));
+        let new_scroll_top = (self.shown_top_of(scroll_top) - delta.y)
             .max(px(0.))
             .min(scroll_max);
 
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
             self.set_scroll_anchor(None);
         } else {
-            self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
+            self.set_scroll_anchor(Some(self.offset_at_shown(new_scroll_top)));
         }
 
         if delta.y > px(0.) {
@@ -2869,7 +2860,8 @@ mod test {
                 (
                     "up",
                     |state| state.scroll_by(px(-5000.)),
-                    if measured { 0 } else { 6 },
+                    // Over what was never measured too, each as tall as guessed.
+                    0,
                     0.,
                 ),
                 (

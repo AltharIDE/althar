@@ -1,0 +1,58 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+heading "kestrel" level=1
+button "kestrel"
+banner "kestrel"
+text "nothing running"
+radiogroup "view"
+radio "tasks" on=false
+radio "artifacts" on=false
+radio "automations" on=false
+radio "settings" on=true
+button "main" expanded=false opens=dialog
+button "run" expanded=false opens=dialog
+button "more" expanded=false opens=menu
+navigation "project settings"
+list
+listitem
+button "general"
+listitem
+button "code and issues"
+list
+listitem
+button "tasks"
+listitem
+button "rules"
+listitem
+button "running"
+list
+listitem
+button "instructions"
+listitem
+button "notes" focused
+button "remove from althar…"
+region "notes"
+heading "notes" level=2
+region "no notes yet"
+heading "no notes yet" level=3
+text "when you decide something with the coordinator that the code doesn t show it keeps a note of it here"
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"
