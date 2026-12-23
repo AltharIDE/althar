@@ -6,7 +6,14 @@ import {
   type AutomationStep,
   type AutomationWork,
   BRANCH_EVENTS,
+  EventFilter,
   type EventSubject,
+  FILTER_MATCHES,
+  FILTERS_MOST,
+  type FilterField,
+  type FilterMatch,
+  fieldsOf,
+  filtersOf,
   type HeardAutomationDefinition,
   type HeardAutomationSummary,
   type HeardAutomationView,
@@ -14,7 +21,10 @@ import {
   ISSUE_EVENTS,
   isKnownSchedule,
   isTimed,
+  LABEL_MATCHES,
+  narrowed,
   onceWords,
+  patternOf,
   PULL_REQUEST_EVENTS,
   type Schedule,
   scheduleWords,
@@ -22,7 +32,15 @@ import {
   type TimedSchedule,
   type Weekday,
 } from '@althar/contracts'
-import type { AutomationChoice } from '@althar/ui/coordinator'
+import type {
+  AutomationChoice,
+  AutomationFilter,
+  AutomationLabel,
+  AutomationMatch,
+  AutomationOnly,
+  AutomationStart,
+} from '@althar/ui/coordinator'
+import { Option, Schema } from 'effect'
 import { AutomationRunState } from '@althar/ui/foundations'
 import type { AutomationTone, AutomationTrigger } from '@althar/ui/screens'
 
@@ -34,7 +52,7 @@ import { device } from '../../shared/words/device'
  * runs next and when each run was, as the person reads a clock, or that it
  * runs as something happens to a pull request, the default branch or an
  * issue; what came of each run; where it stands; and its limits, in words. A
- * run on an event is a task of its own, or, on a pull request's, a review of
+ * run on an event, narrowed by the filters on it, is a task of its own, or, on a pull request's, a review of
  * that one. A schedule of a kind a newer workspace has, which this window
  * doesn't know, is said as a newer kind, and nothing of its automation is
  * changed here.
@@ -73,27 +91,34 @@ type PlainEvent = Exclude<AutomationEvent, 'issueLabeled'>
 
 const isPlain = (event: AutomationEvent): event is PlainEvent => event !== 'issueLabeled'
 
-/** On an issue as it comes to have the label named. */
-export const labelledOf = (label: string): Schedule => ({ every: 'issueLabeled', label: label.trim() })
+/** On an issue as it comes to have a label: the one named, or as it is compared. */
+export const labelledOf = (label: AutomationLabel): Schedule => {
+  const match = LABEL_MATCHES.find((one) => one === label.match) ?? 'is'
+  return { every: 'issueLabeled', label: label.value.trim(), ...(match === 'is' ? {} : { match }) }
+}
 
-/** The label an issue comes to have, on one that runs as one does: none on any other. */
-export const labelOf = (schedule: HeardSchedule): string => (schedule.every === 'issueLabeled' ? schedule.label : '')
+/** The label an issue comes to have, and how it is compared, on one that runs as one does: none on any other. */
+export const labelOf = (schedule: HeardSchedule): AutomationLabel | undefined =>
+  schedule.every === 'issueLabeled' ? { match: schedule.match ?? 'is', value: schedule.label } : undefined
 
-/** Each event the When menu offers, under what it happens to, as the coordinator says it. Labelled needs its label, asked for apart. */
-const EVENTS = [...PULL_REQUEST_EVENTS, ...BRANCH_EVENTS, ...ISSUE_EVENTS].filter(isPlain).map((every) => {
-  const schedule: Schedule = { every }
-  return { value: every, label: scheduleWords(schedule), schedule, group: text.eventGroups[subjectOf(every)] }
-})
+/** What an event happens to, or a time: what When picks first. */
+export type Start = EventSubject | 'time'
 
-/** The When menu's choice that asks for an issue's label before it is a schedule. */
-const LABELLED = 'labelled'
+/** What starts one on a schedule, as When picks it. One it doesn't know, a time. */
+export const startedBy = (schedule: HeardSchedule): Start =>
+  isKnownSchedule(schedule) && !isTimed(schedule) ? subjectOf(schedule.every) : 'time'
 
-/** Every choice the When menu offers that is a schedule of its own: the times, then the events. */
-const CHOICES: ReadonlyArray<{ readonly value: string; readonly label: string; readonly schedule: Schedule }> = [...PRESETS, ...EVENTS]
+const EVENTS = { pullRequest: PULL_REQUEST_EVENTS, branch: BRANCH_EVENTS, issue: ISSUE_EVENTS } as const satisfies Record<
+  EventSubject,
+  ReadonlyArray<AutomationEvent>
+>
+
+/** The events that are all their schedule says, short of what narrows them: labelled needs its label. */
+const PLAIN = [...PULL_REQUEST_EVENTS, ...BRANCH_EVENTS, ...ISSUE_EVENTS].filter(isPlain)
 
 /** What starts it, by what an event happens to, as the kit's marks show it. */
-const TRIGGERS = { pullRequest: 'pullRequests', branch: 'branch', issue: 'issues' } as const satisfies Record<
-  EventSubject,
+const TRIGGERS = { time: 'time', pullRequest: 'pullRequests', branch: 'branch', issue: 'issues' } as const satisfies Record<
+  Start,
   AutomationTrigger
 >
 
@@ -101,8 +126,7 @@ const TRIGGERS = { pullRequest: 'pullRequests', branch: 'branch', issue: 'issues
 export const comesIn = (schedule: HeardSchedule): boolean => isKnownSchedule(schedule) && !isTimed(schedule)
 
 /** What starts it, as the kit's marks show it: a time, or what an event happens to. One it doesn't know, a time. */
-export const triggerOf = (schedule: HeardSchedule): AutomationTrigger =>
-  isKnownSchedule(schedule) && !isTimed(schedule) ? TRIGGERS[subjectOf(schedule.every)] : 'time'
+export const triggerOf = (schedule: HeardSchedule): AutomationTrigger => TRIGGERS[startedBy(schedule)]
 
 /** Its runs can be reviews: at a time, of each new pull request; as something happens to a pull request, of that one. On the default branch or an issue, only a task. */
 export const reviewsOn = (schedule: HeardSchedule): boolean => !comesIn(schedule) || triggerOf(schedule) === 'pullRequests'
@@ -114,12 +138,15 @@ export const scopedOn = (schedule: HeardSchedule): boolean => !comesIn(schedule)
 export const workOn = (schedule: Schedule, work: AutomationWork): AutomationWork =>
   work.kind !== 'review' ? work : !reviewsOn(schedule) ? FIRST_WORK : scopedOn(schedule) ? work : { kind: 'review' }
 
+/** What an event's schedule says beside its kind: its label and its filters. */
+const saidOf = (schedule: HeardSchedule) => JSON.stringify([labelOf(schedule), filtersOf(schedule)])
+
 /**
  * One schedule is the other: the same days, in any order, at the same time, the same minute of every hour, or the same
- * event, with the same label. Two this window doesn't know it can't tell apart, so it takes them as the same.
+ * event, with the same label and filters. Two this window doesn't know it can't tell apart, so it takes them as the same.
  */
 export const sameSchedule = (a: HeardSchedule, b: HeardSchedule): boolean => {
-  if (!isKnownSchedule(a) || !isKnownSchedule(b) || !isTimed(a) || !isTimed(b)) return a.every === b.every && labelOf(a) === labelOf(b)
+  if (!isKnownSchedule(a) || !isKnownSchedule(b) || !isTimed(a) || !isTimed(b)) return a.every === b.every && saidOf(a) === saidOf(b)
   // One time is the same schedule at the same date and time.
   if (a.every === 'once' || b.every === 'once') return a.every === 'once' && b.every === 'once' && a.at === b.at
   if (a.every === 'hour') return b.every === 'hour' && a.minute === b.minute
@@ -128,36 +155,81 @@ export const sameSchedule = (a: HeardSchedule, b: HeardSchedule): boolean => {
   return a.at === b.at && days(a.days) === days(b.days)
 }
 
-/** The value of the menu's choice a schedule is: a preset's or an event's, labelled, or its own. */
+/** The value of the choice a schedule is: a preset's, an event's, or its own time. */
 export const whenValueOf = (schedule: HeardSchedule): string =>
-  schedule.every === 'issueLabeled' ? schedule.every : (CHOICES.find((choice) => sameSchedule(choice.schedule, schedule))?.value ?? 'own')
+  isKnownSchedule(schedule) && !isTimed(schedule)
+    ? schedule.every
+    : (PRESETS.find((choice) => sameSchedule(choice.schedule, schedule))?.value ?? 'own')
 
 /** When it runs, in words: as the menu says a preset (Every night at 2:00), or else as the coordinator says it; one it doesn't know, as a newer kind. */
 export const whenWords = (schedule: HeardSchedule): string => {
   if (!isKnownSchedule(schedule)) return text.unknownSchedule
   // A date in another year says its year.
   if (schedule.every === 'once') return onceWords(schedule.at, new Date().getFullYear())
-  return CHOICES.find((choice) => sameSchedule(choice.schedule, schedule))?.label ?? scheduleWords(schedule)
+  return PRESETS.find((choice) => sameSchedule(choice.schedule, schedule))?.label ?? scheduleWords(schedule)
 }
 
 /** When it runs, as its card on the tab says it, in one line: a one-time one by its day and month cut short. */
 export const whenShort = (schedule: HeardSchedule): string =>
   schedule.every === 'once' && isKnownSchedule(schedule) ? onceWords(schedule.at, new Date().getFullYear(), true) : whenWords(schedule)
 
-/**
- * The When menu's choices: the presets, and the one it is on where it is none of them; then each event, under what it
- * happens to, ending with labelled, which asks for its label, after the labelled one it is on.
- */
-export const whenChoices = (schedule: HeardSchedule): ReadonlyArray<AutomationChoice> => {
-  const issues = text.eventGroups.issue
+/** What can start it, each with its choices: the times, with the one it is on where it is none of them; and each event, under what it happens to. */
+export const whenStarts = (schedule: HeardSchedule): ReadonlyArray<AutomationStart> => {
+  const eventsOf = (subject: EventSubject): AutomationStart => ({
+    value: subject,
+    label: text.starts[subject],
+    choices: EVENTS[subject].map((every) => ({ value: every, label: text.events[every], ...(isPlain(every) ? {} : { asks: 'label' }) })),
+  })
   return [
-    ...PRESETS.map(({ value, label }) => ({ value, label })),
-    ...(whenValueOf(schedule) === 'own' ? [{ value: 'own', label: whenWords(schedule) }] : []),
-    ...EVENTS.map(({ value, label, group }) => ({ value, label, group })),
-    ...(schedule.every === 'issueLabeled' ? [{ value: schedule.every, label: whenWords(schedule), group: issues }] : []),
-    { value: LABELLED, label: text.labelled, group: issues, asks: 'label' },
+    {
+      value: 'time',
+      label: text.starts.time,
+      timed: true,
+      choices: [
+        ...PRESETS.map(({ value, label }) => ({ value, label })),
+        ...(whenValueOf(schedule) === 'own' ? [{ value: 'own', label: whenWords(schedule) }] : []),
+      ],
+    },
+    eventsOf('pullRequest'),
+    eventsOf('branch'),
+    eventsOf('issue'),
   ]
 }
+
+const matchOf = (value: FilterMatch): AutomationMatch => ({
+  value,
+  label: text.matches[value],
+  ...(value === 'matches' ? { pattern: text.pattern } : {}),
+})
+
+const FILTER_CHOICES = FILTER_MATCHES.map(matchOf)
+
+/** How the label an issue comes to have can be compared. */
+export const LABEL_CHOICES = LABEL_MATCHES.map(matchOf)
+
+/** Why what a filter or a label is compared with won't do: a pattern that doesn't read as one. */
+export const wrongOf = ({ match, value }: AutomationLabel): string | undefined =>
+  match === 'matches' && patternOf(value.trim()) === null ? text.badPattern : undefined
+
+const filterOf = Schema.decodeUnknownOption(EventFilter)
+
+/** What narrows the event it runs on, and what one can be, each change the schedule again: nothing for a time. */
+export const onlyOf = (schedule: Schedule, change: (schedule: Schedule) => void): AutomationOnly | undefined =>
+  isTimed(schedule)
+    ? undefined
+    : {
+        filters: filtersOf(schedule),
+        fields: fieldsOf(schedule.every).map((value: FilterField) => ({ value, label: text.fields[value] })),
+        matches: FILTER_CHOICES,
+        most: FILTERS_MOST,
+        onChange: (filters: ReadonlyArray<AutomationFilter>) =>
+          change(
+            narrowed(
+              schedule,
+              filters.flatMap((filter) => Option.toArray(filterOf(filter))),
+            ),
+          ),
+      }
 
 /** Its definition as the window sends it back, whole: none on a schedule it doesn't know, which a change would put another in place of. */
 export const knownDefinition = (definition: HeardAutomationDefinition): AutomationDefinition | null => {
@@ -165,9 +237,17 @@ export const knownDefinition = (definition: HeardAutomationDefinition): Automati
   return isKnownSchedule(schedule) ? { ...definition, schedule } : null
 }
 
-/** The schedule a choice of the menu is: a preset's or an event's, or the one it is on. */
-export const scheduleOf = (value: string, current: Schedule): Schedule =>
-  CHOICES.find((choice) => choice.value === value)?.schedule ?? current
+/** The schedule a choice is: a preset's; an event's, narrowed as the one it is on where it can be; or the one it is on. */
+export const scheduleOf = (value: string, current: Schedule): Schedule => {
+  const event = PLAIN.find((every) => every === value)
+  return event === undefined
+    ? (PRESETS.find((choice) => choice.value === value)?.schedule ?? current)
+    : narrowed({ every: event }, filtersOf(current))
+}
+
+/** The schedule a start begins on: a new automation's time, or the first of its events. */
+export const firstOf = (start: string): Schedule =>
+  start === 'pullRequest' || start === 'branch' || start === 'issue' ? { every: EVENTS[start][0] } : FIRST_SCHEDULE
 
 /** Days and a time to start "Another time…" from: the schedule's own, or every weekday at 9:00 for one every hour or on an event. */
 export const timeOf = (schedule: Schedule): { readonly days: ReadonlyArray<number>; readonly at: string } =>
@@ -263,14 +343,14 @@ const clockOf = (at: Date) => `${at.getHours()}:${String(at.getMinutes()).padSta
 
 const DAY = 24 * 60 * 60 * 1000
 
-const startOf = (at: Date) => {
+const dayOf = (at: Date) => {
   const day = new Date(at)
   day.setHours(0, 0, 0, 0)
   return day
 }
 
 /** How many days `at` is after `now`'s day: 0 today, 1 tomorrow, -1 yesterday. */
-const daysFrom = (now: Date, at: Date) => Math.round((startOf(at).getTime() - startOf(now).getTime()) / DAY)
+const daysFrom = (now: Date, at: Date) => Math.round((dayOf(at).getTime() - dayOf(now).getTime()) / DAY)
 
 /** A day ahead: today, tonight, tomorrow, a day of the week, or the date. */
 const dayAhead = (at: Date, now: Date) => {
@@ -535,7 +615,7 @@ export const STARTERS: ReadonlyArray<Starter> = [
     id: 'bugs',
     name: text.starters.bugs.name,
     prompt: text.starters.bugs.prompt,
-    schedule: labelledOf(text.starters.bugs.label),
+    schedule: labelledOf({ match: 'is', value: text.starters.bugs.label }),
     work: { kind: 'task', review: null, end: 'draft' },
   },
   {

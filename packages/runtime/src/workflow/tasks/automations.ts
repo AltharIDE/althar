@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import {
   type AutomationDefinition,
   type AutomationRun,
@@ -53,6 +55,7 @@ import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
 import type { Issues } from '../../connections/issues/issues'
 import { type Sighted, type Sighting, sight } from './automationEvents'
+import { ofChange, passing as passingOf, PatternTooSlow } from './automationFilters'
 
 /*
  * Automations (docs/plans/automations.md): work Althar starts by itself on a
@@ -271,6 +274,10 @@ export const widens = (before: AutomationDefinition, after: AutomationDefinition
   const { minutes: now, ...next } = after
   return now > was || JSON.stringify(rest) !== JSON.stringify(next)
 }
+
+/** Whether a change has it listen for something else: another event, or the same narrowed another way. */
+const listensAnew = (before: AutomationDefinition | undefined, after: AutomationDefinition) =>
+  !isTimed(after.schedule) && !isDeepStrictEqual(before?.schedule, after.schedule)
 
 /** Where a run's outcome leaves its slot, of the occurrences that slot has: made something where any did, failed only where all did. */
 const slotOutcome = (states: ReadonlyArray<AutomationRun['state']>): 'made' | 'nothing' | 'failed' | null => {
@@ -1003,6 +1010,8 @@ export class Automations extends Context.Service<
       const subjectsOf = (
         row: Row,
         work: Extract<AutomationWork, { readonly kind: 'review' }> | undefined,
+        /** What it reviews on: an event's filters narrow which. */
+        schedule: AutomationDefinition['schedule'],
         /** What was open when it started listening, which a look that found it doesn't review. */
         before?: ReadonlySet<string>,
       ): Effect.Effect<Listed, unknown, Store> =>
@@ -1072,13 +1081,18 @@ export class Automations extends Context.Service<
               }
               if (!whole) short.push({ name: binding.name, read: read.size })
               if (read.size > 0) anyListed = true
-              return [...read.values()].filter((one) => one.author !== null && one.author.login.toLowerCase() !== me)
+              const others = [...read.values()].filter((one) => one.author !== null && one.author.login.toLowerCase() !== me)
+              return isTimed(schedule) ? others : yield* passingOf(schedule, others, ofChange)
             }).pipe(
               Effect.catch((error) => {
                 if (!(error instanceof ConnectorFailed) || (error.reason !== 'unreachable' && error.reason !== 'rate_limited'))
                   passing = false
                 return Effect.succeed(
-                  error instanceof ConnectorFailed ? failureWords(error, place.host.words.noun) : `${binding.name} couldn't be listed.`,
+                  error instanceof ConnectorFailed
+                    ? failureWords(error, place.host.words.noun)
+                    : error instanceof PatternTooSlow
+                      ? error.message
+                      : `${binding.name} couldn't be listed.`,
                 )
               }),
             )
@@ -1150,7 +1164,7 @@ export class Automations extends Context.Service<
           const reviewRequested = work?.reviewRequested
           // One that listens never reviews what was open when it started, unless the person asks it to run now.
           const before = cause === 'schedule' && !isTimed(definition.schedule) ? yield* openBefore(row) : null
-          const listed = heard ?? (yield* subjectsOf(row, work, before ?? undefined))
+          const listed = heard ?? (yield* subjectsOf(row, work, definition.schedule, before ?? undefined))
           if (!('subjects' in listed)) return yield* end(occurrenceId, 'failed', listed.failed)
           if (listed.subjects.length === 0)
             return yield* end(
@@ -1476,7 +1490,7 @@ export class Automations extends Context.Service<
           }
           if (definition.work.kind !== 'review') return at + every
           const before = yield* openBefore(row)
-          const listed = yield* subjectsOf(row, definition.work, before ?? undefined)
+          const listed = yield* subjectsOf(row, definition.work, definition.schedule, before ?? undefined)
           const failed = 'subjects' in listed ? listed.failed.join(' ') : listed.failed
           if (!listed.passing && failed !== '') yield* couldNotList(row, at, failed)
           if (!('subjects' in listed)) return at + every
@@ -1528,6 +1542,7 @@ export class Automations extends Context.Service<
             since,
             last: last === null ? null : new Date(last).toISOString(),
             listed: listedAtOnce,
+            first: seen === null,
           })
           const failed = 'sightings' in sighted ? sighted.failed.join(' ') : sighted.failed
           if (!sighted.passing && failed !== '') yield* couldNotList(row, at, failed)
@@ -1962,15 +1977,21 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const row = yield* load(automationId)
-              const was = Option.getOrNull(definitionOf(row))
-              const kept = was !== null && sameOnce(was, definition)
+              const was = Option.getOrUndefined(definitionOf(row))
+              const kept = was !== undefined && sameOnce(was, definition)
               if (!kept) yield* stillToCome(definition)
+              // What is so already is so before it: only what comes after runs it.
+              const listens = listensAnew(was, definition)
               yield* define(
                 row,
                 definition,
                 actorId,
                 'automation.changed',
-                row.state === 'finished' && !kept ? { state: 'on', since: yield* timestamp } : {},
+                row.state === 'finished' && !kept
+                  ? { state: 'on', since: yield* timestamp }
+                  : row.state === 'on' && listens
+                    ? { since: yield* timestamp }
+                    : {},
               )
             }),
           ),
@@ -2035,15 +2056,19 @@ export class Automations extends Context.Service<
                     ? 'finished'
                     : stood
               // Nothing is turned back on for a time that has passed.
-              const current = Option.getOrNull(definitionOf(row))
-              if (to === 'on' && (current === null || !sameOnce(current, card.was))) yield* stillToCome(card.was)
+              const current = Option.getOrUndefined(definitionOf(row))
+              if (to === 'on' && (current === undefined || !sameOnce(current, card.was))) yield* stillToCome(card.was)
+              // On all along, it starts over where it listens for something else, as a change of the person's does.
+              const listens = row.state === 'on' && listensAnew(current, card.was)
               yield* define(
                 row,
                 card.was,
                 actorId,
                 'automation.changed',
                 to === row.state
-                  ? {}
+                  ? listens
+                    ? { since: yield* timestamp }
+                    : {}
                   : to === 'on'
                     ? { state: 'on', since: yield* timestamp, pausedBy: null, pauseReason: null }
                     : to === 'paused'

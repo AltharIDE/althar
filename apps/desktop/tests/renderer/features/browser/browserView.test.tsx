@@ -257,6 +257,7 @@ describe('the line under the bar', () => {
     [{ kind: 'download', name: 'report.csv', offered: true }, 'report.csv wasn’t downloaded here.', 'Download in your browser'],
     [{ kind: 'download', name: 'blob.bin', offered: false }, 'blob.bin wasn’t downloaded here.', null],
     [{ kind: 'failed', host: 'localhost:5173' }, 'localhost:5173 didn’t answer.', 'Reload'],
+    [{ kind: 'preview' }, 'The preview couldn’t load a file it needs. Check the run’s output.', 'Reload'],
     [{ kind: 'gone' }, 'The page stopped.', 'Reload'],
   ]
 
@@ -318,6 +319,16 @@ describe('a run on a worker the page shows', () => {
     expect(await screen.findByDisplayValue('hermes-box:5173/refunds?open=1')).toBeTruthy()
     await act(async () => {})
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('shows progress through a long worker load and clears it when the page settles', async () => {
+    const fake = fakePages()
+    besideRuns(fake.host, [launchOf(RUN)], {})
+    const page = { address: 'http://127.0.0.1:52011/', run: kept, previewFiles: 120 }
+    fake.say(stateOf({ ...page, loading: true }))
+    expect((await screen.findByRole('status')).textContent).toContain('120 files received')
+    fake.say(stateOf({ ...page, loading: false }))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
   })
 
   it('says the run stopped once it is gone from the project’s runs, and runs it again with its card in the conversation', async () => {

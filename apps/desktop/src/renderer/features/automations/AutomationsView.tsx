@@ -230,6 +230,10 @@ function Page({
   const now = new Date(useNow(true, 60_000))
   // Deleted, here or by the coordinator, it is gone from the tab too.
   const gone = view?.state === 'deleted'
+  // When it runs is half written on its card: what would run it as it is kept asks for the rest first.
+  const [unfinished, setUnfinished] = useState(false)
+  const [asked, setAsked] = useState(false)
+  if (asked && !unfinished) setAsked(false)
   useEffect(() => {
     if (gone) onBack()
   }, [gone, onBack])
@@ -268,6 +272,10 @@ function Page({
       {...(finished || !offersOn ? {} : { onSwitch: (on: boolean) => (on ? model.turnOn() : model.pause()) })}
       onRunNow={model.runNow}
       {...(currentTask == null ? {} : { onOpenCurrentRun: () => onTask(currentTask.threadId) })}
+      check={() => {
+        setAsked(unfinished)
+        return !unfinished
+      }}
       onTryOnce={model.runNow}
       {...(offersOn ? { onTurnOn: model.turnOn } : {})}
       text={said}
@@ -286,6 +294,8 @@ function Page({
           agents={agents}
           stage="kept"
           onChange={model.change}
+          whenAsked={asked}
+          onUnfinished={setUnfinished}
           editsPrompt
         />
       }
@@ -330,6 +340,10 @@ function New({
 }) {
   const draft = useNewAutomation(projectId, lead, starter)
   const [missing, setMissing] = useState(false)
+  // When it runs is half written on its card: a label not named, a pattern that doesn't read.
+  const [unfinished, setUnfinished] = useState(false)
+  const [asked, setAsked] = useState(false)
+  if (asked && !unfinished) setAsked(false)
   const definition = draft.definition
   const change = (next: AutomationDefinition) => {
     if (next.prompt.trim() !== '') setMissing(false)
@@ -338,7 +352,8 @@ function New({
   const check = () => {
     const said = definition.prompt.trim() !== ''
     setMissing(!said)
-    return said
+    setAsked(unfinished)
+    return said && !unfinished
   }
   const make = (how: () => Promise<string | null>) => {
     void how().then((id) => {
@@ -373,6 +388,8 @@ function New({
           stage="kept"
           writing
           promptMissing={missing}
+          whenAsked={asked}
+          onUnfinished={setUnfinished}
           onChange={change}
           editsPrompt
         />

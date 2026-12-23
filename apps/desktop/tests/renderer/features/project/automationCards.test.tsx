@@ -95,6 +95,24 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1' })
   })
 
+  it('turned on from a filter still being typed, keeps the filter first, then turns on what it made', async () => {
+    let kept: () => void = () => undefined
+    const { client } = fakeClient({
+      getCoordinator: talking(
+        items.automation({ revision: 2, definition: definition({ schedule: { every: 'pullRequestOpened' } }) }, 'ia1'),
+      ),
+      changeAutomation: vi.fn(() => new Promise<void>((resolve) => (kept = resolve))),
+    })
+    withServices(<Project />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a filter' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'fix')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(client.changeAutomation).toHaveBeenCalledTimes(1)
+    expect(client.turnOnAutomation).not.toHaveBeenCalled()
+    await act(async () => kept())
+    await waitFor(() => expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1', revision: 3 }))
+  })
+
   it('turns a proposed one on by its item, on from the press, through the card read again before the answer', async () => {
     let answer: () => void = () => undefined
     let card = items.automation({}, 'ia1')

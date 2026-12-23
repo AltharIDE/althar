@@ -59,10 +59,11 @@ interface AutomationCardText {
   lead: string
   review: string
   ends: string
-  /** The menus' names. */
+  /** The menus' names: what starts it, which of its times or events, and what each run ends in. */
+  startMenu: string
   whenMenu: string
   endsMenu: string
-  /** The When menu's item after its times: days and a time of the person's own. */
+  /** The When menu's item after its times, and what it says while they are set: days and a time of the person's own. */
   another: string
   /** The When menu's item for one time only: a date and a time. */
   once: string
@@ -81,9 +82,23 @@ interface AutomationCardText {
   noDays: string
   /** Under the time, where Done is pressed with none. */
   noTime: string
-  /** A label asked for in place under When, by a choice that asks one: its field's name, and what it lacks. */
+  /** Turned on while a time was still being set. */
+  unset: string
+  /** A label asked for beside the event that is on one: its field's name, and what it lacks. */
   label: string
   noLabel: string
+  /** What narrows the event it runs on: the row's name, what it says with no filter, and the way to add one. */
+  only: string
+  anything: string
+  addFilter: string
+  /** Before each filter after the first. */
+  and: string
+  /** A filter's parts, by name: which field, how it is compared, what with, and taking it away. */
+  field: string
+  compared: (name: string) => string
+  filterText: string
+  noFilter: string
+  removeFilter: (name: string) => string
   /** When's note: when it runs next. */
   next: (next: string) => string
   /** When it runs next without the time When already says: “tonight at 2:00” under “Every night at 2:00” is “tonight”. */
@@ -122,6 +137,7 @@ const automationCard: AutomationCardText = {
   lead: 'Lead',
   review: 'Review',
   ends: 'Ends in',
+  startMenu: 'What starts it',
   whenMenu: 'When it runs',
   endsMenu: 'What each run ends in',
   another: 'Another time…',
@@ -139,7 +155,17 @@ const automationCard: AutomationCardText = {
   noDays: 'Pick a day first',
   noTime: 'Set a time first',
   label: 'Label',
+  unset: 'Press Done to set this time, or Cancel',
   noLabel: 'Name a label first',
+  only: 'Only if',
+  anything: 'Any',
+  addFilter: 'Add a filter',
+  and: 'and',
+  field: 'Filter by',
+  compared: (name) => `How ${name} is compared`,
+  filterText: 'Text',
+  noFilter: 'Type something to compare with, or remove this filter',
+  removeFilter: (name) => `Remove the ${name} filter`,
   next: (next) => `next ${next}`,
   untimed: (next, when) => {
     const at = / at \d{1,2}:\d{2}$/.exec(next)?.[0]

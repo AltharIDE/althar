@@ -5,16 +5,14 @@ import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/tes
 import { AutomationCard } from '../../coordinator/AutomationCard/AutomationCard'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { REVIEW_RUNS } from '../../fixtures/work/automations'
+import { FIELDS, LABEL_MATCHES, MATCHES, startsOf } from '../../fixtures/work/automations'
 import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX } from '../../fixtures/world/models'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { type AutomationLimit, AutomationPage, type AutomationPageProps } from './AutomationPage'
 
-const WHEN = [
-  { value: 'weekdays', label: 'Every weekday at 9:00' },
-  { value: 'daily', label: 'Every day at 9:00' },
-]
+const WHEN = startsOf()
 const ENDS = [
   { value: 'none', label: 'Nothing leaves this Mac' },
   { value: 'review', label: 'Review each new pull request' },
@@ -28,6 +26,7 @@ const card = (
     stage="kept"
     when={WHEN}
     whenValue="weekdays"
+    whenWords="Every weekday at 9:00"
     onWhenChange={() => {}}
     next="tomorrow at 9:00"
     picker={() => 'Claude Opus 5'}
@@ -38,27 +37,6 @@ const card = (
   />
 )
 
-/** What it can run on besides a time, each under what it happens to, as the window offers them. */
-const pullRequest = (value: string, label: string) => ({ value, label, group: 'Pull requests' })
-const EVENTS = [
-  pullRequest('pullRequestOpened', 'When a pull request opens'),
-  pullRequest('reviewRequested', 'When someone asks for my review'),
-  pullRequest('pullRequestPushed', 'When a pull request gets new commits'),
-  pullRequest('checksFailed', 'When a pull request’s checks fail'),
-  pullRequest('pullRequestConflicted', 'When a pull request has conflicts'),
-  pullRequest('pullRequestApproved', 'When a pull request is approved'),
-  pullRequest('changesRequested', 'When a reviewer asks for changes'),
-  pullRequest('pullRequestCommented', 'When someone comments on a pull request'),
-  pullRequest('mentioned', 'When someone mentions me'),
-  pullRequest('pullRequestMerged', 'When a pull request merges'),
-  pullRequest('pullRequestClosed', 'When a pull request closes unmerged'),
-  { value: 'branchPushed', label: 'When the default branch gets new commits', group: 'Default branch' },
-  { value: 'branchChecksFailed', label: 'When the default branch’s checks fail', group: 'Default branch' },
-  { value: 'issueOpened', label: 'When an issue opens', group: 'Issues' },
-  { value: 'issueAssigned', label: 'When an issue is assigned to me', group: 'Issues' },
-  { value: 'labelled', label: 'When an issue is labelled…', group: 'Issues', asks: 'label' as const },
-]
-
 /** One that runs as each pull request opens, a review of each: what it ends in can still be a task of its own. */
 const comingCard = (
   <AutomationCard
@@ -66,9 +44,19 @@ const comingCard = (
     project={PROJECT}
     prompt="Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs."
     stage="kept"
-    when={[...WHEN, ...EVENTS]}
+    when={WHEN}
     whenValue="pullRequestOpened"
+    whenWords="When a pull request opens"
     onWhenChange={() => {}}
+    onStartChange={() => {}}
+    labelMatches={LABEL_MATCHES}
+    only={{
+      filters: [{ field: 'author', match: 'isNot', value: 'dependabot' }],
+      fields: FIELDS,
+      matches: MATCHES,
+      most: 10,
+      onChange: () => {},
+    }}
     time={{ days: [1, 2, 3, 4, 5], at: '09:00' }}
     onTimeChange={() => {}}
     onLabelChange={() => {}}
@@ -105,8 +93,9 @@ export const NeedsAttention: Story = {
           project={PROJECT}
           prompt="Check the dependencies for new releases and security advisories. Where an update is safe, make it and run the tests; if they pass, open a draft pull request, and say what you left and why."
           stage="kept"
-          when={[{ value: 'nightly', label: 'Every night at 2:00' }]}
+          when={WHEN}
           whenValue="nightly"
+          whenWords="Every night at 2:00"
           next="tonight at 2:00"
           onWhenChange={fn()}
           picker={({ owner }) => (
@@ -274,6 +263,7 @@ function NewPage(props: Partial<AutomationPageProps> & { prompt?: string }) {
           }}
           when={WHEN}
           whenValue="weekdays"
+          whenWords="Every weekday at 9:00"
           onWhenChange={() => {}}
           next="tomorrow at 9:00"
           picker={() => 'Claude Opus 5'}
@@ -454,8 +444,9 @@ export const ANewerKindOfSchedule: Story = {
           project={PROJECT}
           prompt="Write up what merged last month as a changelog entry, in our usual voice."
           stage="kept"
-          when={[{ value: 'own', label: 'A newer kind of schedule' }]}
+          when={WHEN}
           whenValue="own"
+          whenWords="A newer kind of schedule"
           next="on 1 Jan at 9:00"
           picker={() => 'Claude Opus 5'}
           ends={ENDS}
@@ -488,24 +479,27 @@ export const WhenAPullRequestOpens: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('Watching')).toBeInTheDocument()
-    await expect(c.getByRole('button', { name: /When a pull request opens/ })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'A pull request' })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'opens' })).toBeInTheDocument()
+    await expect(c.getByRole('textbox', { name: 'Author' })).toHaveValue('dependabot')
     await expect(c.getByRole('button', { name: /Review each new pull request/ })).toBeInTheDocument()
   },
 }
 
-/** Its When menu: the times, then each event under what it happens to, the labelled one asking for its label. */
+/** Its When: what starts it in one menu, and only that one's events in the next. */
 export const ChoosingWhen: Story = {
   render: () => <Page name="Review each pull request" trigger="pullRequests" status="Watching" card={comingCard} runs={COMING_RUNS} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     const page = within(document.body)
-    await userEvent.click(c.getByRole('button', { name: /When a pull request opens/ }))
-    for (const group of ['When it runs', 'Pull requests', 'Default branch', 'Issues'])
-      await expect(await page.findByRole('group', { name: group })).toBeInTheDocument()
-    await expect(page.getByRole('menuitemradio', { name: 'When a pull request opens' })).toHaveAttribute('aria-checked', 'true')
-    await expect(
-      within(page.getByRole('group', { name: 'Issues' })).getByRole('menuitem', { name: 'When an issue is labelled…' }),
-    ).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'A pull request' }))
+    await expect(await page.findByRole('menuitemradio', { name: 'A pull request' })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getAllByRole('menuitemradio')).toHaveLength(4)
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(page.queryByRole('menu')).toBeNull())
+    await userEvent.click(c.getByRole('button', { name: 'opens' }))
+    await expect(await page.findByRole('menuitemradio', { name: 'opens' })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.queryByRole('menuitemradio', { name: 'gets a label' })).toBeNull()
   },
 }
 

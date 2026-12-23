@@ -81,9 +81,10 @@ export type AutomationPageProps = RootProps<
     onSave?: () => void
     onTurnOn?: () => void
     /**
-     * Whether the rest of a new one is ready to be made, beside its name: where
-     * it isn't, the consumer marks what is missing under its own field, and the
-     * page takes focus to the first field marked invalid.
+     * Whether the rest of a new one is ready to be made, beside its name, or one
+     * made to be run or turned on as its card shows it: where it isn't, the
+     * consumer marks what is missing under its own field, and the page takes
+     * focus to the first field marked invalid.
      */
     check?: () => boolean
     onRename?: (name: string) => void
@@ -338,6 +339,11 @@ export function AutomationPage({
     setAsked(action)
     then()
   }
+  /** One made is run or turned on only once what its card shows is what is kept. */
+  const once = (then: () => void) => () => {
+    if (check?.() ?? true) then()
+    else setRefused((n) => n + 1)
+  }
   const actions = making ? (
     <>
       {onSave !== undefined && (
@@ -354,12 +360,12 @@ export function AutomationPage({
   ) : proposed ? (
     <>
       {onTryOnce !== undefined && (
-        <Button variant="quiet" icon="play" onClick={onTryOnce} disabled={busy}>
+        <Button variant="quiet" icon="play" onClick={once(onTryOnce)} disabled={busy}>
           {t.tryOnce}
         </Button>
       )}
       {onTurnOn !== undefined && (
-        <Button onClick={onTurnOn} busy={busy}>
+        <Button onClick={once(onTurnOn)} busy={busy}>
           {t.turnOn}
         </Button>
       )}
@@ -372,14 +378,14 @@ export function AutomationPage({
         </Button>
       ) : (
         onRunNow !== undefined && (
-          <Button variant="quiet" icon="play" onClick={onRunNow} disabled={busy}>
+          <Button variant="quiet" icon="play" onClick={once(onRunNow)} disabled={busy}>
             {t.runNow}
           </Button>
         )
       )}
       {onSwitch !== undefined && (
         <span className={p.switch}>
-          <Switch checked={on} onChange={onSwitch} label={t.on} />
+          <Switch checked={on} onChange={(next) => (next ? once(() => onSwitch(true))() : onSwitch(false))} label={t.on} />
         </span>
       )}
     </>
@@ -457,12 +463,12 @@ export function AutomationPage({
               <span className={p.needsNote}>{pausedItself}</span>
             </div>
             {onRunNow !== undefined && (
-              <Button variant="quiet" onClick={onRunNow} disabled={busy}>
+              <Button variant="quiet" onClick={once(onRunNow)} disabled={busy}>
                 {t.runItNow}
               </Button>
             )}
             {onSwitch !== undefined && (
-              <Button variant="signal" onClick={() => onSwitch(true)} disabled={busy}>
+              <Button variant="signal" onClick={once(() => onSwitch(true))} disabled={busy}>
                 {t.turnBackOn}
               </Button>
             )}
