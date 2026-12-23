@@ -786,6 +786,11 @@ impl PageView {
     fn key(&self, kind: KeyKind, event_key: &str, typed: Option<&str>, modifiers: u32) {
         let Some(page) = self.page else { return };
         let key_code = keys::windows_code(event_key);
+        let modifiers = if keys::shifted(event_key) {
+            modifiers | althar_web::protocol::modifiers::SHIFT
+        } else {
+            modifiers
+        };
         let character = typed.and_then(|typed| {
             let mut chars = typed.chars();
             let first = chars.next()?;
