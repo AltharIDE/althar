@@ -14,7 +14,8 @@ use althar_kit_composer::composer::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, Context, IntoElement, Render, SharedString, Styled as _, Task, Window, canvas,
+    App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, Window,
+    canvas, div, prelude::FluentBuilder as _,
 };
 
 use super::artifacts::ArtifactsModel;
@@ -26,8 +27,9 @@ use crate::shared::conversation::composer::take_message;
 use crate::shared::conversation::live_thread::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Voice, voice_of};
+use crate::shared::models::browser::Browsing;
 use crate::shared::models::choice::Choice;
-use crate::shared::models::view::model_choice;
+use crate::shared::models::view::{OnChoice, model_choice};
 use crate::state::Saved;
 use crate::views::live::scope;
 use crate::views::{Goes, host};
@@ -48,6 +50,8 @@ pub struct FirstWords {
     goes: Goes,
     /// Who answers, picked in it before the chat starts.
     pick: Option<Choice>,
+    /// Every model, behind its picker.
+    browsing: Browsing,
     /// The parts pointed at that it started for already: given back, as a first message that couldn't go returns them, they
     /// don't start it again over why it couldn't.
     seen: HashSet<String>,
@@ -75,12 +79,14 @@ impl FirstWords {
             .map(|one| one.id)
             .collect();
         FirstWords {
+            browsing: Browsing::new(model.workspace(), &saved, &scope),
             images: Attachments::new(
                 &draft,
                 &composing.drafts,
                 composing.previews.clone(),
                 &scope,
-            ),
+            )
+            .on(model.workspace()),
             voice: voice_of(&saved, &draft, &scope, cx),
             _hears: composing.hear(&draft, &scope),
             composing,
@@ -263,21 +269,25 @@ impl Render for FirstWords {
         let agents = self.agents();
         if let Some(choice) = self.choice().filter(|_| !agents.is_empty()) {
             let known = self.talk.as_ref().and_then(|talk| talk.models());
+            let known = known.as_ref().map_or(&[][..], |known| known.as_slice());
             let me = me.clone();
-            composer = composer.picker(model_choice(
+            let picks: OnChoice = Rc::new(move |choice, _, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.pick = Some(choice);
+                    cx.notify();
+                });
+            });
+            let picker = model_choice(
                 "artifact-lead",
                 text.lead,
-                known.as_ref().map_or(&[][..], |known| known.as_slice()),
+                known,
                 &agents,
                 &choice,
                 &self.saved,
-                Rc::new(move |choice, _, cx| {
-                    let _ = me.update(cx, |this, cx| {
-                        this.pick = Some(choice);
-                        cx.notify();
-                    });
-                }),
-            ));
+                picks.clone(),
+            );
+            composer =
+                composer.picker((self.browsing).offer(picker, known, &agents, &choice, picks));
         }
         let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut first = el(&STYLES, "first").child(el(&STYLES, "empty"));
@@ -306,6 +316,12 @@ impl Render for FirstWords {
                 });
             },
         );
-        first.element(composer).element(look.absolute().size_0())
+        let every = self.browsing.over("artifact-models");
+        first
+            .element(composer)
+            .element(look.absolute().size_0())
+            .when_some(every, |first, every| {
+                first.element(div().absolute().child(every))
+            })
     }
 }

@@ -590,7 +590,7 @@ pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
                     if let Some(on) = remove.clone() {
                         chip = chip.on_remove(move |_, _| on.call(key.to_string()));
                     }
-                    chip.into_any_element()
+                    chip
                 })
                 .collect(),
         );

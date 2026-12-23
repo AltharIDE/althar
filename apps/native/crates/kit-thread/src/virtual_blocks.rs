@@ -200,6 +200,12 @@ impl Blocks {
         self.0.list.scroll_to_end();
     }
 
+    /// Takes the person to the thread's very start, which it stays at.
+    pub fn to_top(&self) {
+        self.0.list.pause_following_tail();
+        self.0.list.scroll_to(ListOffset::default());
+    }
+
     /// Scrolls by `distance` px, as a wheel does: up from the bottom, it stops following it.
     pub fn scroll_by(&self, distance: f32) {
         if distance < 0. {
