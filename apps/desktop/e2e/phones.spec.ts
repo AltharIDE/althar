@@ -34,7 +34,10 @@ const shoot = async (page: Page, name: string) => {
   await page.screenshot({ path: `test-results/phones/${name}.png`, scale: 'css' })
 }
 
-test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and takes it off', async () => {
+/** This computer as the window names it where the spec runs. */
+const THIS = process.platform === 'darwin' ? 'This Mac' : process.platform === 'win32' ? 'This PC' : 'This computer'
+
+test('pairs a phone with this computer from the workspaces menu, over HTTPS, and takes it off', async () => {
   mkdirSync('test-results/phones', { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const port = await freePort()
@@ -44,10 +47,10 @@ test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and take
     const openPairing = async () => {
       await page.getByRole('button', { name: 'Computers', exact: true }).click()
       await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
-      return page.getByRole('dialog', { name: 'Pair a phone with This Mac' })
+      return page.getByRole('dialog', { name: `Pair a phone with ${THIS}` })
     }
     let dialog = await openPairing()
-    await expect(dialog.getByText('Let phones in to This Mac')).toBeVisible()
+    await expect(dialog.getByText(`Let phones in to ${THIS}`)).toBeVisible()
     await shoot(page, '1-closed')
     await dialog.getByRole('button', { name: 'Let phones in' }).click()
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()
@@ -80,8 +83,8 @@ test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and take
 
     // Again, from Settings' own Pair a phone…: a new code at once, the phone listed under it, and Remove takes it off.
     await phones.getByRole('button', { name: 'Pair a phone…' }).click()
-    // Settings names the workspace by the device it's on: This Mac, or This computer on Linux and Windows.
-    dialog = page.getByRole('dialog', { name: /^Pair a phone with This (Mac|computer)$/ })
+    // Settings names the workspace by the device it's on, as the menu does.
+    dialog = page.getByRole('dialog', { name: `Pair a phone with ${THIS}` })
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()
     await expect(dialog.getByText('Paired with a code')).toBeVisible()
     await dialog.getByText('iPhone', { exact: true }).hover()
