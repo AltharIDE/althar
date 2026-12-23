@@ -2,6 +2,7 @@
 //! items `useConversation` gives): each item the store holds read once for its object, the words its agent is saying and
 //! what its commands print, heard while it shows and held apart from its items.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,7 +15,6 @@ use althar_contract::{
 };
 use althar_store::screens::Thread;
 use althar_store::store::Shown as Kept;
-use futures_lite::FutureExt as _;
 
 use super::model::{Conversation, Head};
 use crate::model::Scope;
@@ -83,10 +83,11 @@ pub fn session_of(session: Option<&SessionSummary>) -> Option<Session<'_>> {
     })
 }
 
-/// A thread's items as the contract has them, each read once for its object.
+/// A thread's items as the contract has them, each read once for its object: `made` says of which it was, and where it
+/// is among `all`, none where it couldn't be read.
 #[derive(Default)]
 struct Items {
-    made: HashMap<String, (Kept, Option<ThreadItem>)>,
+    made: HashMap<String, (Kept, Option<usize>)>,
     of: Option<Arc<Thread>>,
     all: Rc<Vec<ThreadItem>>,
 }
@@ -96,20 +97,28 @@ impl Items {
         if self.of.as_ref().is_some_and(|was| Arc::ptr_eq(was, thread)) {
             return false;
         }
+        // Moved where no one holds those read before still, so a long thread is never kept twice.
+        let (mut held, shown) = match Rc::try_unwrap(std::mem::take(&mut self.all)) {
+            Ok(items) => (
+                items.into_iter().map(Some).collect::<Vec<_>>(),
+                Rc::default(),
+            ),
+            Err(items) => (Vec::new(), items),
+        };
         let mut made = HashMap::with_capacity(thread.items.len());
-        let mut all = Vec::with_capacity(thread.items.len());
+        let mut all: Vec<ThreadItem> = Vec::with_capacity(thread.items.len());
         for object in &thread.items {
-            let kept = match self.made.remove(object.id()) {
-                Some(kept) if Arc::ptr_eq(&kept.0, object) => kept,
-                _ => {
-                    let item = object
-                        .item()
-                        .and_then(|item| serde_json::from_value(item.clone()).ok());
-                    (object.clone(), item)
-                }
+            let item = match self.made.remove(object.id()) {
+                Some((of, at)) if Arc::ptr_eq(&of, object) => at.and_then(|at| {
+                    (held.get_mut(at).and_then(Option::take)).or_else(|| shown.get(at).cloned())
+                }),
+                _ => object
+                    .item()
+                    .and_then(|item| serde_json::from_value(item.clone()).ok()),
             };
-            all.extend(kept.1.clone());
-            made.insert(object.id().to_owned(), kept);
+            let at = item.is_some().then_some(all.len());
+            all.extend(item);
+            made.insert(object.id().to_owned(), (object.clone(), at));
         }
         self.made = made;
         self.all = Rc::new(all);
@@ -140,7 +149,7 @@ pub struct LiveThread {
     /// Its items as last shown, for what took the place of the window's own copies since.
     followed: RefCell<Rc<Vec<ThreadItem>>>,
     /// What was sent waits for a session to read it, and is in the queue again where none comes.
-    unstarted: RefCell<UnstartedSend>,
+    unstarted: RefCell<Option<UnstartedSend>>,
     /// The moves of those it put back, not let go of yet.
     released: Rc<RefCell<Vec<String>>>,
 }
@@ -171,23 +180,10 @@ impl LiveThread {
                 }
             })
         };
-        let released: Rc<RefCell<Vec<String>>> = Rc::default();
-        let unstarted = {
-            let (released, scope) = (released.clone(), scope.clone());
-            // The store hears each change as it is made: there is nothing to read again first.
-            UnstartedSend::new(
-                &scope.clone(),
-                || async {}.boxed_local(),
-                move |moves| {
-                    released.borrow_mut().extend(moves);
-                    scope.changed();
-                },
-            )
-        };
         LiveThread {
             followed: RefCell::default(),
-            unstarted: RefCell::new(unstarted),
-            released,
+            unstarted: RefCell::default(),
+            released: Rc::default(),
             thread_id: thread_id.to_owned(),
             scope: scope.clone(),
             items: RefCell::default(),
@@ -286,15 +282,44 @@ impl LiveThread {
     }
 
     /// What the store's items say of what was sent: its copy took the window's place, or no session came to read it.
-    fn follow(&self, absent: bool, items: &Rc<Vec<ThreadItem>>, sendings: &mut Sendings) {
+    fn follow<S: Head>(
+        &self,
+        conversation: &Conversation<S>,
+        items: &Rc<Vec<ThreadItem>>,
+        sendings: &mut Sendings,
+    ) {
         let was = self.followed.replace(items.clone());
         if !Rc::ptr_eq(&was, items) {
             sendings.followed(&was, items);
         }
-        sendings.release(&self.released.take());
+        let absent = conversation.session_absent();
+        // Read again, its head may have the session that was waited for.
+        let released = self.released.take();
+        if absent {
+            sendings.release(&released);
+        }
         let mut unstarted = self.unstarted.borrow_mut();
-        if sendings.reads() || unstarted.waits() {
-            unstarted.see(absent, items, sendings);
+        if !sendings.reads() && unstarted.is_none() {
+            return;
+        }
+        (unstarted.get_or_insert_with(|| {
+            let (head, released, scope) = (
+                conversation.clone(),
+                self.released.clone(),
+                self.scope.clone(),
+            );
+            UnstartedSend::new(
+                &self.scope,
+                move || head.read_head(),
+                move |moves| {
+                    released.borrow_mut().extend(moves);
+                    scope.changed();
+                },
+            )
+        }))
+        .see(absent, items, sendings);
+        if !sendings.reads() {
+            *unstarted = None;
         }
     }
 
@@ -306,12 +331,12 @@ impl LiveThread {
         sendings: &mut Sendings,
     ) -> Rc<Vec<ThreadItem>> {
         let items = self.items();
-        self.follow(conversation.session_absent(), &items, sendings);
-        let items = own
-            .map(|own| with_heads_own(sendings, &items, own))
-            .filter(|with| with.len() != items.len())
-            .map(Rc::new)
-            .unwrap_or(items);
+        self.follow(conversation, &items, sendings);
+        let with = own.and_then(|own| match with_heads_own(sendings, &items, own) {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(with) => Some(Rc::new(with)),
+        });
+        let items = with.unwrap_or(items);
         if !items.iter().any(|item| conversation.withdrawn(id_of(item))) {
             return items;
         }

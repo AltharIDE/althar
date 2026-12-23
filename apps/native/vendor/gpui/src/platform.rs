@@ -640,6 +640,12 @@ pub trait Platform: 'static {
 
     fn should_auto_hide_scrollbars(&self) -> bool;
 
+    /// Whether a click in a scrollbar's track goes to the spot clicked, rather than a page towards it: a setting of
+    /// macOS's alone.
+    fn scrollbars_jump(&self) -> bool {
+        false
+    }
+
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn write_to_clipboard(&self, item: ClipboardItem);
 

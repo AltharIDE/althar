@@ -17,8 +17,8 @@ use althar_tokens::{
     motion::{SpringEasing, spring_easing},
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, SharedString, Styled, Window,
+    AnyElement, App, Bounds, Element, ElementId, Global, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, SharedString, Styled, Window, WindowId,
 };
 
 use super::{Timing, Transform, moved};
@@ -81,6 +81,24 @@ struct Coming {
 #[derive(Default)]
 struct Kept {
     coming: Option<Coming>,
+    /// The opening of the window they last arrived in.
+    opened: Option<Instant>,
+}
+
+/// The windows opening onto what they show, and since when ([`opens`]).
+#[derive(Default)]
+struct Openings(HashMap<WindowId, Instant>);
+
+impl Global for Openings {}
+
+/// How long after its window opened something drawn may still take part.
+const OPENING: Duration = Duration::from_millis(100);
+
+/// The window opens onto what it shows now, whose pieces arrive (screens/Launch).
+pub fn opens(window: &Window, cx: &mut App) {
+    let now = cx.background_executor().now();
+    let id = window.window_handle().window_id();
+    cx.default_global::<Openings>().0.insert(id, now);
 }
 
 /// This frame's arrivals: none where nothing arrives.
@@ -90,15 +108,22 @@ pub struct Arrives {
     coming: Option<Coming>,
 }
 
-/// The pieces of `id`, which begin to arrive in the frame that says they `come`.
+/// The pieces of `id`, which begin to arrive in the frame that says they `come`, or as their window opens.
 pub fn arrives(id: impl Into<ElementId>, come: bool, window: &mut Window, cx: &mut App) -> Arrives {
     let now = cx.background_executor().now();
     let reduced = cx.reduce_motion();
     let kept = window.use_keyed_state(id.into(), cx, |_, _| Kept::default());
+    let opening = (cx.try_global::<Openings>())
+        .and_then(|all| all.0.get(&window.window_handle().window_id()).copied())
+        .filter(|at| now.saturating_duration_since(*at) < OPENING);
     let coming = kept.update(cx, |kept, _| {
-        if come && !reduced {
+        let opens = opening.is_some() && kept.opened != opening;
+        if opens {
+            kept.opened = opening;
+        }
+        if (come || opens) && !reduced {
             kept.coming = Some(Coming {
-                began: now,
+                began: opening.filter(|_| opens).unwrap_or(now),
                 spring: Rc::new(spring()),
                 within: Rc::default(),
                 delays: Rc::default(),

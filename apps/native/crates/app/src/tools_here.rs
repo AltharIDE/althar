@@ -131,7 +131,16 @@ impl ToolsHere for AppToolsHere {
                 })
             };
             let runtime = workspace.runtime().clone();
+            // The connection gone, what waits on it won't be answered.
+            let (gone, on, of) = (signal.clone(), Rc::downgrade(&workspaces), id.clone());
+            let hears = workspaces.subscribe(move |id| {
+                let open = |on: Rc<Workspaces>| on.connected(id).is_some_and(|link| link.is_open());
+                if id == of && !on.upgrade().is_some_and(open) {
+                    gone.abort();
+                }
+            });
             let failed = add_to(open, &runtime, &chosen, &agents, &signal, ADD_WITHIN).await;
+            workspaces.unsubscribe(hears);
             ServersAdded {
                 cancelled: false,
                 failed,
@@ -142,14 +151,15 @@ impl ToolsHere for AppToolsHere {
 
     fn skills(&self) -> BoxedLocal<Vec<OwnSkill>> {
         let (services, cx) = (self.services.clone(), self.cx.clone());
+        let log = services.clone();
         async move {
             let Some(said) = own(services, OwnTools::Skills, &cx).await else {
                 return Vec::new();
             };
             own_skills_in(&said).unwrap_or_else(|| {
-                eprintln!(
-                    "this computer's skills came in a shape they never have: none are offered"
-                );
+                let line =
+                    "This computer’s skills came in a shape they never have: none are offered.";
+                log.log().warn(line, &[]);
                 Vec::new()
             })
         }

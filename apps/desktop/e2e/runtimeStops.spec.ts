@@ -29,3 +29,22 @@ test('a runtime that keeps stopping is said, and Althar quits', async () => {
     await app.close()
   }
 })
+
+test('said with no window open, in one opened for it', async () => {
+  test.skip(appKind() === 'electron', 'the box is the system’s, and holds the app until somebody presses it')
+  const app = await launch(mkdtempSync(join(tmpdir(), 'althar-e2e-')), { ALTHAR_FAKE_TRAY: '1' })
+  try {
+    for (let times = 0; times < 3; times++) await app.crashRuntime()
+    const pid = await app.runtimePid()
+    if (pid === undefined) throw new Error('No runtime runs')
+    await app.window.close()
+    process.kill(pid, 'SIGKILL')
+    const page = await app.windowAgain()
+    const said = page.getByRole('dialog', { name: 'Althar stopped' })
+    await expect(said).toContainText('runtime keeps stopping')
+    await said.getByRole('button', { name: 'OK' }).click()
+    await app.ended()
+  } finally {
+    await app.close()
+  }
+})
