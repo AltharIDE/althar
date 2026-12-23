@@ -1,30 +1,34 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 13:12:55 +0000
+Date: Wed, 23 Dec 2026 13:33:20 +0000
 Subject: [PATCH] A small drawing's strokes cover their pixels as Chromium's do
 
 tiny-skia puts an edge to a quarter of a pixel, where Skia works out how much of each pixel it covers. An icon's stroke is
-1.25 pixels wide with its edges at eighths, and was drawn as 1: fainter than the web's. An SVG with strokes, no larger than
-an icon, is drawn four times as large each way and averaged; what is kept of it is as large as before. One of fills alone
-is drawn as it was: Chromium draws the small dots of a mark a little lighter than they are, as tiny-skia does.
+1.25 pixels wide with its edges at eighths, and was drawn as 1: fainter than the web's. An SVG no larger than an icon, its
+strokes all wider than a pixel, is drawn four times as large each way and averaged; what is kept of it is as large as
+before. A stroke a pixel wide or less is a hairline to both, and fills alone are drawn as they were: Chromium draws a mark's
+small dots a little lighter than they are, as tiny-skia does.
 ---
- gpui/src/svg_renderer.rs | 81 +++++++++++++++++++++++++++++++++++++---
- 1 file changed, 76 insertions(+), 5 deletions(-)
+ gpui/src/svg_renderer.rs | 100 +++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 95 insertions(+), 5 deletions(-)
 
 diff --git a/gpui/src/svg_renderer.rs b/gpui/src/svg_renderer.rs
-index 36f07f3..e679702 100644
+index 36f07f3..c9057a5 100644
 --- a/gpui/src/svg_renderer.rs
 +++ b/gpui/src/svg_renderer.rs
-@@ -398,18 +398,63 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
+@@ -398,18 +398,70 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
      width *= scale;
      height *= scale;
  
 -    // Render the SVG to a pixmap with the specified width and height.
 -    let mut pixmap = resvg::tiny_skia::Pixmap::new(width as u32, height as u32)
 +    // Render the SVG to a pixmap with the specified width and height: a small one with strokes several times larger, for
-+    // how much of each pixel their edges cover.
++    // how much of each pixel their edges cover. Not where one is a pixel wide or less, which both Skia and tiny-skia draw
++    // as a hairline; nor fills alone: Chromium draws a mark's small dots a little lighter than they are, as tiny-skia does.
 +    let (wide, tall) = (width as u32, height as u32);
-+    let finer = match wide.saturating_mul(tall) <= SMALL_AREA && has_strokes(tree.root()) {
++    let larger = (width / svg_size.width()).min(height / svg_size.height());
++    let wider = || thinnest_stroke(tree.root()).is_some_and(|thinnest| thinnest * larger > 1.);
++    let finer = match wide.saturating_mul(tall) <= SMALL_AREA && wider() {
 +        true => FINER,
 +        false => 1,
 +    };
@@ -47,14 +51,18 @@ index 36f07f3..e679702 100644
 +    }
 +}
 +
-+/// Whether anything in `group` is stroked. Chromium draws a stroke's edges exactly, but small round fills, as a dotted
-+/// mark's, a little lighter than they are, as tiny-skia has them.
-+fn has_strokes(group: &usvg::Group) -> bool {
-+    group.children().iter().any(|node| match node {
-+        usvg::Node::Group(group) => has_strokes(group),
-+        usvg::Node::Path(path) => path.stroke().is_some(),
-+        _ => false,
-+    })
++/// The width of the thinnest stroke in `group`, as large as it says it is; `None` where nothing in it is stroked.
++fn thinnest_stroke(group: &usvg::Group) -> Option<f32> {
++    let width = |node: &usvg::Node| match node {
++        usvg::Node::Group(group) => thinnest_stroke(group),
++        usvg::Node::Path(path) => {
++            let (across, down) = path.abs_transform().get_scale();
++            path.stroke()
++                .map(|stroke| stroke.width().get() * across.min(down))
++        }
++        _ => None,
++    };
++    group.children().iter().filter_map(width).reduce(f32::min)
 +}
 +
 +/// How many times larger each way a stroked SVG no larger than [`SMALL_AREA`] is drawn, then averaged. tiny-skia places an edge
@@ -84,7 +92,7 @@ index 36f07f3..e679702 100644
  }
  
  const MAX_OWNED_FONT_BYTES: u64 = 64 * 1024 * 1024;
-@@ -837,6 +882,32 @@ mod tests {
+@@ -837,6 +889,44 @@ mod tests {
              .expect("SVG with mixed-font text should parse");
      }
  
@@ -92,7 +100,7 @@ index 36f07f3..e679702 100644
 +    #[test]
 +    fn a_thin_stroke_is_as_wide_as_it_is() -> Result<()> {
 +        let renderer = SvgRenderer::new(Arc::new(()));
-+        for (left, wide) in [(1.125, 1.25), (4., 1.25), (4.3, 1.25), (4.1, 0.7)] {
++        for (left, wide) in [(1.125, 1.25), (4., 1.25), (4.3, 1.25)] {
 +            // On an icon's grid of 24.
 +            let svg = format!(
 +                "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'>\
@@ -111,6 +119,18 @@ index 36f07f3..e679702 100644
 +                "{ink} pixels of {wide} at {left}"
 +            );
 +        }
++        Ok(())
++    }
++
++    /// A stroke no wider than a pixel stays a hairline: along a diagonal, one pixel to a row, as Skia draws it.
++    #[test]
++    fn a_hairline_stays_one() -> Result<()> {
++        let renderer = SvgRenderer::new(Arc::new(()));
++        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>\
++                   <path d='M0 0L10 10' stroke='black'/></svg>";
++        let pixmap = renderer.render_pixmap(svg.as_bytes(), SvgSize::ScaleFactor(1.))?;
++        let row = &pixmap.pixels()[5 * 10..6 * 10];
++        assert_eq!(row.iter().filter(|pixel| pixel.alpha() > 0).count(), 1);
 +        Ok(())
 +    }
 +
