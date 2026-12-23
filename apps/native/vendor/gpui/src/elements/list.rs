@@ -1796,7 +1796,8 @@ impl Element for List {
             {
                 let new_items = SumTree::from_iter(
                     state.items.iter().map(|item| ListItem::Unmeasured {
-                        size_hint: None,
+                        // As tall as it was, until it is laid out at the new width: nearer than the items' average.
+                        size_hint: item.size_hint(),
                         focus_handle: item.focus_handle(),
                     }),
                     (),
@@ -2712,6 +2713,14 @@ mod test {
         draw(cx);
         assert_eq!(state.max_offset_for_scrollbar().y, px(810.));
         assert_eq!(state.logical_scroll_top().item_ix, 16);
+        // At another width it stands as tall as it was, not as tall as the items are on average.
+        first.set(400.);
+        state.measure_again([0]);
+        draw(cx);
+        cx.draw(point(px(0.), px(0.)), size(px(120.), px(200.)), |_, _| {
+            view.clone().into_any_element()
+        });
+        assert_eq!(state.max_offset_for_scrollbar().y, px(1150.));
         // Gone since it was said to have changed, it is no other's to be measured.
         state.measure_again([19]);
         state.splice(18..20, 0);
