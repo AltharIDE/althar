@@ -271,6 +271,13 @@ struct ClippedVertex {
     unit_vertex: vec2<f32>,
 }
 
+// The whole pixels a box touches: one with round corners or a border covers its share of those its edges fall in, the
+// ones whose middles are outside it among them.
+fn whole_pixels(bounds: Bounds) -> Bounds {
+    let origin = floor(bounds.origin);
+    return Bounds(origin, ceil(bounds.origin + bounds.size) - origin);
+}
+
 fn clip_to_mask(unit_vertex: vec2<f32>, bounds: Bounds, mask: Bounds) -> ClippedVertex {
     let origin = max(bounds.origin, mask.origin);
     let corner = min(bounds.origin + bounds.size, mask.origin + mask.size);
@@ -663,7 +670,11 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     }
 
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    let clipped = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
+    var drawn = quad.bounds;
+    if (is_shaped(quad)) {
+        drawn = whole_pixels(drawn);
+    }
+    let clipped = clip_to_mask(unit_vertex, drawn, quad.content_mask);
     out.position = to_device_position_impl(clipped.position);
     out.position.z = quad_depth(instance_id);
 
