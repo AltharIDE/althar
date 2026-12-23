@@ -83,6 +83,8 @@ const LOOK = 100
 const STILL = 100
 const STILL_FOR = 2
 const STILL_LOOKS = 20
+/** How often a part that comes to rest out of sight is scrolled to again before it is pressed where it is. */
+const TRIES = 3
 
 /** How many Tab stops `focus` walks before it gives up on reaching a part. */
 const STOPS = 80
@@ -509,20 +511,30 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
       const middle = async (timeout?: number) => {
         // Scrolled to where what scrolls it hides it, as Playwright scrolls to what it presses.
-        const laid = await tree()
-        const [there, ...others] = resolve(laid, steps)
-        if (there !== undefined && others.length === 0 && (visibleOf(there) ? !middleShows(laid, there) : scrolledOut(laid, there)))
-          await toView(steps)
-        const seen = async () => boundsOf((await one(steps, true, timeout)).found)
-        let box = await seen()
-        for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
-          await sleep(STILL)
-          const next = await seen()
-          const still = next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height
-          kept = still ? kept + 1 : 0
-          box = next
+        const shown = async () => {
+          const laid = await tree()
+          const [there, ...others] = resolve(laid, steps)
+          if (there === undefined || others.length > 0) return
+          if (visibleOf(there) ? !middleShows(laid, there) : scrolledOut(laid, there)) await toView(steps)
         }
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        const seen = async () => {
+          const { found, tree: now } = await one(steps, true, timeout)
+          return { box: boundsOf(found), shows: middleShows(now, found) }
+        }
+        for (let tries = 1; ; tries++) {
+          await shown()
+          let at = await seen()
+          for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
+            await sleep(STILL)
+            const next = await seen()
+            const [was, is] = [at.box, next.box]
+            const still = is.x === was.x && is.y === was.y && is.width === was.width && is.height === was.height
+            kept = still ? kept + 1 : 0
+            at = next
+          }
+          // What it is in may have moved it under something as it came to rest, as a thread still settling does: again.
+          if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2 }
+        }
       }
       const click = async (options?: { readonly timeout?: number; readonly trial?: boolean }) => {
         const at = await middle(options?.timeout)

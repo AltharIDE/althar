@@ -1459,3 +1459,47 @@ mod quoted {
         assert_eq!(value(&log), "");
     }
 }
+
+/// One composer takes another's place with the person in it, and a key pressed before the window has drawn that goes to
+/// the one drawn: the window draws, then gives the key out.
+#[test]
+fn a_key_pressed_as_a_composer_takes_anothers_place_goes_to_it() {
+    let mut app = app();
+    let second = Rc::new(std::cell::Cell::new(false));
+    let asked = Rc::new(std::cell::Cell::new(false));
+    let submitted: Rc<RefCell<Vec<String>>> = Rc::default();
+    let cx = open(&mut app, {
+        let (second, asked, submitted) = (second.clone(), asked.clone(), submitted.clone());
+        move |_, _| {
+            let id = match second.get() {
+                true => "second",
+                false => "first",
+            };
+            let (asked, submitted) = (asked.clone(), submitted.clone());
+            let props = ComposerProps {
+                value: "Make it calmer".into(),
+                placeholder: "Ask about it".into(),
+                ..ComposerProps::default()
+            };
+            Composer::new(id, props)
+                .handlers(ComposerHandlers {
+                    on_submit: Some(Rc::new(move |words, _, _| {
+                        submitted.borrow_mut().push(format!("{id}: {words}"));
+                    })),
+                    ..ComposerHandlers::default()
+                })
+                .takes_focus(move || asked.take().then_some(None))
+                .into_any_element()
+        }
+    });
+    focus(cx);
+    second.set(true);
+    asked.set(true);
+    cx.update(|window, cx| {
+        window.refresh();
+        let enter = gpui_kit::Keystroke::parse("enter").expect("a key");
+        window.dispatch_keystroke(enter, cx);
+    });
+    frame(cx);
+    assert_eq!(*submitted.borrow(), ["second: Make it calmer"]);
+}

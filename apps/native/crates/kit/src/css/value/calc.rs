@@ -2,6 +2,8 @@
 //! written, kept as so much px, so many em, so many line heights and so much of the containing block until what
 //! they come to can be one [`Len`].
 
+use althar_tokens::Value as Token;
+
 use super::{Len, Reading, Term, expand, length, number_in, terms};
 
 /// A sum of a number and lengths in each unit a `calc()` keeps apart.
@@ -158,6 +160,18 @@ pub(super) fn calc(inner: &str, reading: &Reading) -> Option<Len> {
 /// What a `calc()` of `inner` comes to, where that is a number.
 pub(super) fn calc_number(inner: &str, reading: &Reading) -> Option<f32> {
     sum(&expand(terms(inner), reading, 0)?, reading)?.unitless()
+}
+
+/// The level a `calc()` of a `z-index` comes to, a token's level by another's or a number.
+pub(super) fn calc_level(inner: &str, reading: &Reading) -> Option<i32> {
+    let terms: Vec<Term> = expand(terms(inner), reading, 0)?
+        .into_iter()
+        .map(|term| match term {
+            Term::Token(Token::Z(level)) => Term::Number(level as f32),
+            other => other,
+        })
+        .collect();
+    Some(sum(&terms, reading)?.unitless()?.round() as i32)
 }
 
 /// What a `calc()` of times comes to, in ms: its numbers of `var()`s by its times, as `calc(var(--i) * 90ms + 80ms)`.

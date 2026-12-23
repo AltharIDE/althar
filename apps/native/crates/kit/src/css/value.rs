@@ -432,13 +432,17 @@ impl Css {
                 self.extra.radius_inherited = true;
             }
             "font" => {
+                self.extra.fonts_inherited = true;
                 self.fonts = None;
                 self.font_size = None;
                 self.weight = None;
                 self.italic = None;
                 self.line_height = None;
             }
-            "font-family" => self.fonts = None,
+            "font-family" => {
+                self.extra.fonts_inherited = true;
+                self.fonts = None;
+            }
             "font-size" => self.font_size = None,
             "font-weight" => self.weight = None,
             "font-style" => self.italic = None,
@@ -1748,7 +1752,7 @@ impl Css {
             None => {}
         }
         if let Some(shadows) = &self.shadows {
-            style.box_shadow = Some(shadows.clone());
+            style.box_shadow = Some(back_to_front(shadows));
         }
         if let Some(backdrop) = self.backdrop {
             style.backdrop = Some(backdrop);
@@ -2688,6 +2692,11 @@ fn backdrop(terms: &[Term], reading: &Reading) -> Option<Option<BackdropFilter>>
 }
 
 /// A `box-shadow` list: tokens of shadows, or shadows written out.
+/// CSS's `box-shadow` as GPUI paints a list: CSS has its first in front, and GPUI paints each over the one before it.
+pub(super) fn back_to_front(shadows: &[BoxShadow]) -> Vec<BoxShadow> {
+    shadows.iter().rev().cloned().collect()
+}
+
 fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
     if let [Term::Ident(none)] = terms
         && none == "none"
@@ -2850,6 +2859,17 @@ mod tests {
         css
     }
 
+    /// A phone's rim: the ring named first lies over the wider one named after it, so it is painted last.
+    #[test]
+    fn paints_the_first_shadow_in_front() {
+        let css = read(&[("box-shadow", "0 0 0 6px #ffffff, 0 0 0 7px #000000")]);
+        let spreads: Vec<f32> = back_to_front(&css.shadows.unwrap())
+            .iter()
+            .map(|shadow| f32::from(shadow.spread_radius))
+            .collect();
+        assert_eq!(spreads, [7., 6.]);
+    }
+
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
     /// A side's own width is that side's alone, over what its shorthand said.
     /// A share of a mix worked out, as a project's wash says it: `calc(13% * var(--glow-strength, 1))`.
@@ -2903,6 +2923,14 @@ mod tests {
         let css = read(&[("padding-top", "30px"), ("padding-top", "calc(46% + 38px)")]);
         assert_eq!(css.padding[0], Some(Len::Px(30.)));
         assert_eq!(css.unread, ["padding-top: calc(46% + 38px)"]);
+    }
+
+    /// The drawer's level is one over what floats, as its `calc()` says.
+    #[test]
+    fn a_level_is_worked_out_from_a_tokens() {
+        let css = read(&[("z-index", "calc(var(--z-float) + 1)")]);
+        assert_eq!(css.unread, [""; 0]);
+        assert_eq!(css.extra.z_index, Some(Some(31)));
     }
 
     /// An inset, a size and a margin of `calc()` of a share and px hold both, and a size may be its content's.
@@ -3237,6 +3265,10 @@ mod tests {
         assert_eq!(dropped.shadows, boxed.shadows);
         let inherits = read(&[("border-radius", "4px"), ("border-radius", "inherit")]);
         assert!(inherits.extra.radius_inherited && inherits.radius == [None; 4]);
+        // Code that inherits its font isn't set in a browser's monospace.
+        assert!(read(&[("font", "inherit")]).extra.fonts_inherited);
+        assert!(read(&[("font-family", "inherit")]).extra.fonts_inherited);
+        assert!(!read(&[("font-size", "inherit")]).extra.fonts_inherited);
         let own = read(&[("border-radius", "inherit"), ("border-radius", "4px")]);
         assert!(!own.extra.radius_inherited);
     }

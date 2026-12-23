@@ -26,12 +26,13 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    AnyView, App, AppContext, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    Render, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Task,
     TestSupportExt, Window, WindowId, div, px,
 };
 
+use althar_kit_screens::Launch;
 use althar_kit_screens::not_open::{
     ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt,
 };
@@ -180,6 +181,8 @@ struct Welcomed {
 }
 
 pub struct WindowView {
+    /// It opens under the light and the mark, and hasn't yet been kept from it.
+    launches: bool,
     /// The workspace it is a window on, whose tabs and places it keeps: this computer's (`HERE`), or a saved one.
     on: String,
     workspaces: Rc<Workspaces>,
@@ -298,6 +301,7 @@ impl WindowView {
             }
         });
         let mut window = WindowView {
+            launches: launches(),
             on: on.to_owned(),
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
@@ -1887,6 +1891,79 @@ pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+        let page = self.page(window, cx);
+        match self.launching(cx) {
+            Some(launch) => page.relative().child(launch),
+            None => page,
+        }
+    }
+}
+
+/// Whether a window opens under the light and the mark: always, but in an app the end-to-end specs drive, where one that
+/// is about it asks for it (`ALTHAR_LAUNCH=play`) and the rest go straight to what they are about.
+fn launches() -> bool {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("ALTHAR_DRIVER").is_some() {
+        return std::env::var("ALTHAR_LAUNCH").is_ok_and(|asked| asked == "play");
+    }
+    true
+}
+
+/// How far the window's opening is: what it opens onto is waited for, is there, or can't be shown.
+enum Opens {
+    Waits,
+    Ready,
+    /// A page says why it doesn't open, which nothing plays over.
+    Says,
+}
+
+impl WindowView {
+    fn opens(&self, workspace: &str, cx: &App) -> Opens {
+        let live = self.lives.contains_key(workspace);
+        let apart = || {
+            let end = self.bar_ends.get(workspace);
+            end.is_some_and(|(end, _)| end.read(cx).versions_apart().is_some())
+        };
+        match self.workspaces.standing(workspace) {
+            Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
+                if live =>
+            {
+                match apart() {
+                    true => Opens::Says,
+                    false => Opens::Ready,
+                }
+            }
+            // A workspace elsewhere shows itself as it opens.
+            _ if workspace != HERE => Opens::Says,
+            Some(
+                Standing::Failed { .. } | Standing::Disconnected { .. } | Standing::Stopped(_),
+            ) => Opens::Says,
+            _ => Opens::Waits,
+        }
+    }
+
+    /// What the window opens under, until it has (screens/Launch): the light and the mark where there is no project yet,
+    /// and where there is something to come back to, the mark a moment.
+    fn launching(&mut self, cx: &App) -> Option<Launch> {
+        if !self.launches {
+            return None;
+        }
+        let workspace = &self.navigator.asked().workspace;
+        let ready = match self.opens(workspace, cx) {
+            Opens::Says => {
+                self.launches = false;
+                return None;
+            }
+            Opens::Ready => true,
+            Opens::Waits => false,
+        };
+        let projects = self.projects_of(workspace, cx);
+        let comes_back = projects.is_some_and(|projects| !projects.is_empty());
+        Some(Launch::new("launch").ready(ready).quick(comes_back))
+    }
+
+    /// All the window shows.
+    fn page(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> Stateful<Div> {
         #[cfg(feature = "test-hooks")]
         DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.drawn_in = Some(window.window_handle().window_id());

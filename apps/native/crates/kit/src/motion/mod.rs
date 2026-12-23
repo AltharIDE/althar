@@ -22,6 +22,7 @@
 //! at once, and what comes and goes only fades.
 
 pub mod arrivals;
+pub mod arrive;
 pub mod beat;
 pub mod edge_morph;
 pub mod leave_behind;

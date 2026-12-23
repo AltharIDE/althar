@@ -55,6 +55,7 @@ mod task_folders;
 mod tools_here;
 mod tray;
 mod tunnels;
+mod unstarted;
 mod updating;
 mod window_host;
 mod windows;
@@ -79,7 +80,9 @@ use althar_shell::preferences::language::{put_language_in_use, saved_language, s
 use althar_shell::preferences::read_app_preferences;
 use althar_shell::preferences::{AccentSource, Appearance};
 use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
-use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
+use althar_shell::runtime::{
+    AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
+};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
@@ -96,7 +99,7 @@ use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, WindowView};
 use althar_words::{dates, words};
 use futures_lite::future::{BoxedLocal, FutureExt as _};
-use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity};
+use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity, PromptButton, PromptLevel};
 
 use edge::{Edge, EdgeDoes};
 use elsewhere::Elsewhere;
@@ -130,6 +133,11 @@ fn main() {
     let started = Instant::now();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     give_back_what_is_freed();
+    // SAFETY: nothing else runs yet.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        althar_shell::system::graphics::load_only_its_drivers()
+    };
     #[cfg(feature = "test-hooks")]
     hooks::fix_clock();
     let places = Places::here();
@@ -223,6 +231,10 @@ fn main() {
         Ok(started) => started,
         Err(error) => {
             eprintln!("Althar's runtime didn't start: {error}");
+            let why = error.to_string();
+            let log = services.log();
+            log.error("Runtime can't be started", &[("reason", why.into())]);
+            unstarted::say();
             std::process::exit(1);
         }
     };
@@ -350,11 +362,7 @@ fn main() {
         // The pictures the window draws, by addresses of Althar's own.
         let sent = pictures::Sent::default();
         let saved_in = elsewhere.clone();
-        let identity = move |id: &str| {
-            let saved = saved_in.controller().list().ok()?;
-            let one = saved.into_iter().find(|one| one.id == id)?;
-            Some(one.workspace_id)
-        };
+        let identity = move |id: &str| Some(saved_in.saved_of(id)?.workspace_id);
         let pictures = pictures::serve(
             sent.clone(),
             &data.profile,
@@ -503,7 +511,7 @@ fn main() {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(event) = heard.recv().await {
-                    cx.update(|cx| shell.here.hear(event, cx));
+                    cx.update(|cx| shell.runtime_said(event, cx));
                 }
             })
             .detach();
@@ -1014,8 +1022,7 @@ impl Shell {
         id: &str,
         cx: &AsyncApp,
     ) -> Option<Rc<dyn althar_window::host::ToolsHere>> {
-        let saved = self.elsewhere.controller().list().ok()?;
-        let one = saved.into_iter().find(|one| one.id == id)?;
+        let one = self.elsewhere.saved_of(id)?;
         Some(Rc::new(tools_here::AppToolsHere {
             id: one.id,
             name: one.name,
@@ -1104,12 +1111,9 @@ impl Shell {
             Told::Forward => self.forward(cx),
             // Settings reads both as it draws.
             Told::SystemSaid => cx.refresh_windows(),
+            // The Dock's badge, a Mac's; Linux's launcher count is attention's own.
+            Told::Badge(count) => dock::badge(count),
             Told::Waiting(count) => {
-                // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
-                dock::badge(althar_shell::attention::notify::dock_count(
-                    count,
-                    &self.services.preferences().now(),
-                ));
                 if let Some(edge) = self.edge.borrow().clone() {
                     edge.waiting(count, cx);
                 }
@@ -1171,6 +1175,55 @@ impl Shell {
         .detach();
     }
 
+    /// What the runtime's host says: this computer's workspace hears it, and what the app does of it besides.
+    fn runtime_said(self: &Rc<Shell>, event: RuntimeEvent, cx: &mut App) {
+        let gave_up = match &event {
+            RuntimeEvent::Exited {
+                next: AfterExit::GiveUp,
+                code,
+                ..
+            } => Some(*code),
+            _ => None,
+        };
+        if matches!(event, RuntimeEvent::Said(FromRuntime::RuntimeReady)) {
+            pages::look_for_settled(self.services.clone());
+        }
+        self.here.hear(event, cx);
+        if let Some(code) = gave_up {
+            self.stopped_for_good(code, cx);
+        }
+    }
+
+    /// The runtime kept stopping: Althar says so, in the window in front, or one opened to say it in, and quits
+    /// (Electron's error box, then `app.quit`).
+    fn stopped_for_good(self: &Rc<Shell>, code: Option<i32>, cx: &mut App) {
+        if self.quitting.get() {
+            return;
+        }
+        let shell = self.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            if let Some(window) = shell.window_to_ask_in(cx).await {
+                let said = words().main.app.runtime;
+                let ok = [PromptButton::ok(words().main.app.updates.ok)];
+                let detail = said.stopped(f64::from(code.unwrap_or(-1)));
+                let asked = window.update(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Critical,
+                        said.stopped_title,
+                        Some(&detail),
+                        &ok,
+                        cx,
+                    )
+                });
+                if let Ok(asked) = asked {
+                    let _ = asked.await;
+                }
+            }
+            cx.update(|cx| shell.quit(cx));
+        })
+        .detach();
+    }
+
     /// Stops the runtime as the person quitting does (every session stopped and recorded, 20 seconds at most), off the
     /// window's thread, then quits: GPUI gives what runs as it quits too little time for it. Asked again meanwhile, it
     /// waits for the first, which quits once the runtime has stopped. Nothing connecting holds the runtime: it stops
@@ -1182,6 +1235,7 @@ impl Shell {
         self.app_quit
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.services.log().info("Althar quitting", &[]);
         self.here.close();
         self.elsewhere.close();
         dictation::stop(cx);

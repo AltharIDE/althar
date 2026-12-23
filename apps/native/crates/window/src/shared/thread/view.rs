@@ -1941,18 +1941,14 @@ impl Draws {
     fn run(&self, id: &str, run: &althar_contract::RunItemContent) -> Held {
         use althar_kit_thread::run_card::{RunCard, RunCardProps, RunEnded, RunOutput};
 
-        use crate::shared::cards::run_of::RunOutput as Printed;
+        use crate::shared::cards::run_of::{RunOutput as Printed, name_of};
 
         let (console, running) = (self.cards.console(&run.launch_id), run.ended.is_none());
         let props = RunCardProps {
             r#where: run.r#where.clone().into(),
             own_thread: run.task_id.is_some() && run.task_id == self.task_id,
-            name: run.name.clone().map(Into::into),
-            command: run
-                .shown
-                .clone()
-                .unwrap_or_else(|| run.command.clone())
-                .into(),
+            name: name_of(run).map(Into::into),
+            command: run.command.clone().into(),
             url: (run.url.as_deref()).map(|url| address_of(url, run.shown.as_deref()).into()),
             ended: run.ended.as_ref().map(|ended| RunEnded {
                 code: ended.code.map(|code| code.get()),

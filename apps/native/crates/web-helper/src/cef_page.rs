@@ -1,9 +1,10 @@
 //! One page's handlers: what CEF tells the helper of a page, passed on to the window as lines, and its frames painted
 //! into the page's shared mapping.
 
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use althar_web::addresses::sign_in_of;
 use althar_web::frames::{Frames, SLOTS};
 use althar_web::protocol::{FromHelper, PageId, Purpose};
 use althar_web::tunnels::Way;
@@ -129,6 +130,11 @@ pub struct Shared {
     /// The tunnels to runs on workers the page opened, and the host Althar sent it to, while it is going there.
     pub ways: Mutex<Vec<Way>>,
     pub sent: Mutex<Option<String>>,
+    /// An agent is at work on it.
+    pub working: AtomicBool,
+    /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
+    pub setting_out: Mutex<String>,
+    pub stands_at: Mutex<String>,
 }
 
 /// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
@@ -382,6 +388,42 @@ wrap_display_handler! {
     }
 
     impl DisplayHandler {
+        /// The page's address changed: as it loads a document, and as its own script moves it within one
+        /// (`history.pushState`, a `#`), which loads nothing and no navigation is asked for.
+        fn on_address_change(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+        ) {
+            let (Some(browser), Some(frame)) = (browser, frame) else { return };
+            if frame.is_main() == 0 {
+                return;
+            }
+            let url = string(url);
+            let before = std::mem::replace(
+                &mut *self.shared.stands_at.lock().unwrap_or_else(|poison| poison.into_inner()),
+                url.clone(),
+            );
+            let loading = browser.is_loading() != 0;
+            // One that moved itself to a sign-in goes back, and the person's browser has it from where it was.
+            if self.shared.purpose == Purpose::Beside && !loading && sign_in_of(&url).is_some() {
+                if browser.can_go_back() != 0 {
+                    browser.go_back();
+                }
+                let from = if before.is_empty() { url.clone() } else { before };
+                say(&FromHelper::Outside { page: self.shared.page, url, from: Some(from) });
+                return;
+            }
+            say(&FromHelper::Address {
+                page: self.shared.page,
+                url,
+                can_back: browser.can_go_back() != 0,
+                can_forward: browser.can_go_forward() != 0,
+                loading,
+            });
+        }
+
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             say(&FromHelper::Title { page: self.shared.page, title: string(title) });
         }
@@ -485,7 +527,7 @@ wrap_life_span_handler! {
                             frame.load_url(Some(&CefString::from(url.as_str())));
                         }
                     }
-                    althar_web::guards::Verdict::SignIn(_) => say(&FromHelper::Outside { page: self.shared.page, url }),
+                    althar_web::guards::Verdict::SignIn(_) => say(&FromHelper::Outside { page: self.shared.page, url, from: None }),
                     althar_web::guards::Verdict::Refuse(refusal) => {
                         say(&FromHelper::Refused { page: self.shared.page, url, why: refusal.as_str().into(), going: false })
                     }
@@ -550,10 +592,14 @@ wrap_jsdialog_handler! {
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
-            // A leave-page dialog never shows: the page is left, as Electron's pages left it.
-            say(&FromHelper::AskedToStay { page: self.shared.page });
+            // A leave-page dialog never shows. As an agent's action leaves it, the page is left, and the agent hears so;
+            // the person's own leaving is the page's to stop, as Electron's pages had it.
+            let leaves = self.shared.purpose != Purpose::Beside || self.shared.working.load(Ordering::SeqCst);
+            if leaves {
+                say(&FromHelper::AskedToStay { page: self.shared.page });
+            }
             if let Some(callback) = callback {
-                callback.cont(1, None);
+                callback.cont(leaves.into(), None);
             }
             1
         }
