@@ -1,7 +1,7 @@
 //! Each window's slow frames and presses in main.log (Electron's `renderer/shared/window/frames.ts`, as
 //! `main/diagnostics/logs.ts` logs them): the engine says how long each took (`Window::on_took`), what took long is kept
-//! by the window's model (`Frames`), and a few go to the log at a time. A press is said with its event alone, not what it
-//! was on: an element here has no name outside a test's build.
+//! by the window's model (`Frames`), and a few go to the log at a time. A press is said with its event and the role of what
+//! it was on, never a name, which a person may have written.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,9 +19,12 @@ fn entry_of(took: Took) -> Entry {
         Took::Press {
             event,
             press,
+            on,
             lasted,
         } => Entry {
             interaction_id: Some(press),
+            // A role's own word, in small letters: `button`, `menuitem`.
+            target: on.map(|role| format!("{role:?}").to_lowercase()),
             ..Entry::new(EntryType::Event, event, ms(lasted))
         },
     }
@@ -38,6 +41,9 @@ fn logged(log: &MainLog, window: u64, said: &SlowFrames) {
         let mut fields: Vec<(&str, Field)> = vec![("kind", kind.into()), ("ms", frame.ms.into())];
         if let Some(event) = &frame.event {
             fields.push(("event", event.into()));
+        }
+        if let Some(on) = &frame.on {
+            fields.push(("on", on.into()));
         }
         fields.push(("window_id", window.into()));
         log.warn(message, &fields);
@@ -89,6 +95,7 @@ mod tests {
             entry_of(Took::Press {
                 event,
                 press: 3,
+                on: Some(gpui_kit::Role::MenuItem),
                 lasted: Duration::from_millis(lasted),
             })
         };
@@ -108,7 +115,7 @@ mod tests {
             lines,
             [
                 "level=WARN message=\"Long frame in the window\" kind=frame ms=240 window_id=7",
-                "level=WARN message=\"Slow press in the window\" kind=press ms=180 event=pointerup window_id=7",
+                "level=WARN message=\"Slow press in the window\" kind=press ms=180 event=pointerup on=menuitem window_id=7",
             ]
         );
     }

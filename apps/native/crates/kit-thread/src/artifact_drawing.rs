@@ -697,10 +697,11 @@ mod tests {
         );
         let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
         let last = dots.last().expect("the point");
-        let at = quads.last().expect("the point's").bounds;
+        // Drawn over the pixels it touches, and cut to where it falls.
+        let at = quads.last().expect("the point's").rounding.bounds;
         assert!((at.origin.x.as_f32() / scale - (10. + last.x - last.r) as f32).abs() < 0.01);
         assert!((at.size.width.as_f32() / scale - (last.r * 2.) as f32).abs() < 0.01);
-        assert!((quads.iter()).any(|quad| quad.bounds.origin.x.as_f32().fract() != 0.));
+        assert!((quads.iter()).any(|quad| quad.rounding.bounds.origin.x.as_f32().fract() != 0.));
     }
 
     #[test]

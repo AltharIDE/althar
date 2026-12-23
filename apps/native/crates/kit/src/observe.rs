@@ -574,6 +574,27 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         }
     }
 
+    /// A part kept by what it is (`key`), one of several of its name that change places.
+    fn keyed_part(self, name: &'static str, key: &str) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            // What it is painted in, as said of it, though nothing of its own moves it.
+            let said = recording::SAID.take();
+            part.said.clone_from(&said);
+            recording::SAID.set(said);
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&(name, key), &mut hasher);
+            part.kept = Some(std::hash::Hasher::finish(&hasher));
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = key;
+            self.part(name)
+        }
+    }
+
     /// A part whose component sizes it itself as it moves (a fold's row): the web, where a script sets its style, lists
     /// it wherever its size changed, though it changed at once.
     fn sized_part(self, name: &'static str) -> NamedPart<Self> {
@@ -1227,6 +1248,13 @@ mod recording {
         pub(super) dom: Option<super::DomSaid>,
     }
 
+    /// Styled as its part is, so a part named for the capture can still be styled by what wraps it (a list's item).
+    impl<E: gpui_kit::Styled> gpui_kit::Styled for Observed<E> {
+        fn style(&mut self) -> &mut gpui_kit::StyleRefinement {
+            self.inner.style()
+        }
+    }
+
     /// Which of the frame's records is this part's.
     #[derive(Clone, Copy)]
     pub enum Recorded {
@@ -1288,7 +1316,14 @@ mod recording {
                     })
                 };
                 match (&self.part, &mut self.said) {
-                    (Some(_), _) => self.own = moved(self.own),
+                    (Some(_), said) => {
+                        self.own = moved(self.own);
+                        // What is painted under it as it passes is its background, as the web's is.
+                        if let Some(behind) = behind {
+                            let said = said.get_or_insert_default();
+                            said.background = said.background.or(Some(behind));
+                        }
+                    }
                     (None, Some(said)) => {
                         said.moves = moved(said.moves);
                         said.background = said.background.or(behind);

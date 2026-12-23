@@ -3380,6 +3380,44 @@ mod tests {
         Ok(())
     }
 
+    /// A picture drawn larger than it is has its own colour at its edges, not some of what is round it in the atlas.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_picture_drawn_larger_is_whole_at_its_edges() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(4, 4);
+        let picture = gpui::RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(4, 4))]);
+        let key = gpui::AtlasKey::Image(gpui::RenderImageParams {
+            image_id: picture.id,
+            frame_index: 0,
+        });
+        let tile = PlatformHeadlessRenderer::sprite_atlas(&renderer)
+            .get_or_insert_with(key, &mut || Ok(Some((small, vec![255_u8; 64].into()))))?
+            .context("the tile")?;
+        for radius in [0., 1.] {
+            let quad = solid_quad(4., 4., 16., 16., gpui::black());
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+            scene.insert_primitive(PolychromeSprite {
+                order: 0,
+                pad: 0,
+                grayscale: false.into(),
+                opacity: 1.,
+                bounds: quad.bounds,
+                content_mask: quad.content_mask,
+                corner_radii: Corners::all(radius.into()),
+                tile,
+                rounding: Rounding::default(),
+            });
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+            for (x, y) in [(4, 12), (19, 12), (12, 4), (12, 19), (12, 12)] {
+                assert_pixel(&image, x, y, [255, 255, 255, 255]);
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     fn backdrop(x: f32, y: f32, width: f32, height: f32, blur_radius: f32) -> gpui::Backdrop {
         let quad = solid_quad(x, y, width, height, gpui::red());
