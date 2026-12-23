@@ -19,12 +19,7 @@
 //! (`althar_kit::dom::virtual_thread`, which draws its block first), and its blocks' heights for the thread opened
 //! again ([`Blocks::remembered`]).
 
-use std::{
-    any::Any,
-    cell::{Cell, RefCell},
-    collections::VecDeque,
-    rc::Rc,
-};
+use std::{any::Any, cell::RefCell, collections::VecDeque, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el, kept},
