@@ -3848,8 +3848,7 @@ impl Window {
         test,
         feature = "test-support",
         target_os = "macos",
-        target_os = "linux",
-        target_os = "freebsd"
+        target_os = "linux"
     ))]
     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
         self.platform_window

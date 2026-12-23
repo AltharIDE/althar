@@ -84,10 +84,6 @@ optional = true
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.anyhow]
 version = "1.0.86"
 
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.image]
-version = "0.25.1"
-default-features = false
-
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.as-raw-xcb-connection]
 version = "1"
 optional = true
@@ -139,6 +135,10 @@ package = "gpui_util"
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.http_client]
 version = "=0.3.0"
 package = "gpui_http_client"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.image]
+version = "0.25.1"
+default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.libc]
 version = "0.2"

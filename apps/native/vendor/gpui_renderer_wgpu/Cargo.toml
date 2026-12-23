@@ -29,13 +29,11 @@ resolver = "2"
 [features]
 bench-support = [
     "gpui/bench-support",
-    "dep:image",
 ]
 default = []
 font-kit = ["dep:font-kit"]
 test-support = [
     "gpui/test-support",
-    "dep:image",
 ]
 
 [lib]
@@ -94,7 +92,6 @@ features = [
     "tiff",
     "webp",
 ]
-optional = true
 default-features = false
 
 [dependencies.itertools]

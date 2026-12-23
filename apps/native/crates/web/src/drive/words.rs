@@ -147,6 +147,17 @@ pub enum DialogType {
     Prompt,
 }
 
+impl DialogType {
+    /// The name DevTools and the helper say it by.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            DialogType::Alert => "alert",
+            DialogType::Confirm => "confirm",
+            DialogType::Prompt => "prompt",
+        }
+    }
+}
+
 /// A dialog the page opened: an alert, a confirm or a prompt, which holds everything in the page until it is answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageDialog {

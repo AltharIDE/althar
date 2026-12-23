@@ -60,8 +60,7 @@ use gpui_util::collections::FxHashMap;
     feature = "test-support",
     feature = "bench-support",
     target_os = "macos",
-    target_os = "linux",
-    target_os = "freebsd"
+    target_os = "linux"
 ))]
 use image::RgbaImage;
 use image::{DynamicImage, Frame};
@@ -1585,8 +1584,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         test,
         feature = "test-support",
         target_os = "macos",
-        target_os = "linux",
-        target_os = "freebsd"
+        target_os = "linux"
     ))]
     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
         anyhow::bail!("render_to_image not implemented for this platform")
