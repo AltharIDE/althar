@@ -420,6 +420,7 @@ impl ReviewDraft {
                     .on(div()
                         .id(named(&self.id, "open"))
                         .role(Role::Link)
+                        .tab_index(0)
                         .aria_label(format!("{open} {}", t.new_tab))
                         .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                     .observed()

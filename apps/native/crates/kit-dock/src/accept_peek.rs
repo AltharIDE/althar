@@ -184,6 +184,7 @@ impl RenderOnce for AcceptPeek {
                     .on(div()
                         .id((id.clone(), "host"))
                         .role(Role::Link)
+                        .tab_index(0)
                         .aria_label(open_on.clone())
                         .on_click(move |_, _, cx| althar_kit::links::open(&link, cx)))
                     .observed()

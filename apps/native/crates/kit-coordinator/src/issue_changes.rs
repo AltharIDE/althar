@@ -154,6 +154,7 @@ fn link(id: ElementId, classes: &'static str, url: String, words_of: SharedStrin
         .on(div()
             .id(id)
             .role(Role::Link)
+            .tab_index(0)
             .aria_label(name)
             .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
         .observed()
