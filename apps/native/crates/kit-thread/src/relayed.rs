@@ -134,7 +134,7 @@ impl IntoEl for Relayed {
         el(&STYLES, "relayed")
             .child(el(&STYLES, "from").tag("p").text(t.from))
             .child(
-                within_share(el(&STYLES, "bubble"), (id.clone(), "bubble"), None)
+                within_share(el(&STYLES, "bubble"), (id.clone(), "bubble"), None, false)
                     .child(
                         el(&STYLES, "mark")
                             .tag("span")
