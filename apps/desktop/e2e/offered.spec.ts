@@ -82,7 +82,10 @@ test('keeps a task’s parts as a preset from its card, and says what didn’t c
     app = await launch(home)
     const page = app.window
     const talk = page.getByRole('region', { name: 'Conversation' })
-    await page.getByRole('navigation', { name: 'Projects' }).getByRole('button').first().click()
+    await page
+      .getByRole('navigation', { name: 'Projects' })
+      .getByRole('button', { name: /^kestrel/ })
+      .click()
 
     // What didn't come in: each by name and why, and Try again, said under way or done from the press.
     await expect(talk.getByText('Not everything picked from other tools came in.')).toBeVisible()
