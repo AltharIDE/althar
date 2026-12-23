@@ -97,7 +97,7 @@ index 9d46e7e..67191d9 100644
  
          let mut autoscroll = true;
 diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
-index da2443c..0582e25 100644
+index 2a8d77f..6d10814 100644
 --- a/gpui/src/elements/scrollbars.rs
 +++ b/gpui/src/elements/scrollbars.rs
 @@ -154,8 +154,9 @@ const STAYS: Duration = Duration::from_millis(500);
@@ -242,7 +242,7 @@ index da2443c..0582e25 100644
          if look == ScrollbarLook::Overlay {
              let holds = kept.hold.as_ref().is_some_and(|hold| hold.axis == axis);
              let shown = match axis {
-@@ -1815,7 +1822,8 @@ mod tests {
+@@ -1816,7 +1823,8 @@ mod tests {
              track: hsla(0., 0., 0., 0.),
          };
          let bounds = Bounds::new(point(px(200.) - thick, px(0.)), size(thick, px(200.)));
@@ -345,19 +345,19 @@ index 820a2db..d4495a4 100644
              .flatten()
      }
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index dc60eaa..c665670 100644
+index 555b898..7171132 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1756,6 +1756,8 @@ pub struct Window {
      mouse_hit_test: HitTest,
-     modifiers: Modifiers,
+     pub(crate) modifiers: Modifiers,
      capslock: Capslock,
 +    /// How far all of it is zoomed ([`Window::set_page_zoom`]); in `scale_factor` already.
 +    page_zoom: f32,
      scale_factor: f32,
      pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
      appearance: WindowAppearance,
-@@ -2981,7 +2983,10 @@ impl Window {
+@@ -2983,7 +2985,10 @@ impl Window {
              let mut cx = cx.to_async();
              Box::new(move |event| {
                  handle
@@ -369,7 +369,7 @@ index dc60eaa..c665670 100644
                      .with_context(|| {
                          format!("dispatching input for window {:?}", handle.window_id())
                      })
-@@ -3018,7 +3023,7 @@ impl Window {
+@@ -3020,7 +3025,7 @@ impl Window {
                  // updated, in which case the event stays with GPUI.
                  handle
                      .update(&mut cx, |_, window, _| {
@@ -378,7 +378,7 @@ index dc60eaa..c665670 100644
                      })
                      .ok()
                      .flatten()
-@@ -3183,6 +3188,7 @@ impl Window {
+@@ -3185,6 +3190,7 @@ impl Window {
              mouse_hit_test: HitTest::default(),
              modifiers,
              capslock,
@@ -386,7 +386,7 @@ index dc60eaa..c665670 100644
              scale_factor,
              bounds_observers: SingleSubscriberSet::new(),
              appearance,
-@@ -3626,8 +3632,22 @@ impl Window {
+@@ -3634,8 +3640,22 @@ impl Window {
      /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
      /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
      pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
@@ -410,7 +410,7 @@ index dc60eaa..c665670 100644
          }
          let from = match backward {
              true => self.tabs_from(|place| &place.after),
-@@ -3636,20 +3656,16 @@ impl Window {
+@@ -3644,20 +3664,16 @@ impl Window {
          let (mut at, mut first) = (from, None);
          loop {
              let stops = &mut self.rendered_frame.tab_stops;
@@ -435,7 +435,7 @@ index dc60eaa..c665670 100644
              }
              at = Some(handle.id);
          }
-@@ -3713,7 +3729,10 @@ impl Window {
+@@ -3721,7 +3737,10 @@ impl Window {
      /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
      /// - `None` resets the region to the default, so the whole window receives input again.
      pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
@@ -447,7 +447,7 @@ index dc60eaa..c665670 100644
      }
  
      /// Return the `WindowBounds` to indicate that how a window should be opened
-@@ -4093,16 +4112,17 @@ impl Window {
+@@ -4101,16 +4120,17 @@ impl Window {
      /// the platform window, then notifies observers. Normally called automatically
      /// by the platform's resize callback, but exposed publicly for test infrastructure.
      pub fn bounds_changed(&mut self, cx: &mut App) {
@@ -468,7 +468,7 @@ index dc60eaa..c665670 100644
  
          self.refresh_whole();
  
-@@ -4301,7 +4321,8 @@ impl Window {
+@@ -4309,7 +4329,8 @@ impl Window {
      /// During drawing this is a consistent frame snapshot. Outside drawing it
      /// reflects the latest platform sample, not a synchronous geometry query.
      pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
@@ -478,7 +478,7 @@ index dc60eaa..c665670 100644
      }
  
      /// Returns a conservative rectangle avoiding platform-known obscured content.
-@@ -4309,7 +4330,7 @@ impl Window {
+@@ -4317,7 +4338,7 @@ impl Window {
      /// Intersects the visual viewport with the full layout area inset by system
      /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
      pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
@@ -487,7 +487,7 @@ index dc60eaa..c665670 100644
          let viewport = self.viewport_size();
          let left = insets.left.max(Pixels::ZERO).min(viewport.width);
          let top = insets.top.max(Pixels::ZERO).min(viewport.height);
-@@ -4362,7 +4383,8 @@ impl Window {
+@@ -4370,7 +4391,8 @@ impl Window {
  
      /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
      pub fn show_window_menu(&self, position: Point<Pixels>) {
@@ -497,7 +497,7 @@ index dc60eaa..c665670 100644
      }
  
      /// Handle window movement for Linux and macOS.
-@@ -4495,6 +4517,22 @@ impl Window {
+@@ -4503,6 +4525,22 @@ impl Window {
          self.scale_factor
      }
  
@@ -520,7 +520,7 @@ index dc60eaa..c665670 100644
      /// Overrides the display scale factor for tests.
      #[cfg(any(test, feature = "test-support"))]
      pub fn set_scale_factor(&mut self, scale_factor: f32) {
-@@ -4859,7 +4897,7 @@ impl Window {
+@@ -4868,7 +4906,7 @@ impl Window {
      /// Where the pointer is now, relative to the window, as the system says when asked: [`Self::mouse_position`] is where
      /// the window last heard it, and one that lets the pointer through hears none. Nothing is drawn for it.
      pub fn pointer_now(&self) -> Point<Pixels> {
@@ -529,7 +529,7 @@ index dc60eaa..c665670 100644
      }
  
      /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
-@@ -7705,7 +7743,7 @@ impl Window {
+@@ -7727,7 +7765,7 @@ impl Window {
          cx: &mut App,
      ) -> LayoutId {
          self.invalidator.debug_assert_prepaint();
@@ -538,7 +538,7 @@ index dc60eaa..c665670 100644
  
          cx.layout_id_buffer.clear();
          cx.layout_id_buffer.extend(children);
-@@ -9433,6 +9471,8 @@ impl Window {
+@@ -9455,6 +9493,8 @@ impl Window {
          self.on_next_frame(|window, cx| {
              if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                  if let Some(bounds) = input_handler.selected_bounds(window, cx) {
@@ -547,7 +547,7 @@ index dc60eaa..c665670 100644
                      window.platform_window.update_ime_position(bounds);
                  }
                  window.platform_window.set_input_handler(input_handler);
-@@ -12850,6 +12890,55 @@ mod tests {
+@@ -12872,6 +12912,55 @@ mod tests {
          }
      }
  
