@@ -575,7 +575,12 @@ impl RenderOnce for Button {
                     .child(Icon::new(IconName::ChevronD).size(if bare { 10. } else { 9. })),
             )
             .when(pointer.focus_visible, |button| {
-                button.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
+                // Bare has no corners of its own to round: only the line's `className` dresses it.
+                button.child(focus_ring(
+                    if bare { 0. } else { tokens::R },
+                    FOCUS_OFFSET,
+                    cx,
+                ))
             });
         button.style().refine(&self.style);
         Pointer::track(&self.id, button, window, cx)
