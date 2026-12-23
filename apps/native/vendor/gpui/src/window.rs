@@ -1752,9 +1752,9 @@ pub struct Window {
     default_prevented: bool,
     /// What the keys nothing takes scroll.
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
-    mouse_position: Point<Pixels>,
+    pub(crate) mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
-    modifiers: Modifiers,
+    pub(crate) modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
@@ -3509,6 +3509,7 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        self.asked_focus(crate::kept::Asked::Has(self.focus));
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -4860,6 +4861,7 @@ impl Window {
 
     /// The position of the mouse relative to the window.
     pub fn mouse_position(&self) -> Point<Pixels> {
+        self.asked_focus(crate::kept::Asked::Pointer(self.mouse_position));
         self.mouse_position
     }
 
@@ -4905,6 +4907,7 @@ impl Window {
 
     /// The current state of the keyboard's modifiers
     pub fn modifiers(&self) -> Modifiers {
+        self.asked_focus(crate::kept::Asked::Held(self.modifiers));
         self.modifiers
     }
 
