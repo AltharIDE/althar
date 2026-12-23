@@ -16,7 +16,7 @@ use althar_client::HERE;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::elsewhere::model::WindowWorkspace;
 use althar_shell::preferences::Appearance;
-use althar_shell::windows::external::outside_address;
+use althar_shell::windows::external::{outside_address, thread_link_address};
 use althar_shell::windows::places::WindowPlaces;
 use althar_shell::windows::{BESIDE, OPENS_AT, SMALLEST};
 use althar_window::features::workspaces::behind_view::set_update_hosts;

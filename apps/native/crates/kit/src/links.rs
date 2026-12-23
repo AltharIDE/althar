@@ -12,6 +12,10 @@ struct OpenedBy(Opens);
 
 impl Global for OpenedBy {}
 
+struct OutsideBy(Opens);
+
+impl Global for OutsideBy {}
+
 /// Has `opens` open every link pressed from now on.
 pub fn opened_by(opens: impl Fn(&str, &mut App) + 'static, cx: &mut App) {
     cx.set_global(OpenedBy(Rc::new(opens)));

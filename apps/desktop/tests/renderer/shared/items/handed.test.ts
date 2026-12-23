@@ -209,6 +209,19 @@ describe('files, as people read them', () => {
     expect(editorPath('a.md', 'api')).toBeNull()
   })
 
+  it('reads a path of Windows’ as any other', () => {
+    const api = 'D:\\t\\kestrel\\task\\api'
+    expect(shownPath('D:\\t\\kestrel\\task\\api\\docs\\a.pdf', api)).toBe('docs/a.pdf')
+    expect(shownPath('file:///D:/t/kestrel/task/api/a%20b.pdf', api)).toBe('a b.pdf')
+    expect(shownPath('docs\\a.pdf', api)).toBe('docs/a.pdf')
+    expect(wholePath('docs/a.pdf', api)).toBe('D:/t/kestrel/task/api/docs/a.pdf')
+    expect(wholePath('C:\\tmp\\a.pdf', api)).toBe('C:/tmp/a.pdf')
+    expect(editorPath('D:\\t\\kestrel\\task\\web\\b.md', api)).toBe('D:/t/kestrel/task/web/b.md')
+    expect(editorPath('C:\\tmp\\a.pdf', api)).toBeNull()
+    // Elsewhere a name may hold one.
+    expect(shownPath('/w/kestrel/a\\b.md', '/w/kestrel')).toBe('a\\b.md')
+  })
+
   it('knows what each document was last changed by: a call that named it, or any command that ended', () => {
     const versionOf = documentVersions(
       [
