@@ -38,7 +38,7 @@ use crate::{
         menu::next_match,
         overlay::{
             Align, Anchored, Change, Changer, EscapeKey, Kept, OnOpenChange, OpenWith, Opening,
-            Placement, Placing, Trigger, WithOverlay, after_frame, follow,
+            Placement, Placing, Trigger, WithOverlay, after_frame, follow, give_focus_back,
         },
     },
     text::Typed,
@@ -147,6 +147,12 @@ impl Select {
 
     pub fn variant(mut self, variant: SelectVariant) -> Select {
         self.props.variant = variant;
+        self
+    }
+
+    /// A field over the options finds one: for a long list.
+    pub fn searchable(mut self, searchable: bool) -> Select {
+        self.props.searchable = searchable;
         self
     }
 
@@ -463,7 +469,9 @@ impl RenderOnce for Select {
             let since = now.is_some() && now != was;
             if !shown && !since && self.return_focus.as_ref().is_none_or(|back| back(cx)) {
                 let trigger = trigger_focus.clone();
-                after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+                after_frame(window, cx, move |window, cx| {
+                    give_focus_back(&trigger, window, cx);
+                });
             }
         }
         let content = pop.shown.then(|| {
@@ -905,8 +913,11 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
             },
         )
         .attr("data-state", if open { "open" } else { "closed" })
+        // Never wider than what it stands in, as a settings row says of the control it holds (`.rowControl > [style*='width']`),
+        // which a row here can't say of an element made already.
         .when_some(props.width, |el, width| {
             el.style("width", format!("{width}px"))
+                .style("max-width", "100%")
         })
 }
 

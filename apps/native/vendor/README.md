@@ -436,6 +436,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_linux`, `gpui_platform_macos`, `gpui_platform_windows`). `PathPromptOptions` gains a title, a Mac's
     message, the folder it opens at and whether hidden files show there; `App::prompt_for_new_file` asks where a file of
     one kind goes. As Electron's `showOpenDialog` and `showSaveDialog` do.
+88. **Tab goes on from where focus was, and shows what it reaches** (`gpui`). Where the element focused went from the
+    window, or was blurred, Tab started again at the window's first; it goes on from its place among those left now. What
+    it reaches is scrolled into view, to the nearest edge where a part of it shows and else to the middle, as Chromium's.
+89. **What shows in turn doesn't show all at once** (`gpui`). Pictures shown one after another by a loop each all showed
+    where the scene had yet to move them, as in a picture taken of the window, or couldn't: a spinner was a closed ring.
+    `LoopMotion::hidden_at_rest` keeps all but the first from showing there.
 
 ### What the patches don't do yet
 
