@@ -195,6 +195,8 @@ pub struct ComposerProps {
     pub files: Vec<ComposerFile>,
     /// What the consumer says of what is added: one it refused, and why.
     pub file_note: Option<SharedString>,
+    /// What stopping the agent is called, where it isn't the lead: whose turn it ends.
+    pub stop: Option<SharedString>,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -1178,11 +1180,15 @@ impl RenderOnce for Composer {
             )
         } else if let (true, Some(stop)) = (p.busy, on.on_stop_agent.clone()) {
             Some(
-                IconButton::new((id.clone(), "stop"), IconName::Square, t.stop.clone())
-                    .tone(IconButtonTone::Fill)
-                    .kbd(t.stop_key.clone())
-                    .on_click(move |_, window, cx| stop(window, cx))
-                    .into_any_element(),
+                IconButton::new(
+                    (id.clone(), "stop"),
+                    IconName::Square,
+                    p.stop.clone().unwrap_or_else(|| t.stop.clone()),
+                )
+                .tone(IconButtonTone::Fill)
+                .kbd(t.stop_key.clone())
+                .on_click(move |_, window, cx| stop(window, cx))
+                .into_any_element(),
             )
         } else if suggested.is_some() {
             Some(

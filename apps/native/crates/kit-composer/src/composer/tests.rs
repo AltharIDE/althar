@@ -751,6 +751,28 @@ mod dictation {
         assert!(button("Finishing the transcription", cx).is_none());
     }
 
+    /// Whose turn it ends is the consumer's to say; the kit's own word is the lead.
+    #[test]
+    fn says_whose_turn_stopping_ends() {
+        let log = log();
+        shot(&log);
+        set(&log, |l| l.busy = true);
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Interrupt the lead", cx);
+        assert_eq!(log.borrow().stops, 1);
+        let named = host(
+            &log,
+            |p, _| p.stop = Some("Interrupt the coordinator".into()),
+            |c, _| c,
+        );
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, named);
+        assert!(button("Interrupt the lead", cx).is_none());
+        press("Interrupt the coordinator", cx);
+        assert_eq!(log.borrow().stops, 2);
+    }
+
     #[test]
     fn does_not_stop_what_is_already_being_written_down_and_waits_for_it() {
         let log = log();

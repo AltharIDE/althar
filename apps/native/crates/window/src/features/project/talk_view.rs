@@ -2078,6 +2078,11 @@ impl Render for TalkComposer {
             images,
             files,
             file_note: note,
+            stop: Some(
+                (words().app.conversation.composer_commands.interrupt)
+                    .does(text.coordinator_in_sentence)
+                    .into(),
+            ),
             ..ComposerProps::default()
         };
         let heard = |then: fn(&mut TalkComposer, SharedString, &mut Context<TalkComposer>)| {
