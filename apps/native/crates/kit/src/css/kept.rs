@@ -483,6 +483,101 @@ mod tests {
         nothing_is_stale(cx);
     }
 
+    /// Rows of a conversation, each a part, one of them drawn alone by what it reads.
+    struct Rows {
+        selection: Entity<Selection>,
+        said: [&'static str; 3],
+        word: Entity<&'static str>,
+        drawn: Rc<RefCell<Vec<usize>>>,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Rows>) -> impl IntoElement {
+            let rows = self.said.iter().enumerate().map(|(at, said)| {
+                let (told, word) = (Rc::new(Cell::new(false)), self.word.clone());
+                let (drawn, said, all) = (told.clone(), *said, self.drawn.clone());
+                let row = kept(("row", at), said, move |_, cx| {
+                    drawn.set(true);
+                    all.borrow_mut().push(at);
+                    let last = if at == 2 { *word.read(cx) } else { "" };
+                    let words = format!("{said}{last}");
+                    El::new()
+                        .id(("line", at))
+                        .style("height", "20px")
+                        .text(words)
+                });
+                El::new().element(selection::kept_words(("words", at), told, row))
+            });
+            let page = El::new().id("page").style("width", "300px").children(rows);
+            selection::selectable(&self.selection, page)
+        }
+    }
+
+    #[test]
+    fn words_stay_selected_across_rows_copied_drawn_again_and_drawn_alone() {
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let (selected, drawn) = (selection.clone(), Rc::<RefCell<Vec<_>>>::default());
+        let told = drawn.clone();
+        let (rows, cx) = app.add_window_view(|_, cx| Rows {
+            selection: selected,
+            said: ["one", "two", "three"],
+            word: cx.new(|_| ""),
+            drawn: told,
+        });
+        draw(cx);
+        let text = |cx: &mut VisualTestContext| selection.read_with(cx, |it, _| it.text());
+        let (from, to) = (point(px(1.), px(10.)), point(px(290.), px(50.)));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(text(cx), "one\ntwo\nthree");
+        draw(cx);
+        drawn.borrow_mut().clear();
+        // The middle one says something else; those around it are copied, and still selected.
+        rows.update(cx, |rows, cx| {
+            rows.said[1] = "deux";
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(drawn.take(), [1]);
+        assert_eq!(text(cx), "one\ndeux\nthree");
+        nothing_is_stale(cx);
+        drawn.borrow_mut().clear();
+        // The last grows with nothing around it drawn: what of it was selected is.
+        let word = rows.read_with(cx, |rows, _| rows.word.clone());
+        word.update(cx, |word, cx| {
+            *word = " more";
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(drawn.take(), [2]);
+        assert_eq!(text(cx), "one\ndeux\nthree");
+        nothing_is_stale(cx);
+        // Nothing of it changed: every row is copied, and what is pressed is found where it is.
+        rows.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        let at = point(px(2.), px(30.));
+        for _ in 0..2 {
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        }
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert_eq!(text(cx), "deux");
+        nothing_is_stale(cx);
+    }
+
     /// A tip opens in a part pointed at, stays as the part is copied, and goes with the pointer.
     #[test]
     fn a_tip_of_something_in_a_part_opens_and_goes_with_the_pointer() {
