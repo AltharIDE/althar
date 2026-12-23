@@ -120,7 +120,7 @@ const ONLY_NAMED = new Set(['section', 'group', 'region', 'form', 'banner', 'con
 const settled = (words: string) =>
   words
     .replaceAll(/\s+/g, ' ')
-    .replaceAll(/(?:\/private)?\/(?:tmp|var\/folders)\/[^\s'"“”]*?althar-e2e-\w+/g, 'HOME')
+    .replaceAll(/\/[^\s'"“”]*?althar-e2e-\w+/g, 'HOME')
     .replaceAll(/\b(?:Clay|Ochre|Sand|Olive|Moss|Teal|Slate|Indigo|Plum|Rose|Brick|Umber)(?:, kestrel’s)?(?!\w)/g, 'COLOUR')
     .replaceAll(/\b(?:just now|\d+[smhd] ago)\b/g, 'WHEN')
     .replaceAll(/\bsince [A-Z][a-z]{2}\b/g, 'since MONTH')
