@@ -134,6 +134,9 @@ pub struct Shared {
     /// Althar moved the page itself (the bar's back, forward and reload), until the move sets out: the page's own
     /// `history.back()` looks the same to CEF, and is nobody's but the page's.
     pub moved: AtomicBool,
+    /// Its last load failed, until it sets out again: what Chrome shows in its place, which loads as a page does and is
+    /// titled as one, is none, and is drawn as none.
+    pub failed: AtomicBool,
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
@@ -387,6 +390,10 @@ wrap_render_handler! {
                     None => return,
                 }
             } else {
+                let pixels = match self.shared.failed.load(Ordering::SeqCst) {
+                    true => vec![u8::MAX; pixels.len()],
+                    false => pixels,
+                };
                 view.last = Some((width, height, pixels));
             }
             if let Some((slot, width, height)) = view.draw() {
@@ -442,6 +449,9 @@ wrap_display_handler! {
         }
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if self.shared.failed.load(Ordering::SeqCst) {
+                return;
+            }
             say(&FromHelper::Title { page: self.shared.page, title: string(title) });
         }
 
@@ -477,12 +487,18 @@ wrap_load_handler! {
             if is_loading == 0 {
                 self.shared.send_to(None);
             }
+            let failed = self.shared.failed.load(Ordering::SeqCst);
+            // Emptied for who reads it too, an agent or a screen reader: a page that didn't load has nothing in it.
+            if failed && is_loading == 0 && let Some(frame) = browser.main_frame() {
+                let empties = "document.documentElement.replaceChildren()";
+                frame.execute_java_script(Some(&CefString::from(empties)), None, 0);
+            }
             say(&FromHelper::Address {
                 page: self.shared.page,
                 url: address_of(browser),
                 can_back: can_go_back != 0,
                 can_forward: can_go_forward != 0,
-                loading: is_loading != 0,
+                loading: is_loading != 0 && !failed,
             });
         }
 
@@ -500,6 +516,7 @@ wrap_load_handler! {
             if !main || code == -3 {
                 return;
             }
+            self.shared.failed.store(true, Ordering::SeqCst);
             say(&FromHelper::Failed {
                 page: self.shared.page,
                 url: string(failed_url),

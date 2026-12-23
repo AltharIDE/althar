@@ -14,7 +14,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 
@@ -59,6 +59,7 @@ pub struct TeamDialog {
     error: Option<SharedString>,
     settled: Option<SharedString>,
     save_text: Option<SharedString>,
+    over: Option<AnyElement>,
 }
 
 impl TeamDialog {
@@ -80,6 +81,7 @@ impl TeamDialog {
             error: None,
             settled: None,
             save_text: None,
+            over: None,
         }
     }
 
@@ -124,6 +126,12 @@ impl TeamDialog {
     /// Why its team can't change any more, said quietly under the steps.
     pub fn settled(mut self, settled: Option<SharedString>) -> TeamDialog {
         self.settled = settled;
+        self
+    }
+
+    /// What one of its pickers opened, drawn over it: every model.
+    pub fn over(mut self, over: Option<impl IntoElement>) -> TeamDialog {
+        self.over = over.map(IntoElement::into_any_element);
         self
     }
 }
@@ -306,6 +314,9 @@ impl RenderOnce for TeamDialog {
         if let Some(error) = self.error.filter(|error| !error.is_empty()) {
             dialog =
                 dialog.child(el(&STYLES, "problem").styling(Problem::new(named("problem"), error)));
+        }
+        if let Some(over) = self.over {
+            dialog = dialog.child(div().absolute().child(over));
         }
         dialog
     }
