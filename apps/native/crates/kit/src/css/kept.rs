@@ -333,6 +333,8 @@ mod tests {
 
     /// A part in a part, in what is given: words to all of it, made anew each time, and a number to the inner one.
     struct Given {
+        /// In an `Rc`, as what is provided is told apart by which it is.
+        #[allow(clippy::redundant_allocation)]
         words: Rc<&'static str>,
         /// Whether the inner part asks for the words.
         asks: Entity<bool>,
@@ -348,7 +350,7 @@ mod tests {
                 outer.set(outer.get() + 1);
                 let (asks, had) = (asks.clone(), had.clone());
                 let inner = kept("inner", (), move |_, cx| {
-                    let words = (*asks.read(cx)).then(|| provided::<&'static str>());
+                    let words = (*asks.read(cx)).then(provided::<&'static str>);
                     let words = words.flatten().map(|words| *words);
                     had.borrow_mut().push(words);
                     El::new().text(words.unwrap_or("none"))
@@ -372,7 +374,7 @@ mod tests {
         });
         cx.run_until_parked();
         let asks = given.read_with(cx, |given, _| given.asks.clone());
-        let mut since = |cx: &mut VisualTestContext| {
+        let since = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
             (std::mem::take(&mut *had.borrow_mut()), outer.replace(0))
@@ -396,10 +398,13 @@ mod tests {
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
+    /// Draws what is in a part.
+    type DrawPart = Rc<dyn Fn(&mut Window, &mut App) -> El>;
+
     /// A part with something in it for the pointer, and something beside it that is drawn again on its own.
     struct Beside {
         times: usize,
-        part: Rc<dyn Fn(&mut Window, &mut App) -> El>,
+        part: DrawPart,
     }
 
     impl Render for Beside {
@@ -536,7 +541,8 @@ mod tests {
                 component.wide.clone(),
             )
         });
-        (drawn.set(0), parts.set(0));
+        drawn.set(0);
+        parts.set(0);
         wide.update(cx, |wide, cx| {
             *wide = true;
             cx.notify();
