@@ -631,6 +631,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
     and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
     from the right is set from there.
+145. **Words go on the clipboard as HTML beside their text** (`gpui`, and each `gpui_platform_*`). `ClipboardString` had
+    text alone, so what was copied lost its bold, links, lists and tables where it was pasted. It may have HTML too, written
+    as each system has it: `text/html` on X11 and Wayland, `public.html` on a Mac, and Windows' "HTML Format" with its head
+    of offsets. It is only written: a paste into the app reads the text.
 
 ### What the patches don't do yet
 

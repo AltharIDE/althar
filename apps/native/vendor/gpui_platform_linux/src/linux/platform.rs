@@ -1270,6 +1270,13 @@ async fn run_open_commands(
     false
 }
 
+/// HTML as it goes on the clipboard, its encoding said, as Chromium says it: programs guess at it
+/// otherwise.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn with_its_encoding(html: &str) -> String {
+    format!("<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">{html}")
+}
+
 /// The files a `text/uri-list` names, as a file manager copies or drags them: `None` where it names none, as a list of
 /// links does.
 #[cfg(any(feature = "wayland", feature = "x11"))]

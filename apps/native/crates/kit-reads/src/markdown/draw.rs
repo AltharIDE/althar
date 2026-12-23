@@ -237,6 +237,8 @@ impl Drawing<'_> {
             _ => self.text.new_tab.into(),
         };
         let open = self.link.open.clone();
+        // What the words copied say of where it goes.
+        let link = El::new().tag("a").attr("href", href.clone());
         let host = div()
             .id(id)
             .role(Role::Link)
@@ -254,7 +256,7 @@ impl Drawing<'_> {
                 }
             });
         let in_link = std::mem::replace(&mut self.in_link, true);
-        let link = fill(self, El::new().tag("a").on(host).observed());
+        let link = fill(self, link.on(host).observed());
         self.in_link = in_link;
         // The note is in its name alone: an element of its own among the words would make the link a box that never
         // breaks.
