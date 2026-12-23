@@ -421,6 +421,7 @@ says why beside each, and runs.
 | `workerLab` | no | no | A Linux machine over SSH (`ALTHAR_WORKER_LAB`) |
 | `canvasProxy` | no | no | The proxy's script is said by the environment, which only Linux reads; elsewhere it is the person's own setting |
 | `workspaces` | no | no | An OpenSSH daemon of its own, set up as Linux has it |
+| `workspaceSetup` | yes | no | The stand-in for OpenSSH and the server it sets up is a shell script, which Windows starts no program from |
 | `workspaceTerminal`, `workspaceTools` | yes | no | An OpenSSH daemon to stand in for the other computer, at Unix's own paths |
 | `suspended` | yes | no | The app stopped and gone on by signals (`SIGSTOP`, `SIGCONT`) |
 | `fullScreen` | yes | no | The room a Mac keeps for its traffic lights |
