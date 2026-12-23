@@ -209,6 +209,14 @@ impl El {
         self
     }
 
+    /// Says that it is the `at`th, from 0, of `all` siblings, for one made on its own (a component that is one of a
+    /// row's), whose tree has none of them: `:first-child`, `:last-child` and `:nth-child()` go by it. Said nothing, one
+    /// on its own is an only child.
+    pub fn among(mut self, at: usize, all: usize) -> El {
+        self.node.unseen = (at as u16, all.saturating_sub(at + 1) as u16);
+        self
+    }
+
     /// Says whether it is in `state`; the engine then never follows that state itself.
     pub fn state(mut self, state: State, on: bool) -> El {
         self.node.states = self.node.states.with(state, on);
