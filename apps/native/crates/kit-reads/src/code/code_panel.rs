@@ -18,8 +18,8 @@ use althar_kit::{
 };
 use althar_words::{types::CodeViewText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Hsla, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce,
-    SharedString, Window,
+    AnyElement, App, ElementId, FontWeight, Hsla, IntoElement, KeyDownEvent, ParentElement as _,
+    RenderOnce, SharedString, Window,
 };
 
 use super::{
@@ -378,9 +378,12 @@ impl RenderOnce for CodePanel {
                 el(&STYLES, "pathRow")
                     .tag("span")
                     .child(
-                        el(&STYLES, "path")
-                            .tag("span")
-                            .element(Path::new(child("path"), path)),
+                        el(&STYLES, "path").tag("span").element(
+                            // `.pathName`
+                            Path::new(child("path"), path)
+                                .name_color(colour(cx.theme().tokens.t_2))
+                                .name_weight(FontWeight(500.)),
+                        ),
                     )
                     .child(
                         el(&STYLES, "copy").element(
