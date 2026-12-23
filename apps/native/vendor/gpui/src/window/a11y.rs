@@ -167,6 +167,9 @@ pub(crate) struct A11y {
     /// Retains the last tree update (and, in debug builds, per-node provenance)
     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
     debug: debug::A11yDebug,
+    /// The nodes the platform has, and what each holds, as AccessKit keeps them.
+    #[cfg(test)]
+    platform: FxHashMap<NodeId, Vec<NodeId>>,
     /// Maps a view's [`EntityId`] to its `Render` type name
     #[cfg(debug_assertions)]
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
@@ -193,6 +196,8 @@ impl A11y {
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
+            #[cfg(test)]
+            platform: FxHashMap::default(),
             #[cfg(debug_assertions)]
             view_type_names: FxHashMap::default(),
         }
@@ -231,9 +236,16 @@ impl A11y {
         self.active_this_frame && !self.was_sent
     }
 
-    /// Whether the frame's tree, read, was sent.
+    /// Whether the frame's tree, read, was sent. One that says more than what each node is in, what a dialog covers or
+    /// which option a field is on, can't stand for a part of the next: the platform hasn't what was left out.
     pub(crate) fn sent(&mut self, sent: bool) {
-        self.was_sent = sent;
+        self.was_sent = sent && !self.nodes.says_of_all();
+    }
+
+    /// Whether the frame's tree can't be made of what was read, as some of it is the last frame's and what is said of all
+    /// of it reaches only what was drawn anew: it is drawn whole in its place.
+    pub(crate) fn needs_the_whole(&self) -> bool {
+        self.nodes.has_replayed && self.nodes.says_of_all()
     }
 
     /// Has the nodes logged in `range` of the last frame in this one's tree, where they are now: the platform has them, so
@@ -248,6 +260,7 @@ impl A11y {
                     self.nodes.replay_push(id, bounds);
                 }
                 Logged::Leaf(id) => self.nodes.replay_leaf(id),
+                Logged::Part(id, view) => self.nodes.replay_part(id, view),
                 Logged::Pop => self.nodes.replay_pop(),
                 Logged::Focusable(id, focus) => {
                     self.set_focusable(id, focus);
@@ -382,10 +395,45 @@ impl A11y {
         update
     }
 
+    /// Holds an update to what AccessKit does, which panics on one that names a node the platform hasn't: it lets go of
+    /// what nothing holds any more.
+    #[cfg(test)]
+    pub(crate) fn given(&mut self, update: &TreeUpdate) {
+        for (id, node) in &update.nodes {
+            self.platform.insert(*id, node.children().to_vec());
+        }
+        let mut held = FxHashMap::default();
+        let mut reached = vec![ROOT_NODE_ID];
+        while let Some(id) = reached.pop() {
+            let children = (self.platform.remove(&id))
+                .unwrap_or_else(|| panic!("{id:?} is named, and the platform hasn't it"));
+            reached.extend(&children);
+            held.insert(id, children);
+        }
+        self.platform = held;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn platform_has(&self) -> usize {
+        self.platform.len()
+    }
+
     /// What the last tree says of each node, in the order of their ids: for a test to compare with another's.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn said(&self) -> Vec<String> {
         self.debug.said()
+    }
+
+    /// As where assistive technology asks for the tree.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn activate(&mut self) {
+        self.active_flag.store(true, Ordering::SeqCst);
+    }
+
+    /// The last frame's whole tree.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn last_tree(&self) -> Option<TreeUpdate> {
+        self.debug.last_tree()
     }
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
@@ -468,6 +516,8 @@ enum Logged {
     /// A node opened, and where it is.
     Push(NodeId, Bounds<Pixels>),
     Leaf(NodeId),
+    /// One with no id of its own, and the view that drew it where it is in a node of another.
+    Part(NodeId, Option<EntityId>),
     Pop,
     Focusable(NodeId, FocusId),
     Focus(NodeId),
@@ -480,6 +530,8 @@ pub(crate) struct A11yNodeBuilder {
     last_log: Vec<Logged>,
     /// Which of the nodes open now are the last frame's, which the platform has.
     replayed: SmallVec<[NodeId; 16]>,
+    /// Whether any node this frame was the last frame's.
+    has_replayed: bool,
     /// Those open around a part drawn anew in them ([`Self::begin_alone`]).
     around: SmallVec<[NodeId; 16]>,
     ids_stack: SmallVec<[NodeId; 16]>,
@@ -496,8 +548,12 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
-    /// How many texts and other parts with no id each node on the stack holds, which their ids are made of.
-    texts: SmallVec<[usize; 16]>,
+    /// Which view opened each node on the stack, and how many texts and other parts with no id it drew in it, which their
+    /// ids are made of.
+    texts: SmallVec<[(Option<EntityId>, usize); 16]>,
+    /// How many of those each view drew in nodes others opened. Known by the view alone, as such a node can come and go
+    /// around a view that is drawn from the last frame, and isn't at hand where it is the view that is drawn alone.
+    loose: FxHashMap<EntityId, usize>,
     /// How many of what is being drawn say they are hidden from assistive technology.
     hidden: usize,
     /// The option the field that has the focus is on, of a list it stands apart from.
@@ -514,6 +570,7 @@ impl A11yNodeBuilder {
             log: Vec::new(),
             last_log: Vec::new(),
             replayed: SmallVec::new(),
+            has_replayed: false,
             around: SmallVec::new(),
             ids_stack: SmallVec::new(),
             nodes_stack: SmallVec::new(),
@@ -522,6 +579,7 @@ impl A11yNodeBuilder {
             focus: None,
             active_descendant: None,
             texts: SmallVec::new(),
+            loose: FxHashMap::default(),
             hidden: 0,
             option: None,
             modals: SmallVec::new(),
@@ -571,7 +629,7 @@ impl A11yNodeBuilder {
         }
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
-        self.texts.push(0);
+        self.texts.push((None, 0));
         true
     }
 
@@ -581,6 +639,14 @@ impl A11yNodeBuilder {
     ///
     /// Returns `true` if the node was successfully pushed.
     pub(crate) fn push_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+        let added = self.add_leaf(id, node);
+        if added {
+            self.log.push(Logged::Leaf(id));
+        }
+        added
+    }
+
+    fn add_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
         if !self.can_push(id) {
             return false;
         }
@@ -589,8 +655,14 @@ impl A11yNodeBuilder {
             parent.push_child(id);
         }
         self.all_nodes.push((id, node));
-        self.log.push(Logged::Leaf(id));
         true
+    }
+
+    /// The current node was opened by `view`.
+    pub(crate) fn opened_by(&mut self, view: Option<EntityId>) {
+        if let Some((opened, _)) = self.texts.last_mut() {
+            *opened = view;
+        }
     }
 
     /// How much was said of the tree so far this frame.
@@ -604,10 +676,20 @@ impl A11yNodeBuilder {
         let mut gone = FxHashSet::default();
         for logged in self.log.drain(len..) {
             match logged {
-                Logged::Push(id, _) | Logged::Leaf(id) => {
+                Logged::Push(id, _) | Logged::Leaf(id) | Logged::Part(id, _) => {
                     self.seen_ids.remove(&id);
                     if depth == 0 {
                         gone.insert(id);
+                        if let (Logged::Part(_, None), Some((_, count))) =
+                            (logged, self.texts.last_mut())
+                        {
+                            *count = count.saturating_sub(1);
+                        }
+                    }
+                    if let Logged::Part(_, Some(view)) = logged
+                        && let Some(count) = self.loose.get_mut(&view)
+                    {
+                        *count = count.saturating_sub(1);
                     }
                     depth += usize::from(matches!(logged, Logged::Push(..)));
                 }
@@ -635,6 +717,7 @@ impl A11yNodeBuilder {
     /// Whether `id` can stand in this frame's tree: said to the node it is in, unless that is the last frame's too, which
     /// has it already.
     fn replay_child(&mut self, id: NodeId) {
+        self.has_replayed = true;
         if !self.can_push(id) {
             return;
         }
@@ -656,6 +739,14 @@ impl A11yNodeBuilder {
         self.replay_child(id);
     }
 
+    fn replay_part(&mut self, id: NodeId, view: Option<EntityId>) {
+        self.log.push(Logged::Part(id, view));
+        if let Some(view) = view {
+            *self.loose.entry(view).or_default() += 1;
+        }
+        self.replay_child(id);
+    }
+
     fn replay_pop(&mut self) {
         self.log.push(Logged::Pop);
         self.replayed.pop();
@@ -666,6 +757,10 @@ impl A11yNodeBuilder {
         // Hears the nodes it has: the one it is in is the last frame's.
         self.nodes_stack
             .push(accesskit::Node::new(accesskit::Role::Unknown));
+        if let Some(holder) = self.replayed.last().or(self.ids_stack.last()).copied() {
+            self.ids_stack.push(holder);
+        }
+        self.texts.push((None, 0));
         let around = self.around.len();
         self.around.extend(self.replayed.iter().copied());
         (std::mem::take(&mut self.replayed), around)
@@ -680,6 +775,8 @@ impl A11yNodeBuilder {
     ) -> bool {
         self.replayed = replayed;
         self.around.truncate(around);
+        self.ids_stack.pop();
+        self.texts.pop();
         let Some(heard) = self.nodes_stack.pop() else {
             return true;
         };
@@ -699,7 +796,9 @@ impl A11yNodeBuilder {
                     had.extend((depth == 0).then_some(*id));
                     depth += 1;
                 }
-                Logged::Leaf(id) => had.extend((depth == 0).then_some(*id)),
+                Logged::Leaf(id) | Logged::Part(id, _) => {
+                    had.extend((depth == 0).then_some(*id));
+                }
                 Logged::Pop => depth = depth.saturating_sub(1),
                 Logged::Focusable(..) | Logged::Focus(_) | Logged::ActiveDescendant(_) => {}
             }
@@ -725,7 +824,7 @@ impl A11yNodeBuilder {
 
     /// Words drawn in the current node, as a node of their own: nothing where they have no letter or digit, where what
     /// is drawn is hidden from assistive technology, or in what is read by its name, or its value, alone.
-    pub(crate) fn push_text(&mut self, text: &str, bounds: accesskit::Rect) {
+    pub(crate) fn push_text(&mut self, text: &str, bounds: accesskit::Rect, view: EntityId) {
         if self.hidden > 0 || !text.contains(char::is_alphanumeric) {
             return;
         }
@@ -747,21 +846,31 @@ impl A11yNodeBuilder {
         let mut node = accesskit::Node::new(accesskit::Role::Label);
         node.set_value(text);
         node.set_bounds(bounds);
-        self.push_part(node);
+        self.push_part(node, view);
     }
 
-    /// A node of what has no id, in the current one: known from frame to frame by how many such came before it there.
-    pub(crate) fn push_part(&mut self, node: accesskit::Node) {
-        let (Some(parent), Some(at)) = (self.ids_stack.last(), self.texts.last_mut()) else {
-            return;
-        };
+    /// A node of what has no id, in the current one: known from frame to frame by how many such `view`, which draws it, drew
+    /// before it there.
+    pub(crate) fn push_part(&mut self, node: accesskit::Node, view: EntityId) {
         if self.hidden > 0 {
             return;
         }
+        let (Some(holder), Some((opened, held))) = (self.ids_stack.last(), self.texts.last_mut())
+        else {
+            return;
+        };
+        let its_own = *opened == Some(view);
+        let count = match its_own {
+            true => held,
+            false => self.loose.entry(view).or_default(),
+        };
         let mut hasher = std::hash::DefaultHasher::default();
-        (parent.0, "part", *at).hash(&mut hasher);
-        *at += 1;
-        self.push_leaf(NodeId(hasher.finish()), node);
+        let holder = its_own.then_some(holder.0);
+        (holder, "part", view.as_u64(), *count).hash(&mut hasher);
+        *count += 1;
+        let id = NodeId(hasher.finish());
+        self.add_leaf(id, node);
+        self.log.push(Logged::Part(id, (!its_own).then_some(view)));
     }
 
     /// Whether what is drawn from now on is hidden from assistive technology, until as many say it isn't.
@@ -783,6 +892,11 @@ impl A11yNodeBuilder {
     /// The current node is the option a field elsewhere is on, which its keys move and Enter takes.
     pub(crate) fn set_option(&mut self) {
         self.option = self.current();
+    }
+
+    /// Whether something drawn says what the tree is beyond it: a modal dialog, or the option a field is on.
+    fn says_of_all(&self) -> bool {
+        !self.modals.is_empty() || self.option.is_some()
     }
 
     pub(crate) fn is_hidden(&self) -> bool {
@@ -838,6 +952,7 @@ impl A11yNodeBuilder {
         self.last_log.clear();
         std::mem::swap(&mut self.log, &mut self.last_log);
         self.replayed.clear();
+        self.has_replayed = false;
         self.around.clear();
         self.all_nodes.clear();
         self.ids_stack.clear();
@@ -853,7 +968,8 @@ impl A11yNodeBuilder {
         self.ids_stack.push(ROOT_NODE_ID);
         self.nodes_stack.push(root_node);
         self.texts.clear();
-        self.texts.push(0);
+        self.texts.push((None, 0));
+        self.loose.clear();
         self.hidden = 0;
         self.option = None;
         self.modals.clear();
@@ -958,6 +1074,9 @@ impl A11yNodeBuilder {
 
         let mut nodes = std::mem::take(&mut self.all_nodes);
         self.leave_the_modal(&mut nodes);
+        if !self.modals.is_empty() {
+            self.seen_ids = nodes.iter().map(|(id, _)| *id).collect();
+        }
         // Left behind what the dialog covers, focus is on the dialog.
         let focus = match self.modals.last() {
             Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
