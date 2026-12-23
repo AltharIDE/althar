@@ -1788,6 +1788,7 @@ impl Body<'_> {
                         .old_numbers(true)
                         .fold(3)
                         .scroller(parts.scroll.clone())
+                        .cut()
                         .notes(notes);
                 if let Some(view) = self.view_focus.clone() {
                     diff = diff.focus_back(view);
@@ -1817,7 +1818,7 @@ impl Body<'_> {
                             window.refresh();
                         });
                 }
-                // `.diff { min-width: min-content }`: its lines are never wrapped, so as wide as the widest of them.
+                // `.code .diff { min-width: min-content }`: its lines are never wrapped, so as wide as the widest of them.
                 let section = with_gone(section, gone).child(
                     el(&STYLES, "diff")
                         .style("min-width", format!("{width}px"))

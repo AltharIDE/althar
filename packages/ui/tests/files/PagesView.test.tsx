@@ -80,6 +80,19 @@ describe('a document as pages', () => {
     expect(pageNumber()).toHaveValue('1')
   })
 
+  it('goes to the page typed though it was the one shown, where a move lands before Enter', () => {
+    const { scrollTo, desk } = shown(ten)
+    const field = pageNumber()
+    fireEvent.focus(field)
+    fireEvent.input(field, { target: { value: '1' } })
+    // What the find was still on its way to.
+    scrollTo(2_000)
+    expect(field).toHaveValue('1')
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(field).toHaveValue('1')
+    expect(desk.scrollTop).toBeLessThan(100)
+  })
+
   it('zooms by steps about the same place, and back to the width', async () => {
     const user = userEvent.setup()
     const { desk, scrollTo, place } = shown(ten)

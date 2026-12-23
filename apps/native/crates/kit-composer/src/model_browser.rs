@@ -17,13 +17,18 @@
 //! - A pinned model's pin is drawn as the kit's outlined pin: the web fills it (`fill: currentColor`), which the kit's
 //!   icons have no way to say yet.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaCurrent, AriaExt as _, Live},
     control::{Pointer, focus_as_drawn, focus_handle},
     css::{self, El, Latest, Module, State, el},
+    dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
     foundations::{Brand, BrandMark, Icon, IconName, keys},
     observe::{Observe as _, ObservePart as _},
@@ -37,7 +42,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString,
+    MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakFocusHandle, Window, accesskit,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     canvas, div,
@@ -262,6 +267,9 @@ struct Kept {
 /// How wide a cell was as it was last laid out, for what is cut short in it.
 type Room = Rc<Cell<Option<f32>>>;
 
+/// Where each model's cell was last drawn, by its id.
+type Drawn = Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>;
+
 impl RenderOnce for ModelBrowser {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
@@ -386,9 +394,20 @@ impl RenderOnce for ModelBrowser {
             .clone()
             .unwrap_or_else(|| Rc::new(|_, _, _| {}));
 
+        // Where each model's button is drawn, and the list they scroll in: an arrow brings the one it goes to into sight.
+        let scroll = window
+            .use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let drawn: Drawn = window
+            .use_keyed_state((id.clone(), "drawn"), cx, |_, _| Drawn::default())
+            .read(cx)
+            .clone();
+
         // The arrows move from the search into the list and along it; a select in a row handles its own, so only a
         // key that falls where focus is the search or a model's button is taken.
         let on_keys = {
+            let rows_drawn: Vec<SharedString> = rows.iter().map(|m| m.id.clone()).collect();
             let (uses, rows_ids, blocked, row_focus) = (
                 uses.clone(),
                 rows.iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
@@ -397,6 +416,25 @@ impl RenderOnce for ModelBrowser {
             );
             let (search_focus, pick, toggle_pin) =
                 (search_focus.clone(), pick.clone(), toggle_pin.clone());
+            let shows = {
+                let (scroll, drawn, uses) = (scroll.clone(), drawn.clone(), uses.clone());
+                move |focus: &FocusHandle, window: &mut Window| {
+                    let at = uses.iter().position(|one| one == focus);
+                    let drawn = drawn.borrow();
+                    let Some(bounds) = at.and_then(|at| drawn.get(&rows_drawn[at])) else {
+                        return;
+                    };
+                    // As a browser's focus does: one out of sight comes to the middle, one cut at an edge just in.
+                    let room = scroll.bounds();
+                    let block = match bounds.bottom() <= room.top() || bounds.top() >= room.bottom()
+                    {
+                        true => Block::Center,
+                        false => Block::Nearest,
+                    };
+                    reveal_in_scroller(&scroll, *bounds, block);
+                    window.refresh();
+                }
+            };
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = event.keystroke.key.as_str();
                 let modifiers = event.keystroke.modifiers;
@@ -416,12 +454,16 @@ impl RenderOnce for ModelBrowser {
                             .min(usable.len().saturating_sub(1));
                         if let Some(focus) = usable.get(next) {
                             focus.focus(window, cx);
+                            shows(focus, window);
                         }
                         cx.stop_propagation();
                     }
                     "up" if !modifiers.modified() && (on_search || at.is_some()) => {
                         match at {
-                            Some(at) if at > 0 => usable[at - 1].focus(window, cx),
+                            Some(at) if at > 0 => {
+                                usable[at - 1].focus(window, cx);
+                                shows(usable[at - 1], window);
+                            }
                             _ => search_focus.focus(window, cx),
                         }
                         cx.stop_propagation();
@@ -622,13 +664,13 @@ impl RenderOnce for ModelBrowser {
                 model: m.clone(),
             };
             let (uses, focus) = (uses[index].clone(), row_focus[index].clone());
-            let (key, live) = (row.clone(), live.clone());
+            let (key, live, drawn) = (row.clone(), live.clone(), drawn.clone());
             list = list.element(css::kept(
                 (id.clone(), format!("row-of-{}", m.id)),
                 key,
                 move |window, cx| {
                     let (row, live) = (row.clone(), live.clone());
-                    row.draw(uses.clone(), focus.clone(), live, window, cx)
+                    row.draw(uses.clone(), focus.clone(), live, drawn.clone(), window, cx)
                 },
             ));
         }
@@ -636,6 +678,7 @@ impl RenderOnce for ModelBrowser {
             (!query.trim().is_empty()).then(|| VisuallyHidden::new(base.count(count as f64)));
         let results = el(&STYLES, "results")
             .id((id.clone(), "results"))
+            .on(div().id((id.clone(), "results")).track_scroll(&scroll))
             .when(has_context, |results| results.attr("data-context", ""))
             .child(cols)
             .child(
@@ -894,6 +937,7 @@ impl Row {
         uses: FocusHandle,
         row_focus: FocusHandle,
         live: Latest<RowHandlers>,
+        drawn: Drawn,
         window: &mut Window,
         cx: &mut App,
     ) -> El {
@@ -993,9 +1037,10 @@ impl Row {
         };
         let cut = room.get().is_some_and(|room| whole + beside > room + 0.5);
         let measure = {
-            let room = room.clone();
+            let (room, model) = (room.clone(), m.id.clone());
             canvas(
                 move |bounds: Bounds<Pixels>, window, _| {
+                    drawn.borrow_mut().insert(model.clone(), bounds);
                     // The row is drawn by it, and as it was until it says so.
                     let now = Some(f32::from(bounds.size.width));
                     if room.replace(now) != now {
@@ -1546,6 +1591,36 @@ mod tests {
         let at = middle("All", Role::RadioButton, cx);
         crate::harness::click(at, cx);
         assert!(uses(cx).len() > 3);
+    }
+
+    /// An arrow brings the model it goes to into sight, however long the list.
+    #[test]
+    fn the_arrows_keep_the_lit_model_in_sight() {
+        let mut long = props(&[], &[], &[]);
+        let first = long.models[0].clone();
+        long.models = (0..60)
+            .map(|at| ModelInfo {
+                id: format!("model-{at}").into(),
+                name: format!("Model {at}").into(),
+                ..first.clone()
+            })
+            .collect();
+        let (cx, _) = shown(long);
+        for _ in 0..40 {
+            keys("down", cx);
+            frame(cx);
+        }
+        let name = SharedString::from("Use Model 39");
+        let lit = with_role(Role::Button, cx)
+            .into_iter()
+            .find(|node| node.node.label() == Some(name.as_ref()))
+            .expect("the lit model");
+        let list = with_role(Role::Dialog, cx).remove(0).bounds;
+        assert!(
+            lit.bounds.top() >= list.top() && lit.bounds.bottom() <= list.bottom(),
+            "{:?} in {list:?}",
+            lit.bounds
+        );
     }
 
     #[test]

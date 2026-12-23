@@ -14,64 +14,93 @@ fn opened(mut command: Command) -> io::Result<()> {
         .map(drop)
 }
 
+/// The system's own opener of `target`, on a Mac and on Linux.
+fn opener(target: &str) -> Command {
+    let mut open = Command::new(match cfg!(target_os = "macos") {
+        true => "open",
+        false => "xdg-open",
+    });
+    open.arg(target);
+    open
+}
+
+/// [`open_external`], once the system has handed the link over, or says it couldn't: for links that go one after another, as
+/// Electron's `openExternal` is awaited. Blocking: never on the window's thread.
+pub fn open_external_and_wait(url: &str) -> io::Result<()> {
+    #[cfg(feature = "test-hooks")]
+    if crate::caught::keep_opened(url) {
+        return Ok(());
+    }
+    if cfg!(windows) {
+        return by_the_shell(url);
+    }
+    handed_over(opener(url))
+}
+
+/// Runs an opener to its end, whose failing is why nothing opened.
+fn handed_over(mut command: Command) -> io::Result<()> {
+    let ended = command.status()?;
+    match ended.success() {
+        true => Ok(()),
+        false => Err(io::Error::other(format!("the opener ended with {ended}"))),
+    }
+}
+
 /// Opens a link with the app the system gives it.
 pub fn open_external(url: &str) -> io::Result<()> {
     #[cfg(feature = "test-hooks")]
     if crate::caught::keep_opened(url) {
         return Ok(());
     }
-    if cfg!(target_os = "macos") {
-        let mut open = Command::new("open");
-        open.arg(url);
-        opened(open)
-    } else if cfg!(windows) {
-        by_the_shell(url)
-    } else {
-        let mut open = Command::new("xdg-open");
-        open.arg(url);
-        opened(open)
+    if cfg!(windows) {
+        let url = url.to_owned();
+        // On a thread of its own, as the app that takes it may be long to answer.
+        return std::thread::Builder::new()
+            .name("althar-open".into())
+            .spawn(move || {
+                if let Err(error) = by_the_shell(&url) {
+                    eprintln!("the system opened nothing: {error}");
+                }
+            })
+            .map(drop);
     }
+    opened(opener(url))
 }
 
 /// Opens a link or a folder as Windows' shell does (`ShellExecuteW`), as Electron's `openExternal` and `openPath` do:
-/// `explorer <link>` opens a folder in place of a link with a query. On a thread of its own, as the app that takes it may
-/// be long to answer.
+/// `explorer <link>` opens a folder in place of a link with a query. Blocking, on a thread with no COM of another kind.
 #[cfg(windows)]
 fn by_the_shell(target: &str) -> io::Result<()> {
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
-    use windows::core::{HSTRING, PCWSTR, w};
+    use windows::core::{HSTRING, w};
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let target = HSTRING::from(target);
-    std::thread::Builder::new()
-        .name("althar-open".into())
-        .spawn(move || {
-            // SAFETY: COM is this thread's own, started and ended here, as what the shell opens with may need it; the
-            // words are NUL-terminated and outlive the call.
-            let said = unsafe {
-                let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-                let said = ShellExecuteW(
-                    std::ptr::null_mut(),
-                    w!("open").as_ptr(),
-                    PCWSTR(target.as_ptr()).as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    SW_SHOWNORMAL,
-                );
-                if com.is_ok() {
-                    CoUninitialize();
-                }
-                said as usize
-            };
-            // Up to 32 is why it didn't.
-            if said <= 32 {
-                eprintln!("the system opened nothing: {said}");
-            }
-        })
-        .map(drop)
+    // SAFETY: COM is started and ended here, as what the shell opens with may need it; the words are NUL-terminated and
+    // outlive the call.
+    let said = unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let said = ShellExecuteW(
+            std::ptr::null_mut(),
+            w!("open").as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        said as usize
+    };
+    // Up to 32 is why it didn't.
+    match said {
+        0..=32 => Err(io::Error::other(format!("ShellExecute said {said}"))),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(not(windows))]
@@ -236,6 +265,18 @@ mod tests {
         }
         let _ = user.remove_tree(&class);
         assert!(said.contains(&link), "{said:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn waits_for_the_opener_and_says_whether_it_did() {
+        let folder = tempfile::tempdir().unwrap();
+        let done = folder.path().join("done");
+        let mut slow = Command::new("sh");
+        slow.arg("-c").arg("sleep 0.2; : > \"$0\"").arg(&done);
+        handed_over(slow).unwrap();
+        assert!(done.exists());
+        assert!(handed_over(Command::new("false")).is_err());
     }
 
     #[test]
