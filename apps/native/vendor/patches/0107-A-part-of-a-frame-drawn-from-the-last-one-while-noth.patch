@@ -25,20 +25,21 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/element.rs                 |    3 +-
  gpui/src/elements/div.rs            |   33 +-
  gpui/src/elements/list.rs           |    9 +
+ gpui/src/elements/scrollbars.rs     |    5 +-
  gpui/src/gpui.rs                    |    5 +-
- gpui/src/kept.rs                    | 2459 +++++++++++++++++++++++++++
+ gpui/src/kept.rs                    | 2518 +++++++++++++++++++++++++++
  gpui/src/key_dispatch.rs            |   50 +-
  gpui/src/scene.rs                   |   36 +-
  gpui/src/taffy.rs                   |  278 ++-
  gpui/src/text_system/line_layout.rs |   14 +-
  gpui/src/touched.rs                 |   55 +
  gpui/src/view.rs                    |  119 +-
- gpui/src/window.rs                  |  418 ++++-
+ gpui/src/window.rs                  |  425 ++++-
  gpui/src/window/a11y.rs             |  259 ++-
  gpui/src/window/a11y/debug.rs       |   26 +-
  taffy/src/tree/cache.rs             |    8 +-
  taffy/src/tree/taffy_tree.rs        |   26 +
- 18 files changed, 3536 insertions(+), 300 deletions(-)
+ 19 files changed, 3603 insertions(+), 304 deletions(-)
  create mode 100644 gpui/src/kept.rs
  create mode 100644 gpui/src/touched.rs
 
@@ -342,6 +343,29 @@ index 42673f1..227a7ae 100644
          // Register the scroll listener before painting children so that, in
          // the bubble phase (which runs in reverse registration order),
          // children's scroll-wheel handlers run first and can stop propagation
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index da2443c..2a8d77f 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -745,7 +745,8 @@ pub(crate) fn prepaint(
+                 Axis::Vertical => &mut kept.shown.y,
+                 Axis::Horizontal => &mut kept.shown.x,
+             };
+-            let under = holds || bounds.contains(&window.mouse_position());
++            // Heard where it is over the bar, which then asks to be drawn: a move elsewhere draws nothing.
++            let under = holds || bounds.contains(&window.mouse_position);
+             let scrolled =
+                 before.is_some_and(|before| before.along(axis) != scrolling.offset.along(axis));
+             if scrolled {
+@@ -832,7 +833,7 @@ impl DrawnScrollbars {
+     /// Paints them over the content, and hears the pointer on them.
+     pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
+         let view = window.current_view();
+-        let pointer = window.mouse_position();
++        let pointer = window.mouse_position;
+         let held = (self.state.borrow().hold.as_ref()).map(|hold| (hold.axis, hold.part));
+         for (bar, hitbox) in self.bars {
+             let axis = bar.axis;
 diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
 index c8850ed..c801c59 100644
 --- a/gpui/src/gpui.rs
@@ -383,10 +407,10 @@ index c8850ed..c801c59 100644
  pub use looped::{LoopMotion, LoopPose};
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
 new file mode 100644
-index 0000000..4fe22cd
+index 0000000..a55b902
 --- /dev/null
 +++ b/gpui/src/kept.rs
-@@ -0,0 +1,2459 @@
+@@ -0,0 +1,2518 @@
 +//! Parts of a frame drawn again from what the last frame drew of them.
 +//!
 +//! A [`Kept`] element is drawn anew only when what it is drawn from isn't the same: its key, which its maker says holds
@@ -603,6 +627,11 @@ index 0000000..4fe22cd
 +    Touch,
 +    /// Whether what has the focus shows that it does ([`Window::focus_is_visible`]).
 +    Visible,
++    /// Whether this is what has the focus, if anything ([`Window::focused`]).
++    Has(Option<FocusId>),
++    /// Whether these keys are held, and the pointer is here.
++    Held(crate::Modifiers),
++    Pointer(Point<Pixels>),
 +}
 +
 +/// What is around a part that GPUI doesn't know of, for an app whose elements read what the ones above them say as they
@@ -1590,6 +1619,9 @@ index 0000000..4fe22cd
 +            Asked::Keyboard => self.last_input_modality == InputModality::Keyboard,
 +            Asked::Touch => self.last_input_modality == InputModality::Touch,
 +            Asked::Visible => self.keyed_since_press,
++            Asked::Has(id) => focus == id,
++            Asked::Held(modifiers) => self.modifiers == modifiers,
++            Asked::Pointer(at) => self.mouse_position == at,
 +        }
 +    }
 +
@@ -2544,6 +2576,57 @@ index 0000000..4fe22cd
 +            assert!(parts == [at] || parts.is_empty(), "{at}: {parts:?}");
 +            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
 +            drawn.borrow_mut().clear();
++        }
++    }
++
++    /// A part that draws a box as wide as what it is told says, as a test's words are painted by their size alone.
++    struct Asks {
++        focus: FocusHandle,
++        reads: fn(&Window, &App) -> String,
++    }
++
++    impl Render for Asks {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let reads = self.reads;
++            let part = kept("part", (), move |window, cx| {
++                let said = reads(window, cx);
++                let wide = (said.bytes()).fold(7, |sum: u32, byte| (sum * 31 + u32::from(byte)) % 997);
++                div().h(px(4.)).w(px(wide as f32)).bg(rgb(0xff00ff))
++            });
++            div()
++                .size_full()
++                .child(div().size_4().track_focus(&self.focus))
++                .child(part)
++        }
++    }
++
++    #[gpui::test]
++    fn a_part_is_drawn_again_by_the_focus_the_keys_held_and_the_pointer_it_reads(
++        cx: &mut TestAppContext,
++    ) {
++        let reads: [fn(&Window, &App) -> String; 3] = [
++            |window, cx| format!("{}", window.focused(cx).is_some()),
++            |window, _| format!("{:?}", window.modifiers()),
++            |window, _| format!("{:?}", window.mouse_position()),
++        ];
++        for reads in reads {
++            let (view, cx) = cx.add_window_view(|_, cx| Asks {
++                focus: cx.focus_handle(),
++                reads,
++            });
++            let draw = |cx: &mut VisualTestContext| {
++                view.update(cx, |_, cx| cx.notify());
++                cx.update(|window, cx| window.draw(cx).clear(cx));
++                cx.update(|window, cx| window.stale_in_frame(cx))
++            };
++            for _ in 0..3 {
++                assert_eq!(draw(cx), None);
++            }
++            let focus = view.read_with(cx, |view, _| view.focus.clone());
++            cx.update(|window, cx| window.focus(&focus, cx));
++            cx.simulate_mouse_move(point(px(40.), px(30.)), None, Modifiers::shift());
++            cx.simulate_modifiers_change(Modifiers::shift());
++            assert_eq!(draw(cx), None);
 +        }
 +    }
 +
@@ -3640,7 +3723,7 @@ index ca1ab58..47a0692 100644
                  },
              )
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index f89de37..a838945 100644
+index f89de37..f5fc1dd 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -279,6 +279,11 @@ impl WindowInvalidator {
@@ -3870,7 +3953,7 @@ index f89de37..a838945 100644
      /// Whether what is prepainted now hears the pointer ([`Self::with_pointer_events`]).
      pub(crate) pointer_events: bool,
      /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
-@@ -1687,6 +1764,8 @@ pub struct Window {
+@@ -1687,15 +1764,17 @@ pub struct Window {
      pub(crate) tooltip_bounds: Option<TooltipBounds>,
      pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
      pub(crate) dirty_views: FxHashSet<EntityId>,
@@ -3879,6 +3962,17 @@ index f89de37..a838945 100644
      focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
      pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
      focus_lost_path: SmallVec<[FocusId; 8]>,
+     default_prevented: bool,
+     /// What the keys nothing takes scroll.
+     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
+-    mouse_position: Point<Pixels>,
++    pub(crate) mouse_position: Point<Pixels>,
+     mouse_hit_test: HitTest,
+-    modifiers: Modifiers,
++    pub(crate) modifiers: Modifiers,
+     capslock: Capslock,
+     scale_factor: f32,
+     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
 @@ -1726,9 +1805,9 @@ pub struct Window {
      pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
      #[cfg(feature = "profiler")]
@@ -4043,7 +4137,15 @@ index f89de37..a838945 100644
      /// Close this window.
      pub fn remove_window(&mut self) {
          self.removed = true;
-@@ -3446,7 +3567,7 @@ impl Window {
+@@ -3408,6 +3529,7 @@ impl Window {
+ 
+     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
+     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
++        self.asked_focus(crate::kept::Asked::Has(self.focus));
+         self.focus
+             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+     }
+@@ -3446,7 +3568,7 @@ impl Window {
          self.focus_generation = self.focus_generation.wrapping_add(1);
          self.clear_pending_keystrokes(cx);
  
@@ -4052,7 +4154,7 @@ index f89de37..a838945 100644
      }
  
      /// Remove focus from all elements within this context's window.
-@@ -3462,7 +3583,7 @@ impl Window {
+@@ -3462,7 +3584,7 @@ impl Window {
          }
          self.focus = None;
          self.sync_native_view_focus();
@@ -4061,7 +4163,7 @@ index f89de37..a838945 100644
      }
  
      /// Blur the window and don't allow anything in it to be focused again.
-@@ -4015,7 +4136,7 @@ impl Window {
+@@ -4015,7 +4137,7 @@ impl Window {
          cx.sync_window_update_display(self);
          self.mouse_position = self.platform_window.mouse_position();
  
@@ -4070,7 +4172,7 @@ index f89de37..a838945 100644
  
          self.bounds_observers
              .clone()
-@@ -4414,7 +4535,7 @@ impl Window {
+@@ -4414,7 +4536,7 @@ impl Window {
              if let Some(layout_engine) = self.layout_engine.as_mut() {
                  layout_engine.clear_layout_cache();
              }
@@ -4079,7 +4181,22 @@ index f89de37..a838945 100644
          }
      }
  
-@@ -4815,18 +4936,18 @@ impl Window {
+@@ -4764,6 +4886,7 @@ impl Window {
+ 
+     /// The position of the mouse relative to the window.
+     pub fn mouse_position(&self) -> Point<Pixels> {
++        self.asked_focus(crate::kept::Asked::Pointer(self.mouse_position));
+         self.mouse_position
+     }
+ 
+@@ -4809,24 +4932,25 @@ impl Window {
+ 
+     /// The current state of the keyboard's modifiers
+     pub fn modifiers(&self) -> Modifiers {
++        self.asked_focus(crate::kept::Asked::Held(self.modifiers));
+         self.modifiers
+     }
+ 
      /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
      /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
      pub fn last_input_was_keyboard(&self) -> bool {
@@ -4101,7 +4218,7 @@ index f89de37..a838945 100644
      }
  
      /// The current state of the keyboard's capslock
-@@ -4836,8 +4957,40 @@ impl Window {
+@@ -4836,8 +4960,40 @@ impl Window {
  
      /// Produces a new frame and assigns it to `rendered_frame`. To actually show
      /// the contents of the new [`Scene`], use [`Self::present`].
@@ -4143,7 +4260,7 @@ index f89de37..a838945 100644
          // Drain every draw in profiler builds so a previous frame's
          // first-invalidation timestamp can't be attributed to this one.
          #[cfg(feature = "profiler")]
-@@ -4850,7 +5003,7 @@ impl Window {
+@@ -4850,7 +5006,7 @@ impl Window {
          let arena_scope = ElementArenaScope::enter(&cx.element_arena);
  
          if self.platform_window.prepare_frame() {
@@ -4152,7 +4269,7 @@ index f89de37..a838945 100644
          }
          self.invalidate_entities();
          cx.entities.clear_accessed();
-@@ -4862,7 +5015,7 @@ impl Window {
+@@ -4862,7 +5018,7 @@ impl Window {
              let now = crate::ScrollbarLook::of(&scrollbars, cx);
              if now != look {
                  cx.scrollbars = Some((scrollbars, now));
@@ -4161,7 +4278,7 @@ index f89de37..a838945 100644
              }
          }
  
-@@ -4914,6 +5067,7 @@ impl Window {
+@@ -4914,6 +5070,7 @@ impl Window {
              }
          }
          self.dirty_views.clear();
@@ -4169,7 +4286,7 @@ index f89de37..a838945 100644
          self.next_frame.window_active = self.active.get();
  
          // Register requested input handler with the platform window.
-@@ -5010,8 +5164,14 @@ impl Window {
+@@ -5010,8 +5167,14 @@ impl Window {
          // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
@@ -4185,7 +4302,7 @@ index f89de37..a838945 100644
          }
          self.needs_present.set(true);
  
-@@ -5046,6 +5206,7 @@ impl Window {
+@@ -5046,6 +5209,7 @@ impl Window {
          let mut views = self.invalidator.take_views();
          for entity in views.drain() {
              self.mark_view_dirty(entity);
@@ -4193,7 +4310,7 @@ index f89de37..a838945 100644
          }
          self.invalidator.replace_views(views);
      }
-@@ -5102,7 +5263,7 @@ impl Window {
+@@ -5102,7 +5266,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn set_debug_frame_overlay_mode(&mut self, mode: DebugFrameOverlayMode) {
          self.debug_frame_overlay.set_mode(mode);
@@ -4202,7 +4319,7 @@ index f89de37..a838945 100644
      }
  
      /// Advances the debug frame overlay through its hidden, frame-time-only,
-@@ -5117,7 +5278,7 @@ impl Window {
+@@ -5117,7 +5281,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn reset_debug_frame_overlay_stats(&mut self) {
          self.debug_frame_overlay.reset_stats();
@@ -4211,7 +4328,7 @@ index f89de37..a838945 100644
      }
  
      fn draw_roots(&mut self, cx: &mut App) {
-@@ -5127,7 +5288,21 @@ impl Window {
+@@ -5127,7 +5291,21 @@ impl Window {
          self.a11y.sync_active_flag();
          if self.a11y.is_active() {
              self.a11y.begin_frame();
@@ -4233,7 +4350,7 @@ index f89de37..a838945 100644
  
          let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
          let root_size = {
-@@ -5153,10 +5328,12 @@ impl Window {
+@@ -5153,10 +5331,12 @@ impl Window {
          let scale_factor = self.scale_factor();
          #[cfg(feature = "profiler")]
          let request_layout_start = Instant::now();
@@ -4246,7 +4363,7 @@ index f89de37..a838945 100644
          self.layout_engine
              .as_mut()
              .unwrap()
-@@ -5204,6 +5381,7 @@ impl Window {
+@@ -5204,6 +5384,7 @@ impl Window {
          #[cfg(feature = "profiler")]
          let paint_start = Instant::now();
          self.invalidator.set_phase(DrawPhase::Paint);
@@ -4254,7 +4371,7 @@ index f89de37..a838945 100644
          self.with_stacking(0, |window| root_element.paint(window, cx));
  
          #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -5221,6 +5399,7 @@ impl Window {
+@@ -5221,6 +5402,7 @@ impl Window {
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector_hitbox(cx);
@@ -4262,7 +4379,7 @@ index f89de37..a838945 100644
  
          #[cfg(feature = "profiler")]
          self.window_profiler
-@@ -5235,7 +5414,10 @@ impl Window {
+@@ -5235,7 +5417,10 @@ impl Window {
          self.a11y.sync_active_flag();
          let a11y_active_end_of_frame = self.a11y.is_active();
  
@@ -4274,7 +4391,7 @@ index f89de37..a838945 100644
  
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -5247,6 +5429,7 @@ impl Window {
+@@ -5247,6 +5432,7 @@ impl Window {
              };
              // clear the builder state regardless
              let tree_update = self.a11y.end_frame(frame_info);
@@ -4282,7 +4399,7 @@ index f89de37..a838945 100644
  
              if should_send_a11y_update {
                  log::debug!(
-@@ -5378,8 +5561,11 @@ impl Window {
+@@ -5378,8 +5564,11 @@ impl Window {
                  if let Some(mut element) = element {
                      let content_mask =
                          self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
@@ -4296,7 +4413,7 @@ index f89de37..a838945 100644
                              window.with_rem_size(Some(rem_size), |window| {
                                  window.with_absolute_element_offset(absolute_offset, |window| {
                                      window.with_content_mask(content_mask, |window| {
-@@ -5389,17 +5575,9 @@ impl Window {
+@@ -5389,17 +5578,9 @@ impl Window {
                              });
                          });
                      });
@@ -4315,7 +4432,7 @@ index f89de37..a838945 100644
                  }
                  let prepaint_end = self.prepaint_index();
                  self.end_stack();
-@@ -5436,8 +5614,9 @@ impl Window {
+@@ -5436,8 +5617,9 @@ impl Window {
              let paint_start = self.paint_index();
              let content_mask = deferred_draw.content_mask;
              if let Some(element) = deferred_draw.element.as_mut() {
@@ -4327,7 +4444,7 @@ index f89de37..a838945 100644
                          window.with_content_mask(content_mask, |window| {
                              window.with_rem_size(Some(deferred_draw.rem_size), |window| {
                                  element.paint(window, cx);
-@@ -5445,9 +5624,10 @@ impl Window {
+@@ -5445,9 +5627,10 @@ impl Window {
                          })
                      })
                  });
@@ -4340,7 +4457,7 @@ index f89de37..a838945 100644
              }
              let paint_end = self.paint_index();
              self.end_stack();
-@@ -5473,10 +5653,19 @@ impl Window {
+@@ -5473,10 +5656,19 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -4361,7 +4478,7 @@ index f89de37..a838945 100644
          let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
          self.next_frame.stacked_hitboxes.marks.extend(
              self.rendered_frame.stacked_hitboxes.marks
-@@ -5489,13 +5678,12 @@ impl Window {
+@@ -5489,13 +5681,12 @@ impl Window {
                  .iter()
                  .cloned(),
          );
@@ -4377,7 +4494,7 @@ index f89de37..a838945 100644
                      ..*place
                  }),
          );
-@@ -5518,11 +5706,13 @@ impl Window {
+@@ -5518,11 +5709,13 @@ impl Window {
              range.start.dispatch_tree_index..range.end.dispatch_tree_index,
              &mut self.rendered_frame.dispatch_tree,
              self.focus,
@@ -4391,7 +4508,7 @@ index f89de37..a838945 100644
  
          self.next_frame.deferred_draws.extend(
              self.rendered_frame.deferred_draws
-@@ -5530,7 +5720,7 @@ impl Window {
+@@ -5530,7 +5723,7 @@ impl Window {
                  .iter()
                  .map(|deferred_draw| DeferredDraw {
                      current_view: deferred_draw.current_view,
@@ -4400,7 +4517,7 @@ index f89de37..a838945 100644
                      element_id_stack: deferred_draw.element_id_stack.clone(),
                      text_style_stack: deferred_draw.text_style_stack.clone(),
                      content_mask: deferred_draw.content_mask,
-@@ -5540,11 +5730,60 @@ impl Window {
+@@ -5540,11 +5733,60 @@ impl Window {
                      absolute_offset: deferred_draw.absolute_offset,
                      prepaint_range: deferred_draw.prepaint_range.clone(),
                      paint_range: deferred_draw.paint_range.clone(),
@@ -4462,7 +4579,7 @@ index f89de37..a838945 100644
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
-@@ -5557,10 +5796,22 @@ impl Window {
+@@ -5557,10 +5799,22 @@ impl Window {
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
              painted_images_index: self.next_frame.painted_images.len(),
@@ -4486,7 +4603,7 @@ index f89de37..a838945 100644
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5608,6 +5859,7 @@ impl Window {
+@@ -5608,6 +5862,7 @@ impl Window {
              &self.rendered_frame.painted_images
                  [range.start.painted_images_index..range.end.painted_images_index],
          );
@@ -4494,7 +4611,7 @@ index f89de37..a838945 100644
      }
  
      /// Push a text style onto the stack, and call a function with that style active.
-@@ -6181,6 +6433,9 @@ impl Window {
+@@ -6181,6 +6436,9 @@ impl Window {
                  .accessed_element_states
                  .truncate(index.accessed_element_states_index);
              self.text_system.truncate_layouts(index.line_layout_index);
@@ -4504,7 +4621,7 @@ index f89de37..a838945 100644
          }
          result
      }
-@@ -6231,6 +6486,7 @@ impl Window {
+@@ -6231,6 +6489,7 @@ impl Window {
  
      /// Obtain the current element opacity. This method should only be called during the
      /// prepaint phase of element drawing.
@@ -4512,7 +4629,7 @@ index f89de37..a838945 100644
      #[inline]
      pub(crate) fn element_opacity(&self) -> f32 {
          self.invalidator.debug_assert_paint_or_prepaint();
-@@ -6452,7 +6708,7 @@ impl Window {
+@@ -6452,7 +6711,7 @@ impl Window {
              absolute_offset,
              prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
              paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -4521,7 +4638,7 @@ index f89de37..a838945 100644
          });
      }
  
-@@ -8012,7 +8268,7 @@ impl Window {
+@@ -8012,7 +8271,7 @@ impl Window {
              _ => {}
          }
          if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
@@ -4530,7 +4647,7 @@ index f89de37..a838945 100644
          }
  
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -8103,12 +8359,12 @@ impl Window {
+@@ -8103,12 +8362,12 @@ impl Window {
                      if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                          cx.active_drag.take();
                      }
@@ -4545,7 +4662,7 @@ index f89de37..a838945 100644
                      PlatformInput::FileDrop(FileDropEvent::Ended)
                  }
              },
-@@ -8197,7 +8453,7 @@ impl Window {
+@@ -8197,7 +8456,7 @@ impl Window {
          if self.platform_window.start_external_drag(&payload)
              && cx.hand_active_drag_to_platform(self.handle.window_id())
          {
@@ -4554,7 +4671,7 @@ index f89de37..a838945 100644
          }
      }
  
-@@ -8365,6 +8621,7 @@ impl Window {
+@@ -8365,6 +8624,7 @@ impl Window {
          // special purposes, such as detecting events outside of a given Bounds.
          for listener in &mut mouse_listeners {
              let listener = listener.as_mut().unwrap();
@@ -4562,7 +4679,7 @@ index f89de37..a838945 100644
              listener(event, DispatchPhase::Capture, self, cx);
              if !cx.propagate_event {
                  break;
-@@ -8375,6 +8632,7 @@ impl Window {
+@@ -8375,6 +8635,7 @@ impl Window {
          if cx.propagate_event {
              for listener in mouse_listeners.iter_mut().rev() {
                  let listener = listener.as_mut().unwrap();
@@ -4570,7 +4687,7 @@ index f89de37..a838945 100644
                  listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      break;
-@@ -8403,12 +8661,12 @@ impl Window {
+@@ -8403,12 +8664,12 @@ impl Window {
              if event.is::<MouseMoveEvent>() {
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
@@ -4585,7 +4702,7 @@ index f89de37..a838945 100644
              }
          }
  
-@@ -8723,6 +8981,7 @@ impl Window {
+@@ -8723,6 +8984,7 @@ impl Window {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
  
              for key_listener in node.key_listeners.clone() {
@@ -4593,7 +4710,7 @@ index f89de37..a838945 100644
                  key_listener(event, DispatchPhase::Capture, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8735,6 +8994,7 @@ impl Window {
+@@ -8735,6 +8997,7 @@ impl Window {
              // Handle low level key events
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for key_listener in node.key_listeners.clone() {
@@ -4601,7 +4718,7 @@ index f89de37..a838945 100644
                  key_listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8765,6 +9025,7 @@ impl Window {
+@@ -8765,6 +9028,7 @@ impl Window {
          for node_id in dispatch_path.iter().rev() {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for listener in node.modifiers_changed_listeners.clone() {
@@ -4609,7 +4726,7 @@ index f89de37..a838945 100644
                  listener(event, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -9002,6 +9263,7 @@ impl Window {
+@@ -9002,6 +9266,7 @@ impl Window {
                  if action_type == any_action.type_id() {
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4617,7 +4734,7 @@ index f89de37..a838945 100644
                      listener(any_action, DispatchPhase::Capture, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9026,6 +9288,7 @@ impl Window {
+@@ -9026,6 +9291,7 @@ impl Window {
                      cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4625,7 +4742,7 @@ index f89de37..a838945 100644
                      listener(any_action, DispatchPhase::Bubble, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9522,11 +9785,7 @@ impl Window {
+@@ -9522,11 +9788,7 @@ impl Window {
          action: accesskit::Action,
          listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
      ) {
@@ -4638,7 +4755,7 @@ index f89de37..a838945 100644
      }
  
      #[cfg(not(target_family = "wasm"))]
-@@ -9538,6 +9797,7 @@ impl Window {
+@@ -9538,6 +9800,7 @@ impl Window {
              let mut matched = false;
              for (action, listener) in &mut listeners {
                  if *action == request.action {
@@ -4646,7 +4763,7 @@ index f89de37..a838945 100644
                      listener(extra_data, self, cx);
                      matched = true;
                  }
-@@ -9605,7 +9865,7 @@ impl Window {
+@@ -9605,7 +9868,7 @@ impl Window {
                  None
              }
          };

@@ -214,6 +214,11 @@ pub(crate) enum Asked {
     Touch,
     /// Whether what has the focus shows that it does ([`Window::focus_is_visible`]).
     Visible,
+    /// Whether this is what has the focus, if anything ([`Window::focused`]).
+    Has(Option<FocusId>),
+    /// Whether these keys are held, and the pointer is here.
+    Held(crate::Modifiers),
+    Pointer(Point<Pixels>),
 }
 
 /// What is around a part that GPUI doesn't know of, for an app whose elements read what the ones above them say as they
@@ -1201,6 +1206,9 @@ impl Window {
             Asked::Keyboard => self.last_input_modality == InputModality::Keyboard,
             Asked::Touch => self.last_input_modality == InputModality::Touch,
             Asked::Visible => self.keyed_since_press,
+            Asked::Has(id) => focus == id,
+            Asked::Held(modifiers) => self.modifiers == modifiers,
+            Asked::Pointer(at) => self.mouse_position == at,
         }
     }
 
@@ -2155,6 +2163,57 @@ mod tests {
             assert!(parts == [at] || parts.is_empty(), "{at}: {parts:?}");
             assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
             drawn.borrow_mut().clear();
+        }
+    }
+
+    /// A part that draws a box as wide as what it is told says, as a test's words are painted by their size alone.
+    struct Asks {
+        focus: FocusHandle,
+        reads: fn(&Window, &App) -> String,
+    }
+
+    impl Render for Asks {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let reads = self.reads;
+            let part = kept("part", (), move |window, cx| {
+                let said = reads(window, cx);
+                let wide = (said.bytes()).fold(7, |sum: u32, byte| (sum * 31 + u32::from(byte)) % 997);
+                div().h(px(4.)).w(px(wide as f32)).bg(rgb(0xff00ff))
+            });
+            div()
+                .size_full()
+                .child(div().size_4().track_focus(&self.focus))
+                .child(part)
+        }
+    }
+
+    #[gpui::test]
+    fn a_part_is_drawn_again_by_the_focus_the_keys_held_and_the_pointer_it_reads(
+        cx: &mut TestAppContext,
+    ) {
+        let reads: [fn(&Window, &App) -> String; 3] = [
+            |window, cx| format!("{}", window.focused(cx).is_some()),
+            |window, _| format!("{:?}", window.modifiers()),
+            |window, _| format!("{:?}", window.mouse_position()),
+        ];
+        for reads in reads {
+            let (view, cx) = cx.add_window_view(|_, cx| Asks {
+                focus: cx.focus_handle(),
+                reads,
+            });
+            let draw = |cx: &mut VisualTestContext| {
+                view.update(cx, |_, cx| cx.notify());
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.update(|window, cx| window.stale_in_frame(cx))
+            };
+            for _ in 0..3 {
+                assert_eq!(draw(cx), None);
+            }
+            let focus = view.read_with(cx, |view, _| view.focus.clone());
+            cx.update(|window, cx| window.focus(&focus, cx));
+            cx.simulate_mouse_move(point(px(40.), px(30.)), None, Modifiers::shift());
+            cx.simulate_modifiers_change(Modifiers::shift());
+            assert_eq!(draw(cx), None);
         }
     }
 
