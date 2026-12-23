@@ -66,8 +66,6 @@ impl BarEnd {
     ) -> BarEnd {
         let workspace = live.read(cx).workspace().clone();
         let (scope, _telling) = scope(&workspace, cx);
-        // Its models are read through it alone, by who hears it: what they say draws no other view.
-        let scope = scope.apart();
         let told = scope.clone();
         let signing = goes.clone();
         let signed_out =
