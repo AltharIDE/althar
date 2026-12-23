@@ -701,6 +701,7 @@ impl ProjectScreen {
                 }
                 self.room = room;
             }
+            ProjectIntent::Home => self.room = self.home.into(),
             ProjectIntent::TogglePane(pane) => {
                 self.home = toggled(self.room, self.home, pane);
                 self.room = self.home.into();

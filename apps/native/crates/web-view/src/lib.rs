@@ -15,6 +15,7 @@ mod canvas;
 mod file;
 mod keys;
 mod pane;
+mod unopened;
 
 pub use althar_kit_browser::Docked;
 pub use canvas::CanvasPage;
@@ -506,7 +507,7 @@ impl PageView {
                     | FromHelper::Popup { url, .. }
                         if url.starts_with("https://") || url.starts_with("http://") =>
                     {
-                        cx.open_url(&url);
+                        althar_kit::links::outside(&url, cx);
                         return;
                     }
                     FromHelper::Caret {
