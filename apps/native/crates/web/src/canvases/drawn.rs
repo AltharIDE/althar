@@ -387,6 +387,14 @@ fn in_folder(
     }
 }
 
+/// What is said of a page that ran out of time, and in the log of who looks for a fault, what it was still at.
+fn too_slow(at: &str) -> String {
+    if std::env::var_os("ALTHAR_WEB_DEBUG").is_some() {
+        eprintln!("althar-web: a download ran out of time at {at}");
+    }
+    words().main.app.canvases.too_slow.to_owned()
+}
+
 /// Waits for the page to have loaded, as `loadURL` does.
 fn loaded(heard: &mpsc::Receiver<PageEvent>, by: Instant) -> Result<(), String> {
     let said = words().main.app.canvases;
@@ -395,7 +403,7 @@ fn loaded(heard: &mpsc::Receiver<PageEvent>, by: Instant) -> Result<(), String> 
             Ok(PageEvent::Said(FromHelper::Address { loading: false, .. })) => return Ok(()),
             Ok(PageEvent::Said(FromHelper::Failed { .. }) | PageEvent::Gone)
             | Err(RecvTimeoutError::Disconnected) => return Err(said.draw_failed.to_owned()),
-            Err(RecvTimeoutError::Timeout) => return Err(said.too_slow.to_owned()),
+            Err(RecvTimeoutError::Timeout) => return Err(too_slow("its load")),
             Ok(_) => {}
         }
     }
@@ -464,11 +472,11 @@ impl Drawing<'_> {
         let left = self.by.saturating_duration_since(Instant::now());
         let said = words().main.app.canvases;
         if left.is_zero() {
-            return Err(said.too_slow.to_owned());
+            return Err(too_slow(method));
         }
         (self.devtools.call(method, params, left)).map_err(|_| {
             if Instant::now() >= self.by {
-                said.too_slow.to_owned()
+                too_slow(method)
             } else {
                 said.draw_failed.to_owned()
             }

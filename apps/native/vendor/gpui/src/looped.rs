@@ -528,6 +528,33 @@ mod tests {
         assert!((quad(cx).0 - 16.).abs() < 0.1);
     }
 
+    /// The test's window has no renderer, and gives no picture; its scene is what one would be drawn from.
+    #[crate::test]
+    fn a_picture_has_it_where_it_is_and_not_at_rest(cx: &mut TestAppContext) {
+        let start = cx.executor().now();
+        let motion = LoopMotion::new(Duration::from_secs(1), start, halves);
+        let window = cx.add_window(|_, _| Moving {
+            motion,
+            drawn: 0,
+            took: Rc::default(),
+            path: false,
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(250));
+        use crate::AppContext as _;
+        let opacity = cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let _ = window.render_to_image();
+            let red: Hsla = rgb(0xff0000).into();
+            let quads = window.rendered_frame.scene.quads.iter();
+            let mut inks = quads.filter_map(|quad| quad.background.as_solid());
+            inks.find(|ink| ink.h == red.h && ink.s > 0.9)
+                .map(|ink| ink.a)
+        });
+        assert_eq!(opacity.unwrap(), Some(0.75));
+    }
+
     #[crate::test]
     fn says_what_the_scene_cant_move(cx: &mut TestAppContext) {
         let start = cx.executor().now();

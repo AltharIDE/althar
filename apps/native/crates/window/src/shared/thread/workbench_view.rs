@@ -100,6 +100,14 @@ impl Benches {
         self.board = Some(board);
     }
 
+    /// Both are told the window's width, whichever shows: one opened later starts as wide as the window it was made in says,
+    /// as the web's.
+    fn resized(&self, window: &Window) {
+        let width = f64::from(f32::from(window.viewport_size().width));
+        self.page.resized(width);
+        self.document.resized(width);
+    }
+
     /// `panel` on a workbench beside what isn't the conversation, as a task's outputs, and how wide it is.
     pub fn beside(
         &self,
@@ -109,7 +117,7 @@ impl Benches {
         panel: impl FnOnce(f32, &mut Window, &mut App) -> Option<AnyElement>,
     ) -> Option<(f32, Workbench)> {
         let bench = if page { &self.page } else { &self.document };
-        bench.resized(f64::from(f32::from(window.viewport_size().width)));
+        self.resized(window);
         let width = bench.width(None) as f32;
         let (min, max) = (bench.min() as f32, bench.max(None) as f32);
         let panel = panel(width, window, cx)?;
@@ -127,7 +135,7 @@ impl Benches {
         panel: impl FnOnce(f32, &mut Window, &mut App) -> Option<AnyElement>,
     ) -> TaskFace {
         let bench = if page { &self.page } else { &self.document };
-        bench.resized(f64::from(f32::from(window.viewport_size().width)));
+        self.resized(window);
         let over = (self.board.as_ref()).and_then(|board| Some((board, board.0.over.get()?)));
         if let Some(board) = &self.board {
             board.0.left.set(false);
