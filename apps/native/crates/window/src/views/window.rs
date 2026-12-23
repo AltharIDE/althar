@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use althar_client::reads::keys;
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
 use althar_kit::css::El;
@@ -899,13 +900,14 @@ impl WindowView {
         }
     }
 
-    /// Reads a task's thread ahead: held until read, then let go, the store keeping it. Only a task's: nothing else
-    /// is read ahead.
+    /// Reads a task's thread ahead, its head and its items, both of which its screen waits for: held until read, then
+    /// let go, the store keeping them. Only a task's: nothing else is read ahead.
     fn read_ahead(&self, place: &Place, cx: &App) -> Option<BoxedLocal<()>> {
         let At::Thread { thread_id } = &place.at else {
             return None;
         };
         let workspace = self.live_of(&place.workspace)?.read(cx).workspace().clone();
+        workspace.reads().read_ahead(&keys::thread(thread_id));
         let key = CollectionKey::items(thread_id.clone());
         let hold = workspace.synced().hold(key.clone());
         Some(
