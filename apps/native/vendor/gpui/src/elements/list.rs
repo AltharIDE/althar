@@ -1813,12 +1813,18 @@ impl Element for List {
             }
         });
 
+        let mut scrolled = false;
         if let Some(drawn) = &prepaint.scrollbars {
             let scrolls = Rc::new(self.state.clone());
             // The box around it has the focus where a browser's own scroller would.
+            let mut area = None;
             window.in_dispatch_parent(|window| {
-                drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window);
+                area = Some(drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window));
             });
+            if let Some(area) = area {
+                window.next_frame.tab_stops.begin_area(area.area(bounds));
+                scrolled = true;
+            }
         }
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -1826,6 +1832,9 @@ impl Element for List {
                 item.element.paint(window, cx);
             }
         });
+        if scrolled {
+            window.next_frame.tab_stops.end_area();
+        }
         if let Some(drawn) = prepaint.scrollbars.take() {
             drawn.paint(Rc::new(self.state.clone()), window, cx);
         }
