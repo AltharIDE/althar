@@ -165,6 +165,9 @@ pub struct MainAppFolders {
     pub clone_title: &'static str,
     pub clone: &'static str,
     pub clone_here: &'static str,
+    /// The native app on a Linux desktop whose portal has no file chooser, where no picker opens.
+    pub unopened: &'static str,
+    pub unopened_detail: &'static str,
 }
 impl MainAppFolders {
     pub fn place_named(&self, name: &str) -> String {

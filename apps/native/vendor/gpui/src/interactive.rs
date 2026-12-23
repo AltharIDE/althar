@@ -721,6 +721,17 @@ impl ExternalPaths {
     }
 }
 
+/// Words dragged in from another app: text, or a link's address.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct ExternalText(pub crate::SharedString);
+
+impl Render for ExternalText {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // The platform draws what is dragged.
+        Empty
+    }
+}
+
 /// Data offered to the platform when an internal drag leaves the window and is
 /// promoted to a native drag session.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -762,6 +773,13 @@ pub enum FileDropEvent {
         position: Point<Pixels>,
         /// The paths of the files that are being dragged.
         paths: ExternalPaths,
+    },
+    /// Words have entered the window: text, or a link's address. What follows is what follows files.
+    TextEntered {
+        /// The position of the mouse relative to the window.
+        position: Point<Pixels>,
+        /// The words that are being dragged.
+        text: ExternalText,
     },
     /// The files are being dragged over the window
     Pending {

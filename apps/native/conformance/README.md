@@ -245,6 +245,10 @@ on this clock, stopped there for good, its loops wherever they have got to,
 and its motion's window ends there too, against where each thing stands then.
 A play it has is done by then, or the capture fails.
 
+The pointer is on nothing until a play puts it somewhere, as natively: the web's
+capture takes the mouse off each page it opens, since Chromium has one at a new
+page's corner and hovers what comes to lie there.
+
 **What moves.** A thing moves when its own opacity or transforms (`transform`,
 `translate`, `scale`, `rotate`) change, or its size, offsets (`margin-left`,
 `margin-top`, `left`, `top`) or colours change as an animation, a transition
@@ -433,7 +437,7 @@ counts only the cases the last comparison compared.
 
 The stories hold the parts; `windows/` holds the apps put together. It seeds one home with the specs' fake agents and
 fake GitHub (`windows/seed.ts`: a project, a task reviewed and fixed, one with an artifact, one whose change is several
-files), opens Electron's app on it and then the native one, and brings each by the same steps, through the specs' driver
+files, an automation), opens Electron's app on it and then the native one, and brings each by the same steps, through the specs' driver
 (`apps/desktop/e2e/driver`), to every screen of `windows/screens.ts`: Home, a project's conversation, board and
 artifacts, a task's thread, graph, outputs and an open file, the finder, the menus and dialogs, each page of a project's
 settings and of Althar's, and the welcome. Each is read at 1280×840 and 880×600, in light and dark, as a story is
@@ -442,7 +446,8 @@ settings and of Althar's, and the welcome. Each is read at 1280×840 and 880×60
 ```bash
 cd apps/native
 bun run --cwd ../desktop build                                         # Electron's app
-cargo build --release -p althar-native --features test-hooks           # the native one, or ALTHAR_NATIVE_APP
+# The native one, or ALTHAR_NATIVE_APP, and what draws its pages, beside it.
+cargo build --release -p althar-native -p althar-web-helper --features althar-native/test-hooks
 bun run windows                                                        # both apps, every screen, then the comparison
 bun run windows --app native --screens 'task--*' --sizes 1280x840 --themes light
 bun run windows --list                                                 # the screens, by name
@@ -455,6 +460,9 @@ Results go to `out/windows`: `report.md`, `compare/<screen>/<case>/side.png` wit
 What would differ by itself is taken away: the seeded home is put back before each app opens it, all it says of when is
 moved three days back, the computer is always as busy (`ALTHAR_FAKE_LOAD`), motion is reduced, the pointer is on the
 bar, and a screen is read once two reads of it say the same.
+
+The native app draws an artifact on the engine its built-in browser runs on, which it fetches: the first run waits for it
+and keeps it in `out/windows/web`, or `ALTHAR_NATIVE_WEB` names a folder that has one.
 
 ## The memory budget
 

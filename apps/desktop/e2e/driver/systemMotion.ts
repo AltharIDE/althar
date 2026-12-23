@@ -78,7 +78,8 @@ export const asksForLessMotion = () => run().trim() === '1'
 /** Asks the system for less motion, or for motion again; fails where another program reads otherwise after. */
 export const askForLessMotion = (less: boolean) => {
   if (process.env.CI !== 'true') throw new Error("This turns the whole computer's own setting: only a runner's.")
-  const read = run(less).trim() === '1'
-  if (read !== less)
-    throw new Error(`The system was asked for ${less ? 'less motion' : 'motion'}, and says it wants ${read ? 'less' : 'motion'}`)
+  run(less)
+  // Read by a program of its own each time: a Mac's gives one that runs no event loop what it was first told.
+  for (let tries = 0; tries < 10; tries++) if (asksForLessMotion() === less) return
+  throw new Error(`The system was asked for ${less ? 'less motion' : 'motion'}, and says it wants ${less ? 'motion' : 'less'}`)
 }

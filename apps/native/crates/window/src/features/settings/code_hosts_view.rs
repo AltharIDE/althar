@@ -25,6 +25,8 @@ use crate::features::connections::ways::{
     ConnectionShown, ServiceKind, ServiceShown, connections_of, host_of, service_brand, service_id,
     service_name, services_of,
 };
+use crate::shared::window::pending_view::part_pending;
+use crate::shared::window::read_failed::read_failed;
 use crate::views::brands::service_mark;
 
 static HOSTS: Module = Module::new("renderer/features/connections/Connections.module.css");
@@ -59,11 +61,13 @@ pub fn walking(
 /// Both kinds, the code hosts and the trackers, each a section; none until the list is read.
 pub fn code_hosts(model: &Rc<ConnectionsModel>, on_walk: &OnWalk) -> Vec<AnyElement> {
     let Some(list) = model.list() else {
-        return model
-            .error()
-            .map(|error| Problem::new("code-hosts-unread", error).into_any_element())
-            .into_iter()
-            .collect();
+        let reading = words().app.connections.connections_view.reading;
+        return vec![match model.error() {
+            Some(error) => {
+                read_failed("code-hosts-unread", error, model.reads()).into_any_element()
+            }
+            None => part_pending("code-hosts-reading", reading).into_any_element(),
+        }];
     };
     let mut parts: Vec<AnyElement> = [ServiceKind::Hosts, ServiceKind::Trackers]
         .into_iter()

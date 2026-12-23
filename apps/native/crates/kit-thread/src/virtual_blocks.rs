@@ -19,7 +19,12 @@
 //! (`althar_kit::dom::virtual_thread`, which draws its block first), and its blocks' heights for the thread opened
 //! again ([`Blocks::remembered`]).
 
-use std::{any::Any, cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+};
 
 use althar_kit::{
     css::{El, Module, el, kept},
@@ -48,6 +53,8 @@ pub const OVERSCAN: f32 = 900.;
 /// (Thread.module.css).
 const LEAD: f32 = 30.;
 const LEAD_AFTER_YOU: f32 = 6.;
+/// How many blocks each way of the view's top are looked at for having changed: more than show and [`OVERSCAN`] holds.
+const NEAR: usize = 64;
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
 
@@ -78,6 +85,8 @@ struct Inner {
     place: RefCell<Option<Place>>,
     /// The block to stand in the middle of the view, once it is laid out and so has a height ([`Blocks::bring_to_middle`]).
     middle: RefCell<Option<SharedString>>,
+    /// What each block was drawn from as it was last measured, by its key ([`Blocks::measure_changed`]).
+    measured: RefCell<HashMap<SharedString, Of>>,
 }
 
 /// Where a thread is, as its navigator says it: the message being read, and whether there is any other place to go.
@@ -109,6 +118,7 @@ impl Blocks {
             blocks: RefCell::new(Vec::new()),
             place: RefCell::default(),
             middle: RefCell::default(),
+            measured: RefCell::default(),
         }))
     }
 
@@ -166,7 +176,37 @@ impl Blocks {
                 });
             }
         }
+        if head + tail < was {
+            let mut measured = self.0.measured.borrow_mut();
+            for gone in &kept[head..was - tail] {
+                measured.remove(&gone.key);
+            }
+        }
         *kept = blocks;
+    }
+
+    /// Has the blocks beyond the view that aren't drawn from what they were measured from measured again: the list lays out
+    /// what shows, and takes the height of the rest as it was, so a card that came to say more out of sight left the
+    /// scrollbar as if it said less. The web's `ResizeObserver` hears of it.
+    fn measure_changed(&self, of: impl Fn(usize) -> Of) {
+        let (list, count) = (&self.0.list, self.len());
+        let top = match list.is_following_tail() {
+            true => count,
+            false => list.logical_scroll_top().item_ix,
+        };
+        let changed: Vec<usize> = {
+            let (blocks, measured) = (self.0.blocks.borrow(), self.0.measured.borrow());
+            (top.saturating_sub(NEAR)..count.min(top + NEAR))
+                .filter(|&at| (measured.get(&blocks[at].key)).is_some_and(|was| *was != of(at)))
+                .collect()
+        };
+        for at in changed {
+            self.0
+                .measured
+                .borrow_mut()
+                .remove(&self.0.blocks.borrow()[at].key);
+            list.remeasure_items(at..at + 1);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -193,6 +233,12 @@ impl Blocks {
     /// Takes the person to the thread's bottom, which it then follows.
     pub fn to_bottom(&self) {
         self.0.list.scroll_to_end();
+    }
+
+    /// Takes the person to the thread's very start, which it stays at.
+    pub fn to_top(&self) {
+        self.0.list.pause_following_tail();
+        self.0.list.scroll_to(ListOffset::default());
     }
 
     /// Scrolls by `distance` px, as a wheel does: up from the bottom, it stops following it.
@@ -353,6 +399,7 @@ type EndingOf = Rc<dyn Fn(usize) -> Ending>;
 type DrawnFrom = Rc<dyn Fn(usize) -> Option<DrawnOf>>;
 
 /// All a block is drawn from, compared to know whether it is drawn again ([`VirtualBlocks::drawn_from`]).
+#[derive(Clone)]
 pub struct DrawnOf {
     of: Rc<dyn Any>,
     same: fn(&dyn Any, &dyn Any) -> bool,
@@ -375,6 +422,9 @@ impl PartialEq for DrawnOf {
         (self.same)(&*self.of, &*other.of)
     }
 }
+
+/// All a block's row is drawn from: what its consumer draws it from, where it stands, and how wide its column is.
+type Of = (Option<DrawnOf>, Set, bool);
 
 /// A long thread, drawn in part: the scroller, and in it each block near the view in the thread's column.
 #[derive(IntoElement)]
@@ -627,7 +677,11 @@ impl RenderOnce for VirtualBlocks {
             let (blocks, ending) = (blocks.clone(), ending.clone());
             move |at: usize| Set::of(at, &blocks, &ending, roomed, top)
         };
-        let kept_set = set.clone();
+        let of: Rc<dyn Fn(usize) -> Of> = {
+            let set = set.clone();
+            Rc::new(move |at| (from(at), set(at), wide))
+        };
+        self.blocks.measure_changed(&*of);
         let make: RenderAt = Rc::new(move |at, window, cx| {
             let set = set(at);
             block(&set, render(at, window, cx), wide)
@@ -637,15 +691,18 @@ impl RenderOnce for VirtualBlocks {
             count: self.blocks.len(),
             make: make.clone(),
         };
+        let measured = self.blocks.clone();
         let mut drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
-            let Some(from) = from(at) else {
+            let of = of(at);
+            let id = of.1.key.clone();
+            (measured.0.measured.borrow_mut()).insert(id.clone(), of.clone());
+            if of.0.is_none() {
                 return make(at, window, cx);
-            };
-            let set = kept_set(at);
-            let (id, make) = (set.key.clone(), make.clone());
+            }
+            let make = make.clone();
             kept(
                 SharedString::from(format!("kept-{id}")),
-                (from, set, wide),
+                of,
                 move |window, cx| make(at, window, cx),
             )
             .into_any_element()
@@ -689,7 +746,7 @@ mod tests {
         Window, div, point, px,
     };
 
-    use super::{Block, Blocks, Ending, VirtualBlocks};
+    use super::{Block, Blocks, DrawnOf, Ending, VirtualBlocks};
     use crate::{
         flow_test::{app, frame, keys, nodes, open, opus},
         part::{Held, IntoEl as _},
@@ -1090,10 +1147,11 @@ mod tests {
         ) -> &'a mut gpui_kit::VisualTestContext {
             let column = self.clone();
             open(app, move |_, _| {
-                let list = column.list.clone();
+                let (list, tall) = (column.list.clone(), column.list.clone());
                 let blocks = VirtualBlocks::new(&column.thread, move |at, _, _| {
                     vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
-                });
+                })
+                .drawn_from(move |at| Some(DrawnOf::new(tall.borrow()[at].1)));
                 div()
                     .w(px(600.))
                     .h(px(800.))
@@ -1128,6 +1186,29 @@ mod tests {
         frame(cx);
         assert_eq!(column.top("b290", cx), was);
         assert!(!column.thread.follows());
+    }
+
+    /// A block beyond the view, measured once, that comes to say more is as tall as that for the scrollbar.
+    #[test]
+    fn it_hears_a_block_beyond_the_view_grow() {
+        let mut app = app();
+        let column = Column::new(0, 12);
+        let cx = column.show(&mut app);
+        let most = |column: &Column| f32::from(column.thread.0.list.max_offset_for_scrollbar().y);
+        assert_eq!(most(&column), 400.);
+        column.grow("b1", 184.);
+        frame(cx);
+        frame(cx);
+        assert_eq!(most(&column), 484.);
+        assert_eq!(column.top("b11", cx), 700.);
+        // Read from further up, what the person reads stays where it was.
+        column.thread.scroll_by(-100.);
+        frame(cx);
+        let was = column.top("b6", cx);
+        column.grow("b1", 100.);
+        frame(cx);
+        frame(cx);
+        assert_eq!((most(&column), column.top("b6", cx)), (400., was));
     }
 
     /// The room over the thread scrolls away with its first block: a block between the view's top and where the thread

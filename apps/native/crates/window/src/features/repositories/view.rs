@@ -5,7 +5,6 @@
 use std::rc::Rc;
 
 use althar_contract::ConnectionList;
-use althar_kit::css::El;
 use althar_kit::primitives::{HeadingLevel, Problem};
 use althar_kit_screens::ProjectRepositories;
 use althar_kit_setup::repository_clone::{RepositoryClone, RepositoryCloneProps};
@@ -20,6 +19,7 @@ use crate::features::connections::dialog_view::Opening;
 use crate::features::connections::ways::{service_id, service_named};
 use crate::features::new_project::side_view::{host_shown, row, walk_in_place};
 use crate::model::State;
+use crate::shared::window::pending_view::part_pending;
 use crate::shared::words::device;
 
 /// Connects a host the work goes to, over the page.
@@ -95,8 +95,8 @@ pub fn repositories(
     let Some(all) = model.repositories() else {
         return match model.error() {
             Some(error) => Problem::new("repositories-error", error).into_any_element(),
-            // The part keeps its room quietly while it is read.
-            None => El::new().style("min-height", "120px").into_any_element(),
+            None => part_pending("repositories-reading", words().app.shared.pending.page)
+                .into_any_element(),
         };
     };
     let place = device().this;

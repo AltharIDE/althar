@@ -79,6 +79,7 @@ use std::time::Instant;
 
 use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{HERE, Workspaces};
+use althar_shell::activation;
 use althar_shell::links::{
     DRAFT_LINK_TEXT, DraftLink, HeldLinks, LinkApp, LinkDoes, Refusal, link_among,
 };
@@ -92,6 +93,7 @@ use althar_shell::runtime::{
     AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
 };
 use althar_shell::services::{Services, ServicesOptions, packaged};
+use althar_shell::windows::caret::follow_caret_blink;
 use althar_shell::windows::motion::follow_less_motion;
 use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
@@ -136,7 +138,10 @@ fn main() {
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
         &places.window,
-        &std::env::args().skip(1).collect::<Vec<_>>(),
+        &activation::handing(
+            &std::env::args().skip(1).collect::<Vec<_>>(),
+            activation::of_this_launch().as_deref(),
+        ),
     ) {
         Ok(instance::Claimed::First(launches)) => Some(launches),
         Ok(instance::Claimed::Second) => return,
@@ -346,6 +351,21 @@ fn main() {
             }
         })
         .detach();
+        // A caret that blinks as it does in the rest of their system, and rests all the same.
+        let (asked, asks) = async_channel::unbounded();
+        follow_caret_blink(move |phase| {
+            let _ = asked.send_blocking(phase);
+        });
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(phase) = asks.recv().await {
+                cx.update(|cx| {
+                    let blink = gpui_kit::base::input::CursorBlink::blinking(phase);
+                    gpui_kit::base::Theme::global_mut(cx).cursor_blink =
+                        blink.with_idle_timeout(CARET_RESTS);
+                });
+            }
+        })
+        .detach();
         // Light or dark from the first frame, as Settings › Appearance says.
         let chosen = match services.preferences().now().appearance {
             Appearance::Light => "light",
@@ -535,8 +555,14 @@ fn main() {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(asked) = stopping.recv().await {
-                    if asked == signals::Asked::SessionEnds {
-                        shell.services.updates().session_ends();
+                    match asked {
+                        // Again while it asks, that is a yes, as Quit's is.
+                        signals::Asked::ToQuit => {
+                            cx.update(|cx| shell.ask_quit(cx));
+                            continue;
+                        }
+                        signals::Asked::SessionEnds => shell.services.updates().session_ends(),
+                        signals::Asked::ToStop => {}
                     }
                     cx.update(|cx| shell.quit(cx));
                 }
@@ -1053,6 +1079,7 @@ impl Shell {
     /// Althar was opened again while open, as Electron's `second-instance`: a link among its arguments goes where it
     /// names, and with none the window comes forward.
     fn launched_again(self: &Rc<Shell>, arguments: Vec<String>, cx: &mut App) {
+        activation::handed(&arguments);
         self.linked(link_among(&arguments), cx);
     }
 
