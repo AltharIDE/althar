@@ -677,6 +677,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
     every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
     anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
+152. **A list knows how tall what it doesn't show is** (`gpui`). One it doesn't show is as tall as it was last measured, for
+    its scrollbar too, and `remeasure_items` measures only what comes near the view: `ListState::measure_again` has the
+    items it names laid out at the next layout, wherever they are, once. At another width, one not laid out yet stands as
+    tall as it was at the last, not as tall as the items are on average.
 153. **A line's "…" has no letter-spacing** (`gpui`). Chromium shapes the "…" of a line it cuts by the font alone; it was
     measured and drawn with the words' own spacing, so where that is negative a line kept a letter more than the web's.
 156. **The system's box for a question is made apart from being shown** (`gpui_platform_macos`, `gpui_platform_windows`).
