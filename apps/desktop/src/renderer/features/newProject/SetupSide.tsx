@@ -16,6 +16,7 @@ import {
   SetupSource,
   SetupWays,
   SetupZone,
+  under,
 } from '@althar/ui/setup'
 
 import { device } from '../../shared/words/device'
@@ -176,7 +177,7 @@ export function SetupSide({
                     where={
                       cloned?.where ??
                       clone.here?.where ??
-                      (clone.where === null ? clone.hostName : `${clone.where}/${folders.get(clone.id) ?? name}`)
+                      (clone.where === null ? clone.hostName : under(clone.where, folders.get(clone.id) ?? name))
                     }
                     filling={creating && setup.statuses.source === 'doing' && cloned === undefined}
                   />

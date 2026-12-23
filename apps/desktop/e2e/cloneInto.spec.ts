@@ -49,7 +49,7 @@ test('clones a repository from GitHub into a project that has one, GitHub connec
     await panel.getByRole('button', { name: 'Done', exact: true }).click()
 
     await panel.getByRole('button', { name: 'Clone kestrel/api' }).click()
-    await expect(panel.getByText('~/code/api')).toBeVisible()
+    await expect(panel.getByText(join('~', 'code', 'api'))).toBeVisible()
     await page.still()
     await section.screenshot({ path: 'test-results/clone-into-01-chosen.png' })
     await panel.getByRole('button', { name: 'Clone', exact: true }).click()
@@ -58,7 +58,7 @@ test('clones a repository from GitHub into a project that has one, GitHub connec
     // Cloned where the person keeps code, and joined: on this Mac beside kestrel.
     const here = section.getByRole('list', { name: /^On / })
     await expect(here.getByRole('button', { name: /^api/ })).toBeVisible()
-    await expect(here.getByText(/\/code\/api/)).toBeVisible()
+    await expect(here.getByText(/[\\/]code[\\/]api/)).toBeVisible()
     expect(existsSync(join(home, 'code', 'api', 'README.md'))).toBe(true)
     expect(git(join(home, 'code', 'api'), 'remote', 'get-url', 'origin')).toBe(api)
     await page.still()
