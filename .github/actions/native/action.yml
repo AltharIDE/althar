@@ -1,0 +1,42 @@
+name: Native
+description: >-
+  Prepares a runner to build and package the native app (apps/native): the system's libraries and tools, LLVM's symbolizer, which
+  reads the symbols a package's crashes are named by, and Rust as rust-toolchain.toml says. After the Electron action, which
+  installs the workspace.
+inputs:
+  targets:
+    description: Rust targets to build for beside the runner's own, such as x86_64-apple-darwin for an Intel Mac's build on Apple silicon.
+    default: ''
+    required: false
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: >-
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+        libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev ninja-build xvfb
+        mesa-vulkan-drivers rpm llvm
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: command -v ninja || brew install ninja
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: command -v ninja || choco install ninja -y --no-progress
+    # What names a crash's places, on Windows' path already.
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        symbolizer="$(ls /opt/homebrew/opt/llvm*/bin/llvm-symbolizer 2>/dev/null | head -n 1)"
+        if [ -z "$symbolizer" ]; then
+          brew install llvm
+          symbolizer="$(brew --prefix llvm)/bin/llvm-symbolizer"
+        fi
+        echo "LLVM_SYMBOLIZER=$symbolizer" >> "$GITHUB_ENV"
+    - shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        rustup show
+        if [ -n "$TARGETS" ]; then rustup target add $TARGETS; fi
