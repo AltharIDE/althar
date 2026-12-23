@@ -6,6 +6,7 @@ import type { CodeFile, CodeFound, CodeText } from '@althar/contracts'
 import { Effect } from 'effect'
 
 import { NotFound } from '../../kit/errors/errors'
+import { asHere } from '../../kit/files/separators'
 import { blobBase64, git, gitExactly } from '../../kit/git/git'
 import { countLines, inside } from '../../store/artifacts/handed'
 
@@ -477,10 +478,11 @@ export const codeRootOf = (place: CodeRoots, path: string) => {
  */
 export const namedIn = (place: CodeRoots, path: string): string => {
   if (!isAbsolute(path)) return path
+  const here = asHere(path)
   for (const root of place.roots)
     for (const folder of [root.editor, ...root.seen])
-      if (path.startsWith(`${folder}${sep}`)) {
-        const within = relative(folder, path).split(sep).join('/')
+      if (here.startsWith(`${folder}${sep}`)) {
+        const within = relative(folder, here).split(sep).join('/')
         return place.roots.length > 1 ? `${root.slug}/${within}` : within
       }
   return path

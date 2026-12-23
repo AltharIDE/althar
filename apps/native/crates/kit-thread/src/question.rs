@@ -810,6 +810,7 @@ impl RenderOnce for Question {
                     );
                     let field = fields[i].clone().expect("an own-words field");
                     let field_id = named(&id, format!("q{i}-field"));
+                    let other_focus = field.read(cx).focus_handle(cx);
                     let mut row = el(&STYLES, "option")
                         .class(&STYLES, "other")
                         .when(on, |row| row.class(&STYLES, "on"))
@@ -836,6 +837,7 @@ impl RenderOnce for Question {
                                         disabled: answering,
                                         ..Aria::default()
                                     })
+                                    .focused_by(&other_focus)
                                     .observe()
                                     .into_any_element()
                                 })

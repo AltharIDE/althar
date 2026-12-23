@@ -39,6 +39,14 @@ fn picture_of(state: Option<&ComputerState>) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(format, seen.file.to_vec())))
 }
 
+/// Lets go of the picture before `now`. GPUI keeps each it decoded until it is told: every frame of a computer watched,
+/// else.
+fn gone(was: Arc<Image>, now: Option<&Arc<Image>>, cx: &mut App) {
+    if now.is_none_or(|now| now.id() != was.id()) {
+        was.remove_asset(cx);
+    }
+}
+
 /// The picture as an address that holds it (`data:`), as `save_picture` takes one.
 fn address_of(state: Option<&ComputerState>) -> SharedString {
     let Some(seen) = state.and_then(|state| state.preview.as_ref()) else {
@@ -54,7 +62,7 @@ impl ComputerHere {
         let computer = computer(cx)?;
         let card = ComputerCard::new(task_id, &*computer.read(cx).sessions);
         let heard = cx.subscribe(&computer, |this: &mut TaskScreen, _, state, cx| {
-            if this.computer.as_mut().is_some_and(|here| here.heard(state)) {
+            if (this.computer.as_mut()).is_some_and(|here| here.heard(state, cx)) {
                 cx.notify();
             }
         });
@@ -71,10 +79,13 @@ impl ComputerHere {
         self.card.task_id()
     }
 
-    fn heard(&mut self, state: &ComputerState) -> bool {
+    fn heard(&mut self, state: &ComputerState, cx: &mut App) -> bool {
         let mine = self.card.heard(state);
         if mine {
-            self.picture = picture_of(self.card.state());
+            let was = std::mem::replace(&mut self.picture, picture_of(self.card.state()));
+            if let Some(was) = was {
+                gone(was, self.picture.as_ref(), cx);
+            }
             self.address = address_of(self.card.state());
         }
         mine
@@ -164,5 +175,33 @@ impl ComputerHere {
             card = card.stop_keys(chord(&[keys().shift, keys().r#mod, "Esc"]));
         }
         Some(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{TestAppContext, TestDispatcher};
+
+    use super::*;
+
+    fn frame(byte: u8) -> Arc<Image> {
+        Arc::new(Image::from_bytes(ImageFormat::Png, vec![byte]))
+    }
+
+    /// Of a computer watched, one frame is held: the last, which stays while what is seen is the same.
+    #[test]
+    fn a_frame_seen_no_more_is_let_go() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let cx = app.add_empty_window();
+        let (first, second) = (frame(1), frame(2));
+        cx.update(|window, cx| {
+            let _ = first.clone().get_render_image(window, cx);
+            assert!(first.is_asset_cached(cx));
+            gone(first.clone(), Some(&frame(1)), cx);
+            assert!(first.is_asset_cached(cx));
+            let _ = second.clone().get_render_image(window, cx);
+            gone(first.clone(), Some(&second), cx);
+            assert!(!first.is_asset_cached(cx) && second.is_asset_cached(cx));
+        });
     }
 }

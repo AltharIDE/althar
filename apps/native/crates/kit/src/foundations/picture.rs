@@ -11,20 +11,67 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     panic::Location,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
     App, AvailableSpace, Bounds, Corners, DevicePixels, Element, ElementId, Global,
-    GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, RenderImage, Rgba, SharedString,
-    Style, SvgSize, Window, point, px, relative, size,
+    GlobalElementId, Hsla, ImageCacheError, ImageCacheItem, InspectorElementId, LayoutId, Pixels,
+    RenderImage, Resource, Rgba, SharedString, Style, SvgSize, Window, point, px, relative, size,
 };
 
-/// A picture by its address of Althar's own (`althar-picture://shot/<digest>`), read, decoded and kept by GPUI off the
-/// thread that answers the person, from what the app serves there; none for any other source, which isn't loaded. Its box
-/// and how it fills it (`object_fit`) are the caller's.
+use super::kept::{Pictures, most};
+
+/// How many addressed pictures are kept, however long ago each was drawn, and for how long more are.
+const READ: usize = 64;
+const READ_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// The pictures read by their address, and when each was last drawn. GPUI would keep each it read until Althar quits.
+#[derive(Default)]
+struct Read(HashMap<SharedString, (ImageCacheItem, Instant)>);
+
+impl Global for Read {}
+
+impl Read {
+    /// Makes room for one more: those not drawn for a while go, where there are many.
+    fn make_room(&mut self, now: Instant) {
+        if self.0.len() >= READ {
+            self.0
+                .retain(|_, (_, last)| now.saturating_duration_since(*last) < READ_FOR);
+        }
+    }
+}
+
+/// A picture by its address of Althar's own (`althar-picture://shot/<digest>`), read and decoded off the thread that
+/// answers the person, from what the app serves there, and kept while it is drawn; none for any other source, which
+/// isn't loaded. Its box and how it fills it (`object_fit`) are the caller's.
 pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
-    src.starts_with("althar-picture://")
-        .then(|| gpui_kit::img(gpui_kit::SharedUri::from(src.to_owned())))
+    if !src.starts_with("althar-picture://") {
+        return None;
+    }
+    let src = SharedString::from(src.to_owned());
+    Some(gpui_kit::img(
+        move |window: &mut Window,
+              cx: &mut App|
+              -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+            let now = cx.background_executor().now();
+            if !cx.default_global::<Read>().0.contains_key(&src) {
+                let item = ImageCacheItem::new(&Resource::Uri(src.clone().into()), cx);
+                let read = cx.default_global::<Read>();
+                read.make_room(now);
+                read.0.insert(src.clone(), (item, now));
+            }
+            let (item, last) = cx.default_global::<Read>().0.get_mut(&src)?;
+            *last = now;
+            item.use_image(window)
+        },
+    ))
+}
+
+/// The picture at an address of Althar's own, where it has been drawn and read.
+pub fn read(src: &str, cx: &App) -> Option<Arc<RenderImage>> {
+    let (item, _) = cx.try_global::<Read>()?.0.get(src)?;
+    item.get()?.ok()
 }
 
 /// A picture in pixels, whose size is known as it is drawn; one that moves (a GIF, a WebP) is decoded a frame at a time as it
@@ -255,15 +302,9 @@ impl Picture {
 
 /// The pictures drawn so far, by their document, colour and size in device pixels.
 #[derive(Default)]
-struct Drawn {
-    pictures: HashMap<(u64, u32, i32, i32), Arc<RenderImage>>,
-}
+struct Drawn(Pictures<(u64, u32, i32, i32)>);
 
 impl Global for Drawn {}
-
-/// How many pictures are kept before they are all let go: far more than a window shows, so only a long session that
-/// has drawn many projects' marks at many sizes ever reaches it.
-const KEPT: usize = 4096;
 
 /// A picture in pixels ([`raster`]) as a browser sets an `<img>`: as wide as it is, or as `wide` says, no wider than its
 /// room, and as tall as its width then makes it.
@@ -521,15 +562,12 @@ impl Picture {
             self.svg.hash(&mut hasher);
             cover.hash(&mut hasher);
             let key = (hasher.finish(), packed(current), width, height);
-            match cx.default_global::<Drawn>().pictures.get(&key) {
-                Some(picture) => picture.clone(),
+            match cx.default_global::<Drawn>().0.drawn(&key) {
+                Some(picture) => picture,
                 None => {
                     let Some(picture) = draw(cx) else { return };
-                    let drawn = &mut cx.default_global::<Drawn>().pictures;
-                    if drawn.len() >= KEPT {
-                        drawn.clear();
-                    }
-                    drawn.insert(key, picture.clone());
+                    let drawn = &mut cx.default_global::<Drawn>().0;
+                    drawn.keep(key, picture.clone(), most(window));
                     picture
                 }
             }
@@ -634,6 +672,30 @@ mod tests {
             .iter()
             .map(|[b, g, r, a]| [*r, *g, *b, *a])
             .collect()
+    }
+
+    /// Many pictures read, those drawn a while ago go as another is; few, or drawn since, they stay.
+    #[test]
+    fn a_picture_not_drawn_for_a_while_is_let_go_among_many() {
+        use super::{READ, READ_FOR, Read};
+        use crate::primitives::harness::app;
+        use gpui_kit::{ImageCacheItem, Resource, SharedUri};
+        let mut read = Read::default();
+        app().update(|cx| {
+            let start = cx.background_executor().now();
+            for at in 0..READ {
+                let src = format!("althar-picture://shot/{at}");
+                let item = ImageCacheItem::new(&Resource::Uri(SharedUri::from(src.clone())), cx);
+                read.make_room(start + READ_FOR * 2);
+                read.0.insert(src.into(), (item, start));
+            }
+            assert_eq!(read.0.len(), READ);
+            read.make_room(start + READ_FOR / 2);
+            assert_eq!(read.0.len(), READ);
+            read.0.values_mut().next().unwrap().1 = start + READ_FOR;
+            read.make_room(start + READ_FOR + READ_FOR / 2);
+            assert_eq!(read.0.len(), 1);
+        });
     }
 
     #[test]

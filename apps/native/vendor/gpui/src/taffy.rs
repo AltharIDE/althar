@@ -919,6 +919,7 @@ layout_style! {
     overflow: Point<crate::Overflow>,
     scrollbar_width: AbsoluteLength,
     scrollbar_gutter: Option<crate::ScrollbarGutter>,
+    contain_inline_size: bool,
     position: crate::Position,
     box_sizing: crate::BoxSizing,
     inset: Edges<Length>,
@@ -1080,6 +1081,10 @@ impl LayoutStyle {
                     y: self.overflow.y == crate::Overflow::Scroll
                         && gutter == crate::ScrollbarGutter::Auto,
                 },
+            },
+            contain: match self.contain_inline_size {
+                true => taffy::style::Contain::INLINE_SIZE,
+                false => taffy::style::Contain::NONE,
             },
             position: self.position.into(),
             box_sizing: self.box_sizing.into(),
@@ -2234,6 +2239,43 @@ mod tests {
         assert_eq!(at["end"], (160., 0., 40., 10.));
         assert_eq!(at["fits"], (0., 10., 40., 10.));
         assert_eq!(at["stretched"], (0., 20., 300., 10.));
+    }
+
+    /// `container-type: inline-size`: a box takes no width from what it holds, only from what holds it or its own style.
+    #[crate::test]
+    fn a_size_container_has_no_width_of_its_own(cx: &mut TestAppContext) {
+        let at = laid_out(cx, |_| {
+            let container = |name: &'static str| {
+                let mut container = div().px(px(3.)).debug_selector(move || name.into());
+                container.style().contain_inline_size = Some(true);
+                container.child(div().w(px(40.)).h(px(10.)))
+            };
+            div()
+                .w(px(300.))
+                .children([
+                    // Across a block, it is as wide as the block; in a row, only as wide as its edges.
+                    div().child(container("block")),
+                    div().flex().child(container("row")),
+                    div().flex().child(container("grows").flex_1()),
+                    div().flex().child(container("least").min_w(px(20.))),
+                    div().flex().child(container("said").w(px(50.))),
+                    // What it is in, sized by what it holds, isn't widened by it.
+                    div().flex().child(
+                        div()
+                            .debug_selector(|| "around".into())
+                            .child(div().w(px(15.)).h(px(10.)))
+                            .child(container("in it")),
+                    ),
+                ])
+                .into_any_element()
+        });
+        assert_eq!(at["block"], (0., 0., 300., 10.));
+        assert_eq!(at["row"], (0., 10., 6., 10.));
+        assert_eq!(at["grows"], (0., 20., 300., 10.));
+        assert_eq!(at["least"], (0., 30., 20., 10.));
+        assert_eq!(at["said"], (0., 40., 50., 10.));
+        assert_eq!(at["around"], (0., 50., 15., 20.));
+        assert_eq!(at["in it"], (0., 60., 15., 10.));
     }
 
     #[test]

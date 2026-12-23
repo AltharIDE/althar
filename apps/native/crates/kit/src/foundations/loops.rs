@@ -121,6 +121,8 @@ pub fn ask(window: &Window, cx: &App) {
 }
 
 fn wait(window: &Window, view: EntityId, due: Instant) {
+    // It never ends, so nothing waits for its end.
+    crate::observe::moves_by_script();
     window.on_next_frame(
         move |window, cx| match cx.background_executor().now() < due {
             true => wait(window, view, due),
