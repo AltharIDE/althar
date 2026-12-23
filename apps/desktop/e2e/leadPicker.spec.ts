@@ -38,9 +38,12 @@ test("a plan card's pickers stay within their row beside the board, through pick
     const plan = conversation.locator('[data-rhythm="card"]').filter({
       has: page.getByText('Rework how the cache expires', { exact: true }),
     })
-    // Held once the coordinator's turn has ended: its last word comes under the card after it, and the thread moves for it, so a
-    // press made meanwhile lands where the button was, and the plan starts at the end of its countdown (#1009).
+    // Held once its card is the plan's own, which alone offers Start now (the one shown while it is drafted has a Hold too, and
+    // goes as the plan's comes), and the coordinator's turn has ended: its last word comes under the card, its work folds, and
+    // the thread moves for both. A press made meanwhile is lost, and the plan starts at the end of its countdown (#1009).
+    await expect(plan.getByRole('button', { name: 'Start now', exact: true })).toBeVisible()
     await expect(conversation.getByText(/^Planned rework-how-the-cache-expires\./)).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Tell the coordinator something' })).toBeVisible()
     await still(page)
     await plan.getByRole('button', { name: 'Hold', exact: true }).click()
     await expect(plan.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
