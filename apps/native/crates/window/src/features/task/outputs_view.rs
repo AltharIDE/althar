@@ -1641,12 +1641,10 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
     let loose = change.is_none() && here.is_none();
     let made = outcome_of(shown.head, shown.items);
     let telling = made.tells();
-    // Held in view as the page scrolls on the web, where `top` is how far under its edge: here it stays where it is laid.
     let mut side = el(&STYLES, if telling { "side" } else { "sideAlone" })
         .tag("aside")
         .on(div().id("task-outputs-side").role(Role::Complementary))
-        .observed()
-        .style("top", "0px");
+        .observed();
     if let Some(change) = change {
         side = side.element(change);
     }
