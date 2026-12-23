@@ -1788,6 +1788,7 @@ impl Body<'_> {
                         .path(self.file.path.clone())
                         .old_numbers(true)
                         .fold(3)
+                        .scroller(self.scroll.clone())
                         .notes(notes);
                 if let Some(view) = self.view_focus.clone() {
                     diff = diff.focus_back(view);
