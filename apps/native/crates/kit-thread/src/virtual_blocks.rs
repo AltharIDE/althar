@@ -600,6 +600,8 @@ impl RenderOnce for VirtualBlocks {
         })
         .size_full();
         drawn.style().scrollbar_gutter = Some(self.gutter);
+        // The room over the thread is kept clear of what Tab reaches (`scroll-padding-top`).
+        drawn.style().scroll_padding.top = Some(px(top).into());
         let drawn = div().relative().size_full().child(drawn).child(whole);
         match self.label {
             None => drawn.into_any_element(),
