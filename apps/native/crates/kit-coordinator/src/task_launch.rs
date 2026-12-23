@@ -108,6 +108,10 @@ struct Pressed {
     open: bool,
     /// Whether the cover is narrowed to it: from the press's release, so it lets go on the button it pressed.
     placed: bool,
+    /// Whether a press on the cover is still down, so its release counts wherever it lands, and no other does.
+    down: bool,
+    /// Whether it is waiting out a shut menu's fade to go back over the whole row: frames run until it has.
+    returning: bool,
     /// The row's left edge in the window, as last drawn.
     row: Rc<Cell<f32>>,
     /// The row's box, which its menu keeps within.
@@ -120,9 +124,13 @@ struct Pressed {
 const FADE: Duration = Duration::from_millis(200);
 
 fn at_pointer(id: &ElementId, key: &str, window: &mut Window, cx: &mut App) -> Entity<Pressed> {
-    window.use_keyed_state(named(id, format!("pressed-{key}")), cx, |_, _| {
+    let pressed = window.use_keyed_state(named(id, format!("pressed-{key}")), cx, |_, _| {
         Pressed::default()
-    })
+    });
+    if pressed.read(cx).returning {
+        window.request_animation_frame();
+    }
+    pressed
 }
 
 fn open_change(pressed: &Entity<Pressed>) -> OpenChange {
@@ -138,10 +146,18 @@ fn open_change(pressed: &Entity<Pressed>) -> OpenChange {
 /// The cover over its whole row again, after `after`, unless a menu is open by then.
 fn back(pressed: &Entity<Pressed>, after: Duration, window: &mut Window, cx: &mut App) {
     let pressed = pressed.clone();
+    if !after.is_zero() {
+        pressed.update(cx, |pressed, _| pressed.returning = true);
+    }
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(after).await;
             let _ = cx.update(|window, cx| {
+                pressed.update(cx, |pressed, _| {
+                    if !after.is_zero() {
+                        pressed.returning = false;
+                    }
+                });
                 if !pressed.read(cx).open {
                     pressed.update(cx, |pressed, _| (pressed.x, pressed.placed) = (None, false));
                     window.refresh();
@@ -663,20 +679,27 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
                                         return;
                                     }
                                     let x = press_x(f32::from(event.position.x)) - left.get();
-                                    pressed.update(cx, |pressed, _| pressed.x = Some(x));
+                                    pressed.update(cx, |pressed, _| {
+                                        (pressed.x, pressed.down) = (Some(x), true)
+                                    });
                                 }
                             })
                             // A menu opens on the press's click, as it lets go: none by then, it's back over the whole row.
                             .capture_any_mouse_up({
                                 let pressed = pressed.clone();
                                 move |_, window, cx| {
-                                    pressed.update(cx, |pressed, _| pressed.placed = true);
+                                    pressed.update(cx, |pressed, _| {
+                                        (pressed.placed, pressed.down) = (true, false)
+                                    });
                                     back(&pressed, Duration::ZERO, window, cx);
                                     window.refresh();
                                 }
                             })
                             .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
-                                back(&pressed, Duration::ZERO, window, cx)
+                                if pressed.read(cx).down {
+                                    pressed.update(cx, |pressed, _| pressed.down = false);
+                                    back(&pressed, Duration::ZERO, window, cx)
+                                }
                             }),
                     )
                     // The cover's own box, for the motion capture: the web moves it to the pointer by its style.
