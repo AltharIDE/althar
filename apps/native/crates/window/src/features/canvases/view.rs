@@ -537,15 +537,16 @@ impl CanvasScreen {
     fn measured_page(&self, cx: &mut Context<CanvasScreen>) -> impl IntoElement + use<> {
         let measured = cx.weak_entity();
         canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let room = Room {
                     width: bounds.size.width.into(),
                     height: bounds.size.height.into(),
                 };
                 let _ = measured.update(cx, |this, cx| {
                     if this.page_room != room {
-                        this.page_room = room;
+                        let was = std::mem::replace(&mut this.page_room, room).width;
                         cx.notify();
+                        althar_kit::css::measured_anew(Some(was), room.width, window);
                     }
                 });
             },
@@ -731,7 +732,7 @@ impl CanvasScreen {
                 .flex_col()
                 .child(
                     canvas(
-                        move |bounds, _, cx| {
+                        move |bounds, window, cx| {
                             let room = size(
                                 (bounds.size.width - ROUND * 2.).max(px(1.)),
                                 (bounds.size.height - ROUND * 2.).max(px(1.)),
@@ -739,6 +740,7 @@ impl CanvasScreen {
                             let _ = measured.update(cx, |this, cx| {
                                 if this.room.replace(room) != Some(room) {
                                     cx.notify();
+                                    window.refresh_before_shown();
                                 }
                             });
                         },

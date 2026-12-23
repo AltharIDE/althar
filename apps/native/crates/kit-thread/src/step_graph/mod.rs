@@ -798,7 +798,7 @@ fn measure_canvas(kept: Entity<Kept>, key: String, after: bool) -> impl IntoElem
                 kept.update(cx, |kept, _| {
                     kept.ghosts.insert(key.clone(), next);
                 });
-                window.refresh();
+                window.refresh_before_shown();
             }
         },
         |_, _, _, _| {},
