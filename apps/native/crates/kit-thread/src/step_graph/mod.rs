@@ -1401,9 +1401,9 @@ mod window_tests {
         }
         assert!(says("Opus 5", cx));
         // A step says how its agent is reached, as the agent's own name does.
-        let through = buttons.iter().any(|name| {
-            name.starts_with("Review 1") && name.contains("Codex , via Codex CLI")
-        });
+        let through = buttons
+            .iter()
+            .any(|name| name.starts_with("Review 1") && name.contains("Codex , via Codex CLI"));
         assert!(through, "{buttons:?}");
     }
 
