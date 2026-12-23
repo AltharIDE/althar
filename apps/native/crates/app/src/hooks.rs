@@ -98,6 +98,7 @@
 //! - `drag files <x> <y> ["<path>", …]`, `drop files <x> <y>`: files on disk held over a point of the window, then let go,
 //!   as from the file manager;
 //! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
+//! - `copy picture "<path>"`: a PNG on the clipboard as a picture alone, with no file behind it;
 //! - `clipboard`: the words on the clipboard;
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
@@ -703,6 +704,9 @@ async fn run(
     if let ["pick" | "drag" | "drop" | "copy", "files", ..] = words.as_slice() {
         return said(files(line.trim(), window, cx));
     }
+    if let ["copy", "picture", ..] = words.as_slice() {
+        return said(copy_picture(line.trim(), cx));
+    }
     let answer = match words.as_slice() {
         ["frames"] => cx
             .update(|cx| window.update(cx, |_, window, _| window.frames_presented()))
@@ -1059,6 +1063,16 @@ fn files(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value
     })
     .map(|()| json!({}))
     .map_err(|_| "the window has closed".to_owned())
+}
+
+/// A PNG on the clipboard as a picture alone, as a screenshot's shortcut puts one there: `copy picture "<path>"`.
+fn copy_picture(line: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let path = line.trim_start_matches("copy picture").trim();
+    let path = serde_json::from_str::<String>(path).map_err(|why| why.to_string())?;
+    let bytes = std::fs::read(path).map_err(|why| why.to_string())?;
+    let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&picture)));
+    Ok(json!({}))
 }
 
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.

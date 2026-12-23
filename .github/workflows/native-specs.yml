@@ -22,6 +22,10 @@ on:
         description: Whether a spec draws a page, a site's or a file's, which takes the app's web helper and CEF.
         type: boolean
         default: false
+      electron:
+        description: Whether a spec starts the Electron app too, before the native one, which takes all of it built and its binary.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,6 +58,9 @@ jobs:
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: rustup show
       - run: bunx vp build --config vite.node.config.ts
+        working-directory: apps/desktop
+      - if: inputs.electron
+        run: bun run build
         working-directory: apps/desktop
       - run: cargo build --locked --release -p althar-native --features test-hooks
         working-directory: apps/native
@@ -129,12 +136,14 @@ jobs:
           node-version-file: .node-version
       - uses: ./.github/actions/electron
         with:
-          binary: 'false'
+          binary: ${{ inputs.electron }}
       # What the app draws with, and what the driver finds its window and crops its pictures by.
       - if: runner.os == 'Linux'
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libfontconfig1
           libfreetype6 libwayland-client0 libx11-xcb1 mesa-vulkan-drivers xvfb xauth xdotool x11-utils imagemagick dbus
+      - if: inputs.electron && runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libgtk-3-0t64 libnotify4
       # And what Chromium links, with its own sandbox let start, where a spec draws a page.
       - if: inputs.web && runner.os == 'Linux'
         run: |

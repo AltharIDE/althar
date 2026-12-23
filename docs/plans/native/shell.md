@@ -11,8 +11,8 @@ the code is there and is called, not that somebody watched it.
 
 **What "Seen" means.** It is worked out from what tests the line, not from a sighting of each:
 
-- _Linux, in the app_: an end-to-end spec drives the native app through it. The specs run on Linux only; no spec has run on a
-  Mac or on Windows.
+- _Linux, in the app_: an end-to-end spec drives the native app through it. A slice of them runs on a Mac and on Windows too
+  (native.yml, Shared specs), which a line says where it was read.
 - _engine alone_: the web helper's live tests, which ran on the three systems at `12262b737` (one failed on Windows, a test of
   sockets fixed since in `1bdffc0d` and not run there again).
 - _its unit tests_: the crates' tests, which ran on the three systems at `12262b737`. A test of one system's part is compiled
@@ -25,18 +25,15 @@ installed, opened, updated and removed (`native-package`, all three). Nobody has
 ## On unit tests alone, and noticed at once if wrong
 
 Lines said to be ported that only a unit test proves, or nothing does, and that a person would notice at once if they were
-wrong. The ten worst that Linux can show were proved in the running app on 23 December (`e2e/mustWork.spec.ts`), and one of
-them was wrong: a link in a thread, or in a task's Outputs. What is left, for a Mac or Windows unless said:
+wrong. Two rounds of the worst were taken into the running app on 23 December (`e2e/mustWork.spec.ts`, `update`, `restarts`,
+`profileInUse`, and the package's smoke), and one was wrong: a link in a thread, or in a task's Outputs. What is left, for a Mac
+or Windows unless said:
 
-- A notification as the system shows it, its sound, and Settings › Notifications' state.
-- The chosen Dock icon at start; the Mac's own menu; the lights in its bar; Quit from the Dock, a logout and a shutdown
-  waiting for the answer.
-- Opened at login: no window, and the work goes on.
+- A notification as the system shows it, and Settings › Notifications' state.
+- The lights in a Mac's bar; Quit from the Dock, a logout and a shutdown waiting for the answer.
+- Opened at login on a Mac: no window, and the work goes on.
 - The island round the notch, and hidden while Althar is in front; the sheet over the taskbar; the mark's colour as the
   taskbar's.
-- The store's move said, and kept from, when an earlier version can't read it.
-- The system's accent followed; a HEIC photo shown (any system).
-- A picture pasted with no file of its own, and one pasted as a file (any system).
 - WSL's lines: a distro found, set up, connected, kept running, and why it failed.
 - SSH's: why a connection failed, in words; a workspace's update; a worker's sign-in (any system).
 - In a page beside: ⇧⌘C and ⇧⌘D, and the keys while pointing (any system).
@@ -144,7 +141,7 @@ none of the cookies the Electron app kept for pages.
 | Dictation, computer use, browser, canvases started; computer use stops as the last window closes or on quit | yes | started as the first window opens, not at ready | app/src/windows.rs:268-318,795; app/src/main.rs:1186-1187 | e2e inTray, dictation, computerUse | Linux, in the app |
 | Chosen Dock icon shown at start (mac) | yes |  | app/src/main.rs:1139 | dock.rs tests; e2e christmasIcons | its spec has run on Linux alone |
 | Updates start after the first screen; each window told of the glance | yes |  | shell/src/services.rs:276-296; app/src/window_host.rs:204-217 | none checked here | nowhere |
-| Opened at login: no window, background work starts, links released (mac/win) | yes |  | app/src/main.rs:293,448-453 | login.rs | its unit tests: Linux, macOS, Windows |
+| Opened at login: no window, background work starts, links released (mac/win) | yes |  | app/src/main.rs:293,448-453 | login.rs; package smoke, "opened at login…" (Windows) | its unit tests; Windows, packaged, once native-ci runs it |
 | First window waits for preferences, the desktop's scheme (1500 ms at most on a first launch) and the window's dress (1500 ms) (linux) | yes |  | app/src/main.rs:327-336; app/src/chrome.rs:34,61 | portal.rs a_portal_is_heard_within_the_wait… (asked for by hand, on a bus of its own) | Linux, on a session bus |
 | Report a problem wired with ALTHAR_REPORT_URL / ALTHAR_REPORT_EMAIL | yes |  | shell/src/services.rs:182-189,306-338 | e2e report | Linux, in the app |
 | Dock click with no window open opens one (mac) | yes |  | app/src/main.rs:288; app/src/windows.rs:144 | e2e quit "reopens when activation arrives while the last window is…" | its spec has run on Linux alone |
@@ -166,7 +163,7 @@ none of the cookies the Electron app kept for pages.
 | Sandbox, contextIsolation, preload args, session partitions, mine() checks | not needed | no renderer |  |  |  |
 | Paper in the scheme's shade as it resizes and before the first frame | not needed | first frame is complete. The system's backing while resizing wasn't seen | GPUI draws it whole |  |  |
 | Dress decided once for the run, sent again as the desktop changes | yes |  | app/src/chrome.rs:60-68; app/src/main.rs:733-756 | chrome.rs tests; e2e window | Linux, in the app |
-| System accent followed | yes |  | shell/src/windows/accent.rs; app/src/main.rs:742 | accent.rs, window_accent.rs | its unit tests: Linux, macOS, Windows |
+| System accent followed | yes |  | shell/src/windows/accent.rs; app/src/main.rs:742 | accent.rs, window_accent.rs; e2e mustWork "takes the desktop’s accent…" | Linux, in the app; elsewhere its unit tests |
 | Pictures and files served to the window, resized copies | yes | pictures only read; files not audited | app/src/pictures.rs; crates/web viewer | e2e shownPictures, sentPictures, files | Linux, in the app |
 | HEIC decoded to JPEG for the viewer | yes | as the row under `files` | none found |  |  |
 | A workspace's window takes the asking window's place, the other parked; back; apart 28 px down-right; latest pick wins; already shown → brought forward | yes | one OS window with a Frame of views | app/src/windows.rs:499-690; shell/src/windows/places.rs | places.rs, 15 tests; e2e homesManage, workspaces | Linux, in the app |
@@ -315,7 +312,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| A switch for each kind, unknown as a call; silent/system/named sound; count switch | yes |  | shell/src/attention/notify.rs:12-44 | notify.rs tests | its unit tests: Linux, macOS, Windows |
+| A switch for each kind, unknown as a call; silent/system/named sound; count switch | yes |  | shell/src/attention/notify.rs:12-44 | notify.rs tests; e2e app; e2e mustWork "a notification sounds as Settings has it" | Linux, in the app |
 | Allowed/refused/unknown per platform; settings URLs | yes |  | notify.rs:77-137 | hears_whether_the_system_shows_them… | its unit tests: Linux, macOS, Windows |
 | One notification per thread, 20 at most | yes |  | notify.rs:140-196 | keeps_one_notification_per_thread… | its unit tests: Linux, macOS, Windows |
 
@@ -393,7 +390,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Message checked; the copy shown from ~ (win) | yes |  | shell/src/runtime_process/store_failure.rs; app/src/here.rs:65 | store_failure.rs | its unit tests: Linux, macOS, Windows |
+| Message checked; the copy shown from ~ (win) | yes |  | shell/src/runtime_process/store_failure.rs; app/src/here.rs:65 | store_failure.rs; e2e update "an update that can’t move the data…" | Linux, in the app |
 
 ### runtimeProcess ("show the backup")
 
@@ -957,7 +954,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them | its unit tests on Linux, with a stand-in for sips; the Mac’s not run yet |
+| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them; e2e mustWork "an iPhone’s photo…" (a Mac) | its unit tests on Linux, with a stand-in for sips; a Mac’s once native-ci runs it |
 | elsewhere a photo opens in its own app (win/linux) | yes |  | window/src/shared/files/shown.rs:67; own_app.rs | files_viewer.rs | its unit tests: Linux, macOS, Windows |
 
 ### files/serveFile.ts
@@ -1141,7 +1138,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | File/folder measured (50 MB, 2,000 files) and granted; too_large, too_many_files, unreadable | yes |  | shell/places/attachments.rs:32; app/window_host.rs:548 | ut:attachments.rs; wt:composer_adding; files.spec | Linux, in the app |
 | Files copied in the file manager and pasted (linux) | yes | by the kit’s own patch of GPUI, from another session | kit-composer/src/composer/mod.rs:828-862 | files.spec (puts paths on the clipboard itself, so doesn't catch it) | not looked at here |
-| A pasted picture file comes with its bytes, to go as an image (linux) | yes | Read by its path, as a dropped one is | app/window_host.rs | wt:composer_adding, items_images | its unit tests: Linux, macOS, Windows |
+| A pasted picture file comes with its bytes, to go as an image (linux) | yes | Read by its path, as a dropped one is | app/window_host.rs | wt:composer_adding, items_images; e2e mustWork "a picture’s file copied…", "a screenshot pasted…" | Linux, in the app |
 
 ### places/savePicture.ts
 
