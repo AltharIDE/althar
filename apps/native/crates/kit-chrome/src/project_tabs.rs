@@ -1948,8 +1948,17 @@ mod tests {
         moved(close.x, close.y, true, cx);
         harness::after(long, cx);
         moved(close.x + px(1.), close.y, true, cx);
+        assert_eq!(tips(cx), 0);
+        // Let go before a tip's delay has passed: none opens for where the pointer was, until it moves.
+        harness::after(std::time::Duration::from_millis(100), cx);
+        up(close.x + px(1.), close.y, cx);
+        harness::after(long, cx);
         harness::after(long, cx);
         assert_eq!(tips(cx), 0);
+        let close = at("Close Kestrel", cx).center();
+        moved(close.x, close.y, false, cx);
+        harness::after(long, cx);
+        assert_eq!(tips(cx), 1);
     }
 
     /// Moves a tab back towards the start, the ones it passes giving way the other way.
