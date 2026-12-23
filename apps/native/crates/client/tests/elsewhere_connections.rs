@@ -492,6 +492,34 @@ fn keeps_its_screens_saying_it_is_disconnected_when_a_connection_drops_and_recon
     assert!(at.workspaces.connected(&over_ssh().id).unwrap().is_open());
 }
 
+#[test]
+fn a_reconnect_refused_says_why_over_the_window_and_tries_again_there() {
+    let at = fixture();
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    at.transports.last_pipe().end();
+    at.runtime.run();
+    at.transports.answer(Answer::Refuse(ApiError::new(
+        "HostUnavailable",
+        "The SSH host did not answer.",
+    )));
+    at.connections.reconnect(&over_ssh().id);
+    at.runtime.run();
+    let Some(Standing::Failed { reason }) = at.standing(&over_ssh()) else {
+        panic!("it was refused: {:?}", at.standing(&over_ssh()));
+    };
+    assert_eq!(reason, "The SSH host did not answer.");
+    at.connections.reconnect(&over_ssh().id);
+    assert_eq!(
+        at.standing(&over_ssh()),
+        Some(Standing::Opening { stage: None })
+    );
+    at.runtime.run();
+    assert_eq!(at.standing(&over_ssh()), Some(Standing::Connected));
+}
+
 /// A workspace that takes a server and never says it did.
 struct Silent;
 
