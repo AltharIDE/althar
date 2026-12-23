@@ -104,10 +104,13 @@ pub type DiagramResult = Result<Rc<DrawnDiagram>, SharedString>;
 pub type DrawDiagram =
     Rc<dyn Fn(SharedString, DiagramColours, &mut App) -> Task<Result<DrawnDiagram, SharedString>>>;
 
+/// Told that a diagram is coming.
+type GetReady = Rc<dyn Fn(&mut App)>;
+
 /// What draws the app's diagrams, and what it drew last. Without one, a diagram stays its source.
 pub struct Diagrams {
     draw: DrawDiagram,
-    ready: Option<Rc<dyn Fn(&mut App)>>,
+    ready: Option<GetReady>,
     kept: VecDeque<((bool, SharedString), DiagramResult)>,
 }
 
