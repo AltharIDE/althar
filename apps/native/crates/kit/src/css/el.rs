@@ -3102,6 +3102,9 @@ impl Build {
         let scrolls = css.overflows().is_some_and(|(x, y)| {
             x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
         });
+        let cuts = css
+            .overflows()
+            .is_some_and(|ways| ways != (gpui_kit::Overflow::Visible, gpui_kit::Overflow::Visible));
         // What is drawn of a box that scrolls itself, under and over what it holds, stays still as that scrolls.
         let (mut under, mut over) = (Vec::new(), Vec::new());
 
@@ -3175,7 +3178,8 @@ impl Build {
                 (shares.top_left, shares.top_right) = (share(0), share(1));
                 (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
             }
-            match scrolls {
+            // An outline is none of what the box holds: one that cuts or scrolls what it holds still shows it whole.
+            match cuts {
                 true => over.push(ring.into_any_element()),
                 false => held.push(ring.into_any_element()),
             }
@@ -7546,6 +7550,36 @@ mod tests {
             ],
             [15., 15., 0., 0.]
         );
+    }
+
+    /// An outline is drawn round a box that cuts what it holds, not cut with it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_outline_shows_round_a_box_that_cuts() {
+        for overflow in ["visible", "hidden", "clip", "auto"] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let ringed = El::new()
+                    .style("width", "50px")
+                    .style("height", "6px")
+                    .style("border-radius", "3px")
+                    .style("overflow", overflow)
+                    .style("outline", "2px solid #f00")
+                    .style("outline-offset", "3px");
+                (El::new().style("padding", "6px").child(ringed)).into_any_element()
+            });
+            // A ring is painted in bands, each cut to its own: all of them together show it whole.
+            let quads = cx.update(|window, _| window.painted_quads());
+            let bands: Vec<_> = (quads.iter())
+                .filter(|quad| quad.border_widths.top.as_f32() > 0.)
+                .collect();
+            let ring = bands.first().expect("the ring").bounds;
+            let shown = (bands.iter())
+                .map(|band| band.bounds.intersect(&band.content_mask.bounds))
+                .reduce(|one, two| one.union(&two))
+                .expect("a band");
+            assert_eq!(shown, ring, "overflow: {overflow}");
+        }
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on
