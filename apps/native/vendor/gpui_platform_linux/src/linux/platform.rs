@@ -1270,6 +1270,13 @@ async fn run_open_commands(
     false
 }
 
+/// HTML as it goes on the clipboard, its encoding said, as Chromium says it: programs guess at it
+/// otherwise.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn with_its_encoding(html: &str) -> String {
+    format!("<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">{html}")
+}
+
 /// The files a `text/uri-list` names, as a file manager copies or drags them: `None` where it names none, as a list of
 /// links does.
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -1291,6 +1298,40 @@ pub(super) fn copied_files(uri_list: &[u8]) -> Option<gpui::ClipboardItem> {
             gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(paths.into())),
             gpui::ClipboardEntry::String(words),
         ],
+    })
+}
+
+/// What another app drags in, as `bytes` of a `text/uri-list` or of plain text: its files, else its links' addresses or
+/// its words. `None` where it holds neither.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn dragged_in(
+    bytes: &[u8],
+    uri_list: bool,
+    position: gpui::Point<gpui::Pixels>,
+) -> Option<gpui::FileDropEvent> {
+    // `STRING` is Latin-1; everything else asked for is UTF-8.
+    let words = match std::str::from_utf8(bytes) {
+        Ok(words) => words.to_owned(),
+        Err(_) => bytes.iter().copied().map(char::from).collect(),
+    };
+    let words = words.trim_end_matches('\0');
+    let words = if uri_list {
+        if let Some(gpui::ClipboardEntry::ExternalPaths(paths)) =
+            copied_files(words.as_bytes()).and_then(|files| files.into_entries().next())
+        {
+            return Some(gpui::FileDropEvent::Entered { position, paths });
+        }
+        let links: Vec<_> = words
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        links.join("\n")
+    } else {
+        words.to_owned()
+    };
+    (!words.is_empty()).then(|| gpui::FileDropEvent::TextEntered {
+        position,
+        text: gpui::ExternalText(words.into()),
     })
 }
 
@@ -1850,6 +1891,34 @@ async fn await_idle_sleep_prevention(
 mod tests {
     use super::*;
     use gpui::{Point, px};
+
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    #[test]
+    fn what_another_app_drags_in_is_its_files_or_its_words() {
+        let dragged = |bytes: &[u8], uri_list| match dragged_in(bytes, uri_list, Default::default())
+        {
+            Some(gpui::FileDropEvent::Entered { paths, .. }) => format!("{:?}", paths.paths()),
+            Some(gpui::FileDropEvent::TextEntered { text, .. }) => text.0.to_string(),
+            _ => "nothing".to_owned(),
+        };
+        assert_eq!(
+            dragged(b"file:///tmp/a%20b\r\n", true),
+            "[\"/tmp/a b\"]"
+        );
+        assert_eq!(
+            dragged(
+                b"# links\r\nhttps://example.com/\r\nhttps://example.org/\r\n",
+                true
+            ),
+            "https://example.com/\nhttps://example.org/"
+        );
+        // Words are words, though they read as a file's address.
+        assert_eq!(dragged(b"file:///tmp/a", false), "file:///tmp/a");
+        assert_eq!(dragged("Größe\0".as_bytes(), false), "Größe");
+        assert_eq!(dragged(b"Gr\xf6\xdfe", false), "Größe");
+        assert_eq!(dragged(b"", false), "nothing");
+        assert_eq!(dragged(b"# nothing\r\n", true), "nothing");
+    }
 
     #[test]
     fn power_mode_callbacks_can_reenter_and_replace_themselves() -> anyhow::Result<()> {

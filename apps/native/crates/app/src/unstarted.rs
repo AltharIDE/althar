@@ -30,7 +30,7 @@ pub fn say() {
         let bounds = Bounds::centered(None, size(px(560.), px(260.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            app_id: Some("althar".into()),
+            app_id: Some(althar_shell::desktop_id().into()),
             ..Default::default()
         };
         let opening = cx.open_window(options, |_, cx| cx.new(|_| Paper));

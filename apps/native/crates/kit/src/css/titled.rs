@@ -140,6 +140,11 @@ impl Titled {
     }
 }
 
+/// `child`, drawn of GPUI's own elements, with a `title`: an [`El`](super::El) says its own by `.attr("title", …)`.
+pub fn titled(child: impl IntoElement, key: ElementId, title: &SharedString) -> AnyElement {
+    Titled::of(child.into_any_element(), Some(key), title)
+}
+
 impl Element for Titled {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;
@@ -274,9 +279,9 @@ fn rest(title: SharedString, window: &mut Window, cx: &mut App) {
     state(window, cx).waits = Some(waits);
 }
 
-/// The words shown in a window now.
-#[cfg(all(test, feature = "test-support"))]
-pub(super) fn said(window: &Window, cx: &mut App) -> Option<SharedString> {
+/// The words shown in a window now, for a test.
+#[cfg(feature = "test-support")]
+pub fn said(window: &Window, cx: &mut App) -> Option<SharedString> {
     let shown = state(window, cx).shown.clone()?;
     Some(shown.0.read(cx).0.clone())
 }

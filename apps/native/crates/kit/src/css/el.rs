@@ -33,8 +33,8 @@
 //!   `transform`, a `width` or `height` from one length to another), and an `animation` plays its `@keyframes`, on the
 //!   kit's clock ([`crate::motion::now`]); both need the element to have an id or be under one. With less motion
 //!   base.css stills them, as on the web.
-//! - **Containers.** A `container-type` element's content box is measured as it is drawn, and its queries hold from
-//!   the next frame. A padding of a share of its parent's width isn't taken off. A container needs an id, or to be
+//! - **Containers.** A `container-type` element's content box is measured as it is drawn, and its queries hold by it
+//!   in that frame, laid out again before it is shown. A padding of a share of its parent's width isn't taken off. A container needs an id, or to be
 //!   under one, to keep its size from one frame to the next: one that has none is measured as the viewport, and says
 //!   so in its [`Css::unread`].
 //!
@@ -83,6 +83,7 @@ use super::{
     resolve::{self, Media, Vars},
     select::State,
     sheet::Module,
+    sticky::{Holder, Sticky},
     titled::{self, Titled},
     tree::{Node, Tree},
     turned::{Leaning, Rotated, Turned},
@@ -1129,6 +1130,8 @@ struct Look {
     opacity: f32,
     /// How much of black is washed over it, for a `brightness()` that darkens it.
     dim: f32,
+    /// How much of its colour is left, for a `saturate()` or a `grayscale()`.
+    saturation: f32,
     scale: f32,
     /// `scaleX()`: the share of its width it is drawn at.
     across: f32,
@@ -1193,6 +1196,7 @@ impl Look {
             shadows: css.shadows.clone().map(Shadows),
             opacity: css.opacity.unwrap_or(1.),
             dim: 1. - css.extra.brightness.unwrap_or(1.),
+            saturation: css.extra.saturation.unwrap_or(1.),
             scale: transform.map_or(1., |transform| transform.scale) * css.scale.unwrap_or(1.),
             across: transform.map_or(1., |transform| transform.across),
             dx: moved(
@@ -1257,6 +1261,9 @@ impl Look {
     /// Whether it is a stacking context for how it is drawn. A transition of its colours alone, running or just
     /// ended, makes none, as it makes none in CSS.
     fn stacks_apart(&self) -> bool {
+        if self.dim > 0. || self.saturation < 1. {
+            return true;
+        }
         let moves = self.moves();
         crate::observe::Moves {
             ran: false,
@@ -1294,6 +1301,7 @@ impl Look {
             },
             opacity: motion::mix(self.opacity, to.opacity, progress),
             dim: motion::mix(self.dim, to.dim, progress),
+            saturation: motion::mix(self.saturation, to.saturation, progress),
             scale: motion::mix(self.scale, to.scale, progress),
             across: motion::mix(self.across, to.across, progress),
             dx: motion::mix(self.dx, to.dx, progress),
@@ -1327,6 +1335,7 @@ struct Declared {
     border: Vec<bool>,
     shadows: Vec<bool>,
     opacity: Vec<bool>,
+    filter: Vec<bool>,
     scale: Vec<bool>,
     moved: Vec<bool>,
     slide: Vec<bool>,
@@ -1342,6 +1351,7 @@ impl Declared {
             border: set(|css| css.border_colour.is_some()),
             shadows: set(|css| css.shadows.is_some()),
             opacity: set(|css| css.opacity.is_some()),
+            filter: set(|css| css.extra.brightness.is_some() || css.extra.saturation.is_some()),
             scale: set(|css| css.extra.transform.is_some() || css.scale.is_some()),
             moved: set(|css| {
                 css.extra.transform.is_some()
@@ -1402,6 +1412,9 @@ fn sample(
     property(&declared.opacity, |look, at| {
         look.opacity = at.opacity.clamp(0., 1.)
     });
+    property(&declared.filter, |look, at| {
+        (look.dim, look.saturation) = (at.dim, at.saturation)
+    });
     property(&declared.scale, |look, at| {
         (look.scale, look.across) = (at.scale, at.across)
     });
@@ -1435,6 +1448,7 @@ impl SceneMotion {
             &declared.colour,
             &declared.border,
             &declared.shadows,
+            &declared.filter,
         ];
         let frames: Vec<(f32, Look)> = (frames.iter())
             .map(|(offset, css)| (*offset, Look::of(css, em)))
@@ -1621,6 +1635,19 @@ enum Spot {
     Hung(u32),
 }
 
+/// A container's size as last measured: the viewport's until it is known.
+struct Measured {
+    size: (f32, f32),
+    known: bool,
+}
+
+/// Whether a box went from one width to the other by a step, as while an edge is dragged: what goes by its width can be a
+/// frame behind, where drawing each frame twice would show. One that is new, or that jumped, is right at once
+/// ([`Window::refresh_before_shown`](gpui_kit::Window)).
+pub fn is_a_step(was: f32, now: f32) -> bool {
+    (was - now).abs() < 64.
+}
+
 /// An element of the tree being drawn: its node, and what the node doesn't keep.
 struct Part {
     node: u32,
@@ -1638,7 +1665,7 @@ struct Part {
     followed: Option<Entity<Followed>>,
     /// The handle its focus is followed by, where a selector asks whether the focus is in it.
     focus: Option<FocusHandle>,
-    measured: Option<Entity<(f32, f32)>>,
+    measured: Option<Entity<Measured>>,
 }
 
 impl Part {
@@ -1672,6 +1699,8 @@ struct Build {
     spans: Vec<crate::observe::DomSpan>,
     /// Where its first element is drawn: the place in another's tree ([`Above::slot`]).
     within: Option<crate::observe::Place>,
+    /// Whether a cell sticks in the table being emitted, which holds it.
+    cell_sticks: bool,
 }
 
 impl Build {
@@ -1712,6 +1741,7 @@ impl Build {
             media,
             spans: Vec::new(),
             within,
+            cell_sticks: false,
         };
         let root = build.plant(el, spot, named);
         if crate::observe::READS && crate::forced::any() {
@@ -1841,9 +1871,12 @@ impl Build {
                         let measured = window.use_keyed_state(
                             ElementId::from((key, "css-container")),
                             cx,
-                            move |_, _| viewport,
+                            move |_, _| Measured {
+                                size: viewport,
+                                known: false,
+                            },
                         );
-                        let size = *measured.read(cx);
+                        let size = measured.read(cx).size;
                         self.parts[at].measured = Some(measured);
                         size
                     }
@@ -2231,6 +2264,9 @@ impl Build {
         }
         if let Some((id, policy)) = eased("css-filter", &["filter"]) {
             look.dim = ease(ran, id, look.dim, policy, window, cx);
+        }
+        if let Some((id, policy)) = eased("css-saturation", &["filter"]) {
+            look.saturation = ease(ran, id, look.saturation, policy, window, cx);
         }
         if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
             look.scale = ease(ran, id, look.scale, policy, window, cx);
@@ -3026,6 +3062,11 @@ impl Build {
             && css.extra.safe_justify == Some(true)
             && css.justify_items == Some(super::Align::Center);
         let mut held: Vec<AnyElement> = Vec::with_capacity(kids.len() + 3);
+        // Whether something in it sticks, which stays within it.
+        let mut stuck = [&before, &after]
+            .into_iter()
+            .flatten()
+            .any(|css| sticks(css));
         let mut run: Vec<Piece> = Vec::new();
         let clips = css
             .overflows()
@@ -3125,6 +3166,14 @@ impl Build {
                 None => element,
             };
             let element = placed(element, &css, &look);
+            let element = match sticks(&css) {
+                true => Stacked {
+                    child: Sticky::new(element, &css, font, false).into_any_element(),
+                    level: OVER,
+                }
+                .into_any_element(),
+                false => element,
+            };
             place(element, inline.then_some(&*css), None, run, held);
         };
         let [eased_before, eased_after] = eased;
@@ -3233,6 +3282,12 @@ impl Build {
                         true => self.spaces_round(kid, own.under(&style).run.white_space),
                         false => [false; 2],
                     };
+                    if sticks(&style) {
+                        match cell_tag(&self.tree.node(self.parts[kid].node).tag) {
+                            true => self.cell_sticks = true,
+                            false => stuck = true,
+                        }
+                    }
                     let stands = self.stands(kid, picks.is_some());
                     if let Some(element) = self.emit(kid, own, window, cx) {
                         let space = || Piece::Text(" ".into());
@@ -3438,8 +3493,8 @@ impl Build {
         }
 
         let part = &mut self.parts[at];
-        // A container says its size as it is drawn, for its queries at the next frame: its content box, as CSS
-        // measures it, which is its padding box (where what is placed absolutely is laid out) less its padding.
+        // A container says its size as it is drawn, for its queries: where it isn't what they went by, the frame is drawn
+        // again before it is shown, or the next is where it only stepped. Its content box, as CSS measures it, which is its padding box (where what is placed absolutely is laid out) less its padding.
         if let Some(measured) = part.measured.take() {
             let padding =
                 |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
@@ -3451,9 +3506,14 @@ impl Build {
                             (f32::from(bounds.size.width), f32::from(bounds.size.height)),
                             (across, down),
                         );
-                        if *measured.read(cx) != size {
-                            measured.update(cx, |measured, _| *measured = size);
-                            window.refresh();
+                        let was = measured.read(cx);
+                        if was.size != size {
+                            let steps = was.known && is_a_step(was.size.0, size.0);
+                            measured.update(cx, |was, _| *was = Measured { size, known: true });
+                            match steps {
+                                true => window.refresh(),
+                                false => window.refresh_before_shown(),
+                            }
                         }
                     },
                     |_, _, _, _| {},
@@ -3570,6 +3630,7 @@ impl Build {
                         "position".into(),
                         match css.position {
                             Some(gpui_kit::Position::Absolute) => "absolute",
+                            _ if sticks(&css) => "sticky",
                             _ if css.extra.positioned == Some(true) => "relative",
                             _ => "static",
                         }
@@ -3768,6 +3829,15 @@ impl Build {
             .into_any_element(),
             None => element,
         };
+        // `filter: saturate()`: less of the colour of all it paints.
+        let element = match look.saturation {
+            1. => element,
+            saturation => Drained {
+                child: element,
+                saturation,
+            }
+            .into_any_element(),
+        };
         // `background-clip: text`: its words are filled with its background's colours.
         let element = match layers.filter(|_| filling) {
             Some(layers) => Filled {
@@ -3788,8 +3858,25 @@ impl Build {
             }
             .into_any_element();
         }
+        // What scrolls what it holds, or holds what sticks, says where it is to that.
+        let table = &*self.tree.node(self.parts[at].node).tag == "table"
+            && std::mem::take(&mut self.cell_sticks);
+        let element = match cuts || stuck || table {
+            true => Holder::new(element, &css, font)
+                .scrolls(css.scrolls_inside())
+                .contains(stuck || table, table)
+                .into_any_element(),
+            false => element,
+        };
         let element = self.titled(at, element);
         let element = placed(element, &css, &look);
+        let element = match sticks(&css) {
+            true => {
+                let cell = cell_tag(&self.tree.node(self.parts[at].node).tag);
+                Sticky::new(element, &css, font, cell).into_any_element()
+            }
+            false => element,
+        };
         let element = match self.parts[at].around.take() {
             Some(around) => around(element),
             None => element,
@@ -3808,6 +3895,9 @@ impl Build {
                 .as_ref()
                 .is_some_and(|fades| !fades.is_empty())
             || look.stacks_apart();
+        // Between each level and the next is where CSS paints what is positioned with a level of no kind: over what is
+        // around it and under what is at level 1. Only what sticks is told apart so far.
+        let level = (level.map(|level| level * 2)).or(sticks(&css).then_some(OVER));
         Some(match level.or(holds_in.then_some(0)) {
             Some(level) => Stacked {
                 child: element,
@@ -3817,6 +3907,18 @@ impl Build {
             None => element,
         })
     }
+}
+
+/// The level of what is positioned and has no `z-index`, of levels twice the CSS's.
+const OVER: i32 = 1;
+
+fn sticks(css: &Css) -> bool {
+    css.extra.sticky == Some(true)
+}
+
+/// Whether an element of this tag is held by its table, however deep in it, where it sticks.
+fn cell_tag(tag: &str) -> bool {
+    matches!(tag, "th" | "td" | "tr" | "thead" | "tbody" | "tfoot")
 }
 
 /// `background-image`: the gradients of a style, under everything its box holds; `None` where it has none.
@@ -4012,6 +4114,60 @@ impl Element for Filled {
             }
             None => self.child.paint(window, cx),
         }
+    }
+}
+
+/// `child` with `saturation` of the colour of what it paints left, as `filter: saturate()` leaves it.
+struct Drained {
+    child: AnyElement,
+    saturation: f32,
+}
+
+impl Element for Drained {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_paint_saturation(self.saturation, |window| self.child.paint(window, cx));
     }
 }
 
@@ -4848,6 +5004,7 @@ mod tests {
             shadows: None,
             opacity: 1.,
             dim: 0.,
+            saturation: 1.,
             scale: 1.,
             across: 1.,
             dx: 0.,
@@ -4876,6 +5033,7 @@ mod tests {
             border: vec![false; 2],
             shadows: vec![false; 2],
             opacity: vec![true, true],
+            filter: vec![false; 2],
             scale: vec![false; 2],
             moved: vec![true, false],
             slide: vec![false; 2],
@@ -5005,6 +5163,64 @@ mod tests {
         assert_eq!(width(cx, Role::Table), 300.);
     }
 
+    /// Words in what the keys reach but is no control, a table that scrolls, are selected from a press on it, which gives it
+    /// the focus; and a button's press selects nothing, as ever.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn selects_words_in_what_takes_the_focus_and_does_nothing() {
+        use crate::text::{Selection, selectable, selection::words_in};
+        let mut app = app();
+        let selection = app.update(|cx| gpui_kit::AppContext::new(cx, |_| Selection::new()));
+        let (table, control) = app.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let held = (selection.clone(), table.clone());
+        let cx = open(&mut app, move |_, cx| {
+            let (selection, table) = held.clone();
+            let holder = table.clone();
+            let lines = El::new()
+                .id("page")
+                .style("position", "absolute")
+                .style("inset", "0")
+                .child(
+                    El::new()
+                        .style("line-height", "20px")
+                        .on(div().id("table").track_focus(&table))
+                        .element(Holding(holder))
+                        .text("Two words"),
+                )
+                .child(
+                    El::new()
+                        .style("line-height", "20px")
+                        .on(div().id("control").track_focus(&control))
+                        .text("Press me"),
+                );
+            #[derive(gpui_kit::IntoElement)]
+            struct Holding(gpui_kit::FocusHandle);
+            impl gpui_kit::RenderOnce for Holding {
+                fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+                    words_in(&self.0, cx);
+                    El::new()
+                }
+            }
+            let _ = cx;
+            selectable(&selection, lines).into_any_element()
+        });
+        let mut drag = |y: f32| {
+            let at = |x: f32| point(px(x), px(y));
+            cx.simulate_mouse_down(at(0.), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(at(300.), Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(at(300.), MouseButton::Left, Modifiers::none());
+            frame(cx);
+            cx.update(|window, cx| (selection.read(cx).text(), table.is_focused(window)))
+        };
+        assert_eq!(drag(8.), ("Two words".to_owned(), true));
+        assert!(!drag(28.).1);
+        assert_eq!(
+            drag(28.).0,
+            "Two words",
+            "a control's press leaves what is selected"
+        );
+    }
+
     /// Words the engine draws are selected as a browser's are: dragged over from one block to the next, a word pressed
     /// twice, and what says `user-select: none` left out; with the elements they stand in.
     #[cfg(feature = "test-support")]
@@ -5096,7 +5312,7 @@ mod tests {
                         Said::Element { standing, children } => {
                             walk(children, &format!("{under}/{}", standing.tag), found)
                         }
-                        Said::Words { text, selected } => found.push(format!(
+                        Said::Words { text, selected, .. } => found.push(format!(
                             "{under}: {text}{}",
                             if selected.is_some() { " *" } else { "" }
                         )),
@@ -6195,12 +6411,10 @@ mod tests {
     #[test]
     fn takes_its_parents_corners_and_darkens_in_its_own() {
         let mut app = app();
-        let cx = app.add_empty_window();
-        cx.draw(
-            gpui_kit::point(px(0.), px(0.)),
-            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
-            |_, _| {
-                div().child(
+        let cx = open(&mut app, move |_, _| {
+            El::new()
+                .style("width", "100px")
+                .child(
                     El::new().style("border-radius", "8px").child(
                         El::new()
                             .style("border-radius", "inherit")
@@ -6209,8 +6423,9 @@ mod tests {
                             .style("background", "red"),
                     ),
                 )
-            },
-        );
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
         let rounded = |ink: Hsla| {
             quads.iter().any(|quad| {
@@ -6219,6 +6434,42 @@ mod tests {
         };
         assert!(rounded(gpui_kit::hsla(0., 1., 0.5, 1.)), "the box");
         assert!(rounded(gpui_kit::black().opacity(0.25)), "the wash over it");
+    }
+
+    /// `filter: saturate()` takes of the colour of all it holds, one in another of what is left, and nothing beside it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_it_holds_has_the_colour_its_filter_leaves() {
+        let mut app = app();
+        let red = || {
+            El::new()
+                .style("width", "100px")
+                .style("height", "20px")
+                .style("background", "rgb(255, 0, 0)")
+        };
+        let cx = open(&mut app, move |_, _| {
+            El::new()
+                .child(
+                    El::new()
+                        .style("filter", "saturate(0.6)")
+                        .child(red())
+                        .child(El::new().style("filter", "grayscale(1)").child(red())),
+                )
+                .child(red())
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn: Vec<[u32; 3]> = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .filter_map(|quad| quad.background.as_solid())
+                .map(|colour| {
+                    let gpui_kit::Rgba { r, g, b, .. } = colour.to_rgb();
+                    [r, g, b].map(|channel| (channel * 255.).round() as u32)
+                })
+                .collect()
+        });
+        // As Chromium draws them.
+        assert_eq!(drawn, [[175, 22, 22], [54, 54, 54], [255, 0, 0]]);
     }
 
     /// A span that says `opacity` fades its own words, and a span inside it is faded by both, as Chromium paints
@@ -8135,8 +8386,6 @@ mod tests {
                 )
                 .into_any_element()
         });
-        // A container is measured as it is drawn: what reads it holds from the next frame.
-        frame(cx);
         let (half, inside) = (bounds_of(cx, Role::Heading), bounds_of(cx, Role::Image));
         // 400px less 20px of padding a side: 360px of content.
         assert_eq!(f32::from(half.size.width), 160.);

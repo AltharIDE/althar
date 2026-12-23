@@ -552,7 +552,12 @@ impl WorkspaceWelcome {
                             .tag("svg")
                             .styling(Icon::new(IconName::Home).size(16.)),
                     )
-                    .child(el(&STYLES, "brandName").tag("span").text(name)),
+                    .child(
+                        el(&STYLES, "brandName")
+                            .tag("span")
+                            .attr("title", name.clone())
+                            .text(name),
+                    ),
             )
             .element(track)
             .element(skip)
@@ -1203,5 +1208,27 @@ mod tests {
         assert_eq!(hosts(cx), 1);
         after(1000, cx);
         assert_eq!(hosts(cx), 0);
+    }
+
+    /// The workspace's name in the head says itself whole as the pointer rests on it.
+    #[test]
+    fn the_workspaces_name_is_its_title() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let cx = shown(&mut app);
+        cx.update(|window, _| window.keep_painted_text(true));
+        after(0, cx);
+        let at = cx.update(|window, _| {
+            (observe::painted_text(window).into_iter())
+                .find(|line| line.text.as_ref() == "runner-1")
+                .expect("the name in the head")
+                .bounds
+                .center()
+        });
+        cx.update(|window, _| window.keep_painted_text(false));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        after(0, cx);
+        after(700, cx);
+        let said = cx.update(|window, cx| althar_kit::css::titled::said(window, cx));
+        assert_eq!(said.as_deref(), Some("runner-1"));
     }
 }

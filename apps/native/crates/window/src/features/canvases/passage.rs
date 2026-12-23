@@ -72,6 +72,7 @@ mod tests {
         let words = |text: &str, selected: Option<std::ops::Range<usize>>| Said::Words {
             text: text.to_owned().into(),
             selected,
+            run: 0,
         };
         let page = |under: Option<std::ops::Range<usize>>, late: Option<std::ops::Range<usize>>| {
             vec![

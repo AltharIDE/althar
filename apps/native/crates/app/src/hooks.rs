@@ -50,6 +50,7 @@
 //! - `tree`: what the end-to-end specs' driver finds parts by (apps/desktop/e2e/driver/native.ts), from a frame drawn
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
+//! - `case`: the window as the conformance suite reads a story, its nodes and its lines of text (case.rs);
 //! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
 //! - `hand …`: the person's hand, one movement at a time: a key held, the pointer pulled past the window's edge (hand.rs);
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
@@ -100,6 +101,9 @@
 //! - `pick files ["<path>", …]`: what the picker of files answers from now on, as a page's file input is given them;
 //! - `drag files <x> <y> ["<path>", …]`, `drop files <x> <y>`: files on disk held over a point of the window, then let go,
 //!   as from the file manager;
+//! - `drag text <x> <y> "<words>"`, `drop text <x> <y>`: words held over a point of the window, then let go, as from
+//!   another app;
+//! - `caret`: how long each phase of a field's caret's blink is;
 //! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
 //! - `copy picture "<path>"`: a PNG on the clipboard as a picture alone, with no file behind it;
 //! - `clipboard`: the words on the clipboard;
@@ -121,6 +125,7 @@
 mod aloud;
 mod app;
 mod back;
+mod case;
 mod hand;
 mod hold;
 mod said;
@@ -155,8 +160,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
-    Context, Entity, ExternalPaths, FileDropEvent, IntoElement, Keystroke, PaintedText,
-    ParentElement as _, Pixels, PlatformInput, Render, Styled as _, Window, div, px,
+    Context, Entity, ExternalPaths, ExternalText, FileDropEvent, IntoElement, Keystroke,
+    PaintedText, ParentElement as _, Pixels, PlatformInput, Render, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -431,6 +436,7 @@ fn on_window(
     match line {
         "tree" => said(tree(window, cx)),
         "aloud" => said(aloud::read(window, cx)),
+        "case" => said(case::read(window, cx)),
         _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
         _ if line.starts_with("insert ") => said(insert(&line["insert ".len()..], window, cx)),
@@ -710,7 +716,9 @@ async fn run(
 ) -> String {
     // Paths can hold spaces: the rest of the line is a JSON list of them.
     let words: Vec<&str> = line.split_whitespace().collect();
-    if let ["pick" | "drag" | "drop" | "copy", "files", ..] = words.as_slice() {
+    if let ["pick" | "drag" | "drop" | "copy", "files", ..] | ["drag" | "drop", "text", ..] =
+        words.as_slice()
+    {
         return said(files(line.trim(), window, cx));
     }
     if let ["copy", "picture", ..] = words.as_slice() {
@@ -746,6 +754,11 @@ async fn run(
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
         }
+        // How long each phase of a field's caret is, in milliseconds; none where it doesn't blink.
+        ["caret"] => Ok({
+            let blink = cx.update(|cx| gpui_kit::base::Theme::global(cx).cursor_blink);
+            json!({ "phase": blink.interval().map(|phase| phase.as_millis() as u64) })
+        }),
         ["clipboard"] => Ok({
             let held = cx.update(|cx| cx.read_from_clipboard());
             let files = held.iter().flat_map(|held| held.entries());
@@ -1066,11 +1079,13 @@ fn watch(label: String, window: &mut Window) {
     });
 }
 
-/// Files on disk as the person hands them to the window: picked, held over it and let go, or copied.
+/// Files on disk as the person hands them to the window: picked, held over it and let go, or copied. Words too, held over
+/// it and let go.
 fn files(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
     let mut words = line.splitn(3, ' ');
     let verb = words.next().unwrap_or_default();
-    let rest = words.nth(1).unwrap_or_default();
+    let text = words.next() == Some("text");
+    let rest = words.next().unwrap_or_default();
     let (at, listed) = match verb {
         "drag" | "drop" => {
             let mut parts = rest.splitn(3, ' ');
@@ -1084,6 +1099,12 @@ fn files(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value
     };
     let event = if verb == "drop" {
         FileDropEvent::Submit { position: at }
+    } else if text {
+        let words: String = serde_json::from_str(listed).map_err(|error| error.to_string())?;
+        FileDropEvent::TextEntered {
+            position: at,
+            text: ExternalText(words.into()),
+        }
     } else {
         let paths = chosen(listed)?;
         if verb == "pick" {
@@ -1352,7 +1373,7 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
         && view.navigator().shown().is_some()
         && view.asked_screen().is_some_and(|screen| match screen {
             Screen::Home(home) => home.read(cx).ready(),
-            Screen::Board(board) => board.read(cx).ready(),
+            Screen::Board(board) => board.read(cx).ready(cx),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),

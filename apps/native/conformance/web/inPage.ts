@@ -440,7 +440,8 @@ export const markForDevTools = () => {
   }
   visit(document.body)
 
-  const storyRoot = document.getElementById('storybook-root')
+  // The page's own part: a story's, or the app's window.
+  const storyRoot = document.getElementById('storybook-root') ?? document.getElementById('root')
   const floating = (element: Element) => {
     const position = getComputedStyle(element).position
     return position === 'absolute' || position === 'fixed'
@@ -1000,7 +1001,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       if (text === '') return
       const lastClamped = (clamped && index === kept.length - 1) || cutByHolder.has(line)
       const right = own && (clamped || overflowing || lastClamped) ? contentRight(block as Element) : Infinity
-      if (own && ((overflowing && line.box.right > right + 0.05) || lastClamped)) {
+      // Cut for the least it runs over by: a 64th of a pixel, as Chromium lays out.
+      if (own && ((overflowing && line.box.right > right + 0.02) || lastClamped)) {
         const ellipsis = ellipsisWidth(block as Element)
         out.push(cut(line, right - ellipsis, ellipsis))
         return

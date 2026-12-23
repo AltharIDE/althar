@@ -1,8 +1,9 @@
 //! Asked to stop from outside the window: the app stops its runtime as it does when the person quits, then quits.
 //!
-//! - **Unix**: a signal (SIGTERM, SIGINT, or SIGHUP as the terminal it ran in closes). The handler only writes a byte
-//!   to a pipe, which is all a signal handler may safely do; a thread reads it and says so on a channel the app's own
-//!   thread hears.
+//! - **Unix**: a signal (SIGTERM, SIGINT, or SIGHUP as the terminal it ran in closes) is Quit, as Electron has it: it asks
+//!   first where that would stop work, and the same signal a second time ends it at once. A system that shuts down sends it
+//!   too, and ends what is left a while after, which no question holds back. The handler only writes a byte to a pipe,
+//!   which is all a signal handler may safely do; a thread reads it and says so on a channel the app's own thread hears.
 //! - **Windows** has no signals. Where the app has a console (a test's), Ctrl+C, Ctrl+Break and the console closing
 //!   come to a handler the system calls on a thread of its own, which says so on the same channel. Windows ending the
 //!   session (signing out, shutting down, restarting) comes to every top-level window: one of the app's own, never
@@ -10,8 +11,11 @@
 
 /// Why the app is asked to stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "each system asks in ways of its own")]
 pub enum Asked {
-    /// By a signal, or the console it runs in.
+    /// By a signal: as the person quits.
+    ToQuit,
+    /// By the console it runs in, or a program that ends it (an installer, `taskkill`): it asks nothing.
     ToStop,
     /// The session ends, and every process with it.
     SessionEnds,
@@ -57,14 +61,15 @@ mod unix {
             unsafe {
                 let mut action: libc::sigaction = std::mem::zeroed();
                 action.sa_sigaction = heard as *const () as usize;
-                action.sa_flags = libc::SA_RESTART;
+                // Heard once: the next is the system's own, which ends the process.
+                action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
                 libc::sigemptyset(&mut action.sa_mask);
                 if libc::sigaction(signal, &action, std::ptr::null_mut()) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
             }
         }
-        let (said, heard) = async_channel::bounded(1);
+        let (said, heard) = async_channel::unbounded();
         std::thread::Builder::new()
             .name("althar-signals".into())
             .spawn(move || {
@@ -73,7 +78,7 @@ mod unix {
                     // SAFETY: reads one byte into `byte`.
                     let read = unsafe { libc::read(read, (&mut byte as *mut u8).cast(), 1) };
                     if read == 1 {
-                        let _ = said.try_send(Asked::ToStop);
+                        let _ = said.try_send(Asked::ToQuit);
                     } else if read < 0
                         && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
                     {

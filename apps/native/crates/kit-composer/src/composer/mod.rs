@@ -81,6 +81,7 @@ impl NoticeLeft {
 
     fn leaves(self: Rc<Self>, edge: &Edge, notice: AnyElement) -> AnyElement {
         edge.ghost(
+            "notice",
             move |_, _, _| match self.0.borrow().as_ref() {
                 Some(line) => el(&STYLES, "notice")
                     .on(div().id("notice-left"))

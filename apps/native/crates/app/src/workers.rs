@@ -20,8 +20,8 @@ use althar_shell::diagnostics::logs::Field;
 use althar_shell::services::Services;
 use althar_shell::system::open::open_external;
 use althar_shell::workspaces::release::{
-    HOST_RELEASE_KEYS, ReleaseProblem, ReleaseSource, WorkerRelease, fetch, find_worker_release,
-    worker_release,
+    Fetch, HOST_RELEASE_KEYS, ReleaseProblem, ReleaseSource, WorkerRelease, fetch, fetch_soon,
+    find_worker_release, worker_release,
 };
 use althar_shell::workspaces::run::Cancel;
 use althar_shell::workspaces::setup::NativeSetup;
@@ -66,11 +66,21 @@ impl Source {
         }
     }
 
+    /// For what the person waits on, for as long as it takes: they call it off themselves.
     pub fn with<T>(&self, asks: impl FnOnce(&ReleaseSource) -> T) -> T {
+        self.fetching(&fetch, asks)
+    }
+
+    /// For what is only looked up, given up where it doesn't answer soon.
+    pub fn soon<T>(&self, asks: impl FnOnce(&ReleaseSource) -> T) -> T {
+        self.fetching(&fetch_soon, asks)
+    }
+
+    fn fetching<T>(&self, fetch: Fetch, asks: impl FnOnce(&ReleaseSource) -> T) -> T {
         asks(&ReleaseSource {
             keys: &self.keys,
             manifest: self.manifest.clone(),
-            fetch: &fetch,
+            fetch,
             now: None,
         })
     }
@@ -122,7 +132,7 @@ impl Able {
         }
         *asked = None;
         let found = (self.source)
-            .with(|source| worker_release(source, cancel))
+            .soon(|source| worker_release(source, cancel))
             .inspect_err(|problem| {
                 let why = [("error", Field::from(problem.message().as_str()))];
                 let line = "Couldn’t find out whether a release can add a worker";

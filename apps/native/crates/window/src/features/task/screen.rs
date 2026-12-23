@@ -63,7 +63,7 @@ use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, Take, calls};
 use super::changes::ran_last;
-use super::changes_view::{OpenPath, changes, editor_line};
+use super::changes_view::{OpenPath, OpensIn, changes, editor_line};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane, Ways, lead_name};
 use super::computer_view::ComputerHere;
@@ -96,6 +96,7 @@ use crate::features::browser::opener::{
     ConversationRuns, Links, PageRun, is_local_address, run_cards_of,
 };
 use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::draft_versions::DraftVersions;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -245,7 +246,7 @@ impl RunsFor for TaskRuns {
 
 pub struct TaskScreen {
     /// Its worker's files being copied here.
-    copying: Option<Task<()>>,
+    copying: bool,
     /// What it built, run with no agent; none until its task is read, and for a review, which runs nothing of what it
     /// reads.
     runs: Option<RunsView>,
@@ -285,6 +286,7 @@ pub struct TaskScreen {
     benches: Benches,
     /// The canvases it was known to hold, for one its lead opens as it arrives.
     arrivals: Arrivals,
+    draft_versions: DraftVersions,
     /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
     face: Option<Face>,
     asking: Option<String>,
@@ -553,8 +555,15 @@ impl TaskScreen {
             let told = own_scope.clone();
             on_wanted(move || told.changed())
         };
+        let draft_versions = DraftVersions::new(
+            workspace.clone(),
+            &model.composing().comments,
+            model.draft(),
+            &own_scope,
+        );
         let mut screen = TaskScreen {
-            copying: None,
+            copying: false,
+            draft_versions,
             runs: None,
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
@@ -998,6 +1007,12 @@ impl TaskScreen {
     /// Its composer takes the keys, as it opens.
     pub fn take_keys(&self, cx: &mut App) {
         self.composer.update(cx, |composer, cx| composer.focus(cx));
+    }
+
+    /// Opened, the first time or again: at its end, its composer with the keys.
+    pub fn opened(&self, cx: &mut App) {
+        self.blocks.to_bottom();
+        self.take_keys(cx);
     }
 
     fn set_face(&mut self, face: Face, cx: &mut Context<TaskScreen>) {
@@ -2480,18 +2495,21 @@ impl TaskScreen {
         let Some(head) = self.model.head() else {
             return;
         };
-        if self.copying.is_some() {
+        if self.copying {
             return;
         }
         let calls = self.live.read(cx).workspace().calls().clone();
         let saving = copies.save(calls, &head.project.id, &head.task.id);
-        self.copying = Some(cx.spawn(async move |this, cx| {
+        self.copying = true;
+        // Its own from here: the task's tab closed, the copy goes on, and says how it ended.
+        cx.spawn(async move |this, cx| {
             saving.await;
             let _ = this.update(cx, |this, cx| {
-                this.copying = None;
+                this.copying = false;
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -2527,7 +2545,7 @@ impl TaskScreen {
                     let copies = copies.clone();
                     let _ = copier.update(cx, |this, cx| this.copy_worker(copies, cx));
                 });
-                (self.copying.is_some(), copy)
+                (self.copying, copy)
             }),
             open_run: Rc::new({
                 let me = me.clone();
@@ -3377,6 +3395,9 @@ impl Render for TaskScreen {
             self.show_item(&item, cx);
         }
         self.ticks.shown(self.shown, self.model.moves(&head));
+        if self.shown {
+            self.draft_versions.check();
+        }
         let items = self.model.items();
         // A canvas its lead publishes or opens beside the conversation opens as it arrives.
         if self.shown
@@ -3455,8 +3476,15 @@ impl Render for TaskScreen {
             )
         });
         over.extend(
-            changes(&head, &self.model, &refused, now, open.0, open.1, image)
-                .map(IntoElement::into_any_element),
+            {
+                let opens_in = OpensIn {
+                    actions: open.0,
+                    open: open.1,
+                    own_app: self.opened.own_app(),
+                };
+                changes(&head, &self.model, &refused, now, opens_in, image)
+            }
+            .map(IntoElement::into_any_element),
         );
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()
