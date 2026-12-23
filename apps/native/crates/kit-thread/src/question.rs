@@ -457,7 +457,8 @@ impl RenderOnce for Question {
                                     }
                                     return;
                                 }
-                                if !matches!(event, InputEvent::Change) {
+                                // Come to, as typed in, it is what is picked (`onFocus`).
+                                if !matches!(event, InputEvent::Change | InputEvent::Focus) {
                                     return;
                                 }
                                 let value = state.read(cx).value();
@@ -720,11 +721,11 @@ impl RenderOnce for Question {
                     .option_ids
                     .first()
                     .and_then(|first| part.options.iter().position(|o| &o.id == first));
+                // Tab stops at each choice while none is made, as it does in this card in Chrome, and then at the one made.
                 let stop_at = match (part.multiple, checked_at, draft.other) {
-                    (true, ..) => None,
+                    (true, ..) | (false, None, false) => None,
                     (false, Some(at), _) => Some(at),
                     (false, None, true) => Some(part.options.len()),
-                    (false, None, false) => Some(0),
                 };
                 let count = part.options.len() + usize::from(part.takes_words());
                 let choose_at: ChooseAt = {
@@ -1457,6 +1458,34 @@ mod tests {
             assert!(!checked(Role::RadioButton, REFUSE, cx));
         }
 
+        /// Tab stops at each choice while none is made, and once one is, at that one alone; the arrows pick on from it.
+        #[test]
+        fn tab_stops_at_each_choice_until_one_is_made() {
+            let mut app = app();
+            let given = props(&[part(DATABASE)], r#"{ "focusOnMount": true }"#);
+            let cx = asked(&mut app, &given, &Log::default());
+            let stops = |cx: &mut VisualTestContext| {
+                let on = cx.update(|window, cx| window.focused(cx)).expect("focus");
+                let mut passed = 0;
+                loop {
+                    cx.update(|window, cx| window.focus_next(cx));
+                    frame(cx);
+                    if cx.update(|window, _| on.is_focused(window)) {
+                        return passed;
+                    }
+                    passed += 1;
+                }
+            };
+            let choices = with_role(Role::RadioButton, cx).len();
+            let unanswered = stops(cx);
+            key("1", cx);
+            assert_eq!(stops(cx), unanswered - (choices - 1));
+            key("down", cx);
+            assert!(
+                checked(Role::RadioButton, REDIS, cx) || checked(Role::RadioButton, POSTGRES, cx)
+            );
+        }
+
         /// The key after the options' picks the person's own words, and what is typed next goes to their field.
         #[test]
         fn picks_something_else_with_its_key_and_puts_focus_in_its_field() {
@@ -1498,13 +1527,18 @@ mod tests {
                 r#"{ "focusOnMount": true }"#,
             );
             let cx = asked(&mut app, &given, &Log::default());
-            // from the first question's radios: its own words, the second's radios, its own words, Answer
-            for _ in 0..4 {
-                key("tab", cx);
-            }
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            // back from the first question's first radio, round to Answer
+            key("shift-tab", cx);
             key("1", cx);
             assert!(none_checked(cx));
+            // the second question's own words, which are picked as they are come to, then its radio picked
             key("shift-tab", cx);
+            frame(cx);
+            cx.run_until_parked();
+            frame(cx);
+            assert!(!none_checked(cx));
             key("shift-tab", cx);
             key("2", cx);
             assert!(checked(Role::RadioButton, "An hour", cx));
