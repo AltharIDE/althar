@@ -542,12 +542,7 @@ impl Drawing<'_> {
                         .into_any_element(),
                 );
             }
-            Node::ThematicBreak(_) => El::new()
-                .tag("hr")
-                .style("height", "0")
-                .style("border-style", "inset")
-                .style("border-width", "1px")
-                .style("border-color", "gray"),
+            Node::ThematicBreak(_) => ruled(El::new().tag("hr")),
             // HTML in what is said is shown, never run.
             Node::Html(html) => El::new().tag("p").text(html.value.clone()),
             node => self.inline(El::new().tag("p"), std::slice::from_ref(node)),
@@ -831,6 +826,15 @@ fn alert_name(kind: &str, _text: &MarkdownText) -> String {
         _ => alerts.caution,
     }
     .to_owned()
+}
+
+/// A rule as the web draws an `<hr>` with no style of its own (`border: 1px inset gray` round nothing): a dark line over a
+/// light one, in either theme.
+pub(super) fn ruled(rule: El) -> El {
+    rule.style("height", "2px")
+        .style("border-top-width", "1px")
+        .style("border-color", "#9a9a9a")
+        .style("background", "#eeeeee")
 }
 
 #[cfg(test)]

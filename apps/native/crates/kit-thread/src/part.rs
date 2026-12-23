@@ -76,18 +76,27 @@ impl gpui_kit::RenderOnce for Lazy {
 
 /// The most a bubble, or the row of what was sent with it, is wide in px, where its share of the column is more:
 /// `max-width: min(78%, 540px)`, as `You` and `Relayed` say it.
-pub const BUBBLE: &str = "540px";
+const BUBBLE: &str = "540px";
+const MOST: f32 = 540.;
 /// Its share of the column.
 const SHARE: f32 = 0.78;
 
 /// `el` no wider than `min(78%, 540px)`, as its module says. The engine reads a `min()` of a share and px as the
 /// share alone, and GPUI's lengths are one or the other, so the two are said on two boxes: the px on the element,
 /// and the share on a box drawn round it, which stands where it does at the column's end (`end`) or its start.
-/// `part` names it for the motion capture.
-pub fn within_share(el: El, id: impl Into<gpui_kit::ElementId>, part: Option<&'static str>) -> El {
+/// `part` names it for the motion capture. One that `fills` is as wide as that whatever it holds (`width: min(78%, 540px)`).
+pub fn within_share(
+    el: El,
+    id: impl Into<gpui_kit::ElementId>,
+    part: Option<&'static str>,
+    fills: bool,
+) -> El {
     use althar_kit::observe::ObservePart as _;
-    use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+    use gpui_kit::{
+        InteractiveElement as _, ParentElement as _, Styled as _, prelude::FluentBuilder as _,
+    };
     el.style("max-width", BUBBLE)
+        .when(fills, |el| el.style("width", "100%"))
         .on(gpui_kit::div().id(id))
         .finish(move |host| {
             let host = match part {
@@ -95,7 +104,10 @@ pub fn within_share(el: El, id: impl Into<gpui_kit::ElementId>, part: Option<&'s
                 None => host.into_any_element(),
             };
             gpui_kit::div()
-                .max_w(gpui_kit::relative(SHARE))
+                .map(|share| match fills {
+                    true => share.w(gpui_kit::relative(SHARE)).max_w(gpui_kit::px(MOST)),
+                    false => share.max_w(gpui_kit::relative(SHARE)),
+                })
                 .min_w_0()
                 .flex()
                 .flex_col()
