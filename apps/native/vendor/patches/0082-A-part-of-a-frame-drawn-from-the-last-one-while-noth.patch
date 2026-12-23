@@ -26,7 +26,7 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/elements/div.rs            |   61 +-
  gpui/src/elements/list.rs           |   15 +-
  gpui/src/gpui.rs                    |    5 +-
- gpui/src/kept.rs                    | 2127 +++++++++++++++++++++++++++
+ gpui/src/kept.rs                    | 2161 +++++++++++++++++++++++++++
  gpui/src/key_dispatch.rs            |   50 +-
  gpui/src/scene.rs                   |   36 +-
  gpui/src/taffy.rs                   |  278 +++-
@@ -38,7 +38,7 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/window/a11y/debug.rs       |   26 +-
  taffy/src/tree/cache.rs             |  152 +-
  taffy/src/tree/taffy_tree.rs        |  417 +++++-
- 18 files changed, 3619 insertions(+), 415 deletions(-)
+ 18 files changed, 3653 insertions(+), 415 deletions(-)
  create mode 100644 gpui/src/kept.rs
  create mode 100644 gpui/src/touched.rs
 
@@ -471,10 +471,10 @@ index c8850ed..c801c59 100644
  pub use looped::{LoopMotion, LoopPose};
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
 new file mode 100644
-index 0000000..9c27cd0
+index 0000000..528e817
 --- /dev/null
 +++ b/gpui/src/kept.rs
-@@ -0,0 +1,2127 @@
+@@ -0,0 +1,2161 @@
 +//! Parts of a frame drawn again from what the last frame drew of them.
 +//!
 +//! A [`Kept`] element is drawn anew only when what it is drawn from isn't the same: its key, which its maker says holds
@@ -1309,6 +1309,8 @@ index 0000000..9c27cd0
 +        });
 +        let (element, layout) =
 +            self.in_place_of(part, None, cx, |window, cx| window.lay_out_part(part, cx));
++        // Notified, it is heard only if the frame read it: no element of what is around it says so.
++        cx.entities.extend_accessed([part.view]);
 +        self.keeping.alone.push(Alone {
 +            part: part.clone(),
 +            place,
@@ -2243,6 +2245,38 @@ index 0000000..9c27cd0
 +            cx.notify();
 +        });
 +        assert_eq!(covered, [0]);
++    }
++
++    /// Asks for the next frame `left` times, as what moves does.
++    struct Moves(Rc<Cell<usize>>, Rc<Cell<usize>>);
++
++    impl Render for Moves {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let (left, drawn) = (self.0.clone(), self.1.clone());
++            div().child(kept("around", (), move |_, _| {
++                let (left, drawn) = (left.clone(), drawn.clone());
++                div().child(kept("moves", (), move |window, _: &mut App| {
++                    drawn.set(drawn.get() + 1);
++                    if left.get() > 0 {
++                        left.set(left.get() - 1);
++                        window.request_animation_frame();
++                    }
++                    div().size(px(5.))
++                }))
++            }))
++        }
++    }
++
++    #[gpui::test]
++    fn what_moves_in_a_part_goes_on_as_it_is_drawn_alone(cx: &mut TestAppContext) {
++        let (left, drawn) = (Rc::new(Cell::new(6)), Rc::new(Cell::new(0)));
++        let (moves, told) = (left.clone(), drawn.clone());
++        let (_, cx) = cx.add_window_view(|_, _| Moves(moves, told));
++        for _ in 0..10 {
++            cx.update(|window, cx| window.simulate_next_frame(cx));
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++        }
++        assert_eq!((left.get(), drawn.get()), (0, 7));
 +    }
 +
 +    #[gpui::test]
