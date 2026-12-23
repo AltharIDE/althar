@@ -2742,7 +2742,8 @@ mod test {
                 (
                     "up",
                     |state| state.scroll_by(px(-5000.)),
-                    if measured { 0 } else { 6 },
+                    // Over what was never measured too, each as tall as guessed.
+                    0,
                     0.,
                 ),
                 (

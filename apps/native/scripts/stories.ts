@@ -894,7 +894,10 @@ for (const file of storyFiles) {
       Object.entries(origin?.module === undefined ? {} : defaultsOf(origin.module, origin.name)).filter(([key]) => args[key] === undefined),
     )
 
-    const writtenArgs = writeSorted(args, '/args', scope)
+    // One set to `undefined` is written, as what the story takes away: a component that spreads its props over what it has of
+    // its own (`{...BASE, ...props}`) is given none of it.
+    const writtenArgs: Record<string, Json> = {}
+    for (const [key, value] of sortedEntries(args)) writtenArgs[key] = write(value, pointer('/args', key), key, scope, new Set())
     if (Object.keys(writtenArgs).length > 0) counts.args++
     if (render) counts.rendered++
     if (decorators.length > 0) counts.decorated++
