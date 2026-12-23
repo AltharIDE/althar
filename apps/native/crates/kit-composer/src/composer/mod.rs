@@ -368,9 +368,9 @@ impl Composer {
         self
     }
 
-    /// Lines on the same edge, nearest the field, one under another.
-    pub fn notice(mut self, lines: impl IntoIterator<Item = impl IntoElement>) -> Composer {
-        (self.notice).extend(lines.into_iter().map(IntoElement::into_any_element));
+    /// A line on the same edge, nearest the field, under those given before it.
+    pub fn notice(mut self, notice: impl IntoElement) -> Composer {
+        self.notice.push(notice.into_any_element());
         self
     }
 
@@ -1756,8 +1756,11 @@ impl RenderOnce for Composer {
                         floats.child(above.fold(el(&STYLES, "above"), El::element))
                     })
                     .when(!self.notice.is_empty(), |floats| {
-                        let lines = self.notice.into_iter();
-                        floats.child(lines.fold(el(&STYLES, "notice"), El::element))
+                        // Each in a box of its own, which `.notice > * + *` sets apart from the one above it.
+                        let notice = self.notice.into_iter();
+                        floats.child(notice.fold(el(&STYLES, "notice"), |box_, line| {
+                            box_.child(El::new().element(line))
+                        }))
                     })
                     .when_some(telling_floats(), El::element)
             });
