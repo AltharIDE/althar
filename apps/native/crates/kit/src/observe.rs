@@ -284,6 +284,9 @@ pub struct DomSaid {
     pub kept: Option<u64>,
     /// The elements set as spans in its line of text, which draw no element of their own.
     pub spans: Vec<DomSpan>,
+    /// Whether a pseudo-element of its lies over all of the positioned box it is in (`::after` with `inset: 0`), whose
+    /// press it takes (a card's title).
+    pub over: bool,
     /// Its inline style (`style="…"`), property by property.
     pub style: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
     /// What of its computed style a play reads (`toHaveStyle`), as `getComputedStyle` says it.
@@ -726,6 +729,8 @@ mod recording {
         pub kept: Option<u64>,
         /// The node of the accessibility tree that is this very element, where it has one ([`Node::id`]).
         pub node: Option<u64>,
+        /// Whether it lies over all of the positioned box it is in ([`super::DomSaid::over`]).
+        pub over: bool,
         /// The focus it takes and how far it scrolls, where it does either.
         pub interactive: Option<gpui_kit::KeptInteractive>,
         /// The spans in its line of text ([`super::DomSaid::spans`]).
@@ -1334,6 +1339,7 @@ mod recording {
                         within: said.within,
                         kept: said.kept,
                         node: None,
+                        over: said.over,
                         interactive: None,
                         spans: said.spans.clone(),
                         style: said.style.clone(),

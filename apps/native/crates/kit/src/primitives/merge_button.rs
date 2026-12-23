@@ -311,9 +311,9 @@ impl RenderOnce for MergeButton {
                 id: (id.clone(), "said").into(),
                 standing,
                 small,
-                // Where it stands beside its menu, the pair takes the consumer's style.
+                // Where it stands beside its menu, the pair takes the consumer's style, and it is as wide as its words.
                 style: match bypass {
-                    true => StyleRefinement::default(),
+                    true => StyleRefinement::default().flex_grow(0.),
                     false => self.style.clone(),
                 },
             };

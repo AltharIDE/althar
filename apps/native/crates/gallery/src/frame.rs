@@ -142,22 +142,27 @@ impl Render for StoryView {
         self.root.set(None);
         let scope = Scope::root(self.drawing.clone());
         let story = Node::story(&scope);
-        // Inline-level components alone in it lie in a line, as wide as they are.
-        let inline = !story.is_empty()
-            && story
-                .iter()
-                .all(|node| node.element().is_some_and(inline_root));
-        let story = story.into_iter().map(|node| Measured {
-            inner: node.into_any_element(),
-            union: self.root.clone(),
-        });
         // The decorator: `<div className="ch-root"><Story /></div>`.
-        // Inline-level, they are atoms of a line on the root's strut, on its baseline as Chromium sets them.
-        let ch_root = div().root_type(&theme);
-        let ch_root = match inline {
-            true => ch_root.child(story.fold(Inline::new(), |line, node| line.atom(node))),
-            false => ch_root.children(story),
-        };
+        // Inline-level components in it lie in a line, as wide as they are, between its blocks: atoms on the root's
+        // strut, on its baseline as Chromium sets them.
+        let mut held: Vec<AnyElement> = Vec::new();
+        let mut line: Option<Inline> = None;
+        for node in story {
+            let inline = node.element().is_some_and(inline_root);
+            let node = Measured {
+                inner: node.into_any_element(),
+                union: self.root.clone(),
+            };
+            match inline {
+                true => line = Some(line.take().unwrap_or_else(Inline::new).atom(node)),
+                false => {
+                    held.extend(line.take().map(IntoElement::into_any_element));
+                    held.push(node.into_any_element());
+                }
+            }
+        }
+        held.extend(line.map(IntoElement::into_any_element));
+        let ch_root = div().root_type(&theme).children(held);
         let rules = self.drawing.pseudo.for_cell(None);
         let ch_root: AnyElement = match rules.is_empty() {
             true => ch_root.into_any_element(),
