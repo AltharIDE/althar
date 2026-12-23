@@ -97,11 +97,17 @@ export const blankAgain = (step: StuckInfo['step'], round: boolean) =>
 
 /**
  * What changing a team changed: its lead, and its review (null with none), and when each takes effect: a reviewer from a review
- * round under way's next round, or, once a review of it ran to its end or it merged, from what ships next.
+ * round under way's next round, or, once a review of it ran to its end or it merged, from what ships next. `handed`, its review
+ * round was held for a usage limit, with no reviewer at it, and went to the one named at once.
  */
 export interface TeamChanged {
   readonly lead?: { readonly step: PlanStep; readonly was: PlanStep; readonly when: 'next_turn' | 'now' }
-  readonly review?: { readonly step: PlanStep | null; readonly was: PlanStep | null; readonly when: ReviewerChange }
+  readonly review?: {
+    readonly step: PlanStep | null
+    readonly was: PlanStep | null
+    readonly when: ReviewerChange
+    readonly handed?: boolean
+  }
 }
 
 /** When a task's reviewer changes: at once, from the next round of a review under way, or from what ships next. */
@@ -597,7 +603,8 @@ export const beforeFirstStep = (taskId: string) =>
 
 /**
  * Where a task's reviewer stands to change (a task is a conversation plus parts: every part changes at any time, either way):
- * `now`, before its review round starts or between rounds; `next_round`, in a round under way, which the change waits for;
+ * `now`, before its review round starts, between rounds, or in one held for a usage limit, which no reviewer is at and goes to
+ * the one named (`changeTeam`); `next_round`, in any other round under way, which the change waits for;
  * `next_ship`, once a review of it ran to its end (its run over, or its review passed or went on to the run's ending, though that
  * still publishes or waits): the reviewer named reads what ships next. A review that was skipped, or never planned, is not a done
  * one, nor one planned for after the merge that hasn't merged: its reviewer can be added, and where its work is up already, it
@@ -633,6 +640,6 @@ export const reviewerChange = (taskId: string) =>
     const [under] = yield* sql<{ one: number }>`
       SELECT 1 AS one FROM node_attempts a JOIN nodes n ON n.id = a.node_id
       WHERE n.execution_id = ${latest.executionId} AND n.node_key = 'review'
-        AND a.state IN ('admitted', 'running', 'waiting_attention', 'held') LIMIT 1`
+        AND (a.state IN ('admitted', 'running', 'waiting_attention') OR (a.state = 'held' AND a.hold_reason IS NOT 'usage_limit')) LIMIT 1`
     return under === undefined ? ('now' as const) : ('next_round' as const)
   })

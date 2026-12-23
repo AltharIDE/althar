@@ -595,12 +595,14 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
      * of a task under way: without one it waits its turn in Up next, after
      * a restart too, and carries on as handed once one frees. A review
      * starts its new round on the agent picked, asking for its place so.
-     * A lead's step that can't start then needs the person.
+     * A lead's step that can't start then needs the person. `only`, the
+     * step it is for: NotHeld where another is the one held.
      */
     const handOverHeld = (input: {
       readonly envelope: CommandEnvelope
       readonly taskId: string
       readonly answer: Extract<StuckAnswer, { readonly kind: 'retry' }>
+      readonly only?: 'review' | undefined
     }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -617,7 +619,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 ([row]) => row,
               )
         const held = yield* heldOn()
-        if (current === undefined || held === undefined) return yield* new NotHeld({ taskId: input.taskId })
+        if (current === undefined || held === undefined || (input.only !== undefined && held.nodeKey !== input.only))
+          return yield* new NotHeld({ taskId: input.taskId })
         // An account picked is one of the agent's own, still there.
         if (answer.accountId !== undefined) {
           const [owner] = yield* sql<{ agentId: string }>`

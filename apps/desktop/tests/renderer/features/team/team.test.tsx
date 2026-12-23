@@ -136,6 +136,15 @@ describe('changing the team of a task that has begun', () => {
     expect(dialog.getByRole('button', { name: /^Review:/ })).toBeTruthy()
   })
 
+  it('says a reviewer change starts now where the review is held for a usage limit, with no reviewer at it', () => {
+    const waits = { agentId: 'codex', until: '2026-10-01T14:00:00.000Z' }
+    const dialog = opened({ step: 'review', waits })
+    expect(dialog.getByText('The review is held for a usage limit. Another model starts it now.')).toBeTruthy()
+    cleanup()
+    // The lead's step held is another matter: its reviewer hasn't begun.
+    expect(opened({ step: 'implement', waits }).queryByText(/held for a usage limit/)).toBeNull()
+  })
+
   it('changes the reviewer once the review is done too, for what ships next, and says so', () => {
     const dialog = opened({ reviewerChange: 'next_ship', phase: 'ready' })
     expect(dialog.getByRole('button', { name: /^Review:/ })).toBeTruthy()

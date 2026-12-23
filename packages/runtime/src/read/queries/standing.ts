@@ -18,10 +18,12 @@ import { errandRecords } from '../../connections/errands/errands'
 import { carriesMerge, errandCardLines } from '../../connections/errands/errandWords'
 import { externalWaitOf } from '../../workflow/runs/externalWaits'
 import { workspaceOnlyOf, workerRequirementFields } from '../../agents/installs/workerRequirements'
+import { shortSteps } from '../../agents/accounts/shortUsage'
 import { noteUnsure, nowFor } from '../../kit/git/standsOn'
 import { Busy } from '../../workflow/busy/busy'
 import { enrolledName } from '../../workspace/workers/workspaceWorkers'
 import { unstartedIn } from '../../workspace/tasks/waits'
+import type { PlanStep } from '../../store/plans/parameters'
 import { placedOn } from '../../store/plans/placedOn'
 import { refusalWords } from '../../store/tools/toolRefusal'
 import { awaySinceOf, awayWords, pushFailedOf } from '../../workspace/workers/workerPush'
@@ -68,6 +70,14 @@ const carriedStep = (shown: { readonly queued?: boolean | undefined; readonly ch
   shown?.queued === true ? 'merge_queue' : shown?.checks?.outcome === 'running' ? 'checks_running' : 'merging'
 
 const offering = <A>(presetOffer: A | undefined) => (presetOffer === undefined ? {} : { presetOffer })
+
+/** A plan's steps short of usage before it starts. A reading moves with no change of the task: a card that says one isn't kept. */
+const shortOf = (projectId: string, steps: ReadonlyArray<PlanStep>) =>
+  Effect.gen(function* () {
+    yield* noteUnsure('what its agents have left')
+    const short = yield* shortSteps(projectId, steps).pipe(Effect.orElseSucceed(() => []))
+    return short.length === 0 ? {} : { short }
+  })
 
 /** Why a plan's reviewer isn't the one it had (`PlanParameters.reviewerNote`), while the reviewer put on then still reviews it. */
 const reviewerNoteOf = (
@@ -918,6 +928,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
                     )
                   : {}),
                 ...(task.planState === 'proposed' ? placedOn(parameters) : {}),
+                ...(task.planState === 'proposed' ? yield* shortOf(task.projectId, teamSteps) : {}),
                 startsAt: task.planState === 'proposed' ? task.startsAt : null,
                 ...(task.planState === 'proposed' && task.startsAt !== null && task.proposedAt !== null
                   ? { startsAfter: Math.max(0, Math.round((Date.parse(task.startsAt) - Date.parse(task.proposedAt)) / 1000)) }

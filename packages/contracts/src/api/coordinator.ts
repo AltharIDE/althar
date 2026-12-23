@@ -78,8 +78,8 @@ export const CoordinatorApi = RpcGroup.make(
   command('StopWaiting', { taskId: Schema.String, on: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Changes who leads and who reviews a task at any time before it merges. Its lead changes from its next turn, never in the one it
-   * is in; its reviewer until its review round starts, and from the next round during one, not once a review of it ran to its
-   * end. A review skipped or never planned can be added until the task merges; where its work is up already, it starts a round.
+   * is in; its reviewer until its review round starts, and from the next round during one (at once where that round is held for a
+   * usage limit), not once a review of it ran to its end. A review skipped or never planned can be added until the task merges; where its work is up already, it starts a round.
    * Only supplied steps change; omit untouched steps, and explicitly skip the review step to remove its reviewer.
    */
   command('ChangeTeam', { taskId: Schema.String, steps: Schema.Array(PlanStep) }, Schema.Void, { socket: true }),

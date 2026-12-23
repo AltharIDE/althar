@@ -275,15 +275,15 @@ export class Runs extends Context.Service<
       actorId: ActorId,
     ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     /**
-     * Where the reviewer of a task stands to change: `now`, before its review round starts or between rounds; `next_round`, in a
-     * round under way, which the change waits for; `next_ship`, once its review is done: the reviewer named reads what ships next.
+     * Where the reviewer of a task stands to change: `now`, before its review round starts, between rounds, or in one held for a
+     * usage limit; `next_round`, in any other round under way, which the change waits for; `next_ship`, once its review is done: the reviewer named reads what ships next.
      */
     reviewerChange(taskId: string): Effect.Effect<ReviewerChange, unknown, SqlClient.SqlClient>
     /**
      * Changes who leads and who reviews a task, at any time (a task is a conversation plus parts: every part changes either way,
      * on the person's word). The lead changes from its next turn, never in the one it is in; the reviewer until its review round
-     * starts, from the next round during one, and once a review of it ran or it merged, from what ships next. A review added
-     * before the work ships where its plan read it only after the merge (the fast lane) reads it before now. A review added
+     * starts, from the next round during one (one held for a usage limit goes to them at once), and once a review of it ran or it
+     * merged, from what ships next. A review added before the work ships where its plan read it only after the merge (the fast lane) reads it before now. A review added
      * where its work is up in an open pull request reads that pull request's head at once, unless `atShip`: a task stepped back
      * into a change, whose lead builds it now, has it read at its next Ship. Says what it changed, for its caller to say in the
      * task's thread. Refused only for an abandoned task.
@@ -3499,6 +3499,7 @@ export class Runs extends Context.Service<
         currentRun,
         fromItsStart,
         going,
+        handOverHeld,
         instance,
         mergeReviews,
         mergeWakes,

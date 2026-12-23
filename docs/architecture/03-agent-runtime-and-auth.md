@@ -553,7 +553,8 @@ reset is unknown until it is read again, and left out, as the window's gauge
 and pickers leave it out by their own clock; an account with none left is
 sent as reset since, with its age and fault, and its agent says it hasn't
 been read since; a model's own window counts for
-that model; money spent past the plan doesn't), and under 5% it is nearly out.
+that model; money spent past the plan doesn't), and under 5% it is nearly out. Under 10%, a plan that names it says so
+before it starts.
 Warnings fire at 50, 25, 10 and 5% remaining (once per account, window and
 reset).
 

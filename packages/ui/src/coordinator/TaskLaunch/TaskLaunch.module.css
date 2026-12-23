@@ -249,6 +249,20 @@
   flex: none;
   color: var(--t-3);
 }
+/* its model is short of usage: said whole, on as many lines as it takes, its clock beside the first */
+.short {
+  display: flex;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--t-2);
+  text-wrap: pretty;
+}
+.short svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--t-3);
+}
 .who {
   display: inline-flex;
   align-items: center;
