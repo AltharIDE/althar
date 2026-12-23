@@ -9,12 +9,13 @@ use std::sync::Arc;
 
 use althar_client::calls::{RETRY_AFTER, retrying};
 use althar_client::{
-    Commands, Connected, Failed, HERE, Press, Sender, Standing, Workspace, Workspaces,
+    Commands, Connected, Failed, HERE, Press, Read, ReadKey, Sender, Standing, Workspace,
+    Workspaces,
 };
 use althar_contract::transport::Connection;
 use althar_contract::{
-    ApiError, Client, Disposition, ErrorCode, ErrorCodeTurnInProgress, Handshake, SendPayload,
-    calls, wire,
+    ApiError, Client, Disposition, ErrorCode, ErrorCodeTurnInProgress, Handshake, Lane,
+    SendPayload, calls, wire,
 };
 use althar_store::store::{Edit, Made};
 use althar_store::sync::{Driver, GATHER, Options};
@@ -281,4 +282,60 @@ fn on_its_way(thread: &str, command_id: &str) -> Edit {
     );
     Edit::new(ObjectKind::Item, command_id, move |_| Some(made.clone()))
         .made(Made::As(Arc::new(|_: &KeptObject| false)))
+}
+
+#[test]
+fn what_failed_while_a_workspace_was_away_is_read_again_once_it_is_back() {
+    let runtime = TestRuntime::new();
+    let workspaces = Workspaces::new();
+    workspaces.add("elsewhere", false);
+    let opening = {
+        let (workspaces, store) = (workspaces.clone(), runtime.runtime());
+        runtime.start(async move {
+            workspaces
+                .open("elsewhere", store, Options::default())
+                .await
+        })
+    };
+    runtime.run();
+    let workspace = opening.take().expect("opened");
+    let away = Rc::new(Cell::new(true));
+    let read = {
+        let away = away.clone();
+        Read::<u32>::new(ReadKey::new("home"), move |_, _| {
+            let answer = match away.get() {
+                true => Err(Failed::unsent(althar_contract::ApiError::request_failed(
+                    "away",
+                ))),
+                false => Ok(7),
+            };
+            async move { answer }.boxed_local()
+        })
+    };
+    workspaces.set_standing("elsewhere", Standing::Reconnecting);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let home = {
+        let (told, reads) = (told.clone(), workspace.reads().clone());
+        let read = read.compared();
+        (workspace.reads()).watch(&read, true, move || {
+            told.borrow_mut().push(reads.reading_failed())
+        })
+    };
+    runtime.run();
+    assert!(home.failed().is_some());
+    told.borrow_mut().clear();
+    workspace.reads().refetch_failed(Lane::Immediate);
+    runtime.run();
+    assert_eq!(
+        *told.borrow(),
+        [true, false],
+        "Try again is busy while it is read, and not once it failed as before"
+    );
+    away.set(false);
+    runtime.run();
+    assert!(home.failed().is_some(), "nothing reads it again by itself");
+    workspaces.set_standing("elsewhere", Standing::Connected);
+    runtime.run();
+    assert!(home.failed().is_none());
+    assert_eq!(home.data().as_deref(), Some(&7));
 }

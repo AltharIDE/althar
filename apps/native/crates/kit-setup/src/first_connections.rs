@@ -14,6 +14,7 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{Brand, BrandMark, Icon, IconName},
     motion::size_motion::size_motion,
+    observe::ObservePart as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, IconButton,
         IconButtonSize, Menu, MenuItem, Path,
@@ -388,7 +389,19 @@ impl RenderOnce for FirstConnections {
             .observed()
             .refine(&self.style)
             .child(head)
-            .element(size_motion(sub(&id, "size")).step(step).child(shown))
+            // Named as the web's motion names them, by their place in the card: the holder whose height glides,
+            // said to be whole so it isn't read as faded with the step inside it.
+            .element(
+                div()
+                    .opacity(1.)
+                    .child(
+                        size_motion(sub(&id, "size"))
+                            .step(step)
+                            .content_part("card div")
+                            .child(shown),
+                    )
+                    .sized_part("card div"),
+            )
             .into_any_element()
     }
 }

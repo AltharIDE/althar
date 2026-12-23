@@ -40,6 +40,7 @@ use crate::{
             Align, Anchored, Change, Changer, EscapeKey, Kept, OnOpenChange, OpenWith, Opening,
             Placement, Placing, Trigger, WithOverlay, after_frame, follow, give_focus_back,
         },
+        provided,
     },
     text::Typed,
     theme::colour,
@@ -580,7 +581,11 @@ impl RenderOnce for Select {
                         modal: true,
                         ..Default::default()
                     });
-                    content.observe()
+                    let covers = crate::aria::Aria {
+                        covers: shown,
+                        ..Default::default()
+                    };
+                    crate::aria::AriaExt::aria(content, covers).observe()
                 },
             )
             .scale(pop.scale)
@@ -793,6 +798,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 })
                 .aria(Aria {
                     disabled: option.disabled,
+                    active: place == at,
                     ..Aria::default()
                 })
                 .observe();
@@ -902,6 +908,10 @@ impl RenderOnce for SearchTrigger {
     }
 }
 
+/// Given to the control a settings row holds: a select there is never wider than what it stands in
+/// (`.rowControl > [style*='width']`), which a row can't say of an element made already.
+pub struct GivesWidthUp;
+
 /// `.trigger` with its variant: what both fields are, before what they hold.
 fn trigger_el(props: &SelectProps, open: bool) -> El {
     el(&STYLES, "trigger")
@@ -914,12 +924,11 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
             },
         )
         .attr("data-state", if open { "open" } else { "closed" })
-        // Shrinks where what it stands in is narrower, as a settings row says of the control it holds
-        // (`.rowControl > [style*='width']`), which a row here can't say of an element made already. By `min-width`, not
-        // `max-width: 100%`: that leaves the row's own width, which it has from this one, short of it.
         .when_some(props.width, |el, width| {
             el.style("width", format!("{width}px"))
-                .style("min-width", "0")
+                .when(provided::<GivesWidthUp>().is_some(), |el| {
+                    el.style("max-width", "100%")
+                })
         })
 }
 

@@ -1,0 +1,100 @@
+//! Pictures worked out here (a gradient, the light's grain, an SVG at its size) and kept to be drawn again, no more of
+//! them than the window has use for: the last drawn go last. One let go is freed with its texture once no frame paints
+//! it, and is worked out again where it is drawn again.
+
+use std::{collections::HashMap, hash::Hash, sync::Arc};
+
+use gpui_kit::{Pixels, RenderImage, Window};
+
+/// Pictures by what they are, and when each was last drawn.
+pub(crate) struct Pictures<K> {
+    pictures: HashMap<K, (Arc<RenderImage>, usize, u64)>,
+    bytes: usize,
+    turn: u64,
+}
+
+impl<K> Default for Pictures<K> {
+    fn default() -> Pictures<K> {
+        Pictures {
+            pictures: HashMap::new(),
+            bytes: 0,
+            turn: 0,
+        }
+    }
+}
+
+/// How many bytes of one kind of picture `window` has kept: two of its own size, and some for the small ones. What it
+/// shows fits in that, and a window resized lets the sizes it passed go.
+pub(crate) fn most(window: &Window) -> usize {
+    const SMALL: usize = 4 << 20;
+    let scale = window.scale_factor();
+    let side = |length: Pixels| (f32::from(length) * scale).ceil() as usize;
+    let room = window.viewport_size();
+    SMALL + 2 * 4 * side(room.width) * side(room.height)
+}
+
+impl<K: Clone + Eq + Hash> Pictures<K> {
+    /// The picture for `key`, where it is kept.
+    pub(crate) fn drawn(&mut self, key: &K) -> Option<Arc<RenderImage>> {
+        self.turn += 1;
+        let (picture, _, last) = self.pictures.get_mut(key)?;
+        *last = self.turn;
+        Some(picture.clone())
+    }
+
+    /// Keeps `picture`, and lets those drawn longest ago go until they hold `most` bytes; this one stays, however large.
+    pub(crate) fn keep(&mut self, key: K, picture: Arc<RenderImage>, most: usize) {
+        let size = picture.size(0);
+        let bytes = 4 * size.width.0.max(0) as usize * size.height.0.max(0) as usize;
+        self.turn += 1;
+        self.bytes += bytes;
+        if let Some((_, was, _)) = self.pictures.insert(key, (picture, bytes, self.turn)) {
+            self.bytes -= was;
+        }
+        while self.bytes > most && self.pictures.len() > 1 {
+            let last = |(_, (_, _, last)): &(&K, &(_, _, u64))| *last;
+            let Some(oldest) = self.pictures.iter().min_by_key(last) else {
+                return;
+            };
+            let oldest = oldest.0.clone();
+            if let Some((_, bytes, _)) = self.pictures.remove(&oldest) {
+                self.bytes -= bytes;
+            }
+        }
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn len(&self) -> usize {
+        self.pictures.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(side: u32) -> Arc<RenderImage> {
+        let buffer = image::RgbaImage::new(side, side);
+        Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
+    }
+
+    /// The one drawn longest ago goes first, and nothing else holds what went.
+    #[test]
+    fn lets_go_of_what_was_drawn_longest_ago() {
+        let mut kept = Pictures::default();
+        let first = picture(10);
+        let gone = Arc::downgrade(&first);
+        kept.keep("first", first, 800);
+        kept.keep("second", picture(10), 800);
+        assert!(kept.drawn(&"first").is_some());
+        kept.keep("third", picture(10), 800);
+        assert!(kept.drawn(&"second").is_none());
+        assert!(kept.drawn(&"first").is_some());
+        // One larger than all there is room for is kept alone.
+        kept.keep("large", picture(100), 800);
+        assert!(gone.upgrade().is_none());
+        assert_eq!(kept.pictures.len(), 1);
+        kept.keep("small", picture(1), 800);
+        assert_eq!(kept.bytes, 4);
+    }
+}

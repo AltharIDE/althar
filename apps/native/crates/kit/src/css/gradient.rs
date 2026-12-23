@@ -2,7 +2,6 @@
 //! size ([`layers::pixels`]) and kept as a picture, for as long as something draws it.
 
 use std::{
-    collections::HashMap,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     sync::Arc,
 };
@@ -11,6 +10,8 @@ use gpui_kit::{
     App, Bounds, Corners, Element, ElementId, Global, GlobalElementId, InspectorElementId,
     LayoutId, Pixels, RenderImage, Style, Window, point, px,
 };
+
+use crate::foundations::kept::{Pictures, most};
 
 use super::{
     Len,
@@ -28,61 +29,34 @@ pub struct Layers {
     pub em: f32,
 }
 
-/// The pictures worked out so far, by what they are and their size in device pixels, and when each was last drawn.
+/// The pictures worked out so far, by what they are and their size in device pixels.
 #[derive(Default)]
-struct Drawn {
-    pictures: HashMap<(u64, u32, u32), (Arc<RenderImage>, u64)>,
-    bytes: usize,
-    turn: u64,
-}
+struct Drawn(Pictures<(u64, u32, u32)>);
 
 impl Global for Drawn {}
-
-/// How many bytes of pictures are kept: a few screens' worth, so a window resized lets the sizes it passed go.
-const KEPT: usize = 48 << 20;
 
 /// The picture for `key`, kept or worked out now.
 fn drawn(
     key: (u64, u32, u32),
     work: impl FnOnce() -> Vec<u8>,
+    window: &Window,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    let kept = cx.default_global::<Drawn>();
-    kept.turn += 1;
-    let turn = kept.turn;
-    if let Some((image, last)) = kept.pictures.get_mut(&key) {
-        *last = turn;
-        return Some(image.clone());
+    let kept = &mut cx.default_global::<Drawn>().0;
+    if let Some(image) = kept.drawn(&key) {
+        return Some(image);
     }
     let (_, width, height) = key;
     let buffer = image::RgbaImage::from_raw(width, height, work())?;
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-    kept.pictures.insert(key, (image.clone(), turn));
-    let size = |(_, width, height): &(u64, u32, u32)| *width as usize * *height as usize * 4;
-    kept.bytes += size(&key);
-    let mut gone = Vec::new();
-    while kept.bytes > KEPT && kept.pictures.len() > 1 {
-        let Some(oldest) = kept
-            .pictures
-            .iter()
-            .min_by_key(|(_, (_, last))| *last)
-            .map(|(key, _)| *key)
-        else {
-            break;
-        };
-        kept.bytes -= size(&oldest);
-        gone.extend(kept.pictures.remove(&oldest));
-    }
-    for (image, _) in gone {
-        cx.drop_image(image, None);
-    }
+    kept.keep(key, image.clone(), most(window));
     Some(image)
 }
 
 /// How many pictures are kept.
 #[cfg(all(test, feature = "test-support"))]
 pub(super) fn kept(cx: &mut App) -> usize {
-    cx.default_global::<Drawn>().pictures.len()
+    cx.default_global::<Drawn>().0.len()
 }
 
 impl Element for Layers {
@@ -165,7 +139,7 @@ impl Element for Layers {
                 area,
             )
         };
-        let Some(image) = drawn((hasher.finish(), width, height), work, cx) else {
+        let Some(image) = drawn((hasher.finish(), width, height), work, window, cx) else {
             return;
         };
         let at = Bounds::new(
