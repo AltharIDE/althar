@@ -40,10 +40,6 @@ Automations are left out, as they are being moved to main's newer ones.
 ## Pages, canvases and files
 
 - A page's comment opened from its chip does nothing where what it is on is gone from the page.
-- A canvas's comment is never marked as on an earlier version.
-- The pin of a canvas's comment already sent does nothing.
-- A canvas of boards forgets how it was shown as it closes, or as its version changes.
-- Its keys (V, H, U, !, ), +, −) work only with the focus in the boards.
 - A file that can't be shown offers only Try again, even one too large, never its own app.
 - ⌘F with the focus beside a document's page, not in it (to check).
 - Saving and downloading a whole version of an artifact, and a comment on part of a canvas's document.
@@ -59,14 +55,10 @@ Automations are left out, as they are being moved to main's newer ones.
   it is checking.
 - MCP servers, Skills, Instructions, Rules, the coordinator's notes and Repositories are blank while they are read.
 - Code hosts and trackers that couldn't be read have no Try again.
-- Signing in to Copilot says it is checking, not connecting to GitHub.
 - Remove from Althar shows where the workspace wouldn't take it.
-- Whether a call may be made here is asked only of the workspace's version (`Calls::can_call`), not of what it says this
-  connection may call; the finder never offers Allow on a workspace paired over HTTPS.
 - A microphone plugged in while Settings is open (to check).
 - Editing an issue draft, Enter doesn't save.
-- An other tool's panel opened at the foot of New project isn't brought into view.
-- The welcome's scenes are there at once, not drawn; the Dock's icon in Appearance doesn't bounce.
+- The welcome's scenes are uncovered without the pencil sketch traced under them first.
 
 ## Names cut short
 
@@ -78,7 +70,6 @@ leading the bar.
 ## What a browser gives by itself
 
 - Spelling, underlined and corrected.
-- Rich text on the clipboard: copied words lose their bold, links, lists and tables where they are pasted.
 - Text or a link dragged in from another app.
 - On Linux, words selected are not the primary selection, and the middle button doesn't paste it.
 - The caret blinks at 500 ms whatever the system says; on Windows the middle button doesn't scroll (both to check).

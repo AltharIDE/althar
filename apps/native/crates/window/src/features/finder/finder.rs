@@ -312,8 +312,6 @@ pub struct FinderOpen {
     pub placing: bool,
     /// The window is on another computer's workspace.
     pub remote: bool,
-    /// That workspace is paired over HTTPS, which takes a permission's answer with the person's security key.
-    pub https_answers: bool,
     /// Dictate is there where this window can dictate.
     pub dictation: bool,
     /// What the entries take from where it isn't ported yet: the settings' sections and the keys.
@@ -1216,7 +1214,11 @@ impl Inner {
     }
 
     fn takes(&self, tag: &str) -> bool {
-        self.workspace.calls().can_call(tag) || (tag == "Answer" && self.open.https_answers)
+        let calls = self.workspace.calls();
+        match tag {
+            "Answer" => calls.can_answer(),
+            tag => calls.can_call(tag),
+        }
     }
 
     fn refresh(self: &Rc<Self>) {

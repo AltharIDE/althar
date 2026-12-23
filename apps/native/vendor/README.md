@@ -644,6 +644,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     looked for in a list of families by its script, Noto's first, so Hebrew stood in another font than the web's wherever
     both were installed. Chromium takes the generic family the stack ends in (`sans-serif`, `monospace`), then its standard
     font, then the first font fontconfig has for the page's language, and so does this, read on a thread of its own.
+145. **Words go on the clipboard as HTML beside their text** (`gpui`, and each `gpui_platform_*`). `ClipboardString` had
+    text alone, so what was copied lost its bold, links, lists and tables where it was pasted. It may have HTML too, written
+    as each system has it: `text/html` on X11 and Wayland, `public.html` on a Mac, and Windows' "HTML Format" with its head
+    of offsets. It is only written: a paste into the app reads the text.
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
     room is taken back from what follows, and the mark takes no letter spacing.
@@ -652,6 +656,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+151. **What goes by a size only known as it is drawn is right in the frame that shows** (`gpui`). Patch 91 draws it by that
+    size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
+    every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
+    anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
 
 ### What the patches don't do yet
 

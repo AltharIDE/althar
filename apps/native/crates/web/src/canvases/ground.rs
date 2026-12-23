@@ -88,6 +88,8 @@ pub struct Laid {
     /// The language its controls read in.
     pub locale: String,
     pub chip: Option<Chip>,
+    /// How it last showed, to start by: its view, page, board and tool; empty where it never did.
+    pub wanted: Map<String, Value>,
 }
 
 type Ask = Box<dyn FnOnce(&Held) + Send>;
@@ -354,12 +356,13 @@ impl Ground {
     /// Lays the boards out on a page, and says on a thread of its own what comes of it.
     pub fn start(cdp: Devtools, laid: Laid, tell: impl Fn(News) + Send + Sync + 'static) -> Ground {
         let chip = Mutex::new(laid.chip.clone());
+        let wanted = Mutex::new(laid.wanted.clone());
         let events = cdp.events();
         let held = Arc::new(Held {
             cdp,
             laid,
             world: Mutex::new(None),
-            wanted: Mutex::default(),
+            wanted,
             pins: Mutex::default(),
             moves: Mutex::default(),
             chip,

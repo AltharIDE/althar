@@ -456,7 +456,7 @@ impl RenderOnce for Ideas {
             return ideas_el.children(None);
         }
         let idea = ideas[place_of(kept.read(cx).draw, size)].clone();
-        let (morph, now, still) = (kept.read(cx).morph.clone(), now(cx), reduced_motion(cx));
+        let (morph, now, still) = (turns.read(cx).morph.clone(), now(cx), reduced_motion(cx));
         let line = match self.on_take {
             None => sentence(
                 el(&STYLES, "line").tag("p"),

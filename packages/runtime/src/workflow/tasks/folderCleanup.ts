@@ -7,7 +7,7 @@ import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } fr
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { cleanUp, removeFully } from '@althar/provider-adapters'
-import { Clock, Context, Duration, Effect, Layer, Scope, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Schedule, Scope, Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -312,8 +312,24 @@ export const goneWords = (why: Why, days: number, bytes: number | null) => {
   }
 }
 
-/** Fails unless nothing of a folder is left. */
-const gone = (path: string) => Effect.suspend(() => (existsSync(path) ? Effect.fail(new FolderStayed({ path })) : Effect.void))
+/** What is left of a folder that should have gone, for the log to say. */
+const leftOf = (path: string) => {
+  try {
+    const names = readdirSync(path)
+    return names.length === 0 ? 'it is there still, empty' : `it still has ${names.slice(0, 5).join(', ')}`
+  } catch (error) {
+    return `it is there still, and can't be read: ${String(error)}`
+  }
+}
+
+/**
+ * Fails unless nothing of a folder is left, looked at again over a second and a half: Windows keeps one removed while
+ * something has it open there until that lets go, as a scanner does in a moment.
+ */
+const gone = (path: string) =>
+  Effect.suspend(() => (existsSync(path) ? Effect.fail(new FolderStayed({ path, reason: leftOf(path) })) : Effect.void)).pipe(
+    Effect.retry({ times: 15, schedule: Schedule.spaced('100 millis') }),
+  )
 
 /**
  * Removes a folder that isn't a worktree, or one git won't remove: whatever is in it. Fails unless nothing of it is left.
@@ -322,15 +338,26 @@ const gone = (path: string) => Effect.suspend(() => (existsSync(path) ? Effect.f
  */
 const erase = (path: string) =>
   removeFully(path).pipe(
-    Effect.mapError(() => new FolderStayed({ path })),
+    Effect.mapError(({ reason }) => new FolderStayed({ path, reason })),
     Effect.andThen(gone(path)),
   )
 
 /** Removes a worktree, or, where git won't, whatever is in its folder. Fails unless nothing of it is left. */
 const removeWorktree = (repository: string, path: string) =>
   git(repository, 'worktree', 'remove', '--force', '--force', path).pipe(
-    Effect.catch(() => erase(path)),
     Effect.andThen(gone(path)),
+    // Git can say it went and leave some of it, too.
+    Effect.catch((first) =>
+      erase(path).pipe(
+        Effect.mapError(
+          (stayed) =>
+            new FolderStayed({
+              path,
+              reason: `${stayed.reason ?? ''}; first, ${first._tag === 'FolderStayed' ? (first.reason ?? '') : first.stderr}`,
+            }),
+        ),
+      ),
+    ),
   )
 
 /** Keeps a checkout's last commit under `ref`, in the repository it shares its refs with. Fails where it can't. */
@@ -940,7 +967,14 @@ export class FolderCleanup extends Context.Service<
             if (enough !== undefined && (yield* enough())) break
             const went = yield* removeTask(one, actorId).pipe(
               Effect.catch((error) =>
-                Effect.as(Effect.logWarning('A finished task’s folder couldn’t be removed', error), 'failed' as const),
+                Effect.as(
+                  Effect.logWarning(
+                    'A finished task’s folder couldn’t be removed',
+                    error,
+                    error instanceof FolderStayed ? error.reason : undefined,
+                  ),
+                  'failed' as const,
+                ),
               ),
               contained('Folders.remove', () => 'failed' as const),
             )
