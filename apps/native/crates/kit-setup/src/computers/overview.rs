@@ -534,7 +534,12 @@ fn add_tile(
                 .attr("aria-hidden", "true")
                 .glyph(Icon::new(IconName::Plus).size(16.)),
         )
-        .child(el(&STYLES, "addWords").tag("span").children(words))
+        .child(
+            // The tile's own, which keeps each line one and cuts it, round the words it is given.
+            el(&TILES, "addWords")
+                .tag("span")
+                .child(el(&STYLES, "addWords").tag("span").children(words)),
+        )
 }
 
 /// A module's page in the panel: the way back (named `back`), its title, and what it holds.

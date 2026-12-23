@@ -161,11 +161,13 @@ impl ComposerPane {
             let (scope, telling) = scope(&workspace, cx);
             let composing = Composing::of(&saved, &scope);
             let model = make(&composing);
+            // What is written is drawn here alone.
+            let written = scope.clone().apart();
             ComposerPane {
                 aside: None,
                 within: false,
-                _hears: composing.hear(model.draft(), &scope),
-                helping: HelpMeFix::new(model.draft(), &composing.drafts, &scope),
+                _hears: composing.hear(model.draft(), &written),
+                helping: HelpMeFix::new(model.draft(), &composing.drafts, &written),
                 voice: voice_of(&saved, model.draft(), &scope, cx),
                 goes,
                 model,

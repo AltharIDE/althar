@@ -152,7 +152,8 @@ pub mod buttons {
         window.minimize_window();
     }
 
-    pub(crate) fn toggle_maximize(window: &mut Window) {
+    /// Maximizes the window, or restores it: by its button, and by a double-click on its bar.
+    pub fn toggle_maximize(window: &mut Window) {
         #[cfg(feature = "test-hooks")]
         if caught::keep(if caught::MAXIMIZED.get() {
             "unmaximize"

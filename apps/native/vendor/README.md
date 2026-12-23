@@ -487,6 +487,24 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 106. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
     going round the window's stops until one was inside, and since patch 97 each one passed was scrolled into view, so the
     page behind moved. `Window::focus_next_in` finds the next one inside before the focus moves.
+107. **A part of a frame is drawn from the last one while nothing it is drawn from changed** (`gpui`, `taffy`). GPUI drew
+    every element of a window for each frame, whatever changed in it. `kept(id, key, draw)` and `Entity::kept` draw theirs
+    anew only when the key differs, an entity it read was notified, what it asked (whether something has the focus, whether
+    the pointer is over it, how far a box is scrolled) answers otherwise, or it stands elsewhere or is painted through
+    something else (`src/kept.rs`). Otherwise its layout nodes stay as they were laid out, and its hitboxes, listeners,
+    primitives and accessibility nodes are copied from the last frame. A part in it that alone changed is drawn alone, in
+    its place, and the rest copied around it, while it takes the room it did. What an app's elements read of those above
+    them, which GPUI doesn't know of, is set around it again (`App::set_surroundings`); one that `stays` waits, as a page
+    behind a dialog does, until it is let go. `Entity::cached`, which the app used nowhere, keeps its views by the same
+    records: it wasn't drawn anew by an entity it only read, and lost its accessibility nodes.
+    `Window::refresh` draws again what read the entities its handler updated, and the whole window where a global changed or
+    nothing says what did (`src/touched.rs`; `refresh_whole` always does); a press, the focus and the switch between keys
+    and pointer draw again what asked about them. `Window::stale_in_frame`, for tests, compares a frame with one drawn whole.
+108. **A box a scale leaves between pixels hides what is under it** (`gpui`), on the pixels all its own: they are drawn as a
+    plain rectangle, and only those its edges cross are cut to it (patch 101).
+110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
+    one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
+    compiled of it for good.
 
 ### What the patches don't do yet
 

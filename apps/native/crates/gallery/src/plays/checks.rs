@@ -564,7 +564,9 @@ impl<H: Host> Driver<'_, H> {
         match (kind, side) {
             // What it holds, as it was laid out in it, where it scrolls.
             ("scroll", "width" | "height") if kept.is_some() => {
-                let content = kept.expect("asked just now").content;
+                let content = targets::dom_of(page, element)
+                    .and_then(|at| targets::content_of(page, at))
+                    .unwrap_or_default();
                 let size = match side {
                     "width" => content.width.max(bounds.size.width),
                     _ => content.height.max(bounds.size.height),
