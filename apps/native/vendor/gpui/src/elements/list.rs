@@ -1884,7 +1884,10 @@ impl Element for List {
                 area = Some(drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window));
             });
             if let Some(area) = area {
-                window.next_frame.tab_stops.begin_area(area.area(bounds, prepaint.clear));
+                window
+                    .next_frame
+                    .tab_stops
+                    .begin_area(area.area(bounds, prepaint.clear));
                 scrolled = true;
             }
         }
