@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
+use althar_kit::css::El;
 use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
@@ -73,6 +74,7 @@ use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::conversation::live_thread::Composing;
 use crate::shared::dictation::dictation;
 use crate::shared::dictation::view::DictationOver;
+use crate::shared::window::pending_view::{page_pending, thread_pending, workspace_pending};
 use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::words::device;
 use crate::shared::words::workspace_name;
@@ -1450,24 +1452,13 @@ impl WindowView {
         self.open_settings(Some("agents".to_owned()), cx);
     }
 
-    /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
-    fn outline(&self) -> impl IntoElement + use<> {
-        let pending = words().app.shared.pending;
-        let reading = match self.navigator.asked().at {
-            At::Thread { .. } => pending.thread,
-            At::Home { .. } => pending.home,
-            _ => pending.page,
-        };
-        // Named by what it reads, as the kit's pending screens are.
-        div()
-            .id("reading")
-            .role(Role::Status)
-            .aria_label(reading)
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(centred(reading.to_owned(), Vec::new(), Vec::new()))
-            .test_support()
+    /// The outline of the place opening, from 150 ms: the shape of what is coming, named by what it reads.
+    fn outline(&self) -> El {
+        match self.navigator.asked().at {
+            At::Thread { .. } | At::Project { .. } => thread_pending(),
+            At::Home { .. } => workspace_pending(),
+            _ => page_pending(),
+        }
     }
 
     /// A button that asks the app something of a workspace.
@@ -1640,12 +1631,7 @@ impl WindowView {
                 .into_any_element()
             }
             // Opening, or not known yet: the place it opens on, as it waits.
-            _ => centred(
-                words().app.shared.pending.page.to_owned(),
-                Vec::new(),
-                Vec::new(),
-            )
-            .into_any_element(),
+            _ => self.outline().into_any_element(),
         };
         Some((page, false))
     }
