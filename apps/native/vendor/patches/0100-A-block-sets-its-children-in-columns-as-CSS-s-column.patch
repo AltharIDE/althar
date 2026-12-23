@@ -12,8 +12,8 @@ margins at a break dropped.
  gpui/src/taffy.rs          |  90 ++++++++++++++++++++++++++++++++
  taffy/src/compute/block.rs | 103 +++++++++++++++++++++++++++++++++++--
  taffy/src/style/block.rs   |  48 ++++++++++++++++-
- taffy/src/style/mod.rs     |  41 ++++++++++++++-
- 5 files changed, 290 insertions(+), 5 deletions(-)
+ taffy/src/style/mod.rs     |  45 ++++++++++++++--
+ 5 files changed, 292 insertions(+), 7 deletions(-)
 
 diff --git a/gpui/src/style.rs b/gpui/src/style.rs
 index ce6b6ab..c235ade 100644
@@ -419,7 +419,7 @@ index fb1c7a3..baef011 100644
      #[cfg(feature = "float_layout")]
      #[inline(always)]
 diff --git a/taffy/src/style/mod.rs b/taffy/src/style/mod.rs
-index 58b45d2..cbed08e 100644
+index 58b45d2..c2cd9e7 100644
 --- a/taffy/src/style/mod.rs
 +++ b/taffy/src/style/mod.rs
 @@ -26,7 +26,7 @@ pub use self::dimension::{
@@ -516,3 +516,18 @@ index 58b45d2..cbed08e 100644
              #[cfg(feature = "flexbox")]
              flex_grow: 0.0,
              #[cfg(feature = "flexbox")]
+@@ -1810,12 +1849,12 @@ mod tests {
+         assert_type_size::<GridTemplateComponent<String>>(56);
+         assert_type_size::<GridPlacement<String>>(32);
+         assert_type_size::<Line<GridPlacement<String>>>(64);
+-        assert_type_size::<Style<String>>(560);
++        assert_type_size::<Style<String>>(568);
+ 
+         // String-type dependent (Arc<str>)
+         assert_type_size::<GridTemplateComponent<Arc<str>>>(56);
+         assert_type_size::<GridPlacement<Arc<str>>>(24);
+         assert_type_size::<Line<GridPlacement<Arc<str>>>>(48);
+-        assert_type_size::<Style<Arc<str>>>(528);
++        assert_type_size::<Style<Arc<str>>>(536);
+     }
+ }

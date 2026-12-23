@@ -1752,10 +1752,12 @@ pub struct Window {
     default_prevented: bool,
     /// What the keys nothing takes scroll.
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
-    mouse_position: Point<Pixels>,
+    pub(crate) mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
-    modifiers: Modifiers,
+    pub(crate) modifiers: Modifiers,
     capslock: Capslock,
+    /// How far all of it is zoomed ([`Window::set_page_zoom`]); in `scale_factor` already.
+    page_zoom: f32,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
@@ -1788,6 +1790,12 @@ pub struct Window {
     pub(crate) last_input_modality: InputModality,
     /// Whether a key was pressed since the last press of a pointer.
     pub(crate) keyed_since_press: bool,
+    /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
+    tabbing: bool,
+    /// Whether a list only measured rows of its overdraw, since the window was last drawn whole.
+    pub(crate) measured_rows: bool,
+    /// The moves by Tab, backward or not, that wait for a frame with those rows.
+    tabs_waiting: SmallVec<[bool; 2]>,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2993,7 +3001,10 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = event.in_page(window.page_zoom);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -3030,7 +3041,7 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(position / window.page_zoom)
                     })
                     .ok()
                     .flatten()
@@ -3195,6 +3206,7 @@ impl Window {
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
+            page_zoom: 1.,
             scale_factor,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
@@ -3216,6 +3228,9 @@ impl Window {
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
             keyed_since_press: false,
+            tabbing: false,
+            measured_rows: false,
+            tabs_waiting: SmallVec::new(),
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3519,6 +3534,7 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        self.asked_focus(crate::kept::Asked::Has(self.focus));
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -3583,8 +3599,11 @@ impl Window {
     }
 
     /// Move focus to next tab stop.
+    ///
+    /// A list only measures the rows near its view, which so have no tab stop. While the person moves by Tab they are drawn,
+    /// as a browser has them on the page; the first such move waits for the frame that does.
     pub fn focus_next(&mut self, cx: &mut App) {
-        if !self.focus_enabled {
+        if !self.focus_enabled || self.tab_waits(false) {
             return;
         }
 
@@ -3592,6 +3611,30 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.next(from.as_ref()) {
             self.focus(&handle, cx);
             self.reveal(handle.id, cx);
+        }
+    }
+
+    /// Whether a move by Tab waits for the rows of lists that were only measured to be drawn, or for one that does.
+    fn tab_waits(&mut self, backward: bool) -> bool {
+        let waits = !self.tabs_waiting.is_empty() || self.measured_rows && !self.is_read_whole();
+        if waits {
+            self.tabs_waiting.push(backward);
+            self.tabbing = true;
+            // The frame is drawn whole, as the last one was read less far.
+            self.invalidator.set_dirty(true);
+        }
+        waits
+    }
+
+    /// Makes the moves by Tab that waited for the frame just drawn.
+    fn move_waiting_tabs(&mut self, cx: &mut App) {
+        // What a list still only measures, as one drawn since, waits no longer.
+        self.measured_rows = false;
+        for backward in mem::take(&mut self.tabs_waiting) {
+            match backward {
+                true => self.focus_prev(cx),
+                false => self.focus_next(cx),
+            }
         }
     }
 
@@ -3629,7 +3672,7 @@ impl Window {
 
     /// Move focus to previous tab stop.
     pub fn focus_prev(&mut self, cx: &mut App) {
-        if !self.focus_enabled {
+        if !self.focus_enabled || self.tab_waits(true) {
             return;
         }
 
@@ -3643,8 +3686,22 @@ impl Window {
     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
     pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
-        if !self.focus_enabled {
+        let Some(handle) = self.next_tab_stop_in(container, backward) else {
             return false;
+        };
+        self.focus(&handle, cx);
+        self.reveal(handle.id, cx);
+        true
+    }
+
+    /// The tab stop [`Self::focus_next_in`] would move to, for what gives it the focus where it is.
+    pub fn next_tab_stop_in(
+        &mut self,
+        container: &FocusHandle,
+        backward: bool,
+    ) -> Option<FocusHandle> {
+        if !self.focus_enabled {
+            return None;
         }
         let from = match backward {
             true => self.tabs_from(|place| &place.after),
@@ -3653,20 +3710,16 @@ impl Window {
         let (mut at, mut first) = (from, None);
         loop {
             let stops = &mut self.rendered_frame.tab_stops;
-            let Some(handle) = (match backward {
+            let handle = match backward {
                 true => stops.prev(at.as_ref()),
                 false => stops.next(at.as_ref()),
-            }) else {
-                return false;
-            };
+            }?;
             if first == Some(handle.id) {
-                return false;
+                return None;
             }
             first = first.or(Some(handle.id));
             if handle.id != container.id && container.contains(&handle, self) {
-                self.focus(&handle, cx);
-                self.reveal(handle.id, cx);
-                return true;
+                return Some(handle);
             }
             at = Some(handle.id);
         }
@@ -3730,7 +3783,10 @@ impl Window {
     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
     /// - `None` resets the region to the default, so the whole window receives input again.
     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.platform_window.set_input_region(region);
+        let zoom = self.page_zoom;
+        let region = region
+            .map(|rects| -> Vec<_> { rects.iter().map(|rect| rect.map(|at| at * zoom)).collect() });
+        self.platform_window.set_input_region(region.as_deref());
     }
 
     /// Return the `WindowBounds` to indicate that how a window should be opened
@@ -4110,16 +4166,17 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        let zoom = self.page_zoom;
+        let scale_factor = self.platform_window.scale_factor() * zoom;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = self.platform_window.content_size() / zoom;
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.platform_window.mouse_position() / zoom;
 
         self.refresh_whole();
 
@@ -4318,7 +4375,8 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        let shows = self.platform_window.visual_viewport_bounds();
+        shows.map(|at| at / self.page_zoom)
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -4326,7 +4384,7 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        let insets = (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -4379,7 +4437,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window
+            .show_window_menu(position * self.page_zoom)
     }
 
     /// Handle window movement for Linux and macOS.
@@ -4510,6 +4569,22 @@ impl Window {
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// How far the window is zoomed, 1 being 100%.
+    pub fn page_zoom(&self) -> f32 {
+        self.page_zoom
+    }
+
+    /// Zooms all the window shows, as a browser zooms a page: a pixel is as much larger, so the window is laid out in as
+    /// many fewer of them, which its [`Self::viewport_size`], where the pointer is and what it says of its elements are in.
+    /// Its [`Self::scale_factor`] has the zoom in it: text is shaped, and boxes stand on whole pixels, at the size drawn.
+    /// What is said of the window on the screen ([`Self::bounds`], [`Self::resize`]) isn't zoomed.
+    pub fn set_page_zoom(&mut self, zoom: f32, cx: &mut App) {
+        if zoom > 0. && self.page_zoom != zoom {
+            self.page_zoom = zoom;
+            self.bounds_changed(cx);
+        }
     }
 
     /// Overrides the display scale factor for tests.
@@ -4870,13 +4945,14 @@ impl Window {
 
     /// The position of the mouse relative to the window.
     pub fn mouse_position(&self) -> Point<Pixels> {
+        self.asked_focus(crate::kept::Asked::Pointer(self.mouse_position));
         self.mouse_position
     }
 
     /// Where the pointer is now, relative to the window, as the system says when asked: [`Self::mouse_position`] is where
     /// the window last heard it, and one that lets the pointer through hears none. Nothing is drawn for it.
     pub fn pointer_now(&self) -> Point<Pixels> {
-        self.platform_window.mouse_position()
+        self.platform_window.mouse_position() / self.page_zoom
     }
 
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
@@ -4915,6 +4991,7 @@ impl Window {
 
     /// The current state of the keyboard's modifiers
     pub fn modifiers(&self) -> Modifiers {
+        self.asked_focus(crate::kept::Asked::Held(self.modifiers));
         self.modifiers
     }
 
@@ -4947,6 +5024,9 @@ impl Window {
     /// any more, or painted through something else, is drawn anew in a frame drawn at once in its place (`kept.rs`).
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
         let mut drawn = self.draw_frame(cx);
+        if !self.tabs_waiting.is_empty() {
+            self.defer(cx, |window, cx| window.move_waiting_tabs(cx));
+        }
         // What is in a part drawn anew can be painted through something else in turn: seldom more than once.
         for _ in 0..4 {
             let again = self.take_drawn_again();
@@ -5288,6 +5368,9 @@ impl Window {
         }
         self.next_frame.fonts = fonts;
         self.next_frame.read_whole = read_whole;
+        if self.refreshing {
+            self.measured_rows = false;
+        }
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
@@ -5741,11 +5824,12 @@ impl Window {
         &mut self,
         was: LayoutId,
         now: LayoutId,
+        stood: Option<crate::taffy::Stood>,
         input: Option<taffy::LayoutInput>,
         cx: &mut App,
     ) {
         if let Some(mut engine) = self.layout_engine.take() {
-            engine.lay_out_in_place(was, now, input, self, cx);
+            engine.lay_out_in_place(was, now, stood, input, self, cx);
             self.layout_engine = Some(engine);
         }
     }
@@ -7537,6 +7621,9 @@ impl Window {
             return Ok(());
         }
 
+        let drawn = (self.painted_bounds(image_bounds).size).map(|length| length.0);
+        let data = data.nearest(drawn).unwrap_or(data);
+
         // One made as it is drawn is drawn as it stands, in a tile that goes once the next one's takes its place.
         let made = data.held();
         if made.is_none() && data.is_made() {
@@ -7647,6 +7734,57 @@ impl Window {
         Ok(())
     }
 
+    /// Puts `new` where the frame on show drew `old`, and shows it, with nothing laid out or painted again: for a picture
+    /// whose next frame is all that changed, as a film's or a page's drawn elsewhere, which would otherwise have the
+    /// window drawn whole each time. What draws it draws `new` from then on.
+    ///
+    /// `false` where the window has to be drawn instead, by a `notify`: one that is about to be, a picture of another
+    /// size, or one the frame didn't draw, or drew in part.
+    pub fn swap_image(&mut self, old: &Arc<RenderImage>, new: &Arc<RenderImage>) -> bool {
+        let moves = |image: &RenderImage| image.is_made() || image.frame_count() != 1;
+        if self.invalidator.is_dirty()
+            || moves(old)
+            || moves(new)
+            || old.id == new.id
+            || old.size(0) != new.size(0)
+        {
+            return false;
+        }
+        let [was, now] = [old, new].map(|image| RenderImageParams {
+            image_id: image.id,
+            frame_index: 0,
+        });
+        if !self.rendered_frame.painted_images.contains(&was) {
+            return false;
+        }
+        let atlas = self.sprite_atlas.clone();
+        let there = atlas.get_or_insert_with(AtlasKey::from(was), &mut || Ok(None));
+        let Some(from) = there.log_err().flatten() else {
+            return false;
+        };
+        if !self.rendered_frame.scene.draws_whole(&from) {
+            return false;
+        }
+        let drawn = atlas.get_or_insert_with(AtlasKey::from(now), &mut || {
+            Ok(new.as_bytes(0).map(|bytes| (new.size(0), bytes)))
+        });
+        let Some(to) = drawn.log_err().flatten() else {
+            return false;
+        };
+        self.rendered_frame.scene.swap_tile(&from, &to);
+        for painted in &mut self.rendered_frame.painted_images {
+            if *painted == was {
+                *painted = now;
+            }
+        }
+        let bytes = atlas.texture_bytes(to.texture_id);
+        self.image_atlas_cache
+            .record_painted(new, 0, to.texture_id, bytes);
+        self.needs_present.set(true);
+        self.invalidator.wake_platform();
+        true
+    }
+
     /// Paint a surface into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
@@ -7673,12 +7811,14 @@ impl Window {
 
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        self.image_atlas_cache.request_drop(
-            &data,
-            self.sprite_atlas.as_ref(),
-            &self.rendered_frame.painted_images,
-            &self.next_frame.painted_images,
-        );
+        for data in data.halves().iter().chain([&data]) {
+            self.image_atlas_cache.request_drop(
+                data,
+                self.sprite_atlas.as_ref(),
+                &self.rendered_frame.painted_images,
+                &self.next_frame.painted_images,
+            );
+        }
 
         Ok(())
     }
@@ -7739,7 +7879,7 @@ impl Window {
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
-        crate::elements::reserve_scrollbars(&mut style, cx);
+        crate::elements::reserve_scrollbars(&mut style, self.page_zoom, cx);
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -8327,6 +8467,14 @@ impl Window {
         match &event {
             PlatformInput::KeyDown(_) => self.keyed_since_press = true,
             PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
+            _ => {}
+        }
+        // Moving by Tab ends at a press, or at a key that isn't it.
+        match &event {
+            PlatformInput::KeyDown(key) if key.keystroke.key == "tab" => {}
+            PlatformInput::KeyDown(_) | PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => {
+                self.tabbing = false
+            }
             _ => {}
         }
         if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
@@ -9467,6 +9615,8 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
+                    let zoom = window.page_zoom;
+                    let bounds = bounds.map(|at| at * zoom);
                     window.platform_window.update_ime_position(bounds);
                 }
                 window.platform_window.set_input_handler(input_handler);
@@ -9821,14 +9971,14 @@ impl Window {
     }
 
     /// Whether something reads the whole page, what is scrolled out of sight with it: assistive
-    /// technology, or a test that keeps the text painted. What is drawn only as it nears the view
+    /// technology, Tab as the person moves by it, or a test that keeps the text painted. What is drawn only as it nears the view
     /// (a list's rows) is then drawn that much further, as a browser has it on the page.
     pub fn is_read_whole(&self) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         if self.painted_text.is_some() {
             return true;
         }
-        self.is_a11y_active()
+        self.tabbing || self.is_a11y_active()
     }
 
     /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls
@@ -12464,6 +12614,8 @@ mod tests {
     struct Rows {
         rows: Vec<(usize, FocusHandle)>,
         scroll: ScrollHandle,
+        /// What it keeps clear at its top.
+        clear: Pixels,
     }
 
     impl Render for Rows {
@@ -12473,6 +12625,7 @@ mod tests {
                 .h(px(100.))
                 .w(px(100.))
                 .overflow_y_scroll()
+                .scroll_padding_top(self.clear)
                 .track_scroll(&self.scroll)
                 .children(
                     self.rows
@@ -12491,6 +12644,7 @@ mod tests {
                     .map(|at| (at, cx.focus_handle().tab_stop(true)))
                     .collect(),
                 scroll,
+                clear: px(0.),
             }
         });
         let handles = cx
@@ -12589,6 +12743,45 @@ mod tests {
         // From the last to the first.
         assert_eq!(reach(1, false), 0.);
         assert_eq!(reach(1, true), 300.);
+    }
+
+    /// What a scroller keeps clear at its top is no place for what Tab reaches: `scroll-padding-top`, as under a thread's
+    /// fade.
+    #[gpui::test]
+    fn tab_scrolls_what_it_reaches_clear_of_the_scroll_padding(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_scrollbars(Some(crate::Scrollbars {
+                look: Some(crate::ScrollbarLook::Hidden),
+                size: crate::ScrollbarSize::Thin,
+                color: crate::ScrollbarColor {
+                    thumb: crate::black(),
+                    track: crate::transparent_black(),
+                },
+            }));
+        });
+        // Tab five times and back three, as Chromium leaves the same box: to the edge of what is left, or the middle of it.
+        // With 70 kept clear of its 100, each row is taller than what is left.
+        let kept = [
+            (20., [0., 0., 20., 80., 100., 100., 40., 20.]),
+            (70., [0., 0., 10., 55., 95., 55., 15., 0.]),
+        ];
+        for (clear, stands) in kept {
+            let (window, _, scroll) = rows(cx);
+            let padded = window.update(cx, |rows, _, cx| {
+                rows.clear = px(clear);
+                cx.notify();
+            });
+            padded.unwrap();
+            cx.run_until_parked();
+            let went: Vec<f32> = (0..8)
+                .map(|time| {
+                    tab(window, time >= 5, cx);
+                    cx.run_until_parked();
+                    -f32::from(scroll.offset().y)
+                })
+                .collect();
+            assert_eq!(went, stands, "{clear} kept clear");
+        }
     }
 
     /// A view that takes a while over each press on it, and changes for those that say so.
@@ -12882,6 +13075,55 @@ mod tests {
             });
             assert_eq!(has(cx), page);
         }
+    }
+
+    /// A box twenty from the window's top left, and all that is pressed in it.
+    struct Pressed(Rc<RefCell<Vec<Point<Pixels>>>>);
+
+    impl Render for Pressed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pressed = self.0.clone();
+            div().size_full().p(px(20.)).child(
+                div()
+                    .size(px(10.))
+                    .on_mouse_down(MouseButton::Left, move |event, _, _| {
+                        pressed.borrow_mut().push(event.position)
+                    }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_zoomed_window_is_laid_out_and_pressed_in_its_own_pixels(cx: &mut TestAppContext) {
+        let pressed = Rc::default();
+        let window = cx.add_window(|_, _| Pressed(Rc::clone(&pressed)));
+        let shown = cx.test_window(window.into());
+        let (whole, scale) = cx
+            .update_window(window.into(), |_, window, _| {
+                (window.viewport_size(), window.scale_factor())
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.set_page_zoom(2., cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, _| {
+            assert_eq!(window.viewport_size(), whole.map(|side| side / 2.));
+            assert_eq!(window.scale_factor(), scale * 2.);
+        })
+        .unwrap();
+        let press = |x: f32, y: f32| {
+            let event = MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(x), px(y)),
+                click_count: 1,
+                ..Default::default()
+            };
+            shown.clone().simulate_input(PlatformInput::MouseDown(event));
+        };
+        // Where it would be unzoomed, and where it is.
+        press(25., 25.);
+        press(50., 50.);
+        assert_eq!(*pressed.borrow(), [point(px(25.), px(25.))]);
     }
 
     #[gpui::test]
@@ -14944,6 +15186,52 @@ mod tests {
         drop(image);
         cx.update(|_, _| {});
         assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+    }
+
+    /// A picture's next frame takes its place on show with the view that draws it not drawn again, and stays there as a
+    /// frame is copied from the last; the one before leaves the atlas as it is dropped.
+    #[gpui::test]
+    fn a_picture_s_next_frame_takes_its_place_with_nothing_drawn_again(cx: &mut TestAppContext) {
+        let [first, second, larger] = [(8, 8), (8, 8), (9, 8)]
+            .map(|(width, height)| make_test_render_image(1, width, height));
+        let renders = Rc::new(Cell::new(0usize));
+        let (view, cx) = cx.add_window_view(|_, cx| AtlasTestView {
+            image: None,
+            frame_index: Rc::default(),
+            cached_child: Some(cx.new(|_| CachedImageChild {
+                image: Some(first.clone()),
+                render_count: renders.clone(),
+            })),
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn = |window: &Window| -> Vec<crate::AtlasTile> {
+            let sprites = window.rendered_frame.scene.polychrome_sprites.iter();
+            sprites.map(|sprite| sprite.tile).collect()
+        };
+        let before = cx.update(|window, _| drawn(window));
+
+        assert!(!cx.update(|window, _| window.swap_image(&first, &larger)));
+        assert!(!cx.update(|window, _| window.swap_image(&second, &first)));
+        assert_eq!(cx.update(|window, _| drawn(window)), before);
+
+        assert!(cx.update(|window, _| window.swap_image(&first, &second)));
+        let after = cx.update(|window, _| drawn(window));
+        assert_eq!(after.len(), before.len());
+        assert_ne!(after, before);
+        assert!(cx.update(|window, _| window.needs_present.get()));
+        cx.update(|window, cx| cx.drop_image(first.clone(), Some(window)));
+        assert!(!cx.update(|window, _| window.has_image_atlas_entry(&first)));
+        assert_eq!(renders.get(), 1);
+
+        // The view it is in is drawn again, and its part copied from the last frame.
+        assert!(!cx.update(|window, cx| {
+            view.update(cx, |_, cx| cx.notify());
+            window.swap_image(&second, &first)
+        }));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(renders.get(), 1);
+        assert_eq!(cx.update(|window, _| drawn(window)), after);
+        assert!(cx.update(|window, _| window.has_image_atlas_entry(&second)));
     }
 
     #[gpui::test]
