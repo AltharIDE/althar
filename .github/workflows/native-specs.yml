@@ -189,6 +189,44 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
           # A reporter that names each test: a run here is read for which passed on this system, and which it skipped.
           ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off --reporter=list,github
+      # A workspace paired, on the system's own keyring, by the native app and by the Electron one before it: apart from the
+      # rest and after them, as it changes which keychain is a Mac's own.
+      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
+      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
+        working-directory: apps/desktop
+        run: |
+          keychain="$RUNNER_TEMP/althar-native.keychain-db"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          echo "ALTHAR_E2E_ISOLATED_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          # Both apps may read it without asking, as desktop.yml's native pairing has it for Electron.
+          electron="$(node -p 'require("electron")')"
+          for application in Electron Althar; do
+            security add-generic-password -a "$application" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" \
+              -T "$electron" -T "$ALTHAR_NATIVE_APP" "$keychain"
+          done
+      - name: Pairing, on the system's keyring
+        if: ${{ !cancelled() && inputs.electron && matrix.part == 1 }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
+          # In a folder of its own: Playwright empties the one it writes in, and the others' pictures are in the usual one.
+          pairing=(bunx playwright test e2e/pairing.spec.ts --trace off --reporter=list,github --output test-results/pairing)
+          case "$RUNNER_OS" in
+            Linux)
+              xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash -c \
+                'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' pairing "${pairing[@]}" ;;
+            Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
+            *) "${pairing[@]}" ;;
+          esac
+      - if: ${{ always() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
+        run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
       # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
