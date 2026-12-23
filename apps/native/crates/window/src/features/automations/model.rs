@@ -19,6 +19,7 @@ use althar_contract::{
 };
 use jiff::tz::TimeZone;
 
+use super::changing::{Changing, define};
 use super::schedule::{first_schedule, heard};
 use super::words::{ReviewOptions, Starter, first_work, needs_you, review_options, review_work};
 use crate::data::gone_at_once::GoneAtOnce;
@@ -171,7 +172,19 @@ pub struct AutomationModel {
     /// Changes in the order they were made: only the latest failing reads again.
     made: Rc<Cell<u64>>,
     writes: Rc<Cell<u64>>,
+    changing: Changing,
     scope: Scope,
+}
+
+/// How something asked of an automation is sent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sends {
+    /// Its page's buttons wait for it.
+    Holds,
+    /// A change: it shows at once, and holds nothing.
+    Change,
+    /// What runs it: it holds too, and waits for a change on its way.
+    Runs,
 }
 
 impl AutomationModel {
@@ -187,6 +200,7 @@ impl AutomationModel {
             inner: State::new(Inner::default(), scope),
             made: Rc::default(),
             writes: Rc::default(),
+            changing: Changing::default(),
             scope: scope.clone(),
             automation_id: automation_id.to_owned(),
             workspace,
@@ -217,7 +231,7 @@ impl AutomationModel {
             .or_else(|| self.read.failed().map(|failure| failure.words()))
     }
 
-    /// Something asked of it is on its way.
+    /// Something asked of it is on its way, short of a change, which shows at once and holds nothing.
     pub fn pending(&self) -> bool {
         self.inner.read(|inner| inner.pending)
     }
@@ -238,8 +252,12 @@ impl AutomationModel {
 
     /// Sends it. What it changes is read again as the feed says it changed; one that couldn't be done, and is still the
     /// latest, says why, and reads again what the runtime kept: the page and the tab.
-    fn send<C: Call + 'static>(&self, payload: C::Payload, then: impl FnOnce(bool) + 'static)
-    where
+    fn send<C: Call + 'static>(
+        &self,
+        how: Sends,
+        payload: C::Payload,
+        then: impl FnOnce(bool) + 'static,
+    ) where
         C::Success: 'static,
         C::Payload: 'static,
     {
@@ -247,8 +265,10 @@ impl AutomationModel {
         self.made.set(at);
         self.inner.update(|inner| {
             inner.failed = None;
-            inner.pending = true;
+            inner.pending |= how != Sends::Change;
         });
+        let changed = (how == Sends::Runs).then(|| self.changing.over());
+        let change = (how == Sends::Change).then(|| self.changing.sends());
         let (workspace, inner, made) = (
             self.workspace.clone(),
             self.inner.clone(),
@@ -256,7 +276,17 @@ impl AutomationModel {
         );
         let key = keys::automation(&self.automation_id).key;
         self.scope.detach(async move {
-            let kept: Result<_, Failed> = workspace.calls().call::<C>(payload).await;
+            let waited = match changed {
+                Some(changed) => changed.await,
+                None => Ok(()),
+            };
+            let kept: Result<_, Failed> = match waited {
+                Ok(()) => workspace.calls().call::<C>(payload).await,
+                Err(failed) => Err(failed),
+            };
+            if let Some(change) = change {
+                change.over(&kept);
+            }
             let (latest, went) = (made.get() == at, kept.is_ok());
             if latest {
                 inner.update(|inner| {
@@ -305,7 +335,7 @@ impl AutomationModel {
                     AutomationWork::Task(_) => HeardAutomationSummaryWork::Task,
                     AutomationWork::Review(_) => HeardAutomationSummaryWork::Review,
                 };
-                was.definition = shown;
+                define(&mut was.definition, &mut was.revision, shown);
             });
         }
         let (workspace, inner, writes) = (
@@ -315,6 +345,7 @@ impl AutomationModel {
         );
         let (read, scope) = (keys::automation(&self.automation_id), self.scope.clone());
         self.send::<calls::ChangeAutomation>(
+            Sends::Change,
             ChangeAutomationPayload {
                 automation_id: self.automation_id.clone(),
                 command_id: command_id(),
@@ -348,6 +379,7 @@ impl AutomationModel {
             was.pause_reason = None;
         });
         self.send::<calls::TurnOnAutomation>(
+            Sends::Runs,
             TurnOnAutomationPayload {
                 automation_id: self.automation_id.clone(),
                 command_id: command_id(),
@@ -367,6 +399,7 @@ impl AutomationModel {
             was.pause_reason = None;
         });
         self.send::<calls::PauseAutomation>(
+            Sends::Holds,
             PauseAutomationPayload {
                 automation_id: self.automation_id.clone(),
                 command_id: command_id(),
@@ -379,6 +412,7 @@ impl AutomationModel {
     /// Busy from the press; the run shows once the runtime has started it.
     pub fn run_now(&self) {
         self.send::<calls::RunAutomationNow>(
+            Sends::Runs,
             RunAutomationNowPayload {
                 automation_id: self.automation_id.clone(),
                 command_id: command_id(),
@@ -393,6 +427,7 @@ impl AutomationModel {
     pub fn set_posts_reviews(&self, on: bool) {
         self.show(move |was| was.posts_reviews = on);
         self.send::<calls::SetAutomationPostsReviews>(
+            Sends::Holds,
             SetAutomationPostsReviewsPayload {
                 automation_id: self.automation_id.clone(),
                 command_id: command_id(),
