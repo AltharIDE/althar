@@ -42,7 +42,7 @@ pub struct FileViewerProps {
     pub unopened: bool,
 }
 
-type OnOpen = crate::bar::OnPlain;
+pub type OnOpen = crate::bar::OnPlain;
 
 /// A file, shown where the person is.
 #[derive(IntoElement)]
@@ -238,7 +238,7 @@ impl<T> Default for Held<T> {
     }
 }
 
-type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Retry = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What `useOpened` gives: the file once it is open, why it isn't, and a way to try again.
 fn opened<T: Clone + 'static>(
@@ -550,8 +550,9 @@ fn waiting(id: &ElementId, format: FileFormat, progress: Option<Progress>) -> Bo
     )
 }
 
-/// Why it didn't open, and what can be done about it.
-fn failed(
+/// Why a file didn't open, and what can be done about it: another try, where one can help, and its own app, where its
+/// kind has one here.
+pub fn failed(
     id: &ElementId,
     words_of: &'static str,
     retry: Option<Retry>,

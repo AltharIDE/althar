@@ -9,6 +9,7 @@ use std::rc::Rc;
 use althar_client::dictation::{Dictates, Going, Microphone, SettingsPane, Standing};
 
 use crate::model::{Scope, State};
+use crate::shared::computers::polled::Again;
 use crate::shared::dictation::microphones::{choose, chosen, to_use};
 use crate::state::Saved;
 
@@ -26,12 +27,18 @@ pub struct DictationSettingsModel {
     host: Rc<dyn Dictates>,
     saved: Saved,
     state: State<Inner>,
+    /// Reads the microphones again while they show: one plugged in is listed without the window left and come back to.
+    again: Again,
 }
+
+/// How often the microphones there are is looked at again, in milliseconds. A browser is told; no one way tells it here.
+const LOOKED_AT: u64 = 3_000;
 
 impl DictationSettingsModel {
     pub fn new(host: Rc<dyn Dictates>, saved: Saved, scope: &Scope) -> Rc<DictationSettingsModel> {
         let model = Rc::new(DictationSettingsModel {
             state: State::new(Inner::default(), scope),
+            again: Again::new(LOOKED_AT, scope),
             host,
             saved,
         });
@@ -87,6 +94,31 @@ impl DictationSettingsModel {
                     state.there = there;
                 }
                 current
+            });
+        });
+    }
+
+    /// It shows, or no longer does.
+    pub fn set_shown(self: &Rc<DictationSettingsModel>, shown: bool) {
+        let model = Rc::downgrade(self);
+        self.again.set(shown, move || {
+            if let Some(model) = model.upgrade() {
+                model.look();
+            }
+        });
+    }
+
+    /// Looks at the microphones there are, told only where they aren't those there were.
+    fn look(&self) {
+        let (there, state) = (self.host.microphones(), self.state.clone());
+        self.state.scope().detach(async move {
+            let there = there.await;
+            state.update_if(|state| {
+                let moved = state.there != there;
+                if moved {
+                    state.there = there;
+                }
+                moved
             });
         });
     }

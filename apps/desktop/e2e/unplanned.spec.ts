@@ -93,7 +93,7 @@ test('a held Prototype plan and a draft with no plan, both discarded by the coor
   const page = app.window
   try {
     // Tall enough for both cards to be near the view at once: a thread draws only what is.
-    await page.setSize(1280, 1150)
+    await page.setSize(1280, 1080)
     await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const conversation = page.getByRole('region', { name: 'Conversation' })

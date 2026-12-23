@@ -35,9 +35,9 @@
 //! - Canvases: [`canvases::shown`] draws one in the helper, served from the artifact store, steered as
 //!   `canvasNavigation` steers it, a canvas of boards laid out by [`canvases::ground`]; the window shows one beside a
 //!   conversation (`althar-window`'s `features::canvases`, `althar-web-view`'s `CanvasPage`), with its versions, its
-//!   comments and their pins. Not here yet: a comment on words selected in a document, and
-//!   saving to a repository. A board downloads from the button on it; [`canvases::drawn`] downloads a whole version too,
-//!   which only the artifact's room asks for, and that isn't here yet.
+//!   comments and their pins. A document's comments on the words selected, and saving
+//!   to a repository, are the window's own. A board downloads from the button on it, and [`canvases::drawn`] a whole
+//!   version, for its artifact's room.
 //! - A file (PDF, Office, a notebook, a table, a sound): the desktop's own viewer, in a page of the helper's
 //!   ([`viewer`]).
 //! - CEF's H.264, HEVC and AAC: its standard build plays none (the gate's note).

@@ -758,59 +758,28 @@ impl PlatformWindow for WindowsWindow {
                     config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as _;
                     config.hwndParent = handle;
                     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-                    let title;
-                    let main_icon;
-                    match level {
-                        PromptLevel::Info => {
-                            title = windows::core::w!("Info");
-                            main_icon = TD_INFORMATION_ICON;
-                        }
-                        PromptLevel::Warning => {
-                            title = windows::core::w!("Warning");
-                            main_icon = TD_WARNING_ICON;
-                        }
-                        PromptLevel::Critical => {
-                            title = windows::core::w!("Critical");
-                            main_icon = TD_ERROR_ICON;
-                        }
-                    };
-                    config.pszWindowTitle = title;
-                    config.Anonymous1.pszMainIcon = main_icon;
-                    let instruction = HSTRING::from(msg);
-                    config.pszMainInstruction = PCWSTR::from_raw(instruction.as_ptr());
-                    let hints_encoded;
-                    if let Some(ref hints) = detail_string {
-                        hints_encoded = HSTRING::from(hints);
-                        config.pszContent = PCWSTR::from_raw(hints_encoded.as_ptr());
-                    };
-                    let mut button_id_map = Vec::with_capacity(answers.len());
-                    let mut buttons = Vec::new();
-                    let mut btn_encoded = Vec::new();
-                    for (index, btn) in answers.iter().enumerate() {
-                        let encoded = HSTRING::from(btn.label().as_ref());
-                        let button_id = match btn {
-                            PromptButton::Ok(_) => IDOK.0,
-                            PromptButton::Cancel(_) => IDCANCEL.0,
-                            // the first few low integer values are reserved for known buttons
-                            // so for simplicity we just go backwards from -1
-                            PromptButton::Other(_) => -(index as i32) - 1,
-                        };
-                        button_id_map.push(button_id);
-                        buttons.push(TASKDIALOG_BUTTON {
-                            nButtonID: button_id,
-                            pszButtonText: PCWSTR::from_raw(encoded.as_ptr()),
-                        });
-                        btn_encoded.push(encoded);
+                    let said = Question::of(level, &msg, detail_string.as_deref(), &answers);
+                    config.pszWindowTitle = PCWSTR::from_raw(said.title.as_ptr());
+                    config.Anonymous1.pszMainIcon = said.icon;
+                    config.pszMainInstruction = PCWSTR::from_raw(said.instruction.as_ptr());
+                    if let Some(content) = &said.content {
+                        config.pszContent = PCWSTR::from_raw(content.as_ptr());
                     }
+                    let buttons: Vec<_> = (said.buttons.iter())
+                        .map(|(id, label)| TASKDIALOG_BUTTON {
+                            nButtonID: *id,
+                            pszButtonText: PCWSTR::from_raw(label.as_ptr()),
+                        })
+                        .collect();
                     config.cButtons = buttons.len() as _;
                     config.pButtons = buttons.as_ptr();
 
                     config.pfCallback = Some(crate::dialog::task_dialog_callback);
-                    config.lpCallbackData = button_id_map.contains(&IDCANCEL.0) as isize;
+                    config.lpCallbackData = said.buttons.iter().any(|(id, _)| *id == IDCANCEL.0) as isize;
                     let mut res = std::mem::zeroed();
                     TaskDialogIndirect(&config, Some(&mut res), None, None)
                         .context("unable to create task dialog")?;
-                    Ok(button_id_map.iter().position(|&button_id| button_id == res))
+                    Ok(said.buttons.iter().position(|(id, _)| *id == res))
                 }
             },
         );
@@ -1249,6 +1218,51 @@ impl WindowsDragDropHandler {
     }
 }
 
+/// What another app drags in: its files, else its words, which a link's address is too. `None` where it holds neither.
+fn dragged_in(data: &IDataObject, position: Point<Pixels>) -> Option<FileDropEvent> {
+    let held = |format: CLIPBOARD_FORMAT| {
+        let config = FORMATETC {
+            cfFormat: format.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as _,
+        };
+        // SAFETY: `config` outlives both calls, and what is given is released below.
+        unsafe {
+            if data.QueryGetData(&config) != S_OK {
+                return None;
+            }
+            data.GetData(&config).log_err()
+        }
+    };
+    if let Some(mut files) = held(CF_HDROP) {
+        // SAFETY: asked for as an HGLOBAL, so it is one, and it is released once read.
+        let global = unsafe { files.u.hGlobal };
+        let mut paths = SmallVec::<[PathBuf; 2]>::new();
+        if !global.is_invalid() {
+            with_file_names(HDROP(global.0), |file_name| {
+                if let Some(path) = PathBuf::from_str(&file_name).log_err() {
+                    paths.push(path);
+                }
+            });
+        }
+        // SAFETY: as above.
+        unsafe { ReleaseStgMedium(&mut files) };
+        let paths = ExternalPaths(paths);
+        return Some(FileDropEvent::Entered { position, paths });
+    }
+    let mut words = held(CF_UNICODETEXT)?;
+    // SAFETY: asked for as an HGLOBAL, so it is one, and it is released once read.
+    let text = unsafe {
+        let text = crate::clipboard::text_of(words.u.hGlobal);
+        ReleaseStgMedium(&mut words);
+        text
+    };
+    let text = ExternalText(text?.into());
+    Some(FileDropEvent::TextEntered { position, text })
+}
+
 #[allow(non_snake_case)]
 impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     fn DragEnter(
@@ -1260,44 +1274,17 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     ) -> windows::core::Result<()> {
         unsafe {
             let idata_obj = pdataobj.ok()?;
-            let config = FORMATETC {
-                cfFormat: CF_HDROP.0,
-                ptd: std::ptr::null_mut() as _,
-                dwAspect: DVASPECT_CONTENT.0,
-                lindex: -1,
-                tymed: TYMED_HGLOBAL.0 as _,
-            };
             let cursor_position = POINT { x: pt.x, y: pt.y };
-            if idata_obj.QueryGetData(&config as _) == S_OK {
+            let mut in_window = cursor_position;
+            ScreenToClient(self.0.hwnd, &mut in_window).ok().log_err();
+            let position = logical_point(
+                in_window.x as f32,
+                in_window.y as f32,
+                self.0.state.scale_factor.get(),
+            );
+            if let Some(dragged) = dragged_in(idata_obj, position) {
                 *pdweffect = DROPEFFECT_COPY;
-                let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
-                    return Ok(());
-                };
-                if idata.u.hGlobal.is_invalid() {
-                    return Ok(());
-                }
-                let hdrop = HDROP(idata.u.hGlobal.0);
-                let mut paths = SmallVec::<[PathBuf; 2]>::new();
-                with_file_names(hdrop, |file_name| {
-                    if let Some(path) = PathBuf::from_str(&file_name).log_err() {
-                        paths.push(path);
-                    }
-                });
-                ReleaseStgMedium(&mut idata);
-                let mut cursor_position = cursor_position;
-                ScreenToClient(self.0.hwnd, &mut cursor_position)
-                    .ok()
-                    .log_err();
-                let scale_factor = self.0.state.scale_factor.get();
-                let input = PlatformInput::FileDrop(FileDropEvent::Entered {
-                    position: logical_point(
-                        cursor_position.x as f32,
-                        cursor_position.y as f32,
-                        scale_factor,
-                    ),
-                    paths: ExternalPaths(paths),
-                });
-                self.handle_drag_drop(input);
+                self.handle_drag_drop(PlatformInput::FileDrop(dragged));
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
@@ -1817,11 +1804,105 @@ fn is_cloaked(hwnd: HWND) -> bool {
     .is_ok_and(|()| cloaked != 0)
 }
 
+/// What the system's box says as it asks: its words, and its buttons, each by the number it answers with.
+struct Question {
+    title: HSTRING,
+    icon: PCWSTR,
+    instruction: HSTRING,
+    content: Option<HSTRING>,
+    buttons: Vec<(i32, HSTRING)>,
+}
+
+impl Question {
+    fn of(
+        level: PromptLevel,
+        msg: &str,
+        detail: Option<&str>,
+        answers: &[PromptButton],
+    ) -> Question {
+        let (title, icon) = match level {
+            PromptLevel::Info => ("Info", TD_INFORMATION_ICON),
+            PromptLevel::Warning => ("Warning", TD_WARNING_ICON),
+            PromptLevel::Critical => ("Critical", TD_ERROR_ICON),
+        };
+        let buttons = (answers.iter().enumerate())
+            .map(|(index, button)| {
+                let id = match button {
+                    PromptButton::Ok(_) => IDOK.0,
+                    PromptButton::Cancel(_) => IDCANCEL.0,
+                    // the first few low integer values are reserved for known buttons
+                    // so for simplicity we just go backwards from -1
+                    PromptButton::Other(_) => -(index as i32) - 1,
+                };
+                (id, HSTRING::from(button.label().as_ref()))
+            })
+            .collect();
+        Question {
+            title: HSTRING::from(title),
+            icon,
+            instruction: HSTRING::from(msg),
+            content: detail.map(HSTRING::from),
+            buttons,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ClickState;
-    use gpui::{DevicePixels, MouseButton, point};
+    use super::{ClickState, Question};
+    use gpui::{DevicePixels, MouseButton, PromptButton, PromptLevel, point};
     use std::time::Duration;
+    use windows::Win32::UI::{
+        Controls::TD_ERROR_ICON,
+        WindowsAndMessaging::{IDCANCEL, IDOK},
+    };
+
+    #[test]
+    fn a_prompt_says_its_words_and_its_buttons_in_the_systems_box() {
+        let detail = "Althar's runtime keeps stopping (code -1). Open Althar again to carry on.";
+        let answers = [
+            PromptButton::ok("OK"),
+            PromptButton::new("Restart now"),
+            PromptButton::cancel("Not now"),
+        ];
+        let said = Question::of(PromptLevel::Critical, "Althar stopped", Some(detail), &answers);
+        assert_eq!(said.instruction.to_string(), "Althar stopped");
+        assert_eq!(said.content.map(|content| content.to_string()).as_deref(), Some(detail));
+        assert_eq!(said.icon.0, TD_ERROR_ICON.0);
+        let buttons: Vec<_> = (said.buttons.iter())
+            .map(|(id, label)| (*id, label.to_string()))
+            .collect();
+        assert_eq!(
+            buttons,
+            [
+                (IDOK.0, "OK".to_owned()),
+                (-2, "Restart now".to_owned()),
+                (IDCANCEL.0, "Not now".to_owned()),
+            ]
+        );
+        assert!(Question::of(PromptLevel::Info, "Add it?", None, &[]).content.is_none());
+    }
+
+    /// The clipboard's own data object is one another app could drag in: its words come in.
+    #[test]
+    fn words_another_app_dragged_in_are_taken() {
+        use super::dragged_in;
+        use gpui::{ClipboardItem, FileDropEvent};
+        use windows::Win32::System::Ole::{OleGetClipboard, OleInitialize};
+
+        // SAFETY: once on this thread, before anything of OLE's is asked for.
+        unsafe { OleInitialize(None).unwrap() };
+        crate::clipboard::write_to_clipboard(ClipboardItem::new_string(
+            "https://example.com/\nGröße".into(),
+        ));
+        // SAFETY: OLE was initialized above.
+        let data = unsafe { OleGetClipboard().unwrap() };
+        let Some(FileDropEvent::TextEntered { text, .. }) = dragged_in(&data, Default::default())
+        else {
+            panic!("no words were dragged in");
+        };
+        assert_eq!(text.0.as_ref(), "https://example.com/\nGröße");
+    }
 
     #[test]
     fn test_double_click_interval() {

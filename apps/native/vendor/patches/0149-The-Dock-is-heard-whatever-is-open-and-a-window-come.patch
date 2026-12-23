@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 21:27:03 +0000
+Subject: [PATCH] The Dock is heard whatever is open, and a window comes
+ forward by a token given for it
+
+---
+ gpui/src/app.rs                                |  3 ++-
+ gpui/src/platform.rs                           |  5 +++++
+ gpui/src/window.rs                             |  6 ++++++
+ .../src/linux/wayland/window.rs                |  7 +++++++
+ gpui_platform_macos/src/platform.rs            | 18 +++++++++---------
+ 5 files changed, 29 insertions(+), 10 deletions(-)
+
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 8f5386c..58dd194 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -370,7 +370,8 @@ impl Application {
+     }
+ 
+     /// Invokes a handler when an already-running application is launched.
+-    /// On macOS, this can occur when the application icon is double-clicked or the app is launched via the dock.
++    /// On macOS, this can occur when the application icon is double-clicked or the app is launched via the dock,
++    /// whether or not it has windows open.
+     pub fn on_reopen<F>(&self, mut callback: F) -> &Self
+     where
+         F: 'static + FnMut(&mut App),
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 5a19e15..f92a5d1 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1362,6 +1362,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+         answers: &[PromptButton],
+     ) -> Option<oneshot::Receiver<usize>>;
+     fn activate(&self);
++    /// Activates the window by a token another program was given for it (`XDG_ACTIVATION_TOKEN`), as a
++    /// notification's daemon or a launcher hands one over with a click. Only Wayland has them.
++    fn activate_with(&self, _token: String) {
++        self.activate();
++    }
+     /// Requests that the operating system draw attention to this window.
+     fn request_attention(&self) {}
+     fn is_active(&self) -> bool;
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 087cfcc..e585ffa 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -9669,6 +9669,12 @@ impl Window {
+         self.platform_window.activate();
+     }
+ 
++    /// [`Self::activate_window`] by a token the desktop gave another program for it, which lets the window
++    /// come forward on Wayland with no press of its own.
++    pub fn activate_window_with(&self, token: String) {
++        self.platform_window.activate_with(token);
++    }
++
+     /// Requests that the operating system draw attention to this window.
+     pub fn request_attention(&self) {
+         self.platform_window.request_attention();
+diff --git a/gpui_platform_linux/src/linux/wayland/window.rs b/gpui_platform_linux/src/linux/wayland/window.rs
+index 74d7eb5..0968585 100644
+--- a/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -1936,6 +1936,13 @@ impl PlatformWindow for WaylandWindow {
+         }
+     }
+ 
++    fn activate_with(&self, token: String) {
++        let state = self.borrow();
++        if let Some(activation) = &state.globals.activation {
++            activation.activate(token, &state.surface);
++        }
++    }
++
+     fn request_attention(&self) {}
+ 
+     fn is_active(&self) -> bool {
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index 82cfc95..6727dc3 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -1587,16 +1587,16 @@ extern "C-unwind" fn should_handle_reopen(
+     this: &AnyObject,
+     _: Sel,
+     _: *mut AnyObject,
+-    has_open_windows: Bool,
++    _: Bool,
+ ) -> Bool {
+-    if !has_open_windows.as_bool() {
+-        let platform = unsafe { get_mac_platform(this) };
+-        let mut lock = platform.0.lock();
+-        if let Some(mut callback) = lock.reopen.take() {
+-            drop(lock);
+-            callback();
+-            platform.0.lock().reopen.get_or_insert(callback);
+-        }
++    // Whatever windows it has: AppKit counts a panel over the others as one, and only the app knows
++    // whether what is open is what the person is after.
++    let platform = unsafe { get_mac_platform(this) };
++    let mut lock = platform.0.lock();
++    if let Some(mut callback) = lock.reopen.take() {
++        drop(lock);
++        callback();
++        platform.0.lock().reopen.get_or_insert(callback);
+     }
+     Bool::YES
+ }

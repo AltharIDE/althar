@@ -108,6 +108,7 @@ pub struct Running {
     props: RunningProps,
     list: RunningList,
     on_open_change: Option<OnOpenChange>,
+    title: &'static str,
     forced: Forced,
 }
 
@@ -120,7 +121,14 @@ impl Running {
             id,
             props,
             on_open_change: None,
+            title: words().kit.composer.running.title,
         }
+    }
+
+    /// What the pill says of what still runs, in place of Running.
+    pub fn title(mut self, title: &'static str) -> Running {
+        self.title = title;
+        self
     }
 
     /// Stop one. Without it, the list has no Stop buttons.
@@ -162,7 +170,7 @@ impl RenderOnce for Running {
         }
         let running = processes.iter().filter(|p| p.exited.is_none()).count();
         let live = running > 0;
-        let lead = if live { t.title } else { t.ran };
+        let lead = if live { self.title } else { t.ran };
         // The pill names the one still running, or the only one; else it counts them.
         let one = if running == 1 {
             processes.iter().find(|p| p.exited.is_none())

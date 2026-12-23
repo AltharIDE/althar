@@ -188,6 +188,8 @@ pub struct Extra {
     pub isolated: Option<bool>,
     /// Whether `position` is other than `static`, so it can lie over what is around it.
     pub positioned: Option<bool>,
+    /// `position: sticky`: laid out where it is, and moved as what scrolls it scrolls, by its insets ([`super::super::sticky`]).
+    pub sticky: Option<bool>,
     /// `pointer-events`: whether the pointer reaches it.
     pub pointer_events: Option<bool>,
     /// `user-select`: whether its words can be selected ([`crate::text::selection`]).

@@ -2710,11 +2710,17 @@ mod tests {
         let inline_bounds = content.read_with(cx, |content, cx| {
             content.text_view.read(cx).selection_adapter.text_bounds()
         });
-        assert_eq!(inline_bounds.len(), 2);
+        // "Before ", the space after the image, which hangs past the end of the
+        // image's own line as in plain text, and "after".
+        let [before, hanging, after] = inline_bounds[..] else {
+            panic!("three runs of text; {inline_bounds:?}");
+        };
+        assert!(hanging.top() > before.top(), "the image has its own line");
         assert!(
-            inline_bounds[1].top() > inline_bounds[0].top(),
+            after.top() > hanging.top(),
             "text after an image wider than the view wraps to the next line"
         );
+        assert_eq!(after.left(), before.left(), "no space leads its line");
     }
 
     #[gpui::test]
@@ -3947,10 +3953,11 @@ mod tests {
             !painted.is_empty(),
             "the inherited text background must make actual text paint observable"
         );
+        // The row is as tall as the line height, and what is painted in it is
+        // rounded to whole pixels.
+        let row_bottom = view_bounds.bottom().round();
         assert!(
-            painted
-                .iter()
-                .all(|bounds| bounds.bottom() <= view_bounds.bottom()),
+            painted.iter().all(|bounds| bounds.bottom() <= row_bottom),
             "an inline-code fragment wrapped a second time after InlineFlow reserved one row; \
              text background quads={painted:?}, reserved TextView bounds={view_bounds:?}"
         );

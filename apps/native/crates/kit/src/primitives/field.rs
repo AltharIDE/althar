@@ -619,6 +619,10 @@ impl RenderOnce for Field {
                             }
                             on_change(value, window, cx)
                         }
+                        // A line left shows from its start again, as an `<input>` does.
+                        InputEvent::Blur => state.update(cx, |input, cx| {
+                            input.set_scroll_offset(gpui_kit::point(px(0.), px(0.)), cx)
+                        }),
                         InputEvent::PressEnter { .. } => {
                             let submit = handler
                                 .upgrade()

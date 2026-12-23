@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /*
- * A Linux desktop's Settings portal, as far as its colour scheme, its accent and its animations go, on a session bus of its
+ * A Linux desktop's Settings portal, as far as its colour scheme, its accent, its animations and its caret go, on a session bus of its
  * own: what a spec has the desktop say, both apps hear as they hear GNOME or KDE. It speaks D-Bus itself, so it needs only `dbus-daemon`.
  * Anything else asked of the portal is answered as one that doesn't have it does.
  */
@@ -17,6 +17,9 @@ const NAMESPACE = 'org.freedesktop.appearance'
 const [SCHEME, ACCENT] = ['color-scheme', 'accent-color']
 /** Where GNOME keeps whether it animates. */
 const [GNOME, ANIMATES] = ['org.gnome.desktop.interface', 'enable-animations']
+/** And how its fields' carets blink: whether they do, and how long both phases take together, in milliseconds. */
+const [BLINKS, BLINK_TIME] = ['cursor-blink', 'cursor-blink-time']
+const spaceOf = (key: string | undefined) => (key === ANIMATES || key === BLINKS || key === BLINK_TIME ? GNOME : NAMESPACE)
 
 /** What the portal's interface looks like, which `gdbus call` reads before it calls. */
 const INTERFACE = `<node><interface name="${SETTINGS}">
@@ -161,6 +164,8 @@ export interface SettingsPortal {
   colour(accent: Colour): void
   /** The person turns the desktop's animations off, or on again. */
   animate(on: boolean): void
+  /** The person has the caret blink in so many milliseconds, shown and hidden, or not at all. */
+  blink(time: number | false): void
   close(): void
 }
 
@@ -179,10 +184,13 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
     bus.stdout?.once('data', () => done())
   })
   let [now, chosen, animates, serial] = [numberOf(scheme), accent, true, 0]
+  let [blinks, blinkTime] = [true, 1200]
   /** A setting's value, as a variant; none for one this desktop hasn't. */
   const valueOf = (key: string | undefined, value: Laid) => {
     if (key === SCHEME) return value.signature('u').uint32(now)
     if (key === ANIMATES) return value.signature('b').uint32(animates ? 1 : 0)
+    if (key === BLINKS) return value.signature('b').uint32(blinks ? 1 : 0)
+    if (key === BLINK_TIME) return value.signature('i').uint32(blinkTime)
     return key === ACCENT && chosen !== undefined ? value.signature('(ddd)').colour(chosen) : undefined
   }
   const line: Socket = connect(socket)
@@ -215,7 +223,7 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
           const [space, key] = one.member === 'ReadOne' || one.member === 'Read' ? one.strings(2) : []
           // The older `Read` wraps it once more.
           const value = one.member === 'Read' ? new Laid().signature('v') : new Laid()
-          const found = space === (key === ANIMATES ? GNOME : NAMESPACE) ? valueOf(key, value) : undefined
+          const found = space === spaceOf(key) ? valueOf(key, value) : undefined
           if (found !== undefined) {
             send(RETURN, { ...answered, signature: 'v' }, found)
             continue
@@ -230,7 +238,7 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
     })
   })
   const changed = (key: string) => {
-    const body = valueOf(key, new Laid().string(key === ANIMATES ? GNOME : NAMESPACE).string(key))
+    const body = valueOf(key, new Laid().string(spaceOf(key)).string(key))
     if (body !== undefined) send(SIGNAL, { path: PATH, interface: SETTINGS, member: 'SettingChanged', signature: 'ssv' }, body)
   }
   return {
@@ -246,6 +254,12 @@ export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour):
     animate: (on) => {
       animates = on
       changed(ANIMATES)
+    },
+    blink: (time) => {
+      blinks = time !== false
+      if (time !== false) blinkTime = time
+      changed(BLINKS)
+      changed(BLINK_TIME)
     },
     close: () => {
       line.destroy()

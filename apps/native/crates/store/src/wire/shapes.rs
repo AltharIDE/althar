@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// A shape, as shapes.json says it (its writer says each form).
 enum Shape {
@@ -28,6 +28,13 @@ enum Shape {
         /// One it doesn't know is left out of its list (`KnownArray`).
         dropped: bool,
     },
+    /// An open union some of whose members a newer workspace may narrow in ways this client doesn't know (when an
+    /// automation runs): one whose narrowing, by its tag, doesn't hold reads as the union's fallback, as said without it
+    /// it would say more than it does.
+    Narrowed {
+        union: Box<Shape>,
+        by: HashMap<String, Vec<(String, Narrowing)>>,
+    },
     Literals {
         said: Vec<Value>,
         fallback: Value,
@@ -35,6 +42,79 @@ enum Shape {
     /// The first member the value is of: by its JSON kind, and for a struct, the fields it needs and the literals it
     /// says.
     Union(Vec<(char, Shape)>),
+}
+
+/// What a field that narrows a member may be, where it is said.
+enum Narrowing {
+    One(Vec<Value>),
+    /// At most so many structs.
+    Filters {
+        most: usize,
+        /// Their fields said as literals, and what each may be.
+        fields: Vec<(String, Vec<Value>)>,
+        /// The field with what they compare with, and how long it may be, in UTF-16 units.
+        words: (String, usize),
+        /// The field and the literal by which those words are a pattern.
+        pattern: (String, Value),
+    },
+}
+
+impl Narrowing {
+    fn read(value: &Value) -> Narrowing {
+        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let size = |value: &Value| value.as_u64().unwrap_or_default() as usize;
+        match value.get("a").and_then(Value::as_object) {
+            Some(fields) => Narrowing::Filters {
+                most: size(&value["m"]),
+                fields: (fields.iter())
+                    .map(|(name, said)| (name.clone(), list(said)))
+                    .collect(),
+                words: (text(&value["s"][0]), size(&value["s"][1])),
+                pattern: (text(&value["p"][0]), value["p"][1].clone()),
+            },
+            None => Narrowing::One(list(&value["l"])),
+        }
+    }
+
+    /// Whether this client knows what `value` says, as the contract's own checks have it (`EventFilter`).
+    fn holds(&self, value: &Value) -> bool {
+        match self {
+            Narrowing::One(said) => said.contains(value),
+            Narrowing::Filters {
+                most,
+                fields,
+                words: (words, longest),
+                pattern: (by, pattern),
+            } => {
+                let filter = |one: &Value| {
+                    let known = |(name, said): &(String, Vec<Value>)| {
+                        one.get(name).is_some_and(|value| said.contains(value))
+                    };
+                    let Some(words) = one.get(words).and_then(Value::as_str) else {
+                        return false;
+                    };
+                    fields.iter().all(known)
+                        && says_something(words)
+                        && words.encode_utf16().count() <= *longest
+                        && (one.get(by) != Some(pattern) || is_pattern(words))
+                };
+                (value.as_array()).is_some_and(|all| all.len() <= *most && all.iter().all(filter))
+            }
+        }
+    }
+}
+
+/// Whether anything in it isn't white space, as JavaScript’s `\S` has it.
+fn says_something(words: &str) -> bool {
+    static SAID: OnceLock<regress::Regex> = OnceLock::new();
+    let said = SAID.get_or_init(|| regress::Regex::new(r"\S").expect("a pattern"));
+    said.find(words).is_some()
+}
+
+/// Whether it reads as one of JavaScript's patterns, in any case.
+fn is_pattern(words: &str) -> bool {
+    regress::Regex::with_flags(words, "i").is_ok()
 }
 
 /// A struct's fields, by name, in order.
@@ -54,7 +134,21 @@ fn shape_of(value: &Value) -> Shape {
     match value {
         Value::Number(at) => Shape::Struct(at.as_u64().unwrap_or_default() as usize),
         Value::Object(shape) => {
-            if let Some(each) = shape.get("a") {
+            if let Some(union) = shape.get("w") {
+                let narrowings = |fields: &Value| {
+                    (fields.as_object().into_iter().flatten())
+                        .map(|(name, how)| (name.clone(), Narrowing::read(how)))
+                        .collect()
+                };
+                Shape::Narrowed {
+                    union: Box::new(shape_of(union)),
+                    by: (shape.get("c").and_then(Value::as_object))
+                        .into_iter()
+                        .flatten()
+                        .map(|(tag, fields)| (tag.clone(), narrowings(fields)))
+                        .collect(),
+                }
+            } else if let Some(each) = shape.get("a") {
                 Shape::List(Box::new(shape_of(each)))
             } else if let Some(each) = shape.get("r") {
                 Shape::Record(Box::new(shape_of(each)))
@@ -264,6 +358,23 @@ fn decode(shapes: &Shapes, shape: &Shape, value: Value) -> Decoded {
                     key.clone(),
                     Value::String(fallback.clone()),
                 )]))),
+            }
+        }
+        Shape::Narrowed { union, by } => {
+            let Shape::Open { key, fallback, .. } = &**union else {
+                return decode(shapes, union, value);
+            };
+            let tag = value.get(key).and_then(Value::as_str);
+            let known = tag.and_then(|tag| by.get(tag)).is_none_or(|fields| {
+                fields.iter().all(|(name, how)| {
+                    // Undefined crosses the wire as null: it isn't narrowed by it.
+                    (value.get(name).filter(|said| !said.is_null()))
+                        .is_none_or(|said| how.holds(said))
+                })
+            });
+            match known {
+                true => decode(shapes, union, value),
+                false => Decoded::Value(json!({ (key): fallback })),
             }
         }
         Shape::Literals { said, fallback } => match value {
