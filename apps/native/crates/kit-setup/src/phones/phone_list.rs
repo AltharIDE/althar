@@ -314,6 +314,7 @@ impl RenderOnce for PhoneList {
                                         sub("stop"),
                                         words().kit.setup.phone_approval.stop,
                                     )
+                                    .track_focus(&stop_focus)
                                     .on_click(
                                         move |_, _, cx| {
                                             stopping.update(cx, |it, cx| {
