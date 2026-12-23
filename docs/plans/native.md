@@ -417,6 +417,14 @@ renderer stands in for a GPU here. Builds measured are the release profile;
 the specs drive a `test-hooks` build at the same optimisation, with the driver
 behind a Cargo feature a release never has.
 
+The functions the app runs from its start are laid side by side in the
+program, by a list recorded from its own runs
+(`apps/native/scripts/order/functions.txt`): what is written after it was
+recorded is strewn through the program, and 171 changes to the app's crates
+held 23 MB more on Linux with ten tasks open. So **`bun run order` is run in
+`apps/native` before each release**, on Linux, and what it writes committed;
+a package says so where the list is more than 50 changes old.
+
 Memory is a gate; times are reported nightly, as the repository keeps
 durations out of tests.
 
