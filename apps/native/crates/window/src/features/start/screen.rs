@@ -407,6 +407,7 @@ impl StartScreen {
     /// signing in again is named, as in Settings.
     fn runtimes(&self, agents: &[AgentStatus]) -> Vec<RuntimeEntry> {
         let again = self.accounts.signing_in().and_then(|flow| flow.again);
+        let home = workspace_name(false, None).name;
         agents
             .iter()
             .map(|agent| {
@@ -418,8 +419,8 @@ impl StartScreen {
                         .find(|one| Some(&one.id) == again.as_ref())
                         .map(|one| one.name.clone());
                     let id = SharedString::from(format!("signing-{}", agent.id));
-                    entry.detail =
-                        agent_sign_in(id, agent, &self.accounts, 1, account).map(Said::element);
+                    entry.detail = agent_sign_in(id, agent, &self.accounts, 1, account, &home)
+                        .map(Said::element);
                 }
                 entry
             })
