@@ -67,6 +67,9 @@ wrap_app! {
                 // A page in the background keeps its timers, as Electron's `backgroundThrottling: false` pages did.
                 "disable-background-timer-throttling",
                 "disable-renderer-backgrounding",
+                // A page that didn't answer waits for the person to load it again, as Electron's does: Chrome loads it
+                // again by itself, which took away the line saying so.
+                "disable-auto-reload",
             ] {
                 command_line.append_switch(Some(&CefString::from(switch)));
             }

@@ -1722,6 +1722,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    /// Whether a key was pressed since the last press of a pointer.
+    keyed_since_press: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -3131,6 +3133,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            keyed_since_press: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3513,6 +3516,43 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.prev(from.as_ref()) {
             self.focus(&handle, cx);
             self.reveal(handle.id, cx);
+        }
+    }
+
+    /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
+    /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
+    pub fn focus_next_in(
+        &mut self,
+        container: &FocusHandle,
+        backward: bool,
+        cx: &mut App,
+    ) -> bool {
+        if !self.focus_enabled {
+            return false;
+        }
+        let from = match backward {
+            true => self.tabs_from(|place| &place.after),
+            false => self.tabs_from(|place| &place.before),
+        };
+        let (mut at, mut first) = (from, None);
+        loop {
+            let stops = &mut self.rendered_frame.tab_stops;
+            let Some(handle) = (match backward {
+                true => stops.prev(at.as_ref()),
+                false => stops.next(at.as_ref()),
+            }) else {
+                return false;
+            };
+            if first == Some(handle.id) {
+                return false;
+            }
+            first = first.or(Some(handle.id));
+            if handle.id != container.id && container.contains(&handle, self) {
+                self.focus(&handle, cx);
+                self.reveal(handle.id, cx);
+                return true;
+            }
+            at = Some(handle.id);
         }
     }
 
@@ -4759,6 +4799,12 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
+    /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
+    pub fn focus_is_visible(&self) -> bool {
+        self.keyed_since_press
     }
 
     /// Returns whether the last input event came from a touch screen.
@@ -7837,7 +7883,13 @@ impl Window {
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
-        if self.last_input_modality != old_modality {
+        let was_keyed = self.keyed_since_press;
+        match &event {
+            PlatformInput::KeyDown(_) => self.keyed_since_press = true,
+            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
+            _ => {}
+        }
+        if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
             self.refresh();
         }
 
@@ -11915,6 +11967,20 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         assert_eq!(tab(window, false, cx), Some(handles[6].id));
+    }
+
+    #[gpui::test]
+    fn tab_inside_a_box_scrolls_nothing_it_passes(cx: &mut TestAppContext) {
+        let (window, handles, scroll) = rows(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.focus(&handles[0], cx);
+            // A box of one: round the window's others, and back to none but its own.
+            assert!(!window.focus_next_in(&handles[0], false, cx));
+            assert!(!window.focus_next_in(&handles[0], true, cx));
+            assert!(handles[0].is_focused(window));
+        })
+        .unwrap();
+        assert_eq!(scroll.offset().y, px(0.));
     }
 
     #[gpui::test]

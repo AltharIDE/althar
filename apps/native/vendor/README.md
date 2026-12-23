@@ -469,6 +469,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
     as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
     panel, which nobody has seen.
+102. **What has the focus shows it until the next press** (`gpui`). Its ring went with the first move of the mouse after a
+    key, as hover comes back; a browser's `:focus-visible` stays until a press. `Window::focus_is_visible` says so.
+103. **Tab goes round inside a box without scrolling what is outside it** (`gpui`). A dialog or a popover kept Tab in it by
+    going round the window's stops until one was inside, and since patch 97 each one passed was scrolled into view, so the
+    page behind moved. `Window::focus_next_in` finds the next one inside before the focus moves.
 
 ### What the patches don't do yet
 
