@@ -1648,6 +1648,15 @@ pub fn is_a_step(was: f32, now: f32) -> bool {
     (was - now).abs() < 64.
 }
 
+/// Draws again what goes by a size that is `now`, and `was` another or not known yet: before it is shown, or in the next
+/// frame where it only took a step ([`is_a_step`]).
+pub fn measured_anew(was: Option<f32>, now: f32, window: &mut gpui_kit::Window) {
+    match was.is_some_and(|was| is_a_step(was, now)) {
+        true => window.refresh(),
+        false => window.refresh_before_shown(),
+    }
+}
+
 /// An element of the tree being drawn: its node, and what the node doesn't keep.
 struct Part {
     node: u32,
