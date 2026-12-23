@@ -560,6 +560,26 @@ fn encode_restart_arguments(arguments: &[OsString]) -> OsString {
     OsString::from_wide(&encoded)
 }
 
+impl WindowsPlatform {
+    /// Asks where a new file goes, of one kind where there is one.
+    fn prompt_for_new(
+        &self,
+        directory: &Path,
+        suggested_name: Option<&str>,
+        kind: Option<PathKind>,
+    ) -> Receiver<Result<Option<PathBuf>>> {
+        let directory = directory.to_owned();
+        let suggested_name = suggested_name.map(|s| s.to_owned());
+        let owner = self
+            .find_current_active_window()
+            .and_then(|hwnd| self.window_from_hwnd(hwnd))
+            .map(|window| window.dialog_owner.clone());
+        crate::dialog::show_dialog(owner, &self.foreground_executor, move |window| {
+            file_save_dialog(directory, suggested_name, kind, Some(window))
+        })
+    }
+}
+
 impl Platform for WindowsPlatform {
     fn platform_info(&self) -> gpui::PlatformInfo {
         gpui::PlatformInfo {
@@ -836,15 +856,16 @@ impl Platform for WindowsPlatform {
         directory: &Path,
         suggested_name: Option<&str>,
     ) -> Receiver<Result<Option<PathBuf>>> {
-        let directory = directory.to_owned();
-        let suggested_name = suggested_name.map(|s| s.to_owned());
-        let owner = self
-            .find_current_active_window()
-            .and_then(|hwnd| self.window_from_hwnd(hwnd))
-            .map(|window| window.dialog_owner.clone());
-        crate::dialog::show_dialog(owner, &self.foreground_executor, move |window| {
-            file_save_dialog(directory, suggested_name, Some(window))
-        })
+        self.prompt_for_new(directory, suggested_name, None)
+    }
+
+    fn prompt_for_new_file(
+        &self,
+        directory: &Path,
+        suggested_name: Option<&str>,
+        kind: PathKind,
+    ) -> Receiver<Result<Option<PathBuf>>> {
+        self.prompt_for_new(directory, suggested_name, Some(kind))
     }
 
     fn can_select_mixed_files_and_dirs(&self) -> bool {
@@ -1694,6 +1715,16 @@ fn file_open_dialog(
             let prompt: &str = &prompt;
             folder_dialog.SetOkButtonLabel(&HSTRING::from(prompt))?;
         }
+        if let Some(title) = options.title {
+            let title: &str = &title;
+            folder_dialog.SetTitle(&HSTRING::from(title))?;
+        }
+        if let Some(folder) = options.directory.and_then(folder_item) {
+            folder_dialog
+                .SetFolder(&folder)
+                .context("failed to set dialog folder")
+                .log_err();
+        }
 
         if let Err(error) = folder_dialog.Show(window) {
             if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
@@ -1719,9 +1750,22 @@ fn file_open_dialog(
     Ok(Some(paths))
 }
 
+/// A folder as a dialog opens at it; none where it isn't there.
+fn folder_item(directory: PathBuf) -> Option<IShellItem> {
+    let full_path = directory
+        .canonicalize()
+        .context("failed to canonicalize directory")
+        .log_err()?;
+    let full_path = dunce::simplified(&full_path).display().to_string();
+    unsafe { SHCreateItemFromParsingName(&HSTRING::from(full_path), None) }
+        .context("failed to find dialog folder")
+        .log_err()
+}
+
 fn file_save_dialog(
     directory: PathBuf,
     suggested_name: Option<String>,
+    kind: Option<PathKind>,
     window: Option<HWND>,
 ) -> Result<Option<PathBuf>> {
     let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)? };
@@ -1753,10 +1797,22 @@ fn file_save_dialog(
     }
 
     unsafe {
-        dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
-            pszName: windows::core::w!("All files"),
-            pszSpec: windows::core::w!("*.*"),
-        }])?;
+        match &kind {
+            Some(kind) => {
+                let (name, extension): (&str, &str) = (&kind.name, &kind.extension);
+                let (name, extension) = (HSTRING::from(name), HSTRING::from(extension));
+                let spec = HSTRING::from(format!("*.{extension}"));
+                dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
+                    pszName: windows::core::PCWSTR(name.as_ptr()),
+                    pszSpec: windows::core::PCWSTR(spec.as_ptr()),
+                }])?;
+                dialog.SetDefaultExtension(&extension)?;
+            }
+            None => dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
+                pszName: windows::core::w!("All files"),
+                pszSpec: windows::core::w!("*.*"),
+            }])?,
+        }
         if let Err(error) = dialog.Show(window) {
             if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
                 return Ok(None);

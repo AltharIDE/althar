@@ -7,6 +7,8 @@ use althar_kit::foundations::keys::{chord, is_mac, keys};
 use althar_kit::foundations::vocabulary::ComputerPhase;
 use althar_kit_reads::shell::{ImageRef, ImageView};
 use althar_kit_thread::computer_use::{ComputerAnswer, ComputerAsk, ComputerLatest, ComputerUse};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
     App, Context, Entity, Image, ImageFormat, IntoElement as _, ObjectFit, Styled as _,
     StyledImage as _, Subscription, WeakEntity, img,
@@ -20,18 +22,30 @@ use crate::shared::computer::{Computer, computer};
 pub struct ComputerHere {
     card: ComputerCard,
     computer: Entity<Computer>,
-    /// Its last picture, to draw.
-    picture: Option<Arc<Image>>,
+    seen: Option<Seen>,
     _heard: Subscription,
 }
 
-fn picture_of(state: Option<&ComputerState>) -> Option<Arc<Image>> {
+/// The last thing seen: what is drawn of it, and its own bytes as an address, which it is saved by, as nothing is kept
+/// behind it.
+#[derive(Clone)]
+struct Seen {
+    picture: Arc<Image>,
+    address: SharedString,
+}
+
+fn seen_in(state: Option<&ComputerState>) -> Option<Seen> {
     let seen = state?.preview.as_ref()?;
-    let format = match seen.mime_type.as_str() {
-        "image/jpeg" => ImageFormat::Jpeg,
-        _ => ImageFormat::Png,
+    let (format, kind) = match seen.mime_type.as_str() {
+        "image/jpeg" => (ImageFormat::Jpeg, "jpeg"),
+        _ => (ImageFormat::Png, "png"),
     };
-    Some(Arc::new(Image::from_bytes(format, seen.file.to_vec())))
+    let bytes = seen.file.to_vec();
+    let address = format!("data:image/{kind};base64,{}", STANDARD.encode(&bytes));
+    Some(Seen {
+        picture: Arc::new(Image::from_bytes(format, bytes)),
+        address: address.into(),
+    })
 }
 
 impl ComputerHere {
@@ -45,7 +59,7 @@ impl ComputerHere {
             }
         });
         Some(ComputerHere {
-            picture: picture_of(card.state()),
+            seen: seen_in(card.state()),
             card,
             computer,
             _heard: heard,
@@ -59,7 +73,7 @@ impl ComputerHere {
     fn heard(&mut self, state: &ComputerState) -> bool {
         let mine = self.card.heard(state);
         if mine {
-            self.picture = picture_of(self.card.state());
+            self.seen = seen_in(self.card.state());
         }
         mine
     }
@@ -120,13 +134,14 @@ impl ComputerHere {
                 allow: *allow,
             });
         }
-        if let (Some(of), Some(picture)) = (self.card.seen(), self.picture.clone()) {
+        if let (Some(of), Some(seen)) = (self.card.seen(), self.seen.clone()) {
             card = card.latest(ComputerLatest {
                 of: of.to_owned().into(),
                 image: ImageRef {
                     name: of.to_owned().into(),
+                    original: Some(seen.address),
                     view: Some(ImageView::new(move |_, _| {
-                        img(picture.clone())
+                        img(seen.picture.clone())
                             .size_full()
                             .object_fit(ObjectFit::Contain)
                             .into_any_element()
@@ -146,5 +161,34 @@ impl ComputerHere {
             card = card.stop_keys(chord(&[keys().shift, keys().r#mod, "Esc"]));
         }
         Some(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_client::computer;
+
+    use super::*;
+
+    #[test]
+    fn the_last_thing_seen_is_saved_by_its_own_bytes() {
+        let state = ComputerState {
+            task_id: "tsk_1".into(),
+            thread_id: "thr_1".into(),
+            title: "Check the page".into(),
+            phase: computer::Phase::Active,
+            windows: Vec::new(),
+            desktop: false,
+            foreground: false,
+            action: String::new(),
+            request: None,
+            preview: Some(computer::Seen {
+                file: b"hello".to_vec().into(),
+                mime_type: "image/jpeg".into(),
+            }),
+        };
+        let seen = seen_in(Some(&state)).unwrap();
+        assert_eq!(seen.address.as_ref(), "data:image/jpeg;base64,aGVsbG8=");
+        assert!(seen_in(None).is_none());
     }
 }

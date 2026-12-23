@@ -67,7 +67,11 @@ pub fn watch(
     let _ = HEARS.set(Box::new(move |name, ended| {
         said(&log, name, ended);
         if gone_badly(ended.reason) && !quitting() {
-            let process = if name == RUNTIME { "runtime" } else { "utility" };
+            let process = if name == RUNTIME {
+                "runtime"
+            } else {
+                "utility"
+            };
             reports.gone(process, ended.reason, ended.code);
         }
     }));
@@ -144,7 +148,8 @@ mod tests {
             "{text}"
         );
         assert!(
-            lines[1].contains("level=ERROR") && lines[1].ends_with("reason=abnormal-exit exitCode=7"),
+            lines[1].contains("level=ERROR")
+                && lines[1].ends_with("reason=abnormal-exit exitCode=7"),
             "{text}"
         );
     }
