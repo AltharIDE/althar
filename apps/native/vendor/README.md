@@ -683,6 +683,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
     on the main thread alone.
+158. **A grid item's baseline is where it is at its columns' width** (`taffy`). It was measured at its least width before
+    any column was sized, and never again: a name that may break anywhere wrapped to a line a letter there, and what
+    stood beside it by its baseline was set by the last of them.
 
 ### What the patches don't do yet
 
