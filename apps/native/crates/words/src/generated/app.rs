@@ -8956,6 +8956,14 @@ pub struct AppProjectsPageViewEngine {
     pub checksum: &'static str,
     pub disk: &'static str,
     pub start: &'static str,
+    pub(crate) downloading: fn(f64) -> String,
+    pub unpacking: &'static str,
+}
+impl AppProjectsPageViewEngine {
+    /// Where something waits for it the first time, how much of it has come, from 0 to 100; then, all of it here, its unpacking.
+    pub fn downloading(&self, percent: f64) -> String {
+        crate::js::Whole::whole((self.downloading)(percent))
+    }
 }
 
 /// `app.projects.pageTab`
@@ -11011,6 +11019,8 @@ pub struct AppShared {
 #[derive(Clone, Copy)]
 pub struct AppSharedClient {
     pub no_answer: &'static str,
+    /// The same, where the disk Althar keeps everything on has no room left.
+    pub disk_full: &'static str,
     pub changed_workspace: &'static str,
     pub cancelled: &'static str,
 }
