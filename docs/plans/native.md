@@ -642,7 +642,7 @@ kit's words until the kit's dialog is ported, the in-tray notice once), draws
 the mark for the panel's shade, and starts in the background when opened at
 login. `desktop.ts` and `desktopChrome.ts` are ported, but the window keeps
 the system's frame until the kit's `WindowButtons` and `TitleBar` are. A draft
-link's task goes into its project's composer, text zoom steps as Chromium's,
+link's task goes into its project's composer, text zoom steps as the View menu's in Electron,
 and a Mac's Dock shows the chosen icon and the waiting count. Not yet: the
 edge's screen in the sheet (it comes in through `Edge::draw_with`) and the
 sheet beside the mark, the island round a Mac's notch (the GPUI patch it needs
