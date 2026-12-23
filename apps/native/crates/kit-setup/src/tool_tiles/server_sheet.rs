@@ -19,14 +19,14 @@ use althar_kit::{
     observe::Observe as _,
     primitives::{
         Button, ButtonSize, ButtonVariant, Dialog, HeadingLevel, Path, Pressable, Problem,
-        Skeleton, SkeletonShape, Tooltip, VisuallyHidden,
+        Skeleton, SkeletonShape, Tooltip, VisuallyHidden, provided,
     },
 };
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
-    div,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 use super::{
@@ -59,6 +59,10 @@ fn has(state: ToolFileState) -> bool {
         ToolFileState::Yours | ToolFileState::Copied | ToolFileState::Differs
     )
 }
+
+/// Given to a sheet its tiles no longer show: it draws only its dialog, closed, so that one taken away as it asked
+/// leaves its copy fading, as the web's `Dialog` does as it unmounts.
+pub(super) struct SheetGone;
 
 /// A server opened out: what it runs, who gets it, which projects, each agent's own file, and removing it.
 #[derive(IntoElement)]
@@ -217,8 +221,16 @@ impl RenderOnce for ServerSheet {
             &words().kit.setup.tool_words,
         );
         let id = self.id.clone();
-        let asking = window.use_keyed_state((id.clone(), "asking"), cx, |_, _| false);
+        // Whether it asks to remove it; nothing until it has, so that there is no dialog to leave.
+        let asking = window.use_keyed_state((id.clone(), "asking"), cx, |_, _| None::<bool>);
+        let gone = provided::<SheetGone>().is_some();
+        if gone {
+            asking.update(cx, |asked, _| *asked = asked.map(|_| false));
+        }
         let asked = *asking.read(cx);
+        if gone && asked.is_none() {
+            return div().absolute().into_any_element();
+        }
         let server = self.server;
         let agents = self.agents;
         let name_of = |agent: &str| -> SharedString {
@@ -402,7 +414,7 @@ impl RenderOnce for ServerSheet {
                 RemoveAction::new((id.clone(), "remove"), t.remove)
                     .on_click(move |_, cx| {
                         asking.update(cx, |asking, cx| {
-                            *asking = true;
+                            *asking = Some(true);
                             cx.notify();
                         })
                     })
@@ -436,12 +448,14 @@ impl RenderOnce for ServerSheet {
             None => div().id((id.clone(), "opened")),
         });
         opened = opened.element(drill);
-        if asked && let Some(on_remove) = self.on_remove.clone() {
+        if let Some(open) = asked
+            && let Some(on_remove) = self.on_remove.clone()
+        {
             let close = {
                 let asking = asking.clone();
                 move |cx: &mut App| {
                     asking.update(cx, |asking, cx| {
-                        *asking = false;
+                        *asking = Some(false);
                         cx.notify();
                     })
                 }
@@ -462,6 +476,7 @@ impl RenderOnce for ServerSheet {
                 t.remove_title(&server.name),
                 move |_, cx| close(cx),
             )
+            .open(open)
             .holding(self.removing)
             .actions([cancel.into_any_element(), confirm.into_any_element()]);
             if !names.is_empty() {
@@ -473,9 +488,17 @@ impl RenderOnce for ServerSheet {
                 Some(error) => dialog.child(Problem::new((id.clone(), "remove-error"), error)),
                 None => dialog.child(div()),
             };
+            if gone {
+                // Under the ids it was drawn under, so that it is the same dialog.
+                return El::new()
+                    .style("position", "absolute")
+                    .on(div().id((id.clone(), "opened")))
+                    .element(dialog)
+                    .into_any_element();
+            }
             opened = opened.element(dialog);
         }
-        opened
+        opened.into_any_element()
     }
 }
 

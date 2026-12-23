@@ -30,6 +30,7 @@ use gpui_kit::{
 
 use super::{
     STYLES,
+    server_sheet::SheetGone,
     starters::server_starters,
     tool_parts::{
         AddTile, StarterTile, TileGrid, TileLine, TileTone, TilesFailed, TilesKind, TilesLoading,
@@ -370,13 +371,22 @@ impl ServerTiles {
             .as_ref()
             .and(open_id.as_ref())
             .and_then(|open| self.servers.iter().find(|one| &one.id == open));
+        // The server last opened, whose sheet may have been asking something as it went.
+        let last = window.use_keyed_state((id.clone(), "last-opened"), cx, |_, _| None);
+        let back: Do = {
+            let set_open = set_open.clone();
+            Rc::new(move |window, cx| set_open(None, window, cx))
+        };
         if let (Some(server), Some(sheet)) = (opened, &self.sheet) {
-            let back: Do = {
-                let set_open = set_open.clone();
-                Rc::new(move |window, cx| set_open(None, window, cx))
-            };
+            last.update(cx, |last, _| *last = Some(server.clone()));
             return root.element(sheet(server, back)).into_any_element();
         }
+        let root = match (last.read(cx).clone(), &self.sheet) {
+            (Some(server), Some(sheet)) => {
+                root.element(Provide::new(Rc::new(SheetGone), sheet(&server, back)))
+            }
+            _ => root,
+        };
         if showing_changes {
             let back: Do = Rc::new(move |_, cx| set_changes(false, cx));
             return root
@@ -962,4 +972,70 @@ fn changes_view(
                 .on_back(move |_, window, cx| back(window, cx))
                 .child(list),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::IntoElement as _;
+
+    use super::{ServerTileModel, ServerTiles, ToolSyncModel};
+    use crate::{
+        harness::{after, app, frame, named, open, painted, press},
+        tool_tiles::ServerSheet,
+    };
+
+    /// Removing a server takes its sheet away as it asks, and the dialog with it: it leaves a copy fading, which
+    /// answers nothing, and then nothing.
+    #[test]
+    fn a_dialog_taken_away_with_its_sheet_leaves_a_copy_fading() {
+        let figma: ServerTileModel = serde_json::from_value(serde_json::json!({
+            "id": "figma", "name": "figma", "runs": "figma", "roles": [], "offIn": [],
+            "repository": null, "here": {}, "signIn": {}, "failed": null,
+        }))
+        .unwrap();
+        let servers = Rc::new(RefCell::new(vec![figma]));
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let removes = servers.clone();
+            let sync = ToolSyncModel {
+                on: false,
+                targets: Vec::new(),
+                changes: None,
+                errors: None,
+            };
+            ServerTiles::new(
+                "servers",
+                servers.borrow().clone(),
+                Vec::new(),
+                Vec::new(),
+                sync,
+            )
+            .default_open(Some("figma".into()))
+            .sheet(move |server, _| {
+                let removes = removes.clone();
+                ServerSheet::new("sheet", server.clone(), Vec::new(), Vec::new(), false, None)
+                    .on_remove(move |window, _| {
+                        removes.borrow_mut().clear();
+                        window.refresh();
+                    })
+                    .into_any_element()
+            })
+            .into_any_element()
+        });
+        let button = gpui_kit::Role::Button;
+        press("Remove…", cx);
+        after(Duration::from_millis(400), cx);
+        press("Remove", cx);
+        after(Duration::from_millis(40), cx);
+        assert!(painted(cx).contains("Remove figma?"));
+        assert!(
+            named(cx, button, "Remove").is_none(),
+            "the copy answers nothing"
+        );
+        after(Duration::from_millis(200), cx);
+        frame(cx);
+        assert!(!painted(cx).contains("Remove figma?"));
+    }
 }
