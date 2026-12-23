@@ -1,0 +1,7 @@
+dialog "remove kestrel from althar?"
+heading "remove kestrel from althar?" level=2
+list
+listitem
+text "its conversation and tasks go until you add its folder again its folders stay"
+button "cancel" focused
+button "remove project"

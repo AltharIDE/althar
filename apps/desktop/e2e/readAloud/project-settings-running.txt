@@ -1,0 +1,74 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+heading "kestrel" level=1
+button "kestrel"
+banner "kestrel"
+text "nothing running"
+radiogroup "view"
+radio "tasks" on=false
+radio "artifacts" on=false
+radio "automations" on=false
+radio "settings" on=true
+button "main" expanded=false opens=dialog
+button "run" expanded=false opens=dialog
+button "more" expanded=false opens=menu
+navigation "project settings"
+list
+listitem
+button "general"
+listitem
+button "code and issues"
+list
+listitem
+button "tasks"
+listitem
+button "rules"
+listitem
+button "running" focused
+list
+listitem
+button "instructions"
+listitem
+button "notes"
+button "remove from althar…"
+region "running"
+heading "running" level=2
+region "what run starts"
+heading "what run starts" level=3
+button "about what run starts"
+button "add"
+list "what run starts"
+listitem
+text "npm run dev run worked out"
+button "change npm run dev"
+button "take out npm run dev"
+region "setup and teardown"
+heading "setup and teardown" level=3
+button "about setup and teardown"
+list "setup and teardown"
+listitem
+button "kestrel nothing to set up"
+region "where its work goes"
+heading "where its work goes" level=3
+text "worktrees made with its first task"
+button "change"
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"

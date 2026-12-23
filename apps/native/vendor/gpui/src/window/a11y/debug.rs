@@ -122,6 +122,11 @@ impl A11yDebug {
 
     /// Serialize the last tree update to a readable JSON string. Node ids are
     /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn last_tree(&self) -> Option<TreeUpdate> {
+        self.last_tree_update.clone()
+    }
+
     pub(crate) fn to_json(&self) -> Option<String> {
         let update = self.last_tree_update.as_ref()?;
 
