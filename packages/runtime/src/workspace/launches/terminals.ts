@@ -9,6 +9,7 @@ import { Background } from '../../kit/background/background'
 import { RuntimeConfig } from '../../store/instance/config'
 import { NotFound } from '../../kit/errors/errors'
 import { Launches } from './launches'
+import { programsIn } from './shellsPrograms'
 import { Live } from '../../store/instance/live'
 import type { AssignedTerminal, WorkerTerminal } from '../../store/plans/workerExecution'
 
@@ -23,7 +24,8 @@ import type { AssignedTerminal, WorkerTerminal } from '../../store/plans/workerE
  * window that can't keep up holds the shell (the pty is paused), as an
  * editor's does, rather than Althar keeping all it printed. What runs in
  * front of the shell is read every second, for its name and to say that
- * closing it stops something. None outlives Althar: each is stopped as the
+ * closing it stops something; on Windows, where no pseudo-terminal says it, it
+ * is found among the processes once the terminal has moved (`shellsPrograms`). None outlives Althar: each is stopped as the
  * runtime stops, and a shell that ends well is gone, as it is in an editor.
  */
 
@@ -70,9 +72,15 @@ export interface PtyOptions {
 /** Starts a shell in a pseudo-terminal: node-pty's, or a test's own. */
 export class PtySpawner extends Context.Service<
   PtySpawner,
-  { readonly spawn: (file: string, args: ReadonlyArray<string>, options: PtyOptions) => Pty }
+  {
+    readonly spawn: (file: string, args: ReadonlyArray<string>, options: PtyOptions) => Pty
+    /** What each shell runs, by its PID, where its pseudo-terminal can't say; null where it couldn't be read. */
+    readonly programsIn?: (shells: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, string> | null>
+  }
 >()('@althar/runtime/PtySpawner') {
-  static readonly node: Layer.Layer<PtySpawner> = Layer.sync(PtySpawner, () => PtySpawner.of({ spawn: nodeSpawn }))
+  static readonly node: Layer.Layer<PtySpawner> = Layer.sync(PtySpawner, () =>
+    PtySpawner.of({ spawn: nodeSpawn, ...(process.platform === 'win32' ? { programsIn } : {}) }),
+  )
 }
 
 interface NodePty {
@@ -159,6 +167,8 @@ export const KEPT = 1_000_000
 /** How long what a terminal prints is gathered before it goes, and how much goes at once at most. */
 const GATHER_MS = 4
 const GATHER_MOST = 64 * 1024
+/** How many looks a terminal that never stops printing goes before its shell's program is read all the same. */
+const LOOKS = 5
 /** How many pieces wait for a window before its terminal is held. */
 const WAITING = 16
 
@@ -175,6 +185,19 @@ export const keptOf = (pieces: Array<string>, size: number, most: number = KEPT)
     pieces[0] = kept
   }
   return total
+}
+
+/** Says a terminal moved, so what runs in it may be another program. */
+const move = (term: Terminal) => {
+  term.moved = { still: false, looks: term.moved?.looks ?? 0 }
+}
+
+/** Whether what a terminal runs is to be read now: once it moved and is still again, or has gone on for long. */
+const isDue = (term: Terminal): boolean => {
+  if (term.exited !== null || term.moved === null || term.pty.pid === 0) return false
+  if (term.moved.still || term.moved.looks >= LOOKS) return true
+  term.moved = { still: true, looks: term.moved.looks + 1 }
+  return false
 }
 
 interface Listener {
@@ -202,6 +225,8 @@ interface Terminal {
   held: number
   paused: boolean
   front: string
+  /** It printed or was typed to since what runs in it was last looked for: null where neither, else for how many looks. */
+  moved: { still: boolean; looks: number } | null
   exited: { readonly code: number } | null
 }
 
@@ -385,11 +410,16 @@ export class Terminals extends Context.Service<
         '1 second',
         Effect.gen(function* () {
           const changed = new Set<string>()
+          // Read only where one moved: it starts a program of Windows', too much to do at every look.
+          const due = spawner.programsIn === undefined ? [] : [...terminals.values()].filter(isDue)
+          for (const term of due) term.moved = null
+          const programs = due.length === 0 ? null : yield* spawner.programsIn!(due.map((term) => term.pty.pid))
           for (const term of terminals.values()) {
             if (term.exited !== null) continue
             let front = term.front
             try {
-              front = term.pty.process
+              if (spawner.programsIn === undefined || term.pty.pid === 0) front = term.pty.process
+              else if (programs !== null && due.includes(term)) front = programs.get(term.pty.pid) ?? ''
             } catch {
               // Ended in between; its exit says so.
             }
@@ -459,11 +489,13 @@ export class Terminals extends Context.Service<
             held: 0,
             paused: false,
             front: '',
+            moved: null,
             exited: null,
           }
           terminals.set(term.id, term)
           pty.onData((data) => {
             if (terminals.get(term.id) !== term) return
+            move(term)
             term.pending += data
             if (term.pending.length >= GATHER_MOST) flush(term)
             else if (!term.gathering) {
@@ -567,7 +599,9 @@ export class Terminals extends Context.Service<
         write: (id, data) =>
           Effect.flatMap(live_(id), (term) =>
             Effect.sync(() => {
-              if (term.exited === null) term.pty.write(data)
+              if (term.exited !== null) return
+              move(term)
+              term.pty.write(data)
             }),
           ),
         resize: (id, cols, rows) =>

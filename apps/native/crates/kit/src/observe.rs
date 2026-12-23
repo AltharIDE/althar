@@ -413,6 +413,26 @@ pub fn styled_part(
     }
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    /// How many frames the frame being drawn asked for by a script's own motion ([`moves_by_script`]).
+    static BY_SCRIPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Told as a part asks for its next frame, where a script of its own moves it on the web (frame after frame of
+/// `requestAnimationFrame`), not an animation of the page's: Storybook waits for the page's alone before it forces a
+/// story's states. Nothing, unless the gallery is reading.
+pub fn moves_by_script() {
+    #[cfg(feature = "test-support")]
+    BY_SCRIPT.set(BY_SCRIPT.get() + 1);
+}
+
+/// How many of the frames asked for since the last call were scripts' own.
+#[cfg(feature = "test-support")]
+pub fn asked_by_script() -> usize {
+    BY_SCRIPT.take()
+}
+
 /// What a browser draws beside the page's words that is no text of the page (a list item's `::marker`): its lines are
 /// painted and kept as any other's ([`painted_text`]), and left out of the page's own ([`page_text`]), as the web's
 /// capture reads text nodes alone. Itself, unless the gallery is reading.
@@ -463,6 +483,35 @@ pub fn still_copy(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
     #[cfg(not(feature = "test-support"))]
     {
         element
+    }
+}
+
+/// Where something stands that may be drawn above the page (a card on its way to its lane): the gallery records it as in
+/// what it stands in, as the web's element is.
+#[derive(Clone, Default)]
+pub struct Standing {
+    #[cfg(feature = "test-support")]
+    within: std::rc::Rc<std::cell::RefCell<Option<recording::Within>>>,
+}
+
+impl Standing {
+    /// `element`, recorded where it was last said to stand ([`Standing::here`]). Itself, unless the gallery is reading.
+    pub fn of(&self, element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+        #[cfg(feature = "test-support")]
+        {
+            use gpui_kit::IntoElement as _;
+            recording::Travelling(element, self.within.clone()).into_any_element()
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            element
+        }
+    }
+
+    /// It stands in what is drawn now, though it is drawn after.
+    pub fn here(&self) {
+        #[cfg(feature = "test-support")]
+        self.within.replace(Some(recording::within()));
     }
 }
 
@@ -1135,6 +1184,76 @@ mod recording {
         }
     }
 
+    /// What is being drawn, in the tree and in the engine's.
+    pub(super) type Within = (Vec<Above>, Vec<usize>);
+
+    pub(super) fn within() -> Within {
+        let above = ABOVE.with(|stack| stack.borrow().clone());
+        (above, DOM_STACK.with(|stack| stack.borrow().clone()))
+    }
+
+    /// An element that may be drawn later than what it stands in ([`super::Standing`]).
+    pub struct Travelling(
+        pub(super) gpui_kit::AnyElement,
+        pub(super) std::rc::Rc<RefCell<Option<Within>>>,
+    );
+
+    impl Element for Travelling {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.0.request_layout(window, cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let Some((above, dom)) = self.1.take() else {
+                self.0.prepaint(window, cx);
+                return;
+            };
+            let above = ABOVE.replace(above);
+            let dom = DOM_STACK.replace(dom);
+            self.0.prepaint(window, cx);
+            ABOVE.set(above);
+            DOM_STACK.set(dom);
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            self.0.paint(window, cx);
+        }
+    }
+
     /// Moves the lines the window painted since the last call into the frame's; how many the frame has then.
     fn take_lines(window: &mut Window) -> usize {
         let painted = window.take_painted_text();
@@ -1563,7 +1682,8 @@ mod recording {
                 }
                 Some(Recorded::Dom(index)) => {
                     let start = take_lines(window);
-                    paint(window);
+                    // Its opacity is for what is recorded round it to read, where that is.
+                    inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx);
                     let end = take_lines(window);
                     FRAMES.with(|frames| {
                         if let Some(dom) = frames

@@ -23,7 +23,7 @@ use althar_kit::{
     observe::Observe as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Kbd, LiveDot,
-        Popover, Pressable, Reveal, Revealed, over_page,
+        Popover, Pressable, Reveal, Revealed,
     },
 };
 use althar_words::words;
@@ -558,12 +558,11 @@ impl IntoEl for AsidePill {
                 .role(Role::TabList)
                 .aria_label(t.label))
             .observed()
-            // The strip floats over the conversation, so what passes under its buttons isn't pointed at with them.
-            .element(over_page(pop));
+            .element(pop);
         if open.is_some() {
             let on_pick = self.on_pick.clone();
             let back_id: ElementId = (id.clone(), "back").into();
-            tabs = tabs.element(over_page(lazy(move |window, cx| {
+            tabs = tabs.element(lazy(move |window, cx| {
                 let t = words().kit.thread.aside_pill;
                 let forced = forced::take(Kind::new("button"));
                 let mut pressable = Pressable::new(back_id.clone(), t.coordinator.into(), forced);
@@ -577,7 +576,7 @@ impl IntoEl for AsidePill {
                     .observed()
                     .glyph(Icon::new(IconName::ChevronL).size(12.))
                     .text(t.coordinator)
-            })));
+            }));
         }
         let mut strip = el(&STYLES, "strip")
             .attr("data-conversation-bar", "true")
@@ -585,12 +584,12 @@ impl IntoEl for AsidePill {
             .child(tabs);
         if let (Some(open), Some(on_clear)) = (&open, self.on_clear.clone()) {
             let which = open.id.clone();
-            strip = strip.element(over_page(
+            strip = strip.element(
                 IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
                     .dressed(|button| button.class(&STYLES, "float"))
                     .size(IconButtonSize::Small)
                     .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
-            ));
+            );
         }
         let on_new = self.on_new.clone();
         let mut add = IconButton::new((id.clone(), "add"), IconName::Plus, t.add)
@@ -601,7 +600,7 @@ impl IntoEl for AsidePill {
         if let Some(keys) = self.new_kbd.clone() {
             add = add.kbd(keys);
         }
-        strip.element(over_page(add))
+        strip.element(add)
     }
 }
 

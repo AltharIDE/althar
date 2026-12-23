@@ -607,7 +607,8 @@ const compareMotion = (web: Motion | null, native: Motion | null, nodes: readonl
         const apart = name === 'rotate' ? Math.abs(((one - two + 540) % 360) - 180) : Math.abs(one - two)
         const rests = ours && theirs && (name === 'width' || name === 'height') ? theirs.last - ours.last : 0
         const sameWay = Math.abs(rests) <= motionRest + rounding && Math.abs(two - one - rests) <= slack
-        if (apart > slack && !sameWay) off.push(`${name} ${value(one)} → ${value(two)} (±${value(slack)})`)
+        // Values the slack apart to the digit are within it: their difference carries a float's own error.
+        if (apart > slack + 1e-9 && !sameWay) off.push(`${name} ${value(one)} → ${value(two)} (±${value(slack)})`)
         if (name === 'rotate' || !ours || !theirs || web.settled === false) continue
         const past = one - ours.last
         if ((ours.first - ours.last) * past < 0 && Math.abs(past) > floor) {

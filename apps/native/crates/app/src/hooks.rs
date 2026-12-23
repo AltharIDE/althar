@@ -81,6 +81,7 @@
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
 //! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
+//! - `say <words> <ms>`: the agent of the task on show says so many words, one more each `ms` (said.rs);
 //! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
 //! - `online true`, `online false`: the computer's connection, as if it were there or gone;
@@ -109,6 +110,7 @@
 //! - `words watch <word>`, `words seen`: each line painted on any frame since that held the word;
 //! - `dock`: the picture last put on the Dock;
 //! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
+//! - `fault`: a fault of the app's own, which ends it, unanswered: it reads what isn't there;
 //! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one.
 //!
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
@@ -117,6 +119,7 @@ mod app;
 mod back;
 mod hand;
 mod hold;
+mod said;
 mod served;
 mod timed;
 mod watch;
@@ -415,6 +418,9 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    if let Some(at) = hand::clicks_at(line) {
+        return said(hand::click(at, window, cx));
+    }
     if line.starts_with("click ") {
         timed::pressed();
     }
@@ -726,6 +732,7 @@ async fn run(
             });
             Ok(json!({}))
         }
+        ["fault"] => watch::fault(),
         ["panic", ..] => {
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
@@ -766,6 +773,10 @@ async fn run(
             Ok(json!({}))
         }
         ["took"] => Ok(timed::took()),
+        ["say", count, every] => match (count.parse(), every.parse()) {
+            (Ok(count), Ok(every)) => said::say(count, every, view, cx).await,
+            _ => Err("how many words, and how many ms apart".to_owned()),
+        },
         ["watched", ..] => {
             let label = line.trim().trim_start_matches("watched ");
             let seen = WATCHED.lock().ok();

@@ -2086,7 +2086,9 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         assert!(Instant::now() < by, "its page stayed open");
         std::thread::sleep(Duration::from_millis(50));
     }
-    // And opens again with the next.
+    // Opened ahead of one that is coming, it draws in the page that is there.
+    diagrams.ready();
+    assert!(diagrams.is_open() && web.pages() == 1);
     assert!(diagrams.draw("graph LR\n  A --> B", &colours).is_ok());
     web.stop();
 }
@@ -5184,4 +5186,77 @@ fn a_canvas_whose_load_failed_isnt_seen_until_it_loads() {
     assert_eq!(loads.recv_timeout(WAIT), Ok(200));
     assert_eq!(sees.recv_timeout(WAIT), Ok(()), "loaded, it is");
     web.close(page);
+}
+
+/// The specs read what a page shows over Chromium's own debugging, on the port they give the app: in a test of its own
+/// process, which alone has the port in its environment.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn the_specs_reach_a_page_on_their_port() {
+    const PORT: &str = "ALTHAR_WEB_DEVTOOLS_PORT";
+    let Ok(port) = std::env::var(PORT) else {
+        let (free, port) = listener();
+        drop(free);
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "the_specs_reach_a_page_on_their_port",
+                "--nocapture",
+            ])
+            .env(PORT, port.to_string())
+            .status()
+            .unwrap();
+        assert!(ran.success(), "with a port: {ran}");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("port", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><head><title>Found by its port</title></head><body>Here</body></html>");
+    let (tell, events) = mpsc::channel();
+    web.open(
+        Opening {
+            url,
+            width: 400,
+            height: 300,
+            scale: 1.0,
+            purpose: Purpose::Beside,
+            profile: Some("a-task".into()),
+            listening: Vec::new(),
+            allowed: Vec::new(),
+        },
+        move |event| {
+            let _ = tell.send(event);
+        },
+    )
+    .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let asked = || -> std::io::Result<String> {
+        use std::io::{Read as _, Write as _};
+        let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        write!(
+            stream,
+            "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut said = Vec::new();
+        // Chromium may leave the connection open: what it said until then is all of it.
+        let _ = stream.read_to_end(&mut said);
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    };
+    let deadline = Instant::now() + WAIT;
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        last = asked().unwrap_or_else(|why| why.to_string());
+        if last.contains("Found by its port") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let log = std::fs::read_to_string(cache.path().join("cef.log"));
+    panic!("no page on port {port}: {last}\ncef.log: {log:?}");
 }

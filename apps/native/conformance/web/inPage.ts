@@ -952,13 +952,38 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     return box.right - (Number.parseFloat(own.borderRightWidth) + Number.parseFloat(own.paddingRight)) * scaleOf(block)
   }
 
+  const clampOf = (block: Element) => {
+    const clamp = Number.parseInt((style(block) as any).webkitLineClamp, 10)
+    return clamp > 0 ? clamp : 0
+  }
+  // A clamp counts the lines of the blocks in it too: where it is on one round them, the last it keeps, and those past it.
+  const around = new Map<Element, { readonly lines: Building[]; hidden: boolean }>()
+  for (const block of new Set([...blocks.keys(), ...hiddenBelow])) {
+    if (!(block instanceof Element) || clampOf(block) > 0) continue
+    let holder = block.parentElement
+    while (holder && (clampOf(holder) === 0 || style(holder).overflowY === 'visible')) holder = holder.parentElement
+    if (holder === null) continue
+    const held = around.get(holder) ?? { lines: [], hidden: false }
+    held.lines.push(...(blocks.get(block) ?? []))
+    held.hidden ||= hiddenBelow.has(block)
+    around.set(holder, held)
+  }
+  const cutByHolder = new Set<Building>()
+  const pastHolder = new Set<Building>()
+  for (const [holder, { lines, hidden }] of around) {
+    const clamp = clampOf(holder)
+    if (lines.length < clamp || (lines.length === clamp && !hidden)) continue
+    cutByHolder.add(lines[clamp - 1]!)
+    for (const line of lines.slice(clamp)) pastHolder.add(line)
+  }
+
   const out: Line[] = []
   for (const [block, lines] of blocks) {
     const own = block instanceof Element ? style(block) : null
-    const clamp = own ? Number.parseInt((own as any).webkitLineClamp, 10) : Number.NaN
-    const clamped = !Number.isNaN(clamp) && clamp > 0 && (lines.length > clamp || (lines.length === clamp && hiddenBelow.has(block)))
+    const clamp = block instanceof Element ? clampOf(block) : 0
+    const clamped = clamp > 0 && (lines.length > clamp || (lines.length === clamp && hiddenBelow.has(block)))
     const overflowing = own?.textOverflow === 'ellipsis' && own.overflowX !== 'visible'
-    const kept = clamped ? lines.slice(0, clamp) : lines
+    const kept = (clamped ? lines.slice(0, clamp) : lines).filter((line) => !pastHolder.has(line))
     kept.forEach((line, index) => {
       const text = line.pieces
         .map((piece) => piece.text)
@@ -966,8 +991,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
         .replace(/\s+/g, ' ')
         .trim()
       if (text === '') return
-      const right = own && (clamped || overflowing) ? contentRight(block as Element) : Infinity
-      const lastClamped = clamped && index === kept.length - 1
+      const lastClamped = (clamped && index === kept.length - 1) || cutByHolder.has(line)
+      const right = own && (clamped || overflowing || lastClamped) ? contentRight(block as Element) : Infinity
       if (own && ((overflowing && line.box.right > right + 0.05) || lastClamped)) {
         const ellipsis = ellipsisWidth(block as Element)
         out.push(cut(line, right - ellipsis, ellipsis))

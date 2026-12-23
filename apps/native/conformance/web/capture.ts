@@ -49,6 +49,7 @@ import {
   roundBox,
   union,
 } from '../compare/case'
+import held from '../held.json'
 import { ariaRole, meaningful, ranged, type State, valued } from '../compare/roles'
 import {
   blurWindow,
@@ -71,7 +72,7 @@ import {
   windowBehind,
 } from './inPage'
 import { motionFile, motionPlan } from './motion'
-import { motionFinished, motionItems, unmarkMotion, virtualClock } from './motionInPage'
+import { motionFinished, motionItems, motionPlayed, unmarkMotion, virtualClock } from './motionInPage'
 import { holdFocusForScript, inputs, runScript, scriptOf, withoutPlay } from './plays'
 
 const conformance = resolve(import.meta.dir, '..')
@@ -582,6 +583,9 @@ interface Tab {
   readonly cdp: CDPSession
 }
 
+/** When a story that never settles is read, in ms from its first frame: the clock stops there on both sides (held.json). */
+const heldAt = new Map(held.map(({ story, at }) => [story, at]))
+
 /** What the motion capture made of a case: motion.json written, nothing that moved, or an error (motion-error.txt). */
 type MotionResult = 'moving' | 'still' | 'failed'
 
@@ -595,7 +599,7 @@ const captureMotion = async (
   tab: Tab,
   wanted: Wanted,
   folder: string,
-  stillNodes: readonly CaseNode[],
+  stillNodes: readonly CaseNode[] | null,
   script: ReturnType<typeof scriptOf>,
 ): Promise<MotionResult> => {
   const { page, cdp } = tab
@@ -637,7 +641,7 @@ const captureMotion = async (
     return index === undefined || !node ? null : { index, words: { role: node.role, name: node.name } }
   }
   const words = (list: readonly CaseNode[]) => list.map((node) => `${node.role} ${node.name}`).join('\n')
-  const treeDiffers = words(nodes.map(({ node }) => node)) !== words(stillNodes)
+  const treeDiffers = stillNodes !== null && words(nodes.map(({ node }) => node)) !== words(stillNodes)
   const motion = motionFile(outcome, measured, nodeOf, story.root, treeDiffers)
   writeFileSync(join(folder, 'motion.json'), `${JSON.stringify(motion, null, 2)}\n`)
   return 'moving'
@@ -650,14 +654,70 @@ interface Outcome {
   readonly motion?: MotionResult
 }
 
-const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: () => Promise<Tab>): Promise<Outcome> => {
+/** A case as it is on its page now: what it shows, and its picture. */
+const read = async ({ page, cdp }: Tab, wanted: Wanted, folder: string, said: Record<string, unknown>) => {
+  const shot = await page.screenshot({ type: 'png', caret: 'hide' })
+  const story = await page.evaluate(describeStory)
+  const marked = await page.evaluate(markForDevTools)
+  const dom = await readDom(cdp)
+  const nodes = await readNodes(cdp, dom)
+  const extras = await readExtras(cdp, marked, dom)
+  const lines = await page.evaluate(readTexts, extras)
+  const texts: CaseText[] = readingOrder(lines.map((line) => ({ ...line, box: relativeTo(line.box, story.root) })))
+  const caseNodes: CaseNode[] = nodes.map(({ node }) => ({ ...node, box: relativeTo(node.box, story.root) }))
+  // Last, since it moves focus and may scroll: everything else is read by then.
+  const focus = options.focus ? await walkFocus(page, cdp, nodes, dom) : null
+  const written = {
+    story: wanted.story,
+    theme: wanted.theme,
+    scale: wanted.scale,
+    viewport: { width: widthOf(wanted.variants), height: options.viewport.height },
+    layout: story.layout,
+    root: roundBox(story.root),
+    nodes: caseNodes,
+    texts,
+    ...(focus ? { focus } : {}),
+    ...said,
+  }
+  writeFileSync(join(folder, 'case.json'), `${JSON.stringify(written, null, 2)}\n`)
+  writeFileSync(join(folder, 'shot.png'), shot)
+  return caseNodes
+}
+
+/*
+ * A story that never settles (held.json), read once the motion clock has stopped at its time, and what moved until
+ * then: the page is the clock's own, which nothing moves on from there.
+ */
+const captureHeld = async (tab: Tab, wanted: Wanted, folder: string): Promise<Outcome> => {
+  const { page } = tab
+  // Its motion first: it opens the page, and its walk of Tab comes last.
+  const motion = await captureMotion(tab, wanted, folder, null, undefined)
+  // One whose play is still going there would be read halfway through it.
+  if (!(await page.evaluate(motionPlayed))) throw new Error('its play is not done where it is held')
+  await read(tab, wanted, folder, { settled: true })
+  return { kind: 'captured', settled: true, looping: false, ...(options.motion ? { motion } : {}) }
+}
+
+const capture = async (
+  page: Page,
+  cdp: CDPSession,
+  wanted: Wanted,
+  motionTab: () => Promise<Tab>,
+  holdTab: (at: number) => Promise<Tab>,
+): Promise<Outcome> => {
   const folder = join(options.out, keyOf(wanted))
   rmSync(folder, { recursive: true, force: true })
   mkdirSync(folder, { recursive: true })
   const pageErrors: string[] = []
   const heard = (error: Error) => pageErrors.push(error.stack ?? error.message)
   page.on('pageerror', heard)
+  const at = heldAt.get(wanted.story)
   try {
+    if (at !== undefined) {
+      const tab = await holdTab(at)
+      tab.page.on('pageerror', heard)
+      return await captureHeld(tab, wanted, folder).finally(() => tab.page.close())
+    }
     let script = options.plays ? scriptOf(wanted.story) : undefined
     const draw = async () => {
       await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
@@ -690,34 +750,12 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: (
     // The page a play left scrolled (focus moved to what is further down it) is read from its top: a native window's
     // page is the window, which never scrolls.
     await page.evaluate(() => scrollTo({ left: 0, top: 0, behavior: 'instant' }))
-    const shot = await page.screenshot({ type: 'png', caret: 'hide' })
-    const story = await page.evaluate(describeStory)
-    const marked = await page.evaluate(markForDevTools)
-    const dom = await readDom(cdp)
-    const nodes = await readNodes(cdp, dom)
-    const extras = await readExtras(cdp, marked, dom)
-    const lines = await page.evaluate(readTexts, extras)
-    const texts: CaseText[] = readingOrder(lines.map((line) => ({ ...line, box: relativeTo(line.box, story.root) })))
-    const caseNodes: CaseNode[] = nodes.map(({ node }) => ({ ...node, box: relativeTo(node.box, story.root) }))
-    // Last, since it moves focus and may scroll: everything else is read by then.
-    const focus = options.focus ? await walkFocus(page, cdp, nodes, dom) : null
-    const written = {
-      story: wanted.story,
-      theme: wanted.theme,
-      scale: wanted.scale,
-      viewport: { width: widthOf(wanted.variants), height: options.viewport.height },
-      layout: story.layout,
-      root: roundBox(story.root),
+    const caseNodes = await read({ page, cdp }, wanted, folder, {
       settled,
-      nodes: caseNodes,
-      texts,
-      ...(focus ? { focus } : {}),
       ...(infinite > 0 ? { infinite } : {}),
       ...(looping ? { looping } : {}),
       ...(played ? { play: played } : {}),
-    }
-    writeFileSync(join(folder, 'case.json'), `${JSON.stringify(written, null, 2)}\n`)
-    writeFileSync(join(folder, 'shot.png'), shot)
+    })
     let motion: MotionResult | undefined
     if (moved) {
       const began = performance.now()
@@ -782,11 +820,11 @@ let done = 0
  * The still capture's watches what the story does in real time; the motion capture's runs on the motion clock, with
  * the document's timeline frozen (its rate 0, kept for every document the page opens) so that only the clock moves it.
  */
-const open = async (context: BrowserContext, variants: readonly string[], clock = false): Promise<Tab> => {
+const open = async (context: BrowserContext, variants: readonly string[], clock = false, hold?: number): Promise<Tab> => {
   const page = await context.newPage()
   await page.addInitScript(loadPictures)
   await page.addInitScript(watchPage)
-  if (clock) await page.addInitScript(virtualClock, motionPlan)
+  if (clock) await page.addInitScript(virtualClock, hold === undefined ? motionPlan : { ...motionPlan, hold })
   else await page.addInitScript(watchFrames)
   await page.addInitScript(holdFocusForScript)
   // A story that rolls a die rolls the same each time, as native's does, or no two captures of it agree.
@@ -832,7 +870,7 @@ try {
           }
           for (let wanted = queue.shift(); wanted; wanted = queue.shift()) {
             const outcome = await Promise.race([
-              capture(tab.page, tab.cdp, wanted, motionTab),
+              capture(tab.page, tab.cdp, wanted, motionTab, (hold) => open(context, variants, true, hold)),
               sleep(options.timeout * 3 + (options.motion ? motionPlan.cap * 4 : 0)).then(() => ({ kind: 'stuck' }) as const),
             ])
             if (outcome.kind === 'stuck' || tab.page.isClosed()) {
