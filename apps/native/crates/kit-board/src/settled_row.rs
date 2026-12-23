@@ -59,7 +59,7 @@ pub struct SettledRowProps {
 type TaskWords = Rc<dyn Fn(&str) -> String>;
 
 /// One row of the settled ledger. Put it in a [`board_list`](crate::board_list).
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct SettledRow {
     id: ElementId,
     props: SettledRowProps,

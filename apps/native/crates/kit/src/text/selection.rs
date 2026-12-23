@@ -658,6 +658,19 @@ thread_local! {
     static WITHIN: RefCell<Vec<Entity<Selection>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// What the words being drawn are selected in, the innermost last.
+pub(crate) fn around() -> Vec<Entity<Selection>> {
+    WITHIN.with_borrow(Vec::clone)
+}
+
+/// Runs `f` with the words it draws selected in `around`.
+pub(crate) fn within_all<R>(around: &[Entity<Selection>], f: impl FnOnce() -> R) -> R {
+    let before = WITHIN.replace(around.to_vec());
+    let made = f();
+    WITHIN.set(before);
+    made
+}
+
 /// The selection the words being drawn are in, if any.
 pub(crate) fn within() -> Option<Entity<Selection>> {
     WITHIN.with_borrow(|within| within.last().cloned())
