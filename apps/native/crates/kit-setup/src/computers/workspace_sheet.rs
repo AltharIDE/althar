@@ -47,7 +47,7 @@ impl WorkspaceSheet {
 }
 
 impl RenderOnce for WorkspaceSheet {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = words().kit.setup.computers;
         let id = self.id;
         let workspace = self.workspace;
@@ -92,11 +92,12 @@ impl RenderOnce for WorkspaceSheet {
             });
         el(&TILES, "opened").child(detail(
             &id,
-            &workspace.name,
+            (&workspace.name, t.workspace),
             t.computers,
-            t.workspace,
             Some(self.on_back),
             vec![body.into_any_element()],
+            window,
+            cx,
         ))
     }
 }

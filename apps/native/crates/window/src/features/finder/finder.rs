@@ -2085,6 +2085,7 @@ impl Inner {
                 Piece::Plain(text) | Piece::Hit(text) | Piece::Quoted(text) => text.as_str(),
             })
             .collect();
+        let mut label = label;
         let key = format!("{}:{}", if start { "start" } else { "ask" }, project.id);
         let facts = if start || core.context.projects.len() > 1 {
             vec![Fact {
@@ -2094,6 +2095,15 @@ impl Inner {
         } else {
             Vec::new()
         };
+        let end = if start { Vec::new() } else { vec![end] };
+        // It has no name of its own: all its words are, each a space apart.
+        let held = end.iter().filter_map(|end| match end {
+            End::Key(key) => Some(key),
+            End::More => None,
+        });
+        for words in facts.iter().map(|fact| &fact.text).chain(held) {
+            label = format!("{label} {words}");
+        }
         (
             Item {
                 key: key.clone(),
@@ -2114,7 +2124,7 @@ impl Inner {
                 title,
                 facts,
                 stand: None,
-                end: if start { Vec::new() } else { vec![end] },
+                end,
                 passage: None,
                 danger: false,
                 top: false,
