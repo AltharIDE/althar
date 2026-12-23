@@ -751,6 +751,109 @@ mod dictation {
         assert!(button("Finishing the transcription", cx).is_none());
     }
 
+    /// While words arrive, the field is theirs: typing would land where they are about to.
+    #[test]
+    fn takes_no_typing_while_dictating() {
+        let log = log();
+        said(&log, "Typed.");
+        set(&log, |l| l.dictation = Some(listening()));
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        cx.simulate_input("x");
+        frame(cx);
+        assert_eq!(log.borrow().value, "Typed.");
+        set(&log, |l| l.dictation = Some(Dictation::default()));
+        frame(cx);
+        cx.simulate_input("x");
+        frame(cx);
+        assert_eq!(log.borrow().value, "Typed.x");
+    }
+
+    /// A paste right after typing is a step of its own, as it is on the web.
+    #[test]
+    fn a_paste_is_a_step_of_its_own() {
+        let log = log();
+        set(&log, |l| l.history = Some(SharedHistory::default()));
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        cx.simulate_input("ab");
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("pasted".into()));
+        keys("secondary-v", cx);
+        frame(cx);
+        assert_eq!(log.borrow().value, "abpasted");
+        keys("secondary-z", cx);
+        assert_eq!(log.borrow().value, "ab");
+    }
+
+    /// Taken off, a comment leaves the composer the focus its button had, so Undo is a key away.
+    #[test]
+    fn a_comment_taken_off_leaves_the_composer_the_focus() {
+        let log = log();
+        let undone = Rc::new(std::cell::Cell::new(0));
+        let history = SharedHistory::default();
+        set(&log, |l| l.history = Some(history.clone()));
+        let on = Rc::new(std::cell::Cell::new(true));
+        let mut app = app();
+        let cx = open(
+            &mut app,
+            host(&log, |_, _| {}, {
+                let (undone, on) = (undone.clone(), on.clone());
+                move |c, _| {
+                    if !on.get() {
+                        return c;
+                    }
+                    let (history, undone, on) = (history.clone(), undone.clone(), on.clone());
+                    let comment = crate::comments::ComposerComment {
+                        id: "c1".into(),
+                        n: 1,
+                        note: "Say what happened.".into(),
+                        ..Default::default()
+                    };
+                    c.comments(vec![CommentChip::new("c1", comment).on_remove(
+                        move |window, _| {
+                            on.set(false);
+                            let undone = undone.clone();
+                            history.borrow_mut().push(history::ComposerStep {
+                                undo: Rc::new(move |_| {
+                                    undone.set(undone.get() + 1);
+                                    true
+                                }),
+                                redo: Rc::new(|_| true),
+                            });
+                            window.refresh();
+                        },
+                    )])
+                }
+            }),
+        );
+        press("Remove comment 1", cx);
+        keys("secondary-z", cx);
+        assert_eq!(undone.get(), 1);
+    }
+
+    /// Whose turn it ends is the consumer's to say; the kit's own word is the lead.
+    #[test]
+    fn says_whose_turn_stopping_ends() {
+        let log = log();
+        set(&log, |l| l.busy = true);
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Interrupt the lead", cx);
+        assert_eq!(log.borrow().stops, 1);
+        let named = host(
+            &log,
+            |p, _| p.stop = Some("Interrupt the coordinator".into()),
+            |c, _| c,
+        );
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, named);
+        assert!(button("Interrupt the lead", cx).is_none());
+        press("Interrupt the coordinator", cx);
+        assert_eq!(log.borrow().stops, 2);
+    }
+
     #[test]
     fn does_not_stop_what_is_already_being_written_down_and_waits_for_it() {
         let log = log();

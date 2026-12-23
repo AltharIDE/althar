@@ -909,7 +909,11 @@ export function ProjectView({
         onEditQueued={edit}
         onSendQueuedNow={sendQueuedNow}
         onUnqueue={(id) => void model.takeBack(id)}
-        text={{ queued: text.queue, sendNowKey: modKey(keys.return) }}
+        text={{
+          queued: text.queue,
+          sendNowKey: modKey(keys.return),
+          stop: commandText.interrupt.does(text.coordinatorInSentence),
+        }}
         placeholder={
           talkingTo.kind === 'new'
             ? talkingTo.quote === null

@@ -322,13 +322,51 @@ pub struct Response {
 /// blocks, so it is called on the caller's thread. An error is in words.
 pub type Fetch<'a> = &'a dyn Fn(&str, &Cancel) -> Result<Response, String>;
 
-/// How long finding a release out may take, each answer.
+/// How long an answer may take where nobody waits on it: whether there is a newer release.
 const LOOK: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The network as it is, for a [`ReleaseSource`].
+/// How often a request under way looks for being called off.
+const HEARS: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The network as it is, for a [`ReleaseSource`] whose answer nobody waits on: given up after [`LOOK`].
+pub fn fetch_soon(url: &str, cancel: &Cancel) -> Result<Response, String> {
+    fetched(url, cancel, Some(LOOK))
+}
+
+/// The network as it is, for a [`ReleaseSource`]: for as long as it takes, until the person calls it off.
+pub fn fetch(url: &str, cancel: &Cancel) -> Result<Response, String> {
+    fetched(url, cancel, None)
+}
+
+/// The request on a thread of its own, which nothing can stop as it waits: called off, its answer is let go.
+fn fetched(
+    url: &str,
+    cancel: &Cancel,
+    within: Option<std::time::Duration>,
+) -> Result<Response, String> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    let asked = url.to_owned();
+    std::thread::Builder::new()
+        .name("althar-release".into())
+        .spawn(move || {
+            let _ = answer.send(answer_of(&asked, within));
+        })
+        .map_err(|error| error.to_string())?;
+    loop {
+        if let Some(why) = cancel.reason() {
+            return Err(why);
+        }
+        match answered.recv_timeout(HEARS) {
+            Ok(answer) => return answer,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
+
 ///
 /// A release of your own may be its manifest whole, as a data address, which Electron's `fetch` reads too.
-pub fn fetch(url: &str, _: &Cancel) -> Result<Response, String> {
+fn answer_of(url: &str, within: Option<std::time::Duration>) -> Result<Response, String> {
     if let Some(said) = url.strip_prefix("data:application/json;base64,") {
         let body = base64::engine::general_purpose::STANDARD.decode(said);
         return Ok(Response {
@@ -336,7 +374,7 @@ pub fn fetch(url: &str, _: &Cancel) -> Result<Response, String> {
             body: body.map_err(|error| error.to_string())?,
         });
     }
-    let answer = net::agent_for(url, Some(LOOK))
+    let answer = net::agent_for(url, within)
         .get(url)
         .header("accept", "application/json")
         .call();
@@ -654,4 +692,28 @@ pub fn newest_host_version(
         }
     }
     Ok(newest)
+}
+
+#[cfg(test)]
+mod network {
+    use super::*;
+
+    #[test]
+    fn a_lookup_called_off_ends_at_once_however_long_the_answer_takes() {
+        // Takes the connection, and says nothing.
+        let quiet = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let at = format!(
+            "http://{}/manifest",
+            quiet.local_addr().expect("its address")
+        );
+        let cancel = Cancel::new();
+        let calls_off = cancel.clone();
+        let caller = std::thread::spawn(move || {
+            let _held = quiet.accept();
+            calls_off.cancel("Called off.");
+            _held
+        });
+        assert_eq!(fetch(&at, &cancel).err().as_deref(), Some("Called off."));
+        drop(caller.join());
+    }
 }

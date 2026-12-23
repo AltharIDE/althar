@@ -1,11 +1,11 @@
 /*
  * What a frame costs in the native app's window where a person is at work (budget/README.md): how long a press takes to
  * show, how long each frame takes to draw, and the processor's time, on the screens that hold the most: the full model
- * picker open over Settings, idle and with every core busy; Home; a long thread as an answer comes in; and a board of many
- * cards as the pointer goes over them. Reported beside each other before and after a change, never held to a limit: the
+ * picker open over Settings, idle and with every core busy; Home; a long thread as an answer comes in; a board of many
+ * cards as the pointer goes over them; and a busy board beside a long conversation, as keys are pressed over it. Reported beside each other before and after a change, never held to a limit: the
  * specs hold the press (`modelBrowser.spec.ts`).
  *
- *   bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board] [--window 1180x900] [--out <dir>] [--app <program>]
+ *   bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board,busy] [--window 1180x900] [--out <dir>] [--app <program>]
  *
  * On the scenarios' seeded profiles (seed.ts), with the app's build of its driver's hooks. A frame's time is the app's own
  * (`GPUI_MEASUREMENTS`), read from its log. Written to out/budget/presses.json and printed as a table.
@@ -25,7 +25,7 @@ import { scenarioNamed } from './scenarios'
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
   options: {
-    only: { type: 'string', default: 'picker,pointer,home,thread,board' },
+    only: { type: 'string', default: 'picker,pointer,home,thread,board,busy' },
     window: { type: 'string', default: '1180x900' },
     out: { type: 'string' },
     app: { type: 'string' },
@@ -141,6 +141,30 @@ const toolsOf = (app: NativeDriver, log: string) => {
     }
     return took
   }
+  /**
+   * Keys pressed on the display, each timed as `real` times the pointer's; `before` is pressed untimed between them, or
+   * first, before each, where `first` says.
+   */
+  const keys =
+    (times: number, key: (press: number) => string, before?: string, first = false) =>
+    async () => {
+      const press = async (one: string) => {
+        execFileSync('xdotool', ['key', one], { env: process.env })
+        await sleep(900)
+      }
+      const took: number[] = []
+      for (let i = 0; i < times; i++) {
+        if (first && before !== undefined) await press(before)
+        await app.ask('presses')
+        await press(key(i))
+        const { presses } = (await app.ask('presses')) as unknown as { presses: ReadonlyArray<{ event: string; ms: number }> }
+        const down = presses.filter((one) => one.event === 'keydown').map((one) => one.ms)
+        if (down.length === 0) throw new Error(`The window heard no ${key(i)}`)
+        took.push(Math.max(...down))
+        if (!first && before !== undefined) await press(before)
+      }
+      return took
+    }
   const row = async (what: string, act: () => Promise<ReadonlyArray<number> | undefined>, seconds?: number) => {
     const from = statSync(log).size
     const presses = await act()
@@ -197,7 +221,7 @@ const toolsOf = (app: NativeDriver, log: string) => {
       await sleep(150)
     }
   }
-  return { row, real, parts, found, click, middle }
+  return { row, real, keys, parts, found, click, middle }
 }
 
 const only = values.only.split(',')
@@ -285,6 +309,37 @@ try {
           return undefined
         },
         10,
+      )
+    })
+  if (only.includes('busy'))
+    await on('board-200', async (app, { row, real, keys, found, middle }) => {
+      const { projects } = JSON.parse(readFileSync(join(out, 'seeds', 'board-200.json'), 'utf8')) as {
+        projects: ReadonlyArray<{ id: string }>
+      }
+      await app.ask(`open project ${projects[0]?.id}`)
+      await sleep(6000)
+      await row(
+        'A board of 200 cards, ⌘K opens the finder',
+        keys(8, () => 'ctrl+k', 'Escape'),
+      )
+      await row(
+        'The same, Escape shuts it',
+        keys(8, () => 'Escape', 'ctrl+k', true),
+      )
+      const [field] = await found(/^Tell the coordinator something$/)
+      if (field === undefined) throw new Error('No composer beside the board')
+      await app.ask(`click ${middle(field)}`)
+      await sleep(1000)
+      await row(
+        'The same, a letter typed to its coordinator',
+        keys(20, (i) => 'abcdefgh'[i % 8] ?? 'a'),
+      )
+      const tab = async (label: RegExp) => middle((await found(label, 'button'))[0] as Part)
+      const away = async () => await app.ask(`click ${await tab(/^Home/)}`)
+      await away()
+      await row(
+        'The same, come back to from Home',
+        real(6, () => tab(/^kestrel/), away),
       )
     })
   if (only.includes('thread'))
