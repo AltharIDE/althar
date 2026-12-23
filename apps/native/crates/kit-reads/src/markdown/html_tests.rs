@@ -225,3 +225,20 @@ fn draws_the_repositorys_own_readme_with_none_of_its_html_left_as_text() {
     assert!(part(cx, Role::Note, "Note").is_some());
     assert!(asked.drawn.borrow().len() > 10);
 }
+
+#[test]
+fn draws_a_rule_two_pixels_tall_and_breaks_a_word_longer_than_its_line() {
+    let mut app = app();
+    let word = "a_name_with_no_place_to_break_it_".repeat(6);
+    let cx = drawn(&mut app, format!("Before\n\n---\n\nIn {word}."), None);
+    let rule = (elements(cx).into_iter())
+        .find(|one| &*one.tag == "hr")
+        .expect("a rule");
+    assert_eq!(rule.bounds.size.height, px(2.));
+    let said = lines(cx);
+    assert!(
+        said.iter().all(|line| line.len() < word.len()),
+        "the word stays on one line: {said:?}"
+    );
+    assert!(said.concat().contains(&word), "{said:?}");
+}

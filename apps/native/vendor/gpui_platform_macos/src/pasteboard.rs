@@ -1,4 +1,3 @@
-use std::ffi::CStr;
 use std::path::PathBuf;
 
 use objc2::{Message, class, msg_send, rc::Retained};
@@ -11,7 +10,7 @@ use objc2_app_kit::{
     NSPasteboard, NSPasteboardNameFind, NSPasteboardTypePNG, NSPasteboardTypeString,
     NSPasteboardTypeTIFF,
 };
-use objc2_foundation::{NSArray, NSData, NSString};
+use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 use smallvec::SmallVec;
 use strum::IntoEnumIterator as _;
 #[cfg(test)]
@@ -57,57 +56,78 @@ impl Pasteboard {
     }
 
     pub fn read(&self) -> Option<ClipboardItem> {
-        unsafe {
-            // Check for file paths first
-            #[expect(
-                deprecated,
-                reason = "Preserve the existing file-copy pasteboard format"
-            )]
-            let filenames = self.inner.propertyListForType(NSFilenamesPboardType);
-            if let Some(filenames) = filenames
-                .as_ref()
-                .and_then(|filenames| filenames.downcast_ref::<NSArray>())
-            {
-                let mut paths = SmallVec::new();
-                for file in filenames {
-                    if let Some(file) = file.downcast_ref::<NSString>() {
-                        let path = file.UTF8String();
-                        if path.is_null() {
-                            continue;
-                        }
-                        let path = CStr::from_ptr(path).to_string_lossy().into_owned();
-                        paths.push(PathBuf::from(path));
-                    }
-                }
-                if !paths.is_empty() {
-                    let mut entries = vec![ClipboardEntry::ExternalPaths(ExternalPaths(paths))];
+        // Check for file paths first
+        let mut paths = self.copied_files();
+        if paths.is_empty() {
+            paths = self.copied_filenames();
+        }
+        if !paths.is_empty() {
+            let mut entries = vec![ClipboardEntry::ExternalPaths(ExternalPaths(paths))];
 
-                    // Also include the string representation so text editors can
-                    // paste the path as text.
-                    if let Some(string_item) = self.read_string_from_pasteboard() {
-                        entries.push(string_item);
-                    }
-
-                    return Some(ClipboardItem { entries });
-                }
+            // Also include the string representation so text editors can
+            // paste the path as text.
+            if let Some(string_item) = self.read_string_from_pasteboard() {
+                entries.push(string_item);
             }
 
-            // Next, check for a plain string.
-            if let Some(string_entry) = self.read_string_from_pasteboard() {
-                return Some(ClipboardItem {
-                    entries: vec![string_entry],
-                });
-            }
+            return Some(ClipboardItem { entries });
+        }
 
-            // Finally, try the various supported image types.
-            for format in ImageFormat::iter() {
-                if let Some(item) = self.read_image(format) {
-                    return Some(item);
-                }
+        // Next, check for a plain string.
+        if let Some(string_entry) = self.read_string_from_pasteboard() {
+            return Some(ClipboardItem {
+                entries: vec![string_entry],
+            });
+        }
+
+        // Finally, try the various supported image types.
+        for format in ImageFormat::iter() {
+            if let Some(item) = self.read_image(format) {
+                return Some(item);
             }
         }
 
         None
+    }
+
+    /// The files copied, by the address each item has: what every program that writes files by
+    /// today's pasteboard gives, and all that some do.
+    fn copied_files(&self) -> SmallVec<[PathBuf; 2]> {
+        let address = NSString::from_str("public.file-url");
+        let mut paths = SmallVec::new();
+        for item in self.inner.pasteboardItems().iter().flatten() {
+            // An address may name a file by its number on the disk rather than its path.
+            let path = item
+                .stringForType(&address)
+                .and_then(|address| NSURL::URLWithString(&address))
+                .and_then(|address| address.filePathURL())
+                .and_then(|address| address.path());
+            if let Some(path) = path {
+                paths.push(PathBuf::from(path.to_string()));
+            }
+        }
+        paths
+    }
+
+    /// The files copied, by the list of names programs gave before each file was an item.
+    fn copied_filenames(&self) -> SmallVec<[PathBuf; 2]> {
+        #[expect(
+            deprecated,
+            reason = "Preserve the existing file-copy pasteboard format"
+        )]
+        let filenames = unsafe { self.inner.propertyListForType(NSFilenamesPboardType) };
+        let mut paths = SmallVec::new();
+        if let Some(filenames) = filenames
+            .as_ref()
+            .and_then(|filenames| filenames.downcast_ref::<NSArray>())
+        {
+            for file in filenames {
+                if let Some(file) = file.downcast_ref::<NSString>() {
+                    paths.push(PathBuf::from(file.to_string()));
+                }
+            }
+        }
+        paths
     }
 
     fn read_image(&self, format: ImageFormat) -> Option<ClipboardItem> {
@@ -306,7 +326,8 @@ impl UTType {
 #[cfg(test)]
 mod tests {
     use gpui::{ClipboardEntry, ClipboardItem, ClipboardString, ImageFormat};
-    use objc2::rc::autoreleasepool;
+    use objc2::{rc::autoreleasepool, runtime::ProtocolObject};
+    use objc2_app_kit::NSPasteboardItem;
 
     use super::*;
 
@@ -391,6 +412,50 @@ mod tests {
             }
             other => panic!("expected String, got {:?}", other),
         }
+    }
+
+    /// Files as a program writes them now: an item each, with its address and no list of names.
+    #[test]
+    fn test_read_files_written_by_their_addresses() {
+        let pasteboard = Pasteboard::unique();
+        let address = NSString::from_str("public.file-url");
+        let items: Vec<_> = ["file:///a%20folder", "file:///image.png"]
+            .into_iter()
+            .map(|file| {
+                let item = NSPasteboardItem::new();
+                assert!(item.setString_forType(&NSString::from_str(file), &address));
+                ProtocolObject::from_retained(item)
+            })
+            .collect();
+        pasteboard.inner.clearContents();
+        assert!(
+            pasteboard
+                .inner
+                .writeObjects(&NSArray::from_retained_slice(&items))
+        );
+
+        let item = pasteboard.read().expect("should read clipboard item");
+        match &item.entries[0] {
+            ClipboardEntry::ExternalPaths(ep) => assert_eq!(
+                ep.paths(),
+                &[PathBuf::from("/a folder"), PathBuf::from("/image.png")]
+            ),
+            other => panic!("expected ExternalPaths, got {:?}", other),
+        }
+    }
+
+    /// What Finder's own Copy leaves on the clipboard, of the file `FINDER_COPIED` names.
+    #[test]
+    #[ignore = "needs a file copied in Finder first"]
+    fn test_read_what_finder_copied() {
+        let copied = std::env::var("FINDER_COPIED").expect("the file copied in Finder");
+        let pasteboard = Pasteboard::general().expect("the general pasteboard");
+        let item = pasteboard.read().expect("should read clipboard item");
+        match &item.entries[0] {
+            ClipboardEntry::ExternalPaths(ep) => assert_eq!(ep.paths(), &[PathBuf::from(copied)]),
+            other => panic!("expected ExternalPaths, got {:?}", other),
+        }
+        assert_eq!(pasteboard.copied_files(), pasteboard.copied_filenames());
     }
 
     #[test]

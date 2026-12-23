@@ -394,6 +394,24 @@ The in-page probes that prove "nothing flashed or moved" (`switching`,
 `stillThread`, `firstWord`, …) become driver commands both apps answer: the
 frames between two times, and what moved in them.
 
+Every spec runs on macOS and Windows too (`.github/workflows/native-specs.yml`), in batches as each passes there, but
+these, whose every test needs what that system or a runner hasn't. A spec that skips only some of its tests on a system
+says why beside each, and runs.
+
+| Spec | macOS | Windows | Why not |
+|---|---|---|---|
+| `real`, `realArtifact`, `realTimings`, `realTools` | no | no | A real agent, signed in to a person's account (`ALTHAR_REAL_AGENT`) |
+| `realDictation` | no | no | The real speech model and a recorded voice (`ALTHAR_REAL_SPEECH`, `ALTHAR_REAL_VOICE`) |
+| `workerLab` | no | no | A Linux machine over SSH (`ALTHAR_WORKER_LAB`) |
+| `canvasProxy` | no | no | The proxy's script is said by the environment, which only Linux reads; elsewhere it is the person's own setting |
+| `workspaces` | no | no | An OpenSSH daemon of its own, set up as Linux has it |
+| `workspaceTerminal`, `workspaceTools` | yes | no | An OpenSSH daemon to stand in for the other computer, at Unix's own paths |
+| `suspended` | yes | no | The app stopped and gone on by signals (`SIGSTOP`, `SIGCONT`) |
+| `fullScreen` | yes | no | The room a Mac keeps for its traffic lights |
+| `macMenus` | yes | no | The menu bar |
+| `christmasIcons` | yes | no | The Dock's icon |
+| `inTray` | no | yes | Closing the last window, which never quits on a Mac |
+
 ### C4. Budgets
 
 Measured on every scenario the specs seed, window side only (the runtime is

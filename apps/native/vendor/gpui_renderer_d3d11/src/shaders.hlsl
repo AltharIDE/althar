@@ -133,6 +133,15 @@ struct ClippedVertex {
     float2 unit_vertex;
 };
 
+// The whole pixels a box touches: one with round corners or a border covers its share of those its edges fall in, the
+// ones whose middles are outside it among them.
+Bounds whole_pixels(Bounds bounds) {
+    Bounds whole;
+    whole.origin = floor(bounds.origin);
+    whole.size = ceil(bounds.origin + bounds.size) - whole.origin;
+    return whole;
+}
+
 ClippedVertex clip_to_mask(float2 unit_vertex, Bounds bounds, Bounds mask) {
     float2 origin = max(bounds.origin, mask.origin);
     float2 corner = min(bounds.origin + bounds.size, mask.origin + mask.size);
@@ -552,7 +561,11 @@ QuadFragmentInput quad_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_
     }
 
     float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
-    ClippedVertex vertex = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
+    Bounds drawn = quad.bounds;
+    if (is_shaped(quad)) {
+        drawn = whole_pixels(drawn);
+    }
+    ClippedVertex vertex = clip_to_mask(unit_vertex, drawn, quad.content_mask);
     float4 device_position = to_device_position_impl(vertex.position);
 
     float4 border_color = hsla_to_rgba(quad.border_color);
