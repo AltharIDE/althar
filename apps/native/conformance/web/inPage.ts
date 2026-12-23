@@ -965,3 +965,27 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
   }
   return out
 }
+
+/**
+ * An init script: a field of squares drawn on a canvas by chance (Issue's Pixels) is the same in every capture, and the
+ * one native draws. It rolls for all its squares as it measures its canvas, so from there to the end of that task
+ * `Math.random` is Mulberry32 from the seed native's field has (kit-coordinator's issue_pixels.rs); anything else rolls
+ * as ever.
+ */
+export const seedFields = () => {
+  const random = Math.random
+  const measure = Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect')!.value as (this: Element) => DOMRect
+  HTMLCanvasElement.prototype.getBoundingClientRect = function (this: HTMLCanvasElement) {
+    let state = 0x9e3779b9 | 0
+    Math.random = () => {
+      state = (state + 0x6d2b79f5) | 0
+      let t = Math.imul(state ^ (state >>> 15), state | 1)
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+    queueMicrotask(() => {
+      Math.random = random
+    })
+    return measure.call(this)
+  }
+}
