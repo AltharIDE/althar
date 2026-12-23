@@ -203,11 +203,13 @@ const described = (steps: ReadonlyArray<Step>): string =>
     })
     .join('.')
 
+/** ImageMagick, by its own name off Linux: `convert` is another program on Windows. */
+export const MAGICK = process.platform === 'linux' ? 'convert' : 'magick'
+
 /** Where the window was shot, cropped to `box` (logical px, at the window's `scale`). */
 const crop = (shot: string, path: string, box: { x: number; y: number; width: number; height: number }, scale: number) => {
   const [x, y, width, height] = [box.x, box.y, box.width, box.height].map((one) => Math.round(one * scale))
-  // ImageMagick by its own name off Linux: `convert` is another program on Windows.
-  execFileSync(process.platform === 'linux' ? 'convert' : 'magick', [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
+  execFileSync(MAGICK, [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
 }
 
 /** The native app's X window, found by the process that made it, with xdotool. */
