@@ -417,6 +417,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     texture and read back, as on a Mac. Wayland gives an app no picture of its window without asking the person, and X11,
     where nothing composites the screen, one with what lies over it.
 
+81. **Full screen asked for as a Mac's window moves is done once it has** (`gpui_platform_macos`). AppKit hears no
+    `toggleFullScreen:` while it takes a window into full screen or out of it: a second press was lost. It is kept, and asked
+    again as the first is done, as Electron does.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
