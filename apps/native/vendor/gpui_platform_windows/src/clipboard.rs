@@ -28,6 +28,8 @@ static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal text hash")));
 static CLIPBOARD_METADATA_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal metadata")));
+static CLIPBOARD_HTML_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("HTML Format")));
 static CLIPBOARD_SVG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("image/svg+xml")));
 static CLIPBOARD_GIF_FORMAT: LazyLock<u32> =
@@ -188,6 +190,10 @@ fn write_string(item: &ClipboardString) -> Result<()> {
         .collect_vec();
     set_clipboard_bytes(&wide, CF_UNICODETEXT.0 as u32)?;
 
+    if let Some(html) = item.html.as_ref() {
+        set_clipboard_bytes(html_format(html).as_bytes(), *CLIPBOARD_HTML_FORMAT)?;
+    }
+
     if let Some(metadata) = item.metadata.as_ref() {
         let hash_bytes = ClipboardString::text_hash(&text).to_ne_bytes();
         set_clipboard_bytes(&hash_bytes, *CLIPBOARD_HASH_FORMAT)?;
@@ -196,6 +202,26 @@ fn write_string(item: &ClipboardString) -> Result<()> {
         set_clipboard_bytes(&wide, *CLIPBOARD_METADATA_FORMAT)?;
     }
     Ok(())
+}
+
+/// HTML as Windows' clipboard has it: a head that says where the page and the fragment copied start
+/// and end, in bytes from its own start, each number as wide whatever it is, then the page.
+fn html_format(fragment: &str) -> String {
+    const START: &str = "<html>\r\n<body>\r\n<!--StartFragment-->";
+    const END: &str = "<!--EndFragment-->\r\n</body>\r\n</html>";
+    let head = |page: usize, page_end: usize, copied: usize, copied_end: usize| {
+        format!(
+            "Version:0.9\r\nStartHTML:{page:010}\r\nEndHTML:{page_end:010}\r\n\
+             StartFragment:{copied:010}\r\nEndFragment:{copied_end:010}\r\n"
+        )
+    };
+    let fragment = fragment.replace('\0', "");
+    let page = head(0, 0, 0, 0).len();
+    let copied = page + START.len();
+    let copied_end = copied + fragment.len();
+    let head = head(page, copied_end + END.len(), copied, copied_end);
+    // Ended by a zero, as Chromium ends it.
+    format!("{head}{START}{fragment}{END}\0")
 }
 
 fn write_image(item: &Image) -> Result<()> {
@@ -237,7 +263,11 @@ fn read_string() -> Option<ClipboardEntry> {
     // Normalize to LF so that apps the same line endings on every platform.
     let text = get_clipboard_string(CF_UNICODETEXT.0 as u32)?.replace("\r\n", "\n");
     let metadata = read_clipboard_metadata(&text);
-    Some(ClipboardEntry::String(ClipboardString { text, metadata }))
+    Some(ClipboardEntry::String(ClipboardString {
+        text,
+        metadata,
+        html: None,
+    }))
 }
 
 fn read_clipboard_metadata(text: &str) -> Option<String> {
@@ -399,4 +429,25 @@ impl Drop for LockedGlobal {
 pub(crate) fn read_raw_clipboard_text() -> Option<String> {
     let _clip = ClipboardGuard::open()?;
     get_clipboard_string(CF_UNICODETEXT.0 as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_says_where_what_was_copied_starts_and_ends() {
+        let html = html_format("Größe <strong>once</strong>");
+        let at = |name: &str| -> usize {
+            let line = html.lines().find_map(|line| line.strip_prefix(name));
+            line.unwrap().parse().unwrap()
+        };
+        assert_eq!(
+            &html[at("StartFragment:")..at("EndFragment:")],
+            "Größe <strong>once</strong>"
+        );
+        let page = &html[at("StartHTML:")..at("EndHTML:")];
+        assert!(page.starts_with("<html>") && page.ends_with("</html>"));
+        assert_eq!(&html[at("EndHTML:")..], "\0");
+    }
 }

@@ -255,7 +255,16 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await words.fill('Make the button calmer.')
     // Its chat may be ready by now, its own composer in the place of the first with what was written, and the caret.
     await page.keyboard.press('Enter')
-    await expect(chat.getByRole('article', { name: 'You' }).filter({ hasText: 'Make the button calmer.' })).toBeVisible()
+    // Above its answer, whose end the thread goes to: long, as the scripted agent says its brief back, it draws the thread's end alone.
+    const said = chat.getByRole('article', { name: 'You' }).filter({ hasText: 'Make the button calmer.' })
+    const talk = await chat.boundingBox()
+    await page.mouse.move((talk?.x ?? 0) + 150, (talk?.y ?? 0) + 200)
+    await expect
+      .poll(async () => {
+        await page.mouse.wheel(0, -4000)
+        return await said.isVisible()
+      })
+      .toBe(true)
     await expect(chat.getByPlaceholder('Ask about it, or say what to change')).toHaveCount(0)
     await expect(page.getByRole('complementary', { name: 'Sign-in page' })).toBeVisible()
     await canvas.screenshot({ path: 'test-results/canvas-artifact-chat.png' })
