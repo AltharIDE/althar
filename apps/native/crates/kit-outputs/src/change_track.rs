@@ -10,7 +10,7 @@ use althar_kit::{
     foundations::{BrandMark, CodeHost, Icon, IconName, vocabulary::CheckState},
     primitives::{
         Button, ButtonSize, ButtonVariant, ChangeCheck, ChangedFile, Delta, Problem, ProblemSize,
-        Segmented, SegmentedOption, Spinner, SpinnerSize,
+        ProblemWords, Segmented, SegmentedOption, Spinner, SpinnerSize,
     },
 };
 use althar_words::{args::Went, words};
@@ -98,7 +98,7 @@ pub struct ChangeTrack {
     props: ChangeTrackProps,
     parted: Vec<Option<AnyElement>>,
     actions: Vec<AnyElement>,
-    error: Option<AnyElement>,
+    error: Option<ProblemWords>,
     on_review_diff: Option<Act>,
     on_open_file: Option<OpenFile>,
     style: StyleRefinement,
@@ -132,8 +132,8 @@ impl ChangeTrack {
         self
     }
 
-    pub fn error(mut self, error: impl IntoElement) -> ChangeTrack {
-        self.error = Some(error.into_any_element());
+    pub fn error(mut self, error: impl Into<ProblemWords>) -> ChangeTrack {
+        self.error = Some(error.into());
         self
     }
 

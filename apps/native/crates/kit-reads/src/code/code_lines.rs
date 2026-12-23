@@ -242,8 +242,7 @@ impl RenderOnce for CodeLines {
         lines = lines
             .on(div()
                 .id(child("lines"))
-                .track_focus(&focus)
-                .tab_index(0)
+                .track_focus(&focus.tab_stop(true))
                 .overflow_scroll()
                 .track_scroll(&handle))
             // measured on the host itself, out of the tree selectors read (`.gap:first-child`)

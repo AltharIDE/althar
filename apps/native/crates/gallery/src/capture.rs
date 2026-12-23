@@ -41,8 +41,6 @@ pub fn run(options: Options) -> Result<()> {
     if selected.is_empty() {
         bail!("no story matches {}", options.stories.join(", "));
     }
-    // A script plays the stories, on the web as here: focus shows wherever it puts it.
-    althar_kit::control::scripted_focus(true);
     // Dates and relative times read as they did when the stories were made: at the export's instant, in UTC.
     if let Some(story) = selected.first() {
         let now = &data.area(&story.area)?.now;
@@ -88,6 +86,8 @@ pub fn run(options: Options) -> Result<()> {
             skipped += 1;
             continue;
         }
+        // A script plays the stories, on the web as here: focus shows wherever it puts it, but in one that asks.
+        althar_kit::control::scripted_focus(!plays::asks_how_focus_shows(&story)?);
         for &theme in &options.themes {
             for (&scale, &reduced) in options
                 .scales

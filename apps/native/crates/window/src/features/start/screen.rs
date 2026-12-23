@@ -12,8 +12,8 @@ use std::rc::Rc;
 use althar_client::{HERE, Workspace};
 use althar_contract::{AgentStatus, PlanStep, ProjectSummary, SignIn};
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::RuntimeState;
-use althar_kit::primitives::{Button, ButtonSize, Problem};
+use althar_kit::foundations::{BrandMark, Icon, IconName, RuntimeState};
+use althar_kit::primitives::{Align, Button, ButtonSize, Menu, MenuItem, Problem};
 use althar_kit_screens::account_door::AccountDoor;
 use althar_kit_screens::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep};
 use althar_kit_setup::repository_pick::{RepositoryChoice, RepositoryPick, RepositoryPickProps};
@@ -40,18 +40,21 @@ use crate::features::elsewhere::unsent::UnsentBringIns;
 use crate::features::new_project::draft::Way;
 use crate::features::new_project::model::NewProjectModel;
 use crate::features::new_project::side_view::Side;
+use crate::features::repositories::model::RepositoriesModel;
 use crate::host::{Hosted, WelcomeMilestone};
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::account::cloud_sign_in::CloudSignIn;
 use crate::shared::account::view::{door_step, open_code_page};
+use crate::shared::cards::put_on_host::{HostConnection, PutOnHost, host_choices};
+use crate::shared::cards::put_on_host_view::put_on_host;
 use crate::shared::models::agents::{brand_of, pinned_of};
 use crate::shared::repositories::host_repositories::ready_hosts;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
-use crate::shared::words::workspace_name;
+use crate::shared::words::{device, workspace_name};
 use crate::state::Saved;
 use crate::views::Goes;
-use crate::views::brands::model_mark;
+use crate::views::brands::{model_mark, service_mark};
 use crate::views::live::{Live, scope};
 
 static STYLES: Module = Module::new("renderer/features/start/Start.module.css");
@@ -85,6 +88,10 @@ pub struct StartScreen {
     /// The step the usage data was last told of.
     said: Option<WelcomeStep>,
     made: Option<ProjectSummary>,
+    /// The repositories of the project made, to say where its one is only on this computer.
+    stays: Option<RepositoriesModel>,
+    /// The form putting that repository on a host, while it is open.
+    putting: Rc<State<Option<Rc<PutOnHost>>>>,
     /// The door before the welcome: the person's Althar account's, until it is passed on this computer.
     door: Option<Rc<CloudSignIn>>,
     /// Its last step opened the project, or it was left: the window shows its own screens again.
@@ -173,6 +180,7 @@ impl StartScreen {
         let door = (host.accounts() && !welcome::door_passed(&saved))
             .then(|| CloudSignIn::new(workspace.clone(), &scope, true));
         let model = StartModel::new(workspace.clone(), &scope, true, false);
+        let putting = Rc::new(State::new(None, &scope));
         StartScreen {
             accounts: AccountSignIn::new(model.clone(), host.clone(), &scope),
             model,
@@ -201,6 +209,8 @@ impl StartScreen {
             },
             said: None,
             made: None,
+            stays: None,
+            putting,
             door,
             ended: false,
             find: Rc::new(Cell::new(false)),
@@ -352,6 +362,12 @@ impl StartScreen {
             )
             .await;
             let _ = this.update(cx, |this, cx| {
+                this.stays = Some(RepositoriesModel::new(
+                    this.workspace.clone(),
+                    this.host.clone(),
+                    &made.id,
+                    &this.scope,
+                ));
                 this.made = Some(made);
                 this.made_way = Some(way);
                 cx.notify();
@@ -478,6 +494,90 @@ impl StartScreen {
                     });
                 walking.update(|walks| walks.insert(only, walk));
             }),
+        )
+    }
+
+    /// The project's one repository, only on this computer: said so, with the way to put it on a host connected, as its
+    /// settings have it (the renderer's `StaysHere`). The form stands in its place while it is open.
+    fn stays_here(&self) -> Option<El> {
+        let repositories = self.stays.as_ref()?.repositories()?;
+        let [only] = repositories.as_slice() else {
+            return None;
+        };
+        if only.host.is_some() {
+            return None;
+        }
+        if let Some(form) = self.putting.get().clone() {
+            return Some(put_on_host("welcome-put-on-host", &form));
+        }
+        let list = self.connections.list();
+        let choices = host_choices(list.as_ref());
+        if choices.ready.is_empty() {
+            return None;
+        }
+        let t = words().app.projects.start_view;
+        let mut menu = Menu::new(
+            "welcome-push-to",
+            Button::new("welcome-push-to-open", t.push_to)
+                .size(ButtonSize::Small)
+                .trailing_icon(IconName::ChevronD),
+            t.put_on,
+        )
+        .align(Align::End);
+        for one in choices.hosts.iter().filter(|one| one.connected) {
+            let Some(connection) = choices.ready.iter().find(|ready| ready.id == one.id) else {
+                continue;
+            };
+            let connection = HostConnection {
+                id: connection.id.clone(),
+                name: connection.name.clone(),
+                product: connection.product,
+                thing: one.thing.to_owned(),
+            };
+            let (workspace, scope) = (self.workspace.clone(), self.scope.clone());
+            let (project, repository) = (self.made.as_ref()?.id.clone(), only.id.clone());
+            let (name, branch) = (only.name.clone(), only.branch.clone());
+            let putting = Rc::downgrade(&self.putting);
+            menu = gpui_kit::ParentElement::child(
+                menu,
+                MenuItem::new(t.new_on(one.thing, &one.name))
+                    .lead(BrandMark::new(service_mark(one.brand)).size(14.))
+                    .on_select(move |_, _: &mut Window, _: &mut App| {
+                        let ends = || {
+                            let putting = putting.clone();
+                            move || {
+                                if let Some(putting) = putting.upgrade() {
+                                    putting.update(|putting| *putting = None);
+                                }
+                            }
+                        };
+                        let form = PutOnHost::new(
+                            workspace.clone(),
+                            &scope,
+                            &project,
+                            &repository,
+                            &name,
+                            branch.as_deref().unwrap_or("main"),
+                            connection.clone(),
+                            ends(),
+                            ends(),
+                        );
+                        if let Some(putting) = putting.upgrade() {
+                            putting.update(|putting| *putting = Some(Rc::new(form)));
+                        }
+                    }),
+            );
+        }
+        Some(
+            el(&STYLES, "staysHere")
+                .tag("p")
+                .element(Icon::new(IconName::Folder).size(14.))
+                .child(
+                    el(&STYLES, "staysHereWords")
+                        .tag("span")
+                        .text(t.stays_here(&only.name, device().this)),
+                )
+                .element(menu),
         )
     }
 
@@ -658,7 +758,16 @@ impl Render for StartScreen {
             .foot(self.foot());
         // A clone's code lives where it came from: no step for it.
         if way != Way::Clone {
-            welcome = welcome.hosts(self.services(ServiceKind::Hosts));
+            // The two stand apart as the welcome's own parts do, `.body`'s gap between them.
+            let hosts = El::new()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("gap", "18px")
+                .child(self.services(ServiceKind::Hosts));
+            welcome = welcome.hosts(match self.stays_here() {
+                Some(stays) => hosts.child(stays),
+                None => hosts,
+            });
         }
         // Issues are a step only where a tracker can be connected; until the list is read, as though one can.
         if trackers_offered(list.as_ref()) {

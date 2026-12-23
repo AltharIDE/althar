@@ -78,9 +78,24 @@ thread_local! {
 }
 
 /// A story's script, where it has a play.
+/// Whether a story's play asks how focus shows (`:focus-visible`). On the web user-event's answer stops such a play,
+/// which is then played again as a person makes it, so it is played so here from the start.
+pub fn asks_how_focus_shows(story: &Story) -> Result<bool> {
+    let plays = plays_of(story)?;
+    Ok((plays.get(&story.id)).is_some_and(|play| play.to_string().contains(":focus-visible")))
+}
+
 fn script_of(story: &Story) -> Result<Option<Script>> {
+    plays_of(story)?
+        .get(&story.id)
+        .map(|play| Script::read(play).with_context(|| format!("{}'s script", story.id)))
+        .transpose()
+}
+
+/// The plays of a story's area, by story.
+fn plays_of(story: &Story) -> Result<Rc<HashMap<String, Value>>> {
     let plays = PLAYS.with(|plays| plays.borrow().get(&*story.area).cloned());
-    let plays = match plays {
+    Ok(match plays {
         Some(plays) => plays,
         None => {
             let read = Rc::new(read_area(&story.area)?);
@@ -91,11 +106,7 @@ fn script_of(story: &Story) -> Result<Option<Script>> {
             });
             read
         }
-    };
-    plays
-        .get(&story.id)
-        .map(|play| Script::read(play).with_context(|| format!("{}'s script", story.id)))
-        .transpose()
+    })
 }
 
 fn read_area(area: &str) -> Result<HashMap<String, Value>> {
