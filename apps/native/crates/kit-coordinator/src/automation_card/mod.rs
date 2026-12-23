@@ -1,7 +1,7 @@
 //! `coordinator/AutomationCard`: an automation as one card, the same wherever it shows: in the coordinator's
 //! conversation when it proposes or changes one, and on the automation's own page, where it is how you change it. The
 //! plan card's own frame, head and foot, with the automation's mark where a task's card names the task. Its rows: when
-//! it runs, who leads each run, who reviews it, and what it ends in; what the coordinator changed shows what it was,
+//! it runs, and what narrows that ([`when`]), who leads each run, who reviews it, and what it ends in; what the coordinator changed shows what it was,
 //! struck through. Once it is on, the conversation folds it to a line ([`AutomationNote`]); asked to resume it or run
 //! it now, it is a small ask ([`AutomationAsk`]).
 //!
@@ -16,6 +16,7 @@ mod pick;
 mod prompt;
 #[cfg(test)]
 mod tests;
+mod when;
 
 use std::{cell::Cell, rc::Rc};
 
@@ -27,7 +28,7 @@ use althar_kit::{
 };
 use althar_words::{types::AutomationCardText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, RenderOnce, Role,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -36,6 +37,10 @@ use serde::Deserialize;
 pub use ask::*;
 pub use note::*;
 pub use pick::{AutomationChoice, AutomationChoiceAsks};
+pub use when::{
+    AutomationFilter, AutomationLabel, AutomationMatch, AutomationOnly, AutomationStart,
+    AutomationWrong,
+};
 
 static STYLES: Module = Module::new("coordinator/AutomationCard/AutomationCard.module.css");
 static LAUNCH: Module = Module::new("coordinator/TaskLaunch/TaskLaunch.module.css");
@@ -97,15 +102,24 @@ pub struct AutomationCardProps {
     /// The prompt is a field from the start, ready to type.
     pub writing: bool,
     pub prompt_missing: bool,
-    pub when: Vec<AutomationChoice>,
+    /// What can start it, with the choices of each.
+    pub when: Vec<AutomationStart>,
+    /// The choice it is on.
     pub when_value: SharedString,
+    /// The whole of when it runs in words, which it says where it can't be changed.
+    pub when_words: SharedString,
     /// When it runs next, in words: tomorrow at 9:00.
     pub next: Option<SharedString>,
     pub when_was: Option<SharedString>,
     /// Days and a time of the person's own, from "Another time…", starting from these.
     pub time: Option<AutomationTime>,
-    /// The label a choice that asks for one starts from.
-    pub label: Option<SharedString>,
+    /// The label it is on, where its choice asks for one, and how one can be compared.
+    pub label: Option<AutomationLabel>,
+    pub label_matches: Vec<AutomationMatch>,
+    /// What narrows the event it runs on.
+    pub only: Option<AutomationOnly>,
+    /// It was asked to turn on while half written: each part says what it lacks.
+    pub when_asked: bool,
     pub lead_was: Option<SharedString>,
     /// No row for a run that is itself a review.
     pub review: Option<AutomationReview>,
@@ -115,8 +129,6 @@ pub struct AutomationCardProps {
     pub busy: bool,
 }
 
-/// A choice that asks for a label, with the label set.
-type OnLabel = Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>;
 pub(crate) type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type ActWith<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 type Picker = Rc<dyn Fn(AutomationPick, &mut Window, &mut App) -> AnyElement>;
@@ -125,11 +137,9 @@ type Picker = Rc<dyn Fn(AutomationPick, &mut Window, &mut App) -> AnyElement>;
 #[derive(Default)]
 struct Kept {
     limits_shown: bool,
-    /// What opens in place under When: days and a time, or a label for the choice that asks one, by its value.
-    another: bool,
-    asking: Option<SharedString>,
-    /// Which opening this is: what is set in place starts afresh with each.
-    opening: usize,
+    /// When it runs is half written: turned on or tried from here, it says what it lacks first.
+    unfinished: bool,
+    asked: bool,
     /// Set as a pick opens something of its own, so shutting the menu doesn't take focus back.
     away: Rc<Cell<bool>>,
 }
@@ -145,7 +155,11 @@ pub struct AutomationCard {
     on_prompt_change: Option<ActWith<SharedString>>,
     on_when_change: Option<ActWith<SharedString>>,
     on_time_change: Option<ActWith<AutomationTime>>,
-    on_label_change: Option<OnLabel>,
+    on_label_change: Option<ActWith<AutomationLabel>>,
+    on_start_change: Option<ActWith<SharedString>>,
+    on_only_change: Option<ActWith<Vec<AutomationFilter>>>,
+    on_unfinished: Option<ActWith<bool>>,
+    wrong: Option<AutomationWrong>,
     on_add_reviewer: Option<Act>,
     on_skip_reviewer: Option<Act>,
     on_ends_change: Option<ActWith<SharedString>>,
@@ -182,6 +196,10 @@ impl AutomationCard {
             on_when_change: None,
             on_time_change: None,
             on_label_change: None,
+            on_start_change: None,
+            on_only_change: None,
+            on_unfinished: None,
+            wrong: None,
             on_add_reviewer: None,
             on_skip_reviewer: None,
             on_ends_change: None,
@@ -234,12 +252,50 @@ impl AutomationCard {
         self
     }
 
-    /// A choice that asks for a label, chosen with the label set. Without it, the menu doesn't offer those choices.
+    /// Another start was picked, by its value: the consumer says which of its choices it is on from then. Without it, only
+    /// the choices of the one it is on.
+    pub fn on_start_change(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> AutomationCard {
+        self.on_start_change = Some(Rc::new(on));
+        self
+    }
+
+    /// The choice that asks for a label, chosen with it, or its label changed.
     pub fn on_label_change(
         mut self,
-        on: impl Fn(SharedString, SharedString, &mut Window, &mut App) + 'static,
+        on: impl Fn(AutomationLabel, &mut Window, &mut App) + 'static,
     ) -> AutomationCard {
         self.on_label_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Every filter that says something, changed.
+    pub fn on_only_change(
+        mut self,
+        on: impl Fn(Vec<AutomationFilter>, &mut Window, &mut App) + 'static,
+    ) -> AutomationCard {
+        self.on_only_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Whether when it runs is half written, so what is kept isn't what the card shows: what turns it on elsewhere asks
+    /// for the rest first (`when_asked`).
+    pub fn on_unfinished(
+        mut self,
+        on: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> AutomationCard {
+        self.on_unfinished = Some(Rc::new(on));
+        self
+    }
+
+    /// Why what a label or a filter is compared with won't do, in a sentence: a pattern that doesn't read.
+    pub fn wrong(
+        mut self,
+        wrong: impl Fn(&AutomationLabel) -> Option<SharedString> + 'static,
+    ) -> AutomationCard {
+        self.wrong = Some(Rc::new(wrong));
         self
     }
 
@@ -326,13 +382,11 @@ impl RenderOnce for AutomationCard {
         let t = self.text.unwrap_or(words().kit.coordinator.automation_card);
         let id = self.id.clone();
         let state = window.use_keyed_state(named(&id, "automation"), cx, |_, _| Kept::default());
-        let (limits_shown, another, asking, opening, away) = {
+        let (limits_shown, asked, away) = {
             let kept = state.read(cx);
             (
                 kept.limits_shown,
-                kept.another,
-                kept.asking.clone(),
-                kept.opening,
+                kept.asked && kept.unfinished,
                 kept.away.clone(),
             )
         };
@@ -371,105 +425,46 @@ impl RenderOnce for AutomationCard {
         );
 
         // When
-        let set_up = |state: &Entity<Kept>, asking: Option<SharedString>, cx: &mut App| {
-            state.update(cx, |kept, cx| {
-                kept.another = asking.is_none();
-                kept.asking = asking;
-                kept.opening += 1;
-                cx.notify();
-            })
-        };
-        let can_time = self.on_time_change.is_some() && props.time.is_some();
-        let on_another: Option<Act> = can_time.then(|| {
-            let state = state.clone();
-            Rc::new(move |_: &mut Window, cx: &mut App| set_up(&state, None, cx)) as Act
-        });
-        let on_ask: Option<ActWith<SharedString>> = self.on_label_change.is_some().then(|| {
-            let state = state.clone();
-            Rc::new(move |value, _: &mut Window, cx: &mut App| set_up(&state, Some(value), cx))
-                as ActWith<SharedString>
-        });
-        let when = pick::Pick {
+        let when = when::When {
             id: named(&id, "when"),
-            label: t.when_menu.into(),
+            starts: props.when.clone(),
             value: props.when_value.clone(),
-            options: props.when.clone(),
+            said: props.when_words.clone(),
+            time: props.time.clone(),
+            label: props.label.clone(),
+            label_matches: props.label_matches.clone(),
+            only: props.only.clone(),
+            was: props.when_was.clone(),
+            next: props.next.clone(),
+            asked: asked || props.when_asked,
+            wrong: self.wrong.clone(),
             on_change: self.on_when_change.clone(),
-            another: on_another.map(|act| (t.another.into(), act)),
-            on_ask,
-            away: away.clone(),
-        };
-        let why = match (&props.when_was, &props.next) {
-            (Some(value), _) => Some(was(value, &t)),
-            (None, Some(next)) => {
-                let label = props
-                    .when
-                    .iter()
-                    .find(|option| option.value == props.when_value)
-                    .map_or(&props.when_value, |option| &option.label);
-                Some(
-                    El::new()
-                        .style("display", "contents")
-                        .text(t.next(&t.untimed(next, label))),
-                )
-            }
-            (None, None) => None,
+            on_start: self.on_start_change.clone(),
+            on_time: self.on_time_change.clone(),
+            on_label: self.on_label_change.clone(),
+            on_only: self.on_only_change.clone(),
+            on_unfinished: {
+                let (state, tell) = (state.clone(), self.on_unfinished.clone());
+                Rc::new(move |now, window, cx| {
+                    state.update(cx, |kept, cx| {
+                        kept.unfinished = now;
+                        kept.asked &= now;
+                        cx.notify();
+                    });
+                    if let Some(tell) = &tell {
+                        tell(now, window, cx);
+                    }
+                    window.refresh();
+                })
+            },
+            text: t,
         };
         let mut rows = el(&STYLES, "rows")
             .tag("ol")
             .on(div().id(named(&id, "rows")).role(Role::List))
-            .observed()
-            .child(row(
-                &id,
-                "when",
-                IconName::Clock,
-                t.when,
-                when.el(),
-                why,
-                None,
-            ));
-
-        let close = |state: &Entity<Kept>| -> Act {
-            let state = state.clone();
-            Rc::new(move |_, cx| {
-                state.update(cx, |kept, cx| {
-                    kept.another = false;
-                    kept.asking = None;
-                    cx.notify();
-                })
-            })
-        };
-        if let (true, Some(time), Some(on)) = (another, &props.time, self.on_time_change.clone()) {
-            let shut = close(&state);
-            rows = rows.child(
-                another::AnotherTime {
-                    id: named(&id, format!("another-{opening}")),
-                    start: time.clone(),
-                    on_cancel: close(&state),
-                    on_set: Rc::new(move |chosen, window, cx| {
-                        shut(window, cx);
-                        on(chosen, window, cx);
-                    }),
-                    text: t,
-                }
-                .el(window, cx),
-            );
-        }
-        if let (Some(value), Some(on)) = (asking, self.on_label_change.clone()) {
-            let shut = close(&state);
-            rows = rows.child(
-                another::AnotherLabel {
-                    id: named(&id, format!("label-{opening}")),
-                    start: props.label.clone().unwrap_or_default(),
-                    on_cancel: close(&state),
-                    on_set: Rc::new(move |chosen, window, cx| {
-                        shut(window, cx);
-                        on(value.clone(), chosen, window, cx);
-                    }),
-                    text: t,
-                }
-                .el(window, cx),
-            );
+            .observed();
+        for line in when.rows(window, cx) {
+            rows = rows.child(line);
         }
 
         // Lead and review
@@ -532,10 +527,10 @@ impl RenderOnce for AutomationCard {
             id: named(&id, "ends"),
             label: t.ends_menu.into(),
             value: props.ends_value.clone(),
+            shown: None,
             options: props.ends.clone(),
             on_change: self.on_ends_change.clone(),
             another: None,
-            on_ask: None,
             away,
         };
         rows = rows.child(row(
@@ -604,6 +599,21 @@ impl RenderOnce for AutomationCard {
                     .props(props_of)
                     .on_click(move |_, window, cx| on(window, cx))
             };
+            // Half written, it says what it lacks first.
+            let once = |then: Act| -> Act {
+                let state = state.clone();
+                Rc::new(move |window, cx| {
+                    if state.read(cx).unfinished {
+                        state.update(cx, |kept, cx| {
+                            kept.asked = true;
+                            cx.notify();
+                        });
+                        window.refresh();
+                    } else {
+                        then(window, cx);
+                    }
+                })
+            };
             let quiet = ButtonProps {
                 variant: ButtonVariant::Quiet,
                 ..ButtonProps::default()
@@ -616,7 +626,7 @@ impl RenderOnce for AutomationCard {
                 foot = foot.element(button("undo", t.undo, held.clone(), on));
             }
             if !changed && let Some(on) = self.on_try_once.clone() {
-                foot = foot.element(button("try-once", t.try_once, held, on));
+                foot = foot.element(button("try-once", t.try_once, held, once(on)));
             }
             if changed && props.holds {
                 if let Some(on) = self.on_open.clone() {
@@ -628,7 +638,7 @@ impl RenderOnce for AutomationCard {
                     busy: props.busy,
                     ..ButtonProps::default()
                 };
-                foot = foot.element(button("turn-on", words_of, primary, on));
+                foot = foot.element(button("turn-on", words_of, primary, once(on)));
             }
             card = card.child(foot);
         }

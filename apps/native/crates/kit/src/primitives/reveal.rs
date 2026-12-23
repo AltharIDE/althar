@@ -17,6 +17,8 @@ use gpui_kit::{
 pub struct Reveal {
     scroll: ScrollHandle,
     asked: Rc<Cell<bool>>,
+    /// The row last followed.
+    followed: Rc<Cell<Option<usize>>>,
 }
 
 impl Reveal {
@@ -28,6 +30,13 @@ impl Reveal {
     /// A key, or opening, moved the active row: bring it into sight as it is next drawn.
     pub fn ask(&self) {
         self.asked.set(true);
+    }
+
+    /// Brings the active row into sight each time it is another, whatever moved it: for a list told only which it is.
+    pub fn follow(&self, active: usize) {
+        if self.followed.replace(Some(active)) != Some(active) {
+            self.ask();
+        }
     }
 
     /// Scrolls the list the least that shows `row`, if it was asked to.

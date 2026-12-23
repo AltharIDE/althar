@@ -258,9 +258,6 @@ impl IntoEl for ThreadNavigator {
             let on_key: OnKey = {
                 let handles = handles.clone();
                 Rc::new(move |event, window, cx| {
-                    if event.is_held {
-                        return;
-                    }
                     if let Some(to) =
                         navigation::key_target(&event.keystroke.key, at, handles.len())
                     {

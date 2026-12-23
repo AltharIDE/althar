@@ -10,6 +10,8 @@
 
 use std::rc::Rc;
 
+use crate::primitives::reveal::{Reveal, Revealed};
+
 use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
@@ -124,6 +126,8 @@ struct Finding {
     open: Option<bool>,
     query: String,
     active: usize,
+    /// Brings the row the keys moved to into sight.
+    reveal: Reveal,
 }
 
 /// A branch, picked from a repository's branches.
@@ -296,6 +300,9 @@ impl RenderOnce for BranchSelect {
                     }
                     let last = rows.len().saturating_sub(1);
                     let at = keys.read(cx).active.min(last);
+                    if matches!(key.key.as_str(), "down" | "up") {
+                        keys.read(cx).reveal.ask();
+                    }
                     match key.key.as_str() {
                         "down" => keys.update(cx, |finding, _| finding.active = (at + 1).min(last)),
                         "up" => keys.update(cx, |finding, _| finding.active = at.saturating_sub(1)),
@@ -322,6 +329,7 @@ impl RenderOnce for BranchSelect {
                 )
         };
 
+        let reveal = finding.read(cx).reveal.clone();
         let items: Vec<AnyElement> = rows
             .iter()
             .enumerate()
@@ -368,7 +376,7 @@ impl RenderOnce for BranchSelect {
                         .text_color(colour(theme.t_3))
                         .child(words)
                 };
-                match row {
+                let item = match row {
                     Row::Branch(branch) => {
                         let chosen = *branch == props.value;
                         let default = props.default_branch.as_ref() == Some(branch);
@@ -430,7 +438,8 @@ impl RenderOnce for BranchSelect {
                             .observe()
                             .into_any_element()
                     }
-                }
+                };
+                Revealed::new(item, index == at, &reveal).into_any_element()
             })
             .collect();
         let list = div()
@@ -443,6 +452,7 @@ impl RenderOnce for BranchSelect {
             .px(px(4.))
             .pb(px(4.))
             .overflow_y_scroll()
+            .track_scroll(reveal.scroll())
             .children(items)
             .when(rows.is_empty(), |list| {
                 list.child(
@@ -569,7 +579,7 @@ impl RenderOnce for Button {
                     .whitespace_nowrap()
                     .family(Family::Mono)
                     .text_size(px(12.))
-                    .child(self.value),
+                    .child(self.value.clone()),
             )
             .child(
                 div()
@@ -587,13 +597,15 @@ impl RenderOnce for Button {
                 ))
             });
         button.style().refine(&self.style);
-        Pointer::track(&self.id, button, window, cx)
+        let title = self.value;
+        let button = Pointer::track(&self.id, button, window, cx)
             .aria(Aria {
                 disabled: self.disabled,
                 has_popup: self.opening.popup,
                 ..Aria::default()
             })
-            .observe()
+            .observe();
+        crate::css::titled::titled(button, (self.id.clone(), "title").into(), &title)
     }
 }
 
