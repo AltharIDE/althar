@@ -5,7 +5,7 @@
 //! runtime runs or not.
 
 use althar_client::elsewhere::model::Reach;
-use althar_shell::system::open::open_external;
+use althar_shell::system::open::open_external_and_wait;
 use althar_shell::workspaces::editors::{
     Editor, editors_here, editors_in_wsl, editors_over_ssh, is_workspace_place, links_in_wsl,
     links_over_ssh,
@@ -74,7 +74,8 @@ impl open_in::WorkspaceEditors for AppEditorsElsewhere {
             // The system's opener is waited on off the window's thread: the folder first, then the file.
             (cx.background_executor())
                 .spawn(async move {
-                    !links.is_empty() && links.iter().all(|link| open_external(link).is_ok())
+                    !links.is_empty()
+                        && (links.iter()).all(|link| open_external_and_wait(link).is_ok())
                 })
                 .await
         }
