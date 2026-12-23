@@ -785,6 +785,7 @@ impl DirectWriteState {
                 descent,
                 runs,
                 len: text.len(),
+                bidi: None,
             })
         }
     }

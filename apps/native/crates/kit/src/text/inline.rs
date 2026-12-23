@@ -39,10 +39,15 @@
 //! - `text-overflow: ellipsis` and `-webkit-line-clamp` ([`Inline::ellipsis`], [`Inline::line_clamp`]): a line is cut
 //!   short with "…" in the block's style as Chromium's `LineTruncator` cuts it, across its spans and boxes.
 //!
-//! Not done: right-to-left text, and an `inline-block` of several lines sits on its first line's baseline rather
+//! - **Words that read from the right** (Arabic, Hebrew) are measured and broken into lines in the order they are read,
+//!   then each line's words, boxes and spans' edges are put where UAX #9 has them seen ([`Core::seen`]). A paragraph
+//!   that starts with one starts at its right, as `dir="auto"` with `unicode-bidi: plaintext` has it.
+//!
+//! Not done: an `inline-block` of several lines sits on its first line's baseline rather
 //! than its last's.
 
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     ops::Range,
     rc::Rc,
@@ -57,6 +62,7 @@ use gpui_kit::{
     size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use unicode_bidi::{BidiInfo, Level};
 
 use super::selection::{Pick, Stand};
 use crate::theme::{ActiveTheme as _, colour};
@@ -530,9 +536,11 @@ struct SpanBox {
     /// How far its baseline is raised above the root's, or where it is aligned to the line's top or bottom.
     raised: Pixels,
     edge: Option<VerticalAlign>,
-    /// What its left and right take of the line: margin, border and padding.
+    /// What its left and right take of the line: margin, border and padding. Those of a span whose words read from the
+    /// right are the other way about (`turned`), as they are read: what takes room before its words, then after.
     left: Pixels,
     right: Pixels,
+    turned: bool,
     margin: (Pixels, Pixels),
     padding: Edges<Pixels>,
     border: Edges<Pixels>,
@@ -651,6 +659,60 @@ struct Breaks {
     overflowed: bool,
 }
 
+/// Which way each byte of a context's text reads, and each of its paragraphs starts.
+struct Bidi {
+    levels: Vec<Level>,
+    paragraphs: Vec<(Range<usize>, Level)>,
+}
+
+impl Bidi {
+    /// Of a text whose paragraphs each start where their first letter reads from, or `code`, which starts at its left
+    /// whatever is in it.
+    fn of(text: &str, code: bool) -> Option<Bidi> {
+        gpui_kit::has_right_to_left(text).then(|| {
+            let base = code.then(Level::ltr);
+            let (levels, paragraphs) = gpui_kit::reading_levels(text, base);
+            Bidi { levels, paragraphs }
+        })
+    }
+
+    /// Which way the paragraph a byte is in starts.
+    fn base(&self, at: usize) -> Level {
+        (self.paragraphs.iter().rev())
+            .find(|(range, _)| range.start <= at)
+            .map_or(Level::ltr(), |(_, level)| *level)
+    }
+
+    /// The words `range` as they are shaped alone, away from the words that say which way their brackets face: each of
+    /// those that would face the other way is the other one.
+    fn facing<'a>(&self, text: &'a str, range: &Range<usize>) -> Cow<'a, str> {
+        let words = &text[range.clone()];
+        if !words.contains(['(', ')', '[', ']', '{', '}', '<', '>', '«', '»']) {
+            return Cow::Borrowed(words);
+        }
+        let (alone, _) = gpui_kit::reading_levels(words, None);
+        let turned = words.char_indices().map(|(at, letter)| {
+            match alone[at].is_rtl() == self.levels[range.start + at].is_rtl() {
+                true => letter,
+                false => match letter {
+                    '(' => ')',
+                    ')' => '(',
+                    '[' => ']',
+                    ']' => '[',
+                    '{' => '}',
+                    '}' => '{',
+                    '<' => '>',
+                    '>' => '<',
+                    '«' => '»',
+                    '»' => '«',
+                    letter => letter,
+                },
+            }
+        });
+        Cow::Owned(turned.collect())
+    }
+}
+
 struct Laid {
     wrap: Option<Pixels>,
     lines: Vec<LineBox>,
@@ -674,6 +736,8 @@ struct Core {
     stops: Vec<Stop>,
     align: TextAlign,
     indent: Pixels,
+    /// Which way each byte reads, where any of them reads from the right.
+    bidi: Option<Bidi>,
     tab_size: f32,
     wrap: TextWrap,
     ellipsis: bool,
@@ -727,7 +791,17 @@ impl InlineLayout {
             .or(laid.lines.last())?;
         let start = core.start_of(line);
         let mut nearest = (Pixels::MAX, line.range.start);
-        for frag in &line.frags {
+        // Where words of both directions meet, one place is the edge of two: the letter under the point says which.
+        let under = (core.bidi.as_ref()).and_then(|_| {
+            line.frags.iter().position(|frag| {
+                let x = at.x - start - frag.x;
+                x >= px(0.) && x < frag.width
+            })
+        });
+        for (index, frag) in line.frags.iter().enumerate() {
+            if under.is_some_and(|under| under != index) {
+                continue;
+            }
             let x = at.x - start - frag.x;
             let (distance, index) = match &frag.part {
                 Part::Text { line, range, .. } => {
@@ -769,6 +843,7 @@ impl InlineLayout {
             let start = core.start_of(line);
             let mut across: Option<Range<Pixels>> = None;
             let mut down: Option<Range<Pixels>> = None;
+            let mut apart: Vec<(Pixels, Pixels)> = Vec::new();
             for frag in &line.frags {
                 let mut high = frag.top..frag.top;
                 let (from, to) = match &frag.part {
@@ -796,7 +871,11 @@ impl InlineLayout {
                     }
                     Part::Atom(_) => continue,
                 };
-                let (from, to) = (start + frag.x + from, start + frag.x + to);
+                let (from, to) = (start + frag.x + from.min(to), start + frag.x + from.max(to));
+                // Words that read the other way can stand between two parts of a range.
+                if core.bidi.is_some() && !letters {
+                    apart.push((from, to));
+                }
                 across = Some(match across {
                     Some(across) => across.start.min(from)..across.end.max(to),
                     None => from..to,
@@ -805,6 +884,23 @@ impl InlineLayout {
                     Some(down) => down.start.min(high.start)..down.end.max(high.end),
                     None => high,
                 });
+            }
+            apart.sort_by(|one, two| f32::from(one.0).total_cmp(&f32::from(two.0)));
+            apart.dedup_by(|next, last| {
+                let joined = next.0 - last.1 < px(0.02);
+                if joined {
+                    last.1 = last.1.max(next.1);
+                }
+                joined
+            });
+            if apart.len() > 1 {
+                found.extend(apart.into_iter().map(|(from, to)| {
+                    Bounds::new(
+                        core.origin + point(from, line.top),
+                        size(to - from, line.height),
+                    )
+                }));
+                continue;
             }
             if let Some((across, down)) = across.zip(down) {
                 let down = match letters {
@@ -1026,6 +1122,7 @@ impl Reader<'_> {
                 .then_some(span.align),
             left: margin.0 + border.left + padding.left,
             right: padding.right + border.right + margin.1,
+            turned: false,
             margin,
             padding,
             border,
@@ -1173,6 +1270,7 @@ impl Core {
                 stops: Vec::new(),
                 align: inline.align.unwrap_or(root.text_align),
                 indent: inline.indent,
+                bidi: None,
                 tab_size: inline.tab_size,
                 wrap: inline.wrap,
                 ellipsis: inline.ellipsis,
@@ -1269,6 +1367,20 @@ impl Core {
         let Reader {
             mut core, window, ..
         } = reader;
+        let code = core.styles[0].text.font_family == crate::fonts::Family::Mono.name();
+        core.bidi = Bidi::of(&core.text, code);
+        if let Some(bidi) = &core.bidi {
+            let opens = (core.pieces.iter()).filter(|piece| piece.kind == Kind::Open);
+            for (piece, level) in
+                opens.filter_map(|piece| Some((piece, bidi.levels.get(piece.at)?)))
+            {
+                let span = &mut core.spans[piece.span];
+                span.turned = level.is_rtl();
+                if span.turned {
+                    std::mem::swap(&mut span.left, &mut span.right);
+                }
+            }
+        }
         core.shape(window);
         core.find_stops();
         core
@@ -1312,12 +1424,31 @@ impl Core {
             .map(|piece| self.run(piece, piece.at.max(range.start)..piece.end.min(range.end)))
             .filter(|run| run.len > 0)
             .collect();
-        window.text_system().shape_line(
-            self.text[range.clone()].to_string().into(),
+        self.shape_alone(
+            range,
             self.styles[self.pieces[first].style].size,
             &runs,
-            None,
+            window,
         )
+    }
+
+    fn shape_alone(
+        &self,
+        range: Range<usize>,
+        size: Pixels,
+        runs: &[TextRun],
+        window: &Window,
+    ) -> ShapedLine {
+        let words: SharedString = self.text[range.clone()].to_string().into();
+        let facing = (self.bidi.as_ref()).map(|bidi| bidi.facing(&self.text, &range));
+        match facing {
+            Some(Cow::Owned(facing)) => {
+                let mut line = (window.text_system()).shape_line(facing.into(), size, runs, None);
+                line.text = words;
+                line
+            }
+            _ => window.text_system().shape_line(words, size, runs, None),
+        }
     }
 
     /// Shapes each stretch of words whole, which a line's breaks are measured on.
@@ -1345,12 +1476,8 @@ impl Core {
                 .filter(|piece| piece.kind == Kind::Text)
                 .map(|piece| self.run(piece, piece.at..piece.end))
                 .collect();
-            let line = window.text_system().shape_line(
-                self.text[range.clone()].to_string().into(),
-                self.styles[self.pieces[first].style].size,
-                &runs,
-                None,
-            );
+            let size = self.styles[self.pieces[first].style].size;
+            let line = self.shape_alone(range.clone(), size, &runs, window);
             for piece in &mut self.pieces[first..=last] {
                 piece.stretch = self.stretches.len();
             }
@@ -1476,7 +1603,7 @@ impl Core {
     /// How far into the line `at` is, by the shaping of the whole stretch.
     fn across(&self, piece: &Piece, at: usize) -> Pixels {
         let stretch = &self.stretches[piece.stretch];
-        stretch.line.x_for_index(at - stretch.range.start)
+        stretch.line.advance_before(at - stretch.range.start)
     }
 
     /// A text's width as layout takes it: its glyphs' advances rounded up to a LayoutUnit, a 64th of a device
@@ -1934,7 +2061,7 @@ impl Core {
                         .segment_str(&self.text[range.clone()])
                         .collect();
                     let fits = (bounds.iter().rev())
-                        .find(|&&at| words.x_for_index(at) <= space)
+                        .find(|&&at| words.advance_before(at) <= space)
                         .copied()
                         .unwrap_or(0);
                     // Nothing of it, or all of it: hidden, unless it is the line's first, which keeps a letter
@@ -2033,6 +2160,7 @@ impl Core {
                     self.truncate(&mut line, room, window);
                 }
             }
+            self.seen(&mut line, start, end);
             lines.push(line);
             start = Stop {
                 forced: false,
@@ -2343,7 +2471,7 @@ impl Core {
                     };
                     match printed {
                         0 => px(0.),
-                        printed => frag.x + self.snapped(line.x_for_index(printed)),
+                        printed => frag.x + self.snapped(line.advance_before(printed)),
                     }
                 }
                 Part::Atom(_) => frag.x + frag.width,
@@ -2370,6 +2498,243 @@ impl Core {
         line.width = printed;
         self.stack(&mut line);
         line
+    }
+
+    /// Puts what a line holds, placed in the order it is read, where it is seen (UAX #9): each stretch of words that
+    /// read one way, each box, and the edges of the spans around them, which stand on the side their words start and
+    /// end on. A span whose words come apart has a box around each part.
+    fn seen(&self, line: &mut LineBox, from: Stop, to: Stop) {
+        let Some(bidi) = &self.bidi else {
+            return;
+        };
+        let base = bidi.base(line.range.start);
+        enum Held {
+            Frag(Box<Frag>),
+            /// The start or the end of a box of the line.
+            Edge(usize, bool),
+            Tab,
+        }
+        struct Item {
+            held: Held,
+            level: Level,
+            width: Pixels,
+            /// The boxes around it.
+            boxes: Vec<usize>,
+        }
+        // Spaces that end the line go with the paragraph (L1).
+        let printed = line.range.start + self.text[line.range.clone()].trim_end_matches(' ').len();
+        let level_at = |at: usize| match at < printed {
+            true => bidi.levels[at],
+            false => base,
+        };
+        let mut items: Vec<Item> = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        let mut opened = 0;
+        // What a box starts with says which way its start reads: none yet for those just opened.
+        let edge = |items: &mut Vec<Item>, open: &[usize], held: usize, starts: bool| {
+            items.push(Item {
+                held: Held::Edge(held, starts),
+                level: base,
+                width: px(0.),
+                boxes: open.to_vec(),
+            });
+        };
+        let mut frags = std::mem::take(&mut line.frags).into_iter().peekable();
+        // The spans that go on from the line before are open from its start, those carried to it opening there.
+        while let Some(held) = line.boxes.get(opened) {
+            let earlier = (self.pieces.iter())
+                .position(|piece| piece.kind == Kind::Open && piece.span == held.span);
+            if earlier.is_none_or(|piece| piece >= from.piece) {
+                break;
+            }
+            open.push(opened);
+            if held.first {
+                edge(&mut items, &open, opened, true);
+            }
+            opened += 1;
+        }
+        for index in from.piece..self.pieces.len().min(to.piece + 1) {
+            let piece = &self.pieces[index];
+            match piece.kind {
+                Kind::Text => {
+                    while let Some(frag) = frags.next_if(|frag| match &frag.part {
+                        Part::Text { range, .. } => range.start < piece.end,
+                        Part::Atom(_) => false,
+                    }) {
+                        let Part::Text { line, style, range } = frag.part else {
+                            continue;
+                        };
+                        let mut start = range.start;
+                        while start < range.end {
+                            let level = level_at(start);
+                            let end = (start..range.end)
+                                .find(|at| level_at(*at) != level || *at == printed && *at > start)
+                                .unwrap_or(range.end);
+                            let own = start - range.start..end - range.start;
+                            let words = line.stretch(own, level.is_rtl());
+                            let width = match (start..end) == range {
+                                true => frag.width,
+                                false => words.width,
+                            };
+                            items.push(Item {
+                                level,
+                                width,
+                                boxes: open.clone(),
+                                held: Held::Frag(Box::new(Frag {
+                                    x: px(0.),
+                                    top: frag.top,
+                                    width,
+                                    part: Part::Text {
+                                        line: words,
+                                        style,
+                                        range: start..end,
+                                    },
+                                })),
+                            });
+                            start = end;
+                        }
+                    }
+                }
+                _ if index == to.piece => break,
+                Kind::Atom(_) => {
+                    let found =
+                        frags.next_if(|frag| matches!(frag.part, Part::Atom(at) if at == index));
+                    if let Some(frag) = found {
+                        items.push(Item {
+                            level: bidi.levels[piece.at],
+                            width: frag.width,
+                            boxes: open.clone(),
+                            held: Held::Frag(Box::new(frag)),
+                        });
+                    }
+                }
+                Kind::Open => {
+                    if (line.boxes.get(opened)).is_some_and(|held| held.span == piece.span) {
+                        open.push(opened);
+                        edge(&mut items, &open, opened, true);
+                        opened += 1;
+                    }
+                }
+                Kind::Close => {
+                    let held = open.last().copied();
+                    if let Some(held) = held.filter(|held| line.boxes[*held].span == piece.span) {
+                        edge(&mut items, &open, held, false);
+                        open.pop();
+                    }
+                }
+                Kind::Tab => items.push(Item {
+                    held: Held::Tab,
+                    level: base,
+                    width: self.styles[piece.style].space * self.tab_size,
+                    boxes: open.clone(),
+                }),
+                Kind::Break => {}
+            }
+        }
+        for held in open.into_iter().rev() {
+            if line.boxes[held].last {
+                let boxes = vec![held];
+                edge(&mut items, &boxes, held, false);
+            }
+        }
+        // An edge reads as what is next to it inside its span.
+        let reads: Vec<Option<Level>> = (items.iter())
+            .map(|item| matches!(item.held, Held::Frag(_)).then_some(item.level))
+            .collect();
+        for index in 0..items.len() {
+            let Held::Edge(held, starts) = items[index].held else {
+                continue;
+            };
+            let level = match starts {
+                true => reads[index..].iter().flatten().next(),
+                false => reads[..index].iter().rev().flatten().next(),
+            };
+            let item = &mut items[index];
+            item.level = level.copied().unwrap_or(base);
+            let span = &self.spans[line.boxes[held].span];
+            item.width = match starts != item.level.is_rtl() {
+                true if span.turned => span.right,
+                false if span.turned => span.left,
+                true => span.left,
+                false => span.right,
+            };
+        }
+        let blank = |item: &Item| match &item.held {
+            Held::Frag(frag) => match &frag.part {
+                Part::Text { range, .. } => self.text[range.clone()].trim().is_empty(),
+                Part::Atom(_) => false,
+            },
+            _ => false,
+        };
+        let hangs: Pixels = (items.iter().rev())
+            .take_while(|item| blank(item))
+            .map(|item| item.width)
+            .fold(px(0.), |all, width| all + width);
+        let levels: Vec<Level> = items.iter().map(|item| item.level).collect();
+        let order = BidiInfo::reorder_visual(&levels);
+
+        // Where each stands: from the "…" at the left of a line from the right that is cut short, or with the spaces that
+        // hang past its left before its start.
+        let mut x = match (&line.ellipsis, base.is_rtl()) {
+            (Some((_, _, shaped)), true) => shaped.width,
+            (None, true) if !self.forced_at(to.at) => -hangs,
+            _ => px(0.),
+        };
+        let mut boxes: Vec<BoxFrag> = Vec::new();
+        for (held, spanned) in line.boxes.iter().enumerate() {
+            let span = &self.spans[spanned.span];
+            let mut x = x;
+            let mut part: Option<BoxFrag> = None;
+            for &index in &order {
+                let item = &items[index];
+                if !item.boxes.contains(&held) {
+                    boxes.extend(part.take());
+                    x += item.width;
+                    continue;
+                }
+                let own = matches!(item.held, Held::Edge(edge, _) if edge == held);
+                let at_left = own && part.is_none();
+                let part = part.get_or_insert(BoxFrag {
+                    span: spanned.span,
+                    x: x..x,
+                    first: false,
+                    last: false,
+                    top: spanned.top,
+                });
+                if at_left {
+                    part.x.start = x + span.margin.0;
+                    part.first = true;
+                } else if own {
+                    part.last = true;
+                }
+                x += item.width;
+                part.x.end = match own && !at_left {
+                    true => x - span.margin.1,
+                    false => x,
+                };
+            }
+            boxes.extend(part);
+        }
+        line.boxes = boxes;
+        for index in order {
+            let item = &mut items[index];
+            if let Held::Frag(frag) = &mut item.held {
+                frag.x = x;
+            }
+            x += item.width;
+        }
+        line.frags = (items.into_iter())
+            .filter_map(|item| match item.held {
+                Held::Frag(frag) => Some(*frag),
+                Held::Edge(..) | Held::Tab => None,
+            })
+            .collect();
+        if let Some((at, ..)) = line.ellipsis.as_mut() {
+            *at = match base.is_rtl() {
+                true => px(0.),
+                false => x,
+            };
+        }
     }
 
     /// Stands what a line holds on its baseline, and makes the line as tall as they need.
@@ -2564,6 +2929,13 @@ impl Core {
 
     fn cut(&mut self, lines: usize, window: &Window) {
         let width = self.width;
+        if self.bidi.is_some() {
+            // Its lines are cut before they are put in the order they are seen.
+            self.clamp = Some(lines);
+            self.laid.retain(|laid| laid.wrap != Some(width));
+            self.at_width(Some(width), window);
+            return;
+        }
         let Some(at) = (self.laid.iter()).position(|laid| laid.wrap == Some(width)) else {
             return;
         };
@@ -2577,13 +2949,25 @@ impl Core {
 
     /// Where a line's content starts across the context: its indent, and what `text-align` leaves before it.
     fn start_of(&self, line: &LineBox) -> Pixels {
-        let free = (self.width - line.indent - line.width).max(px(0.));
+        let free = self.width - line.indent - line.width;
+        if self.starts_at_right(line) {
+            // Its indent is at its right, and a line too wide for the block runs past the left of it.
+            return match self.align {
+                TextAlign::Center => free.max(px(0.)) / 2.,
+                TextAlign::Left | TextAlign::Right => free,
+            };
+        }
+        let free = free.max(px(0.));
         line.indent
             + match self.align {
                 TextAlign::Left => px(0.),
                 TextAlign::Center => free / 2.,
                 TextAlign::Right => free,
             }
+    }
+
+    fn starts_at_right(&self, line: &LineBox) -> bool {
+        (self.bidi.as_ref()).is_some_and(|bidi| bidi.base(line.range.start).is_rtl())
     }
 
     fn atom_at(&self, frag: &Frag) -> usize {
@@ -3026,7 +3410,11 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
     let right = (pieces.iter())
         .map(|piece| piece.bounds.right())
         .fold(first.bounds.right(), Pixels::max);
-    joined.bounds.size.width = right - first.bounds.left();
+    let left = (pieces.iter())
+        .map(|piece| piece.bounds.left())
+        .fold(first.bounds.left(), Pixels::min);
+    joined.bounds.origin.x = left;
+    joined.bounds.size.width = right - left;
     joined.ascent = (pieces.iter())
         .map(|piece| piece.ascent.round() - (baseline(piece) - baseline(first)))
         .fold(first.ascent.round(), Pixels::max);
@@ -3113,16 +3501,18 @@ fn spans(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui
 /// A line's words between the boxes set among them, each run where it stands.
 #[cfg(feature = "test-support")]
 fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_kit::PaintedText> {
-    let Some(start) = line.frags.iter().find_map(|frag| match frag.part {
-        Part::Text { .. } => Some(whole.bounds.left() - frag.x),
-        Part::Atom(_) => None,
-    }) else {
+    let words = (line.frags.iter()).filter(|frag| matches!(frag.part, Part::Text { .. }));
+    let Some(first) = words.map(|frag| frag.x).reduce(Pixels::min) else {
         return Vec::new();
     };
+    let start = whole.bounds.left() - first;
     (line.frags)
         .split(|frag| matches!(frag.part, Part::Atom(_)))
         .filter_map(|frags| {
-            let (first, last) = (frags.first()?, frags.last()?);
+            let left = (frags.iter()).map(|frag| frag.x).reduce(Pixels::min)?;
+            let right = (frags.iter())
+                .map(|frag| frag.x + frag.width)
+                .reduce(Pixels::max)?;
             let words: String = (frags.iter())
                 .filter_map(|frag| match &frag.part {
                     Part::Text { range, .. } => Some(&core.text[range.clone()]),
@@ -3131,8 +3521,8 @@ fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_
                 .collect();
             let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
             let mut run = whole.clone();
-            run.bounds.origin.x = start + first.x;
-            run.bounds.size.width = last.x + last.width - first.x;
+            run.bounds.origin.x = start + left;
+            run.bounds.size.width = right - left;
             run.text = words.into();
             (!run.text.is_empty()).then_some(run)
         })
@@ -3204,10 +3594,12 @@ mod tests {
                                     continue;
                                 }
                                 let high = self.letters(shaped, *style, frag.top);
-                                let (from, to) = (
-                                    shaped.x_for_index(from - range.start),
-                                    shaped.x_for_index(to - range.start),
-                                );
+                                let spans = shaped.spans_of(from - range.start..to - range.start);
+                                let (Some(first), Some(last)) = (spans.first(), spans.last())
+                                else {
+                                    continue;
+                                };
+                                let (from, to) = (first.start, last.end);
                                 rects.push(rect(
                                     "text",
                                     Bounds::new(
@@ -3371,6 +3763,10 @@ mod tests {
     fn joined(rects: Vec<Rect>) -> Vec<Rect> {
         let mut joined: Vec<Rect> = Vec::new();
         for rect in rects {
+            // A mark that only says which way words read.
+            if rect.kind == "text" && rect.w.abs() < 0.1 {
+                continue;
+            }
             match joined.last_mut() {
                 Some(last)
                     if last.kind == "text"
@@ -3379,6 +3775,15 @@ mod tests {
                         && (last.x + last.w - rect.x).abs() < 0.05 =>
                 {
                     last.w += rect.w
+                }
+                // Or, read from the right, the next on its left.
+                Some(last)
+                    if last.kind == "text"
+                        && rect.kind == "text"
+                        && (last.y - rect.y).abs() < 0.01
+                        && (rect.x + rect.w - last.x).abs() < 0.15 =>
+                {
+                    (last.x, last.w) = (rect.x, last.w + rect.w)
                 }
                 _ => joined.push(rect),
             }
@@ -3555,6 +3960,59 @@ mod tests {
             }
         }
         assert!(failed.is_empty(), "\n{}", failed.join("\n"));
+    }
+
+    /// A line that starts at its right and is cut short ends in its "…" at the left of what is kept, against the
+    /// block's right; and what is selected of a line with words of both directions is each part of it where it stands.
+    #[test]
+    fn words_from_the_right_are_cut_and_selected_as_they_are_read() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let mut draw = |inline: Inline, width: f32| {
+            let layout = inline.layout();
+            let mut inline = Some(inline);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let theme = *cx.theme();
+                    let block = div().root_type(&theme).w(px(width));
+                    block.child(inline.take().unwrap())
+                },
+            );
+            layout
+        };
+        let from_right = "\u{200f}\u{202e}one two three four five six\u{202c}";
+        let words = Inline::new()
+            .text(from_right)
+            .white_space(WhiteSpace::Nowrap);
+        let cut = draw(words.ellipsis(true), 100.);
+        let core = cut.0.borrow();
+        let core = core.as_ref().unwrap();
+        let line = &core.drawn().unwrap().lines[0];
+        let (at, _, dots) = line.ellipsis.as_ref().unwrap();
+        assert_eq!(*at, px(0.));
+        let left = (line.frags.iter())
+            .map(|frag| frag.x)
+            .fold(px(900.), Pixels::min);
+        assert!(
+            (left - dots.width).abs() < px(0.1),
+            "{left} after {}",
+            dots.width
+        );
+        assert!((core.start_of(line) + line.width - px(100.)).abs() < px(0.1));
+
+        let mixed = draw(Inline::new().text("ab \u{202e}cdef\u{202c} gh"), 300.);
+        let text = mixed.text();
+        let to = text.find('d').unwrap() + 1;
+        // "ab ", then "fe" stands between it and "dc".
+        let boxes = mixed.bounds_of(0..to);
+        assert_eq!(boxes.len(), 2, "{boxes:?}");
+        assert!(boxes[0].right() < boxes[1].left());
+        // A press at each end of a letter finds the caret there.
+        let at = point(boxes[1].right() - px(0.5), boxes[1].center().y);
+        assert_eq!(mixed.index_at(at), text.find('c'));
     }
 
     /// A row that aligns its items by their baselines (`align-items: baseline`) is given each text's first
