@@ -20,7 +20,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
     control::{edge, shadows},
-    css::El,
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     motion::{self, Transform, moved},
     observe::Observe as _,
@@ -30,6 +30,8 @@ use crate::{
     },
     theme::{colour, wash},
 };
+
+static STYLES: Module = Module::new("primitives/MergeButton/MergeButton.module.css");
 
 /// What a status says of itself, as Chromium gives `role="status"`: it is read out politely as it changes.
 fn polite() -> Aria {
@@ -321,28 +323,17 @@ impl RenderOnce for MergeButton {
                 (false, None) => said.into_any_element(),
                 // Waiting for its checks: as wide as Merge was, where it stands across it and Don't merge, smaller,
                 // at its end.
-                (false, Some(leave)) => div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .w_full()
-                    .child(said.grows())
-                    .child(leave.flex_none())
+                (false, Some(leave)) => el(&STYLES, "waits")
+                    .tag("span")
+                    .element(said.grows())
+                    .element(leave)
                     .into_any_element(),
-                (true, leave) => div()
-                    .flex()
-                    // In the middle of what room it is given, as `.actions > *` has it; no wider otherwise.
-                    .justify_center()
-                    .flex_grow(1.)
-                    .map(|mut pair| {
-                        pair.style().refine(&self.style);
-                        pair
-                    })
-                    .items_center()
-                    .gap(px(6.))
-                    .when_some(leave, |pair, leave| pair.child(leave))
-                    .child(said)
-                    .child(
+                (true, leave) => leave
+                    .into_iter()
+                    .fold(el(&STYLES, "pair").tag("span"), El::element)
+                    .refine(&self.style)
+                    .element(said)
+                    .element(
                         menu.around(
                             Button::new((id.clone(), "options"), words.options)
                                 .size(self.size)

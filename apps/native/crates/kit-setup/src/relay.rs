@@ -1010,7 +1010,7 @@ mod tests {
 
     use althar_kit::observe::Node;
     use gpui_kit::{
-        AnyElement, App, IntoElement as _, ParentElement as _, Role, TestAppContext,
+        AnyElement, App, IntoElement as _, ParentElement as _, Role, Styled as _, TestAppContext,
         VisualTestContext, Window, accesskit::Toggled, div,
     };
 
@@ -1085,8 +1085,12 @@ mod tests {
         draw: impl Fn(T, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> &'a mut VisualTestContext {
         let shown = shown.clone();
+        // As wide as its page: the band and the wire are containers, with no width of their own.
         open(app, move |window, cx| {
-            draw(shown.borrow().clone(), window, cx)
+            div()
+                .w_full()
+                .child(draw(shown.borrow().clone(), window, cx))
+                .into_any_element()
         })
     }
 

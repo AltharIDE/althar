@@ -340,6 +340,9 @@ pub struct Style {
     pub scrollbar_color: Option<crate::ScrollbarColor>,
     /// When its vertical scrollbar has its room (`scrollbar-gutter`): once the content overflows, where it says none.
     pub scrollbar_gutter: Option<crate::ScrollbarGutter>,
+    /// Whether its own width is worked out as if it held nothing (`container-type: inline-size`): what holds it says
+    /// how wide it is, or its own style does.
+    pub contain_inline_size: bool,
     /// Whether both x and y axis should be scrollable at the same time.
     pub allow_concurrent_scroll: bool,
     /// Whether scrolling should be restricted to the input gesture's axis.
@@ -1080,6 +1083,7 @@ impl Default for Style {
                 x: Overflow::Visible,
                 y: Overflow::Visible,
             },
+            contain_inline_size: false,
             allow_concurrent_scroll: false,
             restrict_scroll_to_axis: false,
             scrollbar_width: AbsoluteLength::default(),

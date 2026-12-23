@@ -156,7 +156,7 @@ impl Render for StoryView {
                 union: self.root.clone(),
             };
             match inline {
-                true => line = Some(line.take().unwrap_or_else(Inline::new).atom(node)),
+                true => line = Some(line.take().unwrap_or_default().atom(node)),
                 false => {
                     held.extend(line.take().map(IntoElement::into_any_element));
                     held.push(node.into_any_element());
@@ -268,6 +268,7 @@ fn inline_root(element: &crate::data::Element) -> bool {
         crate::data::ElementKind::Local(Some(crate::data::Value::Element(renders))) => {
             html::is_inline(renders)
         }
-        _ => html::is_inline(element),
+        // A bare `<button>` of a story's own.
+        _ => html::is_inline(element) || element.is_html() && &*element.name == "button",
     }
 }
