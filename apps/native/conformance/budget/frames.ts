@@ -39,6 +39,11 @@ const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
  * and Windows' runners have none, and there it draws every pixel itself, 15 frames a second.
  */
 const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
+/**
+ * Home's light drifts while its window is the active one, and rests otherwise, as the runners' mostly is: the scene moves it,
+ * at 30 frames a second at most, and its views stay as drawn.
+ */
+const DRIFTING: Allowed = { drawn: 1, shown: 32, cpu: process.platform === 'darwin' ? 100 : 500 }
 /** A field's caret blinks, from three seconds after a word is typed until it comes to rest: twice a second, and nothing else. */
 const BLINKING: Allowed = { drawn: 3, shown: 3, moves: 1, cpu: process.platform === 'darwin' ? 100 : 250 }
 /** No one can see it. */
@@ -216,7 +221,7 @@ try {
       ['A task', `open thread ${task.threadId}`],
     ] as const) {
       await app.ask(open)
-      await count(app, name, STILL)
+      await count(app, name, name === 'Home' ? DRIFTING : STILL)
       if (name === 'A project') await types(app)
     }
     await picture(app)

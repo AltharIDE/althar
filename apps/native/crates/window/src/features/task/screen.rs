@@ -1592,6 +1592,7 @@ impl TaskScreen {
         );
         let (scope, asks) = (&self.scope, project_id.clone());
         let drafts = Drafts::of(&saved, scope);
+        let me = cx.weak_entity();
         RunsView {
             running: Running::new(
                 workspace.clone(),
@@ -1622,6 +1623,12 @@ impl TaskScreen {
                 after_edit: Some(RunDialog::List),
             },
             on_connect: None,
+            on_terminal: Rc::new(move |window, cx| {
+                let foot = me.upgrade().and_then(|this| this.read(cx).foot.clone());
+                if let Some(foot) = foot {
+                    foot.update(cx, |foot, cx| foot.new_terminal(window, cx));
+                }
+            }),
         }
     }
 

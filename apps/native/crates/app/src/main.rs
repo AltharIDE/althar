@@ -55,6 +55,7 @@ mod task_folders;
 mod tools_here;
 mod tray;
 mod tunnels;
+mod unstarted;
 mod updating;
 mod window_host;
 mod windows;
@@ -132,6 +133,11 @@ fn main() {
     let started = Instant::now();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     give_back_what_is_freed();
+    // SAFETY: nothing else runs yet.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        althar_shell::system::graphics::load_only_its_drivers()
+    };
     #[cfg(feature = "test-hooks")]
     hooks::fix_clock();
     let places = Places::here();
@@ -225,6 +231,10 @@ fn main() {
         Ok(started) => started,
         Err(error) => {
             eprintln!("Althar's runtime didn't start: {error}");
+            let why = error.to_string();
+            let log = services.log();
+            log.error("Runtime can't be started", &[("reason", why.into())]);
+            unstarted::say();
             std::process::exit(1);
         }
     };
@@ -352,11 +362,7 @@ fn main() {
         // The pictures the window draws, by addresses of Althar's own.
         let sent = pictures::Sent::default();
         let saved_in = elsewhere.clone();
-        let identity = move |id: &str| {
-            let saved = saved_in.controller().list().ok()?;
-            let one = saved.into_iter().find(|one| one.id == id)?;
-            Some(one.workspace_id)
-        };
+        let identity = move |id: &str| Some(saved_in.saved_of(id)?.workspace_id);
         let pictures = pictures::serve(
             sent.clone(),
             &data.profile,
@@ -1016,8 +1022,7 @@ impl Shell {
         id: &str,
         cx: &AsyncApp,
     ) -> Option<Rc<dyn althar_window::host::ToolsHere>> {
-        let saved = self.elsewhere.controller().list().ok()?;
-        let one = saved.into_iter().find(|one| one.id == id)?;
+        let one = self.elsewhere.saved_of(id)?;
         Some(Rc::new(tools_here::AppToolsHere {
             id: one.id,
             name: one.name,
@@ -1195,28 +1200,24 @@ impl Shell {
         if self.quitting.get() {
             return;
         }
-        if self.front(cx).is_none() {
-            self.forward(cx);
-        }
-        let said = words().main.app.runtime;
-        let ok = [PromptButton::ok(words().main.app.updates.ok)];
-        let prompt = self.front(cx).and_then(|window| {
-            let asked = window.handle.update(cx, |_, window, cx| {
-                let detail = said.stopped(f64::from(code.unwrap_or(-1)));
-                window.prompt(
-                    PromptLevel::Critical,
-                    said.stopped_title,
-                    Some(&detail),
-                    &ok,
-                    cx,
-                )
-            });
-            asked.ok()
-        });
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            if let Some(prompt) = prompt {
-                let _ = prompt.await;
+            if let Some(window) = shell.window_to_ask_in(cx).await {
+                let said = words().main.app.runtime;
+                let ok = [PromptButton::ok(words().main.app.updates.ok)];
+                let detail = said.stopped(f64::from(code.unwrap_or(-1)));
+                let asked = window.update(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Critical,
+                        said.stopped_title,
+                        Some(&detail),
+                        &ok,
+                        cx,
+                    )
+                });
+                if let Ok(asked) = asked {
+                    let _ = asked.await;
+                }
             }
             cx.update(|cx| shell.quit(cx));
         })
@@ -1234,6 +1235,8 @@ impl Shell {
         self.app_quit
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        pages::quitting();
+        self.services.log().info("Althar quitting", &[]);
         self.here.close();
         self.elsewhere.close();
         dictation::stop(cx);

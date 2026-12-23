@@ -608,3 +608,8 @@ So the lean is towards the build-time generator over rewriting the kit in
 Rust styles. A cheap test would settle much of it first: agents build the same
 few components both ways, compared by the time taken, the mistakes made and
 how closely each matches the design.
+
+22 December, left unported because the app doesn't use it: the kit's
+`ProjectRules` (`packages/ui/src/screens/ProjectRules/ProjectRules.tsx`) and
+its 25 stories. No screen in the desktop's renderer draws it; `RulesSection`
+does what it did, and is native. Its stories show as not ported in the ledger.

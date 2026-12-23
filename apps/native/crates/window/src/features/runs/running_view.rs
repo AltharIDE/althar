@@ -23,6 +23,7 @@ use crate::features::browser::opener::run_opened_of;
 use crate::features::settings::choices::alike;
 
 type OnConnect = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type OnTerminal = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The Run button, its place and their dialogs, as one screen has them.
 #[derive(Clone)]
@@ -31,6 +32,8 @@ pub struct RunsView {
     pub dialogs: RunDialogs,
     /// Opens where a code host is connected.
     pub on_connect: Option<OnConnect>,
+    /// Opens a terminal where the screen is, as its key does.
+    pub on_terminal: OnTerminal,
 }
 
 /// What it draws: in the header's actions, and over the screen.
@@ -245,7 +248,7 @@ impl RunsView {
             self.running.clone(),
         );
         let (adds, edits) = (self.dialogs.clone(), self.dialogs.clone());
-        let owner = self.running.owner().to_owned();
+        let (owner, terminal) = (self.running.owner().to_owned(), self.on_terminal.clone());
         RunButton::new("run", props)
             .on_run(move |id, _, _| runs.runs(id))
             .on_stop(move |id, _, _| stops.stops(id))
@@ -264,6 +267,7 @@ impl RunsView {
                 AddWay::Scripts => adds.show(Some(RunDialog::Add(DialogWay::Scripts))),
             })
             .on_edit(move |_, _| edits.show(Some(RunDialog::List)))
+            .on_terminal(move |window, cx| terminal(window, cx))
             .into_any_element()
     }
 }

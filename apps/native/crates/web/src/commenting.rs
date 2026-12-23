@@ -22,6 +22,8 @@ const POINTS_FOR: Duration = Duration::from_secs(60 * 60);
 const ANSWERS: Duration = Duration::from_secs(5);
 /// How long a picture may take to come.
 const PICTURED: Duration = Duration::from_secs(10);
+/// The widest an element's picture is, in pixels: a wider one is made smaller (pages.ts's `CROP_WIDEST`).
+const CROP_WIDEST: f64 = 1_600.0;
 
 /// An element pointed at on a page.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,12 +195,23 @@ impl Beside {
         };
         let clip = crop_of(picked.rect, picked.page, CROP_MARGIN, CROP_TALLEST);
         let crop = clip.zip(self.web().devtools(page)).and_then(|(clip, devtools)| {
+            // Where the person has scrolled to: a clip is the document's, the element's place the view's.
+            let metrics = devtools.call("Page.getLayoutMetrics", json!({}), PICTURED).ok()?;
+            let view = &metrics["cssVisualViewport"];
+            let (x, y) = (
+                view["pageX"].as_f64().unwrap_or(0.0),
+                view["pageY"].as_f64().unwrap_or(0.0),
+            );
+            let ratio = (metrics["visualViewport"]["clientWidth"].as_f64())
+                .zip(view["clientWidth"].as_f64())
+                .map_or(1.0, |(drawn, laid)| drawn / laid.max(1.0));
             let shot = devtools.call(
                 "Page.captureScreenshot",
                 json!({
                     "format": "png",
                     "clip": {
-                        "x": clip.x, "y": clip.y, "width": clip.width, "height": clip.height, "scale": 1,
+                        "x": clip.x + x, "y": clip.y + y, "width": clip.width, "height": clip.height,
+                        "scale": (CROP_WIDEST / (clip.width * ratio)).min(1.0),
                     },
                 }),
                 PICTURED,

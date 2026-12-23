@@ -1693,8 +1693,10 @@ fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElem
         work.thread_id.clone(),
         closes.as_ref().map(|(_, url, _)| url.clone()),
     );
-    let mut row =
-        SettledRow::new(id_of("settled", &work.task_id), props).on_open(draw.open(&work.thread_id));
+    let mut row = SettledRow::new(id_of("settled", &work.task_id), props)
+        // By its title alone, as a card.
+        .task_words(|_| String::new())
+        .on_open(draw.open(&work.thread_id));
     if let Some((_, url, _)) = closes {
         row = row.on_action(draw.tell(BoardIntent::ClosePullRequest {
             task_id: work.task_id.clone(),
