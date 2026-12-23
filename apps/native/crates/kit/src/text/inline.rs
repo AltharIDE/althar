@@ -16,7 +16,7 @@
 //!   whatever follows it, a full stop or a slash too, where UAX #14 would keep them on the line. A break is the
 //!   business of the character before it: none inside `nowrap`. Spaces that end a line where it wraps hang past its
 //!   edge; kept spaces that end a paragraph (`pre`, `pre-wrap`) take their room. A word wider than the line
-//!   overflows it, or under `overflow-wrap: anywhere` breaks between letters, once it has a line of its own;
+//!   overflows it, or under `overflow-wrap: anywhere` or `break-word` breaks between letters, once it has a line of its own;
 //!   `word-break: break-all` breaks between any two. Lines break first-fit, or, under `text-wrap: balance` and
 //!   `pretty`, where Chromium's `ScoreLineBreaker` scores them best ([`TextWrap`]).
 //! - **Words are shaped** each line by its runs of one font and size, whatever their colours, so letters kern across
@@ -647,6 +647,8 @@ struct Breaks {
 
 struct Laid {
     wrap: Option<Pixels>,
+    /// [`Core::least`], as it was laid out.
+    least: bool,
     lines: Vec<LineBox>,
     size: Size<Pixels>,
 }
@@ -674,6 +676,9 @@ struct Core {
     clamp: Option<usize>,
     scale: f32,
     laid: Vec<Laid>,
+    /// Whether it is as narrow as it goes that is asked: its min-content width, in which a word that breaks only where it is
+    /// too wide for its line (`overflow-wrap: break-word`) counts whole.
+    least: bool,
     /// Where it was last drawn, and how wide.
     origin: Point<Pixels>,
     width: Pixels,
@@ -1171,6 +1176,7 @@ impl Core {
                 clamp: inline.clamp.filter(|lines| *lines > 0),
                 scale: window.scale_factor(),
                 laid: Vec::new(),
+                least: false,
                 origin: Point::default(),
                 width: px(0.),
             },
@@ -1534,8 +1540,8 @@ impl Core {
         (x, fit)
     }
 
-    /// Where a line that can't hold its first word breaks inside it, under `overflow-wrap: anywhere`: after the
-    /// last letter that fits, or after the first where none does.
+    /// Where a line that can't hold its first word breaks inside it, under `overflow-wrap: anywhere` or `break-word`:
+    /// after the last letter that fits, or after the first where none does.
     fn inside(&self, from: Stop, to: Stop, room: Pixels, cloned: &[Pixels]) -> Option<Stop> {
         let mut found = None;
         let lead = cloned[from.piece];
@@ -1545,10 +1551,12 @@ impl Core {
             // Words that don't wrap don't break inside either: `white-space: nowrap` holds over
             // `overflow-wrap: anywhere`.
             let style = &self.styles[piece.style];
-            if piece.kind != Kind::Text
-                || style.text.overflow_wrap != OverflowWrap::Anywhere
-                || !style.white_space.wraps()
-            {
+            let breaks = match style.text.overflow_wrap {
+                OverflowWrap::Normal => false,
+                OverflowWrap::Anywhere => true,
+                OverflowWrap::BreakWord => !self.least,
+            };
+            if piece.kind != Kind::Text || !breaks || !style.white_space.wraps() {
                 continue;
             }
             let start = piece.at.max(from.at);
@@ -1893,12 +1901,10 @@ impl Core {
     fn truncate(&self, line: &mut LineBox, room: Pixels, window: &Window) {
         let root = &self.styles[0];
         let ellipsis: SharedString = "…".into();
-        let shaped = window.text_system().shape_line(
-            ellipsis.clone(),
-            root.size,
-            &[root.text.to_run(ellipsis.len())],
-            None,
-        );
+        // Chromium shapes it by the font alone: the words' `letter-spacing` isn't its.
+        let mut run = root.text.to_run(ellipsis.len());
+        run.font.letter_spacing = px(0.);
+        let shaped = (window.text_system()).shape_line(ellipsis, root.size, &[run], None);
         let wide = shaped.width;
         let mut keep = line.frags.len();
         let mut after = None;
@@ -2036,6 +2042,7 @@ impl Core {
         let wrapped = lines.len() > 1 && lines.iter().any(|line| !self.forced_at(line.range.end));
         Laid {
             wrap,
+            least: self.least,
             size: size(
                 match wrap {
                     // A block that wrapped is as wide as it was given, as CSS's fit-content is. One that cuts its
@@ -2504,7 +2511,8 @@ impl Core {
 
     /// The lines at a width, laid out once for each width asked.
     fn at_width(&mut self, wrap: Option<Pixels>, window: &Window) -> &Laid {
-        let found = self.laid.iter().position(|laid| laid.wrap == wrap);
+        let found =
+            (self.laid.iter()).position(|laid| laid.wrap == wrap && laid.least == self.least);
         let index = found.unwrap_or_else(|| {
             let whole = self.fit(wrap);
             let laid = self.lay_out(wrap, window);
@@ -2535,12 +2543,13 @@ impl Core {
     }
 
     fn drawn(&self) -> Option<&Laid> {
-        (self.laid.iter()).find(|laid| laid.wrap == Some(self.width))
+        (self.laid.iter()).find(|laid| laid.wrap == Some(self.width) && !laid.least)
     }
 
     fn cut(&mut self, lines: usize, window: &Window) {
         let width = self.width;
-        let Some(at) = (self.laid.iter()).position(|laid| laid.wrap == Some(width)) else {
+        let Some(at) = (self.laid.iter()).position(|laid| laid.wrap == Some(width) && !laid.least)
+        else {
             return;
         };
         self.laid[at].lines.truncate(lines);
@@ -2633,6 +2642,7 @@ impl Element for Inline {
                     AvailableSpace::MinContent => Some(px(0.)),
                     AvailableSpace::MaxContent => None,
                 });
+                core.least = known.width.is_none() && available.width == AvailableSpace::MinContent;
                 let laid = core.at_width(wrap, window);
                 if let Some(first) = laid.lines.first() {
                     window.report_first_baseline(first.baseline);
@@ -2690,6 +2700,7 @@ impl Element for Inline {
             }
             core.origin = bounds.origin;
             core.width = bounds.size.width;
+            core.least = false;
             core.at_width(Some(bounds.size.width), window);
         }
         super::clamp::placed(&self.layout, window);
