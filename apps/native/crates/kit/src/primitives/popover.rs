@@ -634,7 +634,7 @@ mod tests {
     use super::{HOVER_CLOSE, HOVER_OPEN, Popover};
     use crate::primitives::{
         Button,
-        harness::{after, app, click, nodes, open},
+        harness::{after, app, click, keys, nodes, open},
     };
 
     /// As long again as a panel takes to come and go, so what a timer started has been drawn.
@@ -737,14 +737,20 @@ mod tests {
     fn a_press_elsewhere_as_it_goes_keeps_the_focus() {
         let focused = |presses: bool| {
             let mut app = app();
-            let cx = open(&mut app, |_, _| {
+            let runs = Rc::new(Cell::new(0));
+            let run = runs.clone();
+            let cx = open(&mut app, move |_, _| {
+                let run = run.clone();
                 let trigger = Button::new("trigger", "Listening");
                 gpui_kit::div()
                     .child(
                         Popover::new("listening", trigger, LABEL)
                             .child(Button::new("stop", "Stop listening")),
                     )
-                    .child(Button::new("again", "Run again"))
+                    .child(
+                        Button::new("again", "Run again")
+                            .on_click(move |_, _, _| run.set(run.get() + 1)),
+                    )
                     .into_any_element()
             });
             let named = |name: &str, cx: &mut VisualTestContext| {
@@ -762,7 +768,11 @@ mod tests {
             }
             after(SETTLE, cx);
             after(SETTLE, cx);
-            ["Listening", "Run again"].map(|name| named(name, cx).focused)
+            // Enter presses what has the focus: the one opens its panel again, the other runs again.
+            runs.set(0);
+            keys("enter", cx);
+            after(SETTLE, cx);
+            [panel(cx).is_some(), runs.get() == 1]
         };
         assert_eq!(focused(false), [true, false]);
         assert_eq!(focused(true), [false, true]);
