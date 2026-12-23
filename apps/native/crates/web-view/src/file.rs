@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::PageView;
-use crate::unopened::{Opens, unopened};
+use crate::unopened::{Opens, unopened, waits};
 
 /// The size a file opens at before the window lays it out.
 const UNSHOWN: (u32, u32) = (800, 1000);
@@ -71,6 +71,7 @@ impl FilePage {
                 }
             })
         });
+        althar_kit::engine::follow(cx);
         let opening = opens(cx);
         Self {
             web,
@@ -158,7 +159,7 @@ impl Render for FilePage {
             return place.child(div().absolute().inset_0().child(view.clone()));
         }
         let Some(why) = self.failed.clone() else {
-            return place;
+            return place.children(waits(cx));
         };
         let again = cx.listener(|this, _, _, cx| this.again(cx));
         place.child(unopened("file-again", None, why, again, cx))
