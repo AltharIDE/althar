@@ -41,7 +41,7 @@ const WRITTEN: readonly Release[] = [
     changes: [
       {
         kind: 'new',
-        text: 'Start an automation on any of 16 events: a pull request opens, gets new commits or fails its checks, main goes red, an issue is labelled, and more.',
+        text: 'Start an automation on any of 16 events: a pull request opens, gets new commits or fails its checks, main goes red, an issue is labelled, and more. Narrow it by title, label, branch and more, with text or a regex.',
       },
       { kind: 'new', text: 'A review automation reviews a pull request again when new commits land, looking at what changed.' },
       { kind: 'new', text: 'Preview PDFs, Office documents, notebooks and media beside the conversation or in Changes.' },
@@ -54,7 +54,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'API v2 needs desktop 0.13 and host 0.5.0 together. Accept the host update in the workspace window’s Settings.',
+        text: 'API v2 needs desktop 0.13 and host 0.6.0 together. Accept the host update in the workspace window’s Settings.',
       },
       {
         kind: 'improved',
@@ -86,10 +86,12 @@ const WRITTEN: readonly Release[] = [
       { kind: 'improved', text: 'Reviewers review the task as it stands, with what you’ve asked for since it started.' },
       { kind: 'improved', text: 'Settings shows access to notifications and the microphone.' },
       { kind: 'improved', text: 'Settings › Storage lists task folders cleanup left behind, and Clean up frees them.' },
-      { kind: 'improved', text: 'Claude Code’s adapter is 0.118.1 and Codex’s is 2.16.1.' },
+      { kind: 'improved', text: 'Claude Code’s adapter is 0.119.2 and Codex’s is 2.17.0.' },
       { kind: 'fixed', text: 'A task whose pull request was squash-merged is no longer called rewritten.' },
       { kind: 'fixed', text: 'A task that merged main on a worker brings its work home instead of being refused as too large.' },
-      { kind: 'fixed', text: 'A worker update no longer waits forever on a run whose agent exited.' },
+      { kind: 'fixed', text: 'A worker update no longer waits forever on a run whose agent exited, or holds up a task’s next turn.' },
+      { kind: 'fixed', text: 'Stop answers at once while a task is still starting.' },
+      { kind: 'fixed', text: 'Previews of a dev server on a worker no longer open blank.' },
       { kind: 'fixed', text: 'A project’s ring turns only while an agent works.' },
       { kind: 'fixed', text: 'Tasks with no commits finish without getting stuck at publishing.' },
       { kind: 'fixed', text: 'Local tasks in Up next show which task they’re waiting for.' },
