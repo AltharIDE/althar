@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use althar_store::store::ListenerId;
 use althar_store::sync::Runtime;
-use gpui_kit::{App, AppContext, Context, Entity, Task};
+use gpui_kit::{App, AppContext, Context, Entity, Task, WeakEntity};
 
 use crate::model::Scope;
 
@@ -78,17 +78,70 @@ pub fn scope<V: 'static>(workspace: &Workspace, cx: &mut Context<V>) -> (Scope, 
 
 /// As [`scope`], on `runtime`: for what is drawn with no workspace open.
 pub fn hears<V: 'static>(runtime: Runtime, cx: &mut Context<V>) -> (Scope, Task<()>) {
-    let (changed, heard) = async_channel::unbounded::<()>();
-    let scope = Scope::new(runtime, move || {
-        let _ = changed.try_send(());
-    });
+    let (telling, told) = once_drawn();
+    let scope = Scope::new(runtime, telling);
     let hearing = cx.spawn(async move |this, cx| {
-        while heard.recv().await.is_ok() {
-            while heard.try_recv().is_ok() {}
+        while told.next().await {
             if this.update(cx, |_, cx| cx.notify()).is_err() {
                 break;
             }
         }
     });
     (scope, hearing)
+}
+
+/// What streams on the thread a view shows, an agent's words and a command's output: a view that reads it as it draws is
+/// drawn again as it moves, and those that only observe the view, its composer, the board beside it, are not.
+pub struct Streams {
+    moves: u64,
+    _hearing: Task<()>,
+}
+
+impl Streams {
+    /// `scope`, with what streams on it told to the streams this gives.
+    pub fn of(scope: Scope, cx: &mut App) -> (Scope, Entity<Streams>) {
+        let (telling, told) = once_drawn();
+        let streams = cx.new(|cx| Streams {
+            moves: 0,
+            _hearing: cx.spawn(async move |this: WeakEntity<Streams>, cx| {
+                while told.next().await {
+                    let moved = this.update(cx, |streams, cx| {
+                        streams.moves += 1;
+                        cx.notify();
+                    });
+                    if moved.is_err() {
+                        break;
+                    }
+                }
+            }),
+        });
+        (scope.streaming_to(telling), streams)
+    }
+
+    /// How many times it moved, for what is made of what streams.
+    pub fn moves(&self) -> u64 {
+        self.moves
+    }
+}
+
+/// What tells of a change, and what is told: once for however many came before it is next asked.
+fn once_drawn() -> (impl Fn() + 'static, Told) {
+    let (telling, told) = async_channel::unbounded::<()>();
+    (
+        move || {
+            let _ = telling.try_send(());
+        },
+        Told(told),
+    )
+}
+
+struct Told(async_channel::Receiver<()>);
+
+impl Told {
+    /// Once something changed; false as nothing is left to tell it.
+    async fn next(&self) -> bool {
+        let heard = self.0.recv().await.is_ok();
+        while self.0.try_recv().is_ok() {}
+        heard
+    }
 }
