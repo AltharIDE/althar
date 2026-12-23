@@ -26,6 +26,8 @@ describe('where a sign-in comes back to', () => {
     for (const link of [
       page('http://192.168.1.4:54761/'),
       page('http://127.0.0.1.example.com:54761/'),
+      page('http://constructor:54761/'),
+      page('http://__proto__:54761/'),
       page('https://127.0.0.1:54761/'),
       page('http://127.0.0.1/'),
       page('http://127.0.0.1:0/'),

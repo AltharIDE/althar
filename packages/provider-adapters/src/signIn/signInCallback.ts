@@ -17,11 +17,12 @@ export interface SignInCallback {
   readonly state: string
 }
 
-const LOOPBACK: Readonly<Record<string, SignInCallback['address']>> = {
-  '127.0.0.1': '127.0.0.1',
-  localhost: '127.0.0.1',
-  '[::1]': '::1',
-}
+/** By name, in a map: an object would also answer to a host named as one of its own (`constructor`). */
+const LOOPBACK: ReadonlyMap<string, SignInCallback['address']> = new Map([
+  ['127.0.0.1', '127.0.0.1'],
+  ['localhost', '127.0.0.1'],
+  ['[::1]', '::1'],
+])
 /** The longest address taken: a code, a state and the scopes granted are well under it. */
 const LONGEST = 4_096
 
@@ -38,7 +39,7 @@ export const callbackOf = (link: string): SignInCallback | null => {
   if (page === null || page.protocol !== 'https:') return null
   const state = only(page, 'state')
   const back = read(only(page, 'redirect_uri') ?? '')
-  const address = back === null ? undefined : LOOPBACK[back.hostname]
+  const address = back === null ? undefined : LOOPBACK.get(back.hostname)
   if (state === undefined || back === null || address === undefined || back.protocol !== 'http:') return null
   const port = Number(back.port)
   if (port === 0 || back.username !== '' || back.password !== '') return null
