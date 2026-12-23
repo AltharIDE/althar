@@ -22,7 +22,7 @@ option a field is on; accessibility_hidden hides what it draws.
  5 files changed, 429 insertions(+), 12 deletions(-)
 
 diff --git a/gpui/src/element.rs b/gpui/src/element.rs
-index e81be0c..64637cb 100644
+index 11fc129..1eb624f 100644
 --- a/gpui/src/element.rs
 +++ b/gpui/src/element.rs
 @@ -442,7 +442,9 @@ impl<E: Element> Drawable<E> {
@@ -37,10 +37,10 @@ index e81be0c..64637cb 100644
                              let mut node = accesskit::Node::new(role);
                              let scale = window.scale_factor();
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 5a8a0b7..d1b78c8 100644
+index fcf77a7..6daedb2 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
-@@ -3936,7 +3936,20 @@ impl Interactivity {
+@@ -3945,7 +3945,20 @@ impl Interactivity {
          if let Some(count) = self.aria.column_count {
              node.set_column_count(count);
          }
@@ -103,10 +103,10 @@ index c265348..c91eb03 100644
      }
  
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index f89de37..0442783 100644
+index 4edc308..280df60 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -3531,12 +3531,7 @@ impl Window {
+@@ -3645,12 +3645,7 @@ impl Window {
  
      /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
      /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
@@ -120,7 +120,7 @@ index f89de37..0442783 100644
          if !self.focus_enabled {
              return false;
          }
-@@ -9506,6 +9501,72 @@ impl Window {
+@@ -9781,6 +9776,72 @@ impl Window {
          self.is_a11y_active()
      }
  
@@ -193,7 +193,7 @@ index f89de37..0442783 100644
      /// Debug representation of the last frame's accessibility information.
      pub fn debug_a11y_tree_json(&self) -> Option<String> {
          self.a11y.debug_tree_json()
-@@ -9552,6 +9613,25 @@ impl Window {
+@@ -9824,6 +9885,25 @@ impl Window {
  
          // Fall back to built-in action handling.
          match request.action {
@@ -219,7 +219,7 @@ index f89de37..0442783 100644
              accesskit::Action::Click => {
                  if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
                      let center = bounds.center();
-@@ -12278,6 +12358,109 @@ mod tests {
+@@ -12550,6 +12630,109 @@ mod tests {
          );
      }
  
@@ -330,10 +330,10 @@ index f89de37..0442783 100644
      fn callback_queued_during_a_frame_requests_a_follow_up(cx: &mut TestAppContext) {
          let window = cx.add_window(|_, _| Empty);
 diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
-index 882e661..6bcf3fb 100644
+index 655906a..0ef0a45 100644
 --- a/gpui/src/window/a11y.rs
 +++ b/gpui/src/window/a11y.rs
-@@ -385,6 +385,14 @@ pub(crate) struct A11yNodeBuilder {
+@@ -496,6 +496,14 @@ pub(crate) struct A11yNodeBuilder {
      /// pattern, which allows a focused container to act as if a descendant is
      /// focused.
      active_descendant: Option<NodeId>,
@@ -348,7 +348,7 @@ index 882e661..6bcf3fb 100644
      #[cfg(debug_assertions)]
      node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
  }
-@@ -398,6 +406,10 @@ impl A11yNodeBuilder {
+@@ -513,6 +521,10 @@ impl A11yNodeBuilder {
              seen_ids: FxHashSet::default(),
              focus: None,
              active_descendant: None,
@@ -359,7 +359,7 @@ index 882e661..6bcf3fb 100644
              #[cfg(debug_assertions)]
              node_info: FxHashMap::default(),
          }
-@@ -438,6 +450,7 @@ impl A11yNodeBuilder {
+@@ -559,6 +571,7 @@ impl A11yNodeBuilder {
          }
          self.ids_stack.push(id);
          self.nodes_stack.push(node);
@@ -367,13 +367,14 @@ index 882e661..6bcf3fb 100644
          true
      }
  
-@@ -467,11 +480,122 @@ impl A11yNodeBuilder {
+@@ -703,12 +716,123 @@ impl A11yNodeBuilder {
      pub(crate) fn pop(&mut self) {
          debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
  
 +        self.texts.pop();
          if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
              self.all_nodes.push((id, node));
+             self.log.push(Logged::Pop);
          }
      }
  
@@ -489,8 +490,8 @@ index 882e661..6bcf3fb 100644
 +
      /// Push the root node to start a new frame.
      fn begin_frame(&mut self, window_title: Option<&SharedString>) {
-         self.all_nodes.clear();
-@@ -487,6 +611,11 @@ impl A11yNodeBuilder {
+         self.last_log.clear();
+@@ -728,6 +852,11 @@ impl A11yNodeBuilder {
  
          self.ids_stack.push(ROOT_NODE_ID);
          self.nodes_stack.push(root_node);
@@ -502,7 +503,7 @@ index 882e661..6bcf3fb 100644
          self.focus = None;
          self.active_descendant = None;
      }
-@@ -563,6 +692,13 @@ impl A11yNodeBuilder {
+@@ -806,6 +935,13 @@ impl A11yNodeBuilder {
              }
          }
  
@@ -516,7 +517,7 @@ index 882e661..6bcf3fb 100644
          let focus = match self.active_descendant {
              Some(id) if self.has_node(id) => id,
              Some(id) => {
-@@ -577,7 +713,13 @@ impl A11yNodeBuilder {
+@@ -820,7 +956,13 @@ impl A11yNodeBuilder {
              _ => self.focus.unwrap_or(ROOT_NODE_ID),
          };
  
@@ -531,7 +532,7 @@ index 882e661..6bcf3fb 100644
          let update = TreeUpdate {
              nodes,
              tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
-@@ -635,6 +777,80 @@ impl A11yNodeBuilder {
+@@ -878,6 +1020,80 @@ impl A11yNodeBuilder {
      }
  }
  
