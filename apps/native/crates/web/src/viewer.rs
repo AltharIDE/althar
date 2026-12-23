@@ -6,6 +6,7 @@
 //! What a file says comes from agents and repositories. The viewer runs none of it, in a page whose process is in
 //! Chromium's sandbox, and only the file asked for is read: by its place on disk, which the page never says.
 
+use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,14 +29,38 @@ const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; 
     media-src 'self' blob:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'; \
     frame-ancestors 'none'";
 
+/// Reads so many bytes of a file from a place in it: fewer where a piece ends sooner, and none only past the end.
+pub type ReadPiece = Arc<dyn Fn(u64, u64) -> io::Result<Vec<u8>> + Send + Sync>;
+
+/// Where a file's bytes are.
+#[derive(Clone)]
+pub enum Bytes {
+    /// On this computer.
+    At(PathBuf),
+    /// Elsewhere, read as the page wants them.
+    Pieces { size: u64, read: ReadPiece },
+}
+
 /// A file to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Viewed {
     /// Its name, which says what it is shown as.
     pub name: String,
-    /// Where it is on this computer.
-    pub at: PathBuf,
+    pub bytes: Bytes,
+    /// For a phone's photo, which Chromium draws none of: the JPEG made of it, kept while it is shown.
+    pub made: Option<Made>,
 }
+
+/// A JPEG made of a photo: where it is, held by whatever keeps it there.
+#[derive(Clone)]
+pub struct Made {
+    pub at: PathBuf,
+    pub kept: Arc<dyn std::any::Any + Send + Sync>,
+}
+
+/// The most of a file given at once: the helper asks for the next as the page reads it, so a long video plays from where
+/// the person is and none is held whole.
+const GIVEN: u64 = 2 * 1024 * 1024;
 
 /// How the app looks and reads now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +97,10 @@ pub fn set_dark(devtools: &Devtools, dark: bool) {
 pub struct Answered {
     pub status: u16,
     pub headers: Vec<(String, String)>,
+    /// The body, or the start of one longer than is given at once.
     pub body: Vec<u8>,
+    /// How long the body is.
+    pub length: u64,
 }
 
 impl Answered {
@@ -81,6 +109,7 @@ impl Answered {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            length: 0,
         }
     }
 }
@@ -102,9 +131,8 @@ fn type_of(name: &str) -> &'static str {
         "bmp" => "image/bmp",
         "ico" => "image/x-icon",
         "svg" => "image/svg+xml",
-        "mp4" | "m4v" => "video/mp4",
-        // A film from a Mac or a phone: served as MP4, which it is made as, so Chromium plays it.
-        "mov" => "video/mp4",
+        // A QuickTime movie holds what an MP4 does, and Chromium plays it under that name alone.
+        "mp4" | "m4v" | "mov" => "video/mp4",
         "webm" => "video/webm",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
@@ -133,8 +161,54 @@ fn part_of(range: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     })
 }
 
-fn read(path: &Path, range: Option<&str>, name: &str, immutable: bool) -> Answered {
-    use std::io::{Read as _, Seek as _, SeekFrom};
+/// A file on this computer, as its bytes are read; none where there is none.
+fn on_disk(path: &Path) -> Option<(u64, ReadPiece)> {
+    let file = std::fs::File::open(path).ok()?;
+    let about = file.metadata().ok().filter(|about| about.is_file())?;
+    let read = move |from: u64, length: u64| {
+        let mut file = &file;
+        file.seek(SeekFrom::Start(from))?;
+        let mut body = Vec::new();
+        file.take(length).read_to_end(&mut body)?;
+        Ok(body)
+    };
+    Some((about.len(), Arc::new(read)))
+}
+
+/// Why a file's bytes didn't come, as a status the viewer says in words: not there, too large to read, or not to be
+/// reached.
+fn status_of(error: &io::Error) -> u16 {
+    match error.kind() {
+        io::ErrorKind::NotFound => 404,
+        io::ErrorKind::FileTooLarge => 413,
+        _ => 502,
+    }
+}
+
+/// A part of a file from a place in it, no more than is given at once.
+fn given(read: &ReadPiece, from: u64, length: u64) -> io::Result<Vec<u8>> {
+    let length = length.min(GIVEN);
+    let mut body = Vec::new();
+    while (body.len() as u64) < length {
+        let had = body.len() as u64;
+        let piece = read(from + had, length - had)?;
+        if piece.is_empty() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        body.extend(piece);
+    }
+    body.truncate(length as usize);
+    Ok(body)
+}
+
+/// `size` bytes answered as `range` asks for them.
+fn answer(
+    size: u64,
+    read: &ReadPiece,
+    range: Option<&str>,
+    name: &str,
+    immutable: bool,
+) -> Answered {
     let header = |name: &str, value: String| (name.to_owned(), value);
     let mut headers = vec![
         header("content-type", type_of(name).to_owned()),
@@ -152,16 +226,7 @@ fn read(path: &Path, range: Option<&str>, name: &str, immutable: bool) -> Answer
         ),
         header("content-security-policy", POLICY.into()),
     ];
-    let opened = std::fs::File::open(path)
-        .and_then(|file| Ok((file.metadata()?, file)))
-        .ok()
-        .filter(|(about, _)| about.is_file());
-    let Some((about, mut file)) = opened else {
-        return Answered::bare(404);
-    };
-    let size = about.len();
-    let part = range.and_then(|range| part_of(range, size));
-    let (from, length, status) = match part {
+    let (from, length, status) = match range.and_then(|range| part_of(range, size)) {
         Some(Ok((from, to))) => {
             headers.push(header("content-range", format!("bytes {from}-{to}/{size}")));
             (from, to - from + 1, 206)
@@ -175,40 +240,86 @@ fn read(path: &Path, range: Option<&str>, name: &str, immutable: bool) -> Answer
         }
         None => (0, size, 200),
     };
-    let mut body = Vec::with_capacity(length as usize);
-    let read = file
-        .seek(SeekFrom::Start(from))
-        .and_then(|_| file.take(length).read_to_end(&mut body));
-    if read.is_err() {
-        return Answered::bare(404);
-    }
-    headers.push(header("content-length", body.len().to_string()));
+    let body = match given(read, from, length) {
+        Ok(body) => body,
+        Err(error) => return Answered::bare(status_of(&error)),
+    };
+    headers.push(header("content-length", length.to_string()));
     Answered {
         status,
         headers,
         body,
+        length,
     }
+}
+
+/// What a request of the page's asks for.
+struct Wanted {
+    size: u64,
+    read: ReadPiece,
+    /// Its name, which says what it is.
+    name: String,
+    /// It never changes: a file of the bundle's, named by what it holds.
+    immutable: bool,
+}
+
+/// A file of the viewer's bundle at `bundle`, or the one it shows; none for anything else.
+fn wanted(bundle: &Path, viewed: &Viewed, url: &str) -> Option<Wanted> {
+    let path = url
+        .strip_prefix(&origin())
+        .and_then(|path| path.split(['?', '#']).next())
+        .and_then(decode_component)?;
+    if path == FILE {
+        let (name, (size, read)) = match (&viewed.made, &viewed.bytes) {
+            (Some(made), _) => ("photo.jpg", on_disk(&made.at)?),
+            (None, Bytes::At(at)) => (viewed.name.as_str(), on_disk(at)?),
+            (None, Bytes::Pieces { size, read }) => (viewed.name.as_str(), (*size, read.clone())),
+        };
+        return Some(Wanted {
+            size,
+            read,
+            name: name.to_owned(),
+            immutable: false,
+        });
+    }
+    // A name in the bundle, never a way out of it.
+    let within = !path.is_empty()
+        && path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']));
+    let (size, read) = within.then(|| on_disk(&bundle.join(&path)))??;
+    Some(Wanted {
+        size,
+        read,
+        immutable: path.starts_with("assets/"),
+        name: path,
+    })
 }
 
 /// Answers a request of the page's: a file of the viewer's bundle at `bundle`, or the one it shows.
 pub fn serve_viewer(bundle: &Path, viewed: &Viewed, url: &str, range: Option<&str>) -> Answered {
-    let path = url
-        .strip_prefix(&origin())
-        .and_then(|path| path.split(['?', '#']).next())
-        .and_then(decode_component);
-    match path.as_deref() {
-        Some(FILE) => read(&viewed.at, range, &viewed.name, false),
-        // A name in the bundle, never a way out of it.
-        Some(path)
-            if !path.is_empty()
-                && path.split('/').all(|part| {
-                    !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0'])
-                }) =>
-        {
-            read(&bundle.join(path), range, path, path.starts_with("assets/"))
-        }
-        _ => Answered::bare(404),
+    match wanted(bundle, viewed, url) {
+        Some(it) => answer(it.size, &it.read, range, &it.name, it.immutable),
+        None => Answered::bare(404),
     }
+}
+
+/// The next of an answer given already, from `at` in it; none where it stopped coming.
+fn rest_of(
+    bundle: &Path,
+    viewed: &Viewed,
+    url: &str,
+    range: Option<&str>,
+    at: u64,
+) -> Option<Vec<u8>> {
+    let it = wanted(bundle, viewed, url)?;
+    let (from, end) = match range.and_then(|range| part_of(range, it.size)) {
+        Some(Ok((from, to))) => (from, to + 1),
+        Some(Err(())) => return None,
+        None => (0, it.size),
+    };
+    let from = from + at;
+    given(&it.read, from, end.saturating_sub(from)).ok()
 }
 
 /// Opens a file in the viewer at `bundle` (`dist/viewer`); `hear` gets its frames and lines, its requests answered.
@@ -235,26 +346,45 @@ pub fn open(
             allowed: vec![origin()],
         },
         move |event| {
-            let PageEvent::Said(FromHelper::Request {
-                request,
-                url,
-                range,
-                ..
-            }) = &event
-            else {
-                return hear(event);
+            let (request, url, range, at) = match &event {
+                PageEvent::Said(FromHelper::Request {
+                    request,
+                    url,
+                    range,
+                    ..
+                }) => (*request, url.clone(), range.clone(), None),
+                PageEvent::Said(FromHelper::More {
+                    request,
+                    url,
+                    range,
+                    at,
+                    ..
+                }) => (*request, url.clone(), range.clone(), Some(*at)),
+                _ => return hear(event),
             };
-            let (request, url, range) = (*request, url.clone(), range.clone());
             let (web, held) = (answering.clone(), held.clone());
             // Off the thread that hears the helper: a large file takes a moment to read.
             let answer = move || {
                 let (bundle, viewed) = &*held;
-                let answer = serve_viewer(bundle, viewed, &url, range.as_deref());
-                web.send(ToHelper::Respond {
-                    request,
-                    status: answer.status,
-                    headers: answer.headers,
-                    body: base64::engine::general_purpose::STANDARD.encode(&answer.body),
+                let range = range.as_deref();
+                let written = |body: &[u8]| base64::engine::general_purpose::STANDARD.encode(body);
+                web.send(match at {
+                    None => {
+                        let answer = serve_viewer(bundle, viewed, &url, range);
+                        ToHelper::Respond {
+                            request,
+                            status: answer.status,
+                            headers: answer.headers,
+                            body: written(&answer.body),
+                            length: Some(answer.length),
+                        }
+                    }
+                    Some(at) => ToHelper::Rest {
+                        request,
+                        body: rest_of(bundle, viewed, &url, range, at)
+                            .map(|body| written(&body))
+                            .unwrap_or_default(),
+                    },
                 });
             };
             let named = std::thread::Builder::new().name("web-viewer".into());
@@ -277,12 +407,80 @@ mod tests {
         let at = folder.path().join("0a1b");
         std::fs::write(&at, "0123456789").unwrap();
         let name = "Q3 report.pdf".to_owned();
-        (folder, Viewed { name, at })
+        let bytes = Bytes::At(at);
+        let made = None;
+        (folder, Viewed { name, bytes, made })
     }
 
     fn header(answer: &Answered, name: &str) -> Option<String> {
         let found = answer.headers.iter().find(|(key, _)| key == name);
         found.map(|(_, value)| value.clone())
+    }
+
+    #[test]
+    fn serves_a_file_from_elsewhere_a_part_at_a_time_as_the_page_reads_it() {
+        let size = 2 * GIVEN + 5;
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let viewed = Viewed {
+            name: "demo.mov".to_owned(),
+            made: None,
+            bytes: Bytes::Pieces {
+                size,
+                read: {
+                    let asked = asked.clone();
+                    // Never more than a piece at once, as a workspace gives them.
+                    Arc::new(move |from, length| {
+                        let length = length.min(GIVEN / 2).min(size - from);
+                        asked.lock().unwrap().push((from, length));
+                        Ok((from..from + length).map(|at| at as u8).collect())
+                    })
+                },
+            },
+        };
+        let url = format!("{}{FILE}", origin());
+        let none = Path::new("none");
+        let answer = serve_viewer(none, &viewed, &url, Some("bytes=0-"));
+        assert_eq!(answer.status, 206);
+        assert_eq!(
+            header(&answer, "content-type").as_deref(),
+            Some("video/mp4")
+        );
+        assert_eq!(
+            header(&answer, "content-range"),
+            Some(format!("bytes 0-{}/{size}", size - 1))
+        );
+        assert_eq!(header(&answer, "content-length"), Some(size.to_string()));
+        assert_eq!((answer.length, answer.body.len() as u64), (size, GIVEN));
+        let halves = [(0, GIVEN / 2), (GIVEN / 2, GIVEN / 2)];
+        assert_eq!(std::mem::take(&mut *asked.lock().unwrap()), halves);
+        // The rest, as it is read.
+        let rest =
+            |range, at| rest_of(none, &viewed, &url, range, at).map(|body| body.len() as u64);
+        assert_eq!(rest(Some("bytes=0-"), GIVEN), Some(GIVEN));
+        assert_eq!(rest(Some("bytes=0-"), 2 * GIVEN), Some(5));
+        asked.lock().unwrap().clear();
+        // From where the person is, nothing before it read.
+        let near_end = format!("bytes={}-", size - 3);
+        let answer = serve_viewer(none, &viewed, &url, Some(&near_end));
+        assert_eq!((answer.length, answer.body.len()), (3, 3));
+        assert_eq!(*asked.lock().unwrap(), [(size - 3, 3)]);
+        // One that doesn't come says why, and one that stops coming ends.
+        for (kind, status) in [
+            (io::ErrorKind::NotFound, 404),
+            (io::ErrorKind::FileTooLarge, 413),
+            (io::ErrorKind::BrokenPipe, 502),
+        ] {
+            let gone = Viewed {
+                name: "demo.mov".to_owned(),
+                made: None,
+                bytes: Bytes::Pieces {
+                    size,
+                    read: Arc::new(move |_, _| Err(kind.into())),
+                },
+            };
+            assert_eq!(serve_viewer(none, &gone, &url, None).status, status);
+            assert_eq!(rest_of(none, &gone, &url, None, GIVEN), None);
+        }
     }
 
     #[test]

@@ -26,6 +26,7 @@ use super::proxy;
 use super::restarts::{AfterExit, Exited, Restarts};
 use super::stream::{self, Stream};
 use super::{Role, RuntimeEvent, RuntimeOptions};
+use crate::resources;
 
 /// How long a runtime asked to stop has before it is killed: every session stopped and recorded takes a moment.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(20);
@@ -146,7 +147,7 @@ impl Runtime {
         find_bundle(first.bundle.as_deref())?;
         let (events, received) = mpsc::channel();
         let shared = Arc::new(Shared {
-            log: RuntimeLog::open(&first.logs)?,
+            log: RuntimeLog::open(&first.logs, resources::folder().is_none())?,
             events,
             state: Mutex::new(State {
                 current: None,
@@ -308,7 +309,9 @@ impl Runtime {
         let watching = supervisor.take()?;
         self.shared.state().quitting = true;
         let _ = self.commands.send(Command::Shutdown);
-        watching.join().ok().flatten()
+        let stopped = watching.join().ok().flatten();
+        self.shared.log.flush(Duration::from_secs(1));
+        stopped
     }
 }
 
@@ -764,7 +767,7 @@ mod tests {
             std::env::temp_dir().join(format!("althar-shell-host-{name}-{}", std::process::id()));
         let (events, received) = mpsc::channel();
         let shared = Arc::new(Shared {
-            log: RuntimeLog::open(&dir).unwrap(),
+            log: RuntimeLog::open(&dir, false).unwrap(),
             events,
             state: Mutex::new(State {
                 current: None,

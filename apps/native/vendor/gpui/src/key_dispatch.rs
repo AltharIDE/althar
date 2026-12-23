@@ -180,6 +180,11 @@ impl DispatchTree {
         node_id
     }
 
+    /// The node around the one being painted, or that where none is.
+    pub fn parent_of(&self, node_id: DispatchNodeId) -> DispatchNodeId {
+        self.nodes[node_id.0].parent.unwrap_or(node_id)
+    }
+
     pub fn set_active_node(&mut self, node_id: DispatchNodeId) {
         let next_node_parent = self.nodes[node_id.0].parent;
         while self.node_stack.last().copied() != next_node_parent && !self.node_stack.is_empty() {

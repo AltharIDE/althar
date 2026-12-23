@@ -390,12 +390,7 @@ impl Elsewhere {
         if id == HERE {
             return None;
         }
-        let saved = (self.controller().list().ok())
-            .and_then(|all| all.into_iter().find(|one| one.id == id));
-        saved.or_else(|| {
-            let state = self.controller().state(self.owner_of(id)?);
-            state.current.workspace().cloned()
-        })
+        self.controller().saved_or_open(id, self.owner_of(id))
     }
 
     /// The window by its id in the OS window, as its owner.

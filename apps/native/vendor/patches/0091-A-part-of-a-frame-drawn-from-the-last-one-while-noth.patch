@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 00:52:53 +0000
+Date: Wed, 23 Dec 2026 03:15:18 +0000
 Subject: [PATCH] A part of a frame drawn from the last one while nothing it is
  drawn from changed
 
@@ -23,8 +23,8 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/app.rs                     |   12 +
  gpui/src/app/entity_map.rs          |   26 +-
  gpui/src/element.rs                 |    3 +-
- gpui/src/elements/div.rs            |   61 +-
- gpui/src/elements/list.rs           |   15 +-
+ gpui/src/elements/div.rs            |   33 +-
+ gpui/src/elements/list.rs           |    9 +
  gpui/src/gpui.rs                    |    5 +-
  gpui/src/kept.rs                    | 2161 +++++++++++++++++++++++++++
  gpui/src/key_dispatch.rs            |   50 +-
@@ -36,14 +36,14 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/window.rs                  |  382 ++++-
  gpui/src/window/a11y.rs             |  259 +++-
  gpui/src/window/a11y/debug.rs       |   26 +-
- taffy/src/tree/cache.rs             |  152 +-
- taffy/src/tree/taffy_tree.rs        |  417 +++++-
- 18 files changed, 3653 insertions(+), 415 deletions(-)
+ taffy/src/tree/cache.rs             |    8 +-
+ taffy/src/tree/taffy_tree.rs        |   26 +
+ 18 files changed, 3208 insertions(+), 291 deletions(-)
  create mode 100644 gpui/src/kept.rs
  create mode 100644 gpui/src/touched.rs
 
 diff --git a/gpui/src/app.rs b/gpui/src/app.rs
-index 413ee0f..6dd81cf 100644
+index 1c0082e..9dbae01 100644
 --- a/gpui/src/app.rs
 +++ b/gpui/src/app.rs
 @@ -1067,6 +1067,8 @@ pub struct App {
@@ -81,7 +81,7 @@ index 413ee0f..6dd81cf 100644
      pub(crate) fn detect_accessed_entities<R>(
          &mut self,
          callback: impl FnOnce(&mut App) -> R,
-@@ -2860,6 +2867,7 @@ impl App {
+@@ -2871,6 +2878,7 @@ impl App {
      #[track_caller]
      pub fn global_mut<G: Global>(&mut self) -> &mut G {
          let global_type = TypeId::of::<G>();
@@ -89,7 +89,7 @@ index 413ee0f..6dd81cf 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          self.globals_by_type
              .get_mut(&global_type)
-@@ -2871,6 +2879,7 @@ impl App {
+@@ -2882,6 +2890,7 @@ impl App {
      /// yet been assigned.
      pub fn default_global<G: Global + Default>(&mut self) -> &mut G {
          let global_type = TypeId::of::<G>();
@@ -97,7 +97,7 @@ index 413ee0f..6dd81cf 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          self.globals_by_type
              .entry(global_type)
-@@ -2882,6 +2891,7 @@ impl App {
+@@ -2893,6 +2902,7 @@ impl App {
      /// Sets the value of the global of the given type.
      pub fn set_global<G: Global>(&mut self, global: G) {
          let global_type = TypeId::of::<G>();
@@ -105,7 +105,7 @@ index 413ee0f..6dd81cf 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          self.globals_by_type.insert(global_type, Box::new(global));
      }
-@@ -2895,6 +2905,7 @@ impl App {
+@@ -2906,6 +2916,7 @@ impl App {
      /// Remove the global of the given type from the app context. Does not notify global observers.
      pub fn remove_global<G: Global>(&mut self) -> G {
          let global_type = TypeId::of::<G>();
@@ -113,7 +113,7 @@ index 413ee0f..6dd81cf 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          *self
              .globals_by_type
-@@ -2935,6 +2946,7 @@ impl App {
+@@ -2946,6 +2957,7 @@ impl App {
      pub(crate) fn end_global_lease<G: Global>(&mut self, lease: GlobalLease<G>) {
          let global_type = TypeId::of::<G>();
  
@@ -215,59 +215,10 @@ index e81be0c..11fc129 100644
                              if pushed_a11y_node {
                                  let view = window
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index dac29a7..0be6a80 100644
+index 7ebfbd0..f48edf3 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
-@@ -15,6 +15,7 @@
- //! and Tailwind-like styling that you can use to build your own custom elements. Div is
- //! constructed by combining these two systems into an all-in-one element.
- 
-+use super::scrollbars::{self, Scrolling};
- use crate::{
-     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
-     ContentMask, DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
-@@ -26,7 +27,6 @@ use crate::{
-     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
-     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
- };
--use super::scrollbars::{self, Scrolling};
- use gpui_util::{ResultExt, collections::FxHashMap};
- use refineable::Refineable;
- use smallvec::SmallVec;
-@@ -2440,7 +2440,13 @@ impl Interactivity {
-     }
- 
-     /// Where what it scrolls is, inside its borders and beside its scrollbars.
--    fn scrolling(&self, bounds: Bounds<Pixels>, style: &Style, window: &Window, cx: &App) -> Scrolling {
-+    fn scrolling(
-+        &self,
-+        bounds: Bounds<Pixels>,
-+        style: &Style,
-+        window: &Window,
-+        cx: &App,
-+    ) -> Scrolling {
-         let border = style.border_widths.to_pixels(window.rem_size());
-         // An app that shows no scrollbars has asked the layout for no room for any.
-         let room = (self.layout_id)
-@@ -2587,11 +2593,12 @@ impl Interactivity {
-                             );
-                             self.beside_scrollbars =
-                                 scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
--                            let result = window.with_content_mask(self.beside_scrollbars, |window| {
--                                window.with_element_opacity(style.opacity, |window| {
--                                    f(&style, scroll_offset, hitbox, window, cx)
--                                })
--                            });
-+                            let result =
-+                                window.with_content_mask(self.beside_scrollbars, |window| {
-+                                    window.with_element_opacity(style.opacity, |window| {
-+                                        f(&style, scroll_offset, hitbox, window, cx)
-+                                    })
-+                                });
-                             self.scrollbars = scrolling.and_then(|scrolling| {
-                                 scrollbars::prepaint(
-                                     &style,
-@@ -2716,7 +2723,14 @@ impl Interactivity {
+@@ -2733,7 +2733,14 @@ impl Interactivity {
                  scrolling.max = scroll_max;
              }
  
@@ -283,21 +234,7 @@ index dac29a7..0be6a80 100644
          } else {
              Point::default()
          }
-@@ -2840,9 +2854,10 @@ impl Interactivity {
-                                         }
- 
-                                         window.stack_content();
--                                        window.with_content_mask(self.beside_scrollbars, |window| {
--                                            f(&style, window, cx)
--                                        });
-+                                        window
-+                                            .with_content_mask(self.beside_scrollbars, |window| {
-+                                                f(&style, window, cx)
-+                                            });
-                                         if let Some(drawn) = self.scrollbars.take()
-                                             && let Some(offset) = self.scroll_offset.clone()
-                                         {
-@@ -2997,6 +3012,8 @@ impl Interactivity {
+@@ -3022,6 +3029,8 @@ impl Interactivity {
          window: &mut Window,
          cx: &mut App,
      ) {
@@ -306,7 +243,7 @@ index dac29a7..0be6a80 100644
          let is_focused = self
              .tracked_focus_handle
              .as_ref()
-@@ -3199,13 +3216,13 @@ impl Interactivity {
+@@ -3224,13 +3233,13 @@ impl Interactivity {
                      let pending_mouse_down = pending_mouse_down.clone();
                      let hitbox = hitbox.clone();
                      let has_aux_click_listeners = !aux_click_listeners.is_empty();
@@ -322,7 +259,7 @@ index dac29a7..0be6a80 100644
                          }
                      }
                  });
-@@ -3333,7 +3350,7 @@ impl Interactivity {
+@@ -3361,7 +3370,7 @@ impl Interactivity {
                              let mut pending_mouse_down = pending_mouse_down.borrow_mut();
                              if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
                                  captured_mouse_down = pending_mouse_down.take();
@@ -331,7 +268,7 @@ index dac29a7..0be6a80 100644
                              } else if pending_mouse_down.is_some() {
                                  // Clear the pending mouse down event (without firing click handlers)
                                  // if the hitbox is not being hovered.
-@@ -3341,7 +3358,7 @@ impl Interactivity {
+@@ -3369,7 +3378,7 @@ impl Interactivity {
                                  // immediately after being clicked.
                                  // See https://github.com/zed-industries/zed/issues/24600 for more details
                                  pending_mouse_down.take();
@@ -340,7 +277,7 @@ index dac29a7..0be6a80 100644
                              }
                          }
                          // Fire click handlers during the bubble phase.
-@@ -3484,10 +3501,10 @@ impl Interactivity {
+@@ -3512,10 +3521,10 @@ impl Interactivity {
  
              {
                  let active_state = active_state.clone();
@@ -353,7 +290,7 @@ index dac29a7..0be6a80 100644
                      }
                  });
              }
-@@ -3498,7 +3515,7 @@ impl Interactivity {
+@@ -3526,7 +3535,7 @@ impl Interactivity {
                      .as_ref()
                      .and_then(|group_active| GroupHitboxes::get(&group_active.group, cx));
                  let hitbox = hitbox.clone();
@@ -362,7 +299,7 @@ index dac29a7..0be6a80 100644
                      if phase == DispatchPhase::Bubble && !window.default_prevented() {
                          let group_hovered = active_group_hitbox
                              .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
-@@ -3508,7 +3525,7 @@ impl Interactivity {
+@@ -3536,7 +3545,7 @@ impl Interactivity {
                                  group: group_hovered,
                                  element: element_hovered,
                              };
@@ -371,7 +308,7 @@ index dac29a7..0be6a80 100644
                          }
                      }
                  });
-@@ -4521,6 +4538,12 @@ impl ScrollHandle {
+@@ -4549,6 +4558,12 @@ impl ScrollHandle {
          *self.0.borrow().offset.borrow()
      }
  
@@ -385,36 +322,10 @@ index dac29a7..0be6a80 100644
      pub fn max_offset(&self) -> Point<Pixels> {
          self.0.borrow().max_offset
 diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
-index 754a40a..b4bd871 100644
+index d78b2b4..6622746 100644
 --- a/gpui/src/elements/list.rs
 +++ b/gpui/src/elements/list.rs
-@@ -7,13 +7,13 @@
- //!
- //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
- 
-+use super::scrollbars::{self, DrawnScrollbars, KeptScrollbars, Scrolling, Scrolls};
- use crate::{
-     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
-     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-     Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
-     Window, point, px, size,
- };
--use super::scrollbars::{self, DrawnScrollbars, KeptScrollbars, Scrolling, Scrolls};
- use refineable::Refineable as _;
- use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
- use sum_tree::{Bias, SumTree};
-@@ -860,7 +860,9 @@ impl Scrolls for ListState {
-         let top = (-offset.y).clamp(px(0.), max);
-         let to = state.offset_at_shown(top);
-         state.scrolled_from_scrollbar(top, max, to);
--        let height = state.last_layout_bounds.map_or(px(0.), |bounds| bounds.size.height);
-+        let height = state
-+            .last_layout_bounds
-+            .map_or(px(0.), |bounds| bounds.size.height);
-         let scroll_top = state.logical_scroll_top();
-         state.tell_scrolled(&scroll_top, height, window, cx);
-     }
-@@ -1783,6 +1785,15 @@ impl Element for List {
+@@ -1785,6 +1785,15 @@ impl Element for List {
      ) {
          let current_view = window.current_view();
  
@@ -2637,7 +2548,7 @@ index 0000000..528e817
 +    }
 +}
 diff --git a/gpui/src/key_dispatch.rs b/gpui/src/key_dispatch.rs
-index 6120791..f9420a5 100644
+index e9db781..19ea5f0 100644
 --- a/gpui/src/key_dispatch.rs
 +++ b/gpui/src/key_dispatch.rs
 @@ -107,6 +107,11 @@ impl ReusedSubtree {
@@ -2652,7 +2563,7 @@ index 6120791..f9420a5 100644
      pub fn contains_focus(&self) -> bool {
          self.contains_focus
      }
-@@ -261,16 +266,18 @@ impl DispatchTree {
+@@ -266,16 +271,18 @@ impl DispatchTree {
          target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
      }
  
@@ -2672,7 +2583,7 @@ index 6120791..f9420a5 100644
          for (source_node_id, source_node) in source
              .nodes
              .iter_mut()
-@@ -279,27 +286,22 @@ impl DispatchTree {
+@@ -284,27 +291,22 @@ impl DispatchTree {
              .take(old_range.len())
          {
              let source_node_id = DispatchNodeId(source_node_id);
@@ -2703,7 +2614,7 @@ index 6120791..f9420a5 100644
          ReusedSubtree {
              old_range,
              new_range,
-@@ -307,6 +309,36 @@ impl DispatchTree {
+@@ -312,6 +314,36 @@ impl DispatchTree {
          }
      }
  
@@ -2816,7 +2727,7 @@ index 880346e..aafcee5 100644
      pub(crate) rounding: Rounding,
      pub(crate) depth: usize,
 diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
-index 3eef310..e46e34c 100644
+index f8fc285..ca34204 100644
 --- a/gpui/src/taffy.rs
 +++ b/gpui/src/taffy.rs
 @@ -143,6 +143,8 @@ pub struct TaffyLayoutEngine {
@@ -3096,7 +3007,7 @@ index 3eef310..e46e34c 100644
                  },
              )
              .expect(EXPECT_MESSAGE);
-@@ -646,6 +710,76 @@ impl TaffyLayoutEngine {
+@@ -656,6 +720,76 @@ impl TaffyLayoutEngine {
      }
  }
  
@@ -3427,7 +3338,7 @@ index e840275..47a0692 100644
                  },
              )
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c467c02..3a55108 100644
+index 52184aa..2354938 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -279,6 +279,11 @@ impl WindowInvalidator {
@@ -3653,7 +3564,7 @@ index c467c02..3a55108 100644
      focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
      pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
      focus_lost_path: SmallVec<[FocusId; 8]>,
-@@ -1654,7 +1730,7 @@ pub struct Window {
+@@ -1662,7 +1738,7 @@ pub struct Window {
      pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
      #[cfg(feature = "profiler")]
      pub(crate) window_profiler: profiler::WindowProfiler,
@@ -3662,7 +3573,7 @@ index c467c02..3a55108 100644
      touch_gestures: TouchGestureRecognizer,
      touch_prediction_enabled: bool,
      long_press_timer: Option<Task<()>>,
-@@ -2357,7 +2433,7 @@ impl Window {
+@@ -2382,7 +2458,7 @@ impl Window {
                  .spawn(async move {
                      while activation_receiver.recv().await.is_ok() {
                          handle
@@ -3671,7 +3582,7 @@ index c467c02..3a55108 100644
                              .with_context(|| {
                                  format!(
                                      "handling accessibility activation for window {:?}",
-@@ -2374,7 +2450,7 @@ impl Window {
+@@ -2399,7 +2475,7 @@ impl Window {
                  .spawn(async move {
                      while deactivation_receiver.recv().await.is_ok() {
                          handle
@@ -3680,7 +3591,7 @@ index c467c02..3a55108 100644
                              .with_context(|| {
                                  format!(
                                      "handling accessibility deactivation for window {:?}",
-@@ -2605,7 +2681,7 @@ impl Window {
+@@ -2631,7 +2707,7 @@ impl Window {
                                  if force_render {
                                      // Bypass cached view reuse so we don't replay stale
                                      // atlas tile references after a GPU device recovery.
@@ -3689,7 +3600,7 @@ index c467c02..3a55108 100644
                                  }
                                  let arena_clear_needed = window.draw(cx);
                                  window.advance_scene_animations(cx);
-@@ -2675,7 +2751,7 @@ impl Window {
+@@ -2702,7 +2778,7 @@ impl Window {
              let mut cx = cx.to_async();
              move || {
                  handle
@@ -3698,7 +3609,7 @@ index c467c02..3a55108 100644
                      .with_context(|| {
                          format!(
                              "handling visual viewport change for window {:?}",
-@@ -2689,7 +2765,7 @@ impl Window {
+@@ -2716,7 +2792,7 @@ impl Window {
              let mut cx = cx.to_async();
              move |_| {
                  handle
@@ -3707,7 +3618,7 @@ index c467c02..3a55108 100644
                      .with_context(|| {
                          format!("handling insets change for window {:?}", handle.window_id())
                      })
-@@ -2771,7 +2847,7 @@ impl Window {
+@@ -2798,7 +2874,7 @@ impl Window {
                              .retain(|callback| callback(window, cx));
  
                          window.bounds_changed(cx);
@@ -3716,7 +3627,7 @@ index c467c02..3a55108 100644
  
                          SystemWindowTabController::update_last_active(cx, window.handle.id);
                      })
-@@ -2806,7 +2882,7 @@ impl Window {
+@@ -2833,7 +2909,7 @@ impl Window {
                  handle
                      .update(&mut cx, |_, window, _| {
                          window.hovered.set(active);
@@ -3725,7 +3636,7 @@ index c467c02..3a55108 100644
                      })
                      .with_context(|| {
                          format!(
-@@ -3010,6 +3086,7 @@ impl Window {
+@@ -3037,6 +3113,7 @@ impl Window {
              next_tooltip_id: TooltipId::default(),
              tooltip_bounds: None,
              dirty_views: FxHashSet::default(),
@@ -3733,7 +3644,7 @@ index c467c02..3a55108 100644
              focus_listeners: SingleSubscriberSet::new(),
              focus_lost_listeners: SingleSubscriberSet::new(),
              focus_lost_path: SmallVec::new(),
-@@ -3258,7 +3335,7 @@ impl Window {
+@@ -3289,7 +3366,7 @@ impl Window {
      {
          let view = cx.new(|cx| build_view(self, cx));
          self.root = Some(view.clone().into());
@@ -3742,7 +3653,7 @@ index c467c02..3a55108 100644
          view
      }
  
-@@ -3277,14 +3354,46 @@ impl Window {
+@@ -3308,14 +3385,46 @@ impl Window {
          self.handle
      }
  
@@ -3790,7 +3701,7 @@ index c467c02..3a55108 100644
      /// Close this window.
      pub fn remove_window(&mut self) {
          self.removed = true;
-@@ -3319,7 +3428,7 @@ impl Window {
+@@ -3350,7 +3459,7 @@ impl Window {
          self.focus_generation = self.focus_generation.wrapping_add(1);
          self.clear_pending_keystrokes(cx);
  
@@ -3799,7 +3710,7 @@ index c467c02..3a55108 100644
      }
  
      /// Remove focus from all elements within this context's window.
-@@ -3335,7 +3444,7 @@ impl Window {
+@@ -3366,7 +3475,7 @@ impl Window {
          }
          self.focus = None;
          self.sync_native_view_focus();
@@ -3808,7 +3719,7 @@ index c467c02..3a55108 100644
      }
  
      /// Blur the window and don't allow anything in it to be focused again.
-@@ -3758,7 +3867,7 @@ impl Window {
+@@ -3839,7 +3948,7 @@ impl Window {
          cx.sync_window_update_display(self);
          self.mouse_position = self.platform_window.mouse_position();
  
@@ -3817,7 +3728,7 @@ index c467c02..3a55108 100644
  
          self.bounds_observers
              .clone()
-@@ -4152,7 +4261,7 @@ impl Window {
+@@ -4239,7 +4348,7 @@ impl Window {
                  layout_engine.clear_layout_cache();
              }
          }
@@ -3826,7 +3737,7 @@ index c467c02..3a55108 100644
      }
  
      /// The size of an em for the base font of the application. Adjusting this value allows the
-@@ -4552,12 +4661,12 @@ impl Window {
+@@ -4639,12 +4748,12 @@ impl Window {
      /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
      /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
      pub fn last_input_was_keyboard(&self) -> bool {
@@ -3841,7 +3752,7 @@ index c467c02..3a55108 100644
      }
  
      /// The current state of the keyboard's capslock
-@@ -4567,8 +4676,40 @@ impl Window {
+@@ -4654,8 +4763,40 @@ impl Window {
  
      /// Produces a new frame and assigns it to `rendered_frame`. To actually show
      /// the contents of the new [`Scene`], use [`Self::present`].
@@ -3883,7 +3794,7 @@ index c467c02..3a55108 100644
          // Drain every draw in profiler builds so a previous frame's
          // first-invalidation timestamp can't be attributed to this one.
          #[cfg(feature = "profiler")]
-@@ -4581,7 +4722,7 @@ impl Window {
+@@ -4668,7 +4809,7 @@ impl Window {
          let arena_scope = ElementArenaScope::enter(&cx.element_arena);
  
          if self.platform_window.prepare_frame() {
@@ -3892,7 +3803,7 @@ index c467c02..3a55108 100644
          }
          self.invalidate_entities();
          cx.entities.clear_accessed();
-@@ -4593,7 +4734,7 @@ impl Window {
+@@ -4680,7 +4821,7 @@ impl Window {
              let now = crate::ScrollbarLook::of(&scrollbars, cx);
              if now != look {
                  cx.scrollbars = Some((scrollbars, now));
@@ -3901,7 +3812,7 @@ index c467c02..3a55108 100644
              }
          }
  
-@@ -4645,6 +4786,7 @@ impl Window {
+@@ -4732,6 +4873,7 @@ impl Window {
              }
          }
          self.dirty_views.clear();
@@ -3909,7 +3820,7 @@ index c467c02..3a55108 100644
          self.next_frame.window_active = self.active.get();
  
          // Register requested input handler with the platform window.
-@@ -4741,7 +4883,7 @@ impl Window {
+@@ -4828,7 +4970,7 @@ impl Window {
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
          if self.focus != focus_before_listeners {
@@ -3918,7 +3829,7 @@ index c467c02..3a55108 100644
          }
          self.needs_present.set(true);
  
-@@ -4776,6 +4918,7 @@ impl Window {
+@@ -4863,6 +5005,7 @@ impl Window {
          let mut views = self.invalidator.take_views();
          for entity in views.drain() {
              self.mark_view_dirty(entity);
@@ -3926,7 +3837,7 @@ index c467c02..3a55108 100644
          }
          self.invalidator.replace_views(views);
      }
-@@ -4831,7 +4974,7 @@ impl Window {
+@@ -4919,7 +5062,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn set_debug_frame_overlay_mode(&mut self, mode: DebugFrameOverlayMode) {
          self.debug_frame_overlay.set_mode(mode);
@@ -3935,7 +3846,7 @@ index c467c02..3a55108 100644
      }
  
      /// Advances the debug frame overlay through its hidden, frame-time-only,
-@@ -4846,7 +4989,7 @@ impl Window {
+@@ -4934,7 +5077,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn reset_debug_frame_overlay_stats(&mut self) {
          self.debug_frame_overlay.reset_stats();
@@ -3944,7 +3855,7 @@ index c467c02..3a55108 100644
      }
  
      fn draw_roots(&mut self, cx: &mut App) {
-@@ -4856,7 +4999,15 @@ impl Window {
+@@ -4944,7 +5087,15 @@ impl Window {
          self.a11y.sync_active_flag();
          if self.a11y.is_active() {
              self.a11y.begin_frame();
@@ -3960,7 +3871,7 @@ index c467c02..3a55108 100644
  
          let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
          let root_size = {
-@@ -4882,10 +5033,12 @@ impl Window {
+@@ -4970,10 +5121,12 @@ impl Window {
          let scale_factor = self.scale_factor();
          #[cfg(feature = "profiler")]
          let request_layout_start = Instant::now();
@@ -3973,7 +3884,7 @@ index c467c02..3a55108 100644
          self.layout_engine
              .as_mut()
              .unwrap()
-@@ -4930,6 +5083,7 @@ impl Window {
+@@ -5018,6 +5171,7 @@ impl Window {
          #[cfg(feature = "profiler")]
          let paint_start = Instant::now();
          self.invalidator.set_phase(DrawPhase::Paint);
@@ -3981,7 +3892,7 @@ index c467c02..3a55108 100644
          self.with_stacking(0, |window| root_element.paint(window, cx));
  
          #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -4947,6 +5101,7 @@ impl Window {
+@@ -5035,6 +5189,7 @@ impl Window {
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector_hitbox(cx);
@@ -3989,7 +3900,7 @@ index c467c02..3a55108 100644
  
          #[cfg(feature = "profiler")]
          self.window_profiler
-@@ -4961,7 +5116,10 @@ impl Window {
+@@ -5049,7 +5204,10 @@ impl Window {
          self.a11y.sync_active_flag();
          let a11y_active_end_of_frame = self.a11y.is_active();
  
@@ -4001,7 +3912,7 @@ index c467c02..3a55108 100644
  
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -4973,6 +5131,7 @@ impl Window {
+@@ -5061,6 +5219,7 @@ impl Window {
              };
              // clear the builder state regardless
              let tree_update = self.a11y.end_frame(frame_info);
@@ -4009,7 +3920,7 @@ index c467c02..3a55108 100644
  
              if should_send_a11y_update {
                  log::debug!(
-@@ -5104,8 +5263,11 @@ impl Window {
+@@ -5192,8 +5351,11 @@ impl Window {
                  if let Some(mut element) = element {
                      let content_mask =
                          self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
@@ -4023,7 +3934,7 @@ index c467c02..3a55108 100644
                              window.with_rem_size(Some(rem_size), |window| {
                                  window.with_absolute_element_offset(absolute_offset, |window| {
                                      window.with_content_mask(content_mask, |window| {
-@@ -5115,17 +5277,9 @@ impl Window {
+@@ -5203,17 +5365,9 @@ impl Window {
                              });
                          });
                      });
@@ -4042,7 +3953,7 @@ index c467c02..3a55108 100644
                  }
                  let prepaint_end = self.prepaint_index();
                  self.end_stack();
-@@ -5162,8 +5316,9 @@ impl Window {
+@@ -5250,8 +5404,9 @@ impl Window {
              let paint_start = self.paint_index();
              let content_mask = deferred_draw.content_mask;
              if let Some(element) = deferred_draw.element.as_mut() {
@@ -4054,7 +3965,7 @@ index c467c02..3a55108 100644
                          window.with_content_mask(content_mask, |window| {
                              window.with_rem_size(Some(deferred_draw.rem_size), |window| {
                                  element.paint(window, cx);
-@@ -5171,9 +5326,10 @@ impl Window {
+@@ -5259,9 +5414,10 @@ impl Window {
                          })
                      })
                  });
@@ -4067,7 +3978,7 @@ index c467c02..3a55108 100644
              }
              let paint_end = self.paint_index();
              self.end_stack();
-@@ -5199,10 +5355,19 @@ impl Window {
+@@ -5287,10 +5443,19 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -4088,7 +3999,7 @@ index c467c02..3a55108 100644
          let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
          self.next_frame.stacked_hitboxes.marks.extend(
              self.rendered_frame.stacked_hitboxes.marks
-@@ -5234,11 +5399,13 @@ impl Window {
+@@ -5322,11 +5487,13 @@ impl Window {
              range.start.dispatch_tree_index..range.end.dispatch_tree_index,
              &mut self.rendered_frame.dispatch_tree,
              self.focus,
@@ -4102,7 +4013,7 @@ index c467c02..3a55108 100644
  
          self.next_frame.deferred_draws.extend(
              self.rendered_frame.deferred_draws
-@@ -5246,7 +5413,7 @@ impl Window {
+@@ -5334,7 +5501,7 @@ impl Window {
                  .iter()
                  .map(|deferred_draw| DeferredDraw {
                      current_view: deferred_draw.current_view,
@@ -4111,7 +4022,7 @@ index c467c02..3a55108 100644
                      element_id_stack: deferred_draw.element_id_stack.clone(),
                      text_style_stack: deferred_draw.text_style_stack.clone(),
                      content_mask: deferred_draw.content_mask,
-@@ -5256,11 +5423,60 @@ impl Window {
+@@ -5344,11 +5511,60 @@ impl Window {
                      absolute_offset: deferred_draw.absolute_offset,
                      prepaint_range: deferred_draw.prepaint_range.clone(),
                      paint_range: deferred_draw.paint_range.clone(),
@@ -4173,7 +4084,7 @@ index c467c02..3a55108 100644
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
-@@ -5273,10 +5489,22 @@ impl Window {
+@@ -5361,10 +5577,22 @@ impl Window {
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
              painted_images_index: self.next_frame.painted_images.len(),
@@ -4197,7 +4108,7 @@ index c467c02..3a55108 100644
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5324,6 +5552,7 @@ impl Window {
+@@ -5412,6 +5640,7 @@ impl Window {
              &self.rendered_frame.painted_images
                  [range.start.painted_images_index..range.end.painted_images_index],
          );
@@ -4205,7 +4116,7 @@ index c467c02..3a55108 100644
      }
  
      /// Push a text style onto the stack, and call a function with that style active.
-@@ -5826,6 +6055,9 @@ impl Window {
+@@ -5914,6 +6143,9 @@ impl Window {
                  .accessed_element_states
                  .truncate(index.accessed_element_states_index);
              self.text_system.truncate_layouts(index.line_layout_index);
@@ -4215,7 +4126,7 @@ index c467c02..3a55108 100644
          }
          result
      }
-@@ -6097,7 +6329,7 @@ impl Window {
+@@ -6185,7 +6417,7 @@ impl Window {
              absolute_offset,
              prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
              paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -4224,7 +4135,7 @@ index c467c02..3a55108 100644
          });
      }
  
-@@ -7551,7 +7783,7 @@ impl Window {
+@@ -7659,7 +7891,7 @@ impl Window {
              _ => self.last_input_modality,
          };
          if self.last_input_modality != old_modality {
@@ -4233,7 +4144,7 @@ index c467c02..3a55108 100644
          }
  
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -7642,12 +7874,12 @@ impl Window {
+@@ -7750,12 +7982,12 @@ impl Window {
                      if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                          cx.active_drag.take();
                      }
@@ -4248,7 +4159,7 @@ index c467c02..3a55108 100644
                      PlatformInput::FileDrop(FileDropEvent::Ended)
                  }
              },
-@@ -7736,7 +7968,7 @@ impl Window {
+@@ -7844,7 +8076,7 @@ impl Window {
          if self.platform_window.start_external_drag(&payload)
              && cx.hand_active_drag_to_platform(self.handle.window_id())
          {
@@ -4257,7 +4168,7 @@ index c467c02..3a55108 100644
          }
      }
  
-@@ -7900,6 +8132,7 @@ impl Window {
+@@ -8011,6 +8243,7 @@ impl Window {
          // special purposes, such as detecting events outside of a given Bounds.
          for listener in &mut mouse_listeners {
              let listener = listener.as_mut().unwrap();
@@ -4265,7 +4176,7 @@ index c467c02..3a55108 100644
              listener(event, DispatchPhase::Capture, self, cx);
              if !cx.propagate_event {
                  break;
-@@ -7910,6 +8143,7 @@ impl Window {
+@@ -8021,6 +8254,7 @@ impl Window {
          if cx.propagate_event {
              for listener in mouse_listeners.iter_mut().rev() {
                  let listener = listener.as_mut().unwrap();
@@ -4273,7 +4184,7 @@ index c467c02..3a55108 100644
                  listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      break;
-@@ -7923,12 +8157,12 @@ impl Window {
+@@ -8037,12 +8271,12 @@ impl Window {
              if event.is::<MouseMoveEvent>() {
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
@@ -4288,7 +4199,7 @@ index c467c02..3a55108 100644
              }
          }
  
-@@ -8237,6 +8471,7 @@ impl Window {
+@@ -8357,6 +8591,7 @@ impl Window {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
  
              for key_listener in node.key_listeners.clone() {
@@ -4296,7 +4207,7 @@ index c467c02..3a55108 100644
                  key_listener(event, DispatchPhase::Capture, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8249,6 +8484,7 @@ impl Window {
+@@ -8369,6 +8604,7 @@ impl Window {
              // Handle low level key events
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for key_listener in node.key_listeners.clone() {
@@ -4304,7 +4215,7 @@ index c467c02..3a55108 100644
                  key_listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8269,6 +8505,7 @@ impl Window {
+@@ -8399,6 +8635,7 @@ impl Window {
          for node_id in dispatch_path.iter().rev() {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for listener in node.modifiers_changed_listeners.clone() {
@@ -4312,7 +4223,7 @@ index c467c02..3a55108 100644
                  listener(event, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8506,6 +8743,7 @@ impl Window {
+@@ -8636,6 +8873,7 @@ impl Window {
                  if action_type == any_action.type_id() {
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4320,7 +4231,7 @@ index c467c02..3a55108 100644
                      listener(any_action, DispatchPhase::Capture, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -8530,6 +8768,7 @@ impl Window {
+@@ -8660,6 +8898,7 @@ impl Window {
                      cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4328,7 +4239,7 @@ index c467c02..3a55108 100644
                      listener(any_action, DispatchPhase::Bubble, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9026,11 +9265,7 @@ impl Window {
+@@ -9156,11 +9395,7 @@ impl Window {
          action: accesskit::Action,
          listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
      ) {
@@ -4341,7 +4252,7 @@ index c467c02..3a55108 100644
      }
  
      #[cfg(not(target_family = "wasm"))]
-@@ -9042,6 +9277,7 @@ impl Window {
+@@ -9172,6 +9407,7 @@ impl Window {
              let mut matched = false;
              for (action, listener) in &mut listeners {
                  if *action == request.action {
@@ -4349,7 +4260,7 @@ index c467c02..3a55108 100644
                      listener(extra_data, self, cx);
                      matched = true;
                  }
-@@ -9109,7 +9345,7 @@ impl Window {
+@@ -9239,7 +9475,7 @@ impl Window {
                  None
              }
          };
@@ -4824,54 +4735,10 @@ index af49768..c17fd14 100644
      pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
          self.last_node_info = node_info.clone();
 diff --git a/taffy/src/tree/cache.rs b/taffy/src/tree/cache.rs
-index 8cae349..8091a75 100644
+index 8cae349..f427018 100644
 --- a/taffy/src/tree/cache.rs
 +++ b/taffy/src/tree/cache.rs
-@@ -60,21 +60,24 @@ fn available_space_cache_key(input: AvailableSpace) -> u32 {
- #[inline(always)]
- #[allow(dead_code)]
- fn size_available_space_cache_key(input: Size<AvailableSpace>) -> u64 {
--    (available_space_cache_key(input.width) as u64) << 32 | available_space_cache_key(input.height) as u64
-+    (available_space_cache_key(input.width) as u64) << 32
-+        | available_space_cache_key(input.height) as u64
- }
- 
- /// Encodes combination of a `known_dimension` (Option<f32>) and `AvailableSpace` in
- /// a single dimension into a cache key in a single dimension.
- #[inline(always)]
- fn mixed_cache_key(kd: Option<f32>, avs: AvailableSpace) -> u32 {
--    kd.map(|kd| kd.to_bits()).unwrap_or_else(|| available_space_cache_key(avs))
-+    kd.map(|kd| kd.to_bits())
-+        .unwrap_or_else(|| available_space_cache_key(avs))
- }
- 
- /// Encodes combination of a `known_dimension` (Option<f32>) and `AvailableSpace` in
- /// two dimensions into a cache key in a single dimension.
- #[inline(always)]
- fn size_mixed_cache_key(kd: Size<Option<f32>>, avs: Size<AvailableSpace>) -> u64 {
--    (mixed_cache_key(kd.width, avs.width) as u64) << 32 | mixed_cache_key(kd.height, avs.height) as u64
-+    (mixed_cache_key(kd.width, avs.width) as u64) << 32
-+        | mixed_cache_key(kd.height, avs.height) as u64
- }
- 
- /// Space-optimised cache key that packs bits into as small a size as possible
-@@ -128,10 +131,13 @@ impl From<&LayoutInput> for CacheKey {
- 
-         Self {
-             kd_available_space: size_mixed_cache_key(input.known_dimensions, input.available_space),
--            parent_size: (size_option_cache_key(input.parent_size) & NON_SIGN_BITS_MASK) | extra_bits,
-+            parent_size: (size_option_cache_key(input.parent_size) & NON_SIGN_BITS_MASK)
-+                | extra_bits,
-             known_dimensions_are_definite: input
-                 .known_dimensions_are_definite
--                .zip_map(input.known_dimensions, |is_definite, kd| is_definite || kd.is_none()),
-+                .zip_map(input.known_dimensions, |is_definite, kd| {
-+                    is_definite || kd.is_none()
-+                }),
-         }
-     }
- }
-@@ -206,6 +212,9 @@ pub(crate) struct CacheEntry<T> {
+@@ -206,6 +206,9 @@ pub(crate) struct CacheEntry<T> {
  pub struct Cache {
      /// The cache entry for the node's final layout
      final_layout_entry: Option<CacheEntry<LayoutOutput>>,
@@ -4881,30 +4748,15 @@ index 8cae349..8091a75 100644
      /// The cache entries for the node's preliminary size measurements
      measure_entries: [Option<CacheEntry<Size<f32>>>; CACHE_SIZE],
      /// Tracks which measure entries have been used since the eviction cursor last passed them.
-@@ -226,8 +235,11 @@ impl Clone for Cache {
+@@ -226,6 +229,7 @@ impl Clone for Cache {
      fn clone(&self) -> Self {
          Self {
              final_layout_entry: self.final_layout_entry.clone(),
 +            final_input: self.final_input,
              measure_entries: self.measure_entries.clone(),
--            recently_used_entries: AtomicU16::new(self.recently_used_entries.load(Ordering::Relaxed)),
-+            recently_used_entries: AtomicU16::new(
-+                self.recently_used_entries.load(Ordering::Relaxed),
-+            ),
+             recently_used_entries: AtomicU16::new(self.recently_used_entries.load(Ordering::Relaxed)),
              next_measure_entry: self.next_measure_entry,
-             is_empty: self.is_empty,
-             mode: self.mode,
-@@ -239,7 +251,8 @@ impl PartialEq for Cache {
-     fn eq(&self, other: &Self) -> bool {
-         self.final_layout_entry == other.final_layout_entry
-             && self.measure_entries == other.measure_entries
--            && self.recently_used_entries.load(Ordering::Relaxed) == other.recently_used_entries.load(Ordering::Relaxed)
-+            && self.recently_used_entries.load(Ordering::Relaxed)
-+                == other.recently_used_entries.load(Ordering::Relaxed)
-             && self.next_measure_entry == other.next_measure_entry
-             && self.is_empty == other.is_empty
-             && self.mode == other.mode
-@@ -259,6 +272,7 @@ impl Cache {
+@@ -259,6 +263,7 @@ impl Cache {
          const NONE_MEASURE_ENTRY: Option<CacheEntry<Size<f32>>> = None;
          Self {
              final_layout_entry: None,
@@ -4912,695 +4764,22 @@ index 8cae349..8091a75 100644
              measure_entries: [NONE_MEASURE_ENTRY; CACHE_SIZE],
              recently_used_entries: AtomicU16::new(0),
              next_measure_entry: 0,
-@@ -275,19 +289,23 @@ impl Cache {
-         }
-         let key = CacheKey::from(input);
-         match input.run_mode {
--            RunMode::PerformLayout => {
--                self.final_layout_entry.as_ref().filter(|entry| entry.key == key).map(|e| e.content.clone())
--            }
-+            RunMode::PerformLayout => self
-+                .final_layout_entry
-+                .as_ref()
-+                .filter(|entry| entry.key == key)
-+                .map(|e| e.content.clone()),
-             RunMode::ComputeSize => {
-                 for (index, entry) in self.measure_entries.iter().enumerate() {
-                     let Some(entry) = entry else { continue };
-                     if entry.key.kd_available_space == key.kd_available_space
--                        && entry.key.known_dimensions_are_definite == key.known_dimensions_are_definite
-+                        && entry.key.known_dimensions_are_definite
-+                            == key.known_dimensions_are_definite
-                         && (entry.key.x_axis_parent_size() == key.x_axis_parent_size())
-                         && entry.key.size_is_valid_for(&key)
-                     {
-                         let used = self.recently_used_entries.load(Ordering::Relaxed);
--                        self.recently_used_entries.store(used | 1 << index, Ordering::Relaxed);
-+                        self.recently_used_entries
-+                            .store(used | 1 << index, Ordering::Relaxed);
-                         return Some(LayoutOutput::from_outer_size(entry.content));
-                     }
-                 }
-@@ -316,7 +334,11 @@ impl Cache {
+@@ -316,7 +321,8 @@ impl Cache {
          match input.run_mode {
              RunMode::PerformLayout => {
                  self.is_empty = false;
 -                self.final_layout_entry = Some(CacheEntry { key, content: layout_output })
-+                self.final_layout_entry = Some(CacheEntry {
-+                    key,
-+                    content: layout_output,
-+                });
++                self.final_layout_entry = Some(CacheEntry { key, content: layout_output });
 +                self.final_input = Some(*input);
              }
              RunMode::ComputeSize => {
                  // Measure entries only store the size, and cache hits are reconstructed with
-@@ -330,8 +352,10 @@ impl Cache {
-                     return;
-                 }
-                 self.is_empty = false;
--                if let Some(index) =
--                    self.measure_entries.iter().position(|entry| entry.as_ref().is_some_and(|entry| entry.key == key))
-+                if let Some(index) = self
-+                    .measure_entries
-+                    .iter()
-+                    .position(|entry| entry.as_ref().is_some_and(|entry| entry.key == key))
-                 {
-                     self.measure_entries[index].as_mut().unwrap().content = layout_output.size;
-                     *self.recently_used_entries.get_mut() |= 1 << index;
-@@ -345,7 +369,10 @@ impl Cache {
-                     }
-                 }
-                 let entry_index = self.next_measure_entry as usize;
--                self.measure_entries[entry_index] = Some(CacheEntry { key, content: layout_output.size });
-+                self.measure_entries[entry_index] = Some(CacheEntry {
-+                    key,
-+                    content: layout_output.size,
-+                });
-                 *self.recently_used_entries.get_mut() |= 1 << entry_index;
-                 self.next_measure_entry += 1;
-                 if self.next_measure_entry == CACHE_SIZE as u8 {
-@@ -373,7 +400,8 @@ impl Cache {
- 
-     /// Returns true if all cache entries are None, else false
-     pub fn is_empty(&self) -> bool {
--        self.final_layout_entry.is_none() && !self.measure_entries.iter().any(|entry| entry.is_some())
-+        self.final_layout_entry.is_none()
-+            && !self.measure_entries.iter().any(|entry| entry.is_some())
-     }
- }
- 
-@@ -396,16 +424,28 @@ mod tests {
-             run_mode: RunMode::ComputeSize,
-             sizing_mode: SizingMode::InherentSize,
-             axis: RequestedAxis::Both,
--            known_dimensions: Size { width: Some(width), height: None },
--            known_dimensions_are_definite: Size { width: true, height: true },
-+            known_dimensions: Size {
-+                width: Some(width),
-+                height: None,
-+            },
-+            known_dimensions_are_definite: Size {
-+                width: true,
-+                height: true,
-+            },
-             parent_size: Size::NONE,
--            available_space: Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent },
-+            available_space: Size {
-+                width: AvailableSpace::MaxContent,
-+                height: AvailableSpace::MaxContent,
-+            },
-             vertical_margins_are_collapsible: Line::FALSE,
-         }
-     }
- 
-     fn output(width: f32) -> LayoutOutput {
--        LayoutOutput::from_outer_size(Size { width, height: width })
-+        LayoutOutput::from_outer_size(Size {
-+            width,
-+            height: width,
-+        })
-     }
- 
-     #[test]
-@@ -417,7 +457,10 @@ mod tests {
-         cache.store(&input(CACHE_SIZE as f32), output(CACHE_SIZE as f32));
- 
-         assert_eq!(cache.get(&input(1.0)), Some(output(1.0)));
--        cache.store(&input((CACHE_SIZE + 1) as f32), output((CACHE_SIZE + 1) as f32));
-+        cache.store(
-+            &input((CACHE_SIZE + 1) as f32),
-+            output((CACHE_SIZE + 1) as f32),
-+        );
- 
-         assert_eq!(cache.get(&input(1.0)), Some(output(1.0)));
-         assert_eq!(cache.get(&input(2.0)), None);
-@@ -465,8 +508,14 @@ mod tests {
-     fn perform_layout_input(width: f32, height: f32) -> LayoutInput {
-         LayoutInput {
-             run_mode: RunMode::PerformLayout,
--            known_dimensions: Size { width: Some(width), height: Some(height) },
--            parent_size: Size { width: Some(width), height: Some(height) },
-+            known_dimensions: Size {
-+                width: Some(width),
-+                height: Some(height),
-+            },
-+            parent_size: Size {
-+                width: Some(width),
-+                height: Some(height),
-+            },
-             ..input(width)
-         }
-     }
-@@ -474,10 +523,28 @@ mod tests {
-     /// Inputs that differ from `input`/`perform_layout_input` only in their mode
-     fn other_modes(input: LayoutInput) -> [LayoutInput; 4] {
-         [
--            LayoutInput { sizing_mode: SizingMode::ContentSize, ..input },
--            LayoutInput { vertical_margins_are_collapsible: Line::TRUE, ..input },
--            LayoutInput { vertical_margins_are_collapsible: Line { start: true, end: false }, ..input },
--            LayoutInput { vertical_margins_are_collapsible: Line { start: false, end: true }, ..input },
-+            LayoutInput {
-+                sizing_mode: SizingMode::ContentSize,
-+                ..input
-+            },
-+            LayoutInput {
-+                vertical_margins_are_collapsible: Line::TRUE,
-+                ..input
-+            },
-+            LayoutInput {
-+                vertical_margins_are_collapsible: Line {
-+                    start: true,
-+                    end: false,
-+                },
-+                ..input
-+            },
-+            LayoutInput {
-+                vertical_margins_are_collapsible: Line {
-+                    start: false,
-+                    end: true,
-+                },
-+                ..input
-+            },
-         ]
-     }
- 
-@@ -486,8 +553,15 @@ mod tests {
-         let mut modes = [CacheMode::INITIAL; 8];
-         for (index, mode) in modes.iter_mut().enumerate() {
-             *mode = CacheMode::from(&LayoutInput {
--                sizing_mode: if index & 1 == 0 { SizingMode::ContentSize } else { SizingMode::InherentSize },
--                vertical_margins_are_collapsible: Line { start: index & 2 != 0, end: index & 4 != 0 },
-+                sizing_mode: if index & 1 == 0 {
-+                    SizingMode::ContentSize
-+                } else {
-+                    SizingMode::InherentSize
-+                },
-+                vertical_margins_are_collapsible: Line {
-+                    start: index & 2 != 0,
-+                    end: index & 4 != 0,
-+                },
-                 ..input(1.0)
-             });
-         }
-@@ -509,7 +583,10 @@ mod tests {
-             assert_eq!(cache.get(&other), None);
-         }
- 
--        assert_eq!(cache.get(&perform_layout_input(100.0, 50.0)), Some(output(1.0)));
-+        assert_eq!(
-+            cache.get(&perform_layout_input(100.0, 50.0)),
-+            Some(output(1.0))
-+        );
-         assert_eq!(cache.get(&input(1.0)), Some(output(2.0)));
-     }
- 
-@@ -556,12 +633,21 @@ mod tests {
-     #[test]
-     #[cfg(all(debug_assertions, feature = "std"))]
-     fn mode_change_evictions_are_counted_for_non_empty_caches_only() {
--        let content_size = LayoutInput { sizing_mode: SizingMode::ContentSize, ..input(1.0) };
-+        let content_size = LayoutInput {
-+            sizing_mode: SizingMode::ContentSize,
-+            ..input(1.0)
-+        };
-         let evictions = cache_mode_change_evictions();
- 
-         let mut cache = Cache::new();
-         cache.store(&content_size, output(1.0));
--        cache.store(&LayoutInput { sizing_mode: SizingMode::ContentSize, ..input(2.0) }, output(2.0));
-+        cache.store(
-+            &LayoutInput {
-+                sizing_mode: SizingMode::ContentSize,
-+                ..input(2.0)
-+            },
-+            output(2.0),
-+        );
-         assert_eq!(cache_mode_change_evictions(), evictions);
- 
-         cache.store(&input(1.0), output(1.0));
 diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
-index 8a3f7b2..8fa0fb1 100644
+index 921d672..d037452 100644
 --- a/taffy/src/tree/taffy_tree.rs
 +++ b/taffy/src/tree/taffy_tree.rs
-@@ -4,7 +4,8 @@ use crate::style::CalcHandle;
- use slotmap::SecondaryMap;
- #[cfg(feature = "std")]
- /// Node contexts, hashed with FxHash.
--type SecondaryMap<K, V> = slotmap::SparseSecondaryMap<K, V, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
-+type SecondaryMap<K, V> =
-+    slotmap::SparseSecondaryMap<K, V, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
- use slotmap::{DefaultKey, SlotMap};
- 
- #[cfg(feature = "block_layout")]
-@@ -13,18 +14,18 @@ use crate::geometry::{Point, Size};
- use crate::style::{AvailableSpace, Display, Overflow, Style};
- use crate::sys::DefaultCheapStr;
- use crate::tree::traits::LayoutPartialTreeExt as _;
--use crate::util::ResolveOrZero;
- use crate::tree::{
--    Cache, ClearState, Layout, LayoutContainingBlock, LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, PrintTree,
--    RoundTree, RunMode, TraversePartialTree, TraverseTree,
-+    Cache, ClearState, Layout, LayoutContainingBlock, LayoutInput, LayoutOutput, LayoutPartialTree,
-+    NodeId, PrintTree, RoundTree, RunMode, TraversePartialTree, TraverseTree,
- };
-+use crate::util::ResolveOrZero;
- use crate::util::debug::{debug_log, debug_log_node};
- use crate::util::sys::{Box, ChildrenVec, Vec, new_const_children_vec, new_vec_with_capacity};
- 
- use crate::CacheTree;
- use crate::compute::{
--    compute_cached_layout, compute_hidden_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
--    round_layout,
-+    compute_cached_layout, compute_hidden_layout, compute_leaf_layout, compute_oof_layout,
-+    compute_root_layout, round_layout,
- };
- 
- #[cfg(feature = "block_layout")]
-@@ -64,14 +65,25 @@ pub enum TaffyError {
- impl core::fmt::Display for TaffyError {
-     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-         match self {
--            TaffyError::ChildIndexOutOfBounds { parent, child_index, child_count } => {
--                write!(f, "Index (is {child_index}) should be < child_count ({child_count}) for parent node {parent:?}")
-+            TaffyError::ChildIndexOutOfBounds {
-+                parent,
-+                child_index,
-+                child_count,
-+            } => {
-+                write!(
-+                    f,
-+                    "Index (is {child_index}) should be < child_count ({child_count}) for parent node {parent:?}"
-+                )
-             }
-             TaffyError::InvalidParentNode(parent) => {
-                 write!(f, "Parent Node {parent:?} is not in the TaffyTree instance")
-             }
--            TaffyError::InvalidChildNode(child) => write!(f, "Child Node {child:?} is not in the TaffyTree instance"),
--            TaffyError::InvalidInputNode(node) => write!(f, "Supplied Node {node:?} is not in the TaffyTree instance"),
-+            TaffyError::InvalidChildNode(child) => {
-+                write!(f, "Child Node {child:?} is not in the TaffyTree instance")
-+            }
-+            TaffyError::InvalidInputNode(node) => {
-+                write!(f, "Supplied Node {node:?} is not in the TaffyTree instance")
-+            }
-         }
-     }
- }
-@@ -313,7 +325,8 @@ where
-         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
-             let style = &tree.taffy.nodes[node_id.into()].style;
-             let waits = style.auto_scrollbars;
--            if (waits.x || waits.y) && style.scrollbar_width > 0.0 && tree.child_count(node_id) > 0 {
-+            if (waits.x || waits.y) && style.scrollbar_width > 0.0 && tree.child_count(node_id) > 0
-+            {
-                 return tree.compute_with_auto_scrollbars(node_id, inputs);
-             }
-             let mut output = tree.compute_uncached_layout(
-@@ -364,7 +377,9 @@ where
-                 let node_key = node_id.into();
-                 let style = &self.taffy.nodes[node_key].style;
-                 let has_context = self.taffy.nodes[node_key].has_context;
--                let node_context = has_context.then(|| self.taffy.node_context_data.get_mut(node_key)).flatten();
-+                let node_context = has_context
-+                    .then(|| self.taffy.node_context_data.get_mut(node_key))
-+                    .flatten();
-                 (self.measure_function)(inputs, node_id, node_context, style)
-             }
-         }
-@@ -372,7 +387,11 @@ where
- 
-     /// Lays out a node whose scrollbars take their space only where its content overflows: without them first, then
-     /// again with each that is needed, as one's space can make the other needed.
--    fn compute_with_auto_scrollbars(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-+    fn compute_with_auto_scrollbars(
-+        &mut self,
-+        node_id: NodeId,
-+        inputs: LayoutInput,
-+    ) -> LayoutOutput {
-         let key = node_id.into();
-         let style = &self.taffy.nodes[key].style;
-         let waits = style.auto_scrollbars;
-@@ -387,8 +406,12 @@ where
-                 || !style.size.height.is_auto()
-                 || !style.max_size.height.is_auto(),
-         };
--        let known = inputs.known_dimensions.width.is_some() && inputs.known_dimensions.height.is_some();
--        let asked = Point { x: waits.x && bounded.x, y: waits.y && bounded.y };
-+        let known =
-+            inputs.known_dimensions.width.is_some() && inputs.known_dimensions.height.is_some();
-+        let asked = Point {
-+            x: waits.x && bounded.x,
-+            y: waits.y && bounded.y,
-+        };
-         if !final_pass && (known || !(asked.x || asked.y)) {
-             return self.compute_uncached_layout(
-                 node_id,
-@@ -401,15 +424,26 @@ where
-         loop {
-             let overflow = &mut self.taffy.nodes[key].style.overflow;
-             if waits.x {
--                overflow.x = if shown.x { Overflow::Scroll } else { Overflow::Hidden };
-+                overflow.x = if shown.x {
-+                    Overflow::Scroll
-+                } else {
-+                    Overflow::Hidden
-+                };
-             }
-             if waits.y {
--                overflow.y = if shown.y { Overflow::Scroll } else { Overflow::Hidden };
-+                overflow.y = if shown.y {
-+                    Overflow::Scroll
-+                } else {
-+                    Overflow::Hidden
-+                };
-             }
-             // What overflows is read off where the children stand, which only a full pass says.
-             let mut output = self.compute_uncached_layout(
-                 node_id,
--                LayoutInput { run_mode: RunMode::PerformLayout, ..inputs },
-+                LayoutInput {
-+                    run_mode: RunMode::PerformLayout,
-+                    ..inputs
-+                },
-                 #[cfg(feature = "block_layout")]
-                 None,
-             );
-@@ -417,7 +451,10 @@ where
-                 compute_oof_layout(self, node_id, &mut output);
-             }
-             let over = self.overflows(node_id, output.size, inputs.parent_size, final_pass);
--            let next = Point { x: shown.x || (asked.x && over.x), y: shown.y || (asked.y && over.y) };
-+            let next = Point {
-+                x: shown.x || (asked.x && over.x),
-+                y: shown.y || (asked.y && over.y),
-+            };
-             if next == shown {
-                 return output;
-             }
-@@ -427,15 +464,44 @@ where
- 
-     /// Which ways the children of a node just laid out reach past the room its borders and scrollbars leave them, by
-     /// more than half a pixel. Those out of flow count once they are laid out, on the final pass.
--    fn overflows(&self, node_id: NodeId, size: Size<f32>, parent: Size<Option<f32>>, final_pass: bool) -> Point<bool> {
-+    fn overflows(
-+        &self,
-+        node_id: NodeId,
-+        size: Size<f32>,
-+        parent: Size<Option<f32>>,
-+        final_pass: bool,
-+    ) -> Point<bool> {
-         let style = &self.taffy.nodes[node_id.into()].style;
--        let padding = style.padding.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
--        let border = style.border.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
--        let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
--        let (mut min, mut max) = (Point { x: f32::MAX, y: f32::MAX }, Point { x: 0.0f32, y: 0.0f32 });
-+        let padding = style
-+            .padding
-+            .resolve_or_zero(parent.width, |val, basis| self.calc(val, basis))
-+            .sum_axes();
-+        let border = style
-+            .border
-+            .resolve_or_zero(parent.width, |val, basis| self.calc(val, basis))
-+            .sum_axes();
-+        let gutter = |way: Overflow| {
-+            if way == Overflow::Scroll {
-+                style.scrollbar_width
-+            } else {
-+                0.0
-+            }
-+        };
-+        let (mut min, mut max) = (
-+            Point {
-+                x: f32::MAX,
-+                y: f32::MAX,
-+            },
-+            Point {
-+                x: 0.0f32,
-+                y: 0.0f32,
-+            },
-+        );
-         for child in self.child_ids(node_id) {
-             let child = &self.taffy.nodes[child.into()];
--            if child.style.display == Display::None || (!final_pass && child.style.position.is_out_of_flow()) {
-+            if child.style.display == Display::None
-+                || (!final_pass && child.style.position.is_out_of_flow())
-+            {
-                 continue;
-             }
-             let layout = &child.unrounded_layout;
-@@ -445,14 +511,17 @@ where
-             max.y = max.y.max(layout.location.y + layout.size.height);
-         }
-         Point {
--            x: max.x - min.x + padding.width + border.width + gutter(style.overflow.y) > size.width + 0.5,
--            y: max.y - min.y + padding.height + border.height + gutter(style.overflow.x) > size.height + 0.5,
-+            x: max.x - min.x + padding.width + border.width + gutter(style.overflow.y)
-+                > size.width + 0.5,
-+            y: max.y - min.y + padding.height + border.height + gutter(style.overflow.x)
-+                > size.height + 0.5,
-         }
-     }
- }
- 
- // TraversePartialTree impl for TaffyView
--impl<NodeContext, MeasureFunction> TraversePartialTree for TaffyView<'_, NodeContext, MeasureFunction>
-+impl<NodeContext, MeasureFunction> TraversePartialTree
-+    for TaffyView<'_, NodeContext, MeasureFunction>
- where
-     MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
- {
-@@ -521,7 +590,8 @@ where
-     }
- }
- 
--impl<NodeContext, MeasureFunction> LayoutContainingBlock for TaffyView<'_, NodeContext, MeasureFunction>
-+impl<NodeContext, MeasureFunction> LayoutContainingBlock
-+    for TaffyView<'_, NodeContext, MeasureFunction>
- where
-     MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
- {
-@@ -542,7 +612,9 @@ where
- 
-     #[inline(always)]
-     fn add_hoisted_children(&mut self, node_id: NodeId, hoisted: &[NodeId]) {
--        self.taffy.nodes[node_id.into()].hoisted_children.extend_from_slice(hoisted);
-+        self.taffy.nodes[node_id.into()]
-+            .hoisted_children
-+            .extend_from_slice(hoisted);
-     }
- 
-     #[inline(always)]
-@@ -560,7 +632,9 @@ where
-     }
- 
-     fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: LayoutOutput) {
--        self.taffy.nodes[node_id.into()].cache.store(input, layout_output)
-+        self.taffy.nodes[node_id.into()]
-+            .cache
-+            .store(input, layout_output)
-     }
- 
-     fn cache_clear(&mut self, node_id: NodeId) {
-@@ -569,7 +643,8 @@ where
- }
- 
- #[cfg(feature = "block_layout")]
--impl<NodeContext, MeasureFunction> LayoutBlockContainer for TaffyView<'_, NodeContext, MeasureFunction>
-+impl<NodeContext, MeasureFunction> LayoutBlockContainer
-+    for TaffyView<'_, NodeContext, MeasureFunction>
- where
-     MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
- {
-@@ -604,7 +679,8 @@ where
- }
- 
- #[cfg(feature = "flexbox")]
--impl<NodeContext, MeasureFunction> LayoutFlexboxContainer for TaffyView<'_, NodeContext, MeasureFunction>
-+impl<NodeContext, MeasureFunction> LayoutFlexboxContainer
-+    for TaffyView<'_, NodeContext, MeasureFunction>
- where
-     MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
- {
-@@ -629,7 +705,8 @@ where
- }
- 
- #[cfg(feature = "grid")]
--impl<NodeContext, MeasureFunction> LayoutGridContainer for TaffyView<'_, NodeContext, MeasureFunction>
-+impl<NodeContext, MeasureFunction> LayoutGridContainer
-+    for TaffyView<'_, NodeContext, MeasureFunction>
- where
-     MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
- {
-@@ -654,7 +731,8 @@ where
- 
-     #[inline(always)]
-     fn set_detailed_grid_info(&mut self, node_id: NodeId, detailed_grid_info: DetailedGridInfo) {
--        self.taffy.nodes[node_id.into()].detailed_layout_info = DetailedLayoutInfo::Grid(Box::new(detailed_grid_info));
-+        self.taffy.nodes[node_id.into()].detailed_layout_info =
-+            DetailedLayoutInfo::Grid(Box::new(detailed_grid_info));
-     }
- }
- 
-@@ -739,7 +817,11 @@ impl<NodeContext> TaffyTree<NodeContext> {
-     /// Creates and adds a new unattached leaf node to the tree, and returns the [`NodeId`] of the new node
-     ///
-     /// Creates and adds a new leaf node with a supplied context
--    pub fn new_leaf_with_context(&mut self, layout: Style, context: NodeContext) -> TaffyResult<NodeId> {
-+    pub fn new_leaf_with_context(
-+        &mut self,
-+        layout: Style,
-+        context: NodeContext,
-+    ) -> TaffyResult<NodeId> {
-         let mut data = NodeData::new(layout);
-         data.has_context = true;
- 
-@@ -760,7 +842,9 @@ impl<NodeContext> TaffyTree<NodeContext> {
-             self.parents[(*child).into()] = Some(id);
-         }
- 
--        let _ = self.children.insert(children.iter().copied().collect::<_>());
-+        let _ = self
-+            .children
-+            .insert(children.iter().copied().collect::<_>());
-         let _ = self.parents.insert(None);
- 
-         Ok(id)
-@@ -806,7 +890,11 @@ impl<NodeContext> TaffyTree<NodeContext> {
- 
-     /// Sets the context data associated with the node
-     #[inline]
--    pub fn set_node_context(&mut self, node: NodeId, measure: Option<NodeContext>) -> TaffyResult<()> {
-+    pub fn set_node_context(
-+        &mut self,
-+        node: NodeId,
-+        measure: Option<NodeContext>,
-+    ) -> TaffyResult<()> {
-         let key = node.into();
-         if let Some(measure) = measure {
-             self.nodes[key].has_context = true;
-@@ -838,7 +926,8 @@ impl<NodeContext> TaffyTree<NodeContext> {
-         &mut self,
-         keys: [NodeId; N],
-     ) -> Option<[&mut NodeContext; N]> {
--        self.node_context_data.get_disjoint_mut(keys.map(|k| k.into()))
-+        self.node_context_data
-+            .get_disjoint_mut(keys.map(|k| k.into()))
-     }
- 
-     /// Adds a `child` node under the supplied `parent`
-@@ -853,12 +942,21 @@ impl<NodeContext> TaffyTree<NodeContext> {
-     }
- 
-     /// Inserts a `child` node at the given `child_index` under the supplied `parent`, shifting all children after it to the right.
--    pub fn insert_child_at_index(&mut self, parent: NodeId, child_index: usize, child: NodeId) -> TaffyResult<()> {
-+    pub fn insert_child_at_index(
-+        &mut self,
-+        parent: NodeId,
-+        child_index: usize,
-+        child: NodeId,
-+    ) -> TaffyResult<()> {
-         let parent_key = parent.into();
- 
-         let child_count = self.children[parent_key].len();
-         if child_index > child_count {
--            return Err(TaffyError::ChildIndexOutOfBounds { parent, child_index, child_count });
-+            return Err(TaffyError::ChildIndexOutOfBounds {
-+                parent,
-+                child_index,
-+                child_count,
-+            });
-         }
- 
-         self.parents[child.into()] = Some(parent);
-@@ -888,7 +986,9 @@ impl<NodeContext> TaffyTree<NodeContext> {
- 
-         let parent_children = &mut self.children[parent_key];
-         parent_children.clear();
--        children.iter().for_each(|child| parent_children.push(*child));
-+        children
-+            .iter()
-+            .for_each(|child| parent_children.push(*child));
- 
-         self.mark_dirty(parent)?;
- 
-@@ -899,18 +999,29 @@ impl<NodeContext> TaffyTree<NodeContext> {
-     ///
-     /// The child is not removed from the tree entirely, it is simply no longer attached to its previous parent.
-     pub fn remove_child(&mut self, parent: NodeId, child: NodeId) -> TaffyResult<NodeId> {
--        let index = self.children[parent.into()].iter().position(|n| *n == child).unwrap();
-+        let index = self.children[parent.into()]
-+            .iter()
-+            .position(|n| *n == child)
-+            .unwrap();
-         self.remove_child_at_index(parent, index)
-     }
- 
-     /// Removes the child at the given `index` from the `parent`
-     ///
-     /// The child is not removed from the tree entirely, it is simply no longer attached to its previous parent.
--    pub fn remove_child_at_index(&mut self, parent: NodeId, child_index: usize) -> TaffyResult<NodeId> {
-+    pub fn remove_child_at_index(
-+        &mut self,
-+        parent: NodeId,
-+        child_index: usize,
-+    ) -> TaffyResult<NodeId> {
-         let parent_key = parent.into();
-         let child_count = self.children[parent_key].len();
-         if child_index >= child_count {
--            return Err(TaffyError::ChildIndexOutOfBounds { parent, child_index, child_count });
-+            return Err(TaffyError::ChildIndexOutOfBounds {
-+                parent,
-+                child_index,
-+                child_count,
-+            });
-         }
- 
-         let child = self.children[parent_key].remove(child_index);
-@@ -952,7 +1063,11 @@ impl<NodeContext> TaffyTree<NodeContext> {
- 
-         let child_count = self.children[parent_key].len();
-         if child_index >= child_count {
--            return Err(TaffyError::ChildIndexOutOfBounds { parent, child_index, child_count });
-+            return Err(TaffyError::ChildIndexOutOfBounds {
-+                parent,
-+                child_index,
-+                child_count,
-+            });
-         }
- 
-         self.parents[new_child.into()] = Some(parent);
-@@ -970,7 +1085,11 @@ impl<NodeContext> TaffyTree<NodeContext> {
-         let parent_key = parent.into();
-         let child_count = self.children[parent_key].len();
-         if child_index >= child_count {
--            return Err(TaffyError::ChildIndexOutOfBounds { parent, child_index, child_count });
-+            return Err(TaffyError::ChildIndexOutOfBounds {
-+                parent,
-+                child_index,
-+                child_count,
-+            });
-         }
- 
-         Ok(self.children[parent_key][child_index])
-@@ -1082,10 +1201,14 @@ impl<NodeContext> TaffyTree<NodeContext> {
-         measure_function: MeasureFunction,
-     ) -> Result<(), TaffyError>
-     where
--        MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
-+        MeasureFunction:
-+            FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
-     {
-         let use_rounding = self.config.use_rounding;
--        let mut taffy_view = TaffyView { taffy: self, measure_function };
-+        let mut taffy_view = TaffyView {
-+            taffy: self,
-+            measure_function,
-+        };
-         compute_root_layout(&mut taffy_view, node_id, available_space);
-         if use_rounding {
-             round_layout(&mut taffy_view, node_id);
-@@ -1093,8 +1216,42 @@ impl<NodeContext> TaffyTree<NodeContext> {
-         Ok(())
+@@ -1095,6 +1095,32 @@ impl<NodeContext> TaffyTree<NodeContext> {
+         Ok(self.nodes[node.into()].cache.is_empty())
      }
  
 +    /// The input `node` was last laid out with, for [`Self::layout_again_with_measure`].
@@ -5617,13 +4796,9 @@ index 8a3f7b2..8fa0fb1 100644
 +        measure_function: MeasureFunction,
 +    ) -> LayoutOutput
 +    where
-+        MeasureFunction:
-+            FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
++        MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
 +    {
-+        let mut taffy_view = TaffyView {
-+            taffy: self,
-+            measure_function,
-+        };
++        let mut taffy_view = TaffyView { taffy: self, measure_function };
 +        crate::tree::LayoutPartialTree::compute_child_layout(&mut taffy_view, node, input)
 +    }
 +
@@ -5634,328 +4809,5 @@ index 8a3f7b2..8fa0fb1 100644
 +    }
 +
      /// Updates the stored layout of the provided `node` and its children
--    pub fn compute_layout(&mut self, node: NodeId, available_space: Size<AvailableSpace>) -> Result<(), TaffyError> {
-+    pub fn compute_layout(
-+        &mut self,
-+        node: NodeId,
-+        available_space: Size<AvailableSpace>,
-+    ) -> Result<(), TaffyError> {
-         self.compute_layout_with_measure(node, available_space, |inputs, _, _, style| {
-             compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO)
-         })
-@@ -1111,7 +1268,9 @@ impl<NodeContext> TaffyTree<NodeContext> {
-     pub(crate) fn as_layout_tree(&mut self) -> impl LayoutPartialTree + CacheTree + '_ {
-         TaffyView {
-             taffy: self,
--            measure_function: |inputs, _, _, style| compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO),
-+            measure_function: |inputs, _, _, style| {
-+                compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO)
-+            },
-         }
-     }
- }
-@@ -1190,7 +1349,9 @@ mod tests {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1])
-+            .unwrap();
- 
-         // node should have two children
-         assert_eq!(taffy.child_count(node), 2);
-@@ -1249,7 +1410,13 @@ mod tests {
- 
-         // The root's height comes entirely from its child's 1px bottom border
-         let child = taffy
--            .new_leaf(Style { border: Rect { bottom: length(1f32), ..Rect::zero() }, ..Default::default() })
-+            .new_leaf(Style {
-+                border: Rect {
-+                    bottom: length(1f32),
-+                    ..Rect::zero()
-+                },
-+                ..Default::default()
-+            })
-             .unwrap();
-         let root = taffy.new_with_children(Style::default(), &[child]).unwrap();
- 
-@@ -1267,12 +1434,32 @@ mod tests {
-     #[test]
-     fn set_measure() {
-         let mut taffy: TaffyTree<Size<f32>> = TaffyTree::new();
--        let node = taffy.new_leaf_with_context(Style::default(), Size { width: 200.0, height: 200.0 }).unwrap();
--        taffy.compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function).unwrap();
-+        let node = taffy
-+            .new_leaf_with_context(
-+                Style::default(),
-+                Size {
-+                    width: 200.0,
-+                    height: 200.0,
-+                },
-+            )
-+            .unwrap();
-+        taffy
-+            .compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function)
-+            .unwrap();
-         assert_eq!(taffy.layout(node).unwrap().size.width, 200.0);
- 
--        taffy.set_node_context(node, Some(Size { width: 100.0, height: 100.0 })).unwrap();
--        taffy.compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function).unwrap();
-+        taffy
-+            .set_node_context(
-+                node,
-+                Some(Size {
-+                    width: 100.0,
-+                    height: 100.0,
-+                }),
-+            )
-+            .unwrap();
-+        taffy
-+            .compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function)
-+            .unwrap();
-         assert_eq!(taffy.layout(node).unwrap().size.width, 100.0);
-     }
- 
-@@ -1280,11 +1467,23 @@ mod tests {
-     fn set_measure_of_previously_unmeasured_node() {
-         let mut taffy: TaffyTree<Size<f32>> = TaffyTree::new();
-         let node = taffy.new_leaf(Style::default()).unwrap();
--        taffy.compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function).unwrap();
-+        taffy
-+            .compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function)
-+            .unwrap();
-         assert_eq!(taffy.layout(node).unwrap().size.width, 0.0);
- 
--        taffy.set_node_context(node, Some(Size { width: 100.0, height: 100.0 })).unwrap();
--        taffy.compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function).unwrap();
-+        taffy
-+            .set_node_context(
-+                node,
-+                Some(Size {
-+                    width: 100.0,
-+                    height: 100.0,
-+                }),
-+            )
-+            .unwrap();
-+        taffy
-+            .compute_layout_with_measure(node, Size::MAX_CONTENT, size_measure_function)
-+            .unwrap();
-         assert_eq!(taffy.layout(node).unwrap().size.width, 100.0);
-     }
- 
-@@ -1337,7 +1536,9 @@ mod tests {
- 
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1])
-+            .unwrap();
- 
-         assert_eq!(taffy.child_count(node), 2);
-         assert_eq!(taffy.children(node).unwrap()[0], child0);
-@@ -1358,7 +1559,9 @@ mod tests {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1])
-+            .unwrap();
- 
-         assert_eq!(taffy.child_count(node), 2);
- 
-@@ -1375,7 +1578,9 @@ mod tests {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1])
-+            .unwrap();
- 
-         assert_eq!(taffy.child_count(node), 2);
- 
-@@ -1394,7 +1599,9 @@ mod tests {
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
-         let child2 = taffy.new_leaf(Style::default()).unwrap();
-         let child3 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1, child2, child3]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1, child2, child3])
-+            .unwrap();
- 
-         assert_eq!(taffy.child_count(node), 4);
- 
-@@ -1432,7 +1639,9 @@ mod tests {
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
- 
--        let node = taffy.new_with_children(Style::default(), &[child0]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0])
-+            .unwrap();
-         assert_eq!(taffy.child_count(node), 1);
-         assert_eq!(taffy.children(node).unwrap()[0], child0);
- 
-@@ -1446,18 +1655,34 @@ mod tests {
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
-         let child2 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1, child2]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1, child2])
-+            .unwrap();
- 
--        assert!(if let Ok(result) = taffy.child_at_index(node, 0) { result == child0 } else { false });
--        assert!(if let Ok(result) = taffy.child_at_index(node, 1) { result == child1 } else { false });
--        assert!(if let Ok(result) = taffy.child_at_index(node, 2) { result == child2 } else { false });
-+        assert!(if let Ok(result) = taffy.child_at_index(node, 0) {
-+            result == child0
-+        } else {
-+            false
-+        });
-+        assert!(if let Ok(result) = taffy.child_at_index(node, 1) {
-+            result == child1
-+        } else {
-+            false
-+        });
-+        assert!(if let Ok(result) = taffy.child_at_index(node, 2) {
-+            result == child2
-+        } else {
-+            false
-+        });
-     }
-     #[test]
-     fn test_child_count() {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1])
-+            .unwrap();
- 
-         assert!(taffy.child_count(node) == 2);
-         assert!(taffy.child_count(child0) == 0);
-@@ -1470,7 +1695,9 @@ mod tests {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1])
-+            .unwrap();
- 
-         let mut children = sys::Vec::new();
-         children.push(child0);
-@@ -1488,14 +1715,26 @@ mod tests {
-         let node = taffy.new_leaf(Style::default()).unwrap();
-         assert_eq!(taffy.style(node).unwrap().display, Display::Flex);
- 
--        taffy.set_style(node, Style { display: Display::None, ..Style::default() }).unwrap();
-+        taffy
-+            .set_style(
-+                node,
-+                Style {
-+                    display: Display::None,
-+                    ..Style::default()
-+                },
-+            )
-+            .unwrap();
-         assert_eq!(taffy.style(node).unwrap().display, Display::None);
-     }
-     #[test]
-     fn test_style() {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
- 
--        let style = Style { display: Display::None, flex_direction: FlexDirection::RowReverse, ..Default::default() };
-+        let style = Style {
-+            display: Display::None,
-+            flex_direction: FlexDirection::RowReverse,
-+            ..Default::default()
-+        };
- 
-         let node = taffy.new_leaf(style.clone()).unwrap();
- 
-@@ -1518,7 +1757,9 @@ mod tests {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
-         let child0 = taffy.new_leaf(Style::default()).unwrap();
-         let child1 = taffy.new_leaf(Style::default()).unwrap();
--        let node = taffy.new_with_children(Style::default(), &[child0, child1]).unwrap();
-+        let node = taffy
-+            .new_with_children(Style::default(), &[child0, child1])
-+            .unwrap();
- 
-         taffy.compute_layout(node, Size::MAX_CONTENT).unwrap();
- 
-@@ -1542,14 +1783,20 @@ mod tests {
-     fn compute_layout_should_produce_valid_result() {
-         let mut taffy: TaffyTree<()> = TaffyTree::new();
-         let node_result = taffy.new_leaf(Style {
--            size: Size { width: Dimension::from_length(10f32), height: Dimension::from_length(10f32) },
-+            size: Size {
-+                width: Dimension::from_length(10f32),
-+                height: Dimension::from_length(10f32),
-+            },
-             ..Default::default()
-         });
-         assert!(node_result.is_ok());
-         let node = node_result.unwrap();
-         let layout_result = taffy.compute_layout(
-             node,
--            Size { width: AvailableSpace::Definite(100.), height: AvailableSpace::Definite(100.) },
-+            Size {
-+                width: AvailableSpace::Definite(100.),
-+                height: AvailableSpace::Definite(100.),
-+            },
-         );
-         assert!(layout_result.is_ok());
-     }
-@@ -1562,7 +1809,10 @@ mod tests {
- 
-         let node = taffy
-             .new_leaf(Style {
--                size: Size { width: Dimension::from_percent(1f32), height: Dimension::from_percent(1f32) },
-+                size: Size {
-+                    width: Dimension::from_percent(1f32),
-+                    height: Dimension::from_percent(1f32),
-+                },
-                 ..Default::default()
-             })
-             .unwrap();
-@@ -1570,7 +1820,10 @@ mod tests {
-         let root = taffy
-             .new_with_children(
-                 Style {
--                    size: Size { width: Dimension::from_length(100f32), height: Dimension::from_length(100f32) },
-+                    size: Size {
-+                        width: Dimension::from_length(100f32),
-+                        height: Dimension::from_length(100f32),
-+                    },
-                     padding: Rect {
-                         left: length(10f32),
-                         right: length(20f32),
-@@ -1624,7 +1877,9 @@ mod tests {
-     fn remove_drops_the_nodes_context() {
-         static DROPS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
-         let mut taffy: TaffyTree<DropCounted> = TaffyTree::new();
--        let node = taffy.new_leaf_with_context(Style::DEFAULT, DropCounted(&DROPS)).unwrap();
-+        let node = taffy
-+            .new_leaf_with_context(Style::DEFAULT, DropCounted(&DROPS))
-+            .unwrap();
- 
-         taffy.remove(node).unwrap();
- 
-@@ -1640,7 +1895,9 @@ mod tests {
-         static DROPS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
-         let mut taffy: TaffyTree<DropCounted> = TaffyTree::new();
-         for _ in 0..8 {
--            taffy.new_leaf_with_context(Style::DEFAULT, DropCounted(&DROPS)).unwrap();
-+            taffy
-+                .new_leaf_with_context(Style::DEFAULT, DropCounted(&DROPS))
-+                .unwrap();
-         }
- 
-         taffy.clear();
+     pub fn compute_layout_with_measure<MeasureFunction>(
+         &mut self,

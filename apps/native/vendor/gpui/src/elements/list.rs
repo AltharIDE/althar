@@ -1819,6 +1819,14 @@ impl Element for List {
             }
         });
 
+        if let Some(drawn) = &prepaint.scrollbars {
+            let scrolls = Rc::new(self.state.clone());
+            // The box around it has the focus where a browser's own scroller would.
+            window.in_dispatch_parent(|window| {
+                drawn.hear_keys(scrolls, Some(&prepaint.hitbox), window);
+            });
+        }
+
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for item in &mut prepaint.layout.item_layouts {
                 item.element.paint(window, cx);

@@ -15,7 +15,8 @@ use althar_client::Workspaces;
 use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::model::{OwnSkill, ServerHere};
 use althar_client::elsewhere::servers::{
-    ADD, ADD_WITHIN, Adder, Signal, add_to, ask_dialog, own_skills_in, shown_of, workspace_silent,
+    ADD, ADD_WITHIN, AbortedAsItDrops, Adder, Signal, add_to, ask_dialog, own_skills_in, shown_of,
+    workspace_silent,
 };
 use althar_contract::{NewServer, SyncedAgent};
 use althar_shell::services::{OwnTools, Services};
@@ -131,16 +132,9 @@ impl ToolsHere for AppToolsHere {
                 })
             };
             let runtime = workspace.runtime().clone();
-            // The connection gone, what waits on it won't be answered.
-            let (gone, on, of) = (signal.clone(), Rc::downgrade(&workspaces), id.clone());
-            let hears = workspaces.subscribe(move |id| {
-                let open = |on: Rc<Workspaces>| on.connected(id).is_some_and(|link| link.is_open());
-                if id == of && !on.upgrade().is_some_and(open) {
-                    gone.abort();
-                }
-            });
+            let hears = AbortedAsItDrops::new(&workspaces, &id, &signal);
             let failed = add_to(open, &runtime, &chosen, &agents, &signal, ADD_WITHIN).await;
-            workspaces.unsubscribe(hears);
+            drop(hears);
             ServersAdded {
                 cancelled: false,
                 failed,

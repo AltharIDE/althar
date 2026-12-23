@@ -2137,6 +2137,10 @@ impl Element for Div {
             (child_max - child_min).into()
         };
 
+        // What it lays out itself scrolls as CSS says; only what is laid out another way says how large its content is.
+        self.interactivity.scroll_range = (self.interactivity.layout_id)
+            .filter(|_| self.interactivity.scroll_offset.is_some())
+            .map(|id| window.scroll_range(id));
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -2261,6 +2265,8 @@ impl scrollbars::Scrolls for ScrolledBox {
 #[derive(Default)]
 pub struct Interactivity {
     pub(crate) layout_id: Option<LayoutId>,
+    /// How far its content scrolls, where the layout says it.
+    pub(crate) scroll_range: Option<Size<Pixels>>,
     /// What its content shows in, where scrollbars take room beside it.
     pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
     pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
@@ -2700,7 +2706,11 @@ impl Interactivity {
                 let borders = bounds.size - scrolling.inside.size;
                 padded_content_size = padded_content_size + borders + scrolling.room;
             }
-            let scroll_max = Point::from(padded_content_size - bounds.size)
+            let scroll_max = (self.scroll_range)
+                .map_or(
+                    Point::from(padded_content_size - bounds.size),
+                    Point::from,
+                )
                 .map(round_to_two_decimals)
                 .max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
@@ -2851,6 +2861,13 @@ impl Interactivity {
                                                     }
                                                 }
                                             }
+                                        }
+
+                                        if let Some(drawn) = &self.scrollbars
+                                            && let Some(offset) = self.scroll_offset.clone()
+                                        {
+                                            let scrolls = Rc::new(ScrolledBox(offset));
+                                            drawn.hear_keys(scrolls, hitbox, window);
                                         }
 
                                         window.stack_content();
@@ -3292,6 +3309,9 @@ impl Interactivity {
                                     && !stroke.modifiers.modified();
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
+                                if is_activation_key {
+                                    window.scrolls_by_key.presses();
+                                }
                             }
                         }
                     });
