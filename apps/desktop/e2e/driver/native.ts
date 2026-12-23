@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -133,10 +133,18 @@ const socketOn = async (path: string, child: ChildProcess, log: string): Promise
     if (performance.now() > by) throw new Error(`The native app serves no driver: build it with --features test-hooks; ${await wrote(log)}`)
     await sleep(50)
   }
-  const socket: Socket = await new Promise((resolve, reject) => {
-    const one = createConnection(path, () => resolve(one))
-    one.once('error', reject)
-  })
+  const connected = () =>
+    new Promise<Socket>((resolve, reject) => {
+      const one = createConnection(path, () => resolve(one))
+      one.once('error', reject)
+    })
+  // It is there a moment before the app listens on it, and refuses until then.
+  const refused = async (error: NodeJS.ErrnoException): Promise<Socket> => {
+    if (error.code !== 'ECONNREFUSED' || performance.now() > by) throw error
+    await sleep(50)
+    return connected().catch(refused)
+  }
+  const socket = await connected().catch(refused)
   return { answers: socket, asks: socket, close: () => socket.destroy() }
 }
 
@@ -258,6 +266,9 @@ export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<strin
 
 /** Each app's window on the X display, by its process, as xdotool names it (frame.ts). */
 export const X_WINDOW = new WeakMap<App, () => string>()
+
+/** Each app's process, for what asks the system about it (systemReads.ts). */
+export const PROCESS = new WeakMap<App, () => number>()
 
 /** Each app's environment besides the specs' own, which its next start is given (hooks.ts, `setClock`). */
 export const ENV = new WeakMap<App, Record<string, string>>()
@@ -1101,6 +1112,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
       else if (process.platform === 'darwin') execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
       else await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      // Another program's copy is the system's to hand on: what is pasted is what the app has of it by then.
+      await expect
+        .poll(async () => ((await hooks.ask('clipboard')) as { readonly files: ReadonlyArray<string> }).files.map((one) => basename(one)), {
+          message: 'the app sees the file copied',
+        })
+        .toEqual([basename(path)])
       await field.press('ControlOrMeta+v')
     },
     clipboardText: async () => ((await hooks.ask('clipboard')) as { readonly text: string | null }).text ?? '',
@@ -1114,6 +1131,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   X_WINDOW.set(made, () => {
     if (child.pid === undefined) throw new Error('The native app doesn’t run')
     return xWindow(child.pid)
+  })
+  PROCESS.set(made, () => {
+    if (child.pid === undefined) throw new Error('The native app doesn’t run')
+    return child.pid
   })
   ENV.set(made, kept)
   return made
