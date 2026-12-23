@@ -969,7 +969,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them; e2e mustWork "an iPhone’s photo…" (a Mac) | its unit tests on Linux, with a stand-in for sips; a Mac’s once native-ci runs it |
+| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them; e2e mustWork "an iPhone’s photo opens as a picture…" (a Mac) | its unit tests on Linux, with a stand-in for sips; a Mac’s once native-ci runs it |
 | elsewhere a photo opens in its own app (win/linux) | yes |  | window/src/shared/files/shown.rs:67; own_app.rs | files_viewer.rs | its unit tests: Linux, macOS, Windows |
 
 ### files/serveFile.ts
