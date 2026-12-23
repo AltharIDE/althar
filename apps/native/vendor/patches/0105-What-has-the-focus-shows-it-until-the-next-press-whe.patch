@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:55:33 +0000
+Subject: [PATCH] What has the focus shows it until the next press, wherever
+ the mouse moves
+
+As :focus-visible does. The ring went with the first move of the mouse after a key, where a browser's stays until a
+press.
+---
+ gpui/src/elements/div.rs |  2 +-
+ gpui/src/window.rs       | 17 ++++++++++++++++-
+ 2 files changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 38dd548..dbe245f 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -3764,7 +3764,7 @@ impl Interactivity {
+ 
+             if let Some(focus_visible_style) = self.focus_visible_style.as_ref()
+                 && focus_handle.is_focused(window)
+-                && window.last_input_was_keyboard()
++                && window.focus_is_visible()
+             {
+                 style.refine(focus_visible_style);
+             }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index ecd437d..d4f8b29 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1722,6 +1722,8 @@ pub struct Window {
+     #[cfg(feature = "profiler")]
+     pub(crate) window_profiler: profiler::WindowProfiler,
+     last_input_modality: InputModality,
++    /// Whether a key was pressed since the last press of a pointer.
++    keyed_since_press: bool,
+     touch_gestures: TouchGestureRecognizer,
+     touch_prediction_enabled: bool,
+     long_press_timer: Option<Task<()>>,
+@@ -3131,6 +3133,7 @@ impl Window {
+             #[cfg(feature = "profiler")]
+             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
+             last_input_modality: InputModality::Mouse,
++            keyed_since_press: false,
+             touch_gestures: TouchGestureRecognizer::new(
+                 cx.platform
+                     .gestures()
+@@ -4761,6 +4764,12 @@ impl Window {
+         self.last_input_modality == InputModality::Keyboard
+     }
+ 
++    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
++    /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
++    pub fn focus_is_visible(&self) -> bool {
++        self.keyed_since_press
++    }
++
+     /// Returns whether the last input event came from a touch screen.
+     pub fn last_input_was_touch(&self) -> bool {
+         self.last_input_modality == InputModality::Touch
+@@ -7837,7 +7846,13 @@ impl Window {
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };
+-        if self.last_input_modality != old_modality {
++        let was_keyed = self.keyed_since_press;
++        match &event {
++            PlatformInput::KeyDown(_) => self.keyed_since_press = true,
++            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
++            _ => {}
++        }
++        if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
+             self.refresh();
+         }
+ 
