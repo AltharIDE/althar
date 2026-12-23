@@ -477,7 +477,7 @@ sources, a few small test fixtures among them.
 ```sh
 python3 apps/native/vendor/vendor.py --git /tmp/vendored   # the published trees as one commit, then a commit per patch
 # change a crate in /tmp/vendored and commit, or amend the patch's commit; empty patches/, then
-git -C /tmp/vendored format-patch --zero-commit --no-signature -o "$PWD/apps/native/vendor/patches" ':/As published'
+git -C /tmp/vendored format-patch -N --zero-commit --no-signature -o "$PWD/apps/native/vendor/patches" ':/As published'
 python3 apps/native/vendor/vendor.py                       # writes the trees here again
 python3 apps/native/vendor/vendor.py --check               # fails where the trees here differ from it
 ```

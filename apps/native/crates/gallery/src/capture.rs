@@ -174,6 +174,7 @@ fn capture(
     let look = match story
         .id
         .starts_with(stories::foundations::scrollbars::SHOWN)
+        || options.scrollbars
     {
         true => ScrollbarLook::Classic,
         false => ScrollbarLook::Hidden,
