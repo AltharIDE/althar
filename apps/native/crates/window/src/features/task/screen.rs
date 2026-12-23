@@ -3454,7 +3454,15 @@ fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
         move |_, _| undoes.turn_undo().undo(&undoes.items()),
         move |_, _| closes.turn_undo().close(),
     )
-    .busy(asked.busy);
+    .busy(asked.busy)
+    .return_focus({
+        // The message it was asked from is gone by then: what it said is in the composer, which takes the keys.
+        let model = model.clone();
+        move |_, _| {
+            (model.composing().drafts).focus_draft(model.draft(), None);
+            None
+        }
+    });
     if let Some(refused) = asked.refused {
         if !refused.files.is_empty() {
             let reviews = model.clone();
