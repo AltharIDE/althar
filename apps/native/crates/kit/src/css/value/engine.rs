@@ -614,9 +614,8 @@ impl Css {
             }
             "overflow-wrap" | "word-wrap" => {
                 self.overflow_wrap = Some(match terms {
-                    [Term::Ident(word)] if matches!(word.as_str(), "anywhere" | "break-word") => {
-                        OverflowWrap::Anywhere
-                    }
+                    [Term::Ident(word)] if word == "anywhere" => OverflowWrap::Anywhere,
+                    [Term::Ident(word)] if word == "break-word" => OverflowWrap::BreakWord,
                     [Term::Ident(word)] if word == "normal" => OverflowWrap::Normal,
                     _ => return Some(false),
                 });

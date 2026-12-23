@@ -1452,6 +1452,8 @@ impl Css {
             | "-webkit-tap-highlight-color"
             // The legacy clip of what is hidden from the eye alone, which its size and its overflow already hide.
             | "clip" => {}
+            // Every paragraph's words are laid out so (`text/inline.rs`): from the side its first letter reads from.
+            "unicode-bidi" => return ident() == Some("plaintext"),
             _ => return false,
         }
         true

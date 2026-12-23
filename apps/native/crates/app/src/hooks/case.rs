@@ -19,7 +19,11 @@ pub fn read(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String>
                 let read = (
                     window.debug_a11y_tree_json(),
                     observe::nodes(window),
-                    althar_case::painted(observe::page_text(window), viewport),
+                    althar_case::painted(
+                        observe::page_text(window),
+                        viewport,
+                        window.scale_factor(),
+                    ),
                     viewport,
                     super::window_facts(window, cx),
                 );

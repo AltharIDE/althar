@@ -9,8 +9,9 @@ import { repository } from '../tests/repository'
 import type { Loc } from './driver/app'
 import { appKind, expect, launch } from './driver/driver'
 import { openFirstProject, startTask } from './driver/flows'
-import { movesByItself } from './driver/moving'
+import { drawsWithLessMotion, movesByItself } from './driver/moving'
 import { settingsPortal } from './driver/settingsPortal'
+import { askForLessMotion, asksForLessMotion } from './driver/systemMotion'
 
 const homeOf = () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -90,5 +91,37 @@ test('takes less motion from the desktop, and gives it back as the person change
     }
   } finally {
     desktop.close()
+  }
+})
+
+test('takes less motion from a Mac’s or Windows’ own setting, and gives it back as the person changes it there', async () => {
+  test.skip(process.platform === 'linux', 'a Linux desktop says it through its Settings portal, above')
+  test.skip(process.env.CI !== 'true', 'it turns the whole computer’s own setting')
+  const home = homeOf()
+  const before = asksForLessMotion()
+  try {
+    askForLessMotion(false)
+    const app = await launch(home)
+    try {
+      await openFirstProject(app, repository(home))
+      await startTask(app.window, 'Cache the rates', '[lead:wait]')
+      await expect.poll(() => movesByItself(app), { timeout: budget.medium }).toBe(true)
+      askForLessMotion(true)
+      await expect.poll(() => movesByItself(app)).toBe(false)
+      askForLessMotion(false)
+      await expect.poll(() => movesByItself(app)).toBe(true)
+      // Asked for before it opens, it opens so.
+      askForLessMotion(true)
+    } finally {
+      await app.close()
+    }
+    const again = await launch(home)
+    try {
+      await expect.poll(() => drawsWithLessMotion(again)).toBe(true)
+    } finally {
+      await again.close()
+    }
+  } finally {
+    askForLessMotion(before)
   }
 })

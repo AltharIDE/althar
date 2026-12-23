@@ -300,12 +300,14 @@ pub struct Line {
 /// Clipped away, as the web's reader has it: what is left of a line is this or less across.
 const GONE: Pixels = px(1.);
 
-/// The lines GPUI painted, as `case.json` gives them.
-pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
+/// The lines GPUI painted, as `case.json` gives them, in a window at `scale`.
+pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>, scale: f32) -> Vec<Line> {
+    // A font's metrics are whole device pixels, as Chromium rounds them.
+    let whole = |metric: Pixels| (metric * scale).round() / scale;
     lines
         .into_iter()
         .map(|line| {
-            let (ascent, descent) = (line.ascent.round(), line.descent.round());
+            let (ascent, descent) = (whole(line.ascent), whole(line.descent));
             // From its ascent to its descent, across its line box: down from the box's top, or, for a line painted
             // turned (`writing-mode: vertical-rl`, a quarter clockwise), leftwards from the box's right, and so on
             // round.
