@@ -1620,10 +1620,13 @@ impl Build {
             list: passed.and_then(|passed| passed.list),
             offset: passed.and_then(|passed| passed.offset),
         };
-        crate::text::inline::say_align(|| {
+        crate::text::inline::say_in_line(|| {
             let css = &build.styles[root];
             let font = css.font_px(inherited.font);
-            Some(css.vertical_align?.of(font, inherited.line.px(font)))
+            crate::text::inline::Said {
+                align: (css.vertical_align).map(|align| align.of(font, inherited.line.px(font))),
+                capped: capped(css),
+            }
         });
         // `display: none`: nothing, not even a gap in the row it is an item of.
         (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
@@ -2617,9 +2620,10 @@ impl Build {
                 // A box in the span's line: set among its words, in the line the words are in.
                 Kid::Part(kid) => {
                     let align = self.styles[kid].vertical_align;
+                    let capped = capped(&self.styles[kid]);
                     let stands = self.stands(kid, picks);
                     if let Some(element) = self.emit(kid, own, window, cx) {
-                        let mut atom = Atom::new(element);
+                        let mut atom = Atom::new(element).capped(capped);
                         if let Some(align) = align {
                             atom = atom.vertical_align(align.of(own.font, own.line.px(own.font)));
                         }
@@ -2859,6 +2863,9 @@ impl Build {
             match inline {
                 Some(css) if !flow => {
                     let mut atom = Atom::new(element);
+                    if css.display.is_some() {
+                        atom = atom.capped(capped(css));
+                    }
                     if let Some(align) = css.vertical_align {
                         atom = atom.vertical_align(align.of(font, own.line.px(font)));
                     }
@@ -4120,6 +4127,12 @@ fn fits_alone(css: &Css, align: Option<TextAlign>) -> bool {
         && css.fonts.is_none()
         && css.overflows().is_none()
         && matches!(align, None | Some(TextAlign::Left))
+}
+
+/// Whether a box is no wider than a share of its block, whatever it holds: `max-width: 100%`.
+fn capped(css: &Css) -> bool {
+    css.max_width
+        .is_some_and(|len| !matches!(len, Len::Px(_) | Len::Em(_)))
 }
 
 /// A style with its words' colour, and their underline's, as they are eased now.
