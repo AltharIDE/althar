@@ -103,6 +103,13 @@ pub fn download_offered(address: &str) -> Option<String> {
         .then(|| address.to_string())
 }
 
+/// The name of a download that says none, by its address.
+pub fn name_of(address: &str) -> String {
+    let path = address.split(['?', '#']).next().unwrap_or("");
+    let last = path.rsplit('/').find(|part| !part.is_empty());
+    last.unwrap_or("download").to_owned()
+}
+
 /// A file link pressed on a web page never becomes a navigation: Chromium blocks it in the page and only says so in
 /// its console. That saying is read, so the line under the bar says it too. A page can write the same words to its
 /// console; all that does is show the same line.

@@ -1235,6 +1235,7 @@ impl Shell {
         self.app_quit
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        pages::quitting();
         self.services.log().info("Althar quitting", &[]);
         self.here.close();
         self.elsewhere.close();
