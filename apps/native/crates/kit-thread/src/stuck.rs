@@ -443,7 +443,7 @@ impl RenderOnce for Stuck {
             }
             if let Some(on_browse) = hand_on.on_browse {
                 if some {
-                    menu = menu.child(MenuSeparator);
+                    menu = menu.child(MenuSeparator::new());
                 }
                 let mut all = MenuItem::new(kit.all)
                     .on_select(move |_, window, cx| on_browse(hand_to.clone(), window, cx));
