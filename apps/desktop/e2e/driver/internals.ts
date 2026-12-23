@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { App, Box, Loc } from './app'
 import { expect } from './driver'
 import { ELECTRON } from './electron'
-import { NATIVE } from './native'
+import { MAGICK, NATIVE } from './native'
 import type { Tree } from './nativeTree'
 
 /*
@@ -20,13 +20,16 @@ const electronOf = (app: App) => {
   return found
 }
 
-/** The colour of the native window's bottom left pixel, which is bare paper, as `#RRGGBB`. */
+/**
+ * The colour of the native window's paper, as `#RRGGBB`: its pixel at the left edge, halfway down. The first screen's
+ * light comes up from its foot, as far as the corners.
+ */
 const nativePaper = async (app: App): Promise<string> => {
   const folder = mkdtempSync(join(tmpdir(), 'althar-paper-'))
   const path = join(folder, 'shot.png')
   try {
     await app.window.screenshot({ path })
-    const hex = execFileSync('convert', [path, '-gravity', 'SouthWest', '-crop', '1x1+2+2', '-format', '%[hex:p{0,0}]', 'info:'], {
+    const hex = execFileSync(MAGICK, [path, '-gravity', 'West', '-crop', '1x1+2+0', '-format', '%[hex:p{0,0}]', 'info:'], {
       encoding: 'utf8',
     })
     return `#${hex.trim().slice(0, 6).toUpperCase()}`
@@ -179,36 +182,13 @@ export const leadRound = (app: App) => {
   }
 }
 
-/**
- * Crashes the native app as a real fault does (SIGSEGV), and waits until it is gone. Its one process is found by the
- * home it was launched with, which only Linux's `/proc` says.
- */
-export const crashNative = async (home: string): Promise<void> => {
-  if (process.platform !== 'linux') throw new Error('The native app’s process is found through /proc, which this system has not')
-  const running = () =>
-    readdirSync('/proc').filter((pid) => {
-      if (!/^\d+$/.test(pid)) return false
-      try {
-        return (
-          readFileSync(`/proc/${pid}/comm`, 'utf8').startsWith('althar-native') &&
-          readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`HOME=${home}`)
-        )
-      } catch {
-        // Gone, or another user's.
-        return false
-      }
-    })
-  const [pid, ...others] = running()
-  if (pid === undefined || others.length > 0) throw new Error(`Not the one native app on ${home}`)
-  // A fault happens again as its handler returns, and the next one ends it; a signal sent doesn't, so it is sent again
-  // until the app is gone.
-  await expect
-    .poll(() => {
-      const left = running()
-      for (const one of left) process.kill(Number(one), 'SIGSEGV')
-      return left
-    })
-    .toEqual([])
+/** Crashes the native app as a real fault does, reading what isn't there, and waits until it is gone. */
+export const crashNative = async (app: App): Promise<void> => {
+  const ask = NATIVE.get(app)
+  if (ask === undefined) throw new Error('Not a native app of the driver')
+  // It goes before it answers.
+  await ask('fault').catch(() => undefined)
+  await app.ended()
 }
 
 /** Shoots the icon picker with the Dock it shows the chosen icon in; the native app's shot is of the window. */
@@ -327,7 +307,7 @@ export const coloursBetween = async (app: App, above: Loc, below: Loc): Promise<
     await app.window.screenshot({ path, animations: 'disabled' })
     const top = Math.ceil(one.y + one.height)
     const crop = `1x${Math.floor(other.y) - top}+${Math.round(other.x - 100)}+${top}`
-    return Number(execFileSync('convert', [path, '-crop', crop, '+repage', '-format', '%k', 'info:'], { encoding: 'utf8' }))
+    return Number(execFileSync(MAGICK, [path, '-crop', crop, '+repage', '-format', '%k', 'info:'], { encoding: 'utf8' }))
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

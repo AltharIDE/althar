@@ -180,7 +180,7 @@ test('sends the native app’s panics and crash reports, masked, and nothing of 
     await expect.poll(() => crashes(fake.events)).toContain('main panic')
     expect(JSON.stringify(fake.events)).not.toContain(home)
     expect(JSON.stringify(fake.events)).toContain('Couldn’t read ~/…/app.ts')
-    await crashNative(home)
+    await crashNative(app)
   } finally {
     await app.close()
   }
@@ -218,7 +218,7 @@ test('sends the native app’s panics and crash reports, masked, and nothing of 
     const kept = () => (JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8')) as { crashReports?: boolean }).crashReports
     await expect.poll(kept).toBe(false)
     await panicNative(app, 'After the switch went off')
-    await crashNative(home)
+    await crashNative(app)
   } finally {
     await app.close()
   }
@@ -236,7 +236,7 @@ test('sends the native app’s panics and crash reports, masked, and nothing of 
       .toBe(true)
     await panicNative(app, 'After the switch went on again')
     await expect.poll(() => crashes(fake.events.slice(before))).toContain('main panic')
-    await crashNative(home)
+    await crashNative(app)
   } finally {
     await app.close()
   }

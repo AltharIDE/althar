@@ -29,6 +29,17 @@ const env = {
   GIT_COMMITTER_EMAIL: 't@althar.test',
 }
 
+const WINDOWS = process.platform === 'win32'
+/** A program that goes on in front of the shell: PowerShell's own `sleep` is no program. */
+const GOES_ON = WINDOWS ? { typed: 'ping -n 60 127.0.0.1\n', name: 'PING' } : { typed: 'sleep 60\n', name: 'sleep' }
+
+/** What a shell wrote to a file by `>`: Windows' PowerShell writes it in UTF-16, its lines ended as Windows ends them. */
+const wrote = (path: string) => {
+  const bytes = readFileSync(path)
+  const text = bytes[0] === 0xff && bytes[1] === 0xfe ? bytes.subarray(2).toString('utf16le') : bytes.toString('utf8')
+  return text.replaceAll('\r\n', '\n')
+}
+
 /** Opens a terminal with Ctrl+`, pressed again until the screen has drawn and listens. */
 const openTerminal = async (page: Win) => {
   const open = line(page).getByRole('button', { name: 'kestrel', exact: true })
@@ -74,9 +85,9 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
     await expect(terminalKeys(app, drawer(page))).toBeFocused()
     // What is typed reaches a real shell, in the project's repository.
     await page.keyboard.type('echo "typed in Althar" > from-the-terminal.txt\n')
-    await expect.poll(() => existsSync(join(repo, 'from-the-terminal.txt'))).toBe(true)
-    expect(readFileSync(join(repo, 'from-the-terminal.txt'), 'utf8')).toBe('typed in Althar\n')
-    if (process.platform !== 'win32') {
+    const typed = join(repo, 'from-the-terminal.txt')
+    await expect.poll(() => (existsSync(typed) ? wrote(typed) : null)).toBe('typed in Althar\n')
+    if (!WINDOWS) {
       const path = join(repo, 'meeting\\notes.txt')
       writeFileSync(path, 'Read from the dropped file\n')
       await page.keyboard.type('cat ')
@@ -95,16 +106,16 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
     await page.screenshot({ path: 'test-results/terminal-open.png' })
 
     // Something runs in front of the shell: the line says so, and closing it asks first.
-    await page.keyboard.type('sleep 60\n')
+    await page.keyboard.type(GOES_ON.typed)
     const item = line(page).getByRole('listitem').filter({ hasText: 'kestrel' })
-    await expect(item).toContainText('sleep')
+    await expect(item).toContainText(GOES_ON.name)
     // Escape is the shell's while the terminal has the keys: the drawer stays.
     await page.keyboard.press('Escape')
     await expect(drawer(page)).toBeVisible()
     await item.hover()
     await item.getByRole('button', { name: 'Close kestrel' }).click()
     const ask = page.getByRole('dialog', { name: 'Close terminal' })
-    await expect(ask).toContainText('sleep is still running in it. Closing the terminal stops it.')
+    await expect(ask).toContainText(`${GOES_ON.name} is still running in it. Closing the terminal stops it.`)
     await page.still()
     await page.screenshot({ path: 'test-results/terminal-close-asks.png' })
     await ask.getByRole('button', { name: 'Keep' }).click()
@@ -134,7 +145,8 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
     await expect(terminalKeys(app, drawer(page))).toBeFocused()
     // The shell says it has printed by a file it writes after: the terminal draws on a canvas, with no text to look for.
     const printed = join(home, 'dark-printed')
-    await page.keyboard.type(`pwd; printf "\\033[31mred\\033[0m \\033[33myellow\\033[0m \\033[34mblue\\033[0m\\n"; touch '${printed}'\n`)
+    const touch = WINDOWS ? 'New-Item' : 'touch'
+    await page.keyboard.type(`pwd; printf "\\033[31mred\\033[0m \\033[33myellow\\033[0m \\033[34mblue\\033[0m\\n"; ${touch} '${printed}'\n`)
     await expect.poll(() => existsSync(printed)).toBe(true)
     await page.still()
     await page.screenshot({ path: 'test-results/terminal-dark.png' })
@@ -166,9 +178,9 @@ test('Quit asks first while something runs in a terminal, and not for an idle sh
     await openFirstProject(app, repository(home))
     await openTerminal(page)
     await expect(terminalKeys(app, drawer(page))).toBeFocused()
-    await page.keyboard.type('sleep 60\n')
+    await page.keyboard.type(GOES_ON.typed)
     const item = line(page).getByRole('listitem').filter({ hasText: 'kestrel' })
-    await expect(item).toContainText('sleep')
+    await expect(item).toContainText(GOES_ON.name)
 
     await app.quit()
     const dialog = page.getByRole('dialog', { name: 'Quit Althar?' })
@@ -177,12 +189,12 @@ test('Quit asks first while something runs in a terminal, and not for an idle sh
     await dialog.screenshot({ path: 'test-results/terminal-quit-asks.png' })
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
-    await expect(item).toContainText('sleep')
+    await expect(item).toContainText(GOES_ON.name)
 
     // Ctrl+C in the terminal: the shell is idle again, and Quit doesn't ask.
     await terminalKeys(app, drawer(page)).focus()
     await page.keyboard.press('Control+c')
-    await expect(item).not.toContainText('sleep')
+    await expect(item).not.toContainText(GOES_ON.name)
     // It quits as it is told: a question asked would keep it open.
     await app.quit()
     await app.ended()

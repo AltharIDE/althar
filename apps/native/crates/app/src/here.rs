@@ -102,6 +102,13 @@ impl Here {
         }
     }
 
+    /// Has the window hear that no runtime serves, where a spec has none run: no launch starts for it to connect to.
+    pub fn unserved(self: &Rc<Self>, cx: &mut App) {
+        if never_connects() {
+            self.connect(None, cx);
+        }
+    }
+
     pub fn hear(self: &Rc<Self>, event: RuntimeEvent, cx: &mut App) {
         match event {
             RuntimeEvent::Started { launch, .. } => {
