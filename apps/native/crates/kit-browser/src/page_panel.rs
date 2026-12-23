@@ -318,7 +318,7 @@ impl RenderOnce for PagePanel {
         let act = |on: &Option<Act>| on.clone().unwrap_or_else(|| none.clone());
 
         // The panel's own focus, taken as it opens and given back as it closes.
-        let opened = window.use_keyed_state((id.clone(), "panel"), cx, |window, cx| {
+        let opened = window.use_passing_state((id.clone(), "panel"), cx, |window, cx| {
             let handle = window.window_handle();
             cx.on_release(move |opened: &mut Opened, cx| {
                 if let Some(back) = opened.back.as_ref().and_then(WeakFocusHandle::upgrade) {
