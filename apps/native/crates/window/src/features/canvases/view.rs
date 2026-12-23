@@ -92,6 +92,8 @@ struct Writing {
 pub struct CanvasScreen {
     model: CanvasModel,
     writing: Option<Writing>,
+    /// The sent comment whose pin was last pressed, to bring into view in the list, and how many times one was.
+    brought: Option<(String, u32)>,
     /// The part a pin's comment is on, being found again.
     finding: Task<()>,
     /// The room a board's view has, as it was last laid out.
@@ -191,6 +193,7 @@ impl CanvasScreen {
             last_passage: None,
             model,
             writing: None,
+            brought: None,
             finding: Task::ready(()),
             page_room: Room::default(),
             draft,
@@ -406,17 +409,22 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// A pin pressed: a comment still in the draft opens again, where its part shows now, to change its words or take it
-    /// away. It stays on the version, part and picture it was made on.
+    /// A pin pressed: a sent comment's shows it in the list under the canvas; one still in the draft opens again, where
+    /// its part shows now, to change its words or take it away. It stays on the version, part and picture it was made on.
     fn pinned(&mut self, n: u32, cx: &mut Context<CanvasScreen>) {
-        let Some(draft) = &self.draft else { return };
-        let drafts = draft.comments.comments_of(&draft.key);
+        let drafts = (self.draft.as_ref())
+            .map(|draft| draft.comments.comments_of(&draft.key))
+            .unwrap_or_default();
         let sent = self.model.comments();
         let (_, numbers) = pins_of(&sent, &drafts, &self.model.open().canvas_id);
         let Some(mine) = drafts
             .into_iter()
             .find(|one| numbers.get(&one.id) == Some(&n))
         else {
+            if let Some((id, _)) = numbers.into_iter().find(|(_, number)| *number == n) {
+                let asked = self.brought.as_ref().map_or(0, |(_, asked)| *asked);
+                self.brought = Some((id, asked + 1));
+            }
             return;
         };
         let CommentOn::Canvas(spot) = &mine.on else {
@@ -929,6 +937,9 @@ impl CanvasScreen {
                     place.hand.find(&part, cx).detach();
                 }
             });
+        }
+        if let Some((id, asked)) = &self.brought {
+            panel = panel.bring_into_view(id.clone(), *asked);
         }
         // The number a new comment will have, or the one it has.
         let n = (self.writing.as_ref())
