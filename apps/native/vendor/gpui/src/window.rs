@@ -1655,6 +1655,8 @@ pub struct Window {
     took: Option<Rc<dyn Fn(Took)>>,
     /// The presses whose frame hasn't shown yet: when each came, by which event, and which press it was part of.
     presses: SmallVec<[(Instant, &'static str, u32); 4]>,
+    /// What the last press was on, by its role.
+    pressed_on: Option<accesskit::Role>,
     /// How many presses began.
     pressed: u32,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
@@ -1706,6 +1708,9 @@ pub enum Took {
         event: &'static str,
         /// Which press it is part of: a button's going down and coming up are one.
         press: u32,
+        /// The role of what it was on, the innermost that hears clicks there: never its name, which a person may have
+        /// written.
+        on: Option<accesskit::Role>,
         /// How long it took.
         lasted: Duration,
     },
@@ -3065,6 +3070,7 @@ impl Window {
             presented: 0,
             took: None,
             presses: SmallVec::new(),
+            pressed_on: None,
             pressed: 0,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -3752,6 +3758,7 @@ impl Window {
             took(Took::Press {
                 event,
                 press,
+                on: self.pressed_on,
                 lasted: at.elapsed(),
             });
         }
@@ -3770,6 +3777,7 @@ impl Window {
         };
         if event != "pointerup" {
             self.pressed = self.pressed.wrapping_add(1).max(1);
+            self.pressed_on = None;
         }
         self.presses.push((Instant::now(), event, self.pressed));
         // Once it is handled and what it changed has said so: a press that leaves nothing to draw took that long.
@@ -3778,6 +3786,11 @@ impl Window {
                 window.presses_took();
             }
         });
+    }
+
+    /// The press being handled is on what has this role, unless something in it said so first.
+    pub(crate) fn press_is_on(&mut self, role: Option<accesskit::Role>) {
+        self.pressed_on = self.pressed_on.or(role);
     }
 
     /// How many frames it has shown since it was opened, whether its views were drawn for them or the scene alone moved.
@@ -11626,6 +11639,59 @@ mod tests {
         }
     }
 
+    /// A button in an item, each heard for its clicks.
+    struct InItem;
+
+    impl Render for InItem {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let item = div().id("item").role(accesskit::Role::ListItem);
+            let button = div().id("button").role(accesskit::Role::Button);
+            item.size_full()
+                .on_click(|_, _, _| {})
+                .child(button.size(px(20.)).on_click(|_, _, _| {}))
+        }
+    }
+
+    #[gpui::test]
+    fn says_what_a_press_was_on_by_the_role_of_the_innermost_that_hears_it(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| InItem);
+        let test_window = cx.test_window(window.into());
+        let heard: Rc<RefCell<Vec<Option<accesskit::Role>>>> = Rc::default();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.active.set(true);
+            window.draw(cx).clear(cx);
+            window.present();
+            let heard = heard.clone();
+            window.on_took(move |took| {
+                if let Took::Press { on, .. } = took {
+                    heard.borrow_mut().push(on);
+                }
+            });
+        })
+        .unwrap();
+        for (at, on) in [
+            (5., accesskit::Role::Button),
+            (60., accesskit::Role::ListItem),
+        ] {
+            let down = PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(at), px(at)),
+                click_count: 1,
+                ..Default::default()
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(down, cx)
+            })
+            .unwrap();
+            while heard.borrow().is_empty() {
+                assert!(test_window.simulate_scheduled_frame());
+            }
+            assert_eq!(std::mem::take(&mut *heard.borrow_mut()), [Some(on)]);
+        }
+    }
+
     #[gpui::test]
     fn says_how_long_a_press_took_with_the_frame_it_changed_and_at_once_where_it_changed_nothing(
         cx: &mut TestAppContext,
@@ -11666,6 +11732,7 @@ mod tests {
             event: "pointerdown",
             press: 1,
             lasted,
+            ..
         } = frames[0]
         else {
             panic!("{frames:?}");

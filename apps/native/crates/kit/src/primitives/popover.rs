@@ -263,7 +263,8 @@ impl RenderOnce for Popover {
         let changer = Changer::new(&kept, props.open, self.on_open_change.clone());
         let shown = changer.shown(cx);
         let trigger_focus =
-            crate::control::focus_handle(&(id.clone(), "trigger").into(), window, cx);
+            crate::control::focus_handle(&(id.clone(), "trigger").into(), window, cx)
+                .tab_stop(true);
         let panel_focus = crate::control::focus_handle(&(id.clone(), "panel").into(), window, cx);
 
         // Escape: a part that takes it first keeps it, the consumer may prevent it, and otherwise it shuts.
@@ -480,7 +481,7 @@ impl RenderOnce for Popover {
             });
 
         let panel = pop.shown.then(|| {
-            let theme = cx.theme().tokens;
+            let theme = super::retheme::page(cx);
             let viewport = window.viewport_size();
             let available = placed.get().map(|placed| placed.available);
             let max_width =
@@ -634,7 +635,7 @@ mod tests {
     use super::{HOVER_CLOSE, HOVER_OPEN, Popover};
     use crate::primitives::{
         Button,
-        harness::{after, app, click, keys, nodes, open},
+        harness::{after, app, click, nodes, open},
     };
 
     /// As long again as a panel takes to come and go, so what a timer started has been drawn.
@@ -735,30 +736,28 @@ mod tests {
     /// Focus goes back to what opened it once it has gone, unless another button was pressed as it went.
     #[test]
     fn a_press_elsewhere_as_it_goes_keeps_the_focus() {
-        let focused = |presses: bool| {
-            let mut app = app();
-            let runs = Rc::new(Cell::new(0));
-            let run = runs.clone();
-            let cx = open(&mut app, move |_, _| {
-                let run = run.clone();
-                let trigger = Button::new("trigger", "Listening");
-                gpui_kit::div()
-                    .child(
-                        Popover::new("listening", trigger, LABEL)
-                            .child(Button::new("stop", "Stop listening")),
-                    )
-                    .child(
-                        Button::new("again", "Run again")
-                            .on_click(move |_, _, _| run.set(run.get() + 1)),
-                    )
-                    .into_any_element()
-            });
-            let named = |name: &str, cx: &mut VisualTestContext| {
-                (nodes(cx).into_iter())
-                    .find(|node| node.node.label() == Some(name))
-                    .expect("the button")
-            };
-            let (at, again) = (trigger(cx), named("Run again", cx).bounds.center());
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let trigger = Button::new("trigger", "Listening");
+            gpui_kit::div()
+                .child(
+                    Popover::new("listening", trigger, LABEL)
+                        .child(Button::new("stop", "Stop listening")),
+                )
+                .child(Button::new("again", "Run again"))
+                .into_any_element()
+        });
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+        let again = (nodes(cx).into_iter())
+            .find(|node| node.node.label() == Some("Run again"))
+            .expect("the button")
+            .bounds
+            .center();
+        click(again, cx);
+        let on_again = focused(cx).expect("the button pressed");
+        let at = trigger(cx);
+        // Opened and shut, then the same with the other button pressed as it goes.
+        let mut shut = |presses: bool| {
             click(at, cx);
             after(SETTLE, cx);
             cx.simulate_keystrokes("escape");
@@ -768,14 +767,11 @@ mod tests {
             }
             after(SETTLE, cx);
             after(SETTLE, cx);
-            // Enter presses what has the focus: the one opens its panel again, the other runs again.
-            runs.set(0);
-            keys("enter", cx);
-            after(SETTLE, cx);
-            [panel(cx).is_some(), runs.get() == 1]
+            assert!(panel(cx).is_none());
+            focused(cx).expect("a button")
         };
-        assert_eq!(focused(false), [true, false]);
-        assert_eq!(focused(true), [false, true]);
+        assert_ne!(shut(false), on_again);
+        assert_eq!(shut(true), on_again);
     }
 
     /// It opens once the pointer rests on its button, and closes once it has gone.

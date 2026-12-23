@@ -373,7 +373,8 @@ impl RenderOnce for Menu {
             window.use_keyed_state((id.clone(), "menu"), cx, |_, _| MenuKept::default());
         let changer = Changer::new(&kept, props.open, self.on_open_change.clone());
         let shown = changer.shown(cx);
-        let trigger_focus = focus_handle(&(id.clone(), "trigger").into(), window, cx);
+        let trigger_focus =
+            focus_handle(&(id.clone(), "trigger").into(), window, cx).tab_stop(true);
         let content = focus_handle(&(id.clone(), "content").into(), window, cx);
 
         let on_escape = {
@@ -508,7 +509,7 @@ impl RenderOnce for Menu {
             });
 
         let panel = pop.shown.then(|| {
-            let theme = cx.theme().tokens;
+            let theme = super::retheme::page(cx);
             let viewport = window.viewport_size();
             let available = placed.get().map(|placed| placed.available);
             let max_width =

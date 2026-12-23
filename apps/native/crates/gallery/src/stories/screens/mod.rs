@@ -8,6 +8,7 @@ mod artifacts;
 mod automations;
 mod coming_next;
 mod home;
+mod launch;
 mod not_open;
 mod project_task_rules;
 mod whats_new;
@@ -22,6 +23,7 @@ pub fn register(registry: &mut Registry) {
     automations::register(registry);
     coming_next::register(registry);
     home::register(registry);
+    launch::register(registry);
     not_open::register(registry);
     project_task_rules::register(registry);
     whats_new::register(registry);

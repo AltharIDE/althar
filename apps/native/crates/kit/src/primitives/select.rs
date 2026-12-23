@@ -304,7 +304,7 @@ impl RenderOnce for Select {
         }
         let id = self.id.clone();
         let props = self.props;
-        let theme = cx.theme().tokens;
+        let theme = super::retheme::page(cx);
         let kept = Kept::of(&id, props.default_open, window, cx);
         let select_kept =
             window.use_keyed_state((id.clone(), "select"), cx, |_, _| SelectKept::default());
@@ -613,7 +613,7 @@ struct Search {
 fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = select.id.clone();
     let props = select.props;
-    let theme = cx.theme().tokens;
+    let theme = super::retheme::page(cx);
     let text = &althar_words::words().kit.primitives.select;
     let (name, description) = control_name(props.label.clone());
     let search = window.use_keyed_state((id.clone(), "search"), cx, |_, _| Search {
@@ -1099,7 +1099,7 @@ impl Item {
             content,
             live,
         } = self;
-        let theme = cx.theme().tokens;
+        let theme = super::retheme::page(cx);
         let focus = choosing.focuses[index].clone();
         let reveal = choosing.reveal.clone();
         let disabled = option.disabled;
