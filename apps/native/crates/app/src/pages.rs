@@ -46,7 +46,7 @@ use althar_web::web::Web;
 use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
-    HearsCanvas, PageHost, set_page_host,
+    HearsCanvas, PageHost, ShownBefore, set_page_host,
 };
 use althar_window::features::browser::opener::{Links, PageRun};
 use althar_window::features::browser::pages::{Origin, Pages as ShownPages, Where};
@@ -1063,7 +1063,13 @@ impl PageHost for Opening {
         althar_window::views::host(cx).open_thread_link(address);
     }
 
-    fn canvas(&self, at: CanvasAt, hears: HearsCanvas, cx: &mut App) -> Option<CanvasPlace> {
+    fn canvas(
+        &self,
+        at: CanvasAt,
+        before: ShownBefore,
+        hears: HearsCanvas,
+        cx: &mut App,
+    ) -> Option<CanvasPlace> {
         let core = CORE.get()?;
         if !core.web.has_cef() && this_pin().is_none() {
             return None;
@@ -1078,6 +1084,7 @@ impl PageHost for Opening {
                     title: chip.title.clone(),
                     comment: chip.comment,
                 }),
+                wanted: before,
             }),
             None => None,
         };
@@ -1380,7 +1387,8 @@ fn said_of(news: ground::News) -> Option<CanvasNews> {
         ground::News::Pin(n) => CanvasNews::Pin(n),
         ground::News::Key(key) => CanvasNews::Key(key),
         ground::News::Pointed(pointed) => CanvasNews::Pointed(Box::new(pointed_of(*pointed))),
-        ground::News::State(_) | ground::News::Download(_) => return None,
+        ground::News::State(state) => CanvasNews::Shown(state),
+        ground::News::Download(_) => return None,
     })
 }
 

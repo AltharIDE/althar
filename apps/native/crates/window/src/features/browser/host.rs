@@ -51,7 +51,13 @@ pub trait PageHost {
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
     fn outside(&self, address: &str, cx: &mut App);
     /// Draws a version of a canvas, a page or boards; none where this computer can draw no page.
-    fn canvas(&self, _: CanvasAt, _: HearsCanvas, _: &mut App) -> Option<CanvasPlace> {
+    fn canvas(
+        &self,
+        _: CanvasAt,
+        _: ShownBefore,
+        _: HearsCanvas,
+        _: &mut App,
+    ) -> Option<CanvasPlace> {
         None
     }
     /// Shows a file in the viewer, `drawn` told once it is there to be looked at; none where this computer can draw no
@@ -119,6 +125,9 @@ pub struct CanvasAt {
     pub boards: Option<Chip>,
 }
 
+/// How a canvas of boards last showed, for its ground to start by: empty where it never did.
+pub type ShownBefore = serde_json::Map<String, serde_json::Value>;
+
 /// What a canvas's chip says beside a conversation, where the canvas's own view draws it: its title, and whether it
 /// takes a comment on all of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,6 +147,8 @@ pub enum CanvasNews {
     Pin(u32),
     /// A key the window acts on: `escape`, `older`, `newer`, or its chip's `open`, `close` and `comment`.
     Key(String),
+    /// How a canvas of boards shows now, as its ground has it.
+    Shown(serde_json::Value),
 }
 
 /// A part of a board the person pointed at.
