@@ -626,7 +626,7 @@ impl PagePane {
     /// An address the person typed: the page goes there, or its line says why not; a sign-in opens in their browser.
     fn navigate(&mut self, typed: &str, cx: &mut Context<Self>) {
         if let Some(outside) = Beside::sign_in(typed) {
-            cx.open_url(&outside);
+            althar_kit::links::open_outside(&outside, cx);
         }
         let (beside, owner) = (self.beside.clone(), self.owner.clone());
         let typed = typed.to_owned();
@@ -643,7 +643,7 @@ impl PagePane {
 
     fn outside(&self, download: bool, cx: &mut Context<Self>) {
         if let Some(address) = self.beside.outside(&self.owner, download) {
-            cx.open_url(&address);
+            althar_kit::links::open_outside(&address, cx);
         }
     }
 

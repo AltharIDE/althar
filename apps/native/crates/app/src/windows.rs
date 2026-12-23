@@ -16,7 +16,7 @@ use althar_client::HERE;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::elsewhere::model::WindowWorkspace;
 use althar_shell::preferences::Appearance;
-use althar_shell::windows::external::outside_address;
+use althar_shell::windows::external::{outside_address, thread_link_address};
 use althar_shell::windows::places::WindowPlaces;
 use althar_shell::windows::{BESIDE, OPENS_AT, SMALLEST};
 use althar_window::features::workspaces::behind_view::set_update_hosts;
@@ -308,6 +308,10 @@ impl Shell {
             }
         };
         althar_kit::links::opened_by(opens, cx);
+        althar_kit::links::outside_by(
+            |address, _| window_host::browse(thread_link_address(address)),
+            cx,
+        );
         let elsewhere = self.elsewhere.clone();
         let updates = move |id: &str| {
             elsewhere.owner_of(id)?;
