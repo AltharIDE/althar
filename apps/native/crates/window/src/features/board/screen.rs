@@ -117,6 +117,8 @@ impl BoardScreen {
     ) -> BoardScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        // Its models are read through it alone, by who hears it: what they say draws no other view.
+        let scope = scope.apart();
         // What arrived in Settled: until the window keeps one for every screen, the board's own, over what the window keeps
         // on disk.
         let merges = Merges::of(&workspace, &scope);
