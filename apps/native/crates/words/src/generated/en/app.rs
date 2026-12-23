@@ -2963,7 +2963,7 @@ pub(crate) const APP: App = App {
                 disk: "Althar couldn’t save its built-in browser. Check that this computer has room for it.",
                 start: "Althar’s built-in browser couldn’t start.",
                 downloading: crate::generated::en::app::projects_around::page_view_engine_downloading,
-                unpacking: "This needs Althar’s built-in browser, which is being set up.",
+                unpacking: crate::generated::en::app::projects_around::page_view_engine_unpacking,
             },
             try_again: "Try again",
             reload: "Reload",
@@ -6696,6 +6696,11 @@ pub(crate) mod projects_around {
     /// `app.projects.pageView.engine.downloading`
     pub(crate) fn page_view_engine_downloading(percent: f64) -> String {
         format!("This needs Althar’s built-in browser, which is downloading: {}%", crate::formats::EN_GB.number(percent))
+    }
+
+    /// `app.projects.pageView.engine.unpacking`
+    pub(crate) fn page_view_engine_unpacking(percent: f64) -> String {
+        format!("This needs Althar’s built-in browser, which is being set up: {}%", crate::formats::EN_GB.number(percent))
     }
 
     /// `app.projects.pageView.failed`
