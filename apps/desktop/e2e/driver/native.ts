@@ -441,7 +441,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const middleShows = (now: Tree, found: Found) => {
       const [box, view] = [boundsOf(found), seenThrough(now, found)]
       const middle = box.y + box.height / 2
-      return middle >= view.y && middle <= view.y + view.height
+      // The edge itself is past the last row a press can land on.
+      return middle >= view.y && middle < view.y + view.height
     }
     /**
      * Whether a button floats over a part's middle, where it is pressed: a pill over the end of the thread that scrolls the part.
@@ -1079,7 +1080,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     running,
     ended: () => ended,
     pasteFile: async (field, path) => {
-      await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      // Copied by another program, as File Explorer does: GPUI puts no files on Windows' clipboard, only takes them.
+      if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
+      else await hooks.ask(`copy files ${JSON.stringify([path])}`)
       await field.press('ControlOrMeta+v')
     },
     clipboardText: async () => ((await hooks.ask('clipboard')) as { readonly text: string | null }).text ?? '',

@@ -20,13 +20,16 @@ const electronOf = (app: App) => {
   return found
 }
 
-/** The colour of the native window's bottom left pixel, which is bare paper, as `#RRGGBB`. */
+/**
+ * The colour of the native window's paper, as `#RRGGBB`: its pixel at the left edge, halfway down. The first screen's
+ * light comes up from its foot, as far as the corners.
+ */
 const nativePaper = async (app: App): Promise<string> => {
   const folder = mkdtempSync(join(tmpdir(), 'althar-paper-'))
   const path = join(folder, 'shot.png')
   try {
     await app.window.screenshot({ path })
-    const hex = execFileSync(MAGICK, [path, '-gravity', 'SouthWest', '-crop', '1x1+2+2', '-format', '%[hex:p{0,0}]', 'info:'], {
+    const hex = execFileSync(MAGICK, [path, '-gravity', 'West', '-crop', '1x1+2+0', '-format', '%[hex:p{0,0}]', 'info:'], {
       encoding: 'utf8',
     })
     return `#${hex.trim().slice(0, 6).toUpperCase()}`
