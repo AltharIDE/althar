@@ -154,7 +154,8 @@ test('makes the first project of a repository it found, starts a task, and talks
       await expect(app.window.getByRole('menu')).toHaveCount(0)
       return count
     }
-    expect(await stop()).toBe(0)
+    // Once the window has read the task again from the new runtime, as it does on coming back.
+    await expect.poll(stop).toBe(0)
     await say(app.window, 'hello')
     await expect.poll(stop).toBe(1)
     await app.window.screenshot({ path: 'test-results/restarted.png' })
