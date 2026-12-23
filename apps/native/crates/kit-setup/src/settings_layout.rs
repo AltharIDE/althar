@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{Module, el},
+    css::{Module, el, el::media},
     primitives::{Heading, HeadingLevel, Provide},
 };
 use althar_words::words;
@@ -159,7 +159,9 @@ impl RenderOnce for SettingsLayout {
             })
             .read(cx)
             .clone();
-        let top = kept.top();
+        // Narrow, the side goes over the page and scrolls away with it (`@media (width < 820px)`).
+        let narrow = media(window, cx).viewport.0 < 820.;
+        let top = if narrow { 0. } else { kept.top() };
         // The sheet is keyed by its section, as the web's `key={section}`: what it keeps goes with it.
         let sheet: ElementId = (id.clone(), self.section.clone()).into();
         let about = words().kit.setup.settings_layout.about(&self.title);

@@ -25,6 +25,14 @@ export type Step = { readonly [key: string]: unknown }
 export type Input = 'real' | 'testing-library'
 export const inputs: readonly Input[] = ['real', 'testing-library']
 
+/**
+ * The script a story's motion is played again from: its own, where its play threw on the motion clock and wasn't
+ * run from a script. No time passes between a play's steps there, so a check of what is still fading in fails where
+ * it would hold a moment later, and the play stops short of what it does; a script gives each check a while.
+ */
+export const replayFor = (script: readonly Step[] | undefined, threw: string | null, own: () => readonly Step[] | undefined) =>
+  !script && threw !== null ? own() : undefined
+
 const data = resolve(import.meta.dir, '../../crates/gallery/data/plays')
 
 interface Written {

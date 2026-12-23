@@ -8,12 +8,15 @@ use std::rc::Rc;
 use althar_client::reads::Watch;
 use althar_client::{HERE, Workspace};
 use althar_contract::{CodeFound, CodeText};
-use althar_kit::primitives::{Button, ButtonSize, provided};
+use althar_kit::primitives::{Align, Button, ButtonSize, Menu, MenuItem, SplitButton, provided};
 use althar_kit_reads::code as kit;
 use althar_kit_reads::diff::DiffLine;
 use althar_kit_reads::shell::{CodeShell, FoundNames, ThreadShell};
 use althar_words::words;
-use gpui_kit::{AnyElement, App, IntoElement, KeyDownEvent, SharedString, Window, div};
+use gpui_kit::{
+    AnyElement, App, ElementId, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
+    SharedString, Window, div,
+};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -21,13 +24,35 @@ use serde::de::DeserializeOwned;
 use super::code_host::{
     CodeHost, CodeMode, CodeOpen, CodePanel, CodeReading, CodeWhere, PanelAction, first_mode,
 };
-use super::open_in::{EditorChoice, WorkspaceEditors, text_in};
+use super::named::{Named, place_among, step_among};
+use super::open_in::{Editor, EditorChoice, WorkspaceEditors, text_in, text_more};
 use super::picture_view::pictures;
 use crate::model::Scope;
 use crate::shared::files::viewing::{Versions, file_viewer, shows};
 
 /// The item a message is, around what it says: its names are read as they were when it was said.
 pub struct SaidIn(pub String);
+
+/// The item a text of the thread's is, where its names are read as they are now: a report, a review's words.
+pub struct NamedIn(pub String);
+
+/// The thread's ways through the names in it that open code: its items in the order they read, and what goes to the next
+/// name, or the last, as the screen that shows them does.
+#[derive(Clone)]
+pub struct Steps {
+    pub items: Rc<[String]>,
+    pub go: kit::OnStep,
+}
+
+/// ⌥↓ goes to the next of the code a thread names, and ⌥↑ to the last: whether it is either, and forward.
+pub fn steps(keystroke: &Keystroke) -> Option<bool> {
+    let alone = keystroke.modifiers.alt && keystroke.modifiers.number_of_modifiers() == 1;
+    match keystroke.key.as_str() {
+        "down" if alone => Some(true),
+        "up" if alone => Some(false),
+        _ => None,
+    }
+}
 
 /// How many texts' names are kept found: those of the messages near the view, and some of those passed.
 const KEPT: usize = 200;
@@ -95,7 +120,13 @@ pub(crate) fn read_of(text: &CodeText) -> kit::CodeRead {
 /// What names name, watched.
 pub type FoundWatch = Watch<HashMap<String, CodeFound>>;
 
-type Names = (Option<String>, Vec<SharedString>);
+/// A text's names, and whose text it is: the item they are read as they were for, and the one they stand in.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Names {
+    said_in: Option<String>,
+    named_in: Option<String>,
+    names: Vec<SharedString>,
+}
 type Found = (Rc<HashMap<String, CodeFound>>, Rc<FoundNames>);
 
 /// What a text's names name, as last read, and as the kit was last given it.
@@ -133,6 +164,38 @@ fn panel_keys(
     }
 }
 
+/// Open it in the editor files open in, or another from its menu, which becomes the one.
+fn open_code_in(panel: &Rc<CodePanel>, main: &Editor, label: String) -> AnyElement {
+    let others: Vec<Editor> = (panel.editors().list().editors().into_iter())
+        .filter(|editor| editor.id != main.id)
+        .collect();
+    let opens = panel.clone();
+    if others.is_empty() {
+        return Button::new("code-open-in", label)
+            .size(ButtonSize::Small)
+            .on_click(move |_, _, _| opens.open_in_editor())
+            .into_any_element();
+    }
+    let panel = panel.clone();
+    SplitButton::new("code-open-in", label, text_more())
+        .size(ButtonSize::Small)
+        .on_click(move |_, _, _| opens.open_in_editor())
+        .menu(move |trigger| {
+            let menu = Menu::new("code-open-in-more", trigger, text_more()).align(Align::End);
+            (others.into_iter())
+                .fold(menu, |menu, editor| {
+                    let panel = panel.clone();
+                    menu.child(
+                        MenuItem::new(text_in(&editor.name)).on_select(move |_, _, _| {
+                            panel.editors().open(&editor.id, panel.found());
+                        }),
+                    )
+                })
+                .into_any_element()
+        })
+        .into_any_element()
+}
+
 /// The editors here that open a workspace elsewhere's files, by the workspace's id here; none for one they can't.
 type EditorsOf = Rc<dyn Fn(&str) -> Option<Rc<dyn WorkspaceEditors>>>;
 
@@ -163,6 +226,9 @@ struct Beside {
     /// The names as the wire has them, by the kit's key for each: what a press on a chip opens.
     wire: RefCell<HashMap<SharedString, CodeFound>>,
     open: RefCell<Option<Rc<CodePanel>>>,
+    /// The item the one open was pressed in, where it was pressed in the thread.
+    from: RefCell<Option<String>>,
+    steps: RefCell<Option<Steps>>,
     /// The name pointed at, as its peek reads it.
     peeked: RefCell<Option<(SharedString, Rc<CodePanel>)>>,
     task_id: RefCell<Option<String>>,
@@ -198,6 +264,8 @@ impl CodeBeside {
             asked: RefCell::default(),
             wire: RefCell::default(),
             open: RefCell::default(),
+            from: RefCell::default(),
+            steps: RefCell::default(),
             peeked: RefCell::default(),
             task_id: RefCell::default(),
             scope: scope.clone(),
@@ -232,6 +300,7 @@ impl CodeBeside {
 
     fn open(&self, found: CodeFound) {
         let panel = self.reads(found);
+        self.0.from.take();
         *self.0.open.borrow_mut() = Some(Rc::new(panel));
         self.0.scope.changed();
     }
@@ -257,11 +326,16 @@ impl CodeBeside {
     /// What a text's `names` name: none while they are looked for.
     fn found(&self, names: &[SharedString]) -> Option<Rc<FoundNames>> {
         let said_in = provided::<SaidIn>().map(|said| said.0.clone());
-        let key: Names = (said_in, names.to_vec());
+        let named_in = (said_in.clone()).or_else(|| provided::<NamedIn>().map(|it| it.0.clone()));
+        let key = Names {
+            said_in,
+            named_in,
+            names: names.to_vec(),
+        };
         let mut asked = self.0.asked.borrow_mut();
         if !asked.contains_key(&key) {
             let all: Vec<String> = names.iter().map(ToString::to_string).collect();
-            let watch = self.0.host.use_found(key.0.as_deref(), &all);
+            let watch = self.0.host.use_found(key.said_in.as_deref(), &all);
             asked.insert(key.clone(), Asked { watch, given: None });
             if asked.len() > KEPT {
                 asked.shift_remove_index(0);
@@ -310,7 +384,10 @@ impl CodeBeside {
             code: Some(Rc::new(CodeShell {
                 found: Rc::new(move |names, _, _| finds.found(names)),
                 peek: Rc::new(move |found, _, _, _| peeks.peek(found)),
-                open: Rc::new(move |found, _, _, _| opens.press(found)),
+                open: Rc::new(move |found, chip, _, _| {
+                    opens.press(found);
+                    *opens.0.from.borrow_mut() = chip.and_then(|chip| opens.said_in(chip));
+                }),
                 open_by_name: Some(Rc::new(move |name, _, _, _| names.open_by_name(name))),
                 open_in_editor: main.map(|main| {
                     Rc::new(move |found: &kit::FoundCode, _: &mut Window, _: &mut App| {
@@ -336,6 +413,75 @@ impl CodeBeside {
         if let Some(found) = self.wire_of(found) {
             self.open(found);
         }
+    }
+
+    /// The item a chip is in, whose words' id it is under.
+    fn said_in(&self, chip: &ElementId) -> Option<String> {
+        let chip = chip.to_string();
+        let asked = self.0.asked.borrow();
+        let mut said = asked.keys().filter_map(|key| key.named_in.as_deref());
+        said.find(|said| chip.contains(*said)).map(str::to_owned)
+    }
+
+    /// The thread's ways through its names, as the screen draws the thread; none where it doesn't show.
+    pub fn set_steps(&self, steps: Option<Steps>) {
+        *self.0.steps.borrow_mut() = steps;
+    }
+
+    /// The names that open code in these items, in the order they read, as their texts were last found.
+    fn names_in(&self, items: &[String]) -> Vec<Named> {
+        let asked = self.0.asked.borrow();
+        let said: HashMap<&str, (&Names, &Asked)> = (asked.iter())
+            .filter_map(|(names, asked)| Some((names.named_in.as_deref()?, (names, asked))))
+            .collect();
+        let mut named = Vec::new();
+        for item in items {
+            let Some((key, asked)) = said.get(item.as_str()) else {
+                continue;
+            };
+            let Some((_, found)) = &asked.given else {
+                continue;
+            };
+            named.extend(key.names.iter().filter_map(|name| {
+                Some(Named {
+                    said_in: item.clone(),
+                    key: kit::code_key(found.get(name)?).to_string(),
+                })
+            }));
+        }
+        named
+    }
+
+    /// The key of the one open.
+    fn open_key(&self) -> Option<SharedString> {
+        let open = self.0.open.borrow();
+        let found = as_kit::<kit::FoundCode>(open.as_ref()?.found())?;
+        Some(kit::code_key(&found))
+    }
+
+    /// Where the one open is among the thread's names, with the ways to the next and the last.
+    fn nav(&self) -> Option<kit::Nav> {
+        let steps = self.0.steps.borrow().clone()?;
+        let names = self.names_in(&steps.items);
+        let at = place_among(&names, self.0.from.borrow().as_deref(), &self.open_key()?)?;
+        Some(kit::Nav {
+            at: at + 1,
+            of: names.len(),
+            on_step: steps.go,
+        })
+    }
+
+    /// Opens the thread's next name, or its last, that names other code: the item it is in, for the screen to bring into
+    /// view.
+    pub fn step(&self, items: &[String], forward: bool) -> Option<String> {
+        let names = self.names_in(items);
+        let (from, key) = (self.0.from.borrow().clone(), self.open_key());
+        let open = key.as_ref().map(|key| (from.as_deref(), key.as_ref()));
+        let named = names[step_among(&names, open, forward)?].clone();
+        let found = self.0.wire.borrow().get(named.key.as_str()).cloned()?;
+        self.open(found);
+        *self.0.from.borrow_mut() = Some(named.said_in.clone());
+        Some(named.said_in)
     }
 
     /// The peek over a name: its lines as it first shows, where they were read from, and the ways on (`CodePeekOf`).
@@ -376,6 +522,7 @@ impl CodeBeside {
             && matches!(found, kit::FoundCode::File(_))
         {
             peek = peek.editor(kit::Editor {
+                label: Some(text_in(&main.name).into()),
                 name: main.name.into(),
                 on_open: Rc::new(move |_, _| panel.open_in_editor()),
             });
@@ -416,6 +563,7 @@ impl CodeBeside {
             },
         )
         .compact(width < 540.)
+        .nav(self.nav())
         .place(panel.where_from(now).map(place_of))
         .on_key_down(on_key);
         drawn = drawn.image(pictures(
@@ -466,11 +614,7 @@ impl CodeBeside {
             } else {
                 text_in(&main.name)
             };
-            let opens = panel.clone();
-            drawn = drawn.actions([Button::new("code-open-in", label)
-                .size(ButtonSize::Small)
-                .on_click(move |_, _, _| opens.open_in_editor())
-                .into_any_element()]);
+            drawn = drawn.actions([open_code_in(&panel, &main, label)]);
         }
         Some(drawn.into_any_element())
     }

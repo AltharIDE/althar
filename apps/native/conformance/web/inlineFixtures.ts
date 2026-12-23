@@ -44,6 +44,8 @@ type Fixture = {
   ellipsis?: boolean
   /** `-webkit-line-clamp` on a `-webkit-box` that clips. */
   clamp?: number
+  /** `dir="auto"`, each paragraph by its own first letter. */
+  dir?: boolean
   /** The block is a flex item in a row `width` wide: as wide as its words, shrunk no further than they let it be. */
   shrinks?: boolean
   items: Node[]
@@ -52,6 +54,7 @@ type Fixture = {
 /** What a fixture's block sets beyond the kit's root type. */
 const blockStyle = (fixture: Fixture) =>
   [
+    fixture.dir ? 'unicode-bidi:plaintext' : '',
     fixture.textWrap ? `text-wrap-style:${fixture.textWrap}` : '',
     fixture.ellipsis ? 'overflow:hidden;text-overflow:ellipsis' : '',
     fixture.clamp ? `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${fixture.clamp};overflow:hidden` : '',
@@ -107,7 +110,7 @@ const page_html = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" h
 <body style="margin:0;background:#fff">${fixtures
   .map(
     (fixture) =>
-      `${fixture.shrinks ? `<div style="display:flex;width:${fixture.width}px">` : ''}<div class="fixture" style="${fixture.shrinks ? '' : `width:${fixture.width}px;`}margin:0 0 20px 0;color:#141417;font-family:'Inter Variable';font-size:13px;line-height:1.45;letter-spacing:-0.005em;font-feature-settings:'cv05' 1,'cv11' 1,'ss03' 1;text-rendering:optimizeLegibility;text-align:${fixture.align ?? 'left'};white-space:${fixture.whiteSpace ?? 'normal'};text-indent:${fixture.indent ?? 0}px;overflow-wrap:${fixture.overflowWrap ?? 'normal'}${blockStyle(fixture)}">${fixture.items.map(html).join('')}</div>${fixture.shrinks ? '</div>' : ''}`,
+      `${fixture.shrinks ? `<div style="display:flex;width:${fixture.width}px">` : ''}<div class="fixture" style="${fixture.shrinks ? '' : `width:${fixture.width}px;`}margin:0 0 20px 0;color:#141417;font-family:'Inter Variable';font-size:13px;line-height:1.45;letter-spacing:-0.005em;font-feature-settings:'cv05' 1,'cv11' 1,'ss03' 1;text-rendering:optimizeLegibility;text-align:${fixture.align ?? (fixture.dir ? 'start' : 'left')};white-space:${fixture.whiteSpace ?? 'normal'};text-indent:${fixture.indent ?? 0}px;overflow-wrap:${fixture.overflowWrap ?? 'normal'}${blockStyle(fixture)}"${fixture.dir ? ' dir="auto"' : ''}>${fixture.items.map(html).join('')}</div>${fixture.shrinks ? '</div>' : ''}`,
   )
   .join('\n')}</body>`
 writeFileSync(join(built, 'inline-fixtures.html'), page_html)

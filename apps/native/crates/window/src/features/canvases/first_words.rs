@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::shared::composer::comments::GatheredComment;
 use althar_contract::{AgentStatus, PlanStep, PlanStepKey};
 use althar_kit::css::{Module, el};
 use althar_kit::primitives::{Button, ButtonSize, ButtonVariant, Problem};
@@ -263,7 +264,7 @@ impl Render for FirstWords {
         .comments(comment_chips(
             &self.composing.comments,
             &draft,
-            &(Rc::new(|_: &str, _: &mut Window, _: &mut App| {}) as _),
+            &(Rc::new(|_: &GatheredComment, _: &mut Window, _: &mut App| {}) as _),
         ))
         .takes_focus(move || drafts.take_focus(&draft));
         let agents = self.agents();

@@ -4,9 +4,6 @@
 //! Pressed, the line opens its details (what it is in full, how far it got, how many turns of its limit it has used)
 //! with what can be done to it where the window may: Pause or Resume beside the line, Edit and Clear in the details.
 //! Whether it is open is the consumer's (`expanded`, `on_expand`), as on the web; what is being edited is kept here.
-//!
-//! Where the web's textarea caps the objective at `maxLength`, the native field has no cap: `objective_limit` is read
-//! and held for the consumer, which refuses a longer objective itself (the workspace does).
 
 use std::rc::Rc;
 
@@ -290,6 +287,7 @@ impl RenderOnce for Goal {
                 }
                 Some(start) => {
                     let write = typed.clone();
+                    let longest = self.props.objective_limit as usize;
                     let now = typed.read(cx).clone();
                     let (cancel, save_edit, save_typed) =
                         (edit.clone(), edit.clone(), typed.clone());
@@ -306,6 +304,7 @@ impl RenderOnce for Goal {
                             El::new().tag("textarea").element(
                                 Field::area((id.clone(), "field"))
                                     .rows(3)
+                                    .max_length(longest)
                                     .default_value(start.to_string())
                                     .aria_label(t.objective)
                                     .on_change(move |value, _, cx| {

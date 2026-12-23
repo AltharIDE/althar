@@ -180,6 +180,26 @@ jobs:
           ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe" $LIVE 2>&1 | tee live.log
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
 
+      # Two that each ran out of time once here and passed the next time, over and over beside each other: a wait that hangs
+      # one time in ten is a fault, whichever side has it.
+      - name: Live on Windows, ten times over
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        timeout-minutes: 20
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+          ALTHAR_WEB_SANDBOX: '1'
+          ALTHAR_WEB_HELPER: ${{ runner.temp }}/packaged/althar-web-helper.exe
+        run: |
+          failed=0
+          for time in 1 2 3 4 5 6 7 8 9 10; do
+            echo "== $time of 10"
+            $LIVE --exact a_page_beside_the_conversation_goes_only_where_the_guards_let_it \
+              a_canvas_and_a_board_of_it_download_as_each_format 2>&1 | tee "over.log" || failed=$((failed + 1))
+            grep -q '2 passed' over.log || grep -q 'FAILED' over.log || { echo 'the two tests were not run'; exit 1; }
+          done
+          echo "$failed of 10 failed"
+          [ "$failed" = 0 ]
+
       # macOS: who signed the downloaded framework, then the helper three ways. As cargo built it, a plain program, the
       # same one started for every subprocess; in app bundles signed ad hoc, where Althar's own bundle has them, among
       # its frameworks; and in bundles signed with the hardened runtime and the helper's entitlements, as a notarized

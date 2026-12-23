@@ -16,6 +16,8 @@
     "css": "bun scripts/css.ts",
     "css:check": "bun scripts/css.ts --check",
     "css:golden": "bun scripts/cssGolden.ts",
+    "dates": "bun scripts/dates.ts",
+    "dates:check": "bun scripts/dates.ts --check",
     "news": "bun scripts/news.ts",
     "news:check": "bun scripts/news.ts --check",
     "words": "bun scripts/words.ts",
