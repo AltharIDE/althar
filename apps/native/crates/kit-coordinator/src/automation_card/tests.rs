@@ -10,7 +10,9 @@ use gpui_kit::{
     TestDispatcher, VisualTestContext, Window, div, px,
 };
 
-use super::{another::Time, pick::groups_of, *};
+use althar_kit::primitives::SelectOption;
+
+use super::{another::Time, *};
 
 type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 type Log = Rc<RefCell<Vec<String>>>;
@@ -47,6 +49,8 @@ fn open(
         });
         gpui_kit::base::Root::new(view, window, cx)
     });
+    // Focus going out is heard only in the window the person is in.
+    cx.update(|window, _| window.activate_window());
     settle(cx);
     cx
 }
@@ -142,11 +146,17 @@ fn data() -> AutomationCardProps {
         name: "Nightly bump".into(),
         project: "Kestrel".into(),
         prompt: "Bump the dependencies.".into(),
-        when: vec![
-            choice("weekdays", "Every weekday at 9:00"),
-            choice("nightly", "Every night at 2:00"),
-        ],
+        when: vec![AutomationStart {
+            value: "time".into(),
+            label: "On a schedule".into(),
+            choices: vec![
+                choice("weekdays", "Every weekday at 9:00"),
+                choice("nightly", "Every night at 2:00"),
+            ],
+            timed: true,
+        }],
         when_value: "nightly".into(),
+        when_words: "Every night at 2:00".into(),
         next: Some("tonight at 2:00".into()),
         ends: vec![
             choice("draft", "Open a draft pull request"),
@@ -187,7 +197,7 @@ fn card(props: Rc<RefCell<AutomationCardProps>>, log: Log) -> AnyElement {
     change!(on_ends_change, |value, data| { data.ends_value = value });
     change!(on_time_change, |time, data| {
         let label = format!("Every {} days at {}", time.days.len(), time.at);
-        data.when.push(choice("own", &label));
+        data.when[0].choices.push(choice("own", &label));
         data.when_value = "own".into();
     });
     let add = props.clone();
@@ -225,25 +235,6 @@ fn shown(data: AutomationCardProps) -> Shown {
 fn drawn<'a>(app: &'a mut TestAppContext, (props, log): &Shown) -> &'a mut VisualTestContext {
     let (props, log) = (props.clone(), log.clone());
     open(app, move |_, _| card(props.clone(), log.clone()))
-}
-
-#[test]
-fn choices_are_grouped_in_the_order_they_come_those_in_none_first() {
-    let grouped = |group: &str, value: &str| AutomationChoice {
-        group: Some(group.to_owned().into()),
-        ..choice(value, value)
-    };
-    let groups = groups_of(&[
-        grouped("b", "1"),
-        choice("2", "2"),
-        grouped("a", "3"),
-        grouped("b", "4"),
-    ]);
-    let names: Vec<_> = groups
-        .iter()
-        .map(|(name, choices)| (name.as_deref(), choices.len()))
-        .collect();
-    assert_eq!(names, [(None, 1), (Some("b"), 2), (Some("a"), 1)]);
 }
 
 #[test]
@@ -355,60 +346,217 @@ fn another_time_takes_days_and_a_time_in_place() {
     assert!(find(Role::Group, "Days", cx).is_none());
 }
 
+/// `EventCard`: on times and events, its label and its filters kept in `props`.
+fn events(value: &str) -> AutomationCardProps {
+    let mut data = data();
+    data.when.push(AutomationStart {
+        value: "pullRequest".into(),
+        label: "A pull request".into(),
+        choices: vec![choice("opened", "opens"), choice("merged", "merges")],
+        timed: false,
+    });
+    data.when.push(AutomationStart {
+        value: "issue".into(),
+        label: "An issue".into(),
+        choices: vec![
+            choice("issueOpened", "opens"),
+            AutomationChoice {
+                asks: Some(AutomationChoiceAsks::Label),
+                ..choice("labelled", "gets a label")
+            },
+        ],
+        timed: false,
+    });
+    data.when_value = value.to_owned().into();
+    let compare = |value: &'static str, label: &'static str| AutomationMatch {
+        value: value.into(),
+        label: label.into(),
+        pattern: (value == "matches").then(|| "^(fix|feat)".into()),
+    };
+    let field = |value: &'static str, label: &'static str| SelectOption {
+        value: value.into(),
+        label: label.into(),
+        ..SelectOption::default()
+    };
+    data.label_matches = vec![compare("is", "is"), compare("matches", "matches regex")];
+    data.only = Some(AutomationOnly {
+        filters: Vec::new(),
+        fields: vec![field("title", "Title"), field("author", "Author")],
+        matches: vec![
+            compare("contains", "contains"),
+            compare("matches", "matches regex"),
+        ],
+        most: 10,
+    });
+    data
+}
+
+fn event_card(props: Rc<RefCell<AutomationCardProps>>, log: Log) -> AnyElement {
+    let mut data = props.borrow().clone();
+    if data.when[0]
+        .choices
+        .iter()
+        .any(|one| one.value == data.when_value)
+    {
+        data.only = None;
+    }
+    let starts = data.when.clone();
+    let (when, start, label, only) = (props.clone(), props.clone(), props.clone(), props.clone());
+    let on = log.clone();
+    AutomationCard::new("card", data, |_, _, _| div().into_any_element())
+        .on_when_change(move |value, window, _| {
+            when.borrow_mut().when_value = value;
+            window.refresh();
+        })
+        .on_start_change(move |value, window, _| {
+            let first = starts.iter().find(|one| one.value == value).unwrap();
+            start.borrow_mut().when_value = first.choices[0].value.clone();
+            window.refresh();
+        })
+        .on_time_change(|_, _, _| {})
+        .on_label_change(move |chosen, window, _| {
+            log.borrow_mut()
+                .push(format!("{} {}", chosen.compare, chosen.value));
+            let mut props = label.borrow_mut();
+            props.label = Some(chosen);
+            props.when_value = "labelled".into();
+            window.refresh();
+        })
+        .on_only_change(move |filters, window, _| {
+            only.borrow_mut().only.as_mut().unwrap().filters = filters;
+            window.refresh();
+        })
+        .wrong(|compared| {
+            (compared.compare == "matches"
+                && compared.value.matches('(').count() != compared.value.matches(')').count())
+            .then(|| "This isn’t a valid regex".into())
+        })
+        .on_turn_on(move |_, _| on.borrow_mut().push("turn on".into()))
+        .into_any_element()
+}
+
+/// Picks one of a menu's choices, from the button that opens it.
+fn pick(from: &str, choice: &str, cx: &mut VisualTestContext) {
+    button(from, cx);
+    press(Role::MenuItemRadio, choice, cx);
+}
+
+fn drawn_events<'a>(app: &'a mut TestAppContext, state: &Shown) -> &'a mut VisualTestContext {
+    let (props, log) = (state.0.clone(), state.1.clone());
+    open(app, move |_, _| event_card(props.clone(), log.clone()))
+}
+
 #[test]
-fn a_choice_that_asks_for_a_label_takes_it_in_place() {
+fn what_starts_it_is_picked_first_then_its_events_one_asking_for_a_label_beside_it() {
     let mut app = app();
-    let mut events = data();
-    events.when.push(AutomationChoice {
-        group: Some("Issues".into()),
-        asks: Some(AutomationChoiceAsks::Label),
-        ..choice("labelled", "When an issue is labelled…")
+    let state = shown(AutomationCardProps {
+        // The label it was last on.
+        label: Some(AutomationLabel {
+            compare: "is".into(),
+            value: "docs".into(),
+        }),
+        ..events("nightly")
     });
-    let chosen = Log::default();
-    let props = Rc::new(RefCell::new(events));
-    let said = chosen.clone();
-    let cx = open(&mut app, move |_, _| {
-        let data = props.borrow().clone();
-        let (props, said) = (props.clone(), said.clone());
-        AutomationCard::new("card", data, |_, _, _| div().into_any_element())
-            .on_when_change(|_, _, _| {})
-            .on_label_change(move |value, label, window, _| {
-                said.borrow_mut().push(format!("{value} {label}"));
-                props.borrow_mut().label = Some(label);
-                window.refresh();
-            })
-            .into_any_element()
-    });
-    button("Every night at 2:00", cx);
-    let at = node(Role::MenuItem, "When an issue is labelled…", cx)
-        .bounds
-        .center();
-    cx.simulate_click(at, Modifiers::none());
-    frame(cx);
-    frame(cx);
+    let cx = drawn_events(&mut app, &state);
+    assert!(!shows("Only if", cx));
+    pick("On a schedule", "An issue", cx);
+    assert!(shows("Only if", cx));
+    // Picked and not kept: the pick says it, its label asked for beside it; turned on without one, it says so.
+    pick("opens", "gets a label", cx);
+    node(Role::Button, "gets a label", cx);
     assert!(node(Role::TextInput, "Label", cx).focused);
-    let at = node(Role::Button, "Done", cx).bounds.center();
-    cx.simulate_click(at, Modifiers::none());
-    frame(cx);
-    let at = node(Role::TextInput, "Label", cx).bounds.center();
-    cx.simulate_mouse_move(at, None, Modifiers::none());
-    frame(cx);
-    cx.simulate_click(at, Modifiers::none());
-    frame(cx);
-    // A press through the menu as it goes reaches the field under it.
-    assert!(node(Role::TextInput, "Label", cx).focused);
-    assert!(shows("Name a label first", cx));
-    typed("bug", cx);
     assert!(!shows("Name a label first", cx));
-    key("enter", cx);
-    assert_eq!(*chosen.borrow(), ["labelled bug"]);
+    button("Turn on", cx);
+    assert!(shows("Name a label first", cx));
+    assert!(node(Role::TextInput, "Label", cx).node.invalid().is_some());
+    assert_eq!(state.0.borrow().when_value.as_ref(), "issueOpened");
+    assert!(state.1.borrow().is_empty());
+    // Back to the event it is still on: the label goes.
+    pick("gets a label", "opens", cx);
     assert!(find(Role::TextInput, "Label", cx).is_none());
-    // Asked again, it starts from its label; Escape leaves it.
-    button("Every night at 2:00", cx);
-    press(Role::MenuItem, "When an issue is labelled…", cx);
-    assert_eq!(node(Role::TextInput, "Label", cx).node.value(), Some("bug"));
+    // Escape drops it too, with what was typed.
+    pick("opens", "gets a label", cx);
+    typed("x", cx);
     key("escape", cx);
     assert!(find(Role::TextInput, "Label", cx).is_none());
+    assert!(state.1.borrow().is_empty(), "nor is the last label kept");
+    node(Role::Button, "opens", cx);
+    // Named, it is on it, and stays beside its event to be changed.
+    pick("opens", "gets a label", cx);
+    typed("bug", cx);
+    key("enter", cx);
+    assert_eq!(*state.1.borrow(), ["is bug"]);
+    assert_eq!(node(Role::TextInput, "Label", cx).node.value(), Some("bug"));
+    button("Turn on", cx);
+    assert_eq!(*state.1.borrow(), ["is bug", "turn on"]);
+    // Another time… is said as it is set, and dropped the same way.
+    pick("An issue", "On a schedule", cx);
+    assert!(find(Role::TextInput, "Label", cx).is_none());
+    button("Every weekday at 9:00", cx);
+    press(Role::MenuItem, "Another time…", cx);
+    node(Role::Group, "Days", cx);
+    button("Turn on", cx);
+    assert!(shows("Press Done to set this time", cx));
+    assert_eq!(state.1.borrow().len(), 2);
+    pick("Another time…", "Every weekday at 9:00", cx);
+    assert!(find(Role::Group, "Days", cx).is_none());
+}
+
+#[test]
+fn only_if_narrows_an_event_a_line_each_none_half_written_kept() {
+    let mut app = app();
+    let state = shown(events("opened"));
+    let cx = drawn_events(&mut app, &state);
+    let kept = || -> Vec<String> {
+        (state.0.borrow().only.as_ref().unwrap().filters.iter())
+            .map(|one| format!("{} {} {}", one.field, one.compare, one.value))
+            .collect()
+    };
+    assert!(shows("Any", cx));
+    button("Add a filter", cx);
+    assert!(node(Role::TextInput, "Title", cx).focused);
+    typed("fix(", cx);
+    assert!(kept().is_empty());
+    // Tab, which the app binds.
+    cx.update(|window, cx| window.focus_next(cx));
+    settle(cx);
+    assert_eq!(kept(), ["title contains fix("]);
+    // The same text as a regex doesn't read: it says so, and nothing turns on with it.
+    press(Role::ComboBox, "How Title is compared", cx);
+    press(Role::ListBoxOption, "matches regex", cx);
+    assert!(shows("This isn’t a valid regex", cx));
+    assert_eq!(kept(), ["title contains fix("]);
+    button("Turn on", cx);
+    assert!(state.1.borrow().is_empty());
+    press(Role::TextInput, "Title", cx);
+    key("end", cx);
+    typed("es|)", cx);
+    assert!(!shows("This isn’t a valid regex", cx));
+    // Another, on another field; the first taken away again.
+    button("Add a filter", cx);
+    assert_eq!(kept(), ["title matches fix(es|)"]);
+    assert!(node(Role::TextInput, "Author", cx).focused);
+    // Its match pressed, the field is left as it is: a pattern that doesn't read says so at once.
+    typed("(", cx);
+    press(Role::ComboBox, "How Author is compared", cx);
+    press(Role::ListBoxOption, "matches regex", cx);
+    assert!(shows("This isn’t a valid regex", cx));
+    press(Role::ComboBox, "How Author is compared", cx);
+    press(Role::ListBoxOption, "contains", cx);
+    press(Role::TextInput, "Author", cx);
+    key("secondary-a", cx);
+    typed("dependabot", cx);
+    key("enter", cx);
+    assert!(shows("and", cx));
+    button("Remove the Title filter", cx);
+    assert!(find(Role::TextInput, "Title", cx).is_none());
+    assert_eq!(
+        node(Role::TextInput, "Author", cx).node.value(),
+        Some("dependabot")
+    );
+    assert_eq!(kept(), ["author contains dependabot"]);
+    button("Turn on", cx);
+    assert_eq!(*state.1.borrow(), ["turn on"]);
 }
 
 #[test]

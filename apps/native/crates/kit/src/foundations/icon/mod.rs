@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn every_name_has_its_drawing() {
-        assert_eq!(IconName::ALL.len(), 100);
+        assert_eq!(IconName::ALL.len(), 101);
         for name in IconName::ALL {
             assert!(
                 FILES.iter().any(|(file, _)| *file == name.file()),
