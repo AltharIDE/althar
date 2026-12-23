@@ -16,7 +16,6 @@ use althar_contract::{
     CloneRepositoryPayloadFromUrl, Lane, LeaveOutRepositoryPayload, PrepareFolderPayload,
     ProjectList, ProjectRepository, ReadFolderPayload, SetRepositoryPayload, calls,
 };
-use althar_kit_setup::repository_clone::under;
 use althar_words::words;
 
 use crate::data::in_turn::InTurn;
@@ -24,7 +23,7 @@ use crate::host::{ClonePlace, Hosted, PickFor};
 use crate::model::{Scope, State};
 use crate::shared::repositories::host_repositories::CloneChoice;
 use crate::shared::repositories::projects_here::CloneFrom;
-use crate::shared::words::{device, short_folder};
+use crate::shared::words::{device, short_folder, under};
 
 /// A folder being added, as the page shows it while it is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
