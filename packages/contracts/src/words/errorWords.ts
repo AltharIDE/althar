@@ -174,6 +174,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     // What git said, which only the workspace has.
     case 'GitFailed':
       return undefined
+    case 'GitMissing':
+      return project.gitMissing[code.on]
     // One about to be removed names the workspace's computer, where its sign-in may stay.
     case 'SignOutFailed':
       return code.staying && code.line !== undefined ? said.signOutFailed(code.line) : undefined

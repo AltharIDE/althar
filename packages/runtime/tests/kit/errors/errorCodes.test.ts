@@ -294,6 +294,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
     }
     case 'GitFailed':
       return [{ _tag: code._tag, args: ['push'], cwd: '/r', stderr: '' }]
+    case 'GitMissing':
+      return [{ _tag: 'GitFailed', args: ['init'], cwd: '/r', stderr: '', reason: 'spawn git ENOENT', missing: code.on }]
     case 'SignOutFailed':
       return [{ _tag: code._tag, line: code.line ?? 'claude logout', staying: code.staying }]
     case 'OutwardUncertain':

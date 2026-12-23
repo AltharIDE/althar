@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { defaultProfile } from '../../../../packages/runtime/src/kit/files/locations.ts'
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { desktop, productName, version } from './stage.ts'
+import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
 
 /*
  * A person's move from the Electron app to the native one, as it reaches them (`bun run package`, then this): the last Electron release
@@ -84,9 +85,13 @@ const gh = (path: string, ...args: ReadonlyArray<string>) =>
   execFileSync('gh', ['api', `repos/${repository}/${path}`, ...args], { maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] })
 interface Release {
   readonly tag_name: string
+  readonly draft: boolean
+  readonly prerelease: boolean
   readonly assets: ReadonlyArray<{ readonly id: number; readonly name: string }>
 }
-const release = (JSON.parse(gh('releases?per_page=30').toString()) as ReadonlyArray<Release>).find((one) => /^v\d/.test(one.tag_name))
+const releases = JSON.parse(gh('releases?per_page=100').toString()) as ReadonlyArray<Release>
+const last = lastElectron(releases, FIRST_NATIVE)
+const release = releases.find((one) => one.tag_name === last)
 if (release === undefined) throw new Error('No release of the app.')
 const before = release.tag_name.slice(1)
 /** A file of that release's. */
@@ -213,12 +218,18 @@ const openElectron = async (feed?: string) => {
     if (mac) app.kill('SIGTERM')
     else if (windows) {
       // By its tray alone, which nothing here can press: it has no key there, and closing its window leaves it in the tray. So a
-      // person moves by Restart in its Updates, as here where one waits; and else it is only ended.
-      const updates = page.getByRole('button', { name: /^Updates: / })
+      // person moves by Restart in the bar's Updates, as here where one waits; and else it is only ended. Before the first
+      // project there is no such bar, so what its Restart asks is asked of the window's own bridge.
       if (updating) {
-        await updates.waitFor({ timeout: 60_000 })
-        await updates.click()
-        await page.getByRole('button', { name: 'Restart', exact: true }).click()
+        const glance = () => page.evaluate('window.althar.update.glance()') as Promise<{ ready: string | null; working: boolean } | null>
+        let last = await glance()
+        await until(async () => {
+          last = await glance()
+          return last !== null && last.ready !== null && !last.working
+        }, 60)
+        // It may be gone before it answers.
+        const began = await page.evaluate('window.althar.update.restart()').catch(() => true)
+        if (began !== true) process.stdout.write(`      it didn't restart; its update: ${JSON.stringify(last)}\n`)
       } else spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'])
     } else await page.getByRole('button', { name: 'Close the window' }).click()
     const gone = await until(() => ended(app), 60)

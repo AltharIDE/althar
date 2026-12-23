@@ -3568,7 +3568,7 @@ impl Build {
                     ),
                     (
                         "scroll-padding-top".into(),
-                        format!("{}px", css.extra.scroll_padding_top.unwrap_or(0.)).into(),
+                        format!("{}px", css.extra.scroll_padding[0].unwrap_or(0.)).into(),
                     ),
                     ("overflow".into(), overflow.into()),
                     ("overflow-x".into(), word(across).into()),
