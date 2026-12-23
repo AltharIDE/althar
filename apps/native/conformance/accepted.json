@@ -133,17 +133,10 @@
     "by": "native-engine"
   },
   {
-    "case": "screens-launch--opening/*@1",
-    "component": "Launch",
-    "rules": ["pixels", "motion"],
-    "reason": "The opening plays from script, on the wall clock while the web's still is taken, so the web's picture is wherever it had got to. Its motion, on the clock both sides step, matches at every sample but for one column of the light: the last to sink is 0.18 px high in the web's last sample of it, which so reads its rest without its transform, where the others, at no height, are read with theirs",
-    "by": "native-window-home"
-  },
-  {
-    "case": "screens-launch--waiting/*@1",
-    "component": "Launch",
-    "rules": ["pixels", "motion"],
-    "reason": "The opening plays from script, on the wall clock while the web's still is taken, so the web's picture is wherever it had got to. Its light sways for as long as it waits, so it has no rest, which each side reads at a time of its own once the samples end: every column is off by the same all the way. What it draws and when is held by the opening's",
+    "case": "board-nextline--from-the-menu/light@1",
+    "component": "NextLine",
+    "rules": ["motion"],
+    "reason": "The menu fades out beside a row that slides away. The web's placer (Floating UI) follows the row from an IntersectionObserver, so the menu's place is off the row's by up to 8 px, now ahead and now behind, where native's stands by it in every frame; and Radix gives focus back to the grip two frames later, once the browser has said the fade ended and the menu is taken out",
     "by": "native-window-home"
   }
 ]
