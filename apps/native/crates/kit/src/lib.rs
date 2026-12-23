@@ -42,5 +42,4 @@ pub use theme::{ActiveTheme, Appearance, Theme, show_scrollbars};
 pub fn init(cx: &mut gpui_kit::App) {
     fonts::load(cx);
     Theme::set(Appearance::Light, cx);
-    css::kept::init(cx);
 }

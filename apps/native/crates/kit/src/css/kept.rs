@@ -117,3 +117,206 @@ impl<T: Clone + 'static> Latest<T> {
         self.0.borrow().clone()
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Render, Role,
+        StatefulInteractiveElement as _, TestAppContext, VisualTestContext, div, px,
+    };
+
+    use super::*;
+    use crate::{
+        css::El,
+        primitives::{
+            harness::app,
+            provide::{Provide, provided},
+        },
+        theme::Appearance,
+    };
+
+    /// What is said around the part, each to be changed.
+    #[derive(Clone, Default)]
+    struct Said {
+        colour: Option<&'static str>,
+        size: Option<&'static str>,
+        width: Option<&'static str>,
+        class: bool,
+        given: Rc<u32>,
+        /// Drawn again with none of it changed.
+        again: usize,
+    }
+
+    /// A component with a part kept in it, between two others of its own.
+    struct Component {
+        said: Said,
+        drawn: Rc<Cell<usize>>,
+        parts: Rc<Cell<usize>>,
+        /// Read by the part alone.
+        wide: Entity<bool>,
+    }
+
+    impl Render for Component {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Component>) -> impl IntoElement {
+            self.drawn.set(self.drawn.get() + 1);
+            let (said, parts, wide) = (self.said.clone(), self.parts.clone(), self.wide.clone());
+            let part = kept("part", (), move |_, cx| {
+                parts.set(parts.get() + 1);
+                let given = provided::<u32>().map_or(0, |given| *given);
+                El::new()
+                    .on(div().id("group").role(Role::Group))
+                    .child(El::new().text(format!("given {given}")))
+                    .child(
+                        El::new()
+                            .id("knob")
+                            .style("height", "10px")
+                            .style("width", if *wide.read(cx) { "80px" } else { "16px" })
+                            .style("transition", "width 200ms linear"),
+                    )
+            });
+            let beside = || El::new().text("beside");
+            let mut around = El::new()
+                .id("around")
+                .style("container-type", "inline-size")
+                .style("width", said.width.unwrap_or("300px"))
+                .style("--signal", said.colour.unwrap_or("var(--ink)"))
+                .style("font-size", said.size.unwrap_or("13px"));
+            if said.class {
+                around = around.attr("data-open", "");
+            }
+            let part = El::new().element(Provide::new(said.given.clone(), part));
+            around.child(beside()).child(part).child(beside())
+        }
+    }
+
+    /// The window's own view, which is drawn in every frame.
+    struct Shown(Entity<Component>);
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Shown>) -> impl IntoElement {
+            self.0.clone().kept()
+        }
+    }
+
+    fn component(app: &mut TestAppContext) -> (Entity<Component>, &mut VisualTestContext) {
+        let (shown, cx) = app.add_window_view(|_, cx| {
+            Shown(cx.new(|cx| Component {
+                said: Said::default(),
+                drawn: Rc::default(),
+                parts: Rc::default(),
+                wide: cx.new(|_| false),
+            }))
+        });
+        let component = shown.read_with(cx, |shown, _| shown.0.clone());
+        for _ in 0..3 {
+            parts_drawn(&component, cx, |said| said.again += 1);
+        }
+        (component, cx)
+    }
+
+    /// How often the part was drawn for `change`, which left nothing stale.
+    fn parts_drawn(
+        component: &Entity<Component>,
+        cx: &mut VisualTestContext,
+        change: impl FnOnce(&mut Said),
+    ) -> usize {
+        let parts = component.read_with(cx, |component, _| component.parts.clone());
+        parts.set(0);
+        component.update(cx, |component, cx| {
+            change(&mut component.said);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // What is around it can be measured as it is drawn, and hold from the next frame.
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let drawn = parts.get();
+        assert_eq!(
+            cx.update(|window, cx| window.stale_in_frame(cx)),
+            None,
+            "nothing is stale"
+        );
+        drawn
+    }
+
+    #[test]
+    fn a_part_is_drawn_by_what_is_around_it_and_by_nothing_else() {
+        let mut app = app();
+        let (component, cx) = component(&mut app);
+        assert_eq!(parts_drawn(&component, cx, |said| said.again += 1), 0);
+        type Change = fn(&mut Said);
+        let changes: [(&str, Change); 5] = [
+            ("a custom property", |said| {
+                said.colour = Some("var(--live)")
+            }),
+            ("the text it inherits", |said| said.size = Some("20px")),
+            ("its container's width", |said| said.width = Some("200px")),
+            ("an attribute above it", |said| said.class = true),
+            ("what is provided to it", |said| said.given = Rc::new(7)),
+        ];
+        for (what, change) in changes {
+            assert!(parts_drawn(&component, cx, change) > 0, "{what}");
+            assert_eq!(
+                parts_drawn(&component, cx, |said| said.again += 1),
+                0,
+                "drawn for {what}, it stays"
+            );
+        }
+    }
+
+    #[test]
+    fn a_part_is_drawn_by_the_theme_the_zoom_and_less_motion() {
+        let mut app = app();
+        let (component, cx) = component(&mut app);
+        let parts = component.read_with(cx, |component, _| component.parts.clone());
+        let changes: [fn(&mut Window, &mut App); 3] = [
+            |_, cx| Theme::set(Appearance::Dark, cx),
+            |window, _| window.set_rem_size(px(20.)),
+            |_, cx| cx.set_reduce_motion(true),
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            parts.set(0);
+            cx.update(change);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            assert!(parts.get() > 0, "change {at}");
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        }
+    }
+
+    /// A width in the part eases: in frames of the part's own, to its end.
+    #[test]
+    fn what_moves_in_a_part_draws_the_part_alone() {
+        let mut app = app();
+        let (component, cx) = component(&mut app);
+        let (drawn, parts, wide) = component.read_with(cx, |component, _| {
+            (
+                component.drawn.clone(),
+                component.parts.clone(),
+                component.wide.clone(),
+            )
+        });
+        (drawn.set(0), parts.set(0));
+        wide.update(cx, |wide, cx| {
+            *wide = true;
+            cx.notify();
+        });
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        // 200 ms of it, at 16 ms a frame, and at rest after.
+        assert!(
+            (10..=16).contains(&parts.get()),
+            "in {} frames",
+            parts.get()
+        );
+        assert_eq!(drawn.get(), 0, "what the part is in isn't drawn for it");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
+}
