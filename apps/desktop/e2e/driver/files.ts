@@ -1,4 +1,6 @@
+import { globSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { join } from 'node:path'
 
 import { type Browser, chromium, type Locator } from '@playwright/test'
 
@@ -27,6 +29,13 @@ const freePort = () =>
     })
   })
 
+/** The end of what the app and Chromium wrote down, which says why the helper isn't there. */
+const written = (home: string) =>
+  ['native.log', join('profile', 'web', 'cache', '**', 'cef.log')]
+    .flatMap((name) => globSync(name, { cwd: home }))
+    .map((name) => `${name}:\n${readFileSync(join(home, name), 'utf8').slice(-2_000)}`)
+    .join('\n')
+
 /** Launches the app on `home` as every spec does, with a way into what its viewer draws. */
 export const launchWithFiles = async (home: string, env: Record<string, string> = {}): Promise<{ app: App; files: Files }> => {
   if (appKind() === 'electron') {
@@ -44,7 +53,7 @@ export const launchWithFiles = async (home: string, env: Record<string, string> 
       let saw = 'nothing yet'
       const pages = async () => {
         browser ??= await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch((error: unknown) => {
-          saw = `no helper on its port: ${String(error)}`
+          saw = `no helper on its port: ${String(error)}\n${written(home)}`
           return undefined
         })
         const all = browser?.contexts().flatMap((context) => context.pages()) ?? []

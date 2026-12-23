@@ -652,6 +652,7 @@ impl RenderOnce for BoardColumn {
                 .maybe_class(&BOARD, lane_class(lane))
                 .when(!classes.is_empty(), |column| column.class(&BOARD, classes))
                 .tag("section")
+                .among(lane as usize, 4)
                 .attr("data-lane", lane.as_str())
                 .on(div()
                     .id(id.clone())

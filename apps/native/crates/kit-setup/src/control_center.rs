@@ -4,7 +4,8 @@
 //! of links at its foot ([`ControlLink`]).
 //!
 //! The panel grows and shrinks to what it holds (`Fit`): on the web its height eases from one to the next, which the
-//! engine doesn't draw (a transition of a size); here it is what it holds at once, to the whole pixel.
+//! engine doesn't draw (a transition of a size); here it is what it holds at once, to the whole pixel. Its width is
+//! eased as the web's is.
 
 use std::{
     cell::{Cell, RefCell},
@@ -22,11 +23,14 @@ use althar_kit::{
         Popover, Pressable, Provide, VisuallyHidden, provided,
     },
 };
+use althar_tokens as tokens;
 use althar_words::{types::ControlLineText, words};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Element, ElementId, GlobalElementId, InspectorElementId,
     InteractiveElement as _, IntoElement, LayoutId, ParentElement, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    base::{Transition, transition},
+    div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -124,7 +128,18 @@ fn remembered(
 pub struct ControlCenter {
     id: ElementId,
     popover: Popover,
+    width: f32,
     children: Vec<AnyElement>,
+}
+
+/// `value` as `.panel`'s and `.fit`'s `transition: … var(--fold) var(--ease-fold)` draw it: eased to from what it
+/// was, and at once the first time and with less motion.
+fn folded(id: ElementId, value: f32, window: &mut Window, cx: &mut App) -> f32 {
+    if cx.reduce_motion() {
+        return value;
+    }
+    let policy = Transition::new(tokens::FOLD).ease(|progress| tokens::EASE_FOLD.sample(progress));
+    transition(id, value, policy, window, cx)
 }
 
 impl ControlCenter {
@@ -137,6 +152,7 @@ impl ControlCenter {
                 .padded(false)
                 .initial_focus(InitialFocus::Panel),
             id,
+            width: 440.,
             children: Vec::new(),
         }
     }
@@ -148,7 +164,7 @@ impl ControlCenter {
     }
 
     pub fn width(mut self, width: f32) -> ControlCenter {
-        self.popover = self.popover.width(width);
+        self.width = width;
         self
     }
 
@@ -226,11 +242,14 @@ impl RenderOnce for ControlCenter {
         for child in self.children {
             inner = inner.element(child);
         }
+        let width = folded(sub(&self.id, "width"), self.width, window, cx);
+        let height = height.get().map(f32::round);
         // `.panel`'s own `open`: from a point 24px in from its right edge, 6px above its place.
-        el(&STYLES, "panel").styling(self.popover.entrance(24., -6.).child(Provide::new(opened, {
+        let popover = self.popover.width(width).entrance(24., -6.);
+        el(&STYLES, "panel").styling(popover.child(Provide::new(opened, {
             let mut fit = el(&STYLES, "fit");
-            if let Some(height) = height.get() {
-                fit = fit.style("height", format!("{}px", height.round()));
+            if let Some(height) = height {
+                fit = fit.style("height", format!("{height}px"));
             }
             fit.child(inner)
         })))
