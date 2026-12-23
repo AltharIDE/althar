@@ -16,7 +16,7 @@ use althar_kit::{
     },
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Menu, MenuItem,
-        MenuSeparator, NoteForm, NoteFormText, OpenWith, Opening, Tooltip, after_frame,
+        MenuSeparator, NoteForm, NoteFormText, OpenWith, Opening, after_frame,
     },
 };
 use althar_words::{types::PermissionAnswersText, words};
@@ -251,24 +251,9 @@ impl RenderOnce for PermissionAnswers {
 
         let chevron =
             IconButton::new(child("more"), IconName::ChevronD, t.more).size(IconButtonSize::Small);
-        let tip = child("tip");
         let trigger = OpenWith(Box::new(move |opening: Opening| {
             *button.borrow_mut() = Some(opening.focus.clone());
-            // its tooltip, which the web's icon button draws round itself, on the focus the menu gives it
-            let focus = opening.focus.clone();
-            let mut chevron =
-                chevron
-                    .track_focus(&opening.focus)
-                    .with_tooltip(move |button, props| {
-                        let mut tip = Tooltip::new(tip, button, props.label.clone())
-                            .focus(&focus)
-                            .align(props.tooltip_align)
-                            .shut(props.tooltip_shut);
-                        if let Some(placement) = props.tooltip.placement() {
-                            tip = tip.placement(placement);
-                        }
-                        tip.into_any_element()
-                    });
+            let mut chevron = chevron.track_focus(&opening.focus);
             if let Some(popup) = opening.popup {
                 chevron = chevron.has_popup(popup);
             }

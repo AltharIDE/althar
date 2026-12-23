@@ -818,7 +818,14 @@ fn file(
             },
             // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where the kit
             // says it (an overlay's panel).
-            Key::Node(id) => match alias(key).filter(|_| !index.contains_key(id)) {
+            Key::Node(id) => match alias(key) {
+                Some(name) if index.contains_key(id) => {
+                    // One of the case's goes by its index, and is one of its class's all the same.
+                    if moves_itself(recorder, key) {
+                        *counted.entry(name.to_owned()).or_default() += 1;
+                    }
+                    continue;
+                }
                 Some(name) => name.to_owned(),
                 None => continue,
             },
@@ -1337,6 +1344,9 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         .filter_map(|(row, _)| Some((row.moves?, *row)))
         .collect();
     let near = |one: f32, two: f32| (one - two).abs() < 0.0005;
+    if said.iter().any(|(moves, _)| moves.plays) {
+        return Some(true);
+    }
     let ran = said.iter().any(|(moves, _)| moves.ran);
     // What a press or a first measure moves at once is moved by the web's first sample, as the page lays itself out
     // before it is read; here it is by the frame after. A move that runs is under way in the samples that follow.

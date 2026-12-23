@@ -7,25 +7,26 @@
 //! On its own, as a sign-in is, its head is centred under a large mark. Set in something that has a left edge
 //! already, it starts there (`align: Start`): a small mark beside a heading.
 //!
+//! A step that replaces the one before fades in where it is, as the web's script motion has it.
+//!
 //! A step that replaces the one that had focus gives it to its heading, which says where the walk is: as the card is
 //! first drawn or its step changes, where focus is on nothing or on what that frame took away.
-//!
-//! Stood in for: the step's fade in (a Web Animation on the card).
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 
 use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Brand, BrandChip, BrandMark, Icon, IconName},
+    motion::{self, Transform, moved},
     observe::{Observe as _, ObservePart as _},
     primitives::{Heading, HeadingLevel, Pressable, VisuallyHidden},
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window,
-    div, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -149,6 +150,8 @@ struct Walk {
     step: Option<(SharedString, Option<usize>)>,
     moved: bool,
     lost: Option<Subscription>,
+    /// When a step replaced the one before, while it fades in.
+    stepped: Option<Instant>,
 }
 
 impl RenderOnce for ConnectCard {
@@ -166,6 +169,11 @@ impl RenderOnce for ConnectCard {
         let walk = window.use_keyed_state((self.id.clone(), "walk"), cx, |_, _| Walk::default());
         let step = Some((self.title.clone(), self.pager.map(|pager| pager.at)));
         if walk.read(cx).step != step {
+            let replaced = walk.read(cx).step.is_some() && !cx.reduce_motion();
+            let now = cx.background_executor().now();
+            if replaced {
+                walk.update(cx, |walk, _| walk.stepped = Some(now));
+            }
             let lost = !window.focus_stands();
             let heading = title_focus.clone();
             walk.update(cx, |walk, cx| {
@@ -187,6 +195,23 @@ impl RenderOnce for ConnectCard {
                     walk.update(cx, |walk, _| walk.moved = false);
                 });
             }
+        }
+        // A step replaced the one before: it fades in where it is, 4px up into its place, before it is first drawn.
+        let now = cx.background_executor().now();
+        let stepped = walk.read(cx).stepped.is_some();
+        let fade = walk.read(cx).stepped.and_then(|since| {
+            let elapsed = now.saturating_duration_since(since);
+            (!motion::ENTER.done(elapsed)).then(|| {
+                let progress = motion::ENTER.progress(elapsed);
+                Transform {
+                    dy: motion::mix(4., 0., progress),
+                    opacity: progress,
+                    ..Transform::NONE
+                }
+            })
+        });
+        if fade.is_some() {
+            window.request_animation_frame();
         }
         let start = self.align == ConnectCardAlign::Start;
         let size = if start {
@@ -259,6 +284,17 @@ impl RenderOnce for ConnectCard {
                 card.class(&STYLES, "start").attr("data-align", "start")
             })
             .refine(&self.style)
+            // Always in the same wrapper, so what the card holds is one thing across a fade.
+            .around(move |card| {
+                let card = div().child(card);
+                // Named as the web's motion names it, by its class, once a step has replaced another: the web lists
+                // it only for the fade, not for a size of its own that changes.
+                let card = match stepped {
+                    true => card.part("card").into_any_element(),
+                    false => card.into_any_element(),
+                };
+                moved(div().child(card), fade.unwrap_or(Transform::NONE)).into_any_element()
+            })
             .child(top)
             .when_some(self.children, |card, children| {
                 card.child(

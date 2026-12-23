@@ -228,7 +228,14 @@ export const loaded = async (timeout: number) => {
     const asked = (window as any).__askedOfWorkers as ReadonlySet<string>
     while (asked.size > 0) await new Promise((resolve) => setTimeout(resolve, 10))
   }
-  await Promise.race([Promise.all([document.fonts.ready, answered(), ...pictures]), new Promise((resolve) => setTimeout(resolve, timeout))])
+  // A diagram is drawn in the page by a module fetched for it, and takes the place of its source once it is.
+  const drawn = async () => {
+    while (document.querySelector('[data-drawing]') !== null) await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  await Promise.race([
+    Promise.all([document.fonts.ready, answered(), drawn(), ...pictures]),
+    new Promise((resolve) => setTimeout(resolve, timeout)),
+  ])
   return document.fonts.status === 'loaded' && [...document.images].every((image) => image.complete)
 }
 

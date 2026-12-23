@@ -741,7 +741,10 @@ impl Tasks<'_> {
                 };
                 match failure(rule, self.rule_failed(rule).or(looked)) {
                     Some(failed) => switch.note(failed),
-                    None if conflicts && on => switch.note(self.look_now()),
+                    None if conflicts && on => {
+                        let look = words().app.settings.project_tasks.conflicts.look;
+                        switch.note(self.look_now()).described(look)
+                    }
                     None => switch,
                 }
             })

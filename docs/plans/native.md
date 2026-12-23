@@ -507,6 +507,25 @@ the gates and the slice come first so the rest isn't built on a guess.
 9. **Our own GPUI**: patches kept as a fork with an owner, offered upstream,
    and a pin that moves only when they still apply.
 
+## Before the first release
+
+What must be true before a native release is cut, apart from its specs and budgets:
+
+- **A person can go back.** The last Electron release has every migration the native release's store has. An older app refuses
+  a newer store and opens no window: tried on 23 December with 0.12.1, which lacks nine of today's
+  ([Going back](native/shell.md#moving-from-the-electron-app)). So native ships only after an Electron release with the same
+  newest migration. Main has them to 0129 and native adds none, so Electron 0.13, cut from main, will do. `scripts/package/storeKnown.ts` asks GitHub and refuses, naming what is missing;
+  packaging a release runs it first (CI without `--unsigned`). Once native has shipped,
+  `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
+  the end of going back: the owner's to decide then.
+- **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
+  Packaging keeps that build's own symbols in `out/symbols`, in no package; the release's job keeps them as files beside the
+  release, since a workflow's artifacts go after 90 days. `node scripts/package/symbols.ts <symbols> < report.txt` names a
+  report's stack from them.
+- **release.yml packages it.** No job there does yet. Its `check` job runs `storeKnown.ts` too, so nobody is asked to approve
+  a release that would be refused.
+- **A Mac's update from Electron to it is tried once with the real signature**, which Squirrel wants and no check's package has.
+
 ## What comes after
 
 Found while porting, and a change to the product apart from the port: each is proposed on its own.
