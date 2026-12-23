@@ -3,16 +3,18 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    ActiveTheme as _,
     aria::{Aria, AriaExt as _},
     css::{El, el},
     forced::{self, Kind},
     foundations::{Brand, BrandChip, BrandMark, Icon, IconName, ProjectMark},
     motion::list_motion::Lists,
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, Pressable, Problem, Skeleton,
         SkeletonShape, VisuallyHidden,
     },
+    theme,
 };
 use althar_words::types::ToolWordsText;
 use gpui_kit::{
@@ -168,7 +170,7 @@ impl ToolTile {
 }
 
 impl RenderOnce for ToolTile {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut toggle = ControlToggle::new(
             self.id.clone(),
             self.name.clone(),
@@ -189,13 +191,17 @@ impl RenderOnce for ToolTile {
             toggle = toggle.on_open(move |_, window, cx| on_open(window, cx));
         }
         let key = self.key.clone();
+        let paper = theme::colour(cx.theme().tokens.paper);
         let cell = el(&STYLES, "cell")
             .attr("data-move", self.key.clone())
             .attr("data-tile", self.key)
             .id((self.id.clone(), "cell"));
         match self.moves {
             Some((lists, still)) => cell.on(div().id((self.id, "cell"))).finish(move |cell| {
-                (lists.item(key, cell))
+                // The cell shows through, so what is behind it is painted under it as it passes the others.
+                // What moves as its list does is the cell, not the module in it: named as the web names it.
+                (lists.item(key.clone(), cell.keyed_part("cell", &key)))
+                    .backdrop(paper)
                     .copy(move |_, _| still().into_any_element())
                     .into_any_element()
             }),

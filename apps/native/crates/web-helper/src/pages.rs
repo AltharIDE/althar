@@ -449,6 +449,7 @@ fn handle(message: ToHelper) {
                 ways: Mutex::new(ways),
                 sent: Mutex::new(None),
                 moved: AtomicBool::new(false),
+                failed: AtomicBool::new(false),
                 working: AtomicBool::new(false),
                 setting_out: Mutex::default(),
                 stands_at: Mutex::default(),
