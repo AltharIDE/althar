@@ -38,7 +38,7 @@ use crate::places::Places;
 use crate::slow_frames;
 use crate::{
     ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
-    pages, window_host, window_icon, window_size, workspace_updates, zoom,
+    pages, quiet, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_shell::runtime::ToRuntime;
@@ -204,6 +204,7 @@ impl Shell {
             window_decorations: Some(decorations),
             // Althar's icon for the window manager on X11, at the size its property takes (Electron's `windowIcon`).
             icon: window_icon(),
+            focus: !quiet::on(),
             ..Default::default()
         };
         let shell = self.clone();
@@ -213,6 +214,7 @@ impl Shell {
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             let made = window.window_handle().window_id().as_u64();
             launch.mark("renderer-entry", None, Some(made));
+            quiet::clear(window);
             slow_frames::watch(log, window, cx);
             window.on_next_frame(|_, _| println!("first frame"));
             if !framed {
@@ -578,8 +580,10 @@ impl Shell {
     fn bring_forward(&self, window: &OsWindow, cx: &mut App) {
         #[cfg(feature = "test-hooks")]
         hooks::came_forward();
-        let _ = (window.handle).update(cx, |_, window, _| window.activate_window());
-        cx.activate(true);
+        if !quiet::on() {
+            let _ = (window.handle).update(cx, |_, window, _| window.activate_window());
+        }
+        quiet::activate(cx);
     }
 
     /// Brings this computer's window forward, out from behind another workspace's where it is parked, or opens one.
@@ -593,7 +597,7 @@ impl Shell {
         #[cfg(feature = "test-hooks")]
         hooks::came_forward();
         self.open_here(cx);
-        cx.activate(true);
+        quiet::activate(cx);
     }
 
     /// Brings Althar's window forward as it is, on whatever workspace it is on, from wherever the person is, opened
