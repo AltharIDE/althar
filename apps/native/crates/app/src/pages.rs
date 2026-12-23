@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use althar_kit::ActiveTheme as _;
 use althar_kit::theme::{Appearance, Theme};
 use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
+use althar_shell::diagnostics::processes;
+use althar_shell::net;
 use althar_shell::places::heic;
 use althar_shell::preferences::{CookieKeep as KeptFor, LinksOpen, Preferences};
 use althar_shell::resources::or_built;
@@ -39,7 +41,7 @@ use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::tunnels::Way;
-use althar_web::viewer::{Made, Viewed};
+use althar_web::viewer::{Bytes, Made, Viewed};
 use althar_web::web::Web;
 use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
@@ -59,10 +61,12 @@ use althar_window::shared::items::images::{PictureType, ReadImage};
 #[cfg(feature = "test-hooks")]
 use althar_window::views::TaskScreen;
 use althar_window::views::WindowView;
+use althar_words::words;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
-    AnyView, App, AppContext, AsyncApp, Entity, Global, SharedString, Task, WeakEntity, Window,
+    AnyView, App, AppContext, AsyncApp, Entity, Global, PathKind, PathPromptOptions, SharedString,
+    Task, WeakEntity, Window,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -70,7 +74,7 @@ use crate::control::PagesAsk;
 use crate::conversation::Conversation;
 use crate::page_comments::of_draft;
 use crate::page_runs::PageRuns;
-use crate::window_host::{Asks, picking};
+use crate::window_host::{a_folder, picking};
 
 /// Althar's tokens, which a canvas may read at `/.althar/tokens.css`.
 const TOKENS: &str = include_str!("../../../../../packages/ui/src/styles/tokens.css");
@@ -114,25 +118,6 @@ fn overlay() -> Option<String> {
     std::fs::read_to_string(given.unwrap_or_else(|| or_built("overlay/overlay.js"))).ok()
 }
 
-/// The proxies a canvas's connection to `address` goes on through, as the person's system says them. Blocking.
-#[cfg(target_os = "linux")]
-fn ways_for(web: &Web, address: &str) -> Vec<String> {
-    use althar_shell::system::proxies::linux::{Said, for_address};
-    use althar_shell::system::proxies::remembered;
-
-    let ways = remembered(address, |address| match for_address(address) {
-        Said::Ways(ways) => Some(ways),
-        // One that can't be run is no proxy, as Chromium goes on.
-        Said::Script(script) => althar_web::pac::run(web, &script, address),
-    });
-    ways.unwrap_or_default()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn ways_for(_: &Web, address: &str) -> Vec<String> {
-    althar_shell::net::ways_for(address)
-}
-
 /// Sets up web content for the profile; nothing starts until a page opens.
 pub fn set_up(profile: &Path, cx: &mut App) {
     let core = CORE.get_or_init(|| {
@@ -140,8 +125,14 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         let cache = data.join("web").join("cache");
         let program = Launch::beside_this(PathBuf::new(), PathBuf::new()).program;
         let web = Web::new(program, cache, std::process::id().to_string());
-        let by = web.clone();
-        web.through(move |address| ways_for(&by, address));
+        web.on_exit(|exited| match exited {
+            Ok(status) => processes::stopped(processes::PAGES, status),
+            Err(error) => processes::not_started(processes::PAGES, &error),
+        });
+        // A Linux desktop's proxy script is run here, for the app's own requests too.
+        let runs = web.clone();
+        net::run_scripts_by(move |script, address| althar_web::pac::run(&runs, script, address));
+        web.through(net::ways_for);
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
@@ -270,7 +261,7 @@ pub fn reach_through(runtime: Arc<Runtime>) {
 fn installer(data: &Path) -> Option<Installer> {
     let pin = this_pin()?.clone();
     let cdn = std::env::var("ALTHAR_CEF_CDN").unwrap_or_else(|_| CDN.to_owned());
-    let agent = althar_shell::net::agent_for(&url_of(&cdn, &pin), None);
+    let agent = net::agent_for(&url_of(&cdn, &pin), None);
     Some(Installer {
         data: data.to_owned(),
         pin,
@@ -1083,25 +1074,32 @@ impl PageHost for Opening {
         }
         let store = core.data.join("artifacts");
         let found = cx.background_executor().spawn(async move {
-            let (name, at) = match at {
-                FileAt::Path { name, path } => (name, path),
+            let (name, bytes) = match at {
+                FileAt::Pieces { name, pieces } => (
+                    name,
+                    Bytes::Pieces {
+                        size: pieces.size,
+                        read: pieces.read,
+                    },
+                ),
                 FileAt::Artifact { manifest, path } => {
                     let manifest = manifest_at(&store, &manifest)?;
                     let file = file_in(&manifest, &path)?;
                     (
                         name_of(&file.path).to_owned(),
-                        artifact_path(&store, &file.sha256),
+                        Bytes::At(artifact_path(&store, &file.sha256)),
                     )
                 }
             };
-            let made = heic::is_photo(&name)
-                .then(|| heic::to_jpeg(&at))
-                .flatten()
-                .map(|jpeg| Made {
-                    at: jpeg.path(),
-                    kept: Arc::new(jpeg),
-                });
-            Some(Viewed { name, at, made })
+            let photo = heic::is_photo(&name).then(|| match &bytes {
+                Bytes::At(at) => heic::to_jpeg(at),
+                Bytes::Pieces { size, read } => heic::to_jpeg_of(*size, &**read),
+            });
+            let made = photo.flatten().map(|jpeg| Made {
+                at: jpeg.path(),
+                kept: Arc::new(jpeg),
+            });
+            Some(Viewed { name, bytes, made })
         });
         let ready = cx
             .background_executor()
@@ -1228,13 +1226,26 @@ fn download_board(
     .detach();
 }
 
+/// The one kind of file a save offers, as its dialog calls it.
+pub(crate) fn kind_of(name: String, extension: &str) -> PathKind {
+    PathKind {
+        name: name.into(),
+        extension: extension.to_owned().into(),
+    }
+}
+
 /// Where the person saves a file named `name`, from the system's dialog, or as a spec said; none where they called it off.
-async fn save_as(folder: &std::path::Path, name: &str, cx: &mut AsyncApp) -> Option<PathBuf> {
+pub(crate) async fn save_as(
+    folder: &std::path::Path,
+    name: &str,
+    kind: PathKind,
+    cx: &AsyncApp,
+) -> Option<PathBuf> {
     #[cfg(feature = "test-hooks")]
     if let Some(into) = crate::hooks::saved_into(&folder.join(name)) {
         return Some(into.join(name));
     }
-    let asked = cx.update(|cx| cx.prompt_for_new_path(folder, Some(name)));
+    let asked = cx.update(|cx| cx.prompt_for_new_file(folder, Some(name), kind));
     asked.await.ok().and_then(Result::ok).flatten()
 }
 
@@ -1248,15 +1259,22 @@ async fn save_download(
     let chosen = match &download.saves {
         Saves::File { name, extension } => {
             let name = format!("{name}.{extension}");
-            save_as(&folder, &name, cx).await
+            let kind = kind_of(
+                words().main.app.canvases.kind(&extension.to_uppercase()),
+                extension,
+            );
+            save_as(&folder, &name, kind, cx).await
         }
-        Saves::Folder => {
-            let asks = Asks {
-                at: Some(folder),
-                ..Asks::default()
-            };
-            picking(asks, false, cx).await.into_iter().next()
-        }
+        Saves::Folder => picking(
+            PathPromptOptions {
+                directory: Some(folder),
+                ..a_folder()
+            },
+            cx,
+        )
+        .await
+        .into_iter()
+        .next(),
     };
     let Some(at) = chosen else { return Ok(None) };
     cx.background_executor()

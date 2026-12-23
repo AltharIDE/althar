@@ -46,10 +46,46 @@ pub fn to_jpeg(photo: &Path) -> Option<Jpeg> {
         .flatten()
 }
 
+/// A photo elsewhere as a JPEG, `size` bytes read whole by `read` from a place on, so many at most; none as
+/// [`to_jpeg`]'s. Blocking.
+pub fn to_jpeg_of(size: u64, read: &dyn Fn(u64, u64) -> std::io::Result<Vec<u8>>) -> Option<Jpeg> {
+    cfg!(target_os = "macos")
+        .then(|| made_of(Path::new(SIPS), size, read))
+        .flatten()
+}
+
+fn made_of(
+    sips: &Path,
+    size: u64,
+    read: &dyn Fn(u64, u64) -> std::io::Result<Vec<u8>>,
+) -> Option<Jpeg> {
+    if size > LARGEST {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while (bytes.len() as u64) < size {
+        let had = bytes.len() as u64;
+        let piece = read(had, size - had)
+            .ok()
+            .filter(|piece| !piece.is_empty())?;
+        bytes.extend(piece);
+    }
+    // Beside the JPEG, in the folder that goes with it.
+    let jpeg = folder_for_one()?;
+    let photo = jpeg.folder.join("photo.heic");
+    std::fs::write(&photo, bytes).ok()?;
+    converted(sips, &photo, jpeg)
+}
+
 fn made_by(sips: &Path, photo: &Path) -> Option<Jpeg> {
     if std::fs::metadata(photo).ok()?.len() > LARGEST {
         return None;
     }
+    converted(sips, photo, folder_for_one()?)
+}
+
+/// A folder only this person reads, for a JPEG to be made in.
+fn folder_for_one() -> Option<Jpeg> {
     let folder =
         std::env::temp_dir().join(format!("althar-photo-{}", uuid::Uuid::new_v4().simple()));
     #[allow(unused_mut, reason = "Unix alone says who reads it")]
@@ -57,7 +93,10 @@ fn made_by(sips: &Path, photo: &Path) -> Option<Jpeg> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&folder).ok()?;
-    let jpeg = Jpeg { folder };
+    Some(Jpeg { folder })
+}
+
+fn converted(sips: &Path, photo: &Path, jpeg: Jpeg) -> Option<Jpeg> {
     let mut arguments: Vec<String> = ["-s", "format", "jpeg", "-s", "formatOptions", "90"]
         .map(str::to_owned)
         .into();
