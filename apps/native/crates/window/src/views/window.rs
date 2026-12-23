@@ -81,6 +81,7 @@ use crate::shared::words::device;
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::around::Around;
+use althar_kit::dom::InFront;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2065,21 +2066,22 @@ impl WindowView {
             // The workspace leads its bar, as it does once its window is open.
             if !dressed && workspace != HERE {
                 let bar = self.bar_over_start(window, cx);
-                return root.relative().child(opening).child(bar).child(around);
+                return (root.relative())
+                    .child(InFront::new(bar))
+                    .child(opening)
+                    .child(around);
             }
-            return root.child(opening).child(around).children(
-                self.chrome
-                    .bare_bar(window)
-                    .filter(|_| !dressed)
-                    .map(|bar| div().absolute().top_0().left_0().w_full().child(bar)),
-            );
+            let bar = (self.chrome.bare_bar(window))
+                .filter(|_| !dressed)
+                .map(|bar| InFront::new(div().absolute().top_0().left_0().w_full().child(bar)));
+            return root.children(bar).child(opening).child(around);
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
             return root
                 .relative()
+                .child(InFront::new(self.bar_over_start(window, cx)))
                 .child(start.clone())
-                .child(self.bar_over_start(window, cx))
                 .child(around)
                 .children(self.phones.clone());
         }

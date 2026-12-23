@@ -478,6 +478,8 @@ impl RenderOnce for WorkerSheet {
             t.worker,
             Some(self.on_back),
             vec![body.into_any_element()],
+            window,
+            cx,
         ));
         if is_asking {
             let close = {

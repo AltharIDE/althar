@@ -117,6 +117,7 @@
 //!
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
+mod aloud;
 mod app;
 mod back;
 mod hand;
@@ -427,6 +428,7 @@ fn on_window(
     }
     match line {
         "tree" => said(tree(window, cx)),
+        "aloud" => said(aloud::read(window, cx)),
         _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
         _ if line.starts_with("insert ") => said(insert(&line["insert ".len()..], window, cx)),

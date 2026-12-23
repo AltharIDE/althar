@@ -19,6 +19,8 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
 | `gpui_renderer_d3d11` | 0.3.0 | the same, `crates/gpui_renderer_d3d11` | Apache-2.0 |
 | `taffy` | 0.16.1 | [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) | MIT |
+| `accesskit_atspi_common` | 0.19.1 | [AccessKit/accesskit](https://github.com/AccessKit/accesskit), `platforms/atspi-common` | MIT OR Apache-2.0 |
+| `accesskit_macos` | 0.26.3 | the same, `platforms/macos` | MIT OR Apache-2.0 |
 
 The commit is the one each `.crate` names in its `.cargo_vcs_info.json`. Each crate keeps its licence files.
 
@@ -527,6 +529,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
     where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
     row is in the overdraw; past it they go, as a page's do.
+117. **A screen reader on Linux and on a Mac is told what opens, what is open, where one is, and a heading's level**
+    (`accesskit_atspi_common`, `accesskit_macos`). AccessKit's tree has all of it and its Windows adapter says it; these
+    two left it out, in their latest releases too (0.21.2, 0.27.3). Each is said as Chromium says it on that system; and
+    a Mac's heading has the role VoiceOver knows one by, `AXHeading`, where it had `Heading`.
+118. **A test reads the tree assistive technology is given** (`gpui`, `test-support` only).
+    `Window::read_accessibility_tree` gives it as it is now, and from then on, as where a screen reader runs.
+119. **What a dialog covered is given again once it closes, and words are known by the view that draws them** (`gpui`). With
+    a part of a frame drawn from the last one (a patch above), the page kept behind a modal dialog named nodes the system
+    had let go of once it closed, which AccessKit panics on: the app went with a screen reader on. A tree a dialog covers
+    part of, or that says which option a field is on, is read whole, as is the one after. And words with no id are known by
+    their view, so a part drawn alone gives them the ids they had.
 
 ### What the patches don't do yet
 
