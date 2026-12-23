@@ -131,12 +131,11 @@ const standing = async (app: App, every = 300, within = 15_000) => {
   }
 }
 
-/** Puts the app in a theme: an artifact's page too, a view of its own in Electron that the window's emulation doesn't reach. */
+/** Puts the app in a theme: an artifact's page too, a view of its own in Electron, which Playwright holds to a theme of its own. */
 const wears = async (app: App, theme: 'light' | 'dark') => {
   await app.window.emulate({ colorScheme: theme })
-  await ELECTRON.get(app)?.electronApp.evaluate(({ nativeTheme }, source) => {
-    nativeTheme.themeSource = source
-  }, theme)
+  const pages = ELECTRON.get(app)?.electronApp.windows() ?? []
+  for (const page of pages) if (page.url().startsWith('althar-canvas://')) await page.emulateMedia({ colorScheme: theme })
 }
 
 const failures: string[] = []
