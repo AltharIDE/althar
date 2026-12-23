@@ -470,7 +470,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | a workspace's pictures by digest over its connection, kept in home-pictures apart from this computer's | yes | same picture asked twice at once is fetched twice; no retry on a fresh connection after a drop | app/src/pictures.rs:97,135,169 | app/src/pictures.rs unit; workspaceWork.spec | Linux, in the app |
 | a thread's file (PDF, video, workbook, picture) read in pieces from the workspace for the viewer | yes | whole file read before it shows, not on demand; no second try after a drop | window/src/shared/files/viewing.rs:145 | WN files_viewer; viewer.spec (this computer only) | Linux, in the app |
-| a canvas version's picture or file read from the workspace (ReadCanvasPiece / ReadPicture) | yes | from a workspace elsewhere, read in pieces as a thread's file is (`Source::Canvas`); this computer's from its own store. The file's page isn't tried on a workspace elsewhere | window/src/shared/files/viewing.rs, features/canvases/view.rs | workspaceWork.spec.ts (a picture; its workspace shares this computer's store) |  |
+| a canvas version's picture or file read from the workspace (ReadCanvasPiece / ReadPicture) | yes | from a workspace elsewhere, read in pieces as a thread's file is (`Source::Canvas`); this computer's from its own store. | window/src/shared/files/viewing.rs, features/canvases/view.rs | workspaceWork.spec.ts (a picture, and a PDF in its page; its workspace shares this computer's store) |  |
 
 ### workspaces/process.ts, connection/connection.ts
 
