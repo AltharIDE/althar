@@ -60,6 +60,8 @@ use crate::features::elsewhere::unsent::UnsentBringIns;
 use crate::features::elsewhere::unsent_bring_in::UnsentBringIn;
 use crate::features::finder::reveal_search::{Hears as HearsWanted, on_wanted, take_for};
 use crate::features::project::flight::Flights;
+use crate::features::repositories::fork_offer::fork_offer;
+use crate::features::repositories::model::RepositoriesModel;
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, opens_artifact};
@@ -263,6 +265,8 @@ impl TalkScreen {
                     &composing,
                     &scope,
                 ));
+                let repositories =
+                    RepositoriesModel::new(workspace.clone(), host(cx), &project, &own);
                 TalkComposer {
                     _hears: composing.hear(model.draft(), &own),
                     helping: HelpMeFix::new(model.draft(), &composing.drafts, &own),
@@ -274,6 +278,7 @@ impl TalkScreen {
                     asides,
                     docked: false,
                     pinned: PinnedMerges::new(&own),
+                    repositories,
                     compacting: Rc::new(Compacting::new(&own)),
                     browsing: Browsing::new(&workspace, &saved, &own),
                     opens: {
@@ -690,6 +695,7 @@ impl TalkScreen {
             self.arrivals.restart();
         }
         self.model.set_shown(shown);
+        (self.composer.read(cx).repositories).set_shown(shown);
         self.first_card.set_shown(shown);
         self.ticks.shown(shown, false);
         if let Some((_, aside)) = &self.aside {
@@ -1560,6 +1566,8 @@ pub struct TalkComposer {
     /// What is open on the composer's edge, one at a time: the runs' chip, or a merging pill, pinned there while the thread
     /// scrolls on.
     pinned: PinnedMerges,
+    /// The project's repositories, for the offer a fork's makes over the composer.
+    repositories: RepositoriesModel,
     /// Its agent's context, being compacted from the ring.
     compacting: Rc<Compacting>,
     browsing: Browsing,
@@ -2062,6 +2070,9 @@ impl Render for TalkComposer {
         }
         if !new {
             self.pinned.show(&items);
+            if let Some(offer) = fork_offer(&self.repositories) {
+                composer = composer.above(offer);
+            }
             if let Some(runs) = self.runs(&head, &me) {
                 composer = composer.above(runs);
             }
