@@ -253,7 +253,7 @@ fn complex(text: &str) -> Result<Complex, String> {
 
 fn compound(text: &str) -> Result<Compound, String> {
     let mut found = Compound::default();
-    let tag_end = text.find(['.', '[', ':']).unwrap_or(text.len());
+    let tag_end = text.find(['.', '#', '[', ':']).unwrap_or(text.len());
     match &text[..tag_end] {
         "" | "*" => {}
         tag => found.tag = Some(tag.to_ascii_lowercase()),
@@ -263,9 +263,19 @@ fn compound(text: &str) -> Result<Compound, String> {
         match letter {
             '.' => {
                 let end = rest[1..]
-                    .find(['.', '[', ':'])
+                    .find(['.', '#', '[', ':'])
                     .map_or(rest.len(), |at| at + 1);
                 found.tests.push(Test::Class(rest[1..end].to_owned()));
+                rest = &rest[end..];
+            }
+            '#' => {
+                let end = rest[1..]
+                    .find(['.', '#', '[', ':'])
+                    .map_or(rest.len(), |at| at + 1);
+                found.tests.push(Test::Attr {
+                    name: "id".into(),
+                    op: Some(('=', rest[1..end].to_owned())),
+                });
                 rest = &rest[end..];
             }
             '[' => {
@@ -299,7 +309,7 @@ fn compound(text: &str) -> Result<Compound, String> {
             }
             ':' => {
                 let end = rest[1..]
-                    .find([':', '[', '.'])
+                    .find([':', '#', '[', '.'])
                     .map_or(rest.len(), |at| at + 1);
                 found.tests.push(
                     position(&rest[1..end]).ok_or_else(|| {
@@ -402,6 +412,23 @@ mod tests {
             style: Vec::new(),
             computed: Vec::new(),
         }
+    }
+
+    #[test]
+    fn reads_an_id() {
+        let dom = vec![
+            element("section", &["view"], &[("id", "automation-page")], None),
+            element("div", &[], &[("id", "other")], Some(0)),
+        ];
+        let found = |text: &str| Selector::read(text).unwrap().matches(&dom, 0);
+        assert!(found("#automation-page"));
+        assert!(found("section#automation-page.view"));
+        assert!(!found("#other"));
+        assert!(
+            Selector::read("#automation-page #other")
+                .unwrap()
+                .matches(&dom, 1)
+        );
     }
 
     /// `<nav><ul><li><button/></li></ul><ul><li><button/></li><li><button/></li></ul></nav>`, as storybook's

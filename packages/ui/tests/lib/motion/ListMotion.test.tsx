@@ -339,6 +339,24 @@ describe('ListMotion', () => {
     expect(twin.isConnected).toBe(false)
   })
 
+  it('lands a copy where its item shows, though its place moves as it travels', async () => {
+    const { rerender } = render(<Lists lists={[['a', 'b'], ['c']]} />)
+    rerender(<Lists lists={[['a'], ['b', 'c']]} />)
+    const twin = layer()!.firstElementChild as HTMLElement
+    expect(twin.style.top).toBe('0px')
+    // Its lane lays it a row further down, and narrower, by itself: no update of the list's.
+    narrowFirst = true
+    await vi.waitFor(() => expect(twin.style.width).toBe('200px'))
+    const row = document.createElement('li')
+    row.dataset.move = 'x'
+    item('b').before(row)
+    await vi.waitFor(() => expect(twin.style.top).toBe('50px'))
+    expect(of(twin)).toHaveLength(1)
+    of(twin)[0]!.finish()
+    row.remove()
+    expect(twin.isConnected).toBe(false)
+  })
+
   it('carries nothing to where an item has come before: it is drawn there, once the lists change again', () => {
     const { rerender } = render(<Lists lists={[['a', 'b'], ['c']]} />)
     // b changes lists: it travels there, the first time.

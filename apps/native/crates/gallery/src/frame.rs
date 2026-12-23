@@ -54,10 +54,12 @@ pub fn raised() -> bool {
     RAISED.get() != px(0.)
 }
 
-/// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`).
-pub fn frame_asked(asked: usize) {
+/// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`). Whether
+/// an animation that ends is among them.
+pub fn frame_asked(asked: usize) -> bool {
     let own = HELD_ASKS.replace(0) + althar_kit::observe::asked_by_script();
     ANIMATING.set(asked > own);
+    asked > own
 }
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
@@ -150,7 +152,9 @@ impl Render for StoryView {
         let mut held: Vec<AnyElement> = Vec::new();
         let mut line: Option<Inline> = None;
         for node in story {
-            let inline = node.element().is_some_and(inline_root);
+            // A story's bare button too.
+            let inline =
+                (node.element()).is_some_and(|one| inline_root(one) || &*one.name == "button");
             let node = Measured {
                 inner: node.into_any_element(),
                 union: self.root.clone(),

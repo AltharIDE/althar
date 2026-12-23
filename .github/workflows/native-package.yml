@@ -52,11 +52,20 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev ninja-build xvfb
-          mesa-vulkan-drivers rpm
+          mesa-vulkan-drivers rpm llvm
       - if: runner.os == 'macOS'
         run: command -v ninja || brew install ninja
       - if: runner.os == 'Windows'
         run: command -v ninja || choco install ninja -y --no-progress
+      # What names a crash's places, on Windows' path already.
+      - if: runner.os == 'macOS'
+        run: |
+          symbolizer="$(ls /opt/homebrew/opt/llvm*/bin/llvm-symbolizer 2>/dev/null | head -n 1)"
+          if [ -z "$symbolizer" ]; then
+            brew install llvm
+            symbolizer="$(brew --prefix llvm)/bin/llvm-symbolizer"
+          fi
+          echo "LLVM_SYMBOLIZER=$symbolizer" >> "$GITHUB_ENV"
       - run: rustup show
       - id: built
         uses: actions/cache/restore@v4
@@ -68,8 +77,8 @@ jobs:
             apps/native/target
             !apps/native/target/dist/libcef.so
             !apps/native/target/dist/libcef.dll
-          key: native-package-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: native-package-built-${{ matrix.os }}-
+          key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-package-built-symbols-${{ matrix.os }}-
       - id: package
         run: bun run package --unsigned
       - if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.built.outputs.cache-hit != 'true' }}
@@ -82,7 +91,15 @@ jobs:
             apps/native/target
             !apps/native/target/dist/libcef.so
             !apps/native/target/dist/libcef.dll
-          key: native-package-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+      # What names a crash of these very packages (scripts/package/symbols.ts), which hold none of it.
+      - if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-symbols-${{ matrix.os }}
+          path: apps/native/out/symbols
+          if-no-files-found: error
+          retention-days: 90
       # What the smoke asks the open app by, as a person at a terminal would.
       - run: bun run build
         working-directory: apps/cli

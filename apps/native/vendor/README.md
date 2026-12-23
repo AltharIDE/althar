@@ -502,6 +502,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     and pointer draw again what asked about them. `Window::stale_in_frame`, for tests, compares a frame with one drawn whole.
 108. **A box a scale leaves between pixels hides what is under it** (`gpui`), on the pixels all its own: they are drawn as a
     plain rectangle, and only those its edges cross are cut to it (patch 101).
+109. **Assistive technology is given the words, what can be pressed, and a dialog alone** (`gpui`). Text without an id had
+    no node, so a screen reader heard the buttons and nothing written between them: `Window::accessible_text` gives the
+    words GPUI's text draws, and the kit's own, but in a control whose name says them. What opens by the pointer going
+    down, or by its keys, says it can be pressed, and is by its keys, wherever it is scrolled to.
+    `accessibility_modal` leaves only a dialog and what is live, `accessibility_focus` gives a field its input's focus,
+    `accessibility_option` is the option a field is on, `accessible_separator` a line between groups, and
+    `accessibility_hidden` is `aria-hidden`.
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
@@ -509,6 +516,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     inline size: what holds it is sized as if the box held nothing, and it takes its width from what holds it or from its
     own style. Taffy sized it by what it held, so a card with such a foot asked for more room in a row than the web's.
     `Contain` gains `INLINE_SIZE`, and GPUI's style `contain_inline_size`.
+112. **Hover stays through typing** (`gpui`). A key ended every hover until the mouse next moved, so what the pointer
+    rested on went plain as the person typed. As a browser's `:hover`, it goes by the pointer and what is under it alone,
+    and `HoverListenerMode`, which chose between the two, is gone. A tooltip still goes at a key.
+113. **Words and icons lean** (`gpui`), as CSS's `skewX()` leans them (`Window::with_paint_skew`); a box stays upright.
+    And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
+    read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
+    neighbours in the atlas; and is drawn a pixel larger all round, fading out there, where its own picture cut it off.
+114. **A row in a list's overdraw keeps what it kept** (`gpui`). It is only measured there, so what its elements kept went
+    with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
+    where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
+    row is in the overdraw; past it they go, as a page's do.
 
 ### What the patches don't do yet
 
