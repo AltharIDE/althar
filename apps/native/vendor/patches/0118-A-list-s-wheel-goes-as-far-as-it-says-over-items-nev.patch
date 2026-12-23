@@ -9,11 +9,11 @@ long turn up a long thread ran out of known height about a screen on and
 stopped there, where a browser goes to the start. A scroll now counts such an
 item as tall as the scrollbar's guess does, and so does `scroll_by`.
 ---
- gpui/src/elements/list.rs | 37 ++++++++++++++-----------------------
- 1 file changed, 14 insertions(+), 23 deletions(-)
+ gpui/src/elements/list.rs | 40 ++++++++++++++++-----------------------
+ 1 file changed, 16 insertions(+), 24 deletions(-)
 
 diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
-index 76f1ae1..51b3f10 100644
+index 76f1ae1..9d46e7e 100644
 --- a/gpui/src/elements/list.rs
 +++ b/gpui/src/elements/list.rs
 @@ -588,22 +588,9 @@ impl ListState {
@@ -82,3 +82,13 @@ index 76f1ae1..51b3f10 100644
          }
  
          if delta.y > px(0.) {
+@@ -2751,7 +2742,8 @@ mod test {
+                 (
+                     "up",
+                     |state| state.scroll_by(px(-5000.)),
+-                    if measured { 0 } else { 6 },
++                    // Over what was never measured too, each as tall as guessed.
++                    0,
+                     0.,
+                 ),
+                 (

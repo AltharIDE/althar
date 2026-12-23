@@ -13,6 +13,7 @@ pub fn register(registry: &mut Registry) {
 }
 
 /// What a story says went wrong (`error="…"`): words, set as the problem around them sets its own, or what it drew.
+#[cfg(any(feature = "dock", feature = "outputs"))]
 pub fn problem_words(props: &Props, key: &str) -> Option<AnyElement> {
     match props.str(key) {
         Some(words) => Some(

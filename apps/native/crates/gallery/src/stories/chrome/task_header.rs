@@ -64,7 +64,7 @@ fn header(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             None => entries.push((key.clone(), value.clone())),
         }
     }
-    // What the story takes away (`took: undefined`) the export never names, and `BASE` would give back.
+    // What the story takes away (`took: undefined`), `BASE` would give back.
     entries.retain(|(key, _)| !props.takes_away(TASK_HEADER, key));
     let read = |entries: &[(std::rc::Rc<str>, Value)], key: &str| {
         entries
