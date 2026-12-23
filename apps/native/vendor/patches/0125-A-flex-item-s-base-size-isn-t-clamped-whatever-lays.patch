@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:54:54 +0000
+Subject: [PATCH] A flex item's base size isn't clamped, whatever lays it out
+
+A block measured for its flex base size keeps to its content (patch 57); a flex container and a grid were still cut to
+their own min-width and max-width first, so a row of tabs took too little from its longest and too much from the rest.
+---
+ taffy/src/compute/block.rs    |  6 +-----
+ taffy/src/compute/flexbox.rs  |  9 +++++++++
+ taffy/src/compute/grid/mod.rs |  5 +++++
+ taffy/src/tree/layout.rs      |  9 +++++++++
+ taffy/src/tree/taffy_tree.rs  | 27 +++++++++++++++++++++++++++
+ 5 files changed, 51 insertions(+), 5 deletions(-)
+
+diff --git a/taffy/src/compute/block.rs b/taffy/src/compute/block.rs
+index 2cecee9..2e4d0ff 100644
+--- a/taffy/src/compute/block.rs
++++ b/taffy/src/compute/block.rs
+@@ -660,11 +660,7 @@ fn compute_inner(
+         let intrinsic_width = intrinsic_width + content_box_inset.horizontal_axis_sum();
+         // A flex item's base size is its content's, which its own `min-width` and `max-width` don't clamp
+         // (https://drafts.csswg.org/css-flexbox/#algo-main-item): the share it shrinks or grows by is of that.
+-        // Asked its height too, that is of the width it is clamped to.
+-        let base_size = run_mode == RunMode::ComputeSize
+-            && inputs.axis == RequestedAxis::Horizontal
+-            && inputs.sizing_mode == SizingMode::ContentSize;
+-        let intrinsic_width = match base_size {
++        let intrinsic_width = match inputs.measures_base_size() {
+             true => intrinsic_width,
+             false => intrinsic_width.maybe_clamp(min_size.width, max_size.width),
+         };
+diff --git a/taffy/src/compute/flexbox.rs b/taffy/src/compute/flexbox.rs
+index ef01975..7826cc1 100644
+--- a/taffy/src/compute/flexbox.rs
++++ b/taffy/src/compute/flexbox.rs
+@@ -281,6 +281,11 @@ pub fn compute_flexbox_layout(
+         .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+         .maybe_apply_aspect_ratio(aspect_ratio)
+         .maybe_add(box_sizing_adjustment);
++    // Its flex base size isn't clamped by its own least and largest widths, even where they are one.
++    let (min_size, max_size) = match inputs.measures_base_size() {
++        true => (Size { width: None, ..min_size }, Size { width: None, ..max_size }),
++        false => (min_size, max_size),
++    };
+     let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
+         style
+             .size()
+@@ -360,6 +365,10 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
+         inputs.known_dimensions_are_definite,
+         parent_size,
+     );
++    if inputs.measures_base_size() {
++        constants.min_size.width = None;
++        constants.max_size.width = None;
++    }
+ 
+     // A container with no children has no flex items or lines, so its size follows directly
+     // from its own style and the available space.
+diff --git a/taffy/src/compute/grid/mod.rs b/taffy/src/compute/grid/mod.rs
+index a4690fb..fe0a54f 100644
+--- a/taffy/src/compute/grid/mod.rs
++++ b/taffy/src/compute/grid/mod.rs
+@@ -123,6 +123,11 @@ fn compute_container_constants<Tree: LayoutGridContainer>(
+         .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+         .maybe_apply_aspect_ratio(aspect_ratio)
+         .maybe_add(box_sizing_adjustment);
++    // Its flex base size isn't clamped by its own least and largest widths, even where they are one.
++    let (min_size, max_size) = match inputs.measures_base_size() {
++        true => (Size { width: None, ..min_size }, Size { width: None, ..max_size }),
++        false => (min_size, max_size),
++    };
+     let preferred_size = if inputs.sizing_mode == SizingMode::InherentSize {
+         style
+             .size()
+diff --git a/taffy/src/tree/layout.rs b/taffy/src/tree/layout.rs
+index 29ae30f..e372b14 100644
+--- a/taffy/src/tree/layout.rs
++++ b/taffy/src/tree/layout.rs
+@@ -283,6 +283,15 @@ impl LayoutInput {
+         vertical_margins_are_collapsible: Line::FALSE,
+     };
+ 
++    /// Whether a node is measured for its own flex base size, which is its content's: its `min-width` and `max-width`
++    /// don't clamp it (<https://drafts.csswg.org/css-flexbox/#algo-main-item>), and whoever asks holds what it gives to
++    /// them. Asked its height too, that is of the width it is clamped to.
++    pub(crate) fn measures_base_size(&self) -> bool {
++        self.run_mode == RunMode::ComputeSize
++            && self.axis == RequestedAxis::Horizontal
++            && self.sizing_mode == SizingMode::ContentSize
++    }
++
+     /// Swap the horizontal and vertical axes of every per-axis input.
+     ///
+     /// Lets a tree lay out a node in a vertical writing mode: transpose the inputs, run the
+diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
+index f89250c..5344cbd 100644
+--- a/taffy/src/tree/taffy_tree.rs
++++ b/taffy/src/tree/taffy_tree.rs
+@@ -1725,4 +1725,31 @@ mod tests {
+             "clear() drops all nodes, so it must drop their contexts too"
+         );
+     }
++
++    /// CSS shrinks an item from its unclamped base size, whatever lays out what is in it: an item cut to its
++    /// `max-width` first would give up as much as its sibling.
++    #[test]
++    fn an_items_base_size_is_not_clamped_whatever_lays_it_out() {
++        for display in [Display::Block, Display::Flex, Display::Grid] {
++            let mut taffy: TaffyTree<()> = TaffyTree::new();
++            let mut item = |held: f32, most: Option<f32>| {
++                let size = Size { width: length(held), height: length(10.0) };
++                let child = taffy.new_leaf(Style { size, flex_shrink: 0.0, ..Default::default() }).unwrap();
++                let style = Style {
++                    display,
++                    min_size: Size { width: length(0.0), height: auto() },
++                    max_size: Size { width: most.map_or(auto(), length), height: auto() },
++                    ..Default::default()
++                };
++                taffy.new_with_children(style, &[child]).unwrap()
++            };
++            let (long, short) = (item(400.0, Some(200.0)), item(200.0, None));
++            let size = Size { width: length(300.0), height: auto() };
++            let row = Style { display: Display::Flex, size, ..Default::default() };
++            let row = taffy.new_with_children(row, &[long, short]).unwrap();
++            taffy.compute_layout(row, Size::MAX_CONTENT).unwrap();
++            let widths = [long, short].map(|item| taffy.layout(item).unwrap().size.width);
++            assert_eq!(widths, [200.0, 100.0], "{display:?}");
++        }
++    }
+ }
