@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -31,7 +31,8 @@ case "$(basename "$0")" in
   ssh-add) exit 1 ;;
   sftp) cat > /dev/null; exit 0 ;;
 esac
-if [ "$1" = -G ]; then printf 'hostname vps.example.com\\nport 22\\nuserknownhostsfile %s\\n' "$state/known_hosts"; exit 0; fi
+# Its known hosts are the app's to read, by the system's own path where this sh has another.
+if [ "$1" = -G ]; then printf 'hostname vps.example.com\\nport 22\\nuserknownhostsfile %s\\n' "$(cygpath -m "$state/known_hosts" 2> /dev/null || echo "$state/known_hosts")"; exit 0; fi
 for last; do :; done
 # The workspace's own commands, as the app runs them to check and connect: on "the server", here.
 case "$last" in
@@ -126,21 +127,60 @@ const shoot = async (page: Win, name: string, schemes: ReadonlyArray<'light' | '
   await page.emulate({ colorScheme: 'light' })
 }
 
+/** The programs of OpenSSH the app runs, each the script by its own name. */
+const OPENSSH = ['ssh', 'ssh-keyscan', 'ssh-add', 'sftp']
+
+/**
+ * Windows starts no script by its name: there each program is this one, which gives Git's own sh the script beside it, by its
+ * name, and the rest of its command line as it came, its streams its own. HOME is the spec's, for the script to keep to.
+ */
+const STARTER = String.raw`using System;
+using System.Diagnostics;
+using System.IO;
+
+static class Starter {
+  static int Main() {
+    string me = Process.GetCurrentProcess().MainModule.FileName;
+    string line = Environment.CommandLine;
+    int end = line.StartsWith("\"") ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
+    string rest = end <= 0 || end >= line.Length ? "" : line.Substring(end);
+    string script = Path.ChangeExtension(me, null).Replace('\\', '/');
+    string sh = Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? "C:\\Program Files", "Git\\bin\\sh.exe");
+    var start = new ProcessStartInfo(sh, "\"" + script + "\"" + rest) { UseShellExecute = false };
+    start.EnvironmentVariables["HOME"] = Path.GetDirectoryName(Path.GetDirectoryName(me)).Replace('\\', '/');
+    // Its sh would read an argument's * as files, and rewrite what looks like a path for the programs it runs.
+    start.EnvironmentVariables["MSYS"] = "noglob";
+    start.EnvironmentVariables["MSYS_NO_PATHCONV"] = "1";
+    using (var ran = Process.Start(start)) {
+      ran.WaitForExit();
+      return ran.ExitCode;
+    }
+  }
+}
+`
+const starter = resolve('test-results/openssh-starter.exe')
+
 const fixture = resolve('test-results/home-host.mjs')
 test.beforeAll(() => {
+  if (process.platform === 'win32') {
+    const source = resolve('test-results/openssh-starter.cs')
+    writeFileSync(source, STARTER)
+    rmSync(starter, { force: true })
+    const make = `Add-Type -Path '${source}' -OutputAssembly '${starter}' -OutputType ConsoleApplication`
+    execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', make], { stdio: 'pipe' })
+  }
   execFileSync('bun', ['build', 'e2e/workspaceHost.ts', '--target=node', `--outfile=${fixture}`], { stdio: 'pipe' })
 })
 
 /** The app, with the fake OpenSSH and the signed release, its window big enough for the dialog, and the fake server's folder. */
 const start = async (env: Readonly<Record<string, string>> = {}) => {
-  test.skip(process.platform === 'win32', 'The stand-in for OpenSSH and the server is a shell script (docs/plans/native.md).')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   const tools = join(home, 'openssh')
   mkdirSync(tools)
-  writeFileSync(join(tools, 'ssh'), fakeSsh, { mode: 0o755 })
-  for (const name of ['ssh-keyscan', 'ssh-add', 'sftp']) symlinkSync(join(tools, 'ssh'), join(tools, name))
+  for (const name of OPENSSH) writeFileSync(join(tools, name), fakeSsh, { mode: 0o755 })
+  if (process.platform === 'win32') for (const name of OPENSSH) copyFileSync(starter, join(tools, `${name}.exe`))
   const signed = release()
   writeFileSync(join(home, 'release.pub'), signed.key)
   const app = await launch(home, {
