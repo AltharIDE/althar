@@ -663,6 +663,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     size in the next frame, so what came on show stood for one frame as the window's own width would have it: a board with
     every lane open, a settings page in its wide layout. `Window::refresh_before_shown` has the parts that ask for it drawn
     anew at once, in the frame's place, as patch 107 does with a part that turns out to be under the pointer.
+152. **A list's item that changed out of view can be measured again** (`gpui`). One the list doesn't show is as tall as it
+    was last measured, for its scrollbar too, and `remeasure_items` measures only what comes near the view.
+    `ListState::measure_again` has the items it names laid out at the next layout, wherever they are, once.
 
 ### What the patches don't do yet
 
