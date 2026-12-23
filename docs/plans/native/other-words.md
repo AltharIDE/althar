@@ -26,7 +26,9 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 - A line wraps in the order it is read, and each row is put in the order it is seen: bold words, code, a chip and a number
   stand where they should, and a cut title ends in its "…" at its left.
 - The caret, a press and a selection go by the same letters. Left goes on through a paragraph that starts at its right.
-- A list's marks and a quote's line stay at the left in both.
+- A list's marks stay at the left in both.
+- What it costs a line with none of it: asking whether it has any, about half a percent of shaping it (2,000 paragraphs of 230
+  letters: 0.7 ms of 140).
 
 ## Fixed since the walk
 
@@ -37,7 +39,7 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | Backspace took a letter with its accent, vowel sign or point whole | patch 130 |
 | The composer's rows broke after "/" and "\|", where a browser's don't | patch 130 |
 | Linux: Escape while composing left the words behind, and the terminal lost the next Enter | patch 131 |
-| Linux: Arabic at a title's weight in a monospaced face; bold and slanted words in a fallback's font upright and regular; flags and keycaps as boxed letters | patch 132 |
+| Linux: Arabic at a title's weight in a monospaced face; bold and slanted words in a fallback's font upright and regular; flags and keycaps as boxed letters; Hindi misshapen after a word of another script | patch 132 |
 
 ## Native still differs
 
@@ -47,7 +49,7 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | Ctrl+Backspace takes a word of Chinese or Japanese in Chrome (だけ), one character natively, which has no dictionary | |
 | Thai breaks only at spaces, as nothing here knows its words | |
 | The candidates stand a character behind the caret in a one-line field | Linux |
-| Which font a fallback is can differ from Chrome's, which asks fontconfig | Linux |
+| Which font a fallback is can differ from Chrome's, which asks fontconfig: the two stories above differ by it where both Noto's Hebrew and DejaVu are installed | Linux |
 
 ## How it was walked
 

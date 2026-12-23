@@ -801,7 +801,9 @@ impl CosmicTextSystemState {
         let mut renderer = Render::new(sources);
         if loaded_font.slanted && !params.is_emoji {
             // A quarter across for each unit up, as Skia slants a face for Chromium.
-            renderer.transform(Some(swash::zeno::Transform::new(1.0, 0.0, 0.25, 1.0, 0.0, 0.0)));
+            renderer.transform(Some(swash::zeno::Transform::new(
+                1.0, 0.0, 0.25, 1.0, 0.0, 0.0,
+            )));
         }
         if loaded_font.bolder && !params.is_emoji {
             // As much as Skia thickens a face for Chromium: a 24th of its size up to 9px, a 32nd from 36px, and
@@ -1019,7 +1021,9 @@ impl CosmicTextSystemState {
                     .weight(Weight::NORMAL)
                     .stretch(Stretch::Normal)
                     .style(Style::Normal);
-                let clusters = emoji.iter().filter(|at| at.start < run_end && at.end > offs);
+                let clusters = emoji
+                    .iter()
+                    .filter(|at| at.start < run_end && at.end > offs);
                 for at in clusters {
                     attrs_list.add_span(at.start.max(offs)..at.end.min(run_end), &attrs);
                 }
@@ -1084,8 +1088,19 @@ impl CosmicTextSystemState {
         for glyph in &layout.glyphs {
             let mut font_id = FontId(glyph.metadata);
             let mut loaded_font = self.loaded_font(font_id);
-            if loaded_font.font.id() != glyph.font_id {
-                match self.stand_in(font_id, glyph.font_id) {
+            // Another face than was asked for, or one of the fonts asked for after the first.
+            if loaded_font.font.id() != glyph.font_id
+                || !font_runs.iter().any(|run| run.font_id == font_id)
+            {
+                // The font of the words it is among: a family of their list is known by its first face, whatever
+                // that face's weight and slant are.
+                let mut end = 0;
+                let words = font_runs.iter().find(|run| {
+                    end += run.len;
+                    glyph.start < end
+                });
+                let words = words.map_or(font_id, |run| run.font_id);
+                match self.stand_in(words, glyph.font_id) {
                     std::result::Result::Ok(resolved_id) => {
                         font_id = resolved_id;
                         loaded_font = self.loaded_font(font_id);
@@ -1452,9 +1467,8 @@ fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
 /// The clusters of a text that are drawn as emoji (UTS #51): a flag, a keycap, what a variation selector asks to be one,
 /// and what is one unless it is asked not to be.
 fn emoji_clusters(text: &str) -> Vec<Range<usize>> {
-    let may = |letter: char| {
-        matches!(letter, '\u{20e3}' | '\u{fe0f}') || is_emoji_by_itself(letter)
-    };
+    let may =
+        |letter: char| matches!(letter, '\u{20e3}' | '\u{fe0f}') || is_emoji_by_itself(letter);
     if text.is_ascii() || !text.chars().any(may) {
         return Vec::new();
     }
@@ -1851,16 +1865,40 @@ mod tests {
     }
 
     #[test]
+    fn a_fallback_is_drawn_as_the_words_it_is_among() -> Result<()> {
+        let text_system = text_system()?;
+        text_system.add_fonts(vec![Cow::Borrowed(LILEX)])?;
+        let glyph_font = |style: gpui::FontStyle| -> Result<bool> {
+            let mut font = gpui::font("IBM Plex Sans");
+            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec!["Lilex".into()]));
+            font.style = style;
+            let font_id = text_system.font_id(&font)?;
+            // A sign only Lilex has.
+            let text = "a\u{e0b0}";
+            let runs = [FontRun {
+                len: text.len(),
+                font_id,
+            }];
+            let line = text_system.layout_line(text, gpui::px(14.), &runs);
+            let state = text_system.0.read();
+            let last = line.runs.last().context("a run")?;
+            let loaded = state.loaded_font(last.font_id);
+            assert_ne!(loaded.font.id(), state.loaded_font(font_id).font.id());
+            Ok(loaded.slanted)
+        };
+        assert!(!glyph_font(gpui::FontStyle::Normal)?);
+        assert!(glyph_font(gpui::FontStyle::Italic)?);
+        Ok(())
+    }
+
+    #[test]
     fn emoji_are_the_clusters_drawn_as_one() {
         let found = |text: &'static str| -> Vec<&'static str> {
             let clusters = emoji_clusters(text).into_iter();
             clusters.map(|at| &text[at]).collect()
         };
         // What is one by itself, and what a selector or a keycap makes one; a flag is two letters.
-        assert_eq!(
-            found("a🇭🇺b 1️⃣ ❤️ 👩🏽‍💻 ✅."),
-            ["🇭🇺", "1️⃣", "❤️", "👩🏽‍💻", "✅"]
-        );
+        assert_eq!(found("a🇭🇺b 1️⃣ ❤️ 👩🏽‍💻 ✅."), ["🇭🇺", "1️⃣", "❤️", "👩🏽‍💻", "✅"]);
         // What is a sign unless it is asked to be one, one asked not to be, and words.
         assert!(found("❤ ☎ ✔ ™ → ✅\u{fe0e} 1 #").is_empty());
         assert!(found("plain, “quoted” — 日本語 हिन्दी").is_empty());
