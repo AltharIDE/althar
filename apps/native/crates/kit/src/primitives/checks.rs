@@ -190,19 +190,21 @@ impl RenderOnce for Checks {
                     )
                 });
             let detail = check.detail.map(|detail| {
+                let title = detail.clone();
                 let ink = match state {
                     CheckState::Running => theme.live,
                     CheckState::Held => theme.signal,
                     CheckState::Failed => theme.danger,
                     _ => theme.t_3,
                 };
-                div()
+                let detail = div()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_size(px(11.5))
                     .text_color(colour(ink))
-                    .child(detail)
+                    .child(detail);
+                crate::css::titled::titled(detail, (row_id.clone(), "detail").into(), &title)
             });
             div()
                 .id(row_id.clone())

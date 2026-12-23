@@ -426,7 +426,12 @@ impl RenderOnce for ArtifactPicture {
         let caption = el(&STYLES, "caption")
             .tag("figcaption")
             .child(icon(IconName::Boards, 13.))
-            .child(el(&STYLES, "title").tag("span").text(props.title.clone()))
+            .child(
+                el(&STYLES, "title")
+                    .tag("span")
+                    .attr("title", props.title.clone())
+                    .text(props.title.clone()),
+            )
             .child(match standing(&props) {
                 Standing::Live(said) => el(&STYLES, "live")
                     .tag("span")

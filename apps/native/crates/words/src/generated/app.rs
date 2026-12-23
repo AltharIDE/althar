@@ -9389,11 +9389,19 @@ pub struct AppProjectsAutomationWords {
     pub(crate) minutes: fn(f64) -> String,
     pub unknown_schedule: &'static str,
     pub unknown_schedule_note: &'static str,
-    /// The When menu's events, under what they happen to.
-    pub event_groups: AppProjectsAutomationWordsEventGroups,
-    /// The When menu's last event: an issue labelled, its label asked for once picked.
-    pub labelled: &'static str,
-    /// The times the When menu offers.
+    /// What starts it, picked first: a time, or what something happens to. Read on with one of `presets` or `events`.
+    pub starts: AppProjectsAutomationWordsStarts,
+    /// What happens to it, by its kind (`AutomationEvent`), read after what it happens to: A pull request · opens.
+    pub events: AppProjectsAutomationWordsEvents,
+    /// What a filter reads, by its field (`FilterField`).
+    pub fields: AppProjectsAutomationWordsFields,
+    /// How it compares, by its match (`FilterMatch`), read between the two: Title · contains · fix.
+    pub matches: AppProjectsAutomationWordsMatches,
+    /// In place of a pattern not written yet: one as an example.
+    pub pattern: &'static str,
+    /// A pattern that doesn't read as one.
+    pub bad_pattern: &'static str,
+    /// The times it offers.
     pub presets: AppProjectsAutomationWordsPresets,
     /// New automations filled in, for the person to change or keep: each prompt is theirs once taken.
     pub starters: AppProjectsAutomationWordsStarters,
@@ -9456,17 +9464,69 @@ impl AppProjectsAutomationWords {
     }
 }
 
-/// The When menu's events, under what they happen to.
+/// What starts it, picked first: a time, or what something happens to. Read on with one of `presets` or `events`.
 ///
-/// `app.projects.automationWords.eventGroups`
+/// `app.projects.automationWords.starts`
 #[derive(Clone, Copy)]
-pub struct AppProjectsAutomationWordsEventGroups {
+pub struct AppProjectsAutomationWordsStarts {
+    pub time: &'static str,
     pub pull_request: &'static str,
     pub branch: &'static str,
     pub issue: &'static str,
 }
 
-/// The times the When menu offers.
+/// What happens to it, by its kind (`AutomationEvent`), read after what it happens to: A pull request · opens.
+///
+/// `app.projects.automationWords.events`
+#[derive(Clone, Copy)]
+pub struct AppProjectsAutomationWordsEvents {
+    pub pull_request_opened: &'static str,
+    pub review_requested: &'static str,
+    pub pull_request_pushed: &'static str,
+    pub checks_failed: &'static str,
+    pub pull_request_conflicted: &'static str,
+    pub pull_request_approved: &'static str,
+    pub changes_requested: &'static str,
+    pub pull_request_commented: &'static str,
+    pub mentioned: &'static str,
+    pub pull_request_merged: &'static str,
+    pub pull_request_closed: &'static str,
+    pub branch_pushed: &'static str,
+    pub branch_checks_failed: &'static str,
+    pub issue_opened: &'static str,
+    pub issue_assigned: &'static str,
+    /// Its label follows.
+    pub issue_labeled: &'static str,
+}
+
+/// What a filter reads, by its field (`FilterField`).
+///
+/// `app.projects.automationWords.fields`
+#[derive(Clone, Copy)]
+pub struct AppProjectsAutomationWordsFields {
+    pub title: &'static str,
+    pub author: &'static str,
+    pub source: &'static str,
+    pub target: &'static str,
+    pub check: &'static str,
+    pub comment: &'static str,
+    pub commenter: &'static str,
+    pub label: &'static str,
+}
+
+/// How it compares, by its match (`FilterMatch`), read between the two: Title · contains · fix.
+///
+/// `app.projects.automationWords.matches`
+#[derive(Clone, Copy)]
+pub struct AppProjectsAutomationWordsMatches {
+    pub contains: &'static str,
+    pub excludes: &'static str,
+    pub is: &'static str,
+    pub is_not: &'static str,
+    pub matches: &'static str,
+}
+
+/// The times it offers.
 ///
 /// `app.projects.automationWords.presets`
 #[derive(Clone, Copy)]

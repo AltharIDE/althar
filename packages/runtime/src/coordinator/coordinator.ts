@@ -2606,7 +2606,12 @@ export class Coordinator extends Context.Service<
         Effect.gen(function* () {
           const asked =
             when.on !== undefined
-              ? { every: when.on, ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}) }
+              ? {
+                  every: when.on,
+                  ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}),
+                  ...(when.on === 'issueLabeled' && when.label_match !== undefined ? { match: when.label_match } : {}),
+                  ...(when.only === undefined || when.only.length === 0 ? {} : { only: when.only }),
+                }
               : when.every_hour_at !== undefined
                 ? { every: 'hour', minute: when.every_hour_at }
                 : {
@@ -2619,7 +2624,7 @@ export class Coordinator extends Context.Service<
               () =>
                 new ToolRefused({
                   message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, or as on, an event (on issueLabeled with its label).',
+                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, or as on, an event (on issueLabeled with its label), narrowed with only by what that event has.',
                 }),
             ),
           )

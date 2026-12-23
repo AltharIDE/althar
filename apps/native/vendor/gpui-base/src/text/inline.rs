@@ -2786,7 +2786,7 @@ pub(super) mod test_draw {
 }
 
 #[cfg(test)]
-pub(super) mod test_fonts {
+pub(crate) mod test_fonts {
     use gpui::{
         Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontWeight, GlyphId, LineLayout,
         Pixels, PlatformTextSystem, RenderGlyphParams, ShapedGlyph, ShapedRun, Size,

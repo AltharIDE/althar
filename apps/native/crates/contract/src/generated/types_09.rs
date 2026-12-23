@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, WorkerFile to WriteTerminalPayload.
+//! The wire's types, UserMessageItemInputState to WriteTerminalPayload.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,108 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+literals! {
+    /// Part of `UserMessageItem`, as the wire has it.
+    pub enum UserMessageItemInputState {
+        Queued = "queued",
+        Delivered = "delivered",
+        Superseded = "superseded",
+        Withdrawn = "withdrawn",
+    }
+}
+
+/// What `WatchFrom` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct WatchFromPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deltas: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<ObjectsWanted>,
+    pub positions: FeedPositions,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `WatchLive` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct WatchLivePayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deltas: Option<bool>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// What `Watch` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct WatchPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deltas: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<ObjectsWanted>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `Weekday`.
+pub type Weekday = i64;
+
+/// What `WorkToward` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct WorkTowardPayload {
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    pub toward: Option<String>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `WorkerCapacity`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkerCapacity {
+    pub architecture: WorkerCapacityArchitecture,
+    #[serde(rename = "cpuCores")]
+    pub cpu_cores: i64,
+    #[serde(rename = "cpuPercent", default, skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<i64>,
+    #[serde(rename = "freeDiskMib")]
+    pub free_disk_mib: i64,
+    #[serde(rename = "freeMemoryMib")]
+    pub free_memory_mib: i64,
+    pub platform: WorkerCapacityPlatform,
+    #[serde(rename = "totalMemoryMib", default, skip_serializing_if = "Option::is_none")]
+    pub total_memory_mib: Option<i64>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `WorkerCapacity`, as the wire has it.
+    pub enum WorkerCapacityArchitecture {
+        X64 = "x64",
+        Arm64 = "arm64",
+    }
+}
+
+literals! {
+    /// Part of `WorkerCapacity`, as the wire has it.
+    pub enum WorkerCapacityPlatform {
+        Linux = "linux",
+        Macos = "macos",
+        Windows = "windows",
+    }
+}
 
 /// The contract's `WorkerFile`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
