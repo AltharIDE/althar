@@ -158,6 +158,22 @@ struct Recorder {
     again: u64,
     /// The items drawn on as they leave their list ([`Recorder::left`]).
     leaving: HashSet<Key>,
+    /// What the page said at the last sample ([`said`]), and whether it said something else at the one before.
+    page: Option<u64>,
+    altered: bool,
+}
+
+/// What the page says, whatever moves on it: its elements, with their classes and attributes, and its words. The web's
+/// window stays open while any of it changes between two samples.
+fn said(published: &Published) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for one in &published.dom {
+        (&one.tag, &one.classes, &one.attrs, &one.text).hash(&mut hasher);
+    }
+    for line in &published.lines {
+        line.text.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 impl Recorder {
@@ -165,8 +181,12 @@ impl Recorder {
         sample_time(self.samples.len())
     }
 
+    /// How long until the next sample is due: none is once the window has ended, though a play goes on.
     fn until_sample(&self) -> Duration {
-        Duration::from_millis(self.next_sample()).saturating_sub(self.now)
+        match self.next_sample() {
+            due if due > CAP => Duration::MAX,
+            due => Duration::from_millis(due).saturating_sub(self.now),
+        }
     }
 
     /// Draws a frame and reads it as the next sample.
@@ -204,6 +224,8 @@ impl Recorder {
             }
         }
         self.samples.push((at, read));
+        let page = said(published);
+        self.altered = self.page.replace(page) != Some(page);
         Ok(())
     }
 
@@ -423,7 +445,7 @@ impl Recorder {
         drawn
     }
 
-    /// Whether the last two samples read the same, with nothing asking for a frame.
+    /// Whether the last two samples read the same, the page saying the same in both, with nothing asking for a frame.
     fn still(&self) -> bool {
         match self.samples.as_slice() {
             // What loops for ever never settles, as on the web, which waits only for the rest: a turn that ends is
@@ -447,7 +469,7 @@ impl Recorder {
                         })
                         .collect()
                 };
-                self.asked == 0 && settling(&one.1) == settling(&two.1)
+                self.asked == 0 && !self.altered && settling(&one.1) == settling(&two.1)
             }
             _ => false,
         }
@@ -463,12 +485,10 @@ fn part_keys(published: &Published) -> Vec<Key> {
         (above, own).hash(&mut hasher);
         Key::Kept(hasher.finish())
     }
-    let mut named: HashMap<&str, usize> = HashMap::new();
     let mut within: HashMap<(Option<Key>, &str), usize> = HashMap::new();
+    let mut placed: HashMap<(u64, &str), usize> = HashMap::new();
     let mut keys: Vec<Key> = Vec::with_capacity(published.parts.len());
     for part in &published.parts {
-        let count = named.entry(part.name).or_default();
-        *count += 1;
         // A part is recorded after what it was drawn in, so its parent's key is made already.
         let above = match part.above {
             Some(observe::Above::Node(at)) => {
@@ -488,10 +508,12 @@ fn part_keys(published: &Published) -> Vec<Key> {
                     nth => kept(above, (part.name, nth)),
                 }
             }
-            (None, _) => Key::Part(match *count {
-                1 => part.name.to_owned(),
-                nth => format!("{}#{nth}", part.name),
-            }),
+            // One a component names is told from another of its name by the ids it is drawn under.
+            (None, _) => {
+                let nth = placed.entry((part.place, part.name)).or_default();
+                *nth += 1;
+                kept(None, (part.place, part.name, *nth))
+            }
         };
         keys.push(key);
     }
@@ -680,6 +702,8 @@ pub fn capture(
         gone: HashSet::new(),
         again: 0,
         leaving: Default::default(),
+        page: None,
+        altered: false,
     };
     // The trigger: the story's first frame, sampled once its play has done what it does before it waits.
     let mut tree = Tree::new(cx, window);
@@ -1557,6 +1581,8 @@ mod tests {
             gone: Default::default(),
             again: 0,
             leaving: Default::default(),
+            page: None,
+            altered: false,
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
@@ -1614,6 +1640,8 @@ mod tests {
             gone: Default::default(),
             again: 0,
             leaving: Default::default(),
+            page: None,
+            altered: false,
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));
