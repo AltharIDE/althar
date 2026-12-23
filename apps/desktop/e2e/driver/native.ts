@@ -133,10 +133,18 @@ const socketOn = async (path: string, child: ChildProcess, log: string): Promise
     if (performance.now() > by) throw new Error(`The native app serves no driver: build it with --features test-hooks; ${await wrote(log)}`)
     await sleep(50)
   }
-  const socket: Socket = await new Promise((resolve, reject) => {
-    const one = createConnection(path, () => resolve(one))
-    one.once('error', reject)
-  })
+  const connected = () =>
+    new Promise<Socket>((resolve, reject) => {
+      const one = createConnection(path, () => resolve(one))
+      one.once('error', reject)
+    })
+  // It is there a moment before the app listens on it, and refuses until then.
+  const refused = async (error: NodeJS.ErrnoException): Promise<Socket> => {
+    if (error.code !== 'ECONNREFUSED' || performance.now() > by) throw error
+    await sleep(50)
+    return connected().catch(refused)
+  }
+  const socket = await connected().catch(refused)
   return { answers: socket, asks: socket, close: () => socket.destroy() }
 }
 
