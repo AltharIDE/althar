@@ -537,6 +537,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     put on whole pixels under a scale too, up to half a pixel off and grown to a whole size, so its strokes were dimmer
     than Chromium's (`Window::drawn_bounds` and `without_paint_scale` let the kit's own drawings do the same). And what a
     faded box holds at a `z-index` was painted after the box's fade had ended, whole.
+118. **A list's wheel goes as far as it says** (`gpui`), over items never measured too: each stands as tall as the
+    scrollbar's guess (patch 74), where it stood as nothing, and one long turn up a thread stopped a screen on.
 119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
     before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
     nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
