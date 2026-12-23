@@ -115,5 +115,31 @@
     "saying": ["native has a *"],
     "reason": "An artifact's page is a view of its own over Electron's window, so what is in it (its pages, its boards, its zoom) isn't in the window's tree; native draws and reads it in the window",
     "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*+w1280",
+    "component": "AboutPage",
+    "area": {
+      "x": 990,
+      "y": 385,
+      "width": 100,
+      "height": 85
+    },
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "threshold": 1,
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*+w880",
+    "component": "AboutPage",
+    "area": {
+      "x": 720,
+      "y": 385,
+      "width": 100,
+      "height": 85
+    },
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "threshold": 1,
+    "by": "native-p3-engine-paint"
   }
 ]
