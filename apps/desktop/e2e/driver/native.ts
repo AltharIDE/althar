@@ -43,6 +43,7 @@ import {
   attributeOf,
   boundsOf,
   contentOf,
+  coverOf,
   type Element,
   type Found,
   keystroke,
@@ -541,7 +542,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         }
         const seen = async () => {
           const { found, tree: now } = await one(steps, true, timeout)
-          return { box: boundsOf(found), shows: middleShows(now, found) }
+          const box = boundsOf(found)
+          const cover = coverOf(now, found, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+          return { box, cover, shows: middleShows(now, found), tall: now.height }
         }
         for (let tries = 1; ; tries++) {
           await shown()
@@ -555,7 +558,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
             at = next
           }
           // What it is in may have moved it under something as it came to rest, as a thread still settling does: again.
-          if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2 }
+          const middle = { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2 }
+          if ((at.shows && at.cover === undefined) || tries === TRIES) return middle
+          // Out from under what floats over it, as Playwright scrolls what is covered: clear of it, away from the window's
+          // edge it is at.
+          if (at.cover !== undefined) {
+            const { y, height } = at.cover
+            const by = y + height / 2 > at.tall / 2 ? y - CLEAR - middle.y : y + height + CLEAR - middle.y
+            await ask(`scroll ${at.box.x + CLEAR} ${middle.y} 0 ${by} pixels`)
+          }
         }
       }
       const click = async (options?: { readonly timeout?: number; readonly trial?: boolean }) => {

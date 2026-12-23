@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { contentOf, inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
+import { contentOf, coverOf, inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
 
 /*
  * What the specs' driver reads of the native window: its text comes line by line as it was painted, a sentence's own words
@@ -194,5 +194,39 @@ describe('what a part that scrolls holds', () => {
     }
     const tree: Tree = { width: 800, height: 600, scale: 1, appearance: 'light', reducedMotion: false, elements: [element], texts }
     expect(contentOf(tree, { element })).toBe('npm run dev line 1 line 2 line 3')
+  })
+})
+
+describe('what floats over a part of the native window', () => {
+  const part = (path: ReadonlyArray<string>, from: number, to: number, y: number, height: number, width = 400) => ({
+    path,
+    role: 'button',
+    label: path.at(-1)!,
+    value: null,
+    description: null,
+    placeholder: null,
+    bounds: { x: 0, y, width, height },
+    visible: true,
+    from,
+    to,
+  })
+  const open = part(['thread', 'card', 'open'], 3, 4, 500, 40)
+  const at = { x: 200, y: 520 }
+  const covered = (...others: ReadonlyArray<ReturnType<typeof part>>) => {
+    const elements = [open, ...others]
+    const tree: Tree = { width: 400, height: 600, scale: 1, appearance: 'light', reducedMotion: false, elements, texts: [] }
+    return coverOf(tree, { element: open }, at)
+  }
+
+  it('is the button drawn over its middle, after it', () => {
+    const latest = part(['face', 'latest'], 5, 6, 510, 30)
+    expect(covered(latest)).toEqual(latest.bounds)
+  })
+
+  it('is nothing drawn before it, beside its middle, in it or round it', () => {
+    expect(covered(part(['page'], 0, 1, 0, 600))).toBeUndefined()
+    expect(covered(part(['face', 'latest'], 5, 6, 530, 30))).toBeUndefined()
+    expect(covered(part(['thread', 'card', 'open', 'mark'], 4, 4, 510, 20))).toBeUndefined()
+    expect(covered(part(['thread', 'card'], 4, 5, 480, 80))).toBeUndefined()
   })
 })
