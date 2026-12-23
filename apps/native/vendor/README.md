@@ -533,7 +533,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     than Chromium's.
 117. **An icon in a scaled box is where the scale puts it, and what fades holds what stacks in it** (`gpui`). An icon was
     put on whole pixels under a scale too, up to half a pixel off and grown to a whole size, so its strokes were dimmer
-    than Chromium's. And what a faded box holds at a `z-index` was painted after the box's fade had ended, whole.
+    than Chromium's (`Window::drawn_bounds` and `without_paint_scale` let the kit's own drawings do the same). And what a
+    faded box holds at a `z-index` was painted after the box's fade had ended, whole.
 
 ### What the patches don't do yet
 

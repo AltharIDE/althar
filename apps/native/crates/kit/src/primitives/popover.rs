@@ -383,8 +383,10 @@ impl RenderOnce for Popover {
                 kept.left.take()
             });
             // Unless a press put it elsewhere as the panel went, as Radix's still hears a press outside then.
-            let moved = kept.read(cx).moved_on
-                || (window.focused(cx)).is_some_and(|now| Some(&now) != left.as_ref());
+            let moved = match window.focused(cx) {
+                Some(now) => Some(&now) != left.as_ref(),
+                None => kept.read(cx).moved_on,
+            };
             // Left for a dialog that is still to open, which has the focus then, it is the dialog that gives it back.
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
             if wanted {

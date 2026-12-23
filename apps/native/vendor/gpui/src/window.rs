@@ -6214,6 +6214,20 @@ impl Window {
         result
     }
 
+    /// Where a box painted at `bounds` now is drawn, in device pixels: between them where a scale puts it there.
+    pub fn drawn_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+        self.painted_bounds(bounds)
+    }
+
+    /// Paints `f` where it says in the window, whatever scale is around it ([`Self::with_paint_scale`]): for what is
+    /// drawn by its [`Self::drawn_bounds`] already.
+    pub fn without_paint_scale<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let scaled = std::mem::take(&mut self.paint_scale);
+        let result = f(self);
+        self.paint_scale = scaled;
+        result
+    }
+
     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
     /// paints ([`Self::snap_bounds`]), and, where they're scaled, then drawn where the scale
     /// puts them, edges antialiased, as Chromium draws a transformed layer.
@@ -13973,6 +13987,42 @@ mod tests {
         cx.simulate_window_scale_factor_change(window.into(), 1.);
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
+    }
+
+    /// An icon in a scaled box is as large as the scale makes it and where it puts it, not put on whole pixels again.
+    #[gpui::test]
+    fn test_a_scaled_icon_is_where_the_scale_puts_it(cx: &mut TestAppContext) {
+        const ICON: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><path d='M0 0h16v16z'/></svg>";
+        let window = cx.add_window(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                if window.scale_factor() != 1. {
+                    return;
+                }
+                let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
+                let mut places = Vec::new();
+                window.with_paint_scale(0.97, bounds.origin, |window| {
+                    places.push(window.drawn_bounds(bounds));
+                    window.without_paint_scale(|window| places.push(window.drawn_bounds(bounds)));
+                });
+                let widths = places.iter().map(|place| place.size.width.0);
+                assert_eq!(widths.collect::<Vec<_>>(), [16. * 0.97, 16.]);
+            }))
+        });
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.invalidator.set_phase(crate::DrawPhase::Paint);
+            let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
+            window.with_paint_scale(0.97, bounds.origin, |window| {
+                let unit = crate::TransformationMatrix::unit();
+                (window.paint_svg(bounds, "icon".into(), Some(ICON), unit, crate::black(), cx))
+                    .unwrap();
+            });
+            window.invalidator.set_phase(crate::DrawPhase::None);
+            let sprite = window.next_frame.scene.monochrome_sprites.last().unwrap();
+            assert_eq!(sprite.bounds.size.width.0, 16. * 0.97);
+        })
+        .unwrap();
     }
 
     /// Its parts, each cut to its own pixels, are together every pixel it touches, and none is drawn twice.

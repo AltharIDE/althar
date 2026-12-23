@@ -1194,7 +1194,7 @@ pub struct Kept {
     pub interacted_outside: bool,
     /// What had focus as it shut.
     pub left: Option<FocusHandle>,
-    /// Focus was put elsewhere as it left, and stays there: it isn't given back, wherever focus is by then.
+    /// Focus was put elsewhere as it left: put down since, it isn't given back.
     pub moved_on: bool,
     /// A timer under way: dropped, it is cancelled.
     pub timer: Option<Task<()>>,
