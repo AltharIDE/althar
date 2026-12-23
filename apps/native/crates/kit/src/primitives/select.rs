@@ -361,6 +361,8 @@ impl RenderOnce for Select {
                 select_kept.update(cx, |kept, _| {
                     kept.press = None;
                 });
+                super::overlay::drop_focus(&content_focus, window, cx);
+                super::overlay::gives_back(Some(&trigger_focus), window);
                 let was = window.focused(cx);
                 select_kept.update(cx, |kept, _| kept.giving_back = Some(was));
             }
@@ -466,6 +468,7 @@ impl RenderOnce for Select {
         if (shown || !pop.shown)
             && let Some(was) = select_kept.update(cx, |kept, _| kept.giving_back.take())
         {
+            super::overlay::gives_back(None, window);
             let now = window.focused(cx);
             let since = now.is_some() && now != was;
             if !shown && !since && self.return_focus.as_ref().is_none_or(|back| back(cx)) {
