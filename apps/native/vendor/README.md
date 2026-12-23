@@ -505,6 +505,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
+115. **A press on X11 shows at once where the window rested** (`gpui_platform_linux`). Frames there come from a timer of
+    ours, so a press waited half a beat on average for no display's sake. A key pressed, or a button let go, brings the next
+    frame forward where the last was shown a beat ago or more, and the ones after beat from there: no two are nearer than
+    they were, and a press let go of before a frame showed it down has one.
 
 ### What the patches don't do yet
 

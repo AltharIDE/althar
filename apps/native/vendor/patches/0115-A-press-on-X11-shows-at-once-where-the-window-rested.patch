@@ -1,0 +1,270 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 10:03:25 +0000
+Subject: [PATCH] A press on X11 shows at once where the window rested
+
+Frames there come from a timer of ours, which beats whether or not anything
+changed, so a press waited half a beat on average for no display's sake. A key
+pressed, or a button let go, brings the next frame forward to a millisecond
+after it, once what it asked for is done, where the last frame was shown a beat
+ago or more; the ones after beat from there. So no two frames are nearer than
+they were, and a press let go of before a frame showed it down has one. Not as
+a button goes down: a frame for that would hold back what letting go does.
+---
+ gpui_platform_linux/src/linux/x11/client.rs | 121 +++++++++++++++++++-
+ gpui_platform_linux/src/linux/x11/window.rs |  10 ++
+ 2 files changed, 128 insertions(+), 3 deletions(-)
+
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index c4c3612..98cd4bc 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -122,9 +122,30 @@ enum RefreshState {
+     PeriodicRefresh {
+         refresh_rate: Duration,
+         event_loop_token: RegistrationToken,
++        /// When its next frame is, where a press brought it forward.
++        sooner: Option<Instant>,
+     },
+ }
+ 
++/// How long after a press its frame is, brought forward: what the press asks for is done by then, a few turns of the event
++/// loop away, and shows in it.
++const AFTER_A_PRESS: Duration = Duration::from_millis(1);
++
++/// When a window's next frame is, for a press heard `now`: brought forward where the last was shown a whole beat ago, as what
++/// beats is a timer of ours and no display waits for it. None where it stays: a frame was shown less than a beat ago, or one
++/// was brought forward already and is still to come, so no two are nearer than they were, and a press let go of at once
++/// has one.
++fn brought_forward(
++    now: Instant,
++    shown: Option<Instant>,
++    sooner: Option<Instant>,
++    beat: Duration,
++) -> Option<Instant> {
++    let rested = shown.is_none_or(|shown| now.saturating_duration_since(shown) >= beat);
++    let waits = sooner.is_some_and(|sooner| sooner >= now);
++    (rested && !waits).then(|| now + AFTER_A_PRESS)
++}
++
+ #[derive(Debug)]
+ #[non_exhaustive]
+ pub enum EventHandlerError {
+@@ -887,6 +908,37 @@ impl X11Client {
+             .map(|window_reference| window_reference.window.clone())
+     }
+ 
++    /// A key was pressed in a window, or a button let go: its next frame comes as soon as it can ([`brought_forward`]), and
++    /// the ones after beat from there. Not as a button goes down: what it does waits for it to be let go, and a frame for the
++    /// one would hold back the other's.
++    fn show_sooner(&self, x_window: xproto::Window) {
++        let mut state = self.0.borrow_mut();
++        let Some(window) = state.windows.get(&x_window) else {
++            return;
++        };
++        let Some(RefreshState::PeriodicRefresh {
++            refresh_rate,
++            event_loop_token,
++            sooner,
++        }) = &window.refresh_state
++        else {
++            return;
++        };
++        let (beat, token) = (*refresh_rate, *event_loop_token);
++        let Some(at) = brought_forward(Instant::now(), window.window.shown(), *sooner, beat) else {
++            return;
++        };
++        state.loop_handle.remove(token);
++        let event_loop_token = state.start_refresh_loop(x_window, beat, at);
++        if let Some(window) = state.windows.get_mut(&x_window) {
++            window.refresh_state = Some(RefreshState::PeriodicRefresh {
++                refresh_rate: beat,
++                event_loop_token,
++                sooner: Some(at),
++            });
++        }
++    }
++
+     fn handle_event(&self, event: Event) -> Option<()> {
+         match event {
+             Event::UnmapNotify(event) => {
+@@ -1216,6 +1268,7 @@ impl X11Client {
+                     is_held: false,
+                     prefer_character_input: false,
+                 }));
++                self.show_sooner(event.event);
+             }
+             Event::KeyRelease(event) => {
+                 let window = self.get_window(event.event)?;
+@@ -1338,6 +1391,7 @@ impl X11Client {
+                             modifiers,
+                             click_count,
+                         }));
++                        self.show_sooner(event.event);
+                     }
+                     Some(ButtonOrScroll::Scroll(_)) => {}
+                     None => {}
+@@ -1990,19 +2044,22 @@ impl X11ClientState {
+                 Some(RefreshState::PeriodicRefresh {
+                     refresh_rate,
+                     event_loop_token,
++                    ..
+                 }),
+             ) => {
+                 self.loop_handle.remove(event_loop_token);
+                 window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
+             }
+             (true, Some(RefreshState::Hidden { refresh_rate })) => {
+-                let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
++                let event_loop_token =
++                    self.start_refresh_loop(x_window, refresh_rate, Instant::now());
+                 let Some(window_ref) = self.windows.get_mut(&x_window) else {
+                     return;
+                 };
+                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
+                     refresh_rate,
+                     event_loop_token,
++                    sooner: None,
+                 });
+             }
+             (true, None) => {
+@@ -2042,13 +2099,15 @@ impl X11ClientState {
+                     }
+                 };
+ 
+-                let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
++                let event_loop_token =
++                    self.start_refresh_loop(x_window, refresh_rate, Instant::now());
+                 let Some(window_ref) = self.windows.get_mut(&x_window) else {
+                     return;
+                 };
+                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
+                     refresh_rate,
+                     event_loop_token,
++                    sooner: None,
+                 });
+             }
+         }
+@@ -2059,9 +2118,10 @@ impl X11ClientState {
+         &self,
+         x_window: xproto::Window,
+         refresh_rate: Duration,
++        first: Instant,
+     ) -> RegistrationToken {
+         self.loop_handle
+-            .insert_source(calloop::timer::Timer::immediate(), {
++            .insert_source(calloop::timer::Timer::from_deadline(first), {
+                 let this = self.this.clone();
+                 move |mut instant, (), _| {
+                     let Some(client) = this.get_client() else {
+@@ -2907,6 +2967,61 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
+ mod tests {
+     use super::*;
+ 
++    /// When the frames of a window are shown, in ms, that something changes in as each of `downs` and `ups` comes, those that
++    /// bring a frame forward, as [`X11Client::show_sooner`] and the loop have them; or as they were, with none brought forward.
++    fn shown(downs: &[u64], ups: &[u64], forward: bool) -> Vec<u64> {
++        const BEAT: u64 = 16;
++        let began = Instant::now();
++        let at = |ms: u64| began + Duration::from_millis(ms);
++        let (mut next, mut sooner, mut frames, mut changed) = (0, None, Vec::new(), false);
++        for now in 0..2_000 {
++            if now >= next {
++                if std::mem::take(&mut changed) {
++                    frames.push(now);
++                }
++                next = now + BEAT;
++            }
++            changed |= downs.contains(&now) || ups.contains(&now);
++            if ups.contains(&now) {
++                let last = frames.last().map(|ms| at(*ms));
++                let beat = Duration::from_millis(BEAT);
++                if forward && let Some(first) = brought_forward(at(now), last, sooner, beat) {
++                    sooner = Some(first);
++                    next = first.duration_since(began).as_millis() as u64;
++                }
++            }
++        }
++        frames
++    }
++
++    #[test]
++    fn a_press_shows_at_once_with_no_more_frames_than_there_were_however_many_come() {
++        // A key, or a button let go.
++        assert_eq!(shown(&[], &[105], true), [106]);
++        assert_eq!(shown(&[], &[105], false), [112]);
++        // A button down and let go before a frame has shown it down: one, for both.
++        for up in 105..112 {
++            assert_eq!(shown(&[105], &[up], true), [up + 1]);
++        }
++        // Whenever it is let go, it has no more frames than it had, and shows no later.
++        for up in 105..300 {
++            let (sooner, before) = (shown(&[105], &[up], true), shown(&[105], &[up], false));
++            assert!(sooner.len() <= before.len(), "let go at {up}: {sooner:?}");
++            assert!(sooner.last() <= before.last(), "let go at {up}: {sooner:?}");
++        }
++        // A key held, and presses faster than any hand's: never nearer each other than a beat, so no more than one for each.
++        for every in [1, 3, 7, 10, 16, 17, 33, 40] {
++            let presses: Vec<u64> = (100..1_900).step_by(every).collect();
++            let (sooner, before) = (shown(&[], &presses, true), shown(&[], &presses, false));
++            assert!(
++                sooner.windows(2).all(|two| two[1] - two[0] >= 16),
++                "every {every} ms: {sooner:?}"
++            );
++            // The first is sooner, and so one more can fit before the last.
++            assert!(sooner.len() <= before.len() + 1, "every {every} ms");
++        }
++    }
++
+     fn test_keymap(layouts: &str) -> xkbc::Keymap {
+         test_keymap_with_variant(layouts, "")
+     }
+diff --git a/gpui_platform_linux/src/linux/x11/window.rs b/gpui_platform_linux/src/linux/x11/window.rs
+index 09e4301..098f257 100644
+--- a/gpui_platform_linux/src/linux/x11/window.rs
++++ b/gpui_platform_linux/src/linux/x11/window.rs
+@@ -30,6 +30,7 @@ use x11rb::{
+ 
+ use std::{
+     cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
++    time::Instant,
+ };
+ 
+ use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+@@ -286,6 +287,8 @@ pub struct X11WindowState {
+     visibility: WindowVisibility,
+     hovered: bool,
+     force_render_after_recovery: bool,
++    /// When it last showed a frame.
++    shown: Option<Instant>,
+     fullscreen: bool,
+     client_side_decorations_supported: bool,
+     decorations: WindowDecorations,
+@@ -851,6 +854,7 @@ impl X11WindowState {
+                 visibility: WindowVisibility::Hidden,
+                 hovered: false,
+                 force_render_after_recovery: false,
++                shown: None,
+                 fullscreen: false,
+                 maximized_vertical: false,
+                 maximized_horizontal: false,
+@@ -1217,6 +1221,11 @@ impl X11WindowStatePtr {
+         }
+     }
+ 
++    /// When it last showed a frame.
++    pub fn shown(&self) -> Option<Instant> {
++        self.state.borrow().shown
++    }
++
+     pub fn handle_input(&self, input: PlatformInput) {
+         if self.is_blocked() {
+             return;
+@@ -1816,6 +1825,7 @@ impl PlatformWindow for X11Window {
+         }
+ 
+         renderer.draw(scene);
++        inner.shown = Some(Instant::now());
+ 
+         if renderer.needs_redraw() {
+             inner.force_render_after_recovery = true;
