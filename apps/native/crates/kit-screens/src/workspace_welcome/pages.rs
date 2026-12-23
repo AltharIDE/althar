@@ -177,6 +177,7 @@ impl WorkspaceWelcome {
         let note = match &need.state {
             NeedState::SignedOut { command } if self.does.sign_in.is_none() => note
                 .attr("data-code", "true")
+                .attr("title", command.clone())
                 .child(
                     el(&STYLES, "needState")
                         .tag("span")
@@ -184,7 +185,7 @@ impl WorkspaceWelcome {
                 )
                 .child(El::new().tag("code").text(command.clone())),
             _ => match need.said(t) {
-                Some(said) => note.text(said),
+                Some(said) => note.attr("title", said.clone()).text(said),
                 None => note,
             },
         };

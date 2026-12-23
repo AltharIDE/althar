@@ -23,6 +23,7 @@ use super::model::TaskModel;
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::kit::commented_lines;
 use crate::shared::files::address::FileAsked;
+use crate::shared::files::own_app::{OwnApp, viewed_in};
 use crate::shared::files::viewing::{Versions, file_viewer, shows};
 use crate::shared::tasks::is_generated;
 use crate::shared::words::ago;
@@ -222,16 +223,30 @@ pub fn editor_line(changes: &Changes, path: &str) -> Option<i64> {
 /// Opens a file a markdown page links to that isn't in the change, in the person's editor.
 pub type OpenPath = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
+/// Where its files open outside Althar.
+#[derive(Default)]
+pub struct OpensIn {
+    /// The button for the person's editor, and what opens a file in it.
+    pub actions: Option<AnyElement>,
+    pub open: Option<OpenPath>,
+    /// The app each kind of file has, where they are on this computer.
+    pub own_app: Option<Rc<OwnApp>>,
+}
+
 /// What the task changed, over its window, while it is open.
 pub fn changes(
     head: &ThreadSnapshot,
     model: &Rc<TaskModel>,
     refused: &[String],
     now: Timestamp,
-    actions: Option<AnyElement>,
-    open: Option<OpenPath>,
+    opens_in: OpensIn,
     image: Option<DrawImage<FileImage>>,
 ) -> Option<ChangeView> {
+    let OpensIn {
+        actions,
+        open,
+        own_app,
+    } = opens_in;
     let changes = model.changes();
     changes.look(head);
     if !changes.is_open() {
@@ -303,6 +318,9 @@ pub fn changes(
             path: path.to_owned(),
             ..FileAsked::default()
         };
+        // One it deleted is there no more for its app to open.
+        let in_app = viewed_in(own_app.as_ref(), &file.path)
+            .filter(|_| file.status != ChangedFileStatus::Deleted);
         let versions = Versions {
             file: (file.status != ChangedFileStatus::Deleted).then(|| FileAsked {
                 version: Some(format!("{}:{}:{version}", file.add, file.del)),
@@ -314,10 +332,11 @@ pub fn changes(
                     ..asked(file.from.as_ref().unwrap_or(&file.path))
                 }
             }),
-            unopened: false,
+            unopened: in_app.as_ref().is_some_and(|app| app.unopened),
         };
         let id = SharedString::from(format!("changed-file:{}", file.path));
-        Some(file_viewer(id, &workspace, versions, window, cx))
+        let opens = in_app.map(|app| app.opens);
+        Some(file_viewer(id, &workspace, versions, opens, window, cx))
     });
     if let Some(actions) = actions {
         view = view.actions(actions);
