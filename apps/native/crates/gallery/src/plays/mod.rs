@@ -154,20 +154,24 @@ pub fn play(
     }
 }
 
-/// As [`play`], in a host of the caller's: the motion capture's, which samples the window as the play goes. How it
-/// went, where the story has one.
+/// As [`play`], in a host of the caller's: the motion capture's, which samples the window as the play goes, up to the
+/// step it `stopped` at when it was first played. How it went, where the story has one.
 pub fn play_in<H: Host>(
     story: &Story,
     drawing: &Drawing,
     root: Rc<Cell<Option<Bounds<Pixels>>>>,
     host: H,
     viewport: Size<Pixels>,
+    stopped: Option<usize>,
 ) -> Result<Option<Played>> {
     let viewport = Bounds::new(Default::default(), viewport);
     let driver =
         Driver::new(host, drawing, root, viewport).read_at(crate::capture::held(&story.id));
     Ok(match script_of(story)? {
-        Some(script) => Some(driver.play(&script)?.0),
+        Some(mut script) => {
+            script.steps.truncate(stopped.unwrap_or(usize::MAX));
+            Some(driver.play(&script)?.0)
+        }
         // With none, Storybook lets it complete all the same, and puts focus down.
         None => {
             driver.finish()?;
