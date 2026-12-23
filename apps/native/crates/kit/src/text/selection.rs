@@ -276,7 +276,8 @@ impl Selection {
         root
     }
 
-    /// The words selected, plain, as they are copied: a line for each paragraph.
+    /// The words selected, plain, as a browser copies them: a line for each block, and a blank one after a paragraph or
+    /// a heading.
     pub fn text(&self) -> String {
         let mut text = String::new();
         let mut last: Option<usize> = None;
@@ -291,7 +292,12 @@ impl Selection {
             let apart =
                 last.is_some_and(|last| last != leaf.run && !self.in_line(last, leaf.run, &holds));
             if apart {
-                text.push('\n');
+                let left = last.is_some_and(|last| {
+                    let of = &self.runs[last].pick.of;
+                    let tag = of.tree.node(of.node).tag.as_ref();
+                    matches!(tag, "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+                });
+                text.push_str(if left { "\n\n" } else { "\n" });
             }
             let words = self.runs[leaf.run].layout.text();
             text.push_str(words.get(leaf.range.clone()).unwrap_or_default());
