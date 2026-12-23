@@ -90,6 +90,12 @@ fn quit_if_done() {
 /// How long the helper, told to end, waits for its pages to close and their cookies to be kept.
 const ENDS: i64 = 3_000;
 
+wrap_completion_callback! {
+    struct Forgot;
+
+    impl CompletionCallback {}
+}
+
 wrap_task! {
     struct End;
 
@@ -355,6 +361,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         ToHelper::Resize { page, .. }
         | ToHelper::Navigate { page, .. }
         | ToHelper::Move { page, .. }
+        | ToHelper::ForgetSignIns { page }
         | ToHelper::Working { page, .. }
         | ToHelper::Mouse { page, .. }
         | ToHelper::Accessible { page, .. }
@@ -438,6 +445,7 @@ fn handle(message: ToHelper) {
                 fell: Mutex::new(None),
                 ways: Mutex::new(ways),
                 sent: Mutex::new(None),
+                moved: AtomicBool::new(false),
                 working: AtomicBool::new(false),
                 setting_out: Mutex::default(),
                 stands_at: Mutex::default(),
@@ -489,12 +497,21 @@ fn handle(message: ToHelper) {
                 frame.load_url(Some(&text(&url)));
             }
         }),
-        ToHelper::Move { page, to } => with_page(page, |browser, _| match to.as_str() {
-            "back" => browser.go_back(),
-            "forward" => browser.go_forward(),
-            "reload" => browser.reload(),
-            "stop" => browser.stop_load(),
-            _ => {}
+        ToHelper::Move { page, to } => with_page(page, |browser, shared| {
+            shared.moved.store(to != "stop", Ordering::SeqCst);
+            match to.as_str() {
+                "back" => browser.go_back(),
+                "forward" => browser.go_forward(),
+                "reload" => browser.reload(),
+                "stop" => browser.stop_load(),
+                _ => {}
+            }
+        }),
+        ToHelper::ForgetSignIns { page } => with_page(page, |browser, _| {
+            if let Some(context) = browser.host().and_then(|host| host.request_context()) {
+                // CEF calls back whatever it is given, none too.
+                context.clear_http_auth_credentials(Some(&mut Forgot::new()));
+            }
         }),
         ToHelper::Mouse {
             page,

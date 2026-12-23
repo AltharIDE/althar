@@ -250,6 +250,17 @@ impl Render for Preview {
             self.title = said.to_owned();
             window.set_window_title(&self.title);
         }
-        div().size_full().bg(white()).children(self.page.clone())
+        let Some(page) = self.page.clone() else {
+            return div()
+                .size_full()
+                .bg(white())
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .text_size(px(13.))
+                .child(pages::no_engine());
+        };
+        div().size_full().bg(white()).child(page)
     }
 }
