@@ -489,7 +489,10 @@ impl Css {
         let extra = &mut self.extra;
         match name {
             "display" => self.display = None,
-            "position" => (self.position, self.extra.positioned) = (None, None),
+            "position" => {
+                self.position = None;
+                (self.extra.positioned, self.extra.sticky) = (None, None);
+            }
             "inset" => self.inset = [None; 4],
             "top" | "right" | "bottom" | "left" => {
                 self.inset[side(name).unwrap_or(0)] = None;
@@ -758,6 +761,7 @@ impl Css {
                     _ => return false,
                 });
                 self.extra.positioned = Some(said != Some("static"));
+                self.extra.sticky = Some(said == Some("sticky"));
             }
             "top" | "right" | "bottom" | "left" => {
                 let side = ["top", "right", "bottom", "left"]
@@ -1623,7 +1627,11 @@ impl Css {
         if let Some(position) = self.position {
             style.position = Some(position);
         }
-        let [top, right, bottom, left] = self.inset;
+        // Of a box that sticks, they say how far it is kept in, not where it is laid out.
+        let [top, right, bottom, left] = match self.extra.sticky {
+            Some(true) => [None; 4],
+            _ => self.inset,
+        };
         let inset = &mut style.inset;
         for (slot, len) in [
             (&mut inset.top, top),
@@ -1826,6 +1834,12 @@ impl Css {
             (x, Overflow::Visible) if contains(x) => (x, Overflow::Scroll),
             ways => ways,
         })
+    }
+
+    /// Whether it is a scroll container, which `hidden` makes one too and `clip` doesn't.
+    pub fn scrolls_inside(&self) -> bool {
+        let contains = |way| matches!(way, Overflow::Hidden | Overflow::Scroll);
+        (self.overflows()).is_some_and(|(x, y)| contains(x) || contains(y))
     }
 
     /// The line under its words, of a font `em` px, `offset` being its `text-underline-offset` in px, its own or
