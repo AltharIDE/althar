@@ -27,7 +27,7 @@ installed, opened, updated and removed (`native-package`, all three). Nobody has
 What a person loses or meets, first; each line has its row below.
 
 1. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
-2. A photo in HEIC on a Mac; mp4 with H.264, which the engine lacks.
+2. mp4 with H.264, which the engine lacks.
 3. A report made with no runtime names no agents.
 4. The window's slow frames, the processes that stopped and half the startup marks aren't in `main.log`, and a process
    other than the runtime that dies isn't reported.
@@ -47,7 +47,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- |
 | `boot.ts` | 1 | 0 | 0 | 1 |
 | `main.ts` | 20 | 3 | 2 | 3 |
-| `windows` | 38 | 3 | 1 | 4 |
+| `windows` | 39 | 3 | 0 | 4 |
 | `quit` | 8 | 0 | 0 | 0 |
 | `attention` | 16 | 2 | 0 | 0 |
 | `edge` | 13 | 3 | 1 | 2 |
@@ -63,10 +63,10 @@ none of the cookies the Electron app kept for pages.
 | `logs` | 1 | 0 | 0 | 0 |
 | `places` | 17 | 7 | 1 | 0 |
 | `preferences` | 7 | 2 | 0 | 0 |
-| `report` | 9 | 3 | 0 | 0 |
+| `report` | 10 | 2 | 0 | 0 |
 | `system` | 10 | 3 | 2 | 2 |
 | `updates` | 7 | 1 | 0 | 0 |
-| all | 405 | 72 | 18 | 33 |
+| all | 413 | 66 | 16 | 33 |
 
 ## boot.ts
 
@@ -124,7 +124,7 @@ none of the cookies the Electron app kept for pages.
 | Dress decided once for the run, sent again as the desktop changes | yes |  | app/src/chrome.rs:60-68; app/src/main.rs:733-756 | chrome.rs tests; e2e window | Linux, in the app |
 | System accent followed | yes |  | shell/src/windows/accent.rs; app/src/main.rs:742 | accent.rs, window_accent.rs | its unit tests: Linux, macOS, Windows |
 | Pictures and files served to the window, resized copies | yes | pictures only read; files not audited | app/src/pictures.rs; crates/web viewer | e2e shownPictures, sentPictures, files | Linux, in the app |
-| HEIC decoded to JPEG for the viewer | no | no HEIC/HEIF decoder found in the app, shell or manifests; the extension is only classed as a photo. (Belongs to files/, confirm there) | none found | none |  |
+| HEIC decoded to JPEG for the viewer | yes | as the row under `files` | none found |  |  |
 | A workspace's window takes the asking window's place, the other parked; back; apart 28 px down-right; latest pick wins; already shown → brought forward | yes | one OS window with a Frame of views | app/src/windows.rs:499-690; shell/src/windows/places.rs | places.rs, 15 tests; e2e homesManage, workspaces | Linux, in the app |
 | On a project, or New project with a picked folder, once loaded | yes |  | app/src/windows.rs:702-747 | new_project_wsl_folder.rs | its unit tests: Linux, macOS, Windows |
 | Maximized/full-screen told to the page; a Mac's bar keeps no room for the lights in full screen | yes |  | window/src/views/chrome.rs:21-60 | e2e window, fullScreen | Linux, in the app |
@@ -913,7 +913,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | no | no converter anywhere. On a Mac shown_as_on (window/src/shared/files/shown.rs:67) still offers the photo; the raw HEIC goes to the viewer page as octet-stream (viewer.rs:88), so it cannot be drawn |  | window/tests/files_viewer.rs tests only the address `as=jpeg`; e2e none |  |
+| HEIC/HEIF photo made a JPEG with /usr/bin/sips, 20 s, 64 MB (mac) | yes |  |  | places/heic.rs, a real photo on a Mac among them | its unit tests on Linux, with a stand-in for sips; the Mac’s not run yet |
 | elsewhere a photo opens in its own app (win/linux) | yes |  | window/src/shared/files/shown.rs:67; own_app.rs | files_viewer.rs | its unit tests: Linux, macOS, Windows |
 
 ### files/serveFile.ts
@@ -1217,7 +1217,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Opens from Help and from what went wrong, one a window; closed with its window | partly | One for the whole app (REPORTS_FROM = 0); `window_gone` (mod.rs:332) never called, so a report outlives a closed window | shell/report/mod.rs:220; app/window_host.rs:872 | wt:around; ut:report/mod.rs; report.spec | Linux, in the app |
-| Screenshot of the asking window before the dialog (linux (window choice: all)) | partly | None on Wayland, nor on X11 with no compositor; takes the active, else first window, not the one that asked; waits 300 ms | app/window_host.rs:873-879; app/picture.rs | ut:app/picture.rs; report.spec | Linux, in the app |
+| Screenshot of the asking window before the dialog (linux (window choice: all)) | yes | the window in front, else the first, rather than the one that asked; after 300 ms | app/window_host.rs:873-879; app/picture.rs | report.spec (its picture on X11, with no compositor) | Linux, in the app, on X11; not on Wayland |
 | PNG over 3.5 MB goes as JPEG (Worker takes 4 MB); preview at 720 px | yes | its preview is as large as what goes | app/window_host.rs:346 | window_host.rs | its unit tests on Linux alone since |
 | 96 KB of main, runtime, agents logs; runtime facts within 8 s; install id | yes |  | shell/report/mod.rs:159 | ut:report/mod.rs; report.spec | Linux, in the app |
 | System named as people do ("macOS 26.5", "Windows 10.0.…") (mac, win) | yes |  | shell/services.rs:171 | none | nowhere |

@@ -24,7 +24,9 @@ pub use image_cache::*;
 pub use img::*;
 pub use list::*;
 pub use scaled::*;
-pub(crate) use scrollbars::{gutter as scrollbar_gutter, reserve as reserve_scrollbars};
+pub(crate) use scrollbars::{
+    ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
+};
 pub use scrollbars::{
     ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver, scrollbars_over,
 };
