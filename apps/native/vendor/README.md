@@ -19,6 +19,8 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
 | `gpui_renderer_d3d11` | 0.3.0 | the same, `crates/gpui_renderer_d3d11` | Apache-2.0 |
 | `taffy` | 0.16.1 | [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) | MIT |
+| `accesskit_atspi_common` | 0.19.1 | [AccessKit/accesskit](https://github.com/AccessKit/accesskit), `platforms/atspi-common` | MIT OR Apache-2.0 |
+| `accesskit_macos` | 0.26.3 | the same, `platforms/macos` | MIT OR Apache-2.0 |
 
 The commit is the one each `.crate` names in its `.cargo_vcs_info.json`. Each crate keeps its licence files.
 
@@ -527,9 +529,37 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
     where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
     row is in the overdraw; past it they go, as a page's do.
+116. **A box with a border or round corners covers its share of its outermost pixels** (`gpui`, `gpui_renderer_wgpu`,
+    `gpui_platform_apple`, `gpui_renderer_d3d11`), where a scale leaves it between them. It and the strips it is drawn in
+    are over the whole pixels it touches; one whose middle was outside it was left out, and a border there was thinner
+    than Chromium's.
+117. **An icon in a scaled box is where the scale puts it, and what fades holds what stacks in it** (`gpui`). An icon was
+    put on whole pixels under a scale too, up to half a pixel off and grown to a whole size, so its strokes were dimmer
+    than Chromium's (`Window::drawn_bounds` and `without_paint_scale` let the kit's own drawings do the same). And what a
+    faded box holds at a `z-index` was painted after the box's fade had ended, whole.
+118. **A list's wheel goes as far as it says** (`gpui`), over items never measured too: each stands as tall as the
+    scrollbar's guess (patch 74), where it stood as nothing, and one long turn up a thread stopped a screen on.
 119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
     before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
     nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
+121. **What a scale moves says where it shows** (`gpui`, `gpui-base`). A node's box, that of its words and what the tests
+    read of both were where it is laid out: a card drawn at nine tenths told a screen reader of a box it isn't in, and
+    was pressed for it there.
+122. **What assistive technology is told: all of a control on Linux and a Mac, and the page again once a dialog closes**
+    (`accesskit_atspi_common`, `accesskit_macos`, `gpui`). AccessKit's tree has what opens, what is open, where one is and
+    a heading's level, and its Windows adapter says it; these two left it out, in their latest releases too (0.21.2,
+    0.27.3). Each is said as Chromium says it on that system; and a Mac's heading has the role VoiceOver knows one by,
+    `AXHeading`, where it had `Heading`. And with a part of a frame drawn from the last one (a patch above), the page kept
+    behind a modal dialog named nodes the system had let go of once it closed, which AccessKit panics on: the app went
+    with a screen reader on. A tree a dialog covers part of, or that says which option a field is on, is read whole, as is
+    the one after. Words with no id are known by their view, so a part drawn alone gives them the ids they had. For a test
+    (`test-support` only), `Window::read_accessibility_tree` gives the tree as it is now, and from then on, as where a
+    screen reader runs.
+124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
+    worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
+125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
+    container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
+    with the others where the web's keeps the most a tab may take.
 
 ### What the patches don't do yet
 

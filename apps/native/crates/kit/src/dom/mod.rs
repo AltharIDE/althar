@@ -7,6 +7,7 @@
 //!   scroller shows it if need be ([`focus_quietly::reveal_in_scroller`]). GPUI's focus scrolls nothing of itself, so
 //!   only the reveal is the helper's.
 //! - [`refocus`] (`refocus.ts`): focus given back to a button once what replaced it closes, where it went with it.
+//! - [`in_front`] (`z-index`): what is drawn over what comes after it, and read before it.
 //! - [`on_screen`] (`onScreen.ts`): whether a part shows in the window, for clocks that run only while seen, read from
 //!   where it was drawn and the clip it was drawn in, as an `IntersectionObserver` reads it.
 //! - [`unsaid`] (`aria-hidden`): what is drawn and never read.
@@ -42,6 +43,7 @@ pub mod controlled;
 pub mod drag_over;
 pub mod floats;
 pub mod focus_quietly;
+pub mod in_front;
 pub mod on_screen;
 pub mod refocus;
 pub mod rhythm;
@@ -52,6 +54,7 @@ pub mod virtual_thread;
 
 pub use controlled::Controlled;
 pub use focus_quietly::{Block, focus_quietly, reveal_in_scroller};
+pub use in_front::InFront;
 pub use on_screen::{OnScreen, on_screen, shows};
 pub use refocus::refocus;
 pub use rhythm::Rhythm;

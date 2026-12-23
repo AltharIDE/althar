@@ -312,13 +312,14 @@ pub fn connecting_here(
             LinkButton::new((id.clone(), "back"), back)
                 .on_click(move |_, window, cx| on_back(window, cx)),
         )
-        .element(connect_flow(
+        // In a box of its own, which `.here > :last-child` stretches across: the flow itself takes no style from here.
+        .child(El::new().element(connect_flow(
             (id, "flow"),
             model,
             home,
             false,
             ConnectCardAlign::Start,
-        ))
+        )))
 }
 
 fn sheet(id: ElementId) -> Skeleton {

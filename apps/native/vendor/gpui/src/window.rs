@@ -1369,7 +1369,9 @@ impl Frame {
     }
 }
 
-const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
+/// The textures of pictures a window shows no more that it keeps, to show them again without sending them to the graphics
+/// card again: a few large ones. Each is kept decoded by whoever holds the picture.
+const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 16 * 1024 * 1024;
 
 struct ResidentImageTile {
     texture_id: AtlasTextureId,
@@ -5374,6 +5376,7 @@ impl Window {
         self.a11y.sync_active_flag();
         let a11y_active_end_of_frame = self.a11y.is_active();
 
+        self.keeping.unsound |= a11y_active_start_of_frame && self.a11y.needs_the_whole();
         let should_send_a11y_update = a11y_active_start_of_frame
             && a11y_active_end_of_frame
             // A tree that isn't true isn't sent: the frame is drawn whole in its place.
@@ -5396,6 +5399,8 @@ impl Window {
                     "Sending a11y tree update: {} nodes",
                     tree_update.nodes.len()
                 );
+                #[cfg(test)]
+                self.a11y.given(&tree_update);
                 self.platform_window.a11y_tree_update(tree_update);
             }
         }
@@ -6214,6 +6219,20 @@ impl Window {
         result
     }
 
+    /// Where a box painted at `bounds` now is drawn, in device pixels: between them where a scale puts it there.
+    pub fn drawn_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+        self.painted_bounds(bounds)
+    }
+
+    /// Paints `f` where it says in the window, whatever scale is around it ([`Self::with_paint_scale`]): for what is
+    /// drawn by its [`Self::drawn_bounds`] already.
+    pub fn without_paint_scale<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let scaled = std::mem::take(&mut self.paint_scale);
+        let result = f(self);
+        self.paint_scale = scaled;
+        result
+    }
+
     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
     /// paints ([`Self::snap_bounds`]), and, where they're scaled, then drawn where the scale
     /// puts them, edges antialiased, as Chromium draws a transformed layer.
@@ -6986,11 +7005,7 @@ impl Window {
             true => quad.bounds,
             false => Self::largest_border_interior(&quad),
         };
-        let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
-        let inside = Bounds::from_corners(
-            inside.origin.map(|edge| whole(edge, f32::ceil)),
-            inside.bottom_right().map(|edge| whole(edge, f32::floor)),
-        );
+        let inside = whole_pixels_in(inside);
         let (wide, tall) = (inside.size.width.0, inside.size.height.0);
         if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
             self.next_frame.scene.insert_primitive(cut);
@@ -7070,17 +7085,23 @@ impl Window {
             return;
         }
 
-        let plain_border = quad.corner_radii == Corners::default()
+        // Edges a scale leaves between pixels cover part of those they fall in, which the quad's own shading works out.
+        let between = !self.paint_scale.is_identity() && every_pixel_of(quad.bounds) != quad.bounds;
+        let plain_border = !between
+            && quad.corner_radii == Corners::default()
             && quad.border_style == BorderStyle::Solid
             && (!has_background || quad.border_color.is_opaque());
 
         // Splitting off the interior leaves only the strips around it for the
         // border and corner shading.
-        let outer_bounds = quad.bounds;
-        let inner_bounds = if plain_border {
-            quad.bounds.extend(quad.border_widths.map(|width| -*width))
+        let (outer_bounds, inner_bounds) = if plain_border {
+            let inner = quad.bounds.extend(quad.border_widths.map(|width| -*width));
+            (quad.bounds, inner)
+        } else if between {
+            let inner = Self::largest_border_interior(&quad);
+            (every_pixel_of(quad.bounds), whole_pixels_in(inner))
         } else {
-            Self::largest_border_interior(&quad)
+            (quad.bounds, Self::largest_border_interior(&quad))
         };
 
         // A plain border's strips can be plain rectangles of the border color.
@@ -7426,9 +7447,13 @@ impl Window {
                 .size
                 .map(|value| ScaledPixels(value.0 as f32 / SMOOTH_SVG_SCALE_FACTOR)),
         };
-        let final_bounds = svg_bounds
-            .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
-            .map_size(|size| size.ceil());
+        // Where a scale puts it, as Chromium draws what is transformed; put on whole pixels otherwise.
+        let final_bounds = match self.paint_scale.is_identity() {
+            true => svg_bounds
+                .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
+                .map_size(|size| size.ceil()),
+            false => bounds,
+        };
 
         let sprite = MonochromeSprite {
             order: 0,
@@ -9779,7 +9804,8 @@ impl Window {
             return;
         }
         let bounds = self.accessible_bounds(bounds);
-        self.a11y.nodes.push_text(text, bounds);
+        let view = self.current_view();
+        self.a11y.nodes.push_text(text, bounds, view);
     }
 
     /// A line drawn at `bounds` between two groups, for assistive technology, as `role="separator"` is.
@@ -9787,11 +9813,15 @@ impl Window {
         if self.a11y.is_active() {
             let mut node = accesskit::Node::new(accesskit::Role::Splitter);
             node.set_bounds(self.accessible_bounds(bounds));
-            self.a11y.nodes.push_part(node);
+            let view = self.current_view();
+            self.a11y.nodes.push_part(node, view);
         }
     }
 
-    fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
+    /// Where what is laid out at `bounds` is, for assistive technology: in the window's device pixels, where the scale it is
+    /// painted at ([`Self::with_paint_scale`]) puts it.
+    pub(crate) fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
+        let bounds = self.paint_scale.map_bounds(bounds);
         let scale = self.scale_factor();
         accesskit::Rect {
             x0: f64::from(bounds.left().0 * scale),
@@ -9841,6 +9871,16 @@ impl Window {
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
+    }
+
+    /// All that assistive technology is given of the window as it is now, for a test that holds it: given from then on, as
+    /// where a screen reader runs.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn read_accessibility_tree(&mut self, cx: &mut App) -> Option<accesskit::TreeUpdate> {
+        self.a11y.activate();
+        self.refresh();
+        self.draw(cx).clear(cx);
+        self.a11y.last_tree()
     }
 
     /// Register a listener for an accessibility action on a specific node.
@@ -10751,6 +10791,15 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
     Bounds::from_corners(
         bounds.origin.map(|edge| whole(edge, f32::floor)),
         bounds.bottom_right().map(|edge| whole(edge, f32::ceil)),
+    )
+}
+
+/// `bounds` less the pixels it covers only part of.
+fn whole_pixels_in(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+    let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
+    Bounds::from_corners(
+        bounds.origin.map(|edge| whole(edge, f32::ceil)),
+        bounds.bottom_right().map(|edge| whole(edge, f32::floor)),
     )
 }
 
@@ -12744,6 +12793,63 @@ mod tests {
         );
     }
 
+    /// A page that stays as it is, a dialog that opens over it, and a part of it that changes by itself.
+    struct Covered {
+        page: Entity<Read>,
+        dialog: Entity<Read>,
+        open: bool,
+    }
+
+    impl Render for Covered {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(self.page.clone().kept())
+                .children(self.open.then(|| self.dialog.clone().kept()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_page_kept_behind_a_dialog_is_given_again_once_the_dialog_closes(cx: &mut TestAppContext) {
+        let (covered, cx) = cx.add_window_view(|_, cx| {
+            let read = |dialog, cx: &mut Context<Covered>| {
+                cx.new(|cx| Read {
+                    dialog,
+                    opened: Rc::default(),
+                    focus: cx.focus_handle(),
+                })
+            };
+            Covered {
+                page: read(false, cx),
+                dialog: read(true, cx),
+                open: false,
+            }
+        });
+        cx.simulate_accessibility_activation();
+        // What the platform has, which is held to be whole as each tree is sent.
+        let has = |cx: &mut crate::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, _| window.a11y.platform_has())
+        };
+        let page = has(cx);
+        assert_eq!(page, 4, "the window, its words and two buttons");
+        for _ in 0..2 {
+            covered.update(cx, |covered, cx| {
+                covered.open = true;
+                cx.notify();
+            });
+            assert_eq!(has(cx), 3, "the window, the dialog and its words");
+            covered.update(cx, |covered, cx| {
+                covered.dialog.update(cx, |_, cx| cx.notify())
+            });
+            assert_eq!(has(cx), 3);
+            covered.update(cx, |covered, cx| {
+                covered.open = false;
+                cx.notify();
+            });
+            assert_eq!(has(cx), page);
+        }
+    }
+
     #[gpui::test]
     fn callback_queued_during_a_frame_requests_a_follow_up(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| Empty);
@@ -13952,6 +14058,103 @@ mod tests {
                             "{drawn:?}, not {chromium}"
                         );
                     }
+                }
+            }))
+        });
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+    }
+
+    /// What is in a scaled box is where it shows for assistive technology too, and is pressed there.
+    #[gpui::test]
+    fn test_a_scaled_node_says_where_it_shows(cx: &mut TestAppContext) {
+        struct Scaled;
+        impl Render for Scaled {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let button = div()
+                    .id("button")
+                    .role(crate::Role::Button)
+                    .w(px(100.))
+                    .h(px(40.));
+                div().child(crate::scaled(div().w(px(100.)).child(button), 0.5))
+            }
+        }
+        let (_, cx) = cx.add_window_view(|_, _| Scaled);
+        cx.simulate_accessibility_activation();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let shown = Bounds::new(point(px(25.), px(10.)), size(px(50.), px(20.)));
+            let bounds: Vec<_> = window.a11y.node_bounds.values().copied().collect();
+            assert!(bounds.contains(&shown), "{bounds:?}");
+        });
+    }
+
+    /// An icon in a scaled box is as large as the scale makes it and where it puts it, not put on whole pixels again.
+    #[gpui::test]
+    fn test_a_scaled_icon_is_where_the_scale_puts_it(cx: &mut TestAppContext) {
+        const ICON: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><path d='M0 0h16v16z'/></svg>";
+        let window = cx.add_window(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                if window.scale_factor() != 1. {
+                    return;
+                }
+                let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
+                let mut places = Vec::new();
+                window.with_paint_scale(0.97, bounds.origin, |window| {
+                    places.push(window.drawn_bounds(bounds));
+                    window.without_paint_scale(|window| places.push(window.drawn_bounds(bounds)));
+                });
+                let widths = places.iter().map(|place| place.size.width.0);
+                assert_eq!(widths.collect::<Vec<_>>(), [16. * 0.97, 16.]);
+            }))
+        });
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.invalidator.set_phase(crate::DrawPhase::Paint);
+            let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
+            window.with_paint_scale(0.97, bounds.origin, |window| {
+                let unit = crate::TransformationMatrix::unit();
+                (window.paint_svg(bounds, "icon".into(), Some(ICON), unit, crate::black(), cx))
+                    .unwrap();
+            });
+            window.invalidator.set_phase(crate::DrawPhase::None);
+            let sprite = window.next_frame.scene.monochrome_sprites.last().unwrap();
+            assert_eq!(sprite.bounds.size.width.0, 16. * 0.97);
+        })
+        .unwrap();
+    }
+
+    /// Its parts, each cut to its own pixels, are together every pixel it touches, and none is drawn twice.
+    #[gpui::test]
+    fn test_a_scaled_border_is_drawn_on_every_pixel_it_touches(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                if window.scale_factor() != 1. {
+                    return;
+                }
+                for radius in [0., 6.] {
+                    let bounds = Bounds::new(point(px(10.), px(20.)), size(px(60.), px(50.)));
+                    window.next_frame.scene.clear();
+                    window.with_paint_scale(0.93, bounds.center(), |window| {
+                        let quad =
+                            crate::outline(bounds, crate::black(), crate::BorderStyle::Solid);
+                        window.paint_quad(quad.background(crate::white()).corner_radii(px(radius)));
+                    });
+                    let quads = &window.next_frame.scene.quads;
+                    let whole = super::every_pixel_of(quads[0].bounds);
+                    let mut drawn = 0;
+                    for (x, y) in (0..80).flat_map(|x| (0..80).map(move |y| (x, y))) {
+                        let middle = point(x as f32 + 0.5, y as f32 + 0.5).map(ScaledPixels);
+                        let parts = (quads.iter())
+                            .filter(|quad| quad.content_mask.bounds.contains(&middle))
+                            .count();
+                        assert_eq!(parts, usize::from(whole.contains(&middle)), "{x}, {y}");
+                        drawn += parts;
+                    }
+                    assert!(drawn > 0);
                 }
             }))
         });

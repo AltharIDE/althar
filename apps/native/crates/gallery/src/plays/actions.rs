@@ -333,6 +333,10 @@ impl<H: Host> Driver<'_, H> {
         // Scrolled back where it was, unless the press itself scrolled it.
         for Scrolled { scroller, was, set } in shown {
             let page = self.page()?;
+            // What took the focus stays in view, as a browser scrolls to what it focuses.
+            if targets::focused(page, element) {
+                break;
+            }
             let now = targets::scroll_of(page, scroller).map(|(far, _)| far);
             if now == Some(set) {
                 self.op(Op::ScrollTo(Held::Dom(scroller), was))?;

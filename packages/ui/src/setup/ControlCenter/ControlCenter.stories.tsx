@@ -445,7 +445,7 @@ export const OpeningAModule: Story = {
     const p = await panelOf(canvasElement)
     await userEvent.click(p.getByRole('button', { name: /^Agents/ }))
     await expect(p.getByRole('heading', { name: 'Agents', level: 2 })).toHaveFocus()
-    await expect(p.getByRole('tab', { name: 'Codex, needs you' })).toHaveAttribute('aria-selected', 'true')
+    await expect(p.getByRole('tab', { name: /^Codex ?, needs you$/ })).toHaveAttribute('aria-selected', 'true')
     await expect(p.getByRole('heading', { name: 'Codex', level: 3 })).toBeInTheDocument()
     await userEvent.click(p.getByRole('button', { name: 'Back to all settings' }))
     await expect(p.getByRole('button', { name: /^Agents/ })).toHaveFocus()

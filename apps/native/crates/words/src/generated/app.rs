@@ -8957,12 +8957,16 @@ pub struct AppProjectsPageViewEngine {
     pub disk: &'static str,
     pub start: &'static str,
     pub(crate) downloading: fn(f64) -> String,
-    pub unpacking: &'static str,
+    pub(crate) unpacking: fn(f64) -> String,
 }
 impl AppProjectsPageViewEngine {
-    /// Where something waits for it the first time, how much of it has come, from 0 to 100; then, all of it here, its unpacking.
+    /// Where something waits for it the first time, how much of it has come, from 0 to 100; then, all of it here, how much is unpacked.
     pub fn downloading(&self, percent: f64) -> String {
         crate::js::Whole::whole((self.downloading)(percent))
+    }
+
+    pub fn unpacking(&self, percent: f64) -> String {
+        crate::js::Whole::whole((self.unpacking)(percent))
     }
 }
 

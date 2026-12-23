@@ -10,6 +10,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Instant,
 };
 
 use althar_kit::{
@@ -34,6 +35,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
+
+use crate::settings_nav::NavFocuses;
 
 static STYLES: Module = Module::new("setup/ControlCenter/ControlCenter.module.css");
 
@@ -105,7 +108,11 @@ fn remembered(
     cx: &mut App,
 ) -> (gpui_kit::FocusHandle, Option<Press>) {
     let opened = provided::<Opening>();
-    let focus = focus_handle(id, window, cx);
+    // In a nav whose sections are each a page of their own, what is pressed goes with its page: the next page's has it.
+    let focus = match provided::<NavFocuses>() {
+        Some(focuses) => focuses.of(&format!("open {title}").into(), cx),
+        None => focus_handle(id, window, cx),
+    };
     if let Some(opened) = &opened
         && opened.take(title)
     {
@@ -244,8 +251,26 @@ impl RenderOnce for ControlCenter {
         }
         let width = folded(sub(&self.id, "width"), self.width, window, cx);
         let height = height.get().map(f32::round);
+        // The width of the frame before this one, which its place is still for.
+        let frames = window
+            .use_keyed_state((self.id.clone(), "placed"), cx, |_, _| {
+                Rc::new(Cell::new(None::<(Instant, f32, f32)>))
+            })
+            .read(cx)
+            .clone();
+        let now = cx.background_executor().now();
+        let before = match frames.get() {
+            Some((at, _, before)) if at == now => before,
+            Some((_, drawn, _)) => drawn,
+            None => width,
+        };
+        frames.set(Some((now, width, before)));
         // `.panel`'s own `open`: from a point 24px in from its right edge, 6px above its place.
-        let popover = self.popover.width(width).entrance(24., -6.);
+        let popover = self
+            .popover
+            .width(self.width)
+            .drawn_width(width, before)
+            .entrance(24., -6.);
         el(&STYLES, "panel").styling(popover.child(Provide::new(opened, {
             // Named as the web's motion names it, by its class: its height glides to what the panel holds.
             let mut fit = el(&STYLES, "fit")
