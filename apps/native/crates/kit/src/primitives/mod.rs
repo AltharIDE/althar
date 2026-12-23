@@ -125,7 +125,7 @@ pub use provide::{Provide, provided, providing};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
 pub use reveal::{Reveal, Revealed};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};
-pub use select::{Select, SelectOption, SelectProps, SelectVariant};
+pub use select::{GivesWidthUp, Select, SelectOption, SelectProps, SelectVariant};
 pub use side_panel::{SidePanel, SidePanelBody, SidePanelTitle};
 pub use skeleton::{Skeleton, SkeletonShape, Width};
 pub use spinner::{Spinner, SpinnerProps, SpinnerSize, SpinnerTone};
