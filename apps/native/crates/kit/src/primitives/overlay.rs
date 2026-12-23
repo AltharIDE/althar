@@ -967,16 +967,18 @@ impl Element for WithOverlay {
             let viewport = window.viewport_size();
             // Outside the story's root, as a portal is: no state forced on it reaches what it holds, nor does what the
             // part that opens it stands in.
-            crate::forced::outside(|| {
-                crate::css::at_the_root(|| {
-                    overlay.layout_as_root(
-                        size(
-                            AvailableSpace::Definite(viewport.width),
-                            AvailableSpace::Definite(viewport.height),
-                        ),
-                        window,
-                        cx,
-                    )
+            super::retheme::outside(cx, |cx| {
+                crate::forced::outside(|| {
+                    crate::css::at_the_root(|| {
+                        overlay.layout_as_root(
+                            size(
+                                AvailableSpace::Definite(viewport.width),
+                                AvailableSpace::Definite(viewport.height),
+                            ),
+                            window,
+                            cx,
+                        )
+                    })
                 })
             });
             window.defer_draw(overlay, Point::default(), self.priority, None);

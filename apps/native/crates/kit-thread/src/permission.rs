@@ -1424,29 +1424,24 @@ impl RenderOnce for Permissions {
             t,
         }
         .render(window, cx);
-        // The web stacks them by `z-index`: the card over the first peek, over the second. The engine draws no
-        // `z-index`, so they are made in that order, the furthest first, each peek with the name the web's order
-        // gives it and the opacity `.peek + .peek` gives the second.
+        // The card over the first peek, over the second, by `z-index`.
         let mut stack = el(&STYLES, "stack")
             .id(named(&id, "stack-box"))
-            .style("padding-bottom", format!("{}px", peeks * 7));
-        for k in (0..2).rev() {
-            let mut peek = el(&STYLES, "peek")
-                .id(named(&id, format!("peek-{k}")))
-                .tag("i")
-                .attr("aria-hidden", "true")
-                .style("bottom", format!("{}px", peeks.saturating_sub(k + 1) * 7))
-                .style("left", format!("{}px", 10 * (k + 1)))
-                .style("right", format!("{}px", 10 * (k + 1)));
-            peek = match k >= peeks {
-                // `opacity: 0 !important`, over any it is given.
-                true => peek.class(&STYLES, "gone"),
-                false => peek.style("opacity", if k == 0 { "1" } else { "0.7" }),
-            };
-            let name = if k == 0 { "peek" } else { "peek#2" };
-            stack = stack.element(peek.into_any_element().part(name));
+            .style("padding-bottom", format!("{}px", peeks * 7))
+            .element(card);
+        for k in 0..2 {
+            let gone = k >= peeks;
+            stack = stack.child(
+                el(&STYLES, if gone { "peek gone" } else { "peek" })
+                    .tag("i")
+                    .id(named(&id, format!("peek-{k}")))
+                    .attr("aria-hidden", "true")
+                    .style("bottom", format!("{}px", peeks.saturating_sub(k + 1) * 7))
+                    .style("left", format!("{}px", 10 * (k + 1)))
+                    .style("right", format!("{}px", 10 * (k + 1)))
+                    .style("z-index", (2 - k).to_string()),
+            );
         }
-        let stack = stack.element(card);
         stack.into_any_element().part("stack").into_any_element()
     }
 }
@@ -2208,6 +2203,27 @@ mod tests {
             assert!(form(cx));
             settle(cx);
             assert!(content(cx).contains(&t().stack_done(3., 0.)));
+        }
+
+        /// The cards behind fade out together as all are allowed.
+        #[test]
+        fn fades_both_cards_behind_as_all_are_allowed() {
+            let mut app = app();
+            let cx = stacked(&mut app, requests(), &Each::default(), None);
+            let behind = |cx: &mut gpui_kit::VisualTestContext| -> Vec<(&'static str, f32)> {
+                (cx.update(|window, _| althar_kit::observe::parts(window))
+                    .iter())
+                .filter(|part| part.name.starts_with("peek"))
+                .map(|part| (part.name, part.opacity))
+                .collect()
+            };
+            assert_eq!(behind(cx), [("peek", 1.), ("peek", 0.7)]);
+            let all = cx.update(|_, _| t().allow_all(3.));
+            press(Role::Button, &all, cx);
+            after(Duration::from_millis(90), cx);
+            let going = behind(cx);
+            assert_eq!(going.len(), 2);
+            assert!(going.iter().all(|(_, at)| *at < 0.2), "{going:?}");
         }
 
         /// Each answer brings the next card, Allow all answers what is left, and Undo starts the stack again.
