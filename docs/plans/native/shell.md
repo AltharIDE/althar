@@ -52,7 +52,7 @@ release on the person's own folders, updated into the native package by its own 
 - Text zoom, to the nearest step: 120% becomes 125%. It was lost until 23 December. Spec.
 - Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
   `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
-  in the native app as the same device, on Linux with a real keyring.
+  in the native app as the same device, on Linux and Windows with their own keyrings, on CI.
 - Dictation's model, which isn't downloaded again. Spec, with a stand-in for the model.
 
 **Noticed**
@@ -489,7 +489,7 @@ none of the cookies the Electron app kept for pages.
 | pairing code read: origin, workspace id, expiry, relayed; expired refused | yes |  | app/src/elsewhere.rs:479 | WN workspaces_connect; CO https_workspace; pairing.spec | Linux, in the app |
 | device is listed on the workspace under this computer's host name (120 max), at pairing and owner claim (win affected) | yes | on Windows, COMPUTERNAME | app/src/elsewhere.rs:65 | none | nowhere |
 | connect a window: device key for HTTPS; owner key over SSH else socket; "could not start" where the key can't open | yes | one connection per workspace, shared by its windows, not one per window | CE/connections.rs:263,332 | CLI elsewhere_connections (13); workspaces.spec, pairing.spec | Linux, in the app |
-| drop says disconnected and why, screens stay; Reconnect only on the person's press | yes | window isn't reloaded | CE/connections.rs:480,165 | CLI; workspaces.spec, pairing.spec | Linux, in the app |
+| drop says disconnected and why, screens stay; Reconnect only on the person’s press, and a refused one says why over the whole window | yes | window isn't reloaded | CE/connections.rs:480,165 | CLI; workspaces.spec, pairing.spec | Linux, in the app |
 | relay names said by the workspace are kept, validated, for next time | yes |  | CE/connections.rs:441; CE/controller.rs:407; CE/store.rs:457 | CLI "keeps_the_relay_names…", elsewhere_store | its unit tests: Linux, macOS, Windows |
 | security-key page for a permission answer and key enrolment on a paired workspace; one at a time; given up when the connection goes | yes |  | CE/approvals.rs:39,47,58; CT/https.rs:212,240,274 | CLI "answers_a_paired_workspaces_permission…" (a page that doesn't open too); CO https_workspace (2) | its unit tests: Linux, macOS, Windows |
 | permission handlers of a remote window's session, sender/main-frame IPC checks, partitions, 24-process cap, preload ports | not needed | no web page or IPC in the native window; own store per workspace via app/src/windows.rs:329 |  |  |  |
@@ -757,7 +757,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded the first time | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
+| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded once a project is open and the window has rested a minute (never on battery or a metered connection), or at the first need, which says how far it is (app/src/engine_ahead.rs) | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | redirect or in-page link refused where the page was, and said | yes |  | web-helper/src/schemes.rs:373 | live guards test; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | sign-in goes to the person's browser at what was asked for: on a REDIRECT, the address the navigation set out for | yes |  | schemes.rs:405; web-view/src/lib.rs:482 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |

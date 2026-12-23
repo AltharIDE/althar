@@ -1813,7 +1813,10 @@ impl RenderOnce for Composer {
                             notice.around(move |notice| left.leaves(&edge, notice))
                         }))
                     })
-                    .when_some(telling_floats(), El::element);
+                    .when_some(
+                        telling_floats((id.clone(), "telling-floats"), window, cx),
+                        El::element,
+                    );
                 floats.around(move |floats| edge.scope(floats).into_any_element())
             });
 

@@ -138,5 +138,12 @@
     "rules": ["motion"],
     "reason": "The menu fades out beside a row that slides away. The web's placer (Floating UI) follows the row from an IntersectionObserver, so the menu's place is off the row's by up to 8 px, now ahead and now behind, where native's stands by it in every frame; and Radix gives focus back to the grip a frame later than native, once the browser has said the fade ended and the menu is taken out",
     "by": "native-window-home"
+  },
+  {
+    "case": "setup-runnables--list/*@*",
+    "component": "Runnables",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-window-rooms"
   }
 ]

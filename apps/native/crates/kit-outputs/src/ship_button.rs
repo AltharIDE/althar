@@ -755,10 +755,12 @@ impl RenderOnce for ShipButton {
         }
 
         let open = *guide.read(cx);
-        // A consumer's `> *` (`.actions > * { flex: 1 1 0 }`) reaches it through this box, which it fills.
+        // A consumer's `> *` (`.actions > * { flex: 1 1 0 }`) reaches it through this box, which it fills, as wide as the
+        // module has it (`width: 100%`).
         let mut shown = El::new()
             .style("display", "flex")
             .style("flex-direction", "column")
+            .style("width", "100%")
             .element(split);
         if open {
             let off = guide.clone();

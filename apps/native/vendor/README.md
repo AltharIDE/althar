@@ -533,13 +533,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     (`accesskit_atspi_common`, `accesskit_macos`). AccessKit's tree has all of it and its Windows adapter says it; these
     two left it out, in their latest releases too (0.21.2, 0.27.3). Each is said as Chromium says it on that system; and
     a Mac's heading has the role VoiceOver knows one by, `AXHeading`, where it had `Heading`.
-118. **A test reads the tree assistive technology is given** (`gpui`, `test-support` only).
-    `Window::read_accessibility_tree` gives it as it is now, and from then on, as where a screen reader runs.
-119. **What a dialog covered is given again once it closes, and words are known by the view that draws them** (`gpui`). With
+118. **What a dialog covered is given again once it closes, and words are known by the view that draws them** (`gpui`). With
     a part of a frame drawn from the last one (a patch above), the page kept behind a modal dialog named nodes the system
     had let go of once it closed, which AccessKit panics on: the app went with a screen reader on. A tree a dialog covers
     part of, or that says which option a field is on, is read whole, as is the one after. And words with no id are known by
-    their view, so a part drawn alone gives them the ids they had.
+    their view, so a part drawn alone gives them the ids they had. For a test (`test-support` only),
+    `Window::read_accessibility_tree` gives the tree as it is now, and from then on, as where a screen reader runs.
+119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
+    before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
+    nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
+124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
+    worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
 
 ### What the patches don't do yet
 
@@ -597,7 +601,7 @@ python3 apps/native/vendor/vendor.py --check               # fails where the tre
 Moving the pin is the same, with the new versions and checksums in `vendor.py`. The first build after a change to
 GPUI rebuilds everything that uses it, several minutes.
 
-GPUI's own tests run on the vendored crate from a scratch workspace that has it as a member, with Zed's
-`assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf` and `assets/fonts/lilex/Lilex-Regular.ttf` three folders above
-its `src` (its svg renderer's tests include them):
-`cargo test --release -p gpui --features test-support --lib`.
+GPUI's own tests, and Taffy's, run on the vendored crates by `python3 apps/native/vendor/tests/run.py`, which puts them
+in a workspace of their own with the two fonts of Zed's that they read (`tests/fonts`, under the SIL Open Font License,
+in nothing that ships); `run.py gpui kept::` runs some of one's. CI runs both on Linux. A patch that changes what one of
+them asserts changes the test with it.
