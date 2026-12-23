@@ -84,6 +84,8 @@ export interface MotionOutcome {
   /** Where the clock went on without waiting for something that didn't come: a capture that may not repeat. */
   readonly impatient: readonly string[]
   readonly interactions: readonly MotionInteraction[]
+  /** What the story's play threw on the clock, where it did: it stopped there, however the story ended. */
+  readonly threw: string | null
   readonly error: string | null
 }
 
@@ -366,6 +368,17 @@ export const virtualClock = (plan: MotionPlan) => {
   /* ---- The story: when it is drawn, what its play does ---- */
 
   const ofPreview = () => (window as any).__STORYBOOK_PREVIEW__?.currentRender
+  // Storybook says what a play threw on its channel alone, and goes on as if it had played (inPage.ts, watchFrames).
+  let threw: string | null = null
+  let storybookChannel: any
+  Object.defineProperty(window, '__STORYBOOK_ADDONS_CHANNEL__', {
+    configurable: true,
+    get: () => storybookChannel,
+    set: (made) => {
+      storybookChannel = made
+      made?.on?.('playFunctionThrewException', (thrown: any) => (threw ??= String(thrown?.message ?? thrown)))
+    },
+  })
   // Under capture.ts --plays a story is drawn without its play and its script runs instead (plays.ts): the script is
   // its play, done once it has played, and time holds at the trigger until it has started.
   const scripted = () => (window as any).__playsScripted === true
@@ -837,6 +850,7 @@ export const virtualClock = (plan: MotionPlan) => {
         infinite,
         impatient: [...impatient],
         interactions,
+        threw,
         error,
       }
     },
