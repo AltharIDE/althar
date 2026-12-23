@@ -250,13 +250,17 @@ const xWindow = (pid: number) => {
 const xShot = (pid: number, path: string) => execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
 
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
-/** Puts the file it is given on a Mac's clipboard as Finder does, by its address, failing where the clipboard takes none. */
+/**
+ * Puts the file it is given on a Mac's clipboard as Finder does, by its address, failing where the clipboard takes none. It
+ * stays a moment, as Finder does for good: a program gone as soon as it has copied can take what it copied with it.
+ */
 const COPIES_FILE = `
 ObjC.import('AppKit')
 function run([path]) {
   const board = $.NSPasteboard.generalPasteboard
   board.clearContents
   if (!board.writeObjects($([$.NSURL.fileURLWithPath(path)]))) throw new Error('The clipboard took no file')
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.5))
 }`
 
 /** What a Mac's clipboard holds, read by another program than the app: which of the two lost a file copied. */
@@ -266,6 +270,7 @@ const board = $.NSPasteboard.generalPasteboard
 const items = ObjC.unwrap(board.pasteboardItems) || []
 const held = items.map((item) => ObjC.deepUnwrap(item.types) + ': ' + ObjC.unwrap(item.stringForType('public.file-url')))
 'change ' + board.changeCount + ', ' + items.length + ' items; ' + held.join('; ')`
+const clipboardOnMac = () => execFileSync('osascript', ['-l', 'JavaScript', '-e', SAYS_CLIPBOARD], { encoding: 'utf8' })
 
 /** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
 export const NAMED = new WeakMap<Win, { name: string }>()
@@ -1118,8 +1123,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       // Copied by another program, as File Explorer and Finder do: GPUI puts files on Linux's clipboard alone, and only takes
       // them elsewhere.
       if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
-      else if (process.platform === 'darwin') execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
-      else await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      else if (process.platform === 'darwin') {
+        // Copied again where even another program finds nothing there: the copy is this driver's to make, the reading the app's.
+        for (let tries = 0; tries < 3; tries++) {
+          execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
+          if (!clipboardOnMac().includes(' 0 items')) break
+        }
+      } else await hooks.ask(`copy files ${JSON.stringify([path])}`)
       // Another program's copy is the system's to hand on: what is pasted is what the app has of it by then.
       await expect
         .poll(async () => ((await hooks.ask('clipboard')) as { readonly files: ReadonlyArray<string> }).files.map((one) => basename(one)), {
@@ -1127,8 +1137,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         })
         .toEqual([basename(path)])
         .catch((error: Error) => {
-          if (process.platform === 'darwin')
-            error.message += `\nAnother program reads the clipboard as: ${execFileSync('osascript', ['-l', 'JavaScript', '-e', SAYS_CLIPBOARD], { encoding: 'utf8' })}`
+          if (process.platform === 'darwin') error.message += `\nAnother program reads the clipboard as: ${clipboardOnMac()}`
           throw error
         })
       await field.press('ControlOrMeta+v')
