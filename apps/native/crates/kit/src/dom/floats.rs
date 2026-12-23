@@ -11,7 +11,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ElementId, Entity, IntoElement, RenderOnce, Styled as _,
+    AnyElement, App, AppContext as _, ElementId, Entity, EntityId, IntoElement, Styled as _,
     Window, canvas,
 };
 
@@ -21,7 +21,7 @@ use crate::primitives::{Provide, provided};
 pub struct FloatsHost {
     height: Cell<f32>,
     /// What said its height last: gone, nothing floats, unless another took its place.
-    by: Cell<Option<gpui_kit::EntityId>>,
+    by: Cell<Option<EntityId>>,
     /// Read by the face, and told as the height moves.
     moved: Entity<()>,
 }
@@ -61,47 +61,42 @@ pub fn hosting(host: Rc<FloatsHost>, child: impl IntoElement) -> Provide {
     Provide::new(host, child)
 }
 
-/// What tells the face around it how tall what holds it is, put in what floats (placed, so that it fills it); none
-/// where nothing hosts it.
-pub fn telling_floats() -> Option<AnyElement> {
+/// What tells the face around it how tall what holds it is, put in what floats (placed, so that it fills it) under `id`;
+/// none where nothing hosts it.
+pub fn telling_floats(
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let host = provided::<FloatsHost>()?;
-    Some(Telling { host }.into_any_element())
-}
-
-#[derive(IntoElement)]
-struct Telling {
-    host: Rc<FloatsHost>,
-}
-
-impl RenderOnce for Telling {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Held for as long as this is on the page, copied or drawn: released, nothing floats.
-        let told = window.use_keyed_state("telling-floats", cx, |_, cx| {
-            let own = cx.entity_id();
-            cx.on_release(move |told: &mut Option<Rc<FloatsHost>>, cx| {
-                if let Some(host) = told.take()
-                    && host.by.get() == Some(own)
-                {
-                    host.set(0., cx);
-                }
-            })
-            .detach();
-            None
-        });
-        let (host, own) = (self.host, told.entity_id());
-        told.update(cx, |told, _| *told = Some(host.clone()));
-        canvas(
-            move |bounds, _, cx| {
-                host.by.set(Some(own));
-                host.set(f32::from(bounds.size.height).round(), cx);
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-    }
+    // Held for as long as what floats is there, copied or drawn: released, nothing floats.
+    let told = window.use_keyed_state(id, cx, |_, cx| {
+        let own = cx.entity_id();
+        cx.on_release(move |host: &mut Rc<FloatsHost>, cx| {
+            if host.by.get() == Some(own) {
+                host.set(0., cx);
+            }
+        })
+        .detach();
+        host.clone()
+    });
+    let own = told.entity_id();
+    told.update(cx, |told, _| *told = host.clone());
+    let measure = canvas(
+        move |bounds, _, cx| {
+            host.by.set(Some(own));
+            host.set(f32::from(bounds.size.height).round(), cx);
+        },
+        |_, _, _, _| {},
+    );
+    Some(
+        measure
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]
@@ -128,9 +123,12 @@ mod tests {
     }
 
     impl Render for Composer {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Composer>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> impl IntoElement {
             self.drawn += 1;
-            let tray = |height| (div().relative().h(px(height))).children(telling_floats());
+            let tray = |height| {
+                let telling = telling_floats("telling", window, cx);
+                div().relative().h(px(height)).children(telling)
+            };
             div().w(px(100.)).h(px(50.)).children(self.floats.map(tray))
         }
     }

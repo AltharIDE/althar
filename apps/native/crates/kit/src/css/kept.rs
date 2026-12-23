@@ -83,6 +83,7 @@ impl Surroundings for Kit {
             && was.gives_the_same(&was.provided.borrow(), &now.provided.borrow());
         if same {
             now.read.replace(was.read.borrow().clone());
+            now.seat.wears(&was.seat);
         }
         same
     }

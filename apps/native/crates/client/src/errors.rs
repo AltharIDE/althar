@@ -19,6 +19,8 @@ use serde_json::Value;
 pub struct Failed {
     error: Box<ApiError>,
     came: Came,
+    /// The disk its workspace keeps everything on had no room left as it failed.
+    full: bool,
 }
 
 /// Where a failure came from.
@@ -47,6 +49,7 @@ impl Failed {
             } else {
                 Came::Answered
             },
+            full: false,
         }
     }
 
@@ -61,6 +64,7 @@ impl Failed {
         Failed {
             error,
             came: Came::Unsent,
+            full: false,
         }
     }
 
@@ -69,7 +73,15 @@ impl Failed {
         Failed {
             error: ApiError::request_failed(words.to_owned()),
             came: Came::Answered,
+            full: false,
         }
+    }
+
+    /// The same, where its workspace's disk was `full` as it failed. Said only of what the workspace has no reason of its
+    /// own for: a refusal it can name is that, whatever room there is.
+    pub fn on_a_disk(mut self, full: impl FnOnce() -> bool) -> Failed {
+        self.full = self.came == Came::Answered && self.error.code.is_none() && full();
+        self
     }
 
     pub fn error(&self) -> &ApiError {
@@ -83,6 +95,9 @@ impl Failed {
 
     /// What a screen says of it (`messageOf`): a refusal by its code's words, and no answer as no answer.
     pub fn words(&self) -> String {
+        if self.full {
+            return words().app.shared.client.disk_full.to_owned();
+        }
         match self.came {
             Came::Answered => error_words(&self.error),
             Came::Unanswered | Came::Unsent => words().app.shared.client.no_answer.to_owned(),
@@ -418,5 +433,20 @@ mod tests {
             refusal.words(),
             words().errors.general.codes.turn_in_progress
         );
+    }
+
+    #[test]
+    fn says_the_disk_is_full_of_what_failed_for_no_reason_of_its_own() {
+        let full = words().app.shared.client.disk_full;
+        let failed = || Failed::of(ApiError::new("Unexpected", "Something broke."));
+        assert_eq!(failed().on_a_disk(|| true).words(), full);
+        assert_eq!(failed().on_a_disk(|| false).words(), "Something broke.");
+        let refused = refused(
+            ErrorCode::TurnInProgress(ErrorCodeTurnInProgress::default()),
+            "busy",
+        );
+        assert_ne!(Failed::of(refused).on_a_disk(|| true).words(), full);
+        let closed = Failed::of(ApiError::connection_closed()).on_a_disk(|| true);
+        assert_ne!(closed.words(), full);
     }
 }

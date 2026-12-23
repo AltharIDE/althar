@@ -531,6 +531,22 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     ours, so a press waited half a beat on average for no display's sake. A key pressed, or a button let go, brings the next
     frame forward where the last was shown a beat ago or more, and the ones after beat from there: no two are nearer than
     they were, and a press let go of before a frame showed it down has one.
+116. **A box with a border or round corners covers its share of its outermost pixels** (`gpui`, `gpui_renderer_wgpu`,
+    `gpui_platform_apple`, `gpui_renderer_d3d11`), where a scale leaves it between them. It and the strips it is drawn in
+    are over the whole pixels it touches; one whose middle was outside it was left out, and a border there was thinner
+    than Chromium's.
+117. **An icon in a scaled box is where the scale puts it, and what fades holds what stacks in it** (`gpui`). An icon was
+    put on whole pixels under a scale too, up to half a pixel off and grown to a whole size, so its strokes were dimmer
+    than Chromium's (`Window::drawn_bounds` and `without_paint_scale` let the kit's own drawings do the same). And what a
+    faded box holds at a `z-index` was painted after the box's fade had ended, whole.
+119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
+    before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
+    nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
+121. **What a scale moves says where it shows** (`gpui`, `gpui-base`). A node's box, that of its words and what the tests
+    read of both were where it is laid out: a card drawn at nine tenths told a screen reader of a box it isn't in, and
+    was pressed for it there.
+124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
+    worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
 
 ### What the patches don't do yet
 
