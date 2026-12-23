@@ -123,7 +123,7 @@ pub use setting_parts::{
 };
 pub use settings_layout::SettingsLayout;
 pub use settings_nav::{
-    SettingsGroup, SettingsNav, SettingsNavAction, SettingsNavProps, SettingsNavText,
+    NavFocuses, SettingsGroup, SettingsNav, SettingsNavAction, SettingsNavProps, SettingsNavText,
     SettingsSection,
 };
 pub use skills::{SkillInstall, SkillReview, SkillReviewModel, SkillsFound};
