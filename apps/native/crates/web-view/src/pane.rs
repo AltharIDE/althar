@@ -34,6 +34,7 @@ use gpui_kit::{
 };
 
 use crate::PageView;
+use crate::unopened::waits;
 
 /// What the pane asks of the window it is in.
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -902,6 +903,7 @@ impl Render for PagePane {
                 .w(gpui_kit::relative(fraction.clamp(0.0, 1.0)))
                 .bg(tone)
         });
+        let said = (self.fetching.filter(|_| self.page.is_none())).and_then(|_| waits(cx));
         panel.child(
             frame
                 .child(
@@ -910,7 +912,8 @@ impl Render for PagePane {
                         .inset_0()
                         .child(measure)
                         .children(page)
-                        .children(fetching),
+                        .children(fetching)
+                        .children(said),
                 )
                 .children(writing),
         )

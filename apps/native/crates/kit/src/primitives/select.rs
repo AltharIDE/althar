@@ -995,10 +995,10 @@ fn field(
     let host = div()
         .id(field_id.clone())
         // Open, its list is modal: the field is hidden from assistive technology, as the rest of the page is.
-        .when(!open, |field| {
+        .map(|field| {
             field
                 .role(Role::ComboBox)
-                .aria_expanded(false)
+                .aria_expanded(open)
                 .when_some(name.clone(), |field, name| field.aria_label(name))
                 .when_some(description.clone(), |field, description| {
                     field.aria_description(description)
