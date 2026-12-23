@@ -17,22 +17,31 @@ const WITHIN: Duration = Duration::from_secs(10);
 
 /// What the profile's store says; none where it can't be read, or there is no Node to read it by.
 pub fn store_facts(profile: &Path) -> Option<RuntimeFacts> {
+    read(profile).ok()
+}
+
+/// As [`store_facts`], or why not, which names folders: for the tests alone.
+fn read(profile: &Path) -> Result<RuntimeFacts, String> {
+    let given = profile.to_str().ok_or("the profile's path isn't Unicode")?;
     let arguments = [
         "--no-warnings".to_owned(),
         "-e".to_owned(),
         READS.to_owned(),
         "--".to_owned(),
-        profile.to_str()?.to_owned(),
+        given.to_owned(),
     ];
     let ran = run_program(
-        &find_node(None).ok()?,
+        &find_node(None).map_err(|why| why.to_string())?,
         &arguments,
         RunOptions::new(Cancel::new(), WITHIN),
     );
     if ran.code != Some(0) {
-        return None;
+        return Err(format!("{ran:?}"));
     }
-    facts_in(&serde_json::from_str(&ran.stdout).ok()?)
+    serde_json::from_str(&ran.stdout)
+        .ok()
+        .and_then(|said| facts_in(&said))
+        .ok_or_else(|| format!("{ran:?}"))
 }
 
 #[cfg(test)]
@@ -52,7 +61,7 @@ mod tests {
     #[test]
     fn reads_the_stores_migrations_and_every_name_to_hide_and_nothing_where_there_is_none() {
         let profile = tempfile::tempdir().unwrap();
-        assert_eq!(store_facts(profile.path()), Some(RuntimeFacts::default()));
+        assert_eq!(read(profile.path()), Ok(RuntimeFacts::default()));
         node(
             "const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
              db.exec(`CREATE TABLE schema_migrations (migration_id INTEGER, name TEXT);

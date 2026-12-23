@@ -21,6 +21,7 @@ mod conversation;
 #[cfg(feature = "test-hooks")]
 mod cpu;
 mod dictation;
+mod displays;
 mod dock;
 mod edge;
 mod editors_elsewhere;
@@ -48,6 +49,8 @@ mod previews;
 mod prompts;
 mod quitting;
 mod save_picture;
+#[cfg(target_os = "linux")]
+mod screens;
 mod setups;
 mod signals;
 mod stills;
@@ -1147,14 +1150,7 @@ impl Shell {
         }
         let now = jiff::Timestamp::now();
         let icon = althar_shell::system::icons::read_app_icon(&Places::here().profile, now);
-        dock::show_icon(icon);
-        if let Some(wait) = dock::until_it_ends(icon, now) {
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                cx.background_executor().timer(wait).await;
-                dock::show_icon(dock::after_season(icon, jiff::Timestamp::now()));
-            })
-            .detach();
-        }
+        dock::wear(icon, cx);
     }
 
     /// Holds Cmd/Ctrl+Shift+Esc from anywhere: it stops an agent using the computer (hotkey.rs).

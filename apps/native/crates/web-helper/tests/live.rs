@@ -3984,6 +3984,28 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     web.stop_now();
 }
 
+/// How each renderer under this test stands, as Linux says it, and what takes a crash's dump; nothing elsewhere.
+fn renderers() -> Vec<String> {
+    #[cfg(not(target_os = "linux"))]
+    return Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        let read = |path: String| std::fs::read_to_string(path).unwrap_or_default();
+        let dumps = read("/proc/sys/kernel/core_pattern".into());
+        let mut said = vec![format!("dumps: {}", dumps.trim())];
+        for (pid, command) in under(std::process::id()) {
+            if command.contains("--type=renderer") {
+                let status = read(format!("/proc/{pid}/status"));
+                let kept = status
+                    .lines()
+                    .filter(|line| line.starts_with("State:") || line.starts_with("CoreDumping:"));
+                said.push(format!("{pid}: {}", kept.collect::<Vec<_>>().join(", ")));
+            }
+        }
+        said
+    }
+}
+
 #[test]
 fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     use althar_web::addresses::{Refusal, SignInService};
@@ -4203,11 +4225,29 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
 
     // Its renderer dies: said, until it is loaded again.
     let page = beside.page_of(owner).unwrap();
+    let (_, hears) = beside.watch(owner).unwrap();
     let devtools = web.devtools(page).unwrap();
     std::thread::spawn(move || devtools.call("Page.crash", json!({}), Duration::from_secs(1)));
-    until("the page gone", &|state| {
-        state.line == Some(Line::Gone) && !state.loading
-    });
+    let deadline = Instant::now() + WAIT;
+    let mut heard = Vec::new();
+    loop {
+        heard.extend(hears.try_iter().filter_map(|event| match event {
+            PageEvent::Frame { .. } => None,
+            other => Some(format!("{other:?}")),
+        }));
+        let state = beside.state(owner).expect("the page is open");
+        if state.line == Some(Line::Gone) && !state.loading {
+            break;
+        }
+        // Which it was: a death nobody heard of, one heard of and cleared, or a renderer that isn't dead yet, as one the
+        // system is still writing a dump of.
+        assert!(
+            Instant::now() < deadline,
+            "waited for the page gone: {state:?}\nheard: {heard:#?}\nrunning: {:#?}",
+            renderers()
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
     beside.person_move(owner, PageMove::Reload);
     until("the page back", &|state| {
         state.line.is_none() && !state.loading && state.address == second

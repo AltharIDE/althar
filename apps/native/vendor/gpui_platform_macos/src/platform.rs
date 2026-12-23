@@ -116,6 +116,14 @@ unsafe fn build_classes() {
                 handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
             );
             decl.add_method(
+                sel!(pasteAndMatchStyle:),
+                handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
+            );
+            decl.add_method(
+                sel!(delete:),
+                handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
+            );
+            decl.add_method(
                 sel!(selectAll:),
                 handle_menu_item as extern "C-unwind" fn(_, Sel, *mut AnyObject),
             );
@@ -312,6 +320,11 @@ impl MacPlatform {
                     let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
                     let _: () = msg_send![app, setWindowsMenu: &*menu];
                 }
+                // AppKit puts its search of the menus in it.
+                if menu_config.name == "Help" {
+                    let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+                    let _: () = msg_send![app, setHelpMenu: &*menu];
+                }
             }
 
             application_menu
@@ -385,6 +398,8 @@ impl MacPlatform {
                         Some(gpui::OsAction::Cut) => sel!(cut:),
                         Some(gpui::OsAction::Copy) => sel!(copy:),
                         Some(gpui::OsAction::Paste) => sel!(paste:),
+                        Some(gpui::OsAction::PasteAndMatchStyle) => sel!(pasteAndMatchStyle:),
+                        Some(gpui::OsAction::Delete) => sel!(delete:),
                         Some(gpui::OsAction::SelectAll) => sel!(selectAll:),
                         // "undo:" and "redo:" are always disabled in our case, as
                         // we don't have a NSTextView/NSTextField to enable them on.
@@ -944,6 +959,17 @@ impl Platform for MacPlatform {
                         _ = done_tx.send(Ok(result));
                     }
                 });
+
+                if let Some(title) = options.title {
+                    panel.setTitle(Some(&NSString::from_str(title.as_str())));
+                }
+                if let Some(message) = options.message {
+                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
+                }
+                if let Some(directory) = options.directory.filter(|path| path.is_dir()) {
+                    panel.setDirectoryURL(NSURL::from_directory_path(directory).as_deref());
+                }
+                panel.setShowsHiddenFiles(options.hidden);
 
                 if let Some(prompt) = options.prompt {
                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));

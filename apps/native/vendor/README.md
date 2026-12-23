@@ -423,6 +423,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `toggleFullScreen:` while it takes a window into full screen or out of it: a second press was lost. It is kept, and asked
     again as the first is done, as Electron does.
 
+82. **Pickers say what they are for, and a window says it is minimized** (`gpui`, `gpui_platform_linux`,
+    `gpui_platform_macos`, `gpui_platform_windows`). `PathPromptOptions` takes a title, a message over the files (a Mac's
+    alone), the folder it opens in and whether hidden files show, which Electron's `dialog.showOpenDialog` takes.
+    `Window::is_minimized` says so on X11, a Mac and Windows; Wayland never tells a client.
+
+83. **A Mac's Edit and Help menus are whole** (`gpui`, `gpui-base`, `gpui-component`, `gpui_platform_macos`). `OsAction`
+    gains Paste and Match Style and Delete, sent as AppKit's selectors, so a page with the focus hears them as well; a
+    field pastes the clipboard's text alone by `PasteAsText` and deletes what is selected by `DeleteSelection`. The Help
+    menu is said to AppKit, which puts its search of the menus there. A pop-up is transient, so Mission Control leaves
+    it out, as Electron's `hiddenInMissionControl`.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

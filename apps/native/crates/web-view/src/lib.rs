@@ -433,6 +433,7 @@ impl PageView {
                                 directories: mode == "folder",
                                 multiple: mode == "openMultiple",
                                 prompt: None,
+                                ..PathPromptOptions::default()
                             });
                             cx.spawn(async move |_, _| {
                                 asked

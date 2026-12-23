@@ -47,26 +47,26 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- |
 | `boot.ts` | 1 | 0 | 0 | 1 |
 | `main.ts` | 20 | 3 | 2 | 3 |
-| `windows` | 39 | 3 | 0 | 4 |
+| `windows` | 40 | 2 | 0 | 4 |
 | `quit` | 8 | 0 | 0 | 0 |
 | `attention` | 16 | 2 | 0 | 0 |
-| `edge` | 13 | 3 | 1 | 2 |
+| `edge` | 16 | 1 | 0 | 2 |
 | `runtimeProcess` | 19 | 0 | 0 | 0 |
 | `ipc` | 2 | 0 | 0 | 3 |
-| `workspaces` | 77 | 1 | 1 | 4 |
+| `workspaces` | 78 | 1 | 0 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
-| `browser` | 94 | 21 | 4 | 6 |
-| `canvases` | 22 | 8 | 0 | 4 |
-| `files` | 6 | 1 | 2 | 1 |
-| `computer` | 21 | 3 | 0 | 1 |
+| `browser` | 112 | 7 | 0 | 6 |
+| `canvases` | 23 | 7 | 0 | 4 |
+| `files` | 7 | 1 | 1 | 1 |
+| `computer` | 24 | 0 | 0 | 1 |
 | `diagnostics` | 15 | 6 | 3 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
 | `places` | 17 | 7 | 1 | 0 |
 | `preferences` | 7 | 2 | 0 | 0 |
 | `report` | 10 | 2 | 0 | 0 |
-| `system` | 10 | 3 | 2 | 2 |
+| `system` | 11 | 2 | 2 | 2 |
 | `updates` | 7 | 1 | 0 | 0 |
-| all | 413 | 66 | 16 | 33 |
+| all | 442 | 44 | 9 | 33 |
 
 ## boot.ts
 
@@ -181,7 +181,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | partly | missing from Electron's roles: Edit › Paste and Match Style, Delete, Speech and Substitutions; View › Force Reload. No setHelpMenu, so Help has no search field. menus.rs:8-11's comment that Computers and Report only bring the window forward is out of date (main.rs:642-650 does both) | shell/src/windows/menu.rs:150-227; app/src/menus.rs | holds_check_for_updates…; e2e report, language | its spec has run on Linux alone |
+| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | yes | Speech and Substitutions left out: they act on AppKit's text views, which Althar's fields aren't. Force Reload, in a build from source, has no page | shell/src/windows/menu.rs:150-227; app/src/menus.rs | menu.rs edits_as_a_macs_apps_do…; e2e macMenus (mac) | compiled for a Mac; runs there in native-ci |
 
 ### windows/appearance.ts
 
@@ -290,15 +290,15 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Island 600×640 centred on the notch, no focus, no shadow, over the menu bar, every Space and full screen, click-through but on what it draws (80 ms) (mac) | partly | only a notch on the primary screen. hiddenInMissionControl isn't set (GPUI's collection behaviour has only all-Spaces and full-screen auxiliary). The module says nobody has seen it on a real notch | app/src/island.rs:192-366; gpui patch 21 | shell edge island tests; no e2e uses ALTHAR_FAKE_NOTCH | its spec has run on Linux alone |
-| Notch looked for again 400 ms after a display is added, removed or changed; island moved or redrawn for a new size (mac) | no | looked for once at start (island.rs:17-20 says so) |  | none |  |
+| Island 600×640 centred on the notch, no focus, no shadow, over the menu bar, every Space and full screen, click-through but on what it draws (80 ms) (mac) | yes | made again where Electron moves its own, as GPUI can't move a window; nobody has seen it on a real notch | app/src/island.rs:192-366; gpui patch 21 | shell edge the_island_goes_on_whichever_screen…, displays.rs a_macs_main_display… (mac) | compiled for a Mac; runs there in native-ci |
+| Notch looked for again 400 ms after a display is added, removed or changed; island moved or redrawn for a new size (mac) | yes |  |  | shell edge the_island_goes_on_whichever_screen… | compiled for a Mac; runs there in native-ci |
 | Island hides while an Althar window is in front, comes back at rest; focus settles 120 ms (mac) | yes |  | app/src/island.rs:316-366; shell edge Front | althar_is_in_front_once…, the_island_hides… | its unit tests: Linux, macOS, Windows |
 | Mark in the menu bar/tray: tooltip, dot while something waits, click toggles the sheet, menu off a Mac | yes |  | app/src/tray.rs; app/src/edge.rs:326-340 | tray.rs test; e2e inTray (a stand-in tray) | Linux, in the app |
-| Mac's mark leaves the menu bar while Althar is in front, after the 120 ms settle (mac) | partly | no settle for the mark: moving between two Althar windows takes it out and in (possible flicker), and closes the sheet | app/src/edge.rs:201,214; app/src/windows.rs:467-484 | none | nowhere |
+| Mac's mark leaves the menu bar while Althar is in front, after the 120 ms settle (mac) | yes |  | app/src/edge.rs:201,214; app/src/windows.rs:467-484 | none | compiled for a Mac; runs there in native-ci |
 | Mark's colour follows the taskbar (Windows, SystemUsesLightTheme) as it changes (win) | yes |  | app/src/edge.rs:302-314 | none | nowhere |
 | Mark's colour follows the desktop's scheme (linux) | yes |  | app/src/edge.rs:153-163,290 | scheme.rs has_a_light_mark… | its unit tests: Linux, macOS, Windows |
 | Tray asked afresh each time (Settings, Quit, last window closed); the mark is put there even with no tray, so it shows once a panel comes (linux) | yes | followed on the session bus instead | app/src/edge.rs:164-179,207-223 | edge/mod.rs, on a real bus (asked for by hand); e2e inTray (a stand-in) | Linux, in the app, with a stand-in tray |
-| Sheet 360 wide, fitted to its content, gone on blur (mac, win) | partly | Mac: opens on the primary screen only (top right there, if the click was on another's menu bar). A sheet that grows keeps its top, so over a taskbar at the foot it can be off its place | app/src/edge.rs:351-445,485 | none | nowhere |
+| Sheet 360 wide, fitted to its content, gone on blur (mac, win) | partly | on the mark's own screen now. A sheet that grows keeps its top, so over a taskbar at the foot it can be off its place | app/src/edge.rs:351-445,485 | none | nowhere |
 | Sheet made ready on hover and kept 3 min hidden | not needed | Electron's page process start-up cost; native draws in its first frame |  |  |  |
 | Sheet's paper light/dark | yes |  | app/src/edge.rs:534 | none | nowhere |
 | Edge opens a thread or Althar and puts the sheet away | yes |  | app/src/edge.rs:449-467 | forward.rs test (its module isn't wired); e2e inTray (from the menu) | Linux, in the app |
@@ -895,7 +895,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | source, SVG, PNG, PDF, files, each kind's own; words for each refusal | yes |  | web/src/canvases/drawn.rs:110; app/src/pages.rs:1050 | live:a_canvas_and_a_board_of_it_download…; e2e boards | Linux, in the app; engine alone: Linux, macOS, Windows |
 | save dialog in Downloads, with the kind's file filter | partly | no file-type filter; nothing appends the extension if the person drops it | app/src/pages.rs:1146 | e2e boards, boardDownload (dialog answered by a hook) | Linux, in the app |
-| folder dialog opens at Downloads, can create folders | partly | no starting folder given | app/src/window_host.rs:260 | e2e boards (hook) | Linux, in the app |
+| folder dialog opens at Downloads, can create folders | yes |  | app/src/window_host.rs:260 | e2e boards (hook) | Linux, in the app (the dialog answered by a hook) |
 | staged write, failed one replaces nothing; folder removed on failure | yes |  | drawn.rs:357,374 | live download test (success) | engine alone: Linux, macOS, Windows |
 | page 1440 wide, 20000 tall; SVG at 2× clear background, ≤25 MP; 30 s | yes |  | download.rs; drawn.rs:501-590 | live; cdl | engine alone: Linux, macOS, Windows |
 | one board PNG/JPG at 1–3×, PDF, own SVG, @2x names | yes |  | drawn.rs:206; download.rs:105; app/src/pages.rs:1118 | cdl:*; live; e2e boardDownload | Linux, in the app; engine alone: Linux, macOS, Windows |
@@ -954,16 +954,16 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Available: mac/win always; Linux with DISPLAY or WAYLAND_DISPLAY; ALTHAR_TEST_COMPUTER=1 stand-in | yes |  | app/computer.rs:58,110 | computerUse.spec | Linux, in the app |
-| canAsk: not quitting and a window on this computer's workspace is open | partly | Counts any GPUI window (tray sheet, mac island, a window on another workspace), so it asks where Electron answers "Open the task in Althar…" (the ask then opens the window); quitting isn't checked | app/computer.rs:101,173 | none | nowhere |
+| canAsk: not quitting and a window on this computer's workspace is open | yes |  | app/computer.rs:101,173 | e2e computerUse | Linux, in the app |
 | Whole display shared on Linux only with one display (linux) | yes |  | app/computer.rs:105 | ut:the_display_stays_shut_where_it_cant_be_shared | its unit tests: Linux, macOS, Windows |
 | mac Screen Recording / Accessibility grants read, named when missing (mac) | yes |  | shell/computer/away.rs:137; sessions.rs:239 | ut:the_systems_grants_it_lacks_are_said_rather_than_asking_the_person | its unit tests: Linux, macOS, Windows |
-| Protected windows = Althar's visible, unminimized windows | partly | Every GPUI window's bounds, with no visible/minimized filter: a minimized window still blocks its old area | app/computer.rs:149-156 | none (ut:display.rs tests only the geometry) | nowhere |
+| Protected windows = Althar's visible, unminimized windows | yes | Wayland never says a window is minimized | app/computer.rs:149-156 | ut:display.rs | nowhere |
 | An ask opens its thread in Althar's window | yes |  | app/computer.rs:209; app/windows.rs:271 | computerUse.spec | Linux, in the app |
 | Runtime gone → all stop; task settled → its session stops | yes |  | app/here.rs:101; app/computer.rs:245 | none | nowhere |
 | Screen locked → all stop | yes | Polled each second while a session exists, not an event; Linux reads logind LockedHint | shell/computer/away.rs; sessions.rs:738 | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Another user's session takes the screen → stop (mac (native: all)) | yes | Also on Linux and Windows (Electron: mac only); polled | shell/computer/away.rs | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Computer sleeps → stop | yes | Windows registration comes with GPUI's own on_system_wake (vendor/gpui/src/app.rs:1258) | app/computer.rs:221 | none | nowhere |
-| Display added/removed/metrics changed → stop (linux X11) | partly | On X11 GPUI never reports it: gpui_platform_linux 0.3.0 calls displays_changed only from its Wayland client and on a connection switch (platform.rs:461). Fires on Wayland, mac, win | app/computer.rs:225 | none | nowhere |
+| Display added/removed/metrics changed → stop (linux X11) | yes |  | app/computer.rs:225 | screens.rs a_monitor_that_comes_is_counted_and_told_of (asked for by hand, on Xvfb) | Linux, on an X server |
 | Cmd/Ctrl+Shift+Esc from anywhere stops all | yes | Pure Wayland has none, warned in main.log | app/hotkey.rs:30; app/main.rs:1156 | ut:hotkey.rs | its unit tests: Linux, macOS, Windows |
 | Last window closed / quitting → stop, saying why | yes |  | app/windows.rs:795; app/main.rs:1187 | none | nowhere |
 
@@ -1310,7 +1310,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Icon on the Dock at start and as chosen; Cobalt the moment a season ends (mac) | partly | The season timer is set once, for the icon at start: choosing a season's icon later sets none, and choosing another after starting on a season's icon still puts Cobalt on the Dock at the season's end, over the choice | app/main.rs:1139; app/dock.rs:77; app/window_host.rs:755 | ut:dock.rs; christmasIcons.spec (mac) | its spec has run on Linux alone |
+| Icon on the Dock at start and as chosen; Cobalt the moment a season ends (mac) | yes |  | app/main.rs:1139; app/dock.rs:77; app/window_host.rs:755 | dock.rs a_seasons_icon_gives_way…, appkit_reads_every_icon (mac); christmasIcons.spec (mac) | compiled for a Mac; runs there in native-ci |
 | An editor's own icon, by id, in Settings › Editor (mac (where bundles exist)) | no | No Host member; editors listed without icons (Electron: bundleOf + thumbnail/file icon) | window/features/settings/sections_view.rs:292 (`picture: None`) | none |  |
 
 ## updates
