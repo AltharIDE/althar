@@ -1688,6 +1688,7 @@ impl Element for List {
         style.refine(&self.style);
 
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        window.hitbox_scrolls(&hitbox);
 
         // Its own content scrolls down whatever its style says, and has the room of a scrollbar taken from it here.
         style.overflow = point(Overflow::Hidden, Overflow::Scroll);
@@ -1724,14 +1725,16 @@ impl Element for List {
             let shown = state.scrollbar_shown;
             let mut over = shown;
             let laid_out = window.transact(|window| {
-                let layout = state.prepaint_items(
-                    bounds,
-                    padding,
-                    autoscroll,
-                    &mut self.render_item,
-                    window,
-                    cx,
-                );
+                let layout = window.within_hitbox(Some(&hitbox), |window| {
+                    state.prepaint_items(
+                        bounds,
+                        padding,
+                        autoscroll,
+                        &mut self.render_item,
+                        window,
+                        cx,
+                    )
+                });
                 if layout.is_ok() {
                     let content = state.items.summary().height + padding.along(Axis::Vertical);
                     over = content > bounds.size.height;

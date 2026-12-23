@@ -459,6 +459,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
     as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
     panel, which nobody has seen.
+93. **A box is hit as CSS hits one** (`gpui`). Every hitbox under the pointer heard a press, so what floats over a button
+    pressed it too. An element that says so (`pointer_box`) is the only one hit where it is the topmost, with those it
+    stands in (`Window::within_hitbox`), for presses, hover, titles and cursors; the wheel is for what scrolls among them,
+    or else behind, as in Chromium. `pointer_events` lets the pointer through an element and what is in it.
 
 ### What the patches don't do yet
 

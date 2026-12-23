@@ -617,13 +617,15 @@ impl Element for Anchored {
         within(self.layer.as_ref(), || {
             window.with_paint_scale(scale, origin, |window| {
                 // What the overlay covers is its own: the page under it takes no pointer.
-                if !self.inert {
-                    window.insert_hitbox(placed.rect.bounds(), HitboxBehavior::BlockMouse);
-                }
+                let covered = (!self.inert).then(|| {
+                    window.insert_hitbox(placed.rect.bounds(), HitboxBehavior::BlockMouse)
+                });
                 // Nor does what is in it, shutting: masked away as it says where it is pressed, it is still painted whole.
                 let mask = self.inert.then(ContentMask::default);
-                window.with_content_mask(mask, |window| {
-                    window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                window.within_hitbox(covered.as_ref(), |window| {
+                    window.with_content_mask(mask, |window| {
+                        window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                    })
                 })
             })
         });
@@ -840,7 +842,7 @@ impl Element for Trigger {
         if let Some(around) = &self.around {
             window.set_focus_handle(around, cx);
         }
-        self.child.prepaint(window, cx);
+        window.within_hitbox(Some(&hitbox), |window| self.child.prepaint(window, cx));
         hitbox
     }
 
