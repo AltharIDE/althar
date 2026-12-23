@@ -54,6 +54,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/observe.rs", "BY_SCRIPT", Observed),
     ("kit/src/observe.rs", "COPY", Observed),
     ("kit/src/observe.rs", "DOM_STACK", Observed),
+    ("kit/src/observe.rs", "ENDLESS", Observed),
     ("kit/src/observe.rs", "FRAMES", Observed),
     ("kit/src/observe.rs", "GLIDE", Observed),
     ("kit/src/observe.rs", "LAST", Observed),
@@ -89,6 +90,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
         "LEFT",
         Event,
     ),
+    ("window/src/features/canvases/model.rs", "SHOWN", Event),
     ("window/src/features/canvases/opening.rs", "ASKED", Event),
     (
         "window/src/features/canvases/opening.rs",
@@ -152,10 +154,12 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/primitives/tabbing.rs", "AreaBound", Stays),
     ("kit/src/primitives/tabbing.rs", "Bound", Stays),
     ("kit/src/primitives/tabbing.rs", "Heard", Stays),
+    ("kit/src/primitives/side_panel.rs", "OPENED", Event),
     ("kit/src/theme.rs", "Over", Event),
     ("kit/src/theme.rs", "Shown", Event),
     ("kit/src/theme.rs", "Theme", Event),
     ("window/src/features/browser/host.rs", "Host", Event),
+    ("window/src/features/canvases/model.rs", "SHOWN", Event),
     ("window/src/features/foot/view.rs", "Feet", Stays),
     (
         "window/src/features/workspaces/behind_view.rs",

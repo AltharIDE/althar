@@ -394,6 +394,19 @@ impl Drop for ClipboardGuard {
     }
 }
 
+/// The words of a `CF_UNICODETEXT`, as another app drags them in.
+pub(crate) fn text_of(global: HGLOBAL) -> Option<String> {
+    let locked = LockedGlobal::lock(global)?;
+    let units: Vec<u16> = locked
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|unit| u16::from_ne_bytes([unit[0], unit[1]]))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    let text = String::from_utf16_lossy(&units).replace("\r\n", "\n");
+    (!text.is_empty()).then_some(text)
+}
+
 struct LockedGlobal {
     global: HGLOBAL,
     ptr: *const u8,

@@ -495,6 +495,7 @@ pub struct ChoiceWord {
     id: ElementId,
     props: ChoiceWordProps,
     on_change: Option<Chosen>,
+    note_drawn: Option<AnyElement>,
 }
 
 impl ChoiceWord {
@@ -503,7 +504,28 @@ impl ChoiceWord {
             id: id.into(),
             props,
             on_change: None,
+            note_drawn: None,
         }
+    }
+
+    /// A note that names commands, each drawn in the code's type; its words are what `note` says.
+    pub fn note_parts(mut self, parts: Vec<althar_words::Part<String>>) -> ChoiceWord {
+        let mut said = String::new();
+        let drawn = parts
+            .into_iter()
+            .fold(El::new().tag("span"), |drawn, part| match part {
+                althar_words::Part::Words(words) => {
+                    said.push_str(&words);
+                    drawn.text(words.into_owned())
+                }
+                althar_words::Part::Item(code) => {
+                    said.push_str(&code);
+                    drawn.child(El::new().tag("code").text(code))
+                }
+            });
+        self.props.note = Some(said.into());
+        self.note_drawn = Some(drawn.into_any_element());
+        self
     }
 
     /// A value was chosen.
@@ -522,7 +544,7 @@ impl RenderOnce for ChoiceWord {
             .width(props.width.unwrap_or(330.))
             .default_open(props.default_open);
         if let Some(note) = props.note.clone() {
-            menu = menu.note(note);
+            menu = menu.note(note).note_drawn(self.note_drawn);
         }
         if let Some(open) = props.open {
             menu = menu.open(open);
