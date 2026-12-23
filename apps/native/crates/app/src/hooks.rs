@@ -774,7 +774,7 @@ async fn run(
         }
         ["took"] => Ok(timed::took()),
         ["say", count, every] => match (count.parse(), every.parse()) {
-            (Ok(count), Ok(every)) => said::say(count, every, &view, cx).await,
+            (Ok(count), Ok(every)) => said::say(count, every, view, cx).await,
             _ => Err("how many words, and how many ms apart".to_owned()),
         },
         ["watched", ..] => {
