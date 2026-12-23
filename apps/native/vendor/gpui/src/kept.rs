@@ -1774,7 +1774,7 @@ mod tests {
         notes: Notes,
         heard: Rc<RefCell<Vec<(usize, usize)>>>,
         reads: [Entity<usize>; 3],
-        /// How often a row told it by itself, and how often one was drawn.
+        /// How often it was drawn anew for nothing its rows read.
         around: usize,
     }
 
