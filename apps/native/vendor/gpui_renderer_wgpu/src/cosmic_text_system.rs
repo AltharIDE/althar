@@ -174,6 +174,9 @@ impl CosmicTextSystem {
 
     pub fn new(system_font_fallback: &str) -> Self {
         let mut font_system = FontSystem::new();
+        // In English, the language of the page Chromium draws the app's words in.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        font_system.set_fallback(crate::fontconfig_fallback::FontconfigFallback::new("en"));
         // GPUI lays lines out unwrapped and wraps them itself: shape them as a browser does,
         // kerning across spaces.
         font_system.shape_whole_spans = true;

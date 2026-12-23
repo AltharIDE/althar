@@ -4050,9 +4050,11 @@ dependencies = [
  "swash",
  "ttf-parser",
  "unicode-bidi",
+ "unicode-script",
  "unicode-segmentation",
  "web-sys",
  "wgpu",
+ "yeslogic-fontconfig-sys",
  "zed-font-kit 0.3.0",
 ]
 
