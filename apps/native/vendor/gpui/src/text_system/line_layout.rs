@@ -538,7 +538,7 @@ impl LineLayout {
                 if let Some(last_candidate_ix) = last_candidate_ix.take() {
                     last_boundary = last_candidate_ix;
                     last_boundary_x = last_candidate_x;
-                } else if overflow_wrap == OverflowWrap::Anywhere {
+                } else if overflow_wrap != OverflowWrap::Normal {
                     last_boundary = boundary;
                     last_boundary_x = x;
                 } else {
@@ -1481,6 +1481,7 @@ mod tests {
     #[test]
     fn test_wrap_breaks_a_long_word_only_with_overflow_wrap_anywhere() {
         assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::Anywhere), [3, 7]);
+        assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::BreakWord), [3, 7]);
         // With normal, a word too wide overflows a line of its own, and the next starts a line.
         assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::Normal), [7]);
         assert_eq!(

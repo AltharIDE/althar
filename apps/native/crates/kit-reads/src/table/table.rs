@@ -521,7 +521,12 @@ impl RenderOnce for Table {
             );
         }
         if phase < 2 {
-            table = table.style("width", "max-content").style("opacity", "0");
+            // The words round it break where they don't fit (`overflow-wrap: break-word`), which leaves a column's narrowest
+            // the width of its longest word: broken between letters, it would be a letter's.
+            table = table
+                .style("width", "max-content")
+                .style("opacity", "0")
+                .style("overflow-wrap", "normal");
         } else if !fixed {
             // Columns wider together than the room make the table wider, and it scrolls.
             let measured = measured.read(cx);

@@ -282,7 +282,7 @@ pub(crate) fn hide(owner: &str, cx: &mut App) {
 
 /// What opens a comment on `owner`'s page again, from its chip in the composer.
 pub fn reopens(owner: String) -> Reopens {
-    Rc::new(move |id, _, cx| reopen(&owner, id, cx))
+    Rc::new(move |comment, _, cx| reopen(&owner, &comment.id, cx))
 }
 
 /// Points at the page on show to comment on it, or stops, once the key that says so is over. Whether pages show here.
