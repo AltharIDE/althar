@@ -746,9 +746,18 @@ async fn run(
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
         }
-        ["clipboard"] => Ok(json!({
-            "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
-        })),
+        ["clipboard"] => Ok({
+            let held = cx.update(|cx| cx.read_from_clipboard());
+            let files = held.iter().flat_map(|held| held.entries());
+            let files = files.filter_map(|entry| match entry {
+                ClipboardEntry::ExternalPaths(files) => Some(files.paths()),
+                _ => None,
+            });
+            json!({
+                "files": files.flatten().collect::<Vec<_>>(),
+                "text": held.as_ref().and_then(|held| held.text()),
+            })
+        }),
         // What the app itself took to come this far, beside what it waited.
         ["ready"] => ready(view, window, cx).await.map(|mut answer| {
             answer["cpuMs"] = json!(crate::cpu::spent().as_millis() as u64);

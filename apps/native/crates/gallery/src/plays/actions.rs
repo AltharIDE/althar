@@ -287,6 +287,7 @@ impl<H: Host> Driver<'_, H> {
             self.focus(element)?;
             return (0..count.max(1)).try_for_each(|_| self.press_with("enter", Modifiers::none()));
         }
+        let focused = targets::focused(self.page()?, element);
         let shown = self.show(element)?;
         let raised = self.raise(element)?;
         // What is moved out of what clips it, with nothing to scroll it back by (a wheel's strip), has no place for a
@@ -297,7 +298,12 @@ impl<H: Host> Driver<'_, H> {
             Element::Node(id) => page.node(*id).and_then(|node| node.role),
             _ => None,
         };
-        if clipped && self.held(element)?.is_some() {
+        // Nor has what is on its way into a panel, still past its edge: a pointer there would press what is outside.
+        let outside = match element {
+            Element::Node(id) => page.past_its_panel(*id),
+            _ => false,
+        };
+        if (clipped || outside) && self.held(element)?.is_some() {
             let key = match role {
                 Some("radio" | "checkbox") => "space",
                 _ => "enter",
@@ -325,8 +331,10 @@ impl<H: Host> Driver<'_, H> {
             self.op(Op::Raise(px(0.)))?;
             self.settle_input()?;
         }
-        // Scrolled back where it was, unless the press itself scrolled it.
-        for Scrolled { scroller, was, set } in shown {
+        // Scrolled back where it was, unless the press itself scrolled it, or gave focus to what it is on: a browser
+        // scrolls to what takes focus.
+        let focuses = !shown.is_empty() && !focused && targets::focused(self.page()?, element);
+        for Scrolled { scroller, was, set } in shown.into_iter().filter(|_| !focuses) {
             let page = self.page()?;
             // What took the focus stays in view, as a browser scrolls to what it focuses.
             if targets::focused(page, element) {
