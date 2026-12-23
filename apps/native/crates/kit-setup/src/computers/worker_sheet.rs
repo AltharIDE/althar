@@ -473,9 +473,8 @@ impl RenderOnce for WorkerSheet {
 
         let mut sheet = el(&TILES, "opened").child(detail(
             &id,
-            &worker.name,
+            (&worker.name, t.worker),
             t.computers,
-            t.worker,
             Some(self.on_back),
             vec![body.into_any_element()],
             window,

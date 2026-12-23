@@ -92,9 +92,8 @@ impl RenderOnce for WorkspaceSheet {
             });
         el(&TILES, "opened").child(detail(
             &id,
-            &workspace.name,
+            (&workspace.name, t.workspace),
             t.computers,
-            t.workspace,
             Some(self.on_back),
             vec![body.into_any_element()],
             window,
