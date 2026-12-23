@@ -4,8 +4,6 @@
 //!
 //! A long file's lines are in chunks (`lib/code/chunks.ts`), laid out only while on the screen or close by, as `content-visibility:
 //! auto` has it: one away holds the size its lines take, or the size it was once drawn.
-//!
-//! Not yet as the web's: the numbers held still as the lines scroll sideways (`position: sticky`).
 
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 

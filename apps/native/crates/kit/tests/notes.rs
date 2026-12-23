@@ -42,6 +42,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
     ("kit/src/css/resolve.rs", "STYLES", Cache),
+    ("kit/src/css/sticky.rs", "HOLDING", Around),
     ("kit/src/css/tree.rs", "MADE", Stays),
     ("kit/src/css/value.rs", "DEVICE", Within),
     ("kit/src/forced.rs", "FORCERS", Observed),
