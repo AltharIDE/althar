@@ -572,6 +572,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
     container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
     with the others where the web's keeps the most a tab may take.
+137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
+     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
+     whole disc. It is posed by the app's clock, as for the screen.
 
 ### What the patches don't do yet
 
