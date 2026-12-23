@@ -5,7 +5,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, Styled as _, Window, canvas};
+use gpui_kit::{AnyElement, App, ElementId, EntityId, IntoElement, Styled as _, Window, canvas};
 
 use crate::primitives::{Provide, provided};
 
@@ -13,8 +13,8 @@ use crate::primitives::{Provide, provided};
 #[derive(Default)]
 pub struct FloatsHost {
     height: Cell<f32>,
-    /// Whether something said its height in the last frame: what is gone says nothing.
-    told: Cell<bool>,
+    /// What said its height last: gone, nothing floats there.
+    told_by: Cell<Option<EntityId>>,
 }
 
 /// The face `id`'s host, and how tall what floats in it was in the last frame: 0 with nothing there.
@@ -27,9 +27,6 @@ pub fn floats_host(
         .use_keyed_state(id, cx, |_, _| Rc::new(FloatsHost::default()))
         .read(cx)
         .clone();
-    if !host.told.replace(false) {
-        host.height.set(0.);
-    }
     let height = host.height.get();
     (host, height)
 }
@@ -39,14 +36,35 @@ pub fn hosting(host: Rc<FloatsHost>, child: impl IntoElement) -> Provide {
     Provide::new(host, child)
 }
 
-/// What tells the face around it how tall what holds it is, put in what floats (placed, so that it fills it); none
-/// where nothing hosts it.
-pub fn telling_floats() -> Option<AnyElement> {
+/// Kept for as long as what floats is there, in a frame it is drawn anew in or not: a composer may come from the last one
+/// while the face around it is drawn.
+struct Telling;
+
+/// What tells the face around it how tall what holds it is, put in what floats (placed, so that it fills it) under `id`;
+/// none where nothing hosts it.
+pub fn telling_floats(
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let host = provided::<FloatsHost>()?;
+    let telling = window.use_keyed_state(id, cx, |_, cx| {
+        let (host, me) = (host.clone(), cx.entity_id());
+        cx.on_release(move |_, cx| {
+            if host.told_by.get() == Some(me) {
+                host.told_by.set(None);
+                host.height.set(0.);
+                cx.refresh_windows();
+            }
+        })
+        .detach();
+        Telling
+    });
+    let me = telling.entity_id();
     let measure = canvas(
         move |bounds, window, _| {
             let height = f32::from(bounds.size.height).round();
-            host.told.set(true);
+            host.told_by.set(Some(me));
             if host.height.replace(height) != height {
                 window.request_animation_frame();
             }

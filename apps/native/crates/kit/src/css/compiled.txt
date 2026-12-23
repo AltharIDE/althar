@@ -31362,6 +31362,7 @@ R - .md
 D font-size 13px
 D line-height 1.6
 D color var(--t-2)
+D overflow-wrap break-word
 R - .md > *
 D margin 0 0 10px
 R - .md > :last-child

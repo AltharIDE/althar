@@ -2962,6 +2962,8 @@ pub(crate) const APP: App = App {
                 checksum: "Althar’s built-in browser arrived damaged, so it was thrown away.",
                 disk: "Althar couldn’t save its built-in browser. Check that this computer has room for it.",
                 start: "Althar’s built-in browser couldn’t start.",
+                downloading: crate::generated::en::app::projects_around::page_view_engine_downloading,
+                unpacking: crate::generated::en::app::projects_around::page_view_engine_unpacking,
             },
             try_again: "Try again",
             reload: "Reload",
@@ -3757,6 +3759,7 @@ pub(crate) const APP: App = App {
     shared: AppShared {
         client: AppSharedClient {
             no_answer: "Althar's runtime didn't answer. If it keeps happening, restart Althar.",
+            disk_full: "This computer’s disk is full, so Althar couldn’t save that. Free some space, then try again.",
             changed_workspace: "This connection changed its expected workspace or authority.",
             cancelled: "The connection was cancelled.",
         },
@@ -6688,6 +6691,16 @@ pub(crate) mod projects_around {
     /// `app.projects.pageView.download`
     pub(crate) fn page_view_download(name: &str) -> String {
         format!("{} wasn’t downloaded here.", name)
+    }
+
+    /// `app.projects.pageView.engine.downloading`
+    pub(crate) fn page_view_engine_downloading(percent: f64) -> String {
+        format!("This needs Althar’s built-in browser, which is downloading: {}%", crate::formats::EN_GB.number(percent))
+    }
+
+    /// `app.projects.pageView.engine.unpacking`
+    pub(crate) fn page_view_engine_unpacking(percent: f64) -> String {
+        format!("This needs Althar’s built-in browser, which is being set up: {}%", crate::formats::EN_GB.number(percent))
     }
 
     /// `app.projects.pageView.failed`

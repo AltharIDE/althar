@@ -32,8 +32,8 @@ use althar_words::{
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, ObjectFit, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakFocusHandle, Window,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -276,6 +276,8 @@ struct Kept {
     /// The animated one playing: motion is the person's to start.
     playing: Option<SharedString>,
     layer: Option<Layer>,
+    /// What had the focus as it opened, given it back as it goes.
+    opener: Option<WeakFocusHandle>,
     focused: bool,
     /// It moved to another while something in it had the focus, which may have gone with the one before.
     moved: bool,
@@ -455,7 +457,20 @@ impl Lightbox {
         } = self;
         let child =
             |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
-        let kept: Entity<Kept> = window.use_keyed_state(child("kept"), cx, |_, _| Kept::default());
+        let kept: Entity<Kept> = window.use_keyed_state(child("kept"), cx, |window, cx| {
+            // Closed by no longer being drawn: the focus goes back to what had it, unless what is drawn now took it.
+            let me = cx.entity();
+            window
+                .observe_release(&me, cx, |kept: &mut Kept, window, cx| {
+                    let taken = (window.focused(cx)).is_some_and(|focus| focus.is_rendered(window));
+                    let opener = kept.opener.take().and_then(|opener| opener.upgrade());
+                    if let Some(opener) = opener.filter(|_| !taken) {
+                        opener.focus(window, cx);
+                    }
+                })
+                .detach();
+            Kept::default()
+        });
         let saved = save_picture::saving(child("save"), window, cx);
         let count = images.len();
         if count == 0 {
@@ -546,7 +561,10 @@ impl Lightbox {
                 true
             });
             let layer = Layer::open(current_layer(), on_escape, window, cx);
-            kept.update(cx, |kept, _| kept.layer = Some(layer));
+            let opener = window.focused(cx).map(|focus| focus.downgrade());
+            kept.update(cx, |kept, _| {
+                (kept.layer, kept.opener) = (Some(layer), opener)
+            });
         }
         let layer = kept.read(cx).layer.clone();
         if let Some(layer) = &layer {
@@ -1208,6 +1226,41 @@ mod tests {
         assert_eq!(showing(cx), "Before");
         keys("right", cx);
         assert_eq!(showing(cx), "After");
+    }
+
+    #[test]
+    fn it_gives_focus_back_to_what_had_it_as_it_closes() {
+        let behind: Rc<RefCell<Option<gpui_kit::FocusHandle>>> = Rc::default();
+        let shown = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (behind, shown) = (behind.clone(), shown.clone());
+            move |_, cx| {
+                let handle = (behind.borrow_mut())
+                    .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+                    .clone();
+                let closes = shown.clone();
+                div()
+                    .child(div().id("behind").size_4().track_focus(&handle))
+                    .children(shown.get().then(|| {
+                        Lightbox::new("shots", vec![shot("Before")], move |window, _| {
+                            closes.set(false);
+                            window.refresh();
+                        })
+                    }))
+                    .into_any_element()
+            }
+        });
+        let picture = behind.borrow().clone().expect("drawn");
+        cx.update(|window, cx| picture.focus(window, cx));
+        shown.set(true);
+        cx.update(|window, _| window.refresh());
+        settle(cx);
+        assert!(!cx.update(|window, _| picture.is_focused(window)));
+        keys("escape", cx);
+        settle(cx);
+        assert!(!shown.get());
+        assert!(cx.update(|window, _| picture.is_focused(window)));
     }
 
     /// Focus let go of (the window's own blur) is left so: only a control that went gives the dialog its focus.
