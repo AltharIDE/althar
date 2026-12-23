@@ -1938,6 +1938,37 @@ describe('automations', () => {
       }).pipe(Effect.provide(listening(github, clock)))
     })
 
+    it.live('put back to another event by Undo while it is on, runs only on what comes after', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* openedOn(at.working)
+        const threadId = yield* (yield* Coordinator).thread(projectId)
+        const opens: AutomationDefinition = { ...REVIEW, schedule: { every: 'pullRequestOpened' } }
+        const automationId = yield* automations.make({ projectId, actorId, definition: opens, on: true })
+        yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        // The coordinator has it run on mentions, and the person turns that on.
+        yield* automations.changeFor({ automationId, threadId, actorId, definition: { ...REVIEW, schedule: { every: 'mentioned' } } })
+        clock.set('2026-10-21T10:05:00Z')
+        yield* automations.turnOn(automationId, actorId)
+        yield* until(openBefore(automationId), (rows) => rows.length === 1)
+        // #1 was open before it was put back: seen, never reviewed.
+        clock.set('2026-10-21T10:10:00Z')
+        const [card] = yield* sql<{ id: string }>`SELECT id FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation'`
+        yield* automations.undo(card?.id ?? '', actorId)
+        yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+        byTeammate('Fix the export', 'export.ts', 'export const out = 1\n')
+        const rows = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        assert.deepInclude(rows[1], { subjectTitle: '#2 Fix the export' })
+      }).pipe(Effect.provide(listening(github, clock)))
+    })
+
     it.live('reviews a pull request that gets new commits, and refuses a review on an issue’s event', () => {
       const clock = clockAt('2026-10-21T10:00:00Z')
       const { at, github: host, pushOn, first } = withOneToReview()

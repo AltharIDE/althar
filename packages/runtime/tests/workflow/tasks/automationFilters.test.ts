@@ -98,6 +98,39 @@ describe('what narrows an automation’s event', () => {
     }).pipe(Effect.provide(layer))
   })
 
+  it.live('takes every failing pull request as so on its first look, past those whose checks it reads', () => {
+    const { project, layer } = onGitHub((github) => {
+      for (let n = 1; n <= 22; n += 1) {
+        github.addPullRequest({ path: PATH, title: `Change ${n}`, author: 'nine', body: '' })
+        github.setChecks(n, [{ name: 'e2e', state: 'failed' }])
+      }
+    })
+    return Effect.gen(function* () {
+      const projectId = yield* project
+      const sighted = (first: boolean) =>
+        Effect.map(
+          sight(
+            projectId,
+            { every: 'checksFailed', only: [filter('check', 'is', 'e2e')] },
+            { since: '2020-01-01T00:00:00Z', last: null, listed: 50, first },
+          ),
+          (found) => ('sightings' in found ? found.sightings.length : 0),
+        )
+      assert.strictEqual(yield* sighted(true), 22)
+      assert.strictEqual(yield* sighted(false), 20)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('lets the thread go between texts a pattern reads', () =>
+    Effect.gen(function* () {
+      let answered = false
+      setImmediate(() => (answered = true))
+      const check = Array.from({ length: 50 }, (_, n) => `unit ${n}`)
+      assert.isFalse(yield* passes({ every: 'checksFailed', only: [filter('check', 'matches', '^e2e')] }, { check }))
+      assert.isTrue(answered)
+    }),
+  )
+
   it.live('takes the issues with a label that is, contains or matches what it says, and by their title', () => {
     const { project, looking, layer } = onGitHub((github) => {
       github.addIssue({ ref: 'meridian/api#7', title: 'Export is broken', with: { labels: ['bug', 'area/export'] } })

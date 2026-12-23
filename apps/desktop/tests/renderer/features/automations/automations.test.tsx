@@ -828,6 +828,55 @@ describe('an automation’s page', () => {
     expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
   })
 
+  it('turned on from a filter still being typed, keeps the filter first, then turns on what it made', async () => {
+    let kept: () => void = () => undefined
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({
+          state: 'proposed',
+          nextAt: null,
+          runs: [],
+          revision: 1,
+          definition: definition({ schedule: { every: 'pullRequestOpened' } }),
+        }),
+      })),
+      changeAutomation: vi.fn(() => new Promise<void>((resolve) => (kept = resolve))),
+    })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a filter' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'fix')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(client.changeAutomation).toHaveBeenCalledTimes(1)
+    expect(client.turnOnAutomation).not.toHaveBeenCalled()
+    await act(async () => kept())
+    // By the definition its own change made, not the one it was.
+    await waitFor(() => expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', revision: 2 }))
+  })
+
+  it('isn’t turned on where the change made in the same press couldn’t be kept, and says why', async () => {
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({
+          state: 'proposed',
+          nextAt: null,
+          revision: 1,
+          definition: definition({ schedule: { every: 'pullRequestOpened' } }),
+        }),
+      })),
+      changeAutomation: vi.fn(async () => {
+        throw new ApiError({ reason: 'Busy', message: 'Althar couldn’t change it.' })
+      }),
+    })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a filter' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Title' }), 'fix')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Althar couldn’t change it.')
+    expect(client.turnOnAutomation).not.toHaveBeenCalled()
+  })
+
   it('is deleted, asked first, and goes back to the tab at once, gone from it though a read from before lands', async () => {
     let answer: () => void = () => undefined
     const getAutomations = vi.fn(async () => automationsSnapshot())

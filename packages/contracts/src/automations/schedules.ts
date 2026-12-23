@@ -183,27 +183,37 @@ export const narrowed = (schedule: Schedule, filters: ReadonlyArray<EventFilter>
   return only.length === 0 ? event : { ...event, only }
 }
 
-/**
- * An event this client knows, narrowed in a way it doesn't: by a field or a match a newer workspace has. Read as a
- * schedule it doesn't know, since said without its filter it would seem to run on more than it does.
- */
-const NewlyNarrowed = Schema.Struct({
-  every: Schema.Literals([...PULL_REQUEST_EVENTS, ...BRANCH_EVENTS, ...ISSUE_EVENTS]),
+const NARROWED = {
   match: Schema.optional(Schema.String),
   only: Schema.optional(Schema.Array(Schema.Struct({ field: Schema.String, match: Schema.String }))),
-})
-  .check(
-    Schema.makeFilter<{ readonly match?: string | undefined; readonly only?: ReadonlyArray<unknown> | undefined }>(
-      ({ match, only }) => match !== undefined || only !== undefined,
-      { expected: 'a filter' },
-    ),
-  )
-  .pipe(
-    Schema.decodeTo(Schema.Struct({ every: Schema.Literal('unknown') }), {
-      decode: SchemaGetter.succeed({ every: 'unknown' as const }),
-      encode: SchemaGetter.forbidden(() => '"unknown" is what a client makes of a filter it doesn\'t know, and is never sent'),
+}
+
+const asUnknown = <S extends Schema.Codec<{ readonly match?: string | undefined; readonly only?: ReadonlyArray<unknown> | undefined }>>(
+  narrowedBy: S,
+) =>
+  narrowedBy
+    .check(Schema.makeFilter<S['Type']>(({ match, only }) => match !== undefined || only !== undefined, { expected: 'a filter' }))
+    .pipe(
+      Schema.decodeTo(Schema.Struct({ every: Schema.Literal('unknown') }), {
+        decode: SchemaGetter.succeed({ every: 'unknown' as const }),
+        encode: SchemaGetter.forbidden(() => '"unknown" is what a client makes of a filter it doesn\'t know, and is never sent'),
+      }),
+    )
+
+/**
+ * An event this client knows, narrowed in a way it doesn't: by a field or a match a newer workspace has. Read as a
+ * schedule it doesn't know, since said without its filter it would seem to run on more than it does. A labelled one
+ * still says its label, which a client that knows the event reads.
+ */
+const NewlyNarrowed = Schema.Union([
+  asUnknown(
+    Schema.Struct({
+      every: Schema.Literals([...PULL_REQUEST_EVENTS, ...BRANCH_EVENTS, ...ISSUE_EVENTS].filter((event) => event !== 'issueLabeled')),
+      ...NARROWED,
     }),
-  )
+  ),
+  asUnknown(Schema.Struct({ every: Schema.Literal('issueLabeled'), label: Label, ...NARROWED })),
+])
 
 /**
  * A schedule as a client reads it from its home: one of a kind a newer workspace

@@ -139,7 +139,7 @@ describe('an event narrowed by filters', () => {
 
   it('compares in any case, any of several values being so, and none for what it isn’t', () => {
     const on = (match: EventFilter['match'], value: string, values: ReadonlyArray<string>) =>
-      holds({ field: 'label', match, value }, values, (one) => patternOf(value)?.test(one) === true)
+      holds({ match, value }, values, (one) => patternOf(value)?.test(one) === true)
     assert.isTrue(on('contains', 'BUG', ['docs', 'a bug']))
     assert.isFalse(on('contains', 'bug', []))
     assert.isFalse(on('excludes', 'bug', ['docs', 'a Bug']))

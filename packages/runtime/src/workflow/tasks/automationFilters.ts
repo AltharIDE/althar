@@ -1,6 +1,6 @@
 import { createContext, Script } from 'node:vm'
 
-import { type EventSchedule, type FilterField, filtersOf, holds } from '@althar/contracts'
+import { type EventFilter, type EventSchedule, type FilterField, filtersOf, holds } from '@althar/contracts'
 import type { ListedChange } from '@althar/connectors'
 import { Effect, Schema } from 'effect'
 
@@ -40,17 +40,26 @@ const matches = (pattern: string, text: string): boolean => {
 /** What a look knows of one thing, by field: what it doesn't say yet is asked again once it does. */
 export type Known = Partial<Record<FilterField, ReadonlyArray<string>>>
 
+/** Whether a filter holds of a field's values. A look can match hundreds, so what the person asks is answered between patterns. */
+const heldOf = (filter: Pick<EventFilter, 'match' | 'value'>, values: ReadonlyArray<string>): Effect.Effect<boolean, PatternTooSlow> => {
+  if (filter.match !== 'matches') return Effect.succeed(holds(filter, values, () => false))
+  const pattern = filter.value.trim()
+  return Effect.gen(function* () {
+    for (const value of values) {
+      yield* Effect.yieldNow
+      if (yield* Effect.try({ try: () => matches(pattern, value), catch: () => new PatternTooSlow({ pattern }) })) return true
+    }
+    return false
+  })
+}
+
 /** Whether what is known of one thing passes every filter that reads it. */
 export const passes = (schedule: EventSchedule, known: Known): Effect.Effect<boolean, PatternTooSlow> =>
   Effect.gen(function* () {
     for (const filter of filtersOf(schedule)) {
       const values = known[filter.field]
       if (values === undefined) continue
-      const held = yield* Effect.try({
-        try: () => holds(filter, values, (text) => matches(filter.value.trim(), text)),
-        catch: () => new PatternTooSlow({ pattern: filter.value.trim() }),
-      })
-      if (!held) return false
+      if (!(yield* heldOf(filter, values))) return false
     }
     return true
   })
@@ -72,10 +81,4 @@ export const ofChange = (one: ListedChange): Known => ({
 
 /** Whether a label an issue has is the one its automation waits for, as it says to compare it. */
 export const labelled = (schedule: Extract<EventSchedule, { readonly every: 'issueLabeled' }>, labels: ReadonlyArray<string>) =>
-  Effect.try({
-    try: () =>
-      holds({ field: 'label', match: schedule.match ?? 'is', value: schedule.label }, labels, (text) =>
-        matches(schedule.label.trim(), text),
-      ),
-    catch: () => new PatternTooSlow({ pattern: schedule.label.trim() }),
-  })
+  heldOf({ match: schedule.match ?? 'is', value: schedule.label }, labels)

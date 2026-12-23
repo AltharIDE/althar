@@ -50,7 +50,11 @@ export const EventFilter = Schema.Struct({
 export type EventFilter = typeof EventFilter.Type
 
 /** Whether a filter holds of a field's values, short of a pattern, which its reader matches in its own way (`matches`). */
-export const holds = (filter: EventFilter, values: ReadonlyArray<string>, matches: (value: string) => boolean): boolean => {
+export const holds = (
+  filter: Pick<EventFilter, 'match' | 'value'>,
+  values: ReadonlyArray<string>,
+  matches: (value: string) => boolean,
+): boolean => {
   const wanted = filter.value.trim().toLowerCase()
   switch (filter.match) {
     case 'contains':

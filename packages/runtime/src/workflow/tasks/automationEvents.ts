@@ -72,11 +72,15 @@ export type Sighted =
       readonly passing: boolean
     }
 
-/** What a look goes by: when the automation was turned on, when it last looked, and how many a listing gives at once. */
+/**
+ * What a look goes by: when the automation was turned on, when it last looked, and how many a listing gives at once.
+ * `first`, where what it sights is only kept as so already: what it can't read to be sure of is taken as so too.
+ */
 export interface LookAt {
   readonly since: string
   readonly last: string | null
   readonly listed: number
+  readonly first?: boolean
 }
 
 type Found = { readonly sightings: ReadonlyArray<Omit<Sighting, 'named'> & { readonly number?: number }>; readonly whole: boolean }
@@ -176,6 +180,8 @@ const pullRequestsOf = (
           }
           if (read >= READ_CHECKS) {
             whole = false
+            // Failing before it was turned on, whichever check did: read by a later look, it isn't new.
+            if (at.first === true && one.checks === 'failed') failing.push(one)
             continue
           }
           read += 1

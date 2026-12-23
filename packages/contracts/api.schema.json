@@ -15865,8 +15865,7 @@
                 "branchPushed",
                 "branchChecksFailed",
                 "issueOpened",
-                "issueAssigned",
-                "issueLabeled"
+                "issueAssigned"
               ],
               "type": "string"
             },
@@ -15905,6 +15904,54 @@
             }
           },
           "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueLabeled"],
+              "type": "string"
+            },
+            "label": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "match": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["field", "match"],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["every", "label"],
           "type": "object"
         }
       ]

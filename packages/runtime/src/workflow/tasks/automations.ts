@@ -253,6 +253,10 @@ export const widens = (before: AutomationDefinition, after: AutomationDefinition
   return now > was || JSON.stringify(rest) !== JSON.stringify(next)
 }
 
+/** Whether a change has it listen for something else: another event, or the same narrowed another way. */
+const listensAnew = (before: AutomationDefinition | undefined, after: AutomationDefinition) =>
+  !isTimed(after.schedule) && !isDeepStrictEqual(before?.schedule, after.schedule)
+
 /** Where a run's outcome leaves its slot, of the occurrences that slot has: made something where any did, failed only where all did. */
 const slotOutcome = (states: ReadonlyArray<AutomationRun['state']>): 'made' | 'nothing' | 'failed' | null => {
   const ended = states.filter((state) => state === 'made' || state === 'nothing' || state === 'failed')
@@ -1451,6 +1455,7 @@ export class Automations extends Context.Service<
             since,
             last: last === null ? null : new Date(last).toISOString(),
             listed: listedAtOnce,
+            first: seen === null,
           })
           const failed = 'sightings' in sighted ? sighted.failed.join(' ') : sighted.failed
           if (!sighted.passing && failed !== '') yield* couldNotList(row, at, failed)
@@ -1871,9 +1876,8 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const row = yield* load(automationId)
-              const was = Option.getOrUndefined(definitionOf(row))
-              // On another event, or narrowed another way, what is so already is so before it: only what comes after runs it.
-              const listens = !isTimed(definition.schedule) && !isDeepStrictEqual(was?.schedule, definition.schedule)
+              // What is so already is so before it: only what comes after runs it.
+              const listens = listensAnew(Option.getOrUndefined(definitionOf(row)), definition)
               yield* define(
                 row,
                 definition,
@@ -1931,13 +1935,17 @@ export class Automations extends Context.Service<
               const row = yield* load(card.automationId)
               // Back to what it was, and where it stood: the person had turned that one on.
               const stood = card.wasState === 'on' || card.wasState === 'paused' ? card.wasState : row.state
+              // On all along, it starts over where it listens for something else, as a change of the person's does.
+              const listens = row.state === 'on' && listensAnew(Option.getOrUndefined(definitionOf(row)), card.was)
               yield* define(
                 row,
                 card.was,
                 actorId,
                 'automation.changed',
                 stood === row.state
-                  ? {}
+                  ? listens
+                    ? { since: yield* timestamp }
+                    : {}
                   : stood === 'on'
                     ? { state: 'on', since: yield* timestamp, pausedBy: null, pauseReason: null }
                     : { state: 'paused', pausedBy: 'person', pauseReason: null },
