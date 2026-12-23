@@ -31,6 +31,8 @@ CRATES = {
     "gpui_platform_macos": ["--features", "runtime_shaders,test-support"],
     "gpui_platform_windows": ["--features", "test-support"],
 }
+# What a crate tests beside its library, in a program of its own: the box a Mac asks in is made on the main thread alone.
+TESTS = {"gpui_platform_macos": ["--test", "question"]}
 # Whose tests find what they drew by `debug_bounds`, which a release build leaves out but with its assertions on.
 ASSERTS = {"gpui-base"}
 # Those that fail on the patched crates, each for its reason: left out, and said to be. ../README.md, "What the patches
@@ -92,7 +94,7 @@ def main() -> int:
     toolchain = tomllib.loads((NATIVE.parent.parent / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
     failed = 0
     for crate in asked or USUAL:
-        command = ["cargo", "test", "--release", "-p", crate, *CRATES[crate], "--lib", "--no-fail-fast", *rest]
+        command = ["cargo", "test", "--release", "-p", crate, *CRATES[crate], "--lib", *TESTS.get(crate, []), "--no-fail-fast", *rest]
         known = KNOWN.get(crate, {})
         if known:
             command += ([] if "--" in rest else ["--"]) + [f"--skip={test}" for test in known]
