@@ -1244,6 +1244,15 @@ impl Look {
         self.moves() != crate::observe::Moves::default()
     }
 
+    /// Whether it is a stacking context for that: a colour that eases, or has, makes none.
+    fn stacks_apart(&self) -> bool {
+        let moves = crate::observe::Moves {
+            ran: false,
+            ..self.moves()
+        };
+        moves != crate::observe::Moves::default()
+    }
+
     fn mix(&self, to: &Look, progress: f32) -> Look {
         let none = Shadows(Vec::new());
         Look {
@@ -3775,7 +3784,7 @@ impl Build {
                 .fade
                 .as_ref()
                 .is_some_and(|fades| !fades.is_empty())
-            || look.drawn_apart();
+            || look.stacks_apart();
         Some(match level.or(holds_in.then_some(0)) {
             Some(level) => Stacked {
                 child: element,
@@ -4442,7 +4451,7 @@ impl Dress<'_> {
         };
         let covers = css.extra.positioned == Some(true)
             || css.extra.z_index.flatten().is_some()
-            || self.look.drawn_apart()
+            || self.look.stacks_apart()
             || css.margin.iter().any(pulled);
         match hears(css) {
             // A script's press is given to the element itself, whatever it says; it covers nothing all the same.
@@ -5278,6 +5287,60 @@ mod tests {
             });
             let red = last.is_some_and(|colour| colour.to_rgb().r > 0.5);
             assert_eq!(red, over, "{last:?}");
+        }
+    }
+
+    /// A row whose colour has eased, as one the pointer has been over, still stacks what it holds with what the rows beside
+    /// it hold: a line one of them runs into the next one's node stays under it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_colour_that_eases_makes_no_stack() {
+        let mut app = app();
+        let lit = Rc::new(Cell::new(false));
+        let state = lit.clone();
+        let cx = open(&mut app, move |_, _| {
+            let part = |name: &'static str, level: &'static str, colour: &'static str| {
+                El::new()
+                    .id(name)
+                    .style("position", "absolute")
+                    .style("inset", "0")
+                    .style("z-index", level)
+                    .style("background", colour)
+            };
+            let row = El::new()
+                .id("row")
+                .style("height", "40px")
+                .style("transition", "background 100ms linear")
+                .style(
+                    "background",
+                    if state.get() {
+                        "rgb(0 255 0)"
+                    } else {
+                        "rgb(0 0 0)"
+                    },
+                )
+                .child(part("node", "2", "rgb(255 0 0)"));
+            El::new()
+                .id("rows")
+                .style("position", "relative")
+                .style("width", "100px")
+                .style("height", "40px")
+                .child(part("line", "1", "rgb(0 0 255)"))
+                .child(row)
+                .into_any_element()
+        });
+        let last = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                let solid = |quad: &gpui_kit::Quad| quad.background.as_solid();
+                window.painted_quads().iter().rev().find_map(solid)
+            })
+        };
+        let red = |colour: Option<Hsla>| colour.is_some_and(|colour| colour.to_rgb().r > 0.5);
+        assert!(red(last(cx)), "at rest");
+        lit.set(true);
+        for ms in [0, 50, 50, 100] {
+            after(Duration::from_millis(ms), cx);
+            assert!(red(last(cx)), "{ms} ms on");
         }
     }
 
