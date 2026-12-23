@@ -87,10 +87,7 @@ impl RenderOnce for AutomationAsk {
         if props.done {
             let mut line = AskAnswered::new(
                 named(&id, "line"),
-                // A span of its own, as the web's `said` is.
-                El::new()
-                    .tag("span")
-                    .text(if resume { t.resumed } else { t.started }),
+                if resume { t.resumed } else { t.started },
             )
             .focus_on_mount(*answered.read(cx))
             .child(AskNote::new(format!("{} · {}", props.name, props.schedule)));
