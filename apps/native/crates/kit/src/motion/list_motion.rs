@@ -456,6 +456,7 @@ impl Lists {
             key: key.into(),
             child,
             seen: false,
+            held: false,
             copy: None,
             backdrop: None,
         }
@@ -468,11 +469,19 @@ pub struct Item<E> {
     key: SharedString,
     child: E,
     seen: bool,
+    held: bool,
     copy: Option<Copy>,
     backdrop: Option<Hsla>,
 }
 
 impl<E: IntoElement + Styled> Item<E> {
+    /// It is someone else's to move just now (the web's inner `ListMotion` while `still`, a line's drag): an update
+    /// leaves it where it is laid out, and stops what of ours was moving it.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
+
     /// It has come to where it is drawn before (the web's `data-move-seen`): nothing travels it there or brings it in
     /// again.
     pub fn seen(mut self, seen: bool) -> Self {
@@ -516,6 +525,7 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
             child: Some(child),
             enter,
             seen: self.seen,
+            held: self.held,
             copy: self.copy,
             backdrop: self.backdrop,
         }
@@ -528,6 +538,7 @@ pub struct ItemElement {
     child: Option<AnyElement>,
     enter: Transform,
     seen: bool,
+    held: bool,
     copy: Option<Copy>,
     backdrop: Option<Hsla>,
 }
@@ -576,8 +587,13 @@ impl Element for ItemElement {
     ) -> Drawn {
         let now = cx.background_executor().now();
         let viewport = window.viewport_size();
-        let (key, seen, copy) = (self.key.clone(), self.seen, self.copy.clone());
+        let (key, seen, held, copy) = (self.key.clone(), self.seen, self.held, self.copy.clone());
         let journey = self.state.update(cx, |state, _| {
+            if held {
+                // Forgotten where it stood: nothing moves it from there.
+                state.stood.remove(&key);
+                state.journeys.remove(&key);
+            }
             state.place(&key, bounds, seen, copy, viewport, now)
         });
         let by = journey.and_then(|it| it.by_at(now)).unwrap_or_default();
@@ -773,6 +789,7 @@ mod tests {
                         let (seen, copies, key) =
                             (self.seen.clone(), self.copies.clone(), key.clone());
                         let (mine, copied) = (key.clone(), key.clone());
+                        let held = key.starts_with("held");
                         lists
                             .item(
                                 key,
@@ -786,6 +803,7 @@ mod tests {
                                     .size_full(),
                                 ),
                             )
+                            .held(held)
                             .copy(move |_, _| {
                                 let (copies, key) = (copies.clone(), copied.clone());
                                 canvas(
@@ -907,6 +925,15 @@ mod tests {
         assert!((a - (20. - 20. * moved_by(100))).abs() <= SNAP, "{a}");
         drawn.after(400);
         assert_eq!((drawn.at("a"), drawn.at("b")), ((0., 20.), (0., 0.)));
+    }
+
+    #[test]
+    fn leaves_an_item_held_by_another_where_it_is_laid_out() {
+        let mut drawn = board(lanes(&[&["a", "held"]]), false);
+        drawn.set(|it| it.lanes = lanes(&[&["held", "a"]]));
+        assert_eq!((drawn.at("held"), drawn.at("a")), ((0., 0.), (0., 0.)));
+        drawn.after(500);
+        assert_eq!(drawn.at("a"), (0., 20.));
     }
 
     #[test]
