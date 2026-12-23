@@ -248,6 +248,13 @@ fn round(n: f64) -> f64 {
     (n + 0.5).floor()
 }
 
+/// Whether the sheet stands on the work area's foot, over a taskbar there: as it grows, its foot stays and its top rises.
+pub fn sheet_at_foot(input: &SheetInput) -> bool {
+    let area = input.work_area;
+    let known = input.mark.filter(|mark| mark.width > 0.0);
+    known.is_some_and(|m| !input.mac && m.y + m.height / 2.0 > area.y + area.height / 2.0)
+}
+
 /// Where the menu bar's sheet goes: beside the mark, kept on its screen's work area. On a Mac, just under the menu bar,
 /// since the system may say the mark is a little off on a second screen; elsewhere above a taskbar at the foot and under
 /// one at the top. Without the mark's place, at the top right.
@@ -257,7 +264,7 @@ pub fn sheet_bounds(input: &SheetInput) -> Rect {
         work_area,
         size,
         gap,
-        mac,
+        ..
     } = *input;
     let height = size.height.min(work_area.height - 2.0 * gap);
     let known = mark.filter(|m| m.width > 0.0);
@@ -265,8 +272,7 @@ pub fn sheet_bounds(input: &SheetInput) -> Rect {
         Some(m) => m.x + m.width / 2.0 - size.width / 2.0,
         None => work_area.x + work_area.width - size.width,
     };
-    let at_foot =
-        known.is_some_and(|m| !mac && m.y + m.height / 2.0 > work_area.y + work_area.height / 2.0);
+    let at_foot = sheet_at_foot(input);
     let low = work_area.x + gap;
     let high = work_area.x + work_area.width - size.width - gap;
     Rect {
@@ -833,6 +839,17 @@ mod tests {
         );
     }
 
+    /// The sheet of a mark this far down the screen.
+    fn at(y: f64, work_area: Rect, mac: bool) -> SheetInput {
+        SheetInput {
+            mark: Some(rect(1700.0, y, 24.0, 24.0)),
+            work_area,
+            size: SIZE,
+            gap: 6.0,
+            mac,
+        }
+    }
+
     #[test]
     fn the_sheet_stands_over_a_taskbar_at_the_foot_and_goes_under_one_at_the_top() {
         let foot = rect(0.0, 0.0, 1920.0, 1032.0);
@@ -840,11 +857,14 @@ mod tests {
             sheet(Some(rect(1700.0, 1040.0, 24.0, 40.0)), foot, SIZE, false).y,
             606.0
         );
+        assert!(sheet_at_foot(&at(1040.0, foot, false)));
+        assert!(!sheet_at_foot(&at(1040.0, foot, true)));
         let top = Rect { y: 30.0, ..foot };
         assert_eq!(
             sheet(Some(rect(1700.0, 0.0, 24.0, 24.0)), top, SIZE, false).y,
             36.0
         );
+        assert!(!sheet_at_foot(&at(0.0, top, false)));
     }
 
     #[test]

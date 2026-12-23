@@ -1,6 +1,7 @@
 //! The updater, as electron-updater does it on each system (ADR-024): it reads the feed on the repository's latest GitHub
 //! Release ([`feed::channel_file`]), and where it names a newer version than this one, downloads its file into the
-//! updater's cache (`althar-updater/pending`, where Electron's put it), checking its SHA-512 and size. Then the update is
+//! updater's cache (`althar-updater/pending`, where Electron's put it), checking its SHA-512 and size: only what of it isn't
+//! here already, where that can be told ([`difference`]), else the whole of it. Then the update is
 //! ready, and goes in as Althar quits, once its runtime has stopped: opened as the new version where the person asked to
 //! restart into it. How each system's goes in is [`Installs`]'s (install.rs): Linux's AppImage in place of the one that
 //! runs, a Mac's signed app in place of the bundle that runs, Windows' installer run silently.
@@ -19,8 +20,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 
+use super::difference::{self, Wanted};
 use super::feed::{self, FeedFile};
-use super::install::Installs;
+use super::install::{Installs, KEPT_MAP, KEPT_ZIP};
 use super::{SETTLE, UpdaterPort, Updating};
 use crate::net;
 
@@ -86,6 +88,15 @@ fn sha512_of(
     Ok((STANDARD.encode(digest.finish().as_ref()), size))
 }
 
+/// How an update came down, for main.log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Came {
+    /// How many bytes were fetched.
+    pub fetched: u64,
+    /// Why it was fetched whole, where it was.
+    pub whole: Option<String>,
+}
+
 /// The updater.
 pub struct Updater {
     source: Source,
@@ -99,6 +110,7 @@ pub struct Updater {
     installed: AtomicBool,
     /// The person asked to restart into it: the new version opens once it is in.
     opens_after: AtomicBool,
+    came: Box<dyn Fn(&Came) + Send + Sync>,
 }
 
 impl Updater {
@@ -119,6 +131,15 @@ impl Updater {
             staged: Mutex::new(None),
             installed: AtomicBool::new(false),
             opens_after: AtomicBool::new(false),
+            came: Box::new(|_| ()),
+        }
+    }
+
+    /// Tells `came` how each update came down.
+    pub fn telling(self, came: impl Fn(&Came) + Send + Sync + 'static) -> Updater {
+        Updater {
+            came: Box::new(came),
+            ..self
         }
     }
 
@@ -176,8 +197,9 @@ impl Updater {
         .then_some(path)
     }
 
-    /// Downloads the update into the cache, checking it as it comes: its SHA-512 and its size.
-    fn download(&self, url: &str, file: &FeedFile) -> Result<PathBuf, String> {
+    /// Brings the update into the cache: the parts of it that aren't here, where that can be done (difference.rs), else
+    /// the whole of it.
+    fn download(&self, url: &str, file: &FeedFile, version: &str) -> Result<PathBuf, String> {
         let name = url.rsplit('/').next().unwrap_or("update").to_owned();
         if let Some(kept) = self.kept(&name, file) {
             return Ok(kept);
@@ -187,24 +209,27 @@ impl Updater {
         let _ = fs::remove_dir_all(&pending);
         fs::create_dir_all(&pending).map_err(|error| error.to_string())?;
         let temp = pending.join(format!("temp-{name}"));
-        let mut out = fs::File::create(&temp).map_err(|error| error.to_string())?;
-        let response = net::agent_for(url, None)
-            .get(url)
-            .call()
-            .map_err(|error| net::why(&error))?;
-        let (sha512, size) = sha512_of(&mut response.into_body().into_reader(), |bytes| {
-            out.write_all(bytes)
-        })
-        .map_err(|error| error.to_string())?;
-        out.sync_all().map_err(|error| error.to_string())?;
-        drop(out);
-        if sha512 != file.sha512 || file.size.is_some_and(|expected| expected != size) {
-            let _ = fs::remove_file(&temp);
-            return Err(format!(
-                "sha512 checksum mismatch, expected {}, got {sha512}",
-                file.sha512
-            ));
-        }
+        let wanted = Wanted {
+            url,
+            file,
+            from: &self.version,
+            to: version,
+        };
+        let base = self.installs.base(&self.cache);
+        let (map, came) = match difference::download(&wanted, &base, &temp) {
+            Ok(came) => (
+                came.map,
+                Came {
+                    fetched: came.fetched,
+                    whole: None,
+                },
+            ),
+            Err(why) => {
+                let fetched = self.whole(url, file, &temp)?;
+                let whole = Some(why);
+                (None, Came { fetched, whole })
+            }
+        };
         let path = pending.join(&name);
         fs::rename(&temp, &path).map_err(|error| error.to_string())?;
         // Runnable, as it is run to install.
@@ -218,7 +243,54 @@ impl Updater {
             json!({ "fileName": name, "sha512": file.sha512, "isAdminRightsRequired": false });
         fs::write(pending.join("update-info.json"), info.to_string())
             .map_err(|error| error.to_string())?;
+        self.keep(&path, map);
+        (self.came)(&came);
         Ok(path)
+    }
+
+    /// Downloads the whole of the update, checking it as it comes: its SHA-512 and its size, which it gives.
+    fn whole(&self, url: &str, file: &FeedFile, temp: &Path) -> Result<u64, String> {
+        let mut out = fs::File::create(temp).map_err(|error| error.to_string())?;
+        let response = net::agent_for(url, None)
+            .get(url)
+            .call()
+            .map_err(|error| net::why(&error))?;
+        let (sha512, size) = sha512_of(&mut response.into_body().into_reader(), |bytes| {
+            out.write_all(bytes)
+        })
+        .map_err(|error| error.to_string())?;
+        out.sync_all().map_err(|error| error.to_string())?;
+        drop(out);
+        if sha512 != file.sha512 || file.size.is_some_and(|expected| expected != size) {
+            let _ = fs::remove_file(temp);
+            return Err(format!(
+                "sha512 checksum mismatch, expected {}, got {sha512}",
+                file.sha512
+            ));
+        }
+        Ok(size)
+    }
+
+    /// Keeps what the next update's difference is told from: a Mac's zip, which the bundle can't be told from, and the
+    /// file's map. Neither kept, the next comes whole, or its map from its own release.
+    fn keep(&self, path: &Path, map: Option<Vec<u8>>) {
+        if matches!(self.installs, Installs::AppImage { .. }) {
+            return;
+        }
+        if matches!(self.installs, Installs::App { .. }) {
+            let zip = self.cache.join(KEPT_ZIP);
+            let _ = fs::remove_file(&zip);
+            // The same bytes on the disk under both names, where the disk can.
+            if fs::hard_link(path, &zip).is_err() {
+                let _ = fs::copy(path, &zip);
+            }
+        }
+        let kept = self.cache.join(KEPT_MAP);
+        // One of another file would tell the next update wrong.
+        let _ = fs::remove_file(&kept);
+        if let Some(map) = map {
+            let _ = fs::write(&kept, map);
+        }
     }
 
     /// Puts the update downloaded in place, as Althar quits, and opens it where the person asked to restart into it;
@@ -255,7 +327,8 @@ impl UpdaterPort for Updater {
         self.installs.can()?;
         let file = self.installs.file_of(&found.files, &self.arch)?;
         updates.available(&found.version);
-        let downloaded = self.download(&feed::resolve(&folder, &file.url), file)?;
+        let url = feed::resolve(&folder, &file.url);
+        let downloaded = self.download(&url, file, &found.version)?;
         let staged = self.installs.ready(&downloaded, &found.version)?;
         *self.staged.lock().unwrap_or_else(|held| held.into_inner()) = Some(staged);
         updates.staged();

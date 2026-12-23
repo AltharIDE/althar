@@ -1,38 +1,25 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 02:11:05 +0000
-Subject: [PATCH 97/98] Tab goes on from where focus was, and shows what it
- reaches
+Subject: [PATCH] Tab goes on from where focus was, and shows what it reaches
 
 As a browser's does. Where the element focused went from the window, or was blurred, the next Tab goes on from its place
 among those left, where it started again at the first. And what Tab reaches is scrolled into view: to the nearest edge
 where a part of it shows, else to the middle.
 ---
- gpui/src/elements/div.rs        |  20 +++-
+ gpui/src/elements/div.rs        |  15 ++-
  gpui/src/elements/list.rs       |  11 +-
  gpui/src/elements/mod.rs        |   2 +-
  gpui/src/elements/scrollbars.rs |  79 ++++++++++++-
  gpui/src/tab_stop.rs            | 101 ++++++++++++++---
  gpui/src/window.rs              | 192 ++++++++++++++++++++++++++++++--
- 6 files changed, 368 insertions(+), 37 deletions(-)
+ 6 files changed, 367 insertions(+), 33 deletions(-)
 
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 7ebfbd0..ccefac5 100644
+index 9979abf..38dd548 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
-@@ -2707,10 +2707,7 @@ impl Interactivity {
-                 padded_content_size = padded_content_size + borders + scrolling.room;
-             }
-             let scroll_max = (self.scroll_range)
--                .map_or(
--                    Point::from(padded_content_size - bounds.size),
--                    Point::from,
--                )
-+                .map_or(Point::from(padded_content_size - bounds.size), Point::from)
-                 .map(round_to_two_decimals)
-                 .max(&Default::default());
-             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
-@@ -2801,7 +2798,10 @@ impl Interactivity {
+@@ -2853,7 +2853,10 @@ impl Interactivity {
                                          // every item, and `focus_next` from a container would jump
                                          // to the first item in the whole window instead of its own.
                                          if let Some(focus_handle) = &self.tracked_focus_handle {
@@ -44,7 +31,7 @@ index 7ebfbd0..ccefac5 100644
                                          }
                                          if let Some(hitbox) = hitbox {
                                              #[cfg(debug_assertions)]
-@@ -2856,11 +2856,16 @@ impl Interactivity {
+@@ -2908,11 +2911,16 @@ impl Interactivity {
                                              }
                                          }
  
@@ -62,7 +49,7 @@ index 7ebfbd0..ccefac5 100644
                                          }
  
                                          window.stack_content();
-@@ -2868,6 +2873,9 @@ impl Interactivity {
+@@ -2920,6 +2928,9 @@ impl Interactivity {
                                              .with_content_mask(self.beside_scrollbars, |window| {
                                                  f(&style, window, cx)
                                              });
@@ -73,10 +60,10 @@ index 7ebfbd0..ccefac5 100644
                                              && let Some(offset) = self.scroll_offset.clone()
                                          {
 diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
-index d78b2b4..04de8ae 100644
+index c9caeac..42673f1 100644
 --- a/gpui/src/elements/list.rs
 +++ b/gpui/src/elements/list.rs
-@@ -1810,12 +1810,18 @@ impl Element for List {
+@@ -1813,12 +1813,18 @@ impl Element for List {
              }
          });
  
@@ -96,7 +83,7 @@ index d78b2b4..04de8ae 100644
          }
  
          window.with_content_mask(Some(ContentMask { bounds }), |window| {
-@@ -1823,6 +1829,9 @@ impl Element for List {
+@@ -1826,6 +1832,9 @@ impl Element for List {
                  item.element.paint(window, cx);
              }
          });
@@ -453,7 +440,7 @@ index 85c65f5..2808fef 100644
          assert_eq!(tab_index_map.next(Some(&first.id)), Some(second.clone()));
          assert_eq!(tab_index_map.prev(Some(&first.id)), Some(second));
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 4aca3a2..d5ca124 100644
+index 71d3672..ecd437d 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -23,11 +23,11 @@ use crate::{
@@ -473,7 +460,7 @@ index 4aca3a2..d5ca124 100644
      prelude::*,
      px, rems,
      scene::{Fade, Ink},
-@@ -1672,6 +1672,9 @@ pub struct Window {
+@@ -1731,6 +1731,9 @@ pub struct Window {
      refresh_once_drawn: bool,
      pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
      pub(crate) focus: Option<FocusId>,
@@ -483,7 +470,7 @@ index 4aca3a2..d5ca124 100644
      focus_enabled: bool,
      /// Incremented every time focus moves. Used to invalidate a
      /// pending keyboard activation state when focus changes.
-@@ -3079,6 +3082,8 @@ impl Window {
+@@ -3140,6 +3143,8 @@ impl Window {
              refresh_once_drawn: false,
              activation_observers: SingleSubscriberSet::new(),
              focus: None,
@@ -492,7 +479,7 @@ index 4aca3a2..d5ca124 100644
              focus_enabled: true,
              focus_generation: 0,
              pending_input: None,
-@@ -3333,6 +3338,17 @@ impl Window {
+@@ -3394,6 +3399,17 @@ impl Window {
              .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
      }
  
@@ -510,7 +497,7 @@ index 4aca3a2..d5ca124 100644
      /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
      /// previously focused element that can still receive focus, making it a suitable target
      /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
-@@ -3387,8 +3403,42 @@ impl Window {
+@@ -3448,8 +3464,42 @@ impl Window {
              return;
          }
  
@@ -555,7 +542,7 @@ index 4aca3a2..d5ca124 100644
          }
      }
  
-@@ -3398,8 +3448,10 @@ impl Window {
+@@ -3459,8 +3509,10 @@ impl Window {
              return;
          }
  
@@ -568,7 +555,7 @@ index 4aca3a2..d5ca124 100644
          }
      }
  
-@@ -4772,6 +4824,7 @@ impl Window {
+@@ -4833,6 +4885,7 @@ impl Window {
          self.layout_engine.as_mut().unwrap().clear();
          self.text_system().finish_frame();
          self.next_frame.finish(&mut self.rendered_frame);
@@ -576,7 +563,7 @@ index 4aca3a2..d5ca124 100644
  
          self.invalidator.set_phase(DrawPhase::Focus);
          let previous_focus_path = self.rendered_frame.focus_path();
-@@ -10048,8 +10101,10 @@ mod tests {
+@@ -10168,8 +10221,10 @@ mod tests {
  
      use smallvec::SmallVec;
  
@@ -588,7 +575,7 @@ index 4aca3a2..d5ca124 100644
      use crate::{
          AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
          ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
-@@ -11435,6 +11490,123 @@ mod tests {
+@@ -11776,6 +11831,123 @@ mod tests {
          );
      }
  

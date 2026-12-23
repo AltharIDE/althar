@@ -11,6 +11,8 @@ pub struct FeedFile {
     pub url: String,
     pub sha512: String,
     pub size: Option<u64>,
+    /// How long the map at an AppImage's end is (difference.rs).
+    pub block_map_size: Option<u64>,
 }
 
 /// What the feed says of the newest release.
@@ -84,6 +86,7 @@ pub fn parse(text: &str) -> Result<Feed, String> {
             "url" => file.url = scalar(value),
             "sha512" => file.sha512 = scalar(value),
             "size" => file.size = scalar(value).parse().ok(),
+            "blockMapSize" => file.block_map_size = scalar(value).parse().ok(),
             _ => {}
         }
     }
@@ -97,6 +100,7 @@ pub fn parse(text: &str) -> Result<Feed, String> {
             url: path.clone(),
             sha512: sha512.clone(),
             size: None,
+            block_map_size: None,
         });
     }
     Ok(feed)
@@ -185,7 +189,8 @@ releaseDate: '2026-12-01T10:00:00.000Z'
             vec![FeedFile {
                 url: "a.AppImage".into(),
                 sha512: "abc".into(),
-                size: None
+                size: None,
+                block_map_size: None,
             }]
         );
     }

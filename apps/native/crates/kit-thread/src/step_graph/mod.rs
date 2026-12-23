@@ -1470,6 +1470,10 @@ mod window_tests {
         keys("escape", cx);
         after(std::time::Duration::from_millis(600), cx);
         assert!(names(Role::Dialog, cx).is_empty());
+        // Focus is back on the card, so Enter opens it again.
+        keys("enter", cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert_eq!(names(Role::Dialog, cx), ["Review 1"]);
     }
 
     #[test]
