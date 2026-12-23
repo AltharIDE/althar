@@ -604,6 +604,18 @@ What only the owner can settle, none of it needing a new secret:
   own would end that, and is some 800 MB a version to host.
 - **Approving the first draft only after an Electron app updated itself to it** on a Mac, by the item above.
 
+#### What only a person can try
+
+No runner presses what these need pressed, nor signs in to a desktop. Each is tried once on the draft, by someone at that machine:
+
+- **Windows**: a notification left until its banner goes, then pressed in the notification centre, opens its thread; a picture
+  kept in a folder with a space in its name is shown selected in Explorer.
+- **A Mac**: with the island round the notch open and every window closed, a press on the Dock's icon opens the window; the
+  Wi-Fi turned off and on again is noticed by a running task, which waits and goes on; opened by the system at login, Althar
+  opens with no window.
+- **Linux on Wayland** (GNOME and KDE): a notification pressed, and Althar opened again from its launcher, bring the window in
+  front rather than only marking it.
+
 ## What comes after
 
 Found while porting, and a change to the product apart from the port: each is proposed on its own.
@@ -619,6 +631,14 @@ Found while porting, and a change to the product apart from the port: each is pr
   `git` first on the PATH that sleeps and writes down what it is asked, and `bun run budget ten-tasks`.
 - **The web finder's box never grows, glides or fades**, though `morph.ts` says it does: its refs are empty when the
   effect runs. The native finder does as the web one shows. Decide whether it should, once there is one app.
+- **Dictation hears the microphone as it is, natively.** Chromium's `getUserMedia` takes the speakers' echo and the room's noise
+  out and evens the voice (`echoCancellation`, `noiseSuppression`, `autoGainControl`, which Electron's recorder asks for), by
+  its own WebRTC audio processing on every system. Natively the samples go to the model unchanged. On a Mac the system does all
+  three through its voice processing unit (`kAudioUnitSubType_VoiceProcessingIO`), which `cpal` doesn't open; on Windows a stream
+  said to be for communications (`AudioCategory_Communications`) gets what the driver has, often nothing on a desktop computer;
+  Linux has only what PipeWire is set up with. The same everywhere is WebRTC's own module (`webrtc-audio-processing`, C++, built
+  with each app), given what the speakers play too, for the echo. How much worse it hears without isn't measured: try the model
+  on the same words said over music first.
 - **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
   where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the
