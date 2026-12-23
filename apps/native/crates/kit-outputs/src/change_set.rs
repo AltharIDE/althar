@@ -545,23 +545,29 @@ pub fn checks_line_of(
         .filter(|c| c.state == CheckState::Passed)
         .count()
         + skipped;
+    // The glyph itself is the mark's flex item: in a box of its own it would stand on a line, taller than it.
+    let mark = || el(&SET, "mark").tag("span");
     let (mark, said, tone) = if !failed.is_empty() {
         (
-            El::new().glyph(Icon::new(IconName::Close).size(12.)),
+            mark().element(Icon::new(IconName::Close).size(12.)),
             failed_words(&failed),
             "bad",
         )
     } else if let Some(held) = held {
-        (el(&SET, "you").tag("span"), held_words(&held.name), "held")
+        (
+            mark().child(el(&SET, "you").tag("span")),
+            held_words(&held.name),
+            "held",
+        )
     } else if passed < checks.len() {
         (
-            El::new().element(LiveDot::new((id.clone(), "live")).ping(true)),
+            mark().element(LiveDot::new((id.clone(), "live")).ping(true)),
             running_words(passed as f64, checks.len() as f64),
             "running",
         )
     } else {
         (
-            El::new().glyph(Icon::new(IconName::Check).size(12.)),
+            mark().element(Icon::new(IconName::Check).size(12.)),
             passed_words(checks.len() as f64, Some(skipped as f64)),
             "good",
         )
@@ -581,7 +587,7 @@ pub fn checks_line_of(
         Some(how) => whole_words(&said, how),
     };
     let parts = vec![
-        el(&SET, "mark").tag("span").child(mark),
+        mark,
         el(&SET, "said")
             .tag("span")
             .attr("title", whole.clone())
@@ -605,19 +611,20 @@ pub fn checks_line_of(
 /// What its review said, and who reviewed it.
 pub fn review_line(id: &ElementId, review: &ChangeReview) -> El {
     let t = &words().kit.outputs.change_set.reviewed;
+    let mark = || el(&SET, "mark").tag("span");
     let (mark, said, tone) = match review.state {
         CheckState::Failed => (
-            El::new().glyph(Icon::new(IconName::Close).size(12.)),
+            mark().element(Icon::new(IconName::Close).size(12.)),
             t.failed,
             "bad",
         ),
         CheckState::Passed => (
-            El::new().glyph(Icon::new(IconName::Check).size(12.)),
+            mark().element(Icon::new(IconName::Check).size(12.)),
             t.passed,
             "good",
         ),
         _ => (
-            El::new().element(LiveDot::new((id.clone(), "review-live")).ping(true)),
+            mark().element(LiveDot::new((id.clone(), "review-live")).ping(true)),
             t.running,
             "running",
         ),
@@ -625,7 +632,7 @@ pub fn review_line(id: &ElementId, review: &ChangeReview) -> El {
     el(&SET, "line review")
         .class(&SET, tone)
         .tag("p")
-        .child(el(&SET, "mark").tag("span").child(mark))
+        .child(mark)
         .child(
             // `{said} <ModelList className={s.model} />`: its models among the line's own words.
             el(&SET, "said reviewSaid")

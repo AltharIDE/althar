@@ -9,6 +9,7 @@ use althar_kit::{
     css::{Module, el},
     foundations::{Icon, IconName, vocabulary::Outcome},
     primitives::{Button, ButtonSize, ButtonVariant, Problem, ProblemSize},
+    theme::{ActiveTheme as _, colour},
 };
 use althar_words::words;
 use gpui_kit::{
@@ -148,6 +149,7 @@ impl RenderOnce for SettledRow {
             Outcome::Knowledge => text.outcome.knowledge,
             Outcome::Abandoned => text.outcome.abandoned,
         };
+        let ground = colour(cx.theme().tokens.n_2);
         let moves = self.moves.clone().map(|key| {
             let (gone, row, words) = (
                 ElementId::from((id.clone(), "gone")),
@@ -156,6 +158,7 @@ impl RenderOnce for SettledRow {
             );
             Moves {
                 key,
+                behind: Some(ground),
                 copy: Some(Rc::new(move |_, _| {
                     let mut copy = SettledRow::new(gone.clone(), row.clone());
                     copy.task_words = words.clone();
