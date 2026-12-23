@@ -22,7 +22,7 @@ use super::finds::{ChangedFile, CodeAsks, change_read, code_keys, place_read, te
 use super::open_in::{EditorChoice, EditorList, WorkspaceEditors, open_on_workspace};
 use crate::model::{Scope, State};
 use crate::shared::files::address::FileAsked;
-use crate::shared::files::own_app::{OwnApp, viewed_in};
+use crate::shared::files::own_app::{OwnApp, ViewedIn, viewed_in};
 use crate::shared::files::shown::{ViewedFile, format_of, shows_file, viewed_file};
 use crate::shared::words::ago;
 
@@ -471,7 +471,7 @@ pub struct CodePanel {
     text: RefCell<Reading<CodeText>>,
     change: RefCell<Reading<ChangedFile>>,
     editors: CodeEditors,
-    own_app: Option<OwnApp>,
+    own_app: Option<Rc<OwnApp>>,
     place: Watch<CodePlace>,
 }
 
@@ -493,7 +493,7 @@ impl CodePanel {
             .watch(&place_read(thread_id), true, move || told.changed());
         let panel = CodePanel {
             editors: CodeEditors::new(workspace.clone(), host, choice, thread_id, scope),
-            own_app: OwnApp::new(workspace.clone(), Some(thread_id), away, scope),
+            own_app: OwnApp::new(workspace.clone(), Some(thread_id), away, scope).map(Rc::new),
             workspace,
             scope: scope.clone(),
             thread_id: thread_id.to_owned(),
@@ -670,6 +670,14 @@ impl CodePanel {
         PanelAction::Editor {
             compact: width < 400.0,
         }
+    }
+
+    /// The file's own app, for its viewer to offer where it can't show it.
+    pub fn in_app(&self) -> Option<ViewedIn> {
+        let CodeFound::CodeFile(file) = &self.open.found else {
+            return None;
+        };
+        viewed_in(self.own_app.as_ref(), &file.path)
     }
 
     /// Opens the file in its own app.

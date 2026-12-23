@@ -126,15 +126,32 @@ const railsKey = (rails: ReadonlySet<BoardLane>) => [...rails].toSorted().join('
 const railsAt = (lanes: ReadonlyArray<LaneCount>, folds: BoardFolds) => (room: Room) => railsOf(lanes, folds, room.width, room.narrowest)
 
 /**
+ * Where the board's first draw stands: not measured yet, measured and drawn with the rails that makes, or past that. Its
+ * columns don't ease until it is past: a person who opens a board sees its lanes folded, not folding.
+ */
+type FirstDraw = 'unmeasured' | 'measured' | 'past'
+
+/**
  * The lanes shown as rails, by the board's room (`railsOf`). A new width draws the board again only where it changes
  * them, so a divider dragged beside the board doesn't draw it on each frame (nor have its cards measured and set
  * moving, ListMotion). The room it draws by may lag the one measured where both make the same rails, so it is kept
- * here and not given out: it is good for the rails and nothing else. 0 wide until it is measured.
+ * here and not given out: it is good for the rails and nothing else. 0 wide until it is measured. With them, where
+ * its first draw stands (`FirstDraw`).
  */
-function useRails(ref: RefObject<HTMLElement | null>, lanes: ReadonlyArray<LaneCount>, folds: BoardFolds): ReadonlySet<BoardLane> {
+function useRails(ref: RefObject<HTMLElement | null>, lanes: ReadonlyArray<LaneCount>, folds: BoardFolds) {
+  const [first, setFirst] = useState<FirstDraw>('unmeasured')
+  // The measured rails are drawn and worked out by the page while the columns don't ease; then they may, before any frame.
+  useLayoutEffect(() => {
+    const board = ref.current
+    if (first !== 'measured' || board === null) return
+    // Reading its box has the page work the columns out.
+    board.getBoundingClientRect()
+    setFirst('past')
+  }, [first, ref])
   const [room, setRoom] = useState<Room>({ width: 0, narrowest: NARROWEST })
   // As last measured.
   const measured = useRef<Room | null>(null)
+  const seen = useRef(false)
   /*
    * The room drawn and the lanes and folds drawn, for the observer, which outlives a render. Its first value is the
    * first render's, so the observer's first measure has it whichever of the two effects runs first; after, the first
@@ -156,6 +173,11 @@ function useRails(ref: RefObject<HTMLElement | null>, lanes: ReadonlyArray<LaneC
       const narrowest = Number.parseFloat(getComputedStyle(element).getPropertyValue('--lane-min')) || NARROWEST
       const now = { width, narrowest }
       measured.current = now
+      // Said once: a state set to what it is can still draw the board again.
+      if (width > 0 && !seen.current) {
+        seen.current = true
+        setFirst('measured')
+      }
       const { room: shown, at: rails } = drawn.current
       if (railsKey(rails(now)) !== railsKey(rails(shown))) setRoom(now)
     }
@@ -164,7 +186,7 @@ function useRails(ref: RefObject<HTMLElement | null>, lanes: ReadonlyArray<LaneC
     observer.observe(element)
     return () => observer.disconnect()
   }, [ref])
-  return railsAt(lanes, folds)(room)
+  return { rails: railsAt(lanes, folds)(room), first }
 }
 
 interface Folding {
@@ -230,7 +252,7 @@ export function Board({ children, label, folds, defaultFolds = NO_FOLDS, onFolds
       ? [{ lane: child.props.lane, count: child.props.count, ...(child.props.filled === undefined ? {} : { filled: child.props.filled }) }]
       : [],
   )
-  const rails = useRails(ref, lanes, chosen)
+  const { rails, first } = useRails(ref, lanes, chosen)
   const style: CSSProperties | undefined =
     lanes.length === 0
       ? undefined
@@ -238,6 +260,7 @@ export function Board({ children, label, folds, defaultFolds = NO_FOLDS, onFolds
           gridTemplateColumns: lanes
             .map((one) => (rails.has(one.lane) ? `minmax(${RAIL}px, ${RAIL}px)` : `minmax(var(--lane-min, ${NARROWEST}px), ${WIDEST}px)`))
             .join(' '),
+          ...(first === 'past' ? {} : { transition: 'none' }),
         }
   return (
     <section
@@ -258,6 +281,8 @@ export function Board({ children, label, folds, defaultFolds = NO_FOLDS, onFolds
         <ListMotion
           within={ref}
           steady
+          // Its lanes made rails by the first measure were never anywhere else: no card slides from where they stood.
+          still={first === 'measured'}
           {...(version === undefined ? {} : { version: [...(Array.isArray(version) ? version : [version]), railsKey(rails)] })}
         >
           {children}
