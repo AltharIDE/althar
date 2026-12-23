@@ -64,8 +64,6 @@ Automations are left out, as they are being moved to main's newer ones.
 - Code hosts and trackers that couldn't be read have no Try again.
 - Signing in to Copilot says it is checking, not connecting to GitHub.
 - Remove from Althar shows where the workspace wouldn't take it.
-- Whether a call may be made here is asked only of the workspace's version (`Calls::can_call`), not of what it says this
-  connection may call; the finder never offers Allow on a workspace paired over HTTPS.
 - A microphone plugged in while Settings is open (to check).
 - Editing an issue draft, Enter doesn't save.
 - An other tool's panel opened at the foot of New project isn't brought into view.
