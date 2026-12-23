@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use althar_kit::ActiveTheme as _;
 use althar_kit::primitives::Field;
-use althar_tokens::{Rgba as TokenRgba, Theme};
+use althar_tokens::Rgba as TokenRgba;
 use althar_web::accessible::{Part, Tree};
 use althar_web::canvases::pan::{self, Hold, Panning};
 use althar_web::install::{Installer, State};
@@ -432,7 +432,7 @@ impl PageView {
                                 files: mode != "folder",
                                 directories: mode == "folder",
                                 multiple: mode == "openMultiple",
-                                prompt: None,
+                                ..Default::default()
                             });
                             cx.spawn(async move |_, _| {
                                 asked
@@ -925,7 +925,7 @@ impl Drop for PageView {
 
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::light();
+        let theme = cx.theme().tokens;
         let listened = window.is_a11y_active() || self.asked_to_say;
         self.say_accessible(listened);
         let nodes = (self.said.parts().filter(|_| self.saying))

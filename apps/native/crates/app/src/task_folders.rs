@@ -12,9 +12,9 @@ use althar_shell::system::open::open_external;
 use althar_window::host::{PlaceTrouble, PlacedBy, TaskFolderPlace, TaskFoldersHost};
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use gpui_kit::AsyncApp;
+use gpui_kit::{AsyncApp, PathPromptOptions};
 
-use crate::window_host::picking;
+use crate::window_host::{a_folder, picking};
 
 pub struct AppTaskFolders {
     pub root: Arc<Root>,
@@ -83,7 +83,6 @@ impl TaskFoldersHost for AppTaskFolders {
         if let Some(why) = self.root.set_outside() {
             return async { Err(why) }.boxed_local();
         }
-        let picked = picking(words().main.app.task_folders.choose, false, &self.cx);
         let asks = AppTaskFolders {
             root: self.root.clone(),
             services: self.services.clone(),
@@ -91,6 +90,17 @@ impl TaskFoldersHost for AppTaskFolders {
             cx: self.cx.clone(),
         };
         async move {
+            // Beside the folder in use.
+            let beside = asks.behind(|root, _, _| root.now().parent().map(Path::to_owned));
+            let said = words().main.app.task_folders;
+            let options = PathPromptOptions {
+                title: Some(said.title.into()),
+                message: Some(said.message.into()),
+                prompt: Some(said.choose.into()),
+                directory: beside.await,
+                ..a_folder()
+            };
+            let picked = picking(options, &asks.cx);
             let Some(folder) = picked.await.into_iter().next() else {
                 return Ok(None);
             };
