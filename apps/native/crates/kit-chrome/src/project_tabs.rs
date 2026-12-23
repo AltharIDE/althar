@@ -703,8 +703,11 @@ impl RenderOnce for ProjectTabs {
         let tab_id = |what: &str| -> gpui_kit::ElementId {
             (id.clone(), SharedString::from(what.to_owned())).into()
         };
+        // The tabs are over what is at the bar's end where it is too narrow for both, as CSS paints what is positioned
+        // after what isn't; the engine paints in the tree's order.
         let mut pinned = el(&STYLES, "pinned")
             .tag("ul")
+            .style("z-index", "1")
             .id(tab_id("pinned"))
             .on(div().id(tab_id("pinned")).role(Role::List))
             .observed();
@@ -877,7 +880,8 @@ impl RenderOnce for ProjectTabs {
         let mut tabs = el(&STYLES, "tabs")
             .tag("ul")
             .style("overflow-x", "scroll")
-            .style("min-width", "6px");
+            .style("min-width", "6px")
+            .style("z-index", "1");
         if more.before {
             tabs = tabs.class(&STYLES, "moreBefore");
         }
@@ -1577,7 +1581,8 @@ fn pointed(
     (
         now,
         move |hovered: &bool, window: &mut Window, cx: &mut App| {
-            let hovered = *hovered;
+            // A press a script made leaves no `:hover`, on the tab that slides under it either.
+            let hovered = *hovered && !althar_kit::control::unfelt();
             if over.update(cx, |over, _| std::mem::replace(over, hovered)) != hovered {
                 window.refresh();
             }
@@ -1948,8 +1953,17 @@ mod tests {
         moved(close.x, close.y, true, cx);
         harness::after(long, cx);
         moved(close.x + px(1.), close.y, true, cx);
+        assert_eq!(tips(cx), 0);
+        // Let go before a tip's delay has passed: none opens for where the pointer was, until it moves.
+        harness::after(std::time::Duration::from_millis(100), cx);
+        up(close.x + px(1.), close.y, cx);
+        harness::after(long, cx);
         harness::after(long, cx);
         assert_eq!(tips(cx), 0);
+        let close = at("Close Kestrel", cx).center();
+        moved(close.x, close.y, false, cx);
+        harness::after(long, cx);
+        assert_eq!(tips(cx), 1);
     }
 
     /// Moves a tab back towards the start, the ones it passes giving way the other way.
