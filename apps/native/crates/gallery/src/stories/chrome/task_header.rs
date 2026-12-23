@@ -66,6 +66,8 @@ fn header(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             None => entries.push((key.clone(), value.clone())),
         }
     }
+    // What the story takes away of `BASE` (`took: undefined`).
+    entries.retain(|(key, _)| !props.takes_away("src/chrome/TaskHeader/TaskHeader.tsx", key));
     let read = |entries: &[(std::rc::Rc<str>, Value)], key: &str| {
         entries
             .iter()
