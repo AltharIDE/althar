@@ -8,6 +8,7 @@ pub mod code_host;
 pub mod device;
 pub mod halftone_mark;
 pub mod icon;
+pub(crate) mod kept;
 pub mod keys;
 pub mod light;
 pub mod logo;

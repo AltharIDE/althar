@@ -63,6 +63,7 @@ use crate::shared::tasks::waiting::ReadyTask;
 use crate::shared::tasks::{Waiting as Blocked, abandoned_blocker, blocker_words, is_folded};
 use crate::shared::words::{Brand, ago, clock};
 use crate::styles;
+use crate::views::style::{colour, theme};
 
 static STYLES: Module = styles::module("renderer/features/board/Board.module.css");
 
@@ -1869,6 +1870,8 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
                 let row = div().w_full().child(settled_row(shown, draw, work));
                 (draw.lists)
                     .item(work.task_id.clone(), row)
+                    // See-through, it goes over the others on the board's own ground.
+                    .backdrop(colour(theme().n_2))
                     .seen(shown.arrived.arrives_quietly(&work.task_id))
                     .into_any_element()
             }),

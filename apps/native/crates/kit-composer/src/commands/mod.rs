@@ -709,6 +709,7 @@ impl RenderOnce for CommandPanel {
                     .finish(move |row| {
                         row.aria(Aria {
                             disabled,
+                            active: index == active,
                             ..Aria::default()
                         })
                         .observe()

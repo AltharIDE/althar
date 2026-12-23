@@ -9,7 +9,7 @@ use althar_kit_screens::automations::{
     AutomationsProps, LimitKind, StatusTone,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, Entity, IntoElement, SharedString, Window, div};
+use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, SharedString, Window, div};
 
 use crate::{
     stories::coordinator::automation_card,
@@ -155,7 +155,10 @@ fn automation_page(props: &Props, window: &mut Window, cx: &mut App) -> AnyEleme
     given.does_note = (props.at("text"))
         .and_then(|text| text.str("doesNote").map(|note| note.to_owned().into()))
         .or(given.does_note);
-    let mut page = AutomationPage::new(props.id(), AutomationPageProps { limits, ..given }, card);
+    // By its own id where the story gives it one, which its play finds it by.
+    let id =
+        (props.str("id")).map_or_else(|| props.id(), |id| ElementId::Name(id.to_owned().into()));
+    let mut page = AutomationPage::new(id, AutomationPageProps { limits, ..given }, card);
     macro_rules! then {
         ($($name:literal $on:ident),+ $(,)?) => {
             $(if let Some(on) = props.handler($name) {

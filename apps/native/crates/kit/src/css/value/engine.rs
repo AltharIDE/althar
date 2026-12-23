@@ -42,7 +42,8 @@ pub struct Animation {
     pub paused: bool,
 }
 
-/// A `transform`, as far as the kit's motion draws one: moved, scaled the same both ways and turned about its origin.
+/// A `transform`, as far as the kit's motion draws one: moved, scaled the same both ways, turned about its origin and
+/// leaning.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     pub x: Len,
@@ -52,6 +53,9 @@ pub struct Transform {
     pub across: f32,
     /// `rotate()`, in quarter turns clockwise: -1 for `-90deg`, 4 all the way round.
     pub turns: f32,
+    /// `skewX()`, in quarter turns: what is over its origin leans to the right by a negative one. Its words and icons
+    /// alone, as GPUI leans no box, and not eased.
+    pub lean: f32,
 }
 
 impl Transform {
@@ -61,6 +65,7 @@ impl Transform {
         scale: 1.,
         turns: 0.,
         across: 1.,
+        lean: 0.,
     };
 }
 
@@ -448,6 +453,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
             }
             ("translatez", 1) => {}
             ("rotate" | "rotatez", 1) => found.turns += quarters(&args[0], reading)?,
+            ("skewx", 1) => found.lean += quarters(&args[0], reading)?,
             _ => return None,
         }
     }

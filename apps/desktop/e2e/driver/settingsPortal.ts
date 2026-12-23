@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /*
- * A Linux desktop's Settings portal, as far as its colour scheme goes, on a session bus of its own: what a spec has
+ * A Linux desktop's Settings portal, as far as its colour scheme and its accent go, on a session bus of its own: what a spec has
  * the desktop say, both apps hear as they hear GNOME or KDE. It speaks D-Bus itself, so it needs only `dbus-daemon`.
  * Anything else asked of the portal is answered as one that doesn't have it does.
  */
@@ -13,7 +13,8 @@ import { join } from 'node:path'
 const PORTAL = 'org.freedesktop.portal.Desktop'
 const PATH = '/org/freedesktop/portal/desktop'
 const SETTINGS = 'org.freedesktop.portal.Settings'
-const [NAMESPACE, KEY] = ['org.freedesktop.appearance', 'color-scheme']
+const NAMESPACE = 'org.freedesktop.appearance'
+const [SCHEME, ACCENT] = ['color-scheme', 'accent-color']
 
 /** What the portal's interface looks like, which `gdbus call` reads before it calls. */
 const INTERFACE = `<node><interface name="${SETTINGS}">
@@ -21,6 +22,9 @@ const INTERFACE = `<node><interface name="${SETTINGS}">
 <method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
 <signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal>
 </interface></node>`
+
+/** Red, green and blue, each from 0 to 1. */
+type Colour = readonly [number, number, number]
 
 /** A message's bytes as D-Bus lays them out, little-endian, each value where its alignment has it. */
 class Laid {
@@ -47,6 +51,16 @@ class Laid {
   signature(value: string) {
     const bytes = Buffer.from(value)
     this.#bytes.push(bytes.length, ...bytes, 0)
+    return this
+  }
+  /** A structure of three doubles, as a colour is. */
+  colour(channels: Colour) {
+    this.align(8)
+    for (const channel of channels) {
+      const bytes = Buffer.alloc(8)
+      bytes.writeDoubleLE(channel)
+      this.#bytes.push(...bytes)
+    }
     return this
   }
   bytes() {
@@ -141,13 +155,15 @@ export interface SettingsPortal {
   readonly env: Record<string, string>
   /** The desktop goes light or dark, as its own settings have it. */
   say(scheme: 'light' | 'dark'): void
+  /** The person picks another accent there. */
+  colour(accent: Colour): void
   close(): void
 }
 
 const numberOf = (scheme: 'light' | 'dark') => (scheme === 'dark' ? 1 : 2)
 
-/** A session bus for a spec, and on it a desktop's Settings portal that says `scheme`. */
-export const settingsPortal = async (scheme: 'light' | 'dark'): Promise<SettingsPortal> => {
+/** A session bus for a spec, and on it a desktop's Settings portal that says `scheme`, and `accent` where it has one. */
+export const settingsPortal = async (scheme: 'light' | 'dark', accent?: Colour): Promise<SettingsPortal> => {
   const socket = join(mkdtempSync(join(tmpdir(), 'althar-bus-')), 'bus')
   const address = `unix:path=${socket}`
   const bus: ChildProcess = spawn('dbus-daemon', ['--session', '--nofork', '--nopidfile', `--address=${address}`, '--print-address'], {
@@ -158,7 +174,12 @@ export const settingsPortal = async (scheme: 'light' | 'dark'): Promise<Settings
     bus.once('exit', (code) => fail(new Error(`dbus-daemon ended with ${code}`)))
     bus.stdout?.once('data', () => done())
   })
-  let [now, serial] = [numberOf(scheme), 0]
+  let [now, chosen, serial] = [numberOf(scheme), accent, 0]
+  /** A setting's value, as a variant; none for one this desktop hasn't. */
+  const valueOf = (key: string | undefined, value: Laid) => {
+    if (key === SCHEME) return value.signature('u').uint32(now)
+    return key === ACCENT && chosen !== undefined ? value.signature('(ddd)').colour(chosen) : undefined
+  }
   const line: Socket = connect(socket)
   const send = (type: number, fields: Fields, body = new Laid()) => line.write(messageOf(type, ++serial, fields, body))
   await new Promise<void>((done, fail) => {
@@ -185,29 +206,37 @@ export const settingsPortal = async (scheme: 'light' | 'dark'): Promise<Settings
         if (one.type !== CALL) continue
         const answered = { reply: one.serial, destination: String(one.sender) }
         if (one.member === 'Introspect') send(RETURN, { ...answered, signature: 's' }, new Laid().string(INTERFACE))
-        else if ((one.member === 'ReadOne' || one.member === 'Read') && one.strings(2).join(' ') === `${NAMESPACE} ${KEY}`) {
-          const value = new Laid()
+        else {
+          const [space, key] = one.member === 'ReadOne' || one.member === 'Read' ? one.strings(2) : []
           // The older `Read` wraps it once more.
-          if (one.member === 'Read') value.signature('v')
-          send(RETURN, { ...answered, signature: 'v' }, value.signature('u').uint32(now))
-        } else
+          const value = one.member === 'Read' ? new Laid().signature('v') : new Laid()
+          const found = space === NAMESPACE ? valueOf(key, value) : undefined
+          if (found !== undefined) {
+            send(RETURN, { ...answered, signature: 'v' }, found)
+            continue
+          }
           send(
             ERROR,
             { ...answered, error: 'org.freedesktop.DBus.Error.UnknownMethod', signature: 's' },
             new Laid().string('Not in this portal'),
           )
+        }
       }
     })
   })
+  const changed = (key: string) => {
+    const body = valueOf(key, new Laid().string(NAMESPACE).string(key))
+    if (body !== undefined) send(SIGNAL, { path: PATH, interface: SETTINGS, member: 'SettingChanged', signature: 'ssv' }, body)
+  }
   return {
     env: { DBUS_SESSION_BUS_ADDRESS: address },
     say: (next) => {
       now = numberOf(next)
-      send(
-        SIGNAL,
-        { path: PATH, interface: SETTINGS, member: 'SettingChanged', signature: 'ssv' },
-        new Laid().string(NAMESPACE).string(KEY).signature('u').uint32(now),
-      )
+      changed(SCHEME)
+    },
+    colour: (next) => {
+      chosen = next
+      changed(ACCENT)
     },
     close: () => {
       line.destroy()

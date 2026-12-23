@@ -454,7 +454,7 @@ impl IntoEl for Tool {
                         on(next, window, cx);
                     }
                 })
-                .child(host)
+                .child(althar_kit::observe::ObservePart::part(host, "tool"))
                 .into_any_element()
         })
     }

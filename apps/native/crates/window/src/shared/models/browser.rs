@@ -166,7 +166,8 @@ impl ModelsBrowser {
             .on_close(on_close)
             .on_toggle_pin(move |key, window, _| {
                 toggle_pin(&saved, &key, &pins);
-                window.refresh();
+                // What is saved is no entity: only the whole window is sure to read it again.
+                window.refresh_whole();
             })
             .on_toggle_blocked(move |key, _, _| {
                 let off = !blocked.contains(&key.to_string());
