@@ -51,6 +51,10 @@ use crate::styles;
 
 static STYLES: Module = styles::module("renderer/features/task/thread/TaskThread.module.css");
 static HELPER: Module = styles::module("renderer/features/task/thread/HelperWork.module.css");
+/// The margins under a failed turn (ThreadBlocks.module.css, `.failed`) and a helper's work (HelperWork.module.css,
+/// `.work`), in px.
+const UNDER_FAILED: f32 = 4.;
+const UNDER_HELPER: f32 = 8.;
 
 /// A review running now, by who and for how long.
 #[derive(Clone)]
@@ -238,20 +242,39 @@ impl Rounds {
     pub fn ending(&self, at: usize) -> Ending {
         match self.blocks.get(at) {
             Some(RoundBlock::Block(block)) => ending_of(block),
-            Some(RoundBlock::Round(round)) => Ending {
-                rhythm: (is_line_alone(round)).then_some(Rhythm::Fold),
-                actions: !round.live && round.result.as_ref().or(round.ack.as_ref()).is_some(),
-            },
+            Some(RoundBlock::Round(round)) => {
+                let actions = !round.live && round.result.as_ref().or(round.ack.as_ref()).is_some();
+                Ending {
+                    rhythm: (is_line_alone(round)).then_some(Rhythm::Fold),
+                    actions,
+                    // Its failure is its last part where no actions follow it.
+                    under: if round.failed.is_some() && !actions {
+                        UNDER_FAILED
+                    } else {
+                        0.
+                    },
+                }
+            }
             Some(RoundBlock::Verdict(_)) => Ending {
                 rhythm: Some(Rhythm::Line),
-                actions: false,
+                ..Ending::default()
             },
-            Some(RoundBlock::WorkStep { .. }) => Ending {
+            Some(RoundBlock::WorkStep { step, .. }) => Ending {
                 rhythm: Some(Rhythm::Fold),
-                actions: false,
+                under: match self.helper_shown(step) {
+                    Some(_) => UNDER_HELPER,
+                    None => 0.,
+                },
+                ..Ending::default()
             },
             _ => Ending::default(),
         }
+    }
+
+    /// What is under a helper's row while it is open.
+    fn helper_shown(&self, step: &NoticeItemContentStep) -> Option<Shows> {
+        let helper = step.thread.as_deref().filter(|_| is_helper(step));
+        helper.and_then(|thread| self.helpers.shows(thread))
     }
 
     /// Draws the block at `at`.
@@ -289,8 +312,7 @@ impl Rounds {
                 cx,
             )],
             RoundBlock::WorkStep { id, step } => {
-                let helper = step.thread.as_deref().filter(|_| is_helper(step));
-                let work = helper.and_then(|thread| self.helpers.shows(thread));
+                let work = self.helper_shown(step);
                 let mut held = vec![self.work_step(id, step, window, cx)];
                 held.extend(work.map(|work| Held::El(helper_work(id, &work))));
                 held

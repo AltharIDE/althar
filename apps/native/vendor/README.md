@@ -399,36 +399,40 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     picture or as text alone, so a file manager's files came as their paths' text. Their list (`text/uri-list`) is read
     first, on X11 and on Wayland, with the paths as text beside it for a field that takes no files, as on a Mac; one of
     links is read as text still. A long list dragged in on X11 was cut at 4 KB, and is read whole.
-76. **What fades as one is drawn into the window's own texture** (`gpui_renderer_wgpu`), where the platform lets it be
+77. **What fades as one is drawn into the window's own texture** (`gpui_renderer_wgpu`), where the platform lets it be
     copied from. Patch 73 drew a frame that has a faded group into a texture as large as the window, and that to the
     window: 10 MB of the ten tasks' screen on Linux for good, as the allocator keeps what a view's fade took. A frame
     with a blur is still drawn so, since a blur samples what is under it; and a pipeline is made as it is first taken.
-77. **A flex item is held to its least and largest sizes without its margins** (`taffy`). What an item gives a container
+78. **A flex item is held to its least and largest sizes without its margins** (`taffy`). What an item gives a container
     sized by its content was held to its `min-height` or `max-width` with its margins in it, so one with margins of less
     than none made its column taller than it stood, and one with a `max-width` lost its margins from its row.
-78. **A grid item wider than its area is as tall as at its own width** (`taffy`). An item that nothing stretches, and whose
+79. **A grid item wider than its area is as tall as at its own width** (`taffy`). An item that nothing stretches, and whose
     content is wider at its narrowest than its track, stood at its own width and as tall as at the track's.
-79. **A click in a Mac's scrollbar goes there where the person has set it so** (`gpui`, `gpui_platform_macos`). "Click in
+80. **A click in a Mac's scrollbar goes there where the person has set it so** (`gpui`, `gpui_platform_macos`). "Click in
     the scroll bar to" is read as the bar is pressed (`Platform::scrollbars_jump`); Option does the other, as in Chromium.
-80. **What fades as one over one colour keeps no copy** (`gpui`). Patch 73 kept a copy of what is under a faded group.
-    Under a view that fades in is its window's ground, one colour: that colour laid over it, as opaque as it isn't, gives
-    the same pixels. The ten tasks' screen holds 8 MB less for it than with the copy, on Linux.
-
-80. **A window's picture on Linux is the renderer's own** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_linux`).
+81. **A window's picture on Linux is the renderer's own** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_linux`).
     `Window::render_to_image` is there in a release on Linux too, on X11 and Wayland: the last frame is drawn again into a
     texture and read back, as on a Mac. Wayland gives an app no picture of its window without asking the person, and X11,
     where nothing composites the screen, one with what lies over it.
-
-81. **Full screen asked for as a Mac's window moves is done once it has** (`gpui_platform_macos`). AppKit hears no
+82. **What fades as one over one colour keeps no copy** (`gpui`). Patch 73 kept a copy of what is under a faded group.
+    Under a view that fades in is its window's ground, one colour: that colour laid over it, as opaque as it isn't, gives
+    the same pixels. The ten tasks' screen holds 8 MB less for it than with the copy, on Linux.
+83. **Full screen asked for as a Mac's window moves is done once it has** (`gpui_platform_macos`). AppKit hears no
     `toggleFullScreen:` while it takes a window into full screen or out of it: a second press was lost. It is kept, and asked
     again as the first is done, as Electron does.
-
-82. **Pickers say what they are for, and a window says it is minimized** (`gpui`, `gpui_platform_linux`,
+84. **What scrolls scrolls by the keys too** (`gpui`). The arrows, Page Up and Page Down, Home, End and Space did nothing
+    outside what handles them itself. They scroll the innermost box around the focus that can go that way, or the one
+    pressed last, as in Chromium, once nothing else has taken the key: a component that handles one stops it. A field
+    keeps all but Page Up and Page Down.
+85. **A box scrolls to the end of what it holds** (`gpui`, `taffy`). How far a box scrolled was the span of what it held, so
+    a wash standing over its top and left made it scroll, and the margin before its first child was lost from its end. It
+    is where the furthest of them ends now, with its margin and the box's padding (`TaffyTree::scroll_range`); less than
+    half a pixel makes no scrollbar.
+86. **Pickers say what they are for, and a window says it is minimized** (`gpui`, `gpui_platform_linux`,
     `gpui_platform_macos`, `gpui_platform_windows`). `PathPromptOptions` takes a title, a message over the files (a Mac's
     alone), the folder it opens in and whether hidden files show, which Electron's `dialog.showOpenDialog` takes.
     `Window::is_minimized` says so on X11, a Mac and Windows; Wayland never tells a client.
-
-83. **A Mac's Edit and Help menus are whole** (`gpui`, `gpui-base`, `gpui-component`, `gpui_platform_macos`). `OsAction`
+87. **A Mac's Edit and Help menus are whole** (`gpui`, `gpui-base`, `gpui-component`, `gpui_platform_macos`). `OsAction`
     gains Paste and Match Style and Delete, sent as AppKit's selectors, so a page with the focus hears them as well; a
     field pastes the clipboard's text alone by `PasteAsText` and deletes what is selected by `DeleteSelection`. The Help
     menu is said to AppKit, which puts its search of the menus there. A pop-up is transient, so Mission Control leaves
@@ -482,7 +486,7 @@ sources, a few small test fixtures among them.
 ```sh
 python3 apps/native/vendor/vendor.py --git /tmp/vendored   # the published trees as one commit, then a commit per patch
 # change a crate in /tmp/vendored and commit, or amend the patch's commit; empty patches/, then
-git -C /tmp/vendored format-patch --zero-commit --no-signature -o "$PWD/apps/native/vendor/patches" ':/As published'
+git -C /tmp/vendored format-patch -N --zero-commit --no-signature -o "$PWD/apps/native/vendor/patches" ':/As published'
 python3 apps/native/vendor/vendor.py                       # writes the trees here again
 python3 apps/native/vendor/vendor.py --check               # fails where the trees here differ from it
 ```

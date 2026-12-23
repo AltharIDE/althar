@@ -6,8 +6,8 @@
 //! it, and focus goes back to the field unless `return_focus` says not to.
 //!
 //! The web's select is modal: it hides the rest of the page from assistive technology while it is open. GPUI has no
-//! way to hide a part's nodes, so only the field hides itself while its list is open; the rest of the window is still
-//! read.
+//! way to hide a part's nodes, so only the field hides itself while its list is open and the rest of the window is
+//! still read; the list says it is modal to the suite's record, which reads the tree as the web's page is hidden.
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -15,8 +15,8 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Task, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Point, RenderOnce, Role, ScrollbarSize, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Task, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -202,6 +202,8 @@ struct SelectKept {
     press: Option<Point<Pixels>>,
     /// A press on the field while the list was open closed it; the field's own press is the same press.
     swallow: bool,
+    /// It shut, and focus is to go back to the field once its list has gone: what was focused as it shut.
+    giving_back: Option<Option<FocusHandle>>,
     /// The list's scroll, which keeps the option a key moved to in sight.
     reveal: Reveal,
 }
@@ -352,10 +354,8 @@ impl RenderOnce for Select {
                 select_kept.update(cx, |kept, _| {
                     kept.press = None;
                 });
-                if self.return_focus.as_ref().is_none_or(|back| back(cx)) {
-                    let trigger = trigger_focus.clone();
-                    after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
-                }
+                let was = window.focused(cx);
+                select_kept.update(cx, |kept, _| kept.giving_back = Some(was));
             }
             Change::Same => {}
         }
@@ -455,6 +455,17 @@ impl RenderOnce for Select {
             });
 
         let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        // Gone, focus goes back to the field, as a menu's to its button, unless it was put somewhere since.
+        if (shown || !pop.shown)
+            && let Some(was) = select_kept.update(cx, |kept, _| kept.giving_back.take())
+        {
+            let now = window.focused(cx);
+            let since = now.is_some() && now != was;
+            if !shown && !since && self.return_focus.as_ref().is_none_or(|back| back(cx)) {
+                let trigger = trigger_focus.clone();
+                after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+            }
+        }
         let content = pop.shown.then(|| {
             let anchored = anchor.get();
             let available = placed.get().map(|placed| placed.available);
@@ -494,6 +505,11 @@ impl RenderOnce for Select {
                     content.max_h(available.height)
                 })
                 .overflow_y_scroll()
+                // Radix's viewport hides its scrollbar (`scrollbar-width: none`).
+                .map(|mut content| {
+                    content.style().scrollbar_size = Some(ScrollbarSize::None);
+                    content
+                })
                 .p(px(4.))
                 .bg(colour(theme.paper))
                 .border_1()
@@ -550,8 +566,10 @@ impl RenderOnce for Select {
                 Placing::new(Placement::Below, Align::Start).offset(4.),
                 {
                     // `.content`, as the web's motion capture names it once it has gone.
+                    // It is modal, as Radix's is: the layers under it are not in the tree the suite reads.
                     crate::observe::say(crate::observe::Said {
                         part: Some("content"),
+                        modal: true,
                         ..Default::default()
                     });
                     content.observe()

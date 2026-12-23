@@ -164,7 +164,8 @@ pub fn wsl_program(executable: Option<&Path>, environment: &HashMap<String, Stri
     if let Some(executable) = executable {
         return executable.to_path_buf();
     }
-    let root = super::ssh::named(environment, "SystemRoot")
+    let root = environment
+        .get("SystemRoot")
         .cloned()
         .unwrap_or_else(|| "C:\\Windows".to_owned());
     // Joined as Windows joins a path, whatever this computer is (`win32.join`).
