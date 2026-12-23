@@ -15,8 +15,8 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Task, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Point, RenderOnce, Role, ScrollbarSize, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Task, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -494,6 +494,11 @@ impl RenderOnce for Select {
                     content.max_h(available.height)
                 })
                 .overflow_y_scroll()
+                // Radix's viewport hides its scrollbar (`scrollbar-width: none`).
+                .map(|mut content| {
+                    content.style().scrollbar_size = Some(ScrollbarSize::None);
+                    content
+                })
                 .p(px(4.))
                 .bg(colour(theme.paper))
                 .border_1()
