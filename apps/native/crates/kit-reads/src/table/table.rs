@@ -551,7 +551,7 @@ impl RenderOnce for Table {
                 .role(Role::Region)
                 .aria_label(label)
                 .when(tab_index >= 0, |wrap| {
-                    wrap.track_focus(&focus).tab_index(tab_index)
+                    wrap.track_focus(&focus.clone().tab_stop(true).tab_index(tab_index))
                 })
                 // `tabIndex={-1}`: focusable, and no stop for Tab
                 .when(tab_index < 0, |wrap| {
