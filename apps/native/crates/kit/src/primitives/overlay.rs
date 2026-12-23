@@ -17,7 +17,7 @@ use gpui_kit::{
     ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior,
     InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, SharedString, Size,
-    Style, Subscription, Task, Window, WindowId, point, px, size,
+    Style, Subscription, Task, WeakFocusHandle, Window, WindowId, point, px, size,
 };
 
 use crate::primitives::handlers::{On, Then};
@@ -1722,6 +1722,86 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     if !container.contains_focused(window, cx) {
         container.focus(window, cx);
     }
+}
+
+thread_local! {
+    /// The content of each modal dialog that opened, in order, in its window.
+    static MODALS: RefCell<Vec<(WindowId, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
+    /// The content of each popover and menu drawn, and what opens it.
+    static OPENERS: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A modal dialog opened: focus stays in `content` while it shows ([`keep_tab`]).
+pub(super) fn modal_opened(content: &FocusHandle, window: &Window, cx: &mut App) {
+    super::tabbing::hear(cx);
+    let id = window.window_handle().window_id();
+    MODALS.with_borrow_mut(|modals| {
+        modals.retain(|(_, modal)| modal.upgrade().is_some_and(|modal| modal != *content));
+        modals.push((id, content.downgrade()));
+    });
+}
+
+/// Tab where what had the focus is gone, as a button is that made way for what it asked for: with a modal dialog
+/// open it goes to the dialog's first stop, where Radix's `FocusScope` puts the focus back, never to the page behind.
+/// Whether it took the key.
+pub(super) fn keep_tab(back: bool, window: &mut Window, cx: &mut App) -> bool {
+    let id = window.window_handle().window_id();
+    let modal = MODALS.with_borrow(|modals| {
+        (modals.iter().rev())
+            .filter(|(on, _)| *on == id)
+            .filter_map(|(_, modal)| modal.upgrade())
+            .find(|modal| modal.is_rendered(window))
+    });
+    let lost = !window
+        .focused(cx)
+        .is_some_and(|focus| focus.is_rendered(window));
+    match modal {
+        Some(modal) if lost => loop_tab(&modal, back, window, cx),
+        _ => false,
+    }
+}
+
+/// `opener` opens the popover or the menu `content` is of.
+pub(super) fn opens(opener: &FocusHandle, content: &FocusHandle) {
+    OPENERS.with_borrow_mut(|openers| {
+        openers.retain(|(kept, _)| kept.upgrade().is_some_and(|kept| kept != *content));
+        openers.push((content.downgrade(), opener.downgrade()));
+    });
+}
+
+/// What opened the popover or the menu that `focus` is in, which may be gone by the time what it opens closes.
+pub(super) fn opener_of(focus: &FocusHandle, window: &Window) -> Option<WeakFocusHandle> {
+    OPENERS.with_borrow(|openers| {
+        (openers.iter().rev())
+            .filter(|(content, _)| {
+                (content.upgrade()).is_some_and(|content| {
+                    content.is_rendered(window) && content.contains(focus, window)
+                })
+            })
+            .map(|(_, opener)| opener.clone())
+            .next()
+    })
+}
+
+thread_local! {
+    /// What a popover or a menu that has shut gives the focus back to, until it has gone and does.
+    static GIVES_BACK: RefCell<Option<(WindowId, WeakFocusHandle)>> = const { RefCell::new(None) };
+}
+
+/// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).
+pub(super) fn gives_back(opener: Option<&FocusHandle>, window: &Window) {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.set(opener.map(|opener| (id, opener.downgrade())));
+}
+
+/// Where the focus is on its way back to, as something else opens before it is there.
+pub(super) fn given_back(window: &Window) -> Option<WeakFocusHandle> {
+    let id = window.window_handle().window_id();
+    GIVES_BACK.with_borrow(|gives| {
+        (gives.as_ref())
+            .filter(|(on, _)| *on == id)
+            .map(|(_, opener)| opener.clone())
+    })
 }
 
 thread_local! {
