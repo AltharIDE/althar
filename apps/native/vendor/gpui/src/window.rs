@@ -7610,6 +7610,57 @@ impl Window {
         Ok(())
     }
 
+    /// Puts `new` where the frame on show drew `old`, and shows it, with nothing laid out or painted again: for a picture
+    /// whose next frame is all that changed, as a film's or a page's drawn elsewhere, which would otherwise have the
+    /// window drawn whole each time. What draws it draws `new` from then on.
+    ///
+    /// `false` where the window has to be drawn instead, by a `notify`: one that is about to be, a picture of another
+    /// size, or one the frame didn't draw, or drew in part.
+    pub fn swap_image(&mut self, old: &Arc<RenderImage>, new: &Arc<RenderImage>) -> bool {
+        let moves = |image: &RenderImage| image.is_made() || image.frame_count() != 1;
+        if self.invalidator.is_dirty()
+            || moves(old)
+            || moves(new)
+            || old.id == new.id
+            || old.size(0) != new.size(0)
+        {
+            return false;
+        }
+        let [was, now] = [old, new].map(|image| RenderImageParams {
+            image_id: image.id,
+            frame_index: 0,
+        });
+        if !self.rendered_frame.painted_images.contains(&was) {
+            return false;
+        }
+        let atlas = self.sprite_atlas.clone();
+        let there = atlas.get_or_insert_with(AtlasKey::from(was), &mut || Ok(None));
+        let Some(from) = there.log_err().flatten() else {
+            return false;
+        };
+        if !self.rendered_frame.scene.draws_whole(&from) {
+            return false;
+        }
+        let drawn = atlas.get_or_insert_with(AtlasKey::from(now), &mut || {
+            Ok(new.as_bytes(0).map(|bytes| (new.size(0), bytes)))
+        });
+        let Some(to) = drawn.log_err().flatten() else {
+            return false;
+        };
+        self.rendered_frame.scene.swap_tile(&from, &to);
+        for painted in &mut self.rendered_frame.painted_images {
+            if *painted == was {
+                *painted = now;
+            }
+        }
+        let bytes = atlas.texture_bytes(to.texture_id);
+        self.image_atlas_cache
+            .record_painted(new, 0, to.texture_id, bytes);
+        self.needs_present.set(true);
+        self.invalidator.wake_platform();
+        true
+    }
+
     /// Paint a surface into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
@@ -14795,6 +14846,52 @@ mod tests {
         drop(image);
         cx.update(|_, _| {});
         assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+    }
+
+    /// A picture's next frame takes its place on show with the view that draws it not drawn again, and stays there as a
+    /// frame is copied from the last; the one before leaves the atlas as it is dropped.
+    #[gpui::test]
+    fn a_picture_s_next_frame_takes_its_place_with_nothing_drawn_again(cx: &mut TestAppContext) {
+        let [first, second, larger] = [(8, 8), (8, 8), (9, 8)]
+            .map(|(width, height)| make_test_render_image(1, width, height));
+        let renders = Rc::new(Cell::new(0usize));
+        let (view, cx) = cx.add_window_view(|_, cx| AtlasTestView {
+            image: None,
+            frame_index: Rc::default(),
+            cached_child: Some(cx.new(|_| CachedImageChild {
+                image: Some(first.clone()),
+                render_count: renders.clone(),
+            })),
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn = |window: &Window| -> Vec<crate::AtlasTile> {
+            let sprites = window.rendered_frame.scene.polychrome_sprites.iter();
+            sprites.map(|sprite| sprite.tile).collect()
+        };
+        let before = cx.update(|window, _| drawn(window));
+
+        assert!(!cx.update(|window, _| window.swap_image(&first, &larger)));
+        assert!(!cx.update(|window, _| window.swap_image(&second, &first)));
+        assert_eq!(cx.update(|window, _| drawn(window)), before);
+
+        assert!(cx.update(|window, _| window.swap_image(&first, &second)));
+        let after = cx.update(|window, _| drawn(window));
+        assert_eq!(after.len(), before.len());
+        assert_ne!(after, before);
+        assert!(cx.update(|window, _| window.needs_present.get()));
+        cx.update(|window, cx| cx.drop_image(first.clone(), Some(window)));
+        assert!(!cx.update(|window, _| window.has_image_atlas_entry(&first)));
+        assert_eq!(renders.get(), 1);
+
+        // The view it is in is drawn again, and its part copied from the last frame.
+        assert!(!cx.update(|window, cx| {
+            view.update(cx, |_, cx| cx.notify());
+            window.swap_image(&second, &first)
+        }));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(renders.get(), 1);
+        assert_eq!(cx.update(|window, _| drawn(window)), after);
+        assert!(cx.update(|window, _| window.has_image_atlas_entry(&second)));
     }
 
     #[gpui::test]
