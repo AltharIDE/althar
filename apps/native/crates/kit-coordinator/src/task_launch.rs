@@ -401,6 +401,8 @@ struct Kept {
     started: bool,
     /// Seconds left of its own countdown, once it counts.
     left: Option<u32>,
+    /// The time as last read, in milliseconds since the epoch, where something else keeps the clock.
+    read: Option<i64>,
     ticking: bool,
     /// What the last frame drew, and whether each part moved in as it came; none before the first.
     mounted: Option<HashMap<String, bool>>,
@@ -908,6 +910,11 @@ fn end_of(value: &str) -> Option<TaskEnd> {
     ENDS.iter().copied().find(|end| end_value(*end) == value)
 }
 
+/// The time, in milliseconds since the epoch.
+fn read_clock() -> i64 {
+    althar_kit::clock::now().as_millisecond()
+}
+
 /// One second off the card's own countdown, or off the runtime's clock.
 fn tick(kept: &Entity<Kept>, after: Duration, window: &mut Window, cx: &mut App) {
     if kept.read(cx).ticking {
@@ -921,6 +928,7 @@ fn tick(kept: &Entity<Kept>, after: Duration, window: &mut Window, cx: &mut App)
             let _ = cx.update(|window, cx| {
                 kept.update(cx, |kept, cx| {
                     kept.ticking = false;
+                    kept.read = Some(read_clock());
                     if let Some(left) = &mut kept.left {
                         *left = left.saturating_sub(1);
                     }
@@ -969,10 +977,12 @@ impl RenderOnce for TaskLaunch {
         let wait = props.wait.unwrap_or(30);
         // Its own clock, or the runtime's.
         let left = match props.starts_at {
-            None => kept.read(cx).left.unwrap_or(wait),
+            // The last second starts it, so its clock never shows zero.
+            None => kept.read(cx).left.unwrap_or(wait).max(wait.min(1)),
+            // As read when it last ticked, however often the card is drawn between.
             Some(at) => {
-                let ms = at - althar_kit::clock::now().as_millisecond();
-                ((ms.max(0) as f64 / 1000.).ceil()) as u32
+                let read = kept.update(cx, |kept, _| *kept.read.get_or_insert_with(read_clock));
+                (((at - read).max(0) as f64 / 1000.).ceil()) as u32
             }
         };
         let due = props.starts_at.is_some() && !held && left == 0;
@@ -1013,7 +1023,9 @@ impl RenderOnce for TaskLaunch {
                     tick(&kept, Duration::from_secs(1) + unseen, window, cx);
                 }
             } else if left > 0 {
-                tick(&kept, Duration::from_secs(1), window, cx);
+                // Each second until then, and then: it says it is starting as it is.
+                let to_go = (props.starts_at.unwrap_or_default() - read_clock()).max(0) as u64;
+                tick(&kept, Duration::from_millis(to_go.min(1000)), window, cx);
             }
         }
         let when: SharedString = if due || started {

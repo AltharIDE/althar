@@ -177,6 +177,13 @@ pub fn qr(id: &ElementId, text: &str, size: f32) -> El {
             .role(Role::Image)
             .aria_label(said.qr))
         .observed()
+        // Its `<title>`, which nothing draws.
+        .child(
+            El::new()
+                .tag("title")
+                .style("display", "none")
+                .text(said.qr),
+        )
         .element(Picture::new(doc))
 }
 
