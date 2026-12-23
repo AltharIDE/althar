@@ -1099,6 +1099,8 @@ pub(crate) struct Frame {
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+    /// What its parts told those around them, for a copy to tell again ([`Window::note`]).
+    pub(crate) notes: Vec<crate::kept::Note>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     pub(crate) painted_images: Vec<RenderImageParams>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1117,6 +1119,7 @@ pub(crate) struct PrepaintStateIndex {
     hitboxes_index: usize,
     hitbox_marks_index: usize,
     tooltips_index: usize,
+    pub(crate) notes_index: usize,
     deferred_draws_index: usize,
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
@@ -1133,6 +1136,7 @@ impl PrepaintStateIndex {
             hitbox_marks_index: self.hitbox_marks_index - was.hitbox_marks_index
                 + now.hitbox_marks_index,
             tooltips_index: self.tooltips_index - was.tooltips_index + now.tooltips_index,
+            notes_index: self.notes_index - was.notes_index + now.notes_index,
             deferred_draws_index: self.deferred_draws_index - was.deferred_draws_index
                 + now.deferred_draws_index,
             dispatch_tree_index: self.dispatch_tree_index - was.dispatch_tree_index
@@ -1223,6 +1227,7 @@ impl Frame {
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
+            notes: Vec::new(),
             cursor_styles: Vec::new(),
             painted_images: Vec::new(),
 
@@ -1248,6 +1253,7 @@ impl Frame {
         self.scene.clear();
         self.input_handlers.clear();
         self.tooltip_requests.clear();
+        self.notes.clear();
         self.cursor_styles.clear();
         self.painted_images.clear();
         self.hitboxes.clear();
@@ -1772,6 +1778,8 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// What the scene moves by, and since when: for a picture of it, taken with no app at hand.
+    scene_clock: (crate::BackgroundExecutor, Instant),
     /// How many frames it has shown.
     presented: usize,
     /// Who hears how long each frame and each press took ([`Window::on_took`]).
@@ -3218,6 +3226,7 @@ impl Window {
             hovered,
             needs_present,
             scene_animation_interval,
+            scene_clock: (cx.background_executor().clone(), cx.synced_animation_epoch),
             presented: 0,
             took: None,
             presses: SmallVec::new(),
@@ -4100,13 +4109,19 @@ impl Window {
         self.next_frame.scene.end_loop()
     }
 
-    pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
-        self.rendered_frame.scene.advance_animations(elapsed);
-        let now = cx.background_executor().now();
-        self.rendered_frame.scene.advance_loops(now);
+    pub(crate) fn advance_scene_animations(&mut self, _: &App) {
+        let now = self.pose_scene();
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval(now));
+    }
+
+    /// Moves what the scene moves to where it is now, and says when that is.
+    fn pose_scene(&mut self) -> Instant {
+        let (clock, since) = &self.scene_clock;
+        let now = clock.now();
+        self.rendered_frame.scene.advance_animations(now - *since);
+        self.rendered_frame.scene.advance_loops(now);
+        now
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4270,7 +4285,9 @@ impl Window {
         target_os = "macos",
         target_os = "linux"
     ))]
-    pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
+    pub fn render_to_image(&mut self) -> anyhow::Result<image::RgbaImage> {
+        // As a screen shows it: a frame drawn and not presented yet has what the scene moves where it rests.
+        self.pose_scene();
         self.platform_window
             .render_to_image(&self.rendered_frame.scene)
     }
@@ -5720,6 +5737,7 @@ impl Window {
             hitboxes_index: self.next_frame.hitboxes.len(),
             hitbox_marks_index: self.next_frame.stacked_hitboxes.marks.len(),
             tooltips_index: self.next_frame.tooltip_requests.len(),
+            notes_index: self.next_frame.notes.len(),
             deferred_draws_index: self.next_frame.deferred_draws.len(),
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
@@ -6540,6 +6558,7 @@ impl Window {
             self.next_frame
                 .tooltip_requests
                 .truncate(index.tooltips_index);
+            self.next_frame.notes.truncate(index.notes_index);
             self.next_frame
                 .deferred_draws
                 .truncate(index.deferred_draws_index);

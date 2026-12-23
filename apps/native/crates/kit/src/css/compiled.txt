@@ -25,9 +25,11 @@ D margin 0
 D padding 0
 R - :where(.ch-root) :where(button)
 D cursor pointer
-D text-align left
+D text-align start
 R - :where(.ch-root) :where(button:disabled)
 D cursor default
+R - :where(.ch-root) :where(p, li, h1, h2, h3, h4, h5, h6, blockquote, dt, dd, td, th, input, textarea, [dir='auto'])
+D unicode-bidi plaintext
 R - :where(.ch-root) ::selection
 D background var(--selection)
 D color var(--t-1)
@@ -34558,7 +34560,7 @@ D clip-path inset(50%)
 R - .table thead th
 D height 34px
 D padding 0 12px
-D text-align left
+D text-align start
 D font-weight 500
 D font-size 11.5px
 D color var(--t-3)
@@ -34570,7 +34572,7 @@ D height 36px
 D padding 0 12px
 D color var(--t-1)
 D border-bottom 1px solid var(--line)
-D text-align left
+D text-align start
 D font-weight 400
 R - .table tr:last-child :is(td, th)
 D border-bottom 0

@@ -12,7 +12,7 @@
 //! rail have one focus, so it goes with the lane as it folds or opens; where the board does either by itself from under
 //! the focus, the fold takes it.
 
-use std::{rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use althar_kit::{
     control::focus_handle,
@@ -158,10 +158,26 @@ type Fold = Rc<dyn Fn(BoardLane, bool, &mut Window, &mut App)>;
 struct Kept {
     folds: BoardFolds,
     width: f32,
+    /// Whether its width has been measured since it came: until then it is what its caller kept, or none.
+    measured: bool,
     rails: Option<Vec<BoardLane>>,
     ease: Option<ColumnsEase>,
     /// The lane last said to have the pointer, so each crossing is said once.
     pointed: Option<BoardLane>,
+}
+
+/// How wide the board last was, in a window how wide, kept by its caller while it is out of sight: it comes back with
+/// the rails it left with, not with every lane open for a frame.
+#[derive(Clone, Default)]
+pub struct BoardWidth(Rc<Cell<Option<[f32; 2]>>>);
+
+impl BoardWidth {
+    /// Its width in a window `window` wide: its share of it, where the window was resized meanwhile. None known is 0.
+    fn within(&self, window: f32) -> f32 {
+        self.0
+            .get()
+            .map_or(0., |[width, of]| width * window / of.max(1.))
+    }
 }
 
 /// The columns on their way from what they were to what the rails make them (`transition: grid-template-columns
@@ -231,6 +247,7 @@ pub struct Board {
     on_folds_change: Option<OnFolds>,
     narrowest: f32,
     on_pointer_lane: Option<Point>,
+    width: BoardWidth,
     version: Option<Vec<(BoardLane, Vec<SharedString>)>>,
 }
 
@@ -252,6 +269,7 @@ impl Board {
             on_folds_change: None,
             narrowest: NARROWEST,
             on_pointer_lane: None,
+            width: BoardWidth::default(),
             version: None,
         }
     }
@@ -261,6 +279,12 @@ impl Board {
     /// fades out; without it, they are where they are laid out.
     pub fn version(mut self, version: Vec<(BoardLane, Vec<SharedString>)>) -> Board {
         self.version = Some(version);
+        self
+    }
+
+    /// Where the caller keeps its width while it is out of sight.
+    pub fn kept_width(mut self, width: BoardWidth) -> Board {
+        self.width = width;
         self
     }
 
@@ -302,16 +326,20 @@ impl Board {
 impl RenderOnce for Board {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let defaults = self.default_folds.clone();
+        let within = f32::from(window.viewport_size().width);
+        let last = self.width.within(within);
         let kept = window.use_keyed_state((self.id.clone(), "board"), cx, move |_, _| Kept {
             folds: defaults,
-            width: 0.,
+            width: last,
+            measured: false,
             rails: None,
             ease: None,
             pointed: None,
         });
-        let (folds, width) = {
+        let (folds, width, measured) = {
             let kept = kept.read(cx);
-            (self.folds.clone().unwrap_or(kept.folds.clone()), kept.width)
+            let folds = self.folds.clone().unwrap_or(kept.folds.clone());
+            (folds, kept.width, kept.measured)
         };
         let rails = rails_of(&self.lanes, &folds, width, self.narrowest);
         // Rails that change once the board has a width move its columns there.
@@ -396,7 +424,7 @@ impl RenderOnce for Board {
                 steady: true,
                 // Not measured yet, its rails are still to be made: the web makes them before it first paints, so
                 // nothing moves from where the first draw stood.
-                still: width <= 0.,
+                still: !measured,
                 ..MotionOptions::default()
             };
             Rc::new(list_motion(
@@ -410,12 +438,20 @@ impl RenderOnce for Board {
         let folding = Rc::new(Folding { rails, fold, point });
         // Its width, measured as it is drawn: a new one draws it again where it changes its rails.
         let measure = {
-            let kept = kept.clone();
+            let (kept, keeps) = (kept.clone(), self.width.clone());
             canvas(
                 move |bounds: Bounds<Pixels>, window, cx| {
                     let width = f32::from(bounds.size.width);
-                    if (kept.read(cx).width - width).abs() > 0.5 {
-                        kept.update(cx, |kept, _| kept.width = width);
+                    keeps.0.set(Some([width, within]));
+                    let (was, measured) = (kept.read(cx).width, kept.read(cx).measured);
+                    if !measured || (was - width).abs() > 0.5 {
+                        kept.update(cx, |kept, _| {
+                            kept.width = width;
+                            // The rails its first measure makes are where it starts: its columns don't ease to them.
+                            if !std::mem::replace(&mut kept.measured, true) {
+                                kept.rails = None;
+                            }
+                        });
                         window.refresh();
                     }
                 },
@@ -1181,6 +1217,43 @@ mod tests {
         width.set(1600.);
         settle(cx);
         assert!(!has(Role::Button, "Expand Settled, 40", cx));
+    }
+
+    /// Behind a task or another tab the board isn't drawn: it comes back with its rails in its first frame, and by its
+    /// share of a window resized meanwhile.
+    #[test]
+    fn comes_back_with_the_rails_it_left_with_where_its_width_is_kept() {
+        let there = Rc::new(Cell::new(true));
+        let kept = super::BoardWidth::default();
+        let mut app = app();
+        let (t, k) = (there.clone(), kept.clone());
+        let cx = open(&mut app, move |_, _| {
+            let counts = FOUR.map(|(lane, count)| LaneCount {
+                lane,
+                count,
+                filled: None,
+            });
+            let columns = FOUR.map(|(lane, count)| {
+                BoardColumn::new(format!("lane-{}", lane.as_str()), lane, count).into_any_element()
+            });
+            let board =
+                Board::new("board", "Tasks", counts.to_vec(), columns).kept_width(k.clone());
+            div()
+                .w(px(1008.))
+                .h(px(600.))
+                .children(t.get().then_some(board))
+                .into_any_element()
+        });
+        settle(cx);
+        assert!(has(Role::Button, "Expand Settled, 40", cx));
+        there.set(false);
+        settle(cx);
+        there.set(true);
+        frame(cx);
+        assert!(has(Role::Button, "Expand Settled, 40", cx));
+        let [width, window] = kept.0.get().expect("measured");
+        assert_eq!(width, 1008.);
+        assert_eq!(kept.within(window / 2.), 504.);
     }
 
     // Skipped: "is drawn again as it widens or narrows only where that changes which lanes are rails" counts React

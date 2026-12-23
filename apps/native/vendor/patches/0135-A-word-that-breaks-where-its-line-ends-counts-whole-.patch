@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 14:55:32 +0000
+Subject: [PATCH] A word that breaks where its line ends counts whole in its
+ min-content width
+
+CSS's `overflow-wrap: break-word` breaks a word too wide for its line as `anywhere`
+does, but a flex item or a column of it isn't made narrower than its longest word:
+only `anywhere` counts a letter there. `OverflowWrap::BreakWord` is that.
+---
+ gpui/src/elements/text.rs           | 14 ++++++++++++--
+ gpui/src/style.rs                   |  7 +++++--
+ gpui/src/text_system/line_layout.rs |  3 ++-
+ 3 files changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index c91eb03..35c0e2d 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -811,6 +811,14 @@ impl TextMeasure {
+         let cut_alone = text_style.line_clamp.is_none() && matches!(runs, Cow::Owned(_));
+         let len = text.len();
+ 
++        // Its min-content width breaks no word where only a word too wide for its line breaks.
++        let least = known_dimensions.width.is_none()
++            && available_space.width == crate::AvailableSpace::MinContent;
++        let overflow_wrap = match text_style.overflow_wrap {
++            crate::OverflowWrap::BreakWord if least => crate::OverflowWrap::Normal,
++            overflow_wrap => overflow_wrap,
++        };
++
+         // Text that fails to shape is measured as empty.
+         let (mut lines, len) = window
+             .text_system()
+@@ -819,7 +827,7 @@ impl TextMeasure {
+                 font_size,
+                 &runs,
+                 wrap_width, // Wrap if we know the width.
+-                text_style.overflow_wrap,
++                overflow_wrap,
+                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
+             )
+             .log_err()
+@@ -1658,9 +1666,11 @@ mod tests {
+                 size.width
+             };
+             // Its widest run between break opportunities, "tastemakers-", 12 letters of 6px;
+-            // where it may break anywhere, a letter.
++            // where it may break anywhere, a letter. A word that breaks only where it is too wide for
++            // its line counts whole.
+             assert_eq!(measure_with(crate::OverflowWrap::Normal), crate::px(72.));
+             assert_eq!(measure_with(crate::OverflowWrap::Anywhere), crate::px(6.));
++            assert_eq!(measure_with(crate::OverflowWrap::BreakWord), crate::px(72.));
+         });
+     }
+ 
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index e033d6c..62b4b35 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -600,10 +600,13 @@ pub enum OverflowWrap {
+     /// A word too wide for its line overflows it, alone on a line of its own: CSS's `normal`,
+     /// a browser's default.
+     Normal,
+-    /// A word too wide for its line breaks between letters: CSS's `anywhere` (and
+-    /// `break-word`), and GPUI's own wrapping.
++    /// A word too wide for its line breaks between letters: CSS's `anywhere`, and GPUI's own
++    /// wrapping.
+     #[default]
+     Anywhere,
++    /// As [`Self::Anywhere`], but its min-content width is its longest word, not its widest
++    /// letter: CSS's `break-word`.
++    BreakWord,
+ }
+ 
+ /// How to truncate text that overflows the width of the element
+diff --git a/gpui/src/text_system/line_layout.rs b/gpui/src/text_system/line_layout.rs
+index a0cba9f..902fb23 100644
+--- a/gpui/src/text_system/line_layout.rs
++++ b/gpui/src/text_system/line_layout.rs
+@@ -513,7 +513,7 @@ impl LineLayout {
+                 if let Some(last_candidate_ix) = last_candidate_ix.take() {
+                     last_boundary = last_candidate_ix;
+                     last_boundary_x = last_candidate_x;
+-                } else if overflow_wrap == OverflowWrap::Anywhere {
++                } else if overflow_wrap != OverflowWrap::Normal {
+                     last_boundary = boundary;
+                     last_boundary_x = x;
+                 } else {
+@@ -1433,6 +1433,7 @@ mod tests {
+     #[test]
+     fn test_wrap_breaks_a_long_word_only_with_overflow_wrap_anywhere() {
+         assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::Anywhere), [3, 7]);
++        assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::BreakWord), [3, 7]);
+         // With normal, a word too wide overflows a line of its own, and the next starts a line.
+         assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::Normal), [7]);
+         assert_eq!(

@@ -202,6 +202,20 @@ impl InputLine {
                 }),
         }
     }
+    /// The stretches of the row a range covers, from the left: more than one where words that read from the right
+    /// stand among others.
+    pub(crate) fn spans_of(&self, range: Range<usize>) -> smallvec::SmallVec<[Range<Pixels>; 1]> {
+        match &self.content {
+            Content::Text(line) => line.spans_of(range),
+            Content::Inline(_) => {
+                smallvec::smallvec![self.x_for_index(range.start)..self.x_for_index(range.end)]
+            }
+        }
+    }
+    /// Whether the row starts at its right.
+    pub(crate) fn starts_at_right(&self) -> bool {
+        matches!(&self.content, Content::Text(line) if line.starts_at_right())
+    }
     pub(crate) fn index_for_x(&self, x: Pixels) -> Option<usize> {
         match &self.content {
             Content::Text(line) => line.index_for_x(x),

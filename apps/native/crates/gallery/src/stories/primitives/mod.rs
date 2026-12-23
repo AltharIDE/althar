@@ -28,6 +28,13 @@ pub mod live_dot;
 pub mod load_peek;
 pub mod menu;
 pub mod merge_button;
+#[cfg(all(
+    feature = "board",
+    feature = "composer",
+    feature = "outputs",
+    feature = "thread"
+))]
+pub mod merge_feel;
 pub mod model;
 pub mod next_step;
 pub mod note_form;
@@ -74,6 +81,13 @@ pub fn register(registry: &mut Registry) {
     spinner::register(registry);
     link_button::register(registry);
     merge_button::register(registry);
+    #[cfg(all(
+        feature = "board",
+        feature = "composer",
+        feature = "outputs",
+        feature = "thread"
+    ))]
+    merge_feel::register(registry);
     next_step::register(registry);
     load_peek::register(registry);
     icon_button::register(registry);

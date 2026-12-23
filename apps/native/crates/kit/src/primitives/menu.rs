@@ -1548,7 +1548,12 @@ impl RenderOnce for MenuSegments {
                     });
             }
             crate::observe::say_colours(Some(ground), ink);
-            segment.observe().into_any_element()
+            let segment = segment.observe();
+            // Going, it is no node any longer: the web's motion capture follows its element, by its class.
+            match menu.closing {
+                true => segment.sized_part("option").into_any_element(),
+                false => segment.into_any_element(),
+            }
         });
         let options: Vec<AnyElement> = options.collect();
         div()

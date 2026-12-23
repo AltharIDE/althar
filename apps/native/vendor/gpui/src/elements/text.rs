@@ -811,6 +811,14 @@ impl TextMeasure {
         let cut_alone = text_style.line_clamp.is_none() && matches!(runs, Cow::Owned(_));
         let len = text.len();
 
+        // Its min-content width breaks no word where only a word too wide for its line breaks.
+        let least = known_dimensions.width.is_none()
+            && available_space.width == crate::AvailableSpace::MinContent;
+        let overflow_wrap = match text_style.overflow_wrap {
+            crate::OverflowWrap::BreakWord if least => crate::OverflowWrap::Normal,
+            overflow_wrap => overflow_wrap,
+        };
+
         // Text that fails to shape is measured as empty.
         let (mut lines, len) = window
             .text_system()
@@ -819,7 +827,7 @@ impl TextMeasure {
                 font_size,
                 &runs,
                 wrap_width, // Wrap if we know the width.
-                text_style.overflow_wrap,
+                overflow_wrap,
                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
             )
             .log_err()
@@ -1092,7 +1100,9 @@ impl TextLayout {
                 line_origin.y = line_bottom;
                 line_start_ix += line.len() + 1;
             } else {
-                let position_within_line = position - line_origin;
+                let mut position_within_line = position - line_origin;
+                let row = (position_within_line.y / line_height) as usize;
+                position_within_line.x -= line.row_inset(row, bounds.size.width);
                 match line.index_for_position(position_within_line, line_height) {
                     Ok(index_within_line) => return Ok(line_start_ix + index_within_line),
                     Err(index_within_line) => return Err(line_start_ix + index_within_line),
@@ -1127,7 +1137,10 @@ impl TextLayout {
                 continue;
             } else {
                 let ix_within_line = index - line_start_ix;
-                return Some(line_origin + line.position_for_index(ix_within_line, line_height)?);
+                let mut position = line.position_for_index(ix_within_line, line_height)?;
+                let row = (position.y / line_height).round() as usize;
+                position.x += line.row_inset(row, bounds.size.width);
+                return Some(line_origin + position);
             }
         }
 
@@ -1202,10 +1215,11 @@ impl TextLayout {
 
         for wrapped in self.0.borrow().as_ref().unwrap().lines.iter() {
             let mut seen = 0;
-            for boundary in wrapped.layout.wrap_boundaries.iter() {
-                let index = wrapped.layout.unwrapped_layout.runs[boundary.run_ix].glyphs
-                    [boundary.glyph_ix]
-                    .index;
+            for row in 0..wrapped.layout.wrap_boundaries.len() {
+                let Some((bytes, _)) = wrapped.layout.row(row + 1) else {
+                    break;
+                };
+                let index = bytes.start;
 
                 accumulator.push_str(&wrapped.text[seen..index]);
                 accumulator.push('\n');
@@ -1658,9 +1672,11 @@ mod tests {
                 size.width
             };
             // Its widest run between break opportunities, "tastemakers-", 12 letters of 6px;
-            // where it may break anywhere, a letter.
+            // where it may break anywhere, a letter. A word that breaks only where it is too wide for
+            // its line counts whole.
             assert_eq!(measure_with(crate::OverflowWrap::Normal), crate::px(72.));
             assert_eq!(measure_with(crate::OverflowWrap::Anywhere), crate::px(6.));
+            assert_eq!(measure_with(crate::OverflowWrap::BreakWord), crate::px(72.));
         });
     }
 
