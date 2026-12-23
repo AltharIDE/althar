@@ -89,7 +89,14 @@ block2 = "=0.6.2"
 core-foundation = "=0.10.1"
 core-foundation-sys = "=0.8.7"
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSColor", "NSColorSpace", "NSWorkspace"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "objc2-core-foundation",
+  "NSAccessibility",
+  "NSColor",
+  "NSColorSpace",
+  "NSWorkspace",
+] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
   "std",
   "block2",
