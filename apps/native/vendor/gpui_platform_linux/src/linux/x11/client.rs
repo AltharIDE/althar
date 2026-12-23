@@ -88,6 +88,8 @@ pub(crate) struct WindowRef {
     refresh_state: Option<RefreshState>,
     last_visibility: Visibility,
     is_mapped: bool,
+    /// When a key was last pressed in it, or a button let go.
+    pressed: Option<Instant>,
 }
 
 impl WindowRef {
@@ -122,8 +124,6 @@ enum RefreshState {
     PeriodicRefresh {
         refresh_rate: Duration,
         event_loop_token: RegistrationToken,
-        /// When its next frame is, where a press brought it forward.
-        sooner: Option<Instant>,
     },
 }
 
@@ -131,19 +131,23 @@ enum RefreshState {
 /// loop away, and shows in it.
 const AFTER_A_PRESS: Duration = Duration::from_millis(1);
 
+/// How long after another a press is one of its own, and not a key held that repeats: where a frame is slow to draw, some of
+/// a held key's presses can share one, and brought forward each could have its own.
+const ONE_OF_ITS_OWN: Duration = Duration::from_millis(60);
+
 /// When a window's next frame is, for a press heard `now`: brought forward where the last was shown a whole beat ago, as what
-/// beats is a timer of ours and no display waits for it. None where it stays: a frame was shown less than a beat ago, or one
-/// was brought forward already and is still to come, so no two are nearer than they were, and a press let go of at once
-/// has one.
+/// beats is a timer of ours and no display waits for it, and the last press `pressed` a while ago. None where it stays: so
+/// no two frames are nearer than they were, a press let go of at once has one, and a key held has no more than it had.
 fn brought_forward(
     now: Instant,
     shown: Option<Instant>,
-    sooner: Option<Instant>,
+    pressed: Option<Instant>,
     beat: Duration,
 ) -> Option<Instant> {
-    let rested = shown.is_none_or(|shown| now.saturating_duration_since(shown) >= beat);
-    let waits = sooner.is_some_and(|sooner| sooner >= now);
-    (rested && !waits).then(|| now + AFTER_A_PRESS)
+    let since = |then: Instant| now.saturating_duration_since(then);
+    let rested = shown.is_none_or(|shown| since(shown) >= beat);
+    let own = pressed.is_none_or(|pressed| since(pressed) >= ONE_OF_ITS_OWN);
+    (rested && own).then(|| now + AFTER_A_PRESS)
 }
 
 #[derive(Debug)]
@@ -913,19 +917,20 @@ impl X11Client {
     /// one would hold back the other's.
     fn show_sooner(&self, x_window: xproto::Window) {
         let mut state = self.0.borrow_mut();
-        let Some(window) = state.windows.get(&x_window) else {
+        let Some(window) = state.windows.get_mut(&x_window) else {
             return;
         };
+        let now = Instant::now();
+        let pressed = window.pressed.replace(now);
         let Some(RefreshState::PeriodicRefresh {
             refresh_rate,
             event_loop_token,
-            sooner,
         }) = &window.refresh_state
         else {
             return;
         };
         let (beat, token) = (*refresh_rate, *event_loop_token);
-        let Some(at) = brought_forward(Instant::now(), window.window.shown(), *sooner, beat) else {
+        let Some(at) = brought_forward(now, window.window.shown(), pressed, beat) else {
             return;
         };
         state.loop_handle.remove(token);
@@ -934,7 +939,6 @@ impl X11Client {
             window.refresh_state = Some(RefreshState::PeriodicRefresh {
                 refresh_rate: beat,
                 event_loop_token,
-                sooner: Some(at),
             });
         }
     }
@@ -1809,6 +1813,7 @@ impl X11Client {
             refresh_state: None,
             last_visibility: Visibility::UNOBSCURED,
             is_mapped: false,
+            pressed: None,
         };
 
         state.windows.insert(x_window, window_ref);
@@ -2044,7 +2049,6 @@ impl X11ClientState {
                 Some(RefreshState::PeriodicRefresh {
                     refresh_rate,
                     event_loop_token,
-                    ..
                 }),
             ) => {
                 self.loop_handle.remove(event_loop_token);
@@ -2059,7 +2063,6 @@ impl X11ClientState {
                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
                     refresh_rate,
                     event_loop_token,
-                    sooner: None,
                 });
             }
             (true, None) => {
@@ -2107,7 +2110,6 @@ impl X11ClientState {
                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
                     refresh_rate,
                     event_loop_token,
-                    sooner: None,
                 });
             }
         }
@@ -2973,7 +2975,7 @@ mod tests {
         const BEAT: u64 = 16;
         let began = Instant::now();
         let at = |ms: u64| began + Duration::from_millis(ms);
-        let (mut next, mut sooner, mut frames, mut changed) = (0, None, Vec::new(), false);
+        let (mut next, mut pressed, mut frames, mut changed) = (0, None, Vec::new(), false);
         for now in 0..2_000 {
             if now >= next {
                 if std::mem::take(&mut changed) {
@@ -2985,8 +2987,8 @@ mod tests {
             if ups.contains(&now) {
                 let last = frames.last().map(|ms| at(*ms));
                 let beat = Duration::from_millis(BEAT);
-                if forward && let Some(first) = brought_forward(at(now), last, sooner, beat) {
-                    sooner = Some(first);
+                let before = pressed.replace(at(now));
+                if forward && let Some(first) = brought_forward(at(now), last, before, beat) {
                     next = first.duration_since(began).as_millis() as u64;
                 }
             }
@@ -3009,16 +3011,17 @@ mod tests {
             assert!(sooner.len() <= before.len(), "let go at {up}: {sooner:?}");
             assert!(sooner.last() <= before.last(), "let go at {up}: {sooner:?}");
         }
-        // A key held, and presses faster than any hand's: never nearer each other than a beat, so no more than one for each.
-        for every in [1, 3, 7, 10, 16, 17, 33, 40] {
+        // A key held, at any rate, and typing: never nearer each other than a beat, and no more than there were but the one
+        // the first can leave room for before the last.
+        for every in 1..200 {
             let presses: Vec<u64> = (100..1_900).step_by(every).collect();
             let (sooner, before) = (shown(&[], &presses, true), shown(&[], &presses, false));
             assert!(
                 sooner.windows(2).all(|two| two[1] - two[0] >= 16),
                 "every {every} ms: {sooner:?}"
             );
-            // The first is sooner, and so one more can fit before the last.
             assert!(sooner.len() <= before.len() + 1, "every {every} ms");
+            assert!(sooner.len() <= presses.len(), "every {every} ms");
         }
     }
 

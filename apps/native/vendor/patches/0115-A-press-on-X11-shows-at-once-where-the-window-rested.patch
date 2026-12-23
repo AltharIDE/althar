@@ -8,23 +8,29 @@ changed, so a press waited half a beat on average for no display's sake. A key
 pressed, or a button let go, brings the next frame forward to a millisecond
 after it, once what it asked for is done, where the last frame was shown a beat
 ago or more; the ones after beat from there. So no two frames are nearer than
-they were, and a press let go of before a frame showed it down has one. Not as
-a button goes down: a frame for that would hold back what letting go does.
+they were, and a press let go of before a frame showed it down has one. A key
+held, whose presses come less than 60 ms apart, keeps to the beat it had: where
+a frame is slow, some of its presses can share one, and must go on to. Not as a
+button goes down: a frame for that would hold back what letting go does.
 ---
- gpui_platform_linux/src/linux/x11/client.rs | 121 +++++++++++++++++++-
+ gpui_platform_linux/src/linux/x11/client.rs | 124 +++++++++++++++++++-
  gpui_platform_linux/src/linux/x11/window.rs |  10 ++
- 2 files changed, 128 insertions(+), 3 deletions(-)
+ 2 files changed, 131 insertions(+), 3 deletions(-)
 
 diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
-index c4c3612..98cd4bc 100644
+index c4c3612..a64ff10 100644
 --- a/gpui_platform_linux/src/linux/x11/client.rs
 +++ b/gpui_platform_linux/src/linux/x11/client.rs
-@@ -122,9 +122,30 @@ enum RefreshState {
-     PeriodicRefresh {
-         refresh_rate: Duration,
-         event_loop_token: RegistrationToken,
-+        /// When its next frame is, where a press brought it forward.
-+        sooner: Option<Instant>,
+@@ -88,6 +88,8 @@ pub(crate) struct WindowRef {
+     refresh_state: Option<RefreshState>,
+     last_visibility: Visibility,
+     is_mapped: bool,
++    /// When a key was last pressed in it, or a button let go.
++    pressed: Option<Instant>,
+ }
+ 
+ impl WindowRef {
+@@ -125,6 +127,29 @@ enum RefreshState {
      },
  }
  
@@ -32,25 +38,29 @@ index c4c3612..98cd4bc 100644
 +/// loop away, and shows in it.
 +const AFTER_A_PRESS: Duration = Duration::from_millis(1);
 +
++/// How long after another a press is one of its own, and not a key held that repeats: where a frame is slow to draw, some of
++/// a held key's presses can share one, and brought forward each could have its own.
++const ONE_OF_ITS_OWN: Duration = Duration::from_millis(60);
++
 +/// When a window's next frame is, for a press heard `now`: brought forward where the last was shown a whole beat ago, as what
-+/// beats is a timer of ours and no display waits for it. None where it stays: a frame was shown less than a beat ago, or one
-+/// was brought forward already and is still to come, so no two are nearer than they were, and a press let go of at once
-+/// has one.
++/// beats is a timer of ours and no display waits for it, and the last press `pressed` a while ago. None where it stays: so
++/// no two frames are nearer than they were, a press let go of at once has one, and a key held has no more than it had.
 +fn brought_forward(
 +    now: Instant,
 +    shown: Option<Instant>,
-+    sooner: Option<Instant>,
++    pressed: Option<Instant>,
 +    beat: Duration,
 +) -> Option<Instant> {
-+    let rested = shown.is_none_or(|shown| now.saturating_duration_since(shown) >= beat);
-+    let waits = sooner.is_some_and(|sooner| sooner >= now);
-+    (rested && !waits).then(|| now + AFTER_A_PRESS)
++    let since = |then: Instant| now.saturating_duration_since(then);
++    let rested = shown.is_none_or(|shown| since(shown) >= beat);
++    let own = pressed.is_none_or(|pressed| since(pressed) >= ONE_OF_ITS_OWN);
++    (rested && own).then(|| now + AFTER_A_PRESS)
 +}
 +
  #[derive(Debug)]
  #[non_exhaustive]
  pub enum EventHandlerError {
-@@ -887,6 +908,37 @@ impl X11Client {
+@@ -887,6 +912,37 @@ impl X11Client {
              .map(|window_reference| window_reference.window.clone())
      }
  
@@ -59,19 +69,20 @@ index c4c3612..98cd4bc 100644
 +    /// one would hold back the other's.
 +    fn show_sooner(&self, x_window: xproto::Window) {
 +        let mut state = self.0.borrow_mut();
-+        let Some(window) = state.windows.get(&x_window) else {
++        let Some(window) = state.windows.get_mut(&x_window) else {
 +            return;
 +        };
++        let now = Instant::now();
++        let pressed = window.pressed.replace(now);
 +        let Some(RefreshState::PeriodicRefresh {
 +            refresh_rate,
 +            event_loop_token,
-+            sooner,
 +        }) = &window.refresh_state
 +        else {
 +            return;
 +        };
 +        let (beat, token) = (*refresh_rate, *event_loop_token);
-+        let Some(at) = brought_forward(Instant::now(), window.window.shown(), *sooner, beat) else {
++        let Some(at) = brought_forward(now, window.window.shown(), pressed, beat) else {
 +            return;
 +        };
 +        state.loop_handle.remove(token);
@@ -80,7 +91,6 @@ index c4c3612..98cd4bc 100644
 +            window.refresh_state = Some(RefreshState::PeriodicRefresh {
 +                refresh_rate: beat,
 +                event_loop_token,
-+                sooner: Some(at),
 +            });
 +        }
 +    }
@@ -88,7 +98,7 @@ index c4c3612..98cd4bc 100644
      fn handle_event(&self, event: Event) -> Option<()> {
          match event {
              Event::UnmapNotify(event) => {
-@@ -1216,6 +1268,7 @@ impl X11Client {
+@@ -1216,6 +1272,7 @@ impl X11Client {
                      is_held: false,
                      prefer_character_input: false,
                  }));
@@ -96,7 +106,7 @@ index c4c3612..98cd4bc 100644
              }
              Event::KeyRelease(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1338,6 +1391,7 @@ impl X11Client {
+@@ -1338,6 +1395,7 @@ impl X11Client {
                              modifiers,
                              click_count,
                          }));
@@ -104,14 +114,15 @@ index c4c3612..98cd4bc 100644
                      }
                      Some(ButtonOrScroll::Scroll(_)) => {}
                      None => {}
-@@ -1990,19 +2044,22 @@ impl X11ClientState {
-                 Some(RefreshState::PeriodicRefresh {
-                     refresh_rate,
-                     event_loop_token,
-+                    ..
-                 }),
-             ) => {
-                 self.loop_handle.remove(event_loop_token);
+@@ -1755,6 +1813,7 @@ impl X11Client {
+             refresh_state: None,
+             last_visibility: Visibility::UNOBSCURED,
+             is_mapped: false,
++            pressed: None,
+         };
+ 
+         state.windows.insert(x_window, window_ref);
+@@ -1996,7 +2055,8 @@ impl X11ClientState {
                  window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
              }
              (true, Some(RefreshState::Hidden { refresh_rate })) => {
@@ -121,14 +132,7 @@ index c4c3612..98cd4bc 100644
                  let Some(window_ref) = self.windows.get_mut(&x_window) else {
                      return;
                  };
-                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
-                     refresh_rate,
-                     event_loop_token,
-+                    sooner: None,
-                 });
-             }
-             (true, None) => {
-@@ -2042,13 +2099,15 @@ impl X11ClientState {
+@@ -2042,7 +2102,8 @@ impl X11ClientState {
                      }
                  };
  
@@ -138,14 +142,7 @@ index c4c3612..98cd4bc 100644
                  let Some(window_ref) = self.windows.get_mut(&x_window) else {
                      return;
                  };
-                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
-                     refresh_rate,
-                     event_loop_token,
-+                    sooner: None,
-                 });
-             }
-         }
-@@ -2059,9 +2118,10 @@ impl X11ClientState {
+@@ -2059,9 +2120,10 @@ impl X11ClientState {
          &self,
          x_window: xproto::Window,
          refresh_rate: Duration,
@@ -157,7 +154,7 @@ index c4c3612..98cd4bc 100644
                  let this = self.this.clone();
                  move |mut instant, (), _| {
                      let Some(client) = this.get_client() else {
-@@ -2907,6 +2967,61 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
+@@ -2907,6 +2969,62 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
  mod tests {
      use super::*;
  
@@ -167,7 +164,7 @@ index c4c3612..98cd4bc 100644
 +        const BEAT: u64 = 16;
 +        let began = Instant::now();
 +        let at = |ms: u64| began + Duration::from_millis(ms);
-+        let (mut next, mut sooner, mut frames, mut changed) = (0, None, Vec::new(), false);
++        let (mut next, mut pressed, mut frames, mut changed) = (0, None, Vec::new(), false);
 +        for now in 0..2_000 {
 +            if now >= next {
 +                if std::mem::take(&mut changed) {
@@ -179,8 +176,8 @@ index c4c3612..98cd4bc 100644
 +            if ups.contains(&now) {
 +                let last = frames.last().map(|ms| at(*ms));
 +                let beat = Duration::from_millis(BEAT);
-+                if forward && let Some(first) = brought_forward(at(now), last, sooner, beat) {
-+                    sooner = Some(first);
++                let before = pressed.replace(at(now));
++                if forward && let Some(first) = brought_forward(at(now), last, before, beat) {
 +                    next = first.duration_since(began).as_millis() as u64;
 +                }
 +            }
@@ -203,16 +200,17 @@ index c4c3612..98cd4bc 100644
 +            assert!(sooner.len() <= before.len(), "let go at {up}: {sooner:?}");
 +            assert!(sooner.last() <= before.last(), "let go at {up}: {sooner:?}");
 +        }
-+        // A key held, and presses faster than any hand's: never nearer each other than a beat, so no more than one for each.
-+        for every in [1, 3, 7, 10, 16, 17, 33, 40] {
++        // A key held, at any rate, and typing: never nearer each other than a beat, and no more than there were but the one
++        // the first can leave room for before the last.
++        for every in 1..200 {
 +            let presses: Vec<u64> = (100..1_900).step_by(every).collect();
 +            let (sooner, before) = (shown(&[], &presses, true), shown(&[], &presses, false));
 +            assert!(
 +                sooner.windows(2).all(|two| two[1] - two[0] >= 16),
 +                "every {every} ms: {sooner:?}"
 +            );
-+            // The first is sooner, and so one more can fit before the last.
 +            assert!(sooner.len() <= before.len() + 1, "every {every} ms");
++            assert!(sooner.len() <= presses.len(), "every {every} ms");
 +        }
 +    }
 +
