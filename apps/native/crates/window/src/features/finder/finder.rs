@@ -398,6 +398,27 @@ pub struct Chip {
     pub text: String,
     /// The question's chip, not a scope's or a row's.
     pub asking: bool,
+    pub from: ChipFrom,
+}
+
+/// Where a chip's words were before it: what it is seen coming from, and goes back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChipFrom {
+    /// Nowhere: a character typed.
+    Typed,
+    /// The hint of Tab.
+    Hint,
+    /// A row, by its key.
+    Row(String),
+}
+
+/// What was opened as the box closed: its page names it as the row did, so its words are carried there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Went {
+    /// The row chosen; none for one of the actions of the row in the chip.
+    pub row: Option<String>,
+    /// What the page calls it.
+    pub title: String,
 }
 
 /// What the box shows: plain data, made again for each change.
@@ -421,6 +442,8 @@ pub struct Shown {
     pub selected: Option<usize>,
     pub acting: bool,
     pub closed: bool,
+    /// Closed onto a page that names what was chosen.
+    pub went: Option<Went>,
     pub notice: Option<String>,
 }
 
@@ -483,6 +506,7 @@ struct Selection {
 
 struct Core {
     closed: bool,
+    went: Option<Went>,
     typed: String,
     narrowed: Option<(Narrow, Option<String>)>,
     asking: bool,
@@ -691,6 +715,7 @@ impl FinderModel {
         let from = From::new(open.from.clone(), &workspace, saved, scope);
         let core = Core {
             closed: false,
+            went: None,
             typed: String::new(),
             narrowed: None,
             asking: false,
@@ -767,6 +792,7 @@ impl FinderModel {
             inner.from.replace(from);
             let mut core = self.inner.core.borrow_mut();
             core.closed = false;
+            core.went = None;
             core.typed.clear();
             core.narrowed = None;
             core.asking = false;
@@ -1617,10 +1643,31 @@ impl Inner {
         self.scope.changed();
     }
 
+    /// What the page `go` opens calls `entry` (`titleFor`): a task's own title, whatever of it was found.
+    fn went(&self, row: Option<&str>, entry: &Entry, go: &Go) {
+        let mut core = self.core.borrow_mut();
+        let title = match go {
+            _ if matches!(entry.kind, Kind::Said | Kind::Note) => None,
+            Go::Task { slug, .. } => (core.entries.iter())
+                .find(|one| {
+                    one.kind == Kind::Task
+                        && matches!(&one.go, Go::Task { slug: its, .. } if its == slug)
+                })
+                .map(|one| one.title.clone()),
+            Go::Project { .. } | Go::Settings { .. } => Some(entry.title.clone()),
+            _ => None,
+        };
+        core.went = title.map(|title| Went {
+            row: row.map(str::to_owned),
+            title,
+        });
+    }
+
     /// A row chosen: the box closes with it, and what it does is done.
     fn run_item(self: &Rc<Self>, item: &Item) {
         match &item.run {
             Run::Entry(entry) => {
+                self.went(Some(&item.key), entry, &entry.go);
                 self.close();
                 self.run(entry.go.clone(), Some(entry.id.clone()));
             }
@@ -1654,6 +1701,7 @@ impl Inner {
                 self.scope.changed();
             }
             Run::Act { go, entry } => {
+                self.went(None, entry, go);
                 self.close();
                 self.run(go.clone(), Some(entry.id.clone()));
             }
@@ -2413,18 +2461,21 @@ impl Inner {
                     acting.entry.title.clone()
                 },
                 asking: false,
+                from: ChipFrom::Row(acting.entry.id.clone()),
             })
         } else if core.asking {
             Some(Chip {
                 icon: IconName::Comment,
                 text: text.ask.to_owned(),
                 asking: true,
+                from: ChipFrom::Hint,
             })
         } else {
-            core.narrowed.as_ref().map(|(narrow, _)| Chip {
+            core.narrowed.as_ref().map(|(narrow, from)| Chip {
                 icon: narrow.icon(),
                 text: narrow.name().to_owned(),
                 asking: false,
+                from: from.clone().map_or(ChipFrom::Typed, ChipFrom::Row),
             })
         };
         let catalog_failed = core
@@ -2482,6 +2533,7 @@ impl Inner {
             selected: at,
             acting: core.acting.is_some(),
             closed: core.closed,
+            went: core.went.clone().filter(|_| core.closed),
             notice: core.notice.as_ref().map(|notice| notice.message.clone()),
         }
     }

@@ -515,10 +515,9 @@ fn selection_of(field: &Value, all: &serde_json::Map<String, Value>) -> Option<(
                 before += text.encode_utf16().count();
                 continue;
             }
-            // An empty line, where a caret after a line's end is, has none.
-            let bytes: usize = (child["aria"]["character_lengths"].as_array())
-                .into_iter()
-                .flatten()
+            // An empty line's run says no lengths: the caret is at its start.
+            let lengths = child["aria"]["character_lengths"].as_array();
+            let bytes: usize = (lengths.into_iter().flatten())
                 .take(characters)
                 .filter_map(Value::as_u64)
                 .sum::<u64>() as usize;
@@ -716,7 +715,27 @@ mod tests {
     use althar_kit::observe::{Dom, DomSpan, Says};
     use gpui_kit::Bounds;
 
-    use super::{Block, Page, with_spans};
+    use serde_json::json;
+
+    use super::{Block, Page, selection_of, with_spans};
+
+    #[test]
+    fn a_caret_on_an_empty_last_line_is_after_all_there_is() {
+        let run = |id: &str, aria: serde_json::Value| json!({ "accesskit_id": id, "aria": aria });
+        let all = json!({
+            "one": run("1", json!({ "value": "né\n", "character_lengths": [1, 2, 1] })),
+            "two": run("2", json!({ "value": "" })),
+        });
+        let field = |from: u32, to: &str, at: u32| {
+            json!({
+                "aria": { "text_selection": [["1", from], [to, at]] },
+                "children": ["one", "two"],
+            })
+        };
+        let all = all.as_object().expect("a map");
+        assert_eq!(selection_of(&field(1, "2", 0), all), Some((1, 3)));
+        assert_eq!(selection_of(&field(0, "1", 2), all), Some((0, 2)));
+    }
 
     fn element(place: u32, says: Vec<Says>, parent: Option<usize>) -> Dom {
         Dom {

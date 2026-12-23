@@ -6,6 +6,7 @@ use gpui_kit::{
     Styled, Window, div,
 };
 
+use crate::motion::named::names;
 use crate::observe::Observe;
 
 /// A heading's rank. Components that title themselves take one as `heading_level`, since only the page knows where
@@ -116,7 +117,7 @@ impl RenderOnce for Heading {
         if let Some(focus) = &self.focus {
             heading = heading.track_focus(focus);
         }
-        heading.child(self.text).observe()
+        heading.child(names(&self.text)).child(self.text).observe()
     }
 }
 
