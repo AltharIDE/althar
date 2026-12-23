@@ -989,12 +989,14 @@ fn scene_fit(
         .size_full()
     };
     let scene_id = sub(id, "scene");
+    let step_name = SharedString::from(format!("{step:?}"));
     let drawn = match step {
         WelcomeStep::Projects => scenes::project(&scene_id, instant, window, cx),
         WelcomeStep::Coordinator => scenes::coordinator(&scene_id, instant, window, cx),
         WelcomeStep::Makers => scenes::makers(&scene_id, instant, window, cx),
         _ => scenes::review(&scene_id, instant, window, cx),
     };
+    let uncovered = station::station((scene_id.clone(), step_name), drawn, instant, window, cx);
     el(&STYLES, "frame")
         .attr("aria-hidden", "true")
         .element(hears(|fit, size| fit.room = size))
@@ -1004,6 +1006,6 @@ fn scene_fit(
                 .style("height", format!("{}px", scene.1))
                 .style("transform", format!("translate(-50%, -50%) scale({scale})"))
                 .style("opacity", if measured { "1" } else { "0" })
-                .child(station::station(drawn).element(hears(|fit, size| fit.scene = size))),
+                .child(uncovered.element(hears(|fit, size| fit.scene = size))),
         )
 }

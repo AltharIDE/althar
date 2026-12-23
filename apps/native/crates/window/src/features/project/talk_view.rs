@@ -57,6 +57,7 @@ use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{links, opens, opens_links, reopens};
 use crate::features::browser::opener::{ConversationRuns, Links, PageRun, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::draft_versions::DraftVersions;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::elsewhere::unsent::UnsentBringIns;
@@ -190,6 +191,7 @@ pub struct TalkScreen {
     benches: Benches,
     board_place: OverBoard,
     arrivals: Arrivals,
+    draft_versions: DraftVersions,
     /// The open aside's pill, for one that leaves for the board to fly from.
     flights: Flights,
     project_id: String,
@@ -387,7 +389,14 @@ impl TalkScreen {
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let (mut benches, board_place) = (Benches::new(&kept, &scope), OverBoard::default());
         benches.over(board_place.clone());
+        let draft_versions = DraftVersions::new(
+            workspace.clone(),
+            &model.composing().comments,
+            model.draft(),
+            &scope,
+        );
         let mut screen = TalkScreen {
+            draft_versions,
             beside: None,
             canvas: None,
             shell: KeptShell::default(),
@@ -1338,6 +1347,9 @@ impl Render for TalkScreen {
         }
         self.ticks.shown(self.shown, self.model.moves(&head));
         self.see();
+        if self.shown {
+            self.draft_versions.check();
+        }
         // A canvas the coordinator publishes or opens beside its conversation opens as it arrives.
         if self.shown
             && self.thread.as_ref().is_some_and(|thread| thread.held.read)
