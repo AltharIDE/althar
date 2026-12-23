@@ -16,15 +16,18 @@ import {
   git,
   gitIn,
   gitOutcome,
+  gitWith,
   hostNameOf,
   indexStamp,
   isReadCopy,
+  noGit,
   remoteOf,
   sameWork,
   treeOf,
   workTreeOf,
 } from '../../../src/kit/git/git'
 import { AfterOpen } from '../../../src/kit/background/startup'
+import { words } from '../../../src/store/words/words'
 
 /*
  * How a git command runs in a folder: where it is the document portal's FUSE
@@ -394,4 +397,29 @@ describe('a branch fetched from a remote by its URL', () => {
       assert.isNull(yield* fetchInto(path, signed, 'nope', 'refs/althar/nope'))
     }),
   )
+})
+
+describe('a computer with no git', () => {
+  effect.live('says so, and how to get it; a folder that is gone isn’t that', () =>
+    Effect.gen(function* () {
+      const folder = mkdtempSync(join(tmpdir(), 'althar-no-git-'))
+      const nowhere = { PATH: join(folder, 'nothing'), Path: join(folder, 'nothing') }
+      const missing = yield* Effect.flip(gitWith(nowhere, folder, 'init'))
+      assert.isDefined(missing.missing)
+      assert.match(words(missing, (id) => id).message, /^Althar needs git, which isn’t installed\. /)
+      const gone = yield* Effect.flip(git(join(folder, 'gone'), 'status'))
+      assert.isUndefined(gone.missing)
+      assert.notMatch(words(gone, (id) => id).message, /isn’t installed/)
+    }),
+  )
+
+  it('is one where none is found to start, or a Mac’s own stands for tools it hasn’t', () => {
+    const none = { code: 'ENOENT', stderr: '' }
+    expect([noGit(none, true, 'darwin'), noGit(none, true, 'win32'), noGit(none, true, 'linux')]).toEqual(['macos', 'windows', 'linux'])
+    expect(noGit(none, false, 'linux')).toBeUndefined()
+    const stub = { code: 1, stderr: 'xcode-select: note: No developer tools were found, requesting install.' }
+    const updated = { code: 1, stderr: 'xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)' }
+    expect([noGit(stub, true, 'darwin'), noGit(updated, true, 'darwin'), noGit(stub, true, 'linux')]).toEqual(['macos', 'macos', undefined])
+    expect(noGit({ code: 128, stderr: 'fatal: not a git repository' }, true, 'darwin')).toBeUndefined()
+  })
 })
