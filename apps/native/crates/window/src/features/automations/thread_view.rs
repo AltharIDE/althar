@@ -26,6 +26,7 @@ use super::thread::{AutomationInThread, Stage};
 use super::view::STYLES;
 use super::words::next_said;
 use crate::model::Scope;
+use crate::shared::models::browser::Browsing;
 use crate::state::Saved;
 
 /// Opens an automation's own page.
@@ -38,6 +39,7 @@ pub struct CardsWith {
     /// The agents their pickers offer.
     pub agents: Vec<AgentStatus>,
     pub saved: Saved,
+    pub browsing: Browsing,
     pub on_open: OnOpen,
 }
 
@@ -152,6 +154,7 @@ pub fn automation(item_id: &str, one: &Rc<AutomationInThread>, with: &CardsWith)
                     known: &with.known,
                     agents: &with.agents,
                     saved: &with.saved,
+                    browsing: &with.browsing,
                 },
                 stage: if changed {
                     AutomationStage::Changed
