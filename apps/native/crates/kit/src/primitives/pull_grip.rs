@@ -1,10 +1,11 @@
 //! A text area's grip, at its bottom right corner, which pulls it taller and shorter (`resize: vertical`), drawn as
-//! Chromium draws one: two strokes across the corner, black at 60%, on whole device pixels.
+//! Chromium draws one: two strokes across the corner, black at 60% with white at
+//! 60% beside each, on whole device pixels.
 
 use gpui_kit::{
     App, Bounds, DispatchPhase, Entity, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Styled as _, Window,
-    black, canvas, div, fill, point, px, size,
+    black, canvas, div, fill, point, px, size, white,
 };
 
 /// The corner that takes the pointer, as wide and as tall as a scrollbar is.
@@ -74,7 +75,7 @@ fn follow(pulled: Entity<Pulled>, least: f32, window: &mut Window) {
 fn strokes(bounds: Bounds<Pixels>, window: &mut Window) {
     let scale = window.scale_factor();
     let corner = bounds.bottom_right();
-    // In the dark theme too.
+    // The same in both themes.
     let ink = black().opacity(0.6);
     let wide = scale.round().max(1.);
     for across in [6.5, 2.5_f32] {
@@ -84,10 +85,11 @@ fn strokes(bounds: Bounds<Pixels>, window: &mut Window) {
                 (across + 2.5) * scale - step as f32,
             );
             let at = point(px(-left / scale), px(-up.round() / scale));
-            window.paint_quad(fill(
-                Bounds::new(corner + at, size(px(wide / scale), px(1. / scale))),
-                ink,
-            ));
+            let stroke = size(px(wide / scale), px(1. / scale));
+            window.paint_quad(fill(Bounds::new(corner + at, stroke), ink));
+            // A lit edge beside it, white at 60%, which shows on the dark theme's grounds.
+            let lit = corner + at + point(px(wide / scale), px(0.));
+            window.paint_quad(fill(Bounds::new(lit, stroke), white().opacity(0.6)));
         }
     }
 }
