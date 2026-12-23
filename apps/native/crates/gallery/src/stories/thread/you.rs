@@ -41,8 +41,10 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         you = you.at(at.to_owned());
     }
     you = you.unfurl(props.nodes("unfurl"));
-    if let Some(comments) = props.node("comments") {
-        you = you.comments(comments);
+    let comments = props.nodes("comments");
+    if !comments.is_empty() {
+        // Each beside the last, as their module spaces them.
+        you = you.comments((comments.into_iter()).fold(El::new(), El::element));
     }
     if let Some(open) = props.handler("onOpenAttachment") {
         you = you.on_open_attachment(move |attachment, _, _| open.call(attachment.id.to_string()));

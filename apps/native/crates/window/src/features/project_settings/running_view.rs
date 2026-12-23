@@ -356,6 +356,8 @@ impl Running<'_> {
                     .class(&PAGE, "code")
                     // Alone in the note, as a word of it is: its chip is as wide as its words.
                     .style("width", "fit-content")
+                    // Nor does its padding make its line any taller, as an inline box's doesn't.
+                    .style("margin-bottom", "-2px")
                     .into_any_element(),
             ),
         };

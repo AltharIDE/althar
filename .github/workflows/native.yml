@@ -181,6 +181,25 @@ jobs:
           -p althar-kit-home -p althar-kit-outputs -p althar-kit-reads -p althar-kit-screens -p althar-kit-setup
           -p althar-kit-thread
 
+  # GPUI's and Taffy's own tests, on the crates as our patches leave them: neither is a member of the app's workspace, so
+  # nothing above runs them. None is left out for want of a font (vendor/tests/fonts).
+  vendored:
+    name: The vendored GPUI's own tests
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+      - run: rustup show
+      - run: python3 vendor/tests/run.py
+
   window:
     name: Native window's tests (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
@@ -290,6 +309,13 @@ jobs:
         run: >-
           cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
           --test-threads=1
+      # The clipboard as GPUI reads it there, by its own tests (vendor/tests): files as programs copy them now and as they did,
+      # and then what Finder's own Copy leaves.
+      - if: ${{ !cancelled() }}
+        run: python3 vendor/tests/run.py gpui_platform_macos pasteboard
+      - if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: vendor/tests/finder.sh
 
   # What moves with a person from the Electron app: the shipped Electron and the native app open each other's sealed sign-ins,
   # with either's key, against each system's own keyring; and opening at login, turned on, read back from the system and
@@ -352,8 +378,12 @@ jobs:
         inTray app update savePicture browser viewer computers handed links homesManage
         files images drafts terminal terminalBar finderFile dictation screenshots commandLine report crashReports phones
         restarts profileInUse appearance evidence evidencePictures mustWork movesFromElectron macMenus christmasIcons
+        composerPicks sendMidTurn sentPictures drafting earlierTurns firstWord firstWordMotion markdown
+        threadNavigator stillThread stillThreadSeen foundInConversation boards boardPlace upNext lanes
+        dividerCards settingsSections runningSettings rules floating keyboardReaches scrollKeys escapeBack
+        home homeChat homeLayout homeReturn homeTab homeWork code
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
-      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8]' || '[1, 2, 3, 4]' }}
+      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || '[1, 2, 3, 4, 5, 6]' }}
       web: true
       electron: true
 

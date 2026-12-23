@@ -459,6 +459,7 @@ impl Shell {
             pages::open_from(&view, self.services.preferences().clone(), cx);
             // The runtime may have been ready before there were pages to ask of.
             pages::look_for_settled(self.services.clone());
+            crate::engine_ahead::watch(&view, self.services.clone(), cx);
         }
         // Quit's question, if it waited for this window, is asked in it now.
         let waiting = self.waiting_ask.borrow_mut().take();
