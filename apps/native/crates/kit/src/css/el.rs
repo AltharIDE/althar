@@ -888,7 +888,15 @@ fn collapsed(text: &SharedString) -> SharedString {
 #[derive(Clone, PartialEq)]
 struct Shadows(Vec<BoxShadow>);
 
+/// Between two colours. Its ends are the colours themselves, to the last bit: a transition sent back to where it started is
+/// told by that, and shortened.
 fn mix_colour(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    if from == to || progress == 1. {
+        return to;
+    }
+    if progress == 0. {
+        return from;
+    }
     Premultiplied::from(from)
         .interpolate(&Premultiplied::from(to), progress)
         .into()
@@ -976,6 +984,12 @@ impl Interpolate for Colour {
 
 /// Between two colours of which one isn't a legacy colour: in Oklab, premultiplied, as the tokens' own mix.
 fn mix_in_oklab(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    if from == to || progress == 1. {
+        return to;
+    }
+    if progress == 0. {
+        return from;
+    }
     let mixed = |colour: Hsla| {
         let gpui_kit::Rgba { r, g, b, a } = colour.into();
         althar_tokens::Rgba::mixed(r, g, b, a)
@@ -5552,6 +5566,45 @@ mod tests {
             ..still()
         };
         assert!(faded.stacks_apart());
+    }
+
+    /// A colour sent back halfway takes half as long to return as it would have to arrive, as CSS shortens a reversal
+    /// ("reversing shortening factor"): a switch let go of before it is dark isn't grey for its whole time again.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_colour_sent_back_halfway_returns_in_half_the_time() {
+        let mut app = app();
+        let lit = Rc::new(Cell::new(false));
+        let state = lit.clone();
+        let cx = open(&mut app, move |_, _| {
+            let colour = if state.get() { "#141419" } else { "#1a1a1a14" };
+            El::new()
+                .id("switch")
+                .style("width", "38px")
+                .style("height", "22px")
+                .style("transition", "background 400ms linear")
+                .style("background", colour)
+                .into_any_element()
+        });
+        let alpha = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                let solid = |quad: &gpui_kit::Quad| quad.background.as_solid();
+                (window.painted_quads().iter().rev().find_map(solid)).map_or(0., |colour| colour.a)
+            })
+        };
+        let rest = alpha(cx);
+        lit.set(true);
+        after(Duration::ZERO, cx);
+        after(Duration::from_millis(200), cx);
+        let half = alpha(cx);
+        assert!((0.45..0.65).contains(&half), "{half}");
+        lit.set(false);
+        after(Duration::ZERO, cx);
+        after(Duration::from_millis(100), cx);
+        let back = alpha(cx);
+        assert!(back < half && back > rest + 0.1, "{back}");
+        after(Duration::from_millis(125), cx);
+        assert_eq!(alpha(cx), rest, "at rest in half the time");
     }
 
     /// A row whose colour has eased, as one the pointer has been over, still stacks what it holds with what the rows beside
