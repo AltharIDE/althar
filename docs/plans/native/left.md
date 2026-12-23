@@ -48,13 +48,7 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Settings and setting up
 
-- An agent not installed: on another computer's workspace it is said not to be on this device, and Check again doesn't show
-  it is checking.
-- MCP servers, Skills, Instructions, Rules, the coordinator's notes and Repositories are blank while they are read.
-- Code hosts and trackers that couldn't be read have no Try again.
-- Remove from Althar shows where the workspace wouldn't take it.
 - A microphone plugged in while Settings is open (to check).
-- Editing an issue draft, Enter doesn't save.
 - The welcome's scenes are uncovered without the pencil sketch traced under them first.
 
 ## Names cut short
