@@ -36,7 +36,7 @@ use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ObjectFit, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
-    div, prelude::FluentBuilder as _,
+    div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -104,6 +104,8 @@ impl Default for ArtifactPictureProps {
 
 /// The space round a picture in its well (`.well`'s padding).
 const ROUND: f32 = 12.;
+/// The corners of a picture there, which its own pixels are cut by (`.image`).
+const CORNER: f32 = 6.;
 
 /// What stands in the picture's well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,7 +375,12 @@ impl RenderOnce for ArtifactPicture {
                                     .style("aspect-ratio", format!("{own} / {height}"))
                                     .style("max-height", "none")
                             })
-                            .element(picture.size_full().object_fit(ObjectFit::Contain)),
+                            .element(
+                                picture
+                                    .size_full()
+                                    .rounded(px(CORNER))
+                                    .object_fit(ObjectFit::Contain),
+                            ),
                         None => image,
                     },
                 })

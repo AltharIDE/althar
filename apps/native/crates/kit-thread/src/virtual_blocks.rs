@@ -195,12 +195,16 @@ impl Blocks {
             false => list.logical_scroll_top().item_ix,
         };
         let (blocks, measured) = (self.0.blocks.borrow(), self.0.measured.borrow());
-        // What opens the thread goes with those near: it says it reads what came before while that comes in under it.
+        // What opens the thread goes with those near: it says it reads what came before while that comes in under it. And it
+        // is measured from the start, as it is like no other block: one never laid out stands as tall as they are on average.
         let near = top.saturating_sub(NEAR)..count.min(top + NEAR);
-        let changed = (0..near.start.min(1)).chain(near).filter(|&at| {
-            let was = measured.get(&blocks[at].key);
-            was.is_some_and(|was| *was != of(at))
-        });
+        let changed =
+            (0..near.start.min(1))
+                .chain(near)
+                .filter(|&at| match measured.get(&blocks[at].key) {
+                    Some(was) => *was != of(at),
+                    None => at == 0,
+                });
         list.measure_again(changed.collect::<Vec<_>>());
     }
 
@@ -1219,6 +1223,17 @@ mod tests {
         frame(cx);
         frame(cx);
         assert_eq!((most(&column), column.top("b6", cx)), (400., was));
+    }
+
+    /// A thread opens at its bottom, past where its first block is laid out: the scrollbar knows it all the same.
+    #[test]
+    fn it_knows_how_tall_what_opens_the_thread_is() {
+        let mut app = app();
+        let column = Column::new(0, 18);
+        column.grow("b0", 20.);
+        column.show(&mut app);
+        let most = f32::from(column.thread.0.list.max_offset_for_scrollbar().y);
+        assert_eq!(most, 920.);
     }
 
     /// What opens a thread, drawn in every frame it shows in, is as tall as it is once it says less out of sight.
