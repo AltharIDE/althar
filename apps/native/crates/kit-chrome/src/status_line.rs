@@ -475,11 +475,16 @@ impl RenderOnce for Item {
                 // A press is the popover's: it asks to open, which is `close` below.
                 expanded: Some(held),
                 description: Some(close_name.clone()),
-                ..Pressable::new(close_id.clone().into(), close_name, Default::default())
+                ..Pressable::new(
+                    close_id.clone().into(),
+                    close_name.clone(),
+                    Default::default(),
+                )
             }
             .build(window, cx);
             el(&STYLES, "close")
                 .tag("button")
+                .attr("title", close_name)
                 .id(close_id)
                 .pointer(pointer)
                 .on(root)

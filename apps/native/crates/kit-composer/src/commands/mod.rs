@@ -580,9 +580,11 @@ fn row_parts(row: &CommandRow) -> Vec<El> {
             tile(pick.icon.unwrap_or(IconName::Tool)),
             el(&STYLES, "name pickName")
                 .tag("span")
+                .attr("title", format!("{sign}{}", pick.name))
                 .text(format!("{sign}{}", pick.name)),
             el(&STYLES, "does")
                 .tag("span")
+                .when_some(pick.does.clone(), |does, words| does.attr("title", words))
                 .text(pick.does.clone().unwrap_or_default()),
         ],
         CommandRow::Action(label) => vec![

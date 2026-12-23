@@ -21,10 +21,10 @@ use althar_kit_setup::task_previews::{DifferingProject, DiffersLine, DiffersLine
 use althar_kit_setup::{
     AboutHeader, AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, BrowserPreferences, CoAuthor,
     CoAuthorCommit, CoAuthorFace, CookieKeep, EditorOption, FewerForNow, HelpImprove, KeepAwake,
-    LinksOpen, NotificationPermission, NotificationSettings, NotificationSound, NotifyChoices,
-    NotifyPermission, OpenFilesIn, PlansAndReviews, PlansAndReviewsValue, ReviewSeal,
-    ReviewSealSample, RoundsOut, SettingGroup, SettingList, SettingRow, SettingSwitch, Storage,
-    StorageFigure, StoragePlaceRow,
+    LinksOpen, NotificationPermission, NotificationSettings, NotificationSound, NotificationWords,
+    NotifyChoices, NotifyPermission, OpenFilesIn, PlansAndReviews, PlansAndReviewsValue,
+    ReviewSeal, ReviewSealSample, RoundsOut, SettingGroup, SettingList, SettingRow, SettingSwitch,
+    Storage, StorageFigure, StoragePlaceRow,
 };
 use althar_words::args::Machine;
 use althar_words::words;
@@ -254,19 +254,26 @@ pub fn notifications(
     }
     if let Some(shown) = host.notifications() {
         let settings = host.clone();
-        list = list.child(
-            NotificationPermission::new(
-                "permission",
-                match shown {
-                    NotificationsShown::Allowed => NotifyPermission::Allowed,
-                    NotificationsShown::Refused => NotifyPermission::Denied,
-                    NotificationsShown::Unknown => NotifyPermission::Unknown,
-                },
-            )
-            .sent(sent)
-            .on_open_settings(move |_, _| settings.open_notification_settings())
-            .on_test(on_test),
-        );
+        let mut permission = NotificationPermission::new(
+            "permission",
+            match shown {
+                NotificationsShown::Allowed => NotifyPermission::Allowed,
+                NotificationsShown::Refused => NotifyPermission::Denied,
+                NotificationsShown::Unknown => NotifyPermission::Unknown,
+            },
+        )
+        .sent(sent)
+        .on_open_settings(move |_, _| settings.open_notification_settings())
+        .on_test(on_test);
+        if platform == Platform::Windows {
+            let own = &words().app.settings.setting.notify_windows;
+            permission = permission.words(NotificationWords {
+                denied: own.denied,
+                unknown: own.unknown,
+                open_settings: own.open_settings,
+            });
+        }
+        list = list.child(permission);
     }
     let mut parts = vec![list.into_any_element()];
     parts.extend(failed("notify-failed", model.failed(), t.failed));
@@ -911,6 +918,11 @@ pub fn about(
             .collect();
         parts.push(
             Storage::new("storage", rows)
+                .show_words(match host.platform() {
+                    Platform::Mac => t.storage.show_finder,
+                    Platform::Windows => t.storage.show_explorer,
+                    Platform::Linux => t.storage.show_files,
+                })
                 .free_up(StoragePlace::Worktrees.as_str(), on_free_up)
                 .on_show(move |id, _, _| {
                     if let Some(place) = StoragePlace::ALL
