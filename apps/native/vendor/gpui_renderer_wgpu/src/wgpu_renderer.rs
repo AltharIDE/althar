@@ -96,15 +96,6 @@ impl From<Bounds<ScaledPixels>> for PodBounds {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct SurfaceParams {
-    bounds: PodBounds,
-    content_mask: PodBounds,
-    rounding_bounds: PodBounds,
-    rounding_radii: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
 struct GammaParams {
     gamma_ratios: [f32; 4],
     grayscale_enhanced_contrast: f32,
@@ -136,8 +127,6 @@ struct WgpuPipelines {
     mono_sprites: wgpu::RenderPipeline,
     subpixel_sprites: Option<wgpu::RenderPipeline>,
     poly_sprites: wgpu::RenderPipeline,
-    #[allow(dead_code)]
-    surfaces: wgpu::RenderPipeline,
     premultiplied_alpha: bool,
 }
 
@@ -180,7 +169,6 @@ struct WgpuBindGroupLayouts {
     instances: wgpu::BindGroupLayout,
     path_tiles: wgpu::BindGroupLayout,
     texture: wgpu::BindGroupLayout,
-    surfaces: wgpu::BindGroupLayout,
 }
 
 /// Shared GPU context reference, used to coordinate device recovery across multiple windows.
@@ -637,56 +625,11 @@ impl WgpuRendererCore {
             ],
         });
 
-        let surfaces = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("surfaces_layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: NonZeroU64::new(
-                            std::mem::size_of::<SurfaceParams>() as u64
-                        ),
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-
         WgpuBindGroupLayouts {
             globals,
             instances,
             path_tiles,
             texture,
-            surfaces,
         }
     }
 
@@ -970,19 +913,6 @@ impl WgpuRendererCore {
             &layouts.instances,
             Some(&layouts.texture),
             wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
-
-        let surfaces = create_pipeline(
-            "surfaces",
-            "vs_surface",
-            "fs_surface",
-            &layouts.globals,
-            &layouts.surfaces,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target)],
             false,
             &shader_module,
@@ -997,7 +927,6 @@ impl WgpuRendererCore {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
-            surfaces,
             premultiplied_alpha,
         }
     }
@@ -3376,6 +3305,44 @@ mod tests {
             scene.finish();
             let image = renderer.render_scene_to_image(&scene, size)?;
             assert_pixel(&image, 4, 4, [drawn, drawn, drawn, 255]);
+        }
+        Ok(())
+    }
+
+    /// A picture drawn larger than it is has its own colour at its edges, not some of what is round it in the atlas.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_picture_drawn_larger_is_whole_at_its_edges() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(4, 4);
+        let picture = gpui::RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(4, 4))]);
+        let key = gpui::AtlasKey::Image(gpui::RenderImageParams {
+            image_id: picture.id,
+            frame_index: 0,
+        });
+        let tile = PlatformHeadlessRenderer::sprite_atlas(&renderer)
+            .get_or_insert_with(key, &mut || Ok(Some((small, vec![255_u8; 64].into()))))?
+            .context("the tile")?;
+        for radius in [0., 1.] {
+            let quad = solid_quad(4., 4., 16., 16., gpui::black());
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+            scene.insert_primitive(PolychromeSprite {
+                order: 0,
+                pad: 0,
+                grayscale: false.into(),
+                opacity: 1.,
+                bounds: quad.bounds,
+                content_mask: quad.content_mask,
+                corner_radii: Corners::all(radius.into()),
+                tile,
+                rounding: Rounding::default(),
+            });
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+            for (x, y) in [(4, 12), (19, 12), (12, 4), (12, 19), (12, 12)] {
+                assert_pixel(&image, x, y, [255, 255, 255, 255]);
+            }
         }
         Ok(())
     }

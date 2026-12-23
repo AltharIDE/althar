@@ -22,6 +22,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
     control::{eased, eased_number},
+    fonts::{Family, input_width},
     forced::{self, Forced, Kind},
     observe::Observe as _,
     primitives::{
@@ -42,9 +43,6 @@ const LARGE: f32 = 16.;
 /// The root's `line-height: 1.45`, which a field inherits (`font: inherit`), and an area's own 1.5.
 const LINE: f32 = 1.45;
 const AREA_LINE: f32 = 1.5;
-/// How wide a field is, in its font's size: Chromium's `<input>` is twenty of the font's average letters wide, and
-/// Inter's at 12.5px makes 187px.
-const LETTERS: f32 = 187. / 12.5;
 /// `.area { padding: 7px 10px }`.
 const AREA_PAD_Y: f32 = 7.;
 
@@ -619,6 +617,17 @@ impl RenderOnce for Field {
                 });
             }
         }
+        // Tab into one line chooses what it holds, as a browser's does; not into several.
+        super::tabbing::hear(cx);
+        let had = window.use_keyed_state((self.id.clone(), "had"), cx, |_, _| false);
+        let has = kept.focused(window, cx);
+        if had.update(cx, |had, _| std::mem::replace(had, has)) != has
+            && has
+            && !self.area
+            && super::tabbing::tabbed()
+        {
+            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(SelectAll), cx));
+        }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
         let focused = (kept.focused(window, cx) || self.forced.focus) && !disabled;
@@ -703,7 +712,12 @@ impl RenderOnce for Field {
             // In a row, whose control column is a block, a field is as wide as its letters, as an `inline-block` is:
             // GPUI lays a block's children out as blocks, which would fill it.
             .when(row.is_some() && !self.area, |field| {
-                field.w(px(LETTERS * font + if large { 24. } else { 20. }))
+                field.w(px(input_width(
+                    Family::Sans,
+                    20,
+                    font,
+                    window.scale_factor(),
+                ) + if large { 24. } else { 20. }))
             })
             .rounded(px(7.))
             .bg(colour(if disabled { theme.n_2 } else { theme.paper }))
@@ -757,7 +771,12 @@ impl RenderOnce for Field {
                     .min_w(px(0.))
                     .h_full()
                     .when(!self.area, |words| {
-                        words.items_center().w(px(LETTERS * font))
+                        words.items_center().w(px(input_width(
+                            Family::Sans,
+                            20,
+                            font,
+                            window.scale_factor(),
+                        )))
                     })
                     .child(match self.area {
                         true => words,

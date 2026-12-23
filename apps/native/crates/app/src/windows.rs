@@ -38,7 +38,7 @@ use crate::places::Places;
 use crate::slow_frames;
 use crate::{
     ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
-    pages, quiet, window_host, window_icon, window_size, workspace_updates, zoom,
+    freed, pages, quiet, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_shell::runtime::ToRuntime;
@@ -235,6 +235,8 @@ impl Shell {
                     if active {
                         activated.services.usage().window_opened();
                         frame.shown().read(cx).came_forward(cx);
+                    } else {
+                        freed::once_settled(cx);
                     }
                     let (shell, id) = (activated.clone(), window.window_handle().window_id());
                     // Once the window's own update is over: the edge steps aside while it is in front.
@@ -288,13 +290,12 @@ impl Shell {
             move |cx| !asks.quitting.get() && asks.view_of(HERE, cx).is_some(),
             cx,
         );
-        let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
+        let elsewhere = self.elsewhere.clone();
         let async_cx = cx.to_async();
         let editors = move |id: &str| {
             let one = elsewhere.saved_of(id)?;
             Some(Rc::new(editors_elsewhere::AppEditorsElsewhere {
                 reach: one.reach,
-                workspaces: workspaces.clone(),
                 cx: async_cx.clone(),
             }) as Rc<dyn WorkspaceEditors>)
         };
@@ -379,7 +380,10 @@ impl Shell {
             if id == HERE {
                 // The runtime's background work and the first look for updates wait for it.
                 let services = self.services.clone();
-                view.on_first_screen(move |_| services.first_screen());
+                view.on_first_screen(move |cx| {
+                    services.first_screen();
+                    freed::once_settled(cx);
+                });
                 return;
             }
             let elsewhere = self.elsewhere.clone();

@@ -51,7 +51,7 @@ use super::talk::TalkModel;
 use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
-use crate::features::browser::host::{opens, reopens};
+use crate::features::browser::host::{opens, opens_links, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
@@ -103,6 +103,7 @@ use crate::shared::thread::r#virtual::{said_in, stop_in};
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
+use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{MINUTE, SECOND, ago};
 use crate::state::Saved;
 use crate::styles;
@@ -1027,6 +1028,7 @@ impl TalkScreen {
                 .filter(can_pick)
                 .collect(),
             saved: self.saved.clone(),
+            browsing: self.browsing.clone(),
             on_open: Rc::new(move |automation, _, cx| {
                 let _ = me.update(cx, |this, cx| this.open_automation(automation, cx));
             }),
@@ -1236,7 +1238,11 @@ impl Render for TalkScreen {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
                     ThreadSkeleton::new("talk-reading", words().app.shared.pending.thread),
                 )),
-                Some(error) => el(&STYLES, "loading").element(Problem::new("talk-failed", error)),
+                Some(error) => el(&STYLES, "loading").element(read_failed(
+                    "talk-failed",
+                    error,
+                    self.model.workspace().reads(),
+                )),
             }
             .into_any_element();
         };
@@ -1391,6 +1397,12 @@ impl Render for TalkScreen {
         });
         let mut shell = self.opened.shell_of_files();
         shell.opened_canvas = self.canvas.clone().map(Into::into);
+        let links = cx.weak_entity();
+        let opens_link = move |url: SharedString, cx: &mut App| {
+            let act = ThreadAct::OpenUrl(url.to_string());
+            let _ = links.update(cx, |this, cx| this.act(act, cx));
+        };
+        opens_links(&mut shell, Some(&self.project_id), opens_link, cx);
         let opens = cx.weak_entity();
         shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
             let open = OpenCanvas {

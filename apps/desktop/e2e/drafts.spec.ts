@@ -53,7 +53,8 @@ test('keeps the draft through the workspace and back, and dictation finishes whi
     await page.getByRole('group', { name: 'Dictation' }).getByRole('button', { name: 'Download' }).click()
     const stop = page.getByRole('button', { name: /^Stop dictating/ })
     await expect(stop).toBeVisible()
-    await expect(stop).toHaveAccessibleName('Stop dictating, 0:02')
+    // Its clock runs. A look can come a second late, so any second from the second one will do.
+    await expect(stop).toHaveAccessibleName(/^Stop dictating, 0:0[2-9]$/)
     await stop.click()
     const writing = page.getByRole('button', { name: 'Writing down what you said' })
     await expect(writing).toBeVisible()
@@ -73,7 +74,7 @@ test('keeps the draft through the workspace and back, and dictation finishes whi
     // Away while it listens: it goes on listening, carried in a pill at the window's foot, saying whose it is.
     await box.fill('')
     await page.keyboard.press('Control+Shift+KeyD')
-    await expect(stop).toHaveAccessibleName('Stop dictating, 0:01')
+    await expect(stop).toHaveAccessibleName(/^Stop dictating, 0:0[1-9]$/)
     await toHome()
     await expect(box).toBeHidden()
     const pill = page.getByRole('group', { name: 'To the coordinator · kestrel' })
