@@ -27,7 +27,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::{Said, SettingRow};
+use crate::{Bit, Said, SettingRow};
 
 static STYLES: Module = Module::new("setup/TaskFolderPlace/TaskFolderPlace.module.css");
 
@@ -370,7 +370,8 @@ impl RenderOnce for TaskFolderPlace {
             }
         })
         .glyph(Icon::new(IconName::Folder).size(15.))
-        .note(Said::Element(facts(&line).into_any_element()));
+        // An inline box in the note's line, as the web's span: its baseline is set on the line's.
+        .note(Said::Line(vec![Bit::Span(Box::new(facts(&line)))]));
         if let Some(error) = props.error {
             row = row.under(Problem::new((id, "problem"), error).size(ProblemSize::Small));
         }
