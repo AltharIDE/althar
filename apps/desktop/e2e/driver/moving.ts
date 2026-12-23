@@ -16,3 +16,9 @@ export const movesByItself = async (app: App) => {
   const { shown } = (await NATIVE.get(app)!(`idle ${WATCHED}`)) as unknown as { shown: number }
   return shown >= FRAMES
 }
+
+/** Whether the window draws with less motion, as its page's `prefers-reduced-motion` says or the native app does. */
+export const drawsWithLessMotion = async (app: App) => {
+  if (appKind() === 'electron') return ELECTRON.get(app)!.page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+  return ((await NATIVE.get(app)!('tree')) as unknown as { reducedMotion: boolean }).reducedMotion
+}
