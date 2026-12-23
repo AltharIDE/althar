@@ -38,6 +38,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
     ("kit/src/clock.rs", "PASSED", Observed),
+    ("kit/src/control.rs", "BEGAN_ON", Event),
     ("kit/src/css/el.rs", "ABOVE", Around),
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),

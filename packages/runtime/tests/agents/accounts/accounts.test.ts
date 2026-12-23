@@ -10,7 +10,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Accounts, SignOutFailed } from '../../../src/agents/accounts/accounts'
+import { Accounts, lineWith, SignOutFailed } from '../../../src/agents/accounts/accounts'
 import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
 import { type AgentEntry, Agents, RuntimeConfig, type RuntimeOptions } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
@@ -207,7 +207,7 @@ describe('accounts', () => {
       assert.isTrue(lstatSync(join(home, 'settings.json')).isSymbolicLink())
       // The line to sign in names that same home: what the person runs signs
       // the account in where its sessions will read the sign-in.
-      assert.strictEqual(yield* accounts.login(account.id), `FAKE_HOME='${home}' fake-login claude-code`)
+      assert.strictEqual(yield* accounts.login(account.id), lineWith('FAKE_HOME', home, 'fake-login claude-code'))
     }).pipe(Effect.provide(withAccounts({}, [], { reachable: false, where: () => null, run: (spec) => spec }))),
   )
 
@@ -284,7 +284,7 @@ describe('accounts', () => {
         process.env.FAKE_SIGN_OUT_FAILS = '1'
         try {
           const failed = yield* Effect.flip(accounts.remove(kept.id))
-          assert.deepStrictEqual(failed, new SignOutFailed({ line: `FAKE_HOME='${kept.home}' fake-logout` }))
+          assert.deepStrictEqual(failed, new SignOutFailed({ line: lineWith('FAKE_HOME', kept.home ?? '', 'fake-logout') }))
           // Removed anyway, as when the agent's tool is gone: the folder goes all the same.
           yield* accounts.remove(stale.id, { anyway: true })
           assert.isFalse(existsSync(stale.home ?? ''))
@@ -301,7 +301,7 @@ describe('accounts', () => {
         yield* (yield* SqlClient.SqlClient)`UPDATE agent_accounts SET home = ${root} WHERE id = ${kept.id}`
         yield* accounts.remove(kept.id)
         assert.isTrue(existsSync(root))
-        assert.strictEqual(yield* accounts.login(work.id), `FAKE_HOME='${work.home}' fake-login codex`)
+        assert.strictEqual(yield* accounts.login(work.id), lineWith('FAKE_HOME', work.home ?? '', 'fake-login codex'))
         assert.strictEqual(yield* accounts.login(usual?.id ?? ''), 'fake-login codex')
         // An agent the registry doesn't know, as a test's `process` agent, runs in its usual folder, and has no sign-in to open.
         const [elsewhere] = yield* accounts.of('process')
@@ -474,6 +474,12 @@ describe('accounts', () => {
       ),
     ),
   )
+
+  it('give a line to run as the shell a person has takes it, PowerShell on Windows', () => {
+    const line = (folder: string, platform: NodeJS.Platform) => lineWith('CLAUDE_CONFIG_DIR', folder, 'claude auth login', platform)
+    assert.strictEqual(line("/home/o'neil/work", 'linux'), `CLAUDE_CONFIG_DIR='/home/o'\\''neil/work' claude auth login`)
+    assert.strictEqual(line("C:\\Users\\o'neil\\work", 'win32'), `$env:CLAUDE_CONFIG_DIR='C:\\Users\\o''neil\\work'; claude auth login`)
+  })
 
   it('say an agent is signed in where any account is, else unknown where any can’t tell, else signed out', () => {
     assert.strictEqual(anyOf(['signed_out', 'signed_in']), 'signed_in')
