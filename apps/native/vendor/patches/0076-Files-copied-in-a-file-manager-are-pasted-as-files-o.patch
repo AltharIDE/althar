@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:44:40 +0000
-Subject: [PATCH] Files copied in a file manager are pasted as files on Linux
+Subject: [PATCH 76/79] Files copied in a file manager are pasted as files on
+ Linux
 
 The clipboard was read as a picture or as text alone, so files a file manager copied came as their paths' text. Their list
 (text/uri-list) is read first now, on X11 and on Wayland, as a Mac's and Windows' clipboards are, and one of links is

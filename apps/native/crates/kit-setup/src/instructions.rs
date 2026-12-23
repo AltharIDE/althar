@@ -163,6 +163,7 @@ impl RenderOnce for Instructions {
             Some(error) => format!("{length} {error}"),
         };
         let mut area = Field::area((id.clone(), "field"))
+            .fixed()
             // The same field, so focus stays in it as Escape takes back what was typed.
             .given_again_on(generation.to_string())
             .aria_label(text.field)

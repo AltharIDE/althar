@@ -430,7 +430,8 @@ impl<'a> WorkspaceUpdates<'a> {
                 reach: Reach::Wsl(target.clone()),
                 environment: Some(wsl_environment(&process_environment())),
             }),
-            _ => Err(unreachable()),
+            (Some(_), None) => Err(unreachable()),
+            (None, _) => Err(words().main.app.workspace_connections.only_ssh.to_owned()),
         }
     }
 

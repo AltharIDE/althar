@@ -146,3 +146,37 @@ test('brings a removed project back as its folder is added again: as it was, wit
     await app.close()
   }
 })
+
+test('says how the computer stands from the first project’s own tab on, not only once it is made', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  const tabs = page.getByRole('navigation', { name: 'Projects' })
+  const meter = page.getByRole('button', { name: /^CPU \d+%, MEM \d+%$/ })
+  try {
+    // The home stays with no project where there is a chat with none: the only project goes.
+    await openFirstProject(app, repository(home, 'kestrel'))
+    await expect(meter).toBeVisible()
+    await tabs.getByRole('button', { name: /^Home/ }).click()
+    const ask = page.getByRole('textbox', { name: /^Ask / })
+    await ask.click()
+    await ask.fill('Which of these reads best?')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Back to Home' })).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await projectSettings(page, 'General')
+    await page.getByRole('navigation', { name: 'Project settings' }).getByRole('button', { name: 'Remove from Althar…' }).click()
+    await page.getByRole('dialog', { name: 'Remove kestrel from Althar?' }).getByRole('button', { name: 'Remove project' }).click()
+    await expect(tabs.getByRole('button', { name: /^kestrel/ })).toHaveCount(0)
+    await expect(meter).toHaveCount(0)
+
+    await page.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
+    await page.getByRole('textbox', { name: 'Name' }).fill('Northwind')
+    await expect(tabs.getByRole('button', { name: /^Northwind/ })).toBeVisible()
+    await expect(meter).toBeVisible()
+    await page.still()
+    await page.screenshot({ path: 'test-results/new-project-first-bar.png', animations: 'disabled' })
+  } finally {
+    await app.close()
+  }
+})

@@ -6,8 +6,8 @@
 //!
 //! - The web is given what is in progress and makes the projects' rows of it; here the consumer gives the list itself,
 //!   made of what it already knows ([`Home::new`]).
-//! - The first call to come to a home at rest arrives piece by piece, as on the web ([`arrives`]); each piece's own
-//!   arrival as the window opens (screens/Launch) is not here yet.
+//! - The first call to come to a home at rest arrives piece by piece, as on the web ([`arrives`]), and as the window
+//!   opens onto it ([`Launch`](crate::Launch)) its middle does too.
 
 mod chat_bar;
 
@@ -380,11 +380,15 @@ impl RenderOnce for Home {
                     )
                     // `min-height: calc(46% + 38px)`: the engine takes a share or px, so the px stand over it.
                     .child(El::new().style("height", "38px").style("flex-shrink", "0"))
-                    .child(
-                        el(&STYLES, "middle")
-                            .style("min-height", "46%")
-                            .children(self.ask.into_iter().map(|one| El::new().element(one))),
-                    );
+                    .child(el(&STYLES, "middle").style("min-height", "46%").children(
+                        self.ask.into_iter().enumerate().map(|(at, one)| {
+                            let key = SharedString::from(format!("ask-{at}"));
+                            El::new().element(match arrives.any() {
+                                true => arrives.piece(key, div().child(one)),
+                                false => one.into_any_element(),
+                            })
+                        }),
+                    ));
                 if waits {
                     let needs =
                         el(&STYLES, "needs")

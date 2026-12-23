@@ -134,8 +134,7 @@ impl UpdatesOf {
 
 impl UpdateHost for UpdatesOf {
     fn workspace(&self) -> Option<RemoteWorkspace> {
-        let saved = self.elsewhere.controller().list().ok()?;
-        saved.into_iter().find(|one| one.id == self.id)
+        self.elsewhere.saved_of(&self.id)
     }
 
     fn connected(&self) -> bool {

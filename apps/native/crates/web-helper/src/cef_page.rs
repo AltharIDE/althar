@@ -134,8 +134,8 @@ pub struct Shared {
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
-    /// Left though it asks to stay: an agent is acting on it.
-    pub leaves: AtomicBool,
+    /// An agent is at work on it: it is left though it asks to stay.
+    pub working: AtomicBool,
 }
 
 /// How long a page Althar sent on is taken to be going there (`workerTunnels.ts`'s `SENT_FOR`).
@@ -606,7 +606,7 @@ wrap_jsdialog_handler! {
         ) -> ::std::os::raw::c_int {
             // A leave-page dialog never shows: a page an agent acts on is left, and the agent hears it; the person's own
             // leaving is the page's to stop, as in Electron's.
-            let leaves = self.shared.purpose != Purpose::Beside || self.shared.leaves.load(Ordering::SeqCst);
+            let leaves = self.shared.purpose != Purpose::Beside || self.shared.working.load(Ordering::SeqCst);
             if leaves {
                 say(&FromHelper::AskedToStay { page: self.shared.page });
             }

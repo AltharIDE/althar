@@ -705,10 +705,7 @@ impl Beside {
             // A page that asks to stay is left as an agent acts on it; the person's own leaving is the page's to stop.
             if told {
                 let page = held.page;
-                self.web.send(ToHelper::Leaves {
-                    page,
-                    leaves: working,
-                });
+                self.web.send(ToHelper::Working { page, working });
             }
             told
         });

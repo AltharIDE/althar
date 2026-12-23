@@ -24,6 +24,7 @@ use std::rc::Rc;
 use althar_contract::{ApiError, ClientIdentity};
 use althar_store::sync::{Options as StoreOptions, Runtime};
 use althar_words::words;
+use futures_lite::future::BoxedLocal;
 
 use super::cancel::Cancel;
 use super::controller::FORGOTTEN_FOR;
@@ -34,6 +35,9 @@ use super::ports::{Dial, Keys, Link, Restore, Transports};
 use crate::connected::Answers;
 use crate::errors::Failed;
 use crate::workspaces::{Standing, Workspaces};
+
+/// Opens a page in the person's browser: why it couldn't, where it didn't open.
+pub type OpenPage = Rc<dyn Fn(&str) -> BoxedLocal<Result<(), String>>>;
 
 /// What the connections are made with.
 pub struct Options {
@@ -46,7 +50,7 @@ pub struct Options {
     /// What each workspace's store runs on.
     pub runtime: Runtime,
     /// Opens a page in the person's browser: a security key's confirmation.
-    pub open_page: Rc<dyn Fn(&str)>,
+    pub open_page: OpenPage,
     /// How each workspace's store is opened.
     pub store: Rc<dyn Fn() -> StoreOptions>,
 }

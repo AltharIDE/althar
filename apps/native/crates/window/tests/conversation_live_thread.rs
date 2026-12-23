@@ -5,10 +5,17 @@ mod support;
 
 use std::sync::Arc;
 
+use althar_client::reads::{Read, ReadKey};
 use althar_contract::HeardLiveLaneEvent;
+use althar_contract::{CoordinatorSnapshotAccepting, SessionSummary, ThreadItem};
 use althar_store::screens::Thread;
 use althar_store::wire::KeptObject;
+use althar_window::shared::composer::unstarted_send::WAIT;
 use althar_window::shared::conversation::LiveThread;
+use althar_window::shared::conversation::model::{Conversation, ConversationOf, Head};
+use althar_window::shared::items::model::Sendings;
+use futures_lite::future::FutureExt as _;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use support::{Opened, opened};
 
@@ -94,4 +101,132 @@ fn a_running_command_is_read_again_once_the_watch_that_broke_listens_again() {
     opened.workspace.feed().watch_started();
     opened.runtime.run();
     assert_eq!(printed(&live).as_deref(), Some("one\nmissed\n"));
+}
+
+/// A thread's head, as small as a test needs it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Talk {
+    thread_id: String,
+    session: Option<SessionSummary>,
+}
+
+impl Head for Talk {
+    fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+    fn session(&self) -> Option<&SessionSummary> {
+        self.session.as_ref()
+    }
+    fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
+        Some(&CoordinatorSnapshotAccepting::Now)
+    }
+}
+
+/// A conversation on `t1`, whose agent has no session yet.
+fn talking(opened: &Opened) -> Conversation<Talk> {
+    opened.calls.answer("GetThread", |_| {
+        Ok(json!({ "threadId": "t1", "session": null }))
+    });
+    let calls = opened.calls.clone();
+    let head = Read::new(
+        ReadKey::new("thread").of("t1".to_owned()),
+        move |_, lane| {
+            let asked = althar_client::CallPort::request(
+                &calls,
+                "GetThread",
+                json!({ "threadId": "t1" }),
+                lane,
+            );
+            async move {
+                Ok(serde_json::from_value::<Talk>(asked.await?)
+                    .unwrap_or_else(|failed| panic!("a head: {failed}")))
+            }
+            .boxed_local()
+        },
+    );
+    let of = ConversationOf {
+        head,
+        thread_id: Some("t1".into()),
+        pick_starts: true,
+    };
+    let conversation = Conversation::new(opened.workspace.clone(), of, &opened.scope, true);
+    opened.runtime.run();
+    conversation
+}
+
+/// The thread with what was said, by `id`: the press's copy of it, or the store's own, which waits to be claimed.
+fn said(opened: &Opened, id: &str, state: &str) -> Arc<Thread> {
+    let message = KeptObject::from_json(json!({
+        "kind": "item", "id": id, "threadId": "t1", "at": 1,
+        "item": {
+            "id": id, "kind": "user_message", "sequence": 1, "agentId": null,
+            "createdAt": "2026-06-10T10:00:00.000Z",
+            "content": { "text": "Why does it wait?", "links": [], "pictures": [], "files": [] },
+            "input": { "state": state, "interrupting": false },
+        },
+    }))
+    .unwrap_or_else(|failed| panic!("an item: {failed}"));
+    let empty = running(opened);
+    Arc::new(Thread {
+        items: vec![Arc::new(message)],
+        ..(*empty).clone()
+    })
+}
+
+/// Sends, and draws the thread as the press shows it and then as the store has it: what the window takes for being read.
+fn sent(opened: &Opened) -> (Conversation<Talk>, LiveThread, Sendings) {
+    let conversation = talking(opened);
+    let live = LiveThread::new(opened.workspace.clone(), "t1", &opened.scope);
+    let mut sendings = Sendings::default();
+    for (id, state) in [("cmd-1", "delivered"), ("m-9", "queued")] {
+        live.read(&said(opened, id, state), false, None);
+        drawn(&conversation, &live, &mut sendings);
+    }
+    (conversation, live, sendings)
+}
+
+/// Draws the thread: whether its message is taken for being read.
+fn drawn(conversation: &Conversation<Talk>, live: &LiveThread, sendings: &mut Sendings) -> bool {
+    let items = live.shown(conversation, None, sendings);
+    let last: &ThreadItem = items.last().unwrap_or_else(|| panic!("a message"));
+    sendings.locally_reading(last)
+}
+
+#[test]
+fn what_was_sent_is_in_the_queue_again_where_no_session_comes_to_read_it() {
+    let opened = opened();
+    let (conversation, live, mut sendings) = sent(&opened);
+    opened.runtime.adjust(WAIT - 1);
+    assert!(
+        drawn(&conversation, &live, &mut sendings),
+        "one may still come"
+    );
+    let told = opened.told.get();
+    opened.runtime.adjust(1);
+    assert!(
+        opened.told.get() > told,
+        "drawn again, though nothing else moved"
+    );
+    assert!(!drawn(&conversation, &live, &mut sendings));
+}
+
+#[test]
+fn what_was_sent_is_still_being_read_where_the_head_read_again_has_a_session() {
+    let opened = opened();
+    let (conversation, live, mut sendings) = sent(&opened);
+    // It came unheard: only the head read once the wait is over says so.
+    opened.calls.answer("GetThread", |_| {
+        Ok(json!({ "threadId": "t1", "session": {
+            "id": "s1", "agentId": "claude-code", "agentName": "Claude Code", "model": "opus",
+            "effort": "high", "models": [], "held": true, "state": "starting", "turnRunning": false,
+            "turnStartedAt": null, "turnEndedAt": null, "background": [], "account": null, "context": null,
+        } }))
+    });
+    opened.runtime.adjust(WAIT);
+    assert!(!conversation.session_absent());
+    assert!(drawn(&conversation, &live, &mut sendings));
+    // Nor is it put back later: the wait went with the absence.
+    opened.runtime.adjust(WAIT * 2);
+    assert!(drawn(&conversation, &live, &mut sendings));
 }
