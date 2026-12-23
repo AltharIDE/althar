@@ -35,6 +35,10 @@ pub trait CallPort {
     fn answers(&self) -> Option<Answers> {
         None
     }
+    /// A call's failure, as its client gave it.
+    fn failed(&self, error: Box<ApiError>) -> Failed {
+        Failed::of(error)
+    }
     /// Whether the workspace has `tag`: where a client is open, as its connection's information says.
     fn can_call(&self, tag: &str) -> bool {
         self.client().is_none_or(|client| {
@@ -86,8 +90,12 @@ impl Calls {
             return answered::<C>(&answers, payload);
         }
         if let Some(client) = self.port.client() {
-            return async move { client.call_in::<C>(payload, lane).await.map_err(Failed::of) }
-                .boxed_local();
+            let port = self.port.clone();
+            return async move {
+                let done = client.call_in::<C>(payload, lane).await;
+                done.map_err(|error| port.failed(error))
+            }
+            .boxed_local();
         }
         let payload = match serde_json::to_value(payload) {
             Ok(payload) => payload,
@@ -189,6 +197,9 @@ impl CallPort for ThroughConnection {
         self.0.client()
     }
 
+    fn failed(&self, error: Box<ApiError>) -> Failed {
+        self.0.failed(error)
+    }
     fn answers(&self) -> Option<Answers> {
         self.0.answers()
     }
