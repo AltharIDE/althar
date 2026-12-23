@@ -4,10 +4,11 @@
 //! for a workspace in a WSL distro on this PC, in VS Code's family through its WSL extension. Its folder opens first, then
 //! the file, by the editor's own links.
 //!
-//! Not as in the TS: the list of editors found here (`editorsHere` in `apps/desktop/src/runtime/editors.ts`, which looks for
-//! each editor's app or command on this computer) isn't ported, and [`editors_over_ssh`] and [`editors_in_wsl`] take the
-//! editors found, as the TS's tests give theirs; only the ids this module offers are known here. Nothing here runs a
-//! program or touches the disk, so no thread of its own is needed.
+//! Which of them are here is looked for on this computer itself ([`editors_here`], `editorsHere` in
+//! `apps/desktop/src/runtime/editors.ts`), with no runtime to ask: only those that open a folder over SSH, as no other is
+//! ever offered for a workspace elsewhere.
+
+use std::path::{Path, PathBuf};
 
 use althar_contract::transport::ssh::SshTarget;
 use althar_contract::transport::wsl::WslTarget;
@@ -17,6 +18,113 @@ use althar_contract::transport::wsl::WslTarget;
 pub struct Editor {
     pub id: String,
     pub name: String,
+}
+
+/// An editor that opens a folder over SSH, as it is found: its bundle on a Mac, its command elsewhere.
+struct Known {
+    id: &'static str,
+    name: &'static str,
+    app: &'static str,
+    command: &'static str,
+}
+
+const KNOWN: [Known; 4] = [
+    Known {
+        id: "cursor",
+        name: "Cursor",
+        app: "Cursor.app",
+        command: "cursor",
+    },
+    Known {
+        id: "vscode",
+        name: "VS Code",
+        app: "Visual Studio Code.app",
+        command: "code",
+    },
+    Known {
+        id: "windsurf",
+        name: "Windsurf",
+        app: "Windsurf.app",
+        command: "windsurf",
+    },
+    Known {
+        id: "zed",
+        name: "Zed",
+        app: "Zed.app",
+        command: "zed",
+    },
+];
+
+/// The editors on this computer that open a folder over SSH, in the order they are offered. Blocking: it looks on the disk.
+pub fn editors_here(home: &Path) -> Vec<Editor> {
+    let env = |name: &str| std::env::var(name).ok();
+    found_on(std::env::consts::OS, home, &env, &runs)
+}
+
+fn found_on(
+    system: &str,
+    home: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    there: &dyn Fn(&Path) -> bool,
+) -> Vec<Editor> {
+    let folders = if system == "macos" {
+        vec!["/Applications".into(), home.join("Applications")]
+    } else {
+        let path = env("PATH").unwrap_or_default();
+        let path = std::env::split_paths(&path).filter(|folder| folder.is_absolute());
+        path.chain(usual_folders(system, home, env)).collect()
+    };
+    let is_here = |known: &&Known| {
+        let names = names_of(system, known, env);
+        (folders.iter()).any(|folder| names.iter().any(|name| there(&folder.join(name))))
+    };
+    (KNOWN.iter().filter(is_here))
+        .map(|known| Editor {
+            id: known.id.to_owned(),
+            name: known.name.to_owned(),
+        })
+        .collect()
+}
+
+/// What an editor goes by where it is looked for: on Windows its command with each ending a program or a script has.
+fn names_of(system: &str, known: &Known, env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    match system {
+        "macos" => vec![known.app.to_owned()],
+        "windows" => (env("PATHEXT").as_deref().unwrap_or(".COM;.EXE;.BAT;.CMD"))
+            .split(';')
+            .filter(|ending| !ending.is_empty())
+            .map(|ending| format!("{}{}", known.command, ending.to_ascii_lowercase()))
+            .collect(),
+        _ => vec![known.command.to_owned()],
+    }
+}
+
+/// Where installers put a command that isn't on the PATH an app opened from a desktop has (installs.ts, `usualDirs`).
+fn usual_folders(system: &str, home: &Path, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let own = |folders: &[&str]| -> Vec<PathBuf> {
+        (folders.iter()).map(|folder| home.join(folder)).collect()
+    };
+    if system == "windows" {
+        let mut folders = own(&[".local/bin", ".bun/bin", "scoop/shims"]);
+        folders.extend(env("APPDATA").map(|data| Path::new(&data).join("npm")));
+        return folders;
+    }
+    let mut folders: Vec<PathBuf> = ["/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin"]
+        .map(Into::into)
+        .into();
+    folders.extend(own(&[".local/bin", ".bun/bin"]));
+    folders
+}
+
+/// Whether an app's bundle, or a command that can be run, is there.
+fn runs(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        (path.metadata()).is_ok_and(|about| about.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    path.is_file()
 }
 
 /// How an editor opens a folder over SSH: its link scheme, and whether it is Zed, which has links of its own.
@@ -226,4 +334,36 @@ pub fn links_in_wsl(
         )
     };
     links(at, folder, file, line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_editors_here_as_each_system_has_them_in_the_order_they_are_offered() {
+        let home = Path::new("/home/ana");
+        let ids = |system: &str, env: &[(&str, &str)], there: &[&str]| {
+            let env = |name: &str| {
+                let said = env.iter().find(|(one, _)| *one == name);
+                said.map(|(_, value)| (*value).to_owned())
+            };
+            let there = |path: &Path| there.iter().any(|one| Path::new(one) == path);
+            (found_on(system, home, &env, &there).into_iter())
+                .map(|one| one.id)
+                .collect::<Vec<_>>()
+        };
+        let apps = [
+            "/home/ana/Applications/Zed.app",
+            "/Applications/Visual Studio Code.app",
+        ];
+        assert_eq!(ids("macos", &[], &apps), ["vscode", "zed"]);
+        let path = [("PATH", "/usr/bin")];
+        // One the PATH of an app opened from a desktop doesn't hold is found where installers put it.
+        let commands = ["/home/ana/.local/bin/zed", "/usr/bin/code"];
+        assert_eq!(ids("linux", &path, &commands), ["vscode", "zed"]);
+        assert!(ids("linux", &path, &["/usr/bin/subl"]).is_empty());
+        let scripts = ["/home/ana/scoop/shims/cursor.cmd"];
+        assert_eq!(ids("windows", &[], &scripts), ["cursor"]);
+    }
 }
