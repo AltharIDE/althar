@@ -13,7 +13,8 @@ use althar_kit::{
 use althar_words::{args::Month, types::CloudText, words};
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -409,12 +410,16 @@ impl RenderOnce for CloudPage {
         // The settings' own groups stand straight in the page: given the module's `group` class through
         // `.styling`, a group no longer stands among its siblings (its `:not(:first-child)` rule misses), so the
         // fainter rule between them (`.group.group:not(:first-child)`) isn't drawn.
+        // The way back heads the page, so the first group under it keeps no rule above
+        // (`.backTo + .group.group`), which the group, standing plainly, can't read of its sibling.
+        let month_group =
+            group("month", t.this_month).when(back.is_some(), |group| group.border_t(px(0.)));
         el(&STYLES, "computers")
             // A container: it keeps its size from frame to frame by its id.
             .id(sub(&id, "page"))
             .children(back)
             .element(
-                group("month", t.this_month)
+                month_group
                     .note(SharedString::from(format!(
                         "{} · {}",
                         t.resets(&month),
