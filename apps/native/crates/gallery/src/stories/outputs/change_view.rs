@@ -52,7 +52,7 @@ fn picture(image: &FileImage, _: &mut Window, _: &mut App) -> AnyElement {
 }
 
 /// The view as the story gives it, its handlers heard.
-fn view(
+pub(super) fn view(
     props: &Props,
     data: ChangeViewProps,
     on_select: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
@@ -87,7 +87,7 @@ fn view(
     view
 }
 
-fn selecting(props: &Props) -> impl Fn(&SharedString, &mut Window, &mut App) + 'static {
+pub(super) fn selecting(props: &Props) -> impl Fn(&SharedString, &mut Window, &mut App) + 'static {
     let on = props.handler("onSelect");
     move |path, _, _| {
         if let Some(on) = &on {
@@ -96,7 +96,7 @@ fn selecting(props: &Props) -> impl Fn(&SharedString, &mut Window, &mut App) + '
     }
 }
 
-fn finding(props: &Props) -> impl Fn(&SharedString, &mut Window, &mut App) + 'static {
+pub(super) fn finding(props: &Props) -> impl Fn(&SharedString, &mut Window, &mut App) + 'static {
     let on = props.handler("onFinding");
     move |id, _, _| {
         if let Some(on) = &on {
