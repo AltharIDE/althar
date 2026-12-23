@@ -1382,7 +1382,8 @@ struct PolychromeSprite {
     uint order;
     uint pad;
     AtlasTile tile;
-    uint grayscale;
+    // How much of its colour is gone: 1 is grey.
+    float grayscale;
     float opacity;
     Bounds bounds;
     Bounds content_mask;
@@ -1411,7 +1412,7 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     PolychromeSpriteFragmentInput output;
     output.position = device_position;
     output.tile_position = tile_position;
-    bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u
+    bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0.0
         && !is_rounded(sprite.rounding);
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
@@ -1426,8 +1427,9 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     }
 
     PolychromeSprite sprite = poly_sprites[input.sprite_id];
-    if (sprite.grayscale != 0u) {
-        color.rgb = dot(color.rgb, GRAYSCALE_FACTORS);
+    if (sprite.grayscale != 0.0) {
+        float grey = dot(color.rgb, GRAYSCALE_FACTORS);
+        color.rgb = lerp(color.rgb, float3(grey, grey, grey), sprite.grayscale);
     }
     float distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
     color.a *= input.opacity * saturate(0.5 - distance)

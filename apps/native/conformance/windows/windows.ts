@@ -1,0 +1,229 @@
+/*
+ * The running apps compared whole: Electron's and the native one, each opened on the same seeded home, brought to the
+ * same screens at the same sizes in light and dark, and read as the suite reads a story (README, "A case"): the
+ * accessibility tree, the lines of text, the window's pixels. compare/compare.ts then holds the one to the other by the
+ * stories' own rules.
+ *
+ *   bun apps/native/conformance/windows/windows.ts [--app electron,native] [--screens 'task--*,home--*']
+ *     [--sizes 1280x840,880x600] [--themes light,dark] [--reseed] [--no-compare] [--out <dir>]
+ *
+ * Electron's app is the desktop's build (`vp run @althar/desktop#build`), the native one `ALTHAR_NATIVE_APP`, or the
+ * release build with `--features test-hooks`. On Linux they run on a display of their own that no one sees.
+ */
+
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
+import { caseKey } from '../compare/case'
+
+const conformance = resolve(import.meta.dir, '..')
+
+const fail = (why: string): never => {
+  console.error(`windows: ${why}`)
+  process.exit(2)
+}
+
+const say = (words: string) => void process.stdout.write(`${words}\n`)
+
+const options = (() => {
+  const given = new Map<string, string>()
+  const argv = process.argv.slice(2)
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!
+    if (!arg.startsWith('--')) fail(`what is ${arg}? Every option is a --flag`)
+    const [name = '', inline] = arg.slice(2).split('=', 2)
+    if (['reseed', 'no-compare', 'list'].includes(name)) {
+      given.set(name, '')
+      continue
+    }
+    index += inline === undefined ? 1 : 0
+    given.set(name, inline ?? argv[index] ?? fail(`--${name} needs a value`))
+  }
+  const known = ['app', 'screens', 'sizes', 'themes', 'reseed', 'no-compare', 'list', 'out']
+  for (const name of given.keys()) if (!known.includes(name)) fail(`there is no --${name}`)
+  const listed = (name: string, usual: string) => (given.get(name) ?? usual).split(',').map((one) => one.trim())
+  return {
+    apps: listed('app', 'electron,native').map((one) =>
+      one === 'electron' || one === 'native' ? one : fail(`--app is electron or native, not ${one}`),
+    ),
+    screens: listed('screens', '*').map(
+      (pattern) => new RegExp(`^${pattern.replaceAll(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`),
+    ),
+    sizes: listed('sizes', '1280x840,880x600').map((size) => {
+      const [, width, height] = /^(\d+)x(\d+)$/.exec(size) ?? fail(`--sizes takes 1280x840, not ${size}`)
+      return { width: Number(width), height: Number(height) }
+    }),
+    themes: listed('themes', 'light,dark').map((one) =>
+      one === 'light' || one === 'dark' ? one : fail(`--themes is light or dark, not ${one}`),
+    ),
+    out: resolve(given.get('out') ?? join(conformance, 'out/windows')),
+    reseed: given.has('reseed'),
+    compares: !given.has('no-compare'),
+    lists: given.has('list'),
+  }
+})()
+
+/* A display of its own: Xvfb on Linux, as the end-to-end run's. The driver reads it as it loads, so it loads after. */
+
+let xvfb: Xvfb | undefined
+process.on('exit', () => xvfb?.stop())
+const runWith = (next: Readonly<Record<string, string | undefined>>) => {
+  for (const name of Object.keys(process.env)) if (!(name in next)) delete process.env[name]
+  for (const [name, value] of Object.entries(next))
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+}
+const display = chooseDisplay(process.platform, process.env, (program) => onPath(program))
+if (!options.lists) {
+  if (display.kind === 'fail') fail(display.message)
+  if (display.kind === 'xvfb') {
+    xvfb = startXvfb(display.program)
+    runWith(displayEnv(display, process.env, { display: await xvfb.ready, authority: xvfb.authority }))
+  } else if (display.kind === 'headless') runWith(displayEnv(display, process.env))
+}
+
+const { launchElectron, ELECTRON } = await import('../../../desktop/e2e/driver/electron')
+const { launchNative, NATIVE } = await import('../../../desktop/e2e/driver/native')
+const { readPage } = await import('../web/readPage')
+const { SCREENS } = await import('./screens')
+const { empty, ENV, seeded } = await import('./seed')
+type App = Awaited<ReturnType<typeof launchElectron>>
+
+const wanted = SCREENS.filter((screen) => options.screens.some((pattern) => pattern.test(screen.name)))
+if (wanted.length === 0) fail('no screen by that name; --list says them')
+if (options.lists) {
+  for (const { name, what } of wanted) say(`${name.padEnd(36)} ${what}`)
+  process.exit(0)
+}
+
+/** What the window shows, as `case.json` has it, but for its name and its size. */
+const readOf = async (app: App): Promise<Record<string, unknown>> => {
+  const ask = NATIVE.get(app)
+  if (ask !== undefined) {
+    const { nodes, texts } = await ask('case')
+    return { nodes, texts }
+  }
+  const { page } = ELECTRON.get(app) ?? fail('neither app')
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    await cdp.send('Accessibility.enable')
+    await cdp.send('DOM.enable')
+    const size = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+    const { caseNodes, texts } = await readPage(page, cdp, { x: 0, y: 0, ...size })
+    return { nodes: caseNodes, texts }
+  } finally {
+    await cdp.detach()
+  }
+}
+
+/** A read of the window twice the same, `every` ms apart: what arrives late (a picture, a computer's answer) has. */
+const standing = async (app: App, every = 300, within = 15_000) => {
+  let before = ''
+  for (const end = performance.now() + within; ;) {
+    await app.window.still()
+    const read = await readOf(app)
+    const now = JSON.stringify(read)
+    if (now === before) return { read, settled: true }
+    if (performance.now() > end) return { read, settled: false }
+    before = now
+    await Bun.sleep(every)
+  }
+}
+
+const failures: string[] = []
+let taken = 0
+
+const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
+  const screens = wanted.filter((screen) => screen.on === on)
+  if (screens.length === 0) return
+  const home = on === 'seeded' ? await seeded(options.out, options.reseed && kind === options.apps[0]) : empty()
+  const app = await (kind === 'electron' ? launchElectron : launchNative)(home, ENV, {})
+  const { window } = app
+  try {
+    // Home's idea is the same in both, not one at random: the native app is told by its environment (ENV).
+    const page = ELECTRON.get(app)?.page
+    if (page !== undefined) {
+      await page.addInitScript((draw) => void (Math.random = () => draw), Number(ENV.ALTHAR_FAKE_DRAW))
+      await window.reload()
+    }
+    // What moves for as long as it is there rests, on both.
+    await window.emulate({ colorScheme: 'light', reducedMotion: 'reduce' })
+    for (const screen of screens) {
+      const names = options.sizes.flatMap(({ width }) => options.themes.map((theme) => caseKey(screen.name, theme, 1, [`w${width}`])))
+      try {
+        await window.setSize(1280, 840)
+        await screen.open(app)
+        for (const { width, height } of options.sizes) {
+          await window.setSize(width, height)
+          for (const theme of options.themes) {
+            const key = caseKey(screen.name, theme, 1, [`w${width}`])
+            const folder = join(options.out, kind, key)
+            rmSync(folder, { recursive: true, force: true })
+            mkdirSync(folder, { recursive: true })
+            await window.emulate({ colorScheme: theme })
+            // On the bar, over nothing that answers it.
+            await window.mouse.move(Math.round(width / 2), 2)
+            const { read, settled } = await standing(app)
+            await window.screenshot({ path: join(folder, 'shot.png') })
+            const said = {
+              story: screen.name,
+              theme,
+              scale: 1,
+              viewport: { width, height },
+              layout: 'fullscreen',
+              root: { x: 0, y: 0, width, height },
+              settled,
+              ...read,
+            }
+            writeFileSync(join(folder, 'case.json'), `${JSON.stringify(said, null, 2)}\n`)
+            taken += 1
+            say(`${kind} ${key}${settled ? '' : ' (still changing)'}`)
+          }
+        }
+        await window.setSize(1280, 840)
+        await screen.close?.(app)
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error)
+        failures.push(`${kind} ${screen.name}: ${why.split('\n').slice(0, 6).join('\n    ')}`)
+        console.error(`${kind} ${screen.name} failed: ${why.split('\n')[0]}`)
+        for (const name of names) {
+          const folder = join(options.out, kind, name)
+          if (!existsSync(join(folder, 'case.json'))) rmSync(folder, { recursive: true, force: true })
+        }
+        await window.screenshot({ path: join(options.out, 'failed', `${kind}-${screen.name}.png`) }).catch(() => {})
+        // Whatever it left over the window is put away for the next.
+        for (let time = 0; time < 3; time++) await window.keyboard.press('Escape').catch(() => {})
+      }
+    }
+  } finally {
+    await app.close().catch((error: unknown) => console.error(`Closing ${kind}: ${String(error)}`))
+  }
+}
+
+for (const kind of options.apps) for (const on of ['seeded', 'empty'] as const) await capture(kind, on)
+
+say(`\n${taken} windows read${failures.length > 0 ? `; ${failures.length} screens couldn’t be reached:` : '.'}`)
+for (const failure of failures) say(`  ${failure}`)
+
+xvfb?.stop()
+let code = failures.length > 0 ? 1 : 0
+if (options.compares) {
+  const compared = Bun.spawnSync(
+    [
+      process.execPath,
+      join(conformance, 'compare/compare.ts'),
+      '--web',
+      join(options.out, 'electron'),
+      '--native',
+      join(options.out, 'native'),
+      '--out',
+      options.out,
+      '--accepted',
+      join(conformance, 'windows/accepted.json'),
+    ],
+    { stdio: ['inherit', 'inherit', 'inherit'] },
+  )
+  code ||= compared.exitCode
+}
+process.exit(code)
