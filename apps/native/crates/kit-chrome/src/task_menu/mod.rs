@@ -535,7 +535,7 @@ impl RenderOnce for TaskMenu {
         }
         for (at, group) in groups.into_iter().enumerate() {
             if at > 0 {
-                menu = menu.child(MenuSeparator::new());
+                menu = menu.child(MenuSeparator::new().nth(at));
             }
             for item in group {
                 menu = menu.child(item);

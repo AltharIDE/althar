@@ -35,7 +35,7 @@ test('opens a file of the task in the editor from the finder, with Enter pressed
     await finder.getByRole('option', { name: /^change\.txt/ }).waitFor()
     await window.keyboard.press('Enter')
     await expect(finder).toHaveCount(0)
-    await expect.poll(() => editor.asked().replaceAll('\\', '/')).toContain('/change.txt')
+    await expect.poll(editor.asked).toContain('/change.txt')
   } finally {
     await app.close()
   }
