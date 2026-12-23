@@ -46,11 +46,25 @@ pub fn unfix() {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
+/// Runs `f` with the clock still at now, and then as it was: what says how long is left or ago says the same all through it.
+pub fn still<R>(f: impl FnOnce() -> R) -> R {
+    let (at, zone) = (now(), zone());
+    let before = FIXED
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .replace((at, zone));
+    let made = f();
+    *FIXED
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = before;
+    made
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::{Timestamp, tz::TimeZone};
 
-    use super::{fix, now, unfix, zone};
+    use super::{fix, now, still, unfix, zone};
 
     #[test]
     fn a_fixed_clock_reads_its_instant_and_zone_until_unfixed() {
@@ -58,7 +72,13 @@ mod tests {
         fix(at, TimeZone::UTC);
         assert_eq!(now(), at);
         assert_eq!(zone(), TimeZone::UTC);
+        // Still, it goes on as it was after: fixed, or not.
+        assert_eq!(still(now), at);
+        assert_eq!(now(), at);
         unfix();
         assert_ne!(now(), at);
+        let (one, other) = still(|| (now(), now()));
+        assert_eq!(one, other);
+        assert_ne!(now(), other);
     }
 }

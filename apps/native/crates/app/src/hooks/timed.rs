@@ -1,6 +1,7 @@
 //! How long a press takes to show (`timed <label>`, `took`): from the last press before a part shows otherwise than it
-//! did, to the frame that shows it so. A press is counted from when it was asked for, and the change read as the frame
-//! after it is about to be drawn, so what is said is never shorter than what the person waits.
+//! did, to the frame that shows it so. A press is counted from as its button is let go, before anything hears it, as in the
+//! Electron app's driver, and the change read as the frame after it is about to be drawn, so what is said is never shorter
+//! than what the person waits.
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -67,7 +68,7 @@ fn look(window: &mut Window) {
     });
 }
 
-/// A press was asked for, of anything.
+/// A button is about to be let go, on anything.
 pub fn pressed() {
     if let Ok(mut timed) = TIMED.lock()
         && let Some(timed) = timed.as_mut().filter(|timed| timed.took.is_none())

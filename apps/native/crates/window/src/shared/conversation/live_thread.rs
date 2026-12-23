@@ -232,7 +232,7 @@ impl LiveThread {
                         None,
                         &jiff::Timestamp::now().to_string(),
                     );
-                    scope.changed();
+                    scope.streamed();
                 }
                 HeardLiveLaneEvent::Output(event) if event.thread_id == thread => {
                     heard.outputs.borrow_mut().heard(
@@ -241,7 +241,7 @@ impl LiveThread {
                         &event.text,
                         event.dropped.get(),
                     );
-                    scope.changed();
+                    scope.streamed();
                 }
                 _ => {}
             })
@@ -401,7 +401,7 @@ fn read_outputs(calls: &Calls, heard: &Rc<Heard>, scope: &Scope, reads: Vec<Outp
                     .outputs
                     .borrow_mut()
                     .read_landed(&read, &output.text, output.dropped.get());
-                telling.changed();
+                telling.streamed();
             }
         });
     }
