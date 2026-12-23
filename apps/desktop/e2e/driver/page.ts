@@ -102,7 +102,11 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
   const { window } = app
   type Shown = { readonly owner: string; readonly bounds: Box | null; readonly focused: boolean } | null
   const shown = async () => (await asks('inside shown')).page as Shown
-  const run = async <T>(script: string) => (await asks(`inside eval ${JSON.stringify(script)}`)).value as T
+  // A page's bar shows as it is opened, the page itself once it is made: what is run waits for it, as a page's own script does.
+  const run = async <T>(script: string) => {
+    await expect.poll(async () => (await shown()) !== null, { message: 'No page on show' }).toBe(true)
+    return (await asks(`inside eval ${JSON.stringify(script)}`)).value as T
+  }
   const drawn = async () => ((await panelOf(window).count()) === 0 ? null : ((await shown())?.bounds ?? null))
   const place = async () => {
     const box = await drawn()

@@ -15,7 +15,7 @@ use althar_kit::{
     observe::{DomSaid, Observe as _},
     primitives::Code,
     slot::Slotted,
-    text::inline::{Atom, Inline, Span, VerticalAlign},
+    text::inline::{Atom, Inline, Span},
 };
 use gpui_kit::{
     AnyElement, DefiniteLength, Div, FlexDirection, InteractiveElement as _, IntoElement,
@@ -1032,13 +1032,16 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
             continue;
         }
         let Some(element) = node.element().filter(|element| element.is_html()) else {
-            // A kit component is a box in the line. Its root's `vertical-align` is the component's own on the web, which
-            // a native component can't say to the line it stands in: the export says it.
+            // A kit component is a box in the line, where the export says its root's `vertical-align` has it, or, with
+            // nothing said, where its own element does.
             let align = node
                 .element()
-                .and_then(|element| placing_css(element, node.scope()).vertical_align)
-                .map_or(VerticalAlign::Baseline, |align| align.of(size, size * 1.2));
-            inline = inline.atom_with(Atom::new(node).vertical_align(align));
+                .and_then(|element| placing_css(element, node.scope()).vertical_align);
+            let mut atom = Atom::new(node);
+            if let Some(align) = align {
+                atom = atom.vertical_align(align.of(size, size * 1.2));
+            }
+            inline = inline.atom_with(atom);
             continue;
         };
         if &*element.name == "br" {
