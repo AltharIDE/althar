@@ -1,8 +1,5 @@
 //! An agent's own sign-in, in the line it is for (`AgentSignIn` in the renderer's
 //! `features/accounts/AgentAccounts.tsx`): the ways in the agent offers, then each step of the way chosen.
-//!
-//! The kit's `AccountSignIn` takes no folder's words of the window's yet, so a folder's button names this computer
-//! whichever workspace the window is on.
 
 use std::rc::Rc;
 
@@ -95,6 +92,7 @@ pub fn agent_sign_in(
     model: &Rc<AccountSignIn>,
     position: usize,
     account: Option<String>,
+    home: &str,
 ) -> Option<Sheet> {
     let flow = model
         .signing_in()
@@ -143,9 +141,10 @@ pub fn agent_sign_in(
         move |words: SharedString, _: &mut Window, _: &mut App| say(&model, &words)
     };
     let going = model.clone();
-    let mut sheet = Sheet::new(id, props);
+    let said = &words().app.settings.agent_accounts;
+    let mut sheet = Sheet::new(id, props).folder_words(said.folder_on(home));
     if let Some(said) = checking_of(&agent.id) {
-        sheet = sheet.checking_said(said);
+        sheet = sheet.checking_words(said);
     }
     Some(
         sheet

@@ -44,6 +44,7 @@ use crate::features::start::model::StartModel;
 use crate::host::ToolsHere;
 use crate::model::{Scope, State};
 use crate::shared::calls::server_brand;
+use crate::shared::window::pending_view::part_pending;
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/settings/agents/ToolSections.module.css");
@@ -484,7 +485,9 @@ impl ToolsSection {
                 Tool::Server => parts.extend(self.servers(&tools, &agents, &projects)),
                 Tool::Skill => parts.extend(self.skills(&tools, &agents, &projects)),
             },
-            (None, None) => {}
+            (None, None) => parts.push(
+                part_pending("tools-reading", words().app.shared.pending.page).into_any_element(),
+            ),
         }
         parts
     }

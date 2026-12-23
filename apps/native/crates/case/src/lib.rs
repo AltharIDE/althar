@@ -117,8 +117,12 @@ pub fn nodes_with(
             .collect(),
         None => Vec::new(),
     };
-    let holds_live =
-        |node: &observe::Node| live.iter().any(|live| live.path.starts_with(&node.path));
+    // The region a button says its result in stands beside it on the web, and in it here (the kit's `ActionButton::says`):
+    // what holds the button holds the region, and the button doesn't.
+    let holds_live = |node: &observe::Node| {
+        node.node.role() != accesskit::Role::Button
+            && (live.iter()).any(|live| live.path.starts_with(&node.path))
+    };
     let recorded: HashMap<u64, &observe::Node> =
         recorded.iter().map(|node| (node.id, node)).collect();
 

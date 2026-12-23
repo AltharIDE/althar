@@ -188,3 +188,46 @@ describe('a divider in a lane', () => {
     expect(screen.getByTitle('When an agent is free')).toHaveTextContent('When an agent is free')
   })
 })
+
+describe('the board’s first draw', () => {
+  const columns = () => [
+    <BoardColumn key="next" lane={BoardLane.Next} count={1}>
+      <p data-move="next">Add a retry</p>
+    </BoardColumn>,
+    <BoardColumn key="running" lane={BoardLane.Running} count={1}>
+      <p data-move="running">Paginate the list</p>
+    </BoardColumn>,
+    <BoardColumn key="settled" lane={BoardLane.Settled} count={0} />,
+  ]
+
+  it('shows the lanes its width folds without easing to them, and eases those folded after', async () => {
+    // Room for two lanes and a rail.
+    measuredAt(600)
+    // Each time a card is looked at it stands further along, as one does beside lanes that fold; the board stays put.
+    let at = 0
+    // What the page had worked out of the board, each time it was made to.
+    const workedOut: Array<readonly [columns: string, transition: string]> = []
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'SECTION' && this.style.gridTemplateColumns !== '')
+        workedOut.push([this.style.gridTemplateColumns, this.style.transition])
+      return new DOMRect(this.dataset.move === undefined ? 0 : (at += 40), 0, 180, 60)
+    })
+    const animate = vi.fn(() => ({ addEventListener: () => {}, cancel: () => {} }) as unknown as Animation)
+    HTMLElement.prototype.animate = animate
+    try {
+      render(<Board label="Kestrel’s work">{columns()}</Board>)
+      const board = screen.getByRole('region', { name: 'Kestrel’s work' })
+      expect(screen.getByRole('button', { name: /^Expand Settled/ })).toBeInTheDocument()
+      // The rail was worked out while the columns didn't ease, and no card slid to make way for it.
+      expect(workedOut).toContainEqual([expect.stringContaining('minmax(40px, 40px)'), 'none'])
+      expect(animate).not.toHaveBeenCalled()
+      expect(board.style.transition).toBe('')
+      // From then on a lane that folds eases, and the cards beside it slide.
+      await userEvent.click(screen.getByRole('button', { name: /^Collapse Up next/ }))
+      expect(board.style.transition).toBe('')
+      expect(animate).toHaveBeenCalled()
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).animate
+    }
+  })
+})

@@ -27,6 +27,7 @@ pub fn desktop_id() -> &'static str {
     }
 }
 
+pub mod activation;
 pub mod attention;
 #[cfg(feature = "test-hooks")]
 pub mod caught;

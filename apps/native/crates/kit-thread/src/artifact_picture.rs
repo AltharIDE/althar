@@ -22,7 +22,10 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName, picture::Picture},
+    foundations::{
+        Icon, IconName,
+        picture::{Picture, addressed, read},
+    },
     primitives::{Button, ButtonSize, ButtonVariant, LiveDot, Pressable},
 };
 use althar_kit_reads::{
@@ -31,8 +34,9 @@ use althar_kit_reads::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, ObjectFit, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -96,6 +100,16 @@ impl Default for ArtifactPictureProps {
             folded: None,
         }
     }
+}
+
+/// The space round a picture in its well (`.well`'s padding).
+const ROUND: f32 = 12.;
+
+/// How large a picture of `own` size stands in a well `room` wide and tall: never larger than it is, at its shape.
+fn fitted(own: (f32, f32), room: (f32, f32)) -> (f32, f32) {
+    let part = ((room.0 - 2. * ROUND) / own.0).min((room.1 - 2. * ROUND) / own.1);
+    let part = part.clamp(0., 1.);
+    (own.0 * part, own.1 * part)
 }
 
 /// What stands in the picture's well.
@@ -298,6 +312,7 @@ impl RenderOnce for ArtifactPicture {
             .read(cx)
             .clone();
         let height = wide.get().and_then(|width| props.well_height(width));
+        let wide_now = wide.get();
         let measure = canvas(
             move |bounds, window, _| {
                 let width = f32::from(bounds.size.width);
@@ -334,7 +349,8 @@ impl RenderOnce for ArtifactPicture {
             ),
             Well::Picture => {
                 let image = el(&STYLES, "image").tag("img");
-                frame.child(match props.picture.as_deref().and_then(svg_of) {
+                let src = props.picture.as_deref();
+                frame.child(match src.and_then(svg_of) {
                     Some(svg) => {
                         // With no size of its own, as wide as the well lets it, at its shape.
                         let shape = match natural_size(&svg) {
@@ -350,7 +366,20 @@ impl RenderOnce for ArtifactPicture {
                             })
                             .element(Picture::new(svg))
                     }
-                    None => image,
+                    None => match src.and_then(|src| Some((addressed(src)?, read(src, cx)))) {
+                        // At its own size once it is read, or as much of the well as its shape lets it have.
+                        Some((picture, image_of)) => image
+                            .when_some(image_of.zip(wide_now.zip(height)), |image, (of, room)| {
+                                let own = of.size(0);
+                                let (width, height) =
+                                    fitted((own.width.0 as f32, own.height.0 as f32), room);
+                                image
+                                    .style("width", format!("{width}px"))
+                                    .style("height", format!("{height}px"))
+                            })
+                            .element(picture.size_full().object_fit(ObjectFit::Contain)),
+                        None => image,
+                    },
                 })
             }
             Well::Glyph => frame.attr("data-empty", "true").child(
@@ -531,6 +560,15 @@ mod tests {
             None
         );
         assert_eq!(view_box(r#"<svg viewBox="0 0 0 9">"#), None);
+    }
+
+    #[test]
+    fn a_kept_still_is_drawn_as_large_as_its_well_lets_it_be() {
+        // A page's still, 1280×800, in a well of the thread's width: as tall as the well, at its shape.
+        let (wide, tall) = fitted((1280., 800.), (626., 340.));
+        assert!((wide - 505.6).abs() < 0.01 && (tall - 316.).abs() < 0.01);
+        assert_eq!(fitted((1200., 100.), (624., 340.)), (600., 50.));
+        assert_eq!(fitted((40., 30.), (626., 340.)), (40., 30.));
     }
 
     #[test]
