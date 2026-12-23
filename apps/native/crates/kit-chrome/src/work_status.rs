@@ -130,7 +130,13 @@ impl RenderOnce for WorkStatus {
             status = status.child(
                 el(&STYLES, "running")
                     .tag("span")
-                    .element(LiveDot::new((id.clone(), "running")))
+                    // Over the bar's tabs where they run into it, which its words are under: the web's dot is positioned.
+                    .child(
+                        El::new()
+                            .style("position", "relative")
+                            .style("z-index", "1")
+                            .element(LiveDot::new((id.clone(), "running"))),
+                    )
                     .text(t.running(f64::from(running))),
             );
         }

@@ -172,8 +172,9 @@ pub struct Extra {
     pub filled: bool,
     /// How the outline's line is broken up.
     pub outline_line: Option<BorderStyle>,
-    /// `scroll-padding-top`, in px: what a scroller keeps clear at its top of what is scrolled into its view.
-    pub scroll_padding_top: Option<f32>,
+    /// `scroll-padding`, in px, from the top round: what a scroller keeps clear at its edges of what is scrolled into its
+    /// view.
+    pub scroll_padding: [Option<f32>; 4],
     pub cursor: Option<CursorStyle>,
     /// `content`: `Some(None)` for `none` and `normal`.
     pub content: Option<Option<SharedString>>,
@@ -855,8 +856,21 @@ impl Css {
                 one.and_then(|term| length(term, reading))
                     .and_then(|len| len.px(0.)),
             ),
+            "scroll-padding" => match super::sides(terms, reading) {
+                Some(sides) => {
+                    extra.scroll_padding = sides.map(|len| len.px(0.));
+                    true
+                }
+                None => false,
+            },
+            "scroll-padding-inline" => {
+                let across = one.and_then(|term| length(term, reading));
+                let across = across.and_then(|len| len.px(0.));
+                (extra.scroll_padding[1], extra.scroll_padding[3]) = (across, across);
+                across.is_some()
+            }
             "scroll-padding-top" => set(
-                &mut extra.scroll_padding_top,
+                &mut extra.scroll_padding[0],
                 one.and_then(|term| length(term, reading))
                     .and_then(|len| len.px(0.)),
             ),
