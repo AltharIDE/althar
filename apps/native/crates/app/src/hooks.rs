@@ -81,6 +81,7 @@
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
 //! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
+//! - `presses`: each press since last asked, by the engine's own clock: from its event to its frame in the system's hands;
 //! - `say <words> <ms>`: the agent of the task on show says so many words, one more each `ms` (said.rs);
 //! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
@@ -781,6 +782,12 @@ async fn run(
             (Ok(count), Ok(every)) => said::say(count, every, view, cx).await,
             _ => Err("how many words, and how many ms apart".to_owned()),
         },
+        ["presses"] => Ok(json!({
+            "presses": crate::slow_frames::presses()
+                .into_iter()
+                .map(|(event, press, ms)| json!({ "event": event, "press": press, "ms": ms }))
+                .collect::<Vec<_>>(),
+        })),
         ["watched", ..] => {
             let label = line.trim().trim_start_matches("watched ");
             let seen = WATCHED.lock().ok();

@@ -607,7 +607,7 @@ impl RenderOnce for Dialog {
             ..Default::default()
         };
         let dialog = match live {
-            // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, which GPUI can't.
+            // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, as this does.
             true => {
                 crate::observe::say(crate::observe::Said {
                     modal: true,
@@ -615,7 +615,13 @@ impl RenderOnce for Dialog {
                     moves: Some(moves),
                     ..Default::default()
                 });
-                dialog.observe().into_any_element()
+                let covers = crate::aria::Aria {
+                    covers: true,
+                    ..Default::default()
+                };
+                crate::aria::AriaExt::aria(dialog, covers)
+                    .observe()
+                    .into_any_element()
             }
             // Its copy going is another of its class, as the web's is.
             false => {
