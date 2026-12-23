@@ -72,7 +72,8 @@ export const Opened: Story = {
     const page = within(canvasElement)
     await userEvent.click(await page.findByRole('button', { name: 'Skip the tour' }))
     const title = await page.findByRole('heading', { name: 'Welcome to runner-1' })
-    await waitFor(() => expect(title).toHaveFocus())
+    // Once the card has opened, close to a second on: past what a wait is given by itself.
+    await waitFor(() => expect(title).toHaveFocus(), { timeout: 3000 })
     await expect(args.onToured).toHaveBeenCalledOnce()
     await userEvent.click(page.getByRole('button', { name: /Clone a repository/ }))
     await expect(args.onDoor).toHaveBeenCalledWith('clone', expect.anything())

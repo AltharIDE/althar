@@ -1758,9 +1758,9 @@ pub struct Window {
     default_prevented: bool,
     /// What the keys nothing takes scroll.
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
-    mouse_position: Point<Pixels>,
+    pub(crate) mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
-    modifiers: Modifiers,
+    pub(crate) modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
@@ -3515,6 +3515,7 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        self.asked_focus(crate::kept::Asked::Has(self.focus));
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -4866,6 +4867,7 @@ impl Window {
 
     /// The position of the mouse relative to the window.
     pub fn mouse_position(&self) -> Point<Pixels> {
+        self.asked_focus(crate::kept::Asked::Pointer(self.mouse_position));
         self.mouse_position
     }
 
@@ -4911,6 +4913,7 @@ impl Window {
 
     /// The current state of the keyboard's modifiers
     pub fn modifiers(&self) -> Modifiers {
+        self.asked_focus(crate::kept::Asked::Held(self.modifiers));
         self.modifiers
     }
 
@@ -5738,11 +5741,12 @@ impl Window {
         &mut self,
         was: LayoutId,
         now: LayoutId,
+        stood: Option<crate::taffy::Stood>,
         input: Option<taffy::LayoutInput>,
         cx: &mut App,
     ) {
         if let Some(mut engine) = self.layout_engine.take() {
-            engine.lay_out_in_place(was, now, input, self, cx);
+            engine.lay_out_in_place(was, now, stood, input, self, cx);
             self.layout_engine = Some(engine);
         }
     }
@@ -7524,6 +7528,9 @@ impl Window {
             return Ok(());
         }
 
+        let drawn = (self.painted_bounds(image_bounds).size).map(|length| length.0);
+        let data = data.nearest(drawn).unwrap_or(data);
+
         // One made as it is drawn is drawn as it stands, in a tile that goes once the next one's takes its place.
         let made = data.held();
         if made.is_none() && data.is_made() {
@@ -7660,12 +7667,14 @@ impl Window {
 
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        self.image_atlas_cache.request_drop(
-            &data,
-            self.sprite_atlas.as_ref(),
-            &self.rendered_frame.painted_images,
-            &self.next_frame.painted_images,
-        );
+        for data in data.halves().iter().chain([&data]) {
+            self.image_atlas_cache.request_drop(
+                data,
+                self.sprite_atlas.as_ref(),
+                &self.rendered_frame.painted_images,
+                &self.next_frame.painted_images,
+            );
+        }
 
         Ok(())
     }

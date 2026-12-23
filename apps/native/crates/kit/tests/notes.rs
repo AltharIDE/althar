@@ -1,4 +1,4 @@
-//! What the kit and the window keep beside GPUI's frame, in statics, each said here with how it stands a part being copied
+//! What the kit and the window keep beside GPUI's frame, in statics and the app's globals, each said here with how it stands a part being copied
 //! from the last frame, or drawn alone in it (`css::kept`): what fills one as it draws isn't run then. One not listed
 //! fails here, to be thought of before a press is lost to it:
 //!
@@ -19,7 +19,7 @@ enum Why {
     Around,
     /// Set and read within one call, or one element's laying out.
     Within,
-    /// Written by an event or a model, not by drawing.
+    /// Written by an event or a model, or set as the app starts, not by drawing.
     Event,
     /// A value worked out once, whatever is drawn.
     Cache,
@@ -29,12 +29,15 @@ enum Why {
     Stays,
     /// `css::kept` refuses a part there, in the tests.
     Refused,
+    /// Told through `Window::note`.
+    Noted,
 }
-use Why::{Around, Cache, Event, Observed, Refused, Stays, Within};
+use Why::{Around, Cache, Event, Noted, Observed, Refused, Stays, Within};
 
 const KNOWN: &[(&str, &str, Why)] = &[
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
+    ("kit/src/clock.rs", "PASSED", Observed),
     ("kit/src/css/el.rs", "ABOVE", Around),
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
@@ -66,7 +69,6 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/primitives/overlay.rs", "CURRENT", Around),
     ("kit/src/primitives/overlay.rs", "GIVES_BACK", Event),
     ("kit/src/primitives/overlay.rs", "OPENERS", Stays),
-    ("kit/src/primitives/overlay.rs", "OVERLAYS", Stays),
     ("kit/src/primitives/provide.rs", "PROVIDED", Around),
     ("kit/src/primitives/provide.rs", "READ", Around),
     ("kit/src/primitives/retheme.rs", "COPIES", Cache),
@@ -116,9 +118,52 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ),
     ("window/src/views/chrome.rs", "ASKED", Observed),
     ("window/src/views/chrome.rs", "MAXIMIZED", Observed),
+    // Globals, by their type.
+    ("kit-chrome/src/window_drag.rs", "BarDoubleClick", Event),
+    ("kit-coordinator/src/task_card.rs", "GrownCards", Observed),
+    ("kit-reads/src/markdown/diagram.rs", "Diagrams", Cache),
+    ("kit-thread/src/virtual_blocks.rs", "Memories", Stays),
+    ("kit/src/code/syntax.rs", "Syntax", Cache),
+    ("kit/src/css/el.rs", "Environment", Observed),
+    ("kit/src/css/gradient.rs", "Drawn", Cache),
+    ("kit/src/css/titled.rs", "Titles", Event),
+    ("kit/src/dom/virtual_thread.rs", "Threads", Stays),
+    ("kit/src/engine.rs", "EngineComing", Event),
+    ("kit/src/files/picker.rs", "FilesPicked", Observed),
+    ("kit/src/foundations/light/mod.rs", "Grains", Cache),
+    ("kit/src/foundations/picture.rs", "Drawn", Cache),
+    ("kit/src/foundations/picture.rs", "Read", Cache),
+    ("kit/src/links.rs", "OpenedBy", Event),
+    ("kit/src/links.rs", "OutsideBy", Event),
+    ("kit/src/motion/arrive.rs", "Openings", Event),
+    ("kit/src/motion/leave_behind.rs", "Modals", Event),
+    ("kit/src/motion/named.rs", "Names", Noted),
+    ("kit/src/primitives/filtered.rs", "Kept", Cache),
+    ("kit/src/primitives/hover_card.rs", "PressedFocus", Event),
+    ("kit/src/primitives/hover_card.rs", "Showing", Event),
+    ("kit/src/primitives/merge_feel.rs", "Spell", Event),
+    ("kit/src/primitives/overlay.rs", "Layers", Stays),
+    ("kit/src/primitives/overlay.rs", "Overlays", Stays),
+    ("kit/src/primitives/tabbing.rs", "AreaBound", Stays),
+    ("kit/src/primitives/tabbing.rs", "Bound", Stays),
+    ("kit/src/primitives/tabbing.rs", "Heard", Stays),
+    ("kit/src/theme.rs", "Over", Event),
+    ("kit/src/theme.rs", "Shown", Event),
+    ("kit/src/theme.rs", "Theme", Event),
+    ("window/src/features/browser/host.rs", "Host", Event),
+    ("window/src/features/foot/view.rs", "Feet", Stays),
+    (
+        "window/src/features/workspaces/behind_view.rs",
+        "Updates",
+        Cache,
+    ),
+    ("window/src/shared/code/view.rs", "EditorsElsewhere", Event),
+    ("window/src/shared/computer.rs", "Host", Event),
+    ("window/src/shared/dictation/mod.rs", "Host", Event),
+    ("window/src/views/mod.rs", "KeptHost", Event),
 ];
 
-/// The statics in `thread_local!` in `text`, by name.
+/// The statics in `thread_local!` in `text`, by name, and the types that are the app's globals.
 fn statics(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for block in text.split("thread_local! {").skip(1) {
@@ -132,6 +177,10 @@ fn statics(text: &str) -> Vec<String> {
             Some(name.to_owned())
         }));
     }
+    found.extend((text.lines()).filter_map(|line| {
+        let of = line.strip_prefix("impl ")?.split_once("Global for ")?.1;
+        Some(of.split([' ', '<']).next()?.to_owned())
+    }));
     found
 }
 
@@ -147,7 +196,7 @@ fn files(folder: &Path, each: &mut dyn FnMut(&Path)) {
 }
 
 #[test]
-fn every_static_says_how_it_stands_a_part_copied() {
+fn everything_kept_beside_the_frame_says_how_it_stands_a_part_copied() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut found = Vec::new();
     for entry in fs::read_dir(crates).unwrap() {

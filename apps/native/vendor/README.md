@@ -547,6 +547,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
     before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
     nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
+120. **A small drawing's strokes cover their pixels as Chromium's do** (`gpui`). tiny-skia puts an edge to a quarter of a
+    pixel each way, where Skia does so down alone and works out what it covers across, so an icon's stroke 1.25 pixels
+    wide was drawn as 1. An SVG no larger than an icon, its strokes all wider than a pixel, is drawn four times as wide and
+    averaged; one a pixel wide or less stays the hairline both draw.
 121. **What a scale moves says where it shows** (`gpui`, `gpui-base`). A node's box, that of its words and what the tests
     read of both were where it is laid out: a card drawn at nine tenths told a screen reader of a box it isn't in, and
     was pressed for it there.
@@ -560,6 +564,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the one after. Words with no id are known by their view, so a part drawn alone gives them the ids they had. For a test
     (`test-support` only), `Window::read_accessibility_tree` gives the tree as it is now, and from then on, as where a
     screen reader runs.
+123. **A picture drawn small is read from a half of it** (`gpui`), the one nearest the size it is drawn at, as Chromium reads
+    one from its mip levels. Read at four texels to a pixel, a screenshot under half its size lost the stems of its
+    letters. Each half is made once; one that moves, or is decoded at the size it is drawn, has none.
 124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
     worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex

@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -259,6 +259,14 @@ function run([path]) {
   if (!board.writeObjects($([$.NSURL.fileURLWithPath(path)]))) throw new Error('The clipboard took no file')
 }`
 
+/** What a Mac's clipboard holds, read by another program than the app: which of the two lost a file copied. */
+const SAYS_CLIPBOARD = `
+ObjC.import('AppKit')
+const board = $.NSPasteboard.generalPasteboard
+const items = ObjC.unwrap(board.pasteboardItems) || []
+const held = items.map((item) => ObjC.deepUnwrap(item.types) + ': ' + ObjC.unwrap(item.stringForType('public.file-url')))
+'change ' + board.changeCount + ', ' + items.length + ' items; ' + held.join('; ')`
+
 /** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
 export const NAMED = new WeakMap<Win, { name: string }>()
 
@@ -266,6 +274,9 @@ export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<strin
 
 /** Each app's window on the X display, by its process, as xdotool names it (frame.ts). */
 export const X_WINDOW = new WeakMap<App, () => string>()
+
+/** Each app's process, for what asks the system about it (systemReads.ts). */
+export const PROCESS = new WeakMap<App, () => number>()
 
 /** Each app's environment besides the specs' own, which its next start is given (hooks.ts, `setClock`). */
 export const ENV = new WeakMap<App, Record<string, string>>()
@@ -1123,6 +1134,17 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (PIPED) execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath '${path.replaceAll("'", "''")}'`])
       else if (process.platform === 'darwin') execFileSync('osascript', ['-l', 'JavaScript', '-e', COPIES_FILE, path])
       else await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      // Another program's copy is the system's to hand on: what is pasted is what the app has of it by then.
+      await expect
+        .poll(async () => ((await hooks.ask('clipboard')) as { readonly files: ReadonlyArray<string> }).files.map((one) => basename(one)), {
+          message: 'the app sees the file copied',
+        })
+        .toEqual([basename(path)])
+        .catch((error: Error) => {
+          if (process.platform === 'darwin')
+            error.message += `\nAnother program reads the clipboard as: ${execFileSync('osascript', ['-l', 'JavaScript', '-e', SAYS_CLIPBOARD], { encoding: 'utf8' })}`
+          throw error
+        })
       await field.press('ControlOrMeta+v')
     },
     clipboardText: async () => ((await hooks.ask('clipboard')) as { readonly text: string | null }).text ?? '',
@@ -1136,6 +1158,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   X_WINDOW.set(made, () => {
     if (child.pid === undefined) throw new Error('The native app doesn’t run')
     return xWindow(child.pid)
+  })
+  PROCESS.set(made, () => {
+    if (child.pid === undefined) throw new Error('The native app doesn’t run')
+    return child.pid
   })
   ENV.set(made, kept)
   return made

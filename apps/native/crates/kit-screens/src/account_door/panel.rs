@@ -78,7 +78,7 @@ fn row_words(name: String, note: String) -> El {
 }
 
 impl RenderOnce for CloudAccountPanel {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (t, id) = (
             words().kit.screens.cloud_account_panel(device().this),
             self.id,
@@ -157,7 +157,7 @@ impl RenderOnce for CloudAccountPanel {
         el(&STYLES, "panel").child(row).when(offering, |panel| {
             let brings = SettingGroup::new(sub(&id, "brings"), t.brings);
             let brings = brings.class(&STYLES, "brings");
-            panel.element(brings.child(benefits(&id, Layout::Row, cx)))
+            panel.element(brings.child(benefits(&id, Layout::Row, window, cx)))
         })
     }
 }
