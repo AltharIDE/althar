@@ -1013,6 +1013,19 @@ impl Render for Pane {
         };
         let [left, middle, right] =
             [MouseButton::Left, MouseButton::Middle, MouseButton::Right].map(down);
+        // What is typed into (xterm's "Terminal input"), where the cursor is, as large as a cell.
+        let input = self.shared.emulator.borrow().cursor().map(|(row, col, _)| {
+            div()
+                .id("terminal-input")
+                .role(Role::TextInput)
+                .aria_label("Terminal input")
+                .absolute()
+                .left(px(col as f32 * self.cell.width))
+                .top(px(row as f32 * self.cell.height))
+                .w(px(self.cell.width))
+                .h(px(self.cell.height))
+                .observe()
+        });
         div()
             .id("terminal")
             .role(Role::Terminal)
@@ -1040,6 +1053,7 @@ impl Render for Pane {
                 window.focus(&this.focus, cx);
             }))
             .child(surface)
+            .children(input)
             .observe()
     }
 }

@@ -8,4 +8,5 @@ pub mod launch;
 pub mod logs;
 pub mod mask;
 pub mod posthog;
+pub mod processes;
 pub mod usage;

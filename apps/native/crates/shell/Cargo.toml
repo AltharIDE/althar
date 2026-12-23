@@ -40,7 +40,7 @@ uuid = { version = "=1.29.3", features = ["v4", "v7"] }
 # delivery. A small blocking client, on threads of the shell's own, with rustls on ring (in the lock) for TLS rather than
 # its default aws-lc, and the system's trust store as Chromium trusts it. ureq is new to the lock: nothing in it makes a
 # request off the web build (reqwest is only gpui-kit-assets' for wasm, and would bring tokio).
-ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "gzip"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "gzip", "socks-proxy"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 ring = "=0.17.14"
@@ -52,6 +52,9 @@ semver = "=1.0.28"
 regex = "=1.13.2"
 flate2 = "=1.1.11"
 crc32fast = "=1.5.6"
+# Where a panic was (diagnostics/crashes.rs), by address where the program has no symbols, which std's says nothing of. In
+# the lock.
+backtrace = "=0.3.77"
 # The futures a port returns (`althar_client::elsewhere::ports`), as the client has them; already in the lock.
 futures-lite = "=2.7.0"
 # The app's own connection to the runtime (`runtime_process::attention`), read with the API's client as a window's is,
@@ -120,6 +123,11 @@ windows = { version = "=0.62.2", features = [
   "Devices_Enumeration",
   "Foundation",
   "UI_Notifications",
+  # Whether the computer is online (runtime_process/online.rs).
+  "Win32_Networking_NetworkListManager",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
   "Win32_System_WinRT",
 ] }
 windows-registry = "=0.6.1"

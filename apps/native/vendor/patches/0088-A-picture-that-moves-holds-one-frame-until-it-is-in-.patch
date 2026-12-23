@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 01:30:14 +0000
+Subject: [PATCH] A picture that moves holds one frame until it is in sight
+
+It was read to its second frame, which tells whether it moves, and kept that frame and the decoder that draws on a third:
+of the ten in a README, the nine below held 29 MB no one had seen. It keeps the first, and reads on once it is drawn in
+sight, as one scrolled past does again.
+---
+ gpui/src/animated_image.rs | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/animated_image.rs b/gpui/src/animated_image.rs
+index ec5dae0..2a510b6 100644
+--- a/gpui/src/animated_image.rs
++++ b/gpui/src/animated_image.rs
+@@ -116,9 +116,9 @@ impl AnimatedImage {
+         let shown = first.frame.context("no frame could be decoded")?;
+         // A round that ends after one frame has nothing to move.
+         let second = decode(&bytes, format, Some(1), first.frames, first.place);
+-        let Some(next) = second.frame else {
++        if second.frame.is_none() {
+             return Ok(None);
+-        };
++        }
+         let (width, height) = shown.buffer().dimensions();
+         Ok(Some(Arc::new(Self {
+             bytes,
+@@ -130,9 +130,10 @@ impl AnimatedImage {
+                 count: 0,
+                 since: None,
+                 seen: None,
+-                next: Next::Ready(next, second.from),
+-                place: second.place,
+-                frames: second.frames,
++                // Not in sight yet, as one far down a page may never be: it keeps the frame it stands at alone.
++                next: Next::Unread,
++                place: second.from,
++                frames: None,
+                 wakes: HashMap::default(),
+             }),
+         })))
+@@ -526,6 +527,8 @@ mod tests {
+         let full = full(&bytes);
+         assert_eq!(full.len(), 100);
+         let animation = picture(&bytes, AnimatedFormat::Gif);
++        // Until it is in sight, the one it stands at.
++        assert_eq!(animation.held(), (1, false));
+         let (window, image) = open(&animation, 0., cx);
+         for step in 0..230 {
+             let (shown, count) = animation.shown();

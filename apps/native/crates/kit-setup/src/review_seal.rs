@@ -11,7 +11,7 @@
 use althar_kit::{
     ActiveTheme as _, Appearance,
     css::{El, Module, el},
-    foundations::picture::Picture,
+    foundations::picture::{Picture, pixels},
     observe::ObservePart as _,
     primitives::{ChoiceOption, Choices, ChoicesLayout},
     seal::{SEAL_STYLES, SealFacts, SealInk, SealStyle, seal_line, seal_svg},
@@ -19,11 +19,11 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use crate::task_previews::PullRequestCard;
 
@@ -57,6 +57,37 @@ fn pictured(class: &'static str, style: SealStyle, facts: &SealFacts, ink: SealI
         }
         Err(_) => img,
     }
+}
+
+/// The room a look has in its tile, in px (`.pick`).
+const PICK: f32 = 56.;
+
+/// The looks to pick, as the pixels their tiles show, and what they were drawn of.
+type Looks = (
+    Option<(SealFacts, SealInk, f32)>,
+    Vec<Option<Arc<RenderImage>>>,
+);
+
+/// The looks to pick, drawn once for the facts, the theme and the screen they show on.
+fn looks(
+    id: ElementId,
+    facts: &SealFacts,
+    ink: SealInk,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Option<Arc<RenderImage>>> {
+    let kept = window.use_keyed_state(id, cx, |_, _| Looks::default());
+    let of = Some((facts.clone(), ink, window.scale_factor()));
+    if kept.read(cx).0 != of {
+        let drawn = (SEAL_STYLES.iter())
+            .map(|style| {
+                let svg = seal_svg(*style, facts, ink).ok()?;
+                pixels(&svg, PICK, window.scale_factor(), cx)
+            })
+            .collect();
+        kept.update(cx, |kept, _| *kept = (of, drawn));
+    }
+    kept.read(cx).1.clone()
 }
 
 type OnStyle = Rc<dyn Fn(SealStyle, &mut Window, &mut App)>;
@@ -139,12 +170,16 @@ fn caret() -> El {
 }
 
 impl RenderOnce for ReviewSeal {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.review_seal;
         let ink = ink(cx);
         let id = self.id.clone();
         let sub = |part: &'static str| ElementId::from((id.clone(), SharedString::from(part)));
         let facts = &self.sample.facts;
+        let looks = match self.on {
+            true => looks(sub("looks"), facts, ink, window, cx),
+            false => Vec::new(),
+        };
         let (before, sha) = folded_words(facts);
         let seal = if self.on {
             pictured("seal", self.look, facts, ink)
@@ -191,16 +226,20 @@ impl RenderOnce for ReviewSeal {
             .when(self.on, |root| {
                 let options = SEAL_STYLES
                     .iter()
-                    .map(|one| {
-                        ChoiceOption::new(
+                    .zip(looks)
+                    .map(|(one, look)| {
+                        let choice = ChoiceOption::new(
                             one.as_str(),
                             match one {
                                 SealStyle::Ring => t.styles.ring,
                                 SealStyle::Wax => t.styles.wax,
                                 SealStyle::Colophon => t.styles.colophon,
                             },
-                        )
-                        .picture(pictured("pick", *one, facts, ink))
+                        );
+                        match look {
+                            Some(look) => choice.image(look),
+                            None => choice,
+                        }
                     })
                     .collect();
                 let mut choices = Choices::new(
@@ -255,5 +294,20 @@ mod tests {
         assert_eq!(sha, "4e1c07a");
         assert_eq!(before, "Reviewed by GPT-6.1 Sol in 2 passes, at ");
         assert_eq!(format!("{before}{sha}"), seal_line(&facts()));
+    }
+
+    /// Each look keeps its own shape in its tile: the colophon, wider than tall, is no oval.
+    #[test]
+    fn a_look_keeps_its_shape_in_its_tile() {
+        let app = crate::harness::app();
+        app.update(|cx| {
+            for style in SEAL_STYLES {
+                let svg = seal_svg(style, &facts(), SealInk::Dark).unwrap();
+                let size = pixels(&svg, PICK, 2., cx).expect("drawn").size(0);
+                let (width, height) = (size.width.0, size.height.0);
+                assert_eq!(width.max(height), 112, "{style:?}");
+                assert_eq!(width == height, style != SealStyle::Colophon, "{style:?}");
+            }
+        });
     }
 }

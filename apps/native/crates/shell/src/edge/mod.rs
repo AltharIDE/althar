@@ -129,16 +129,24 @@ pub fn drawn_for(notch: &Notch) -> Size {
     }
 }
 
-/// Where the island's window goes on the primary screen, from that screen's own top left; none where the notch is on
-/// another screen. For a toolkit that places a window from its screen's corner and doesn't say where a screen is among
-/// the others (GPUI's Mac displays all say they start at nothing), so only the primary's notch, which the screens'
-/// points are counted from, can be gone round.
-pub fn island_on_primary(notch: &Notch, primary: Size) -> Option<Rect> {
-    let on = notch.x >= 0.0
-        && notch.x + notch.width <= primary.width
-        && notch.y >= 0.0
-        && notch.y + notch.height <= primary.height;
-    on.then(|| island_bounds(notch))
+/// Which of `screens` the notch is on, and where the island's window goes on it, from that screen's own top left; none
+/// where no screen holds it. For a toolkit that places a window from its screen's corner, as GPUI does.
+pub fn island_on(notch: &Notch, screens: &[Rect]) -> Option<(usize, Rect)> {
+    let on = screens.iter().position(|screen| {
+        notch.x >= screen.x
+            && notch.x + notch.width <= screen.x + screen.width
+            && notch.y >= screen.y
+            && notch.y + notch.height <= screen.y + screen.height
+    })?;
+    let bounds = island_bounds(notch);
+    Some((
+        on,
+        Rect {
+            x: bounds.x - screens[on].x,
+            y: bounds.y - screens[on].y,
+            ..bounds
+        },
+    ))
 }
 
 /// Where the island draws in its window, from how large it draws: centred at the top, as its own style puts it over
@@ -460,6 +468,65 @@ pub fn find_tray(platform: &str, ask: impl Fn(&[&str]) -> Result<String, ()>) ->
     }
 }
 
+/// Says whether the system shows a tray, now and as that changes, on a thread of its own for as long as the app runs: on
+/// Linux a panel may come or go, and nothing else says so; a Mac and Windows always have one.
+pub fn follow_tray(changed: impl Fn(bool) + Send + 'static) {
+    let _ = thread::Builder::new()
+        .name("althar-tray".into())
+        .spawn(move || {
+            let platform = crate::attention::notify::platform();
+            changed(find_tray(platform, gdbus));
+            #[cfg(target_os = "linux")]
+            {
+                let mut last = None;
+                let asks = || {
+                    let now = find_tray(platform, gdbus);
+                    if last.replace(now) != Some(now) {
+                        changed(now);
+                    }
+                };
+                // With no bus there is no tray to come.
+                let _ = zbus::block_on(tray_changes(asks));
+            }
+        });
+}
+
+/// Calls `asks` each time what holds the tray comes or goes, or a panel that shows it does.
+#[cfg(target_os = "linux")]
+async fn tray_changes(mut asks: impl FnMut()) -> zbus::Result<()> {
+    use futures_lite::StreamExt as _;
+    use zbus::message::Type;
+    use zbus::{Connection, MatchRule, MessageStream};
+
+    let bus = Connection::session().await?;
+    let signals = |rule: MatchRule<'static>| MessageStream::for_match_rule(rule, &bus, None);
+    let watcher = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, WATCHER)
+        .build()?;
+    let panel = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface(WATCHER)
+        .build()?;
+    // An icon that comes or goes is the watcher's to say too, and says nothing of whether there is a tray.
+    let panel = signals(panel).await?.filter(|said| {
+        said.as_ref().is_ok_and(|said| {
+            said.header()
+                .member()
+                .is_some_and(|name| name.as_str().starts_with("StatusNotifierHost"))
+        })
+    });
+    let mut changes = futures_lite::stream::or(signals(watcher).await?, panel);
+    // One that came or went as the listening started.
+    asks();
+    while changes.next().await.is_some() {
+        asks();
+    }
+    Ok(())
+}
+
 /// The mark's picture in resources/tray: a template on a Mac, light for a dark panel and dark for a light one elsewhere.
 pub fn mark_file(platform: &str, dark: bool, yours: bool) -> String {
     let ink = if dark { "Light" } else { "Dark" };
@@ -641,29 +708,28 @@ mod tests {
     }
 
     #[test]
-    fn the_island_goes_on_the_primary_screen_only_where_its_notch_is() {
-        let primary = Size {
-            width: 1470.0,
-            height: 956.0,
-        };
-        assert_eq!(
-            island_on_primary(&AIR, primary),
-            Some(rect(436.0, 0.0, 600.0, 640.0))
-        );
-        // The notched screen under a larger primary one: its points are below the primary's.
+    fn the_island_goes_on_whichever_screen_its_notch_is() {
+        let alone = [rect(0.0, 0.0, 1470.0, 956.0)];
+        let place = rect(436.0, 0.0, 600.0, 640.0);
+        assert_eq!(island_on(&AIR, &alone), Some((0, place)));
+        // The notched screen under a larger primary one, and to its left: its points are counted from the primary's.
         let below = Notch { y: 1440.0, ..AIR };
-        assert_eq!(
-            island_on_primary(
-                &below,
-                Size {
-                    width: 2560.0,
-                    height: 1440.0
-                }
-            ),
-            None
-        );
-        let beside = Notch { x: -824.0, ..AIR };
-        assert_eq!(island_on_primary(&beside, primary), None);
+        let screens = [
+            rect(0.0, 0.0, 2560.0, 1440.0),
+            rect(0.0, 1440.0, 1470.0, 956.0),
+        ];
+        assert_eq!(island_on(&below, &screens), Some((1, place)));
+        let beside = Notch {
+            x: AIR.x - 1470.0,
+            ..AIR
+        };
+        let screens = [
+            rect(0.0, 0.0, 2560.0, 1440.0),
+            rect(-1470.0, 0.0, 1470.0, 956.0),
+        ];
+        assert_eq!(island_on(&beside, &screens), Some((1, place)));
+        // Its screen went between the asking and the placing.
+        assert_eq!(island_on(&beside, &alone), None);
     }
 
     #[test]
@@ -857,6 +923,47 @@ mod tests {
         assert!(!said_yes(
             "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown"
         ));
+    }
+
+    /// The watcher a panel's tray stands on.
+    #[cfg(target_os = "linux")]
+    struct Watcher(bool);
+
+    #[cfg(target_os = "linux")]
+    #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+    impl Watcher {
+        #[zbus(property)]
+        fn is_status_notifier_host_registered(&self) -> bool {
+            self.0
+        }
+    }
+
+    /// On a session bus of its own, as `dbus-run-session -- cargo test -p althar-shell --lib a_tray -- --ignored` gives it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a session bus with no desktop on it"]
+    fn a_tray_that_comes_or_goes_with_its_panel_is_said() {
+        let (say, said) = std::sync::mpsc::channel();
+        follow_tray(move |shows| {
+            let _ = say.send(shows);
+        });
+        let hears = |wanted| {
+            assert_eq!(said.recv_timeout(Duration::from_secs(10)), Ok(wanted));
+        };
+        hears(false);
+        // As the listening starts, it is asked again and says the same.
+        hears(false);
+        let panel = zbus::block_on(async {
+            zbus::connection::Builder::session()
+                .serve_at("/StatusNotifierWatcher", Watcher(true))
+                .name(WATCHER)
+                .build()
+                .await
+        })
+        .unwrap();
+        hears(true);
+        drop(panel);
+        hears(false);
     }
 
     #[test]

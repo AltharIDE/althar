@@ -2,6 +2,7 @@
 //! (crates/app/src/pages.rs). Where none is given, as in a test, every address goes to the person's browser.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{AnyView, App, Global, Task, Window};
 
@@ -85,16 +86,25 @@ pub struct CanvasDownload {
     pub diagram: Option<String>,
 }
 
-/// A file on this computer for the viewer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A file's bytes, read as they are wanted.
+#[derive(Clone)]
+pub struct FilePieces {
+    pub size: u64,
+    /// The bytes from a place, at most so many; fewer where a piece ends sooner, and none only past the end. It blocks
+    /// until they come.
+    pub read: ReadPiece,
+}
+
+/// Reads so many bytes of a file from a place in it.
+pub type ReadPiece = Arc<dyn Fn(u64, u64) -> std::io::Result<Vec<u8>> + Send + Sync>;
+
+/// A file for the viewer.
+#[derive(Clone)]
 pub enum FileAt {
     /// A version's of an artifact, in the artifact store: the file its manifest has at a path.
     Artifact { manifest: String, path: String },
-    /// Anywhere else, by its name, which says what it is shown as, where its path doesn't.
-    Path {
-        name: String,
-        path: std::path::PathBuf,
-    },
+    /// A thread's, from its workspace, by its name, which says what it is shown as.
+    Pieces { name: String, pieces: FilePieces },
 }
 
 /// A version of a canvas to draw.

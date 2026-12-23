@@ -4,7 +4,8 @@
 //!
 //! Read as Chromium's network change notifier reads it on Linux: online while any interface but the loopback and a
 //! tunnel is up and running (has its carrier). On a Mac the same from the interfaces (Chromium asks
-//! SCNetworkReachability instead; unverified, no runner). On Windows it isn't read yet: online, as before.
+//! SCNetworkReachability instead; unverified, no runner). On Windows, while the Network List Manager knows of any network
+//! that is connected.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,9 +62,41 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    /// Not read on Windows yet (Chromium asks the Network List Manager): online.
+    use std::cell::RefCell;
+
+    use windows::Win32::Networking::NetworkListManager::{
+        INetworkListManager, NLM_CONNECTIVITY_DISCONNECTED, NetworkListManager,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+    };
+
+    thread_local! {
+        /// The system's list of networks, made once on the thread that asks.
+        static NETWORKS: RefCell<Option<INetworkListManager>> = const { RefCell::new(None) };
+    }
+
     pub fn is_online() -> bool {
-        true
+        NETWORKS.with(|networks| {
+            let mut networks = networks.borrow_mut();
+            if networks.is_none() {
+                // SAFETY: COM is started on this thread, which asks alone and is left started; where another way was
+                // chosen for it already, that stands and the list is made all the same.
+                *networks = unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok()
+                };
+            }
+            // SAFETY: a call on the interface made above, on its own thread.
+            let connected = networks
+                .as_ref()
+                .and_then(|networks| unsafe { networks.GetConnectivity() }.ok());
+            // Can't be read: said as online, so nothing waits on a guess; and asked of a new list next time.
+            if connected.is_none() {
+                *networks = None;
+            }
+            connected.is_none_or(|connected| connected != NLM_CONNECTIVITY_DISCONNECTED)
+        })
     }
 }
 

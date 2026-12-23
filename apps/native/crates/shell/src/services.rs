@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -25,12 +26,14 @@ use crate::diagnostics::crashes;
 use crate::diagnostics::launch::Launch;
 use crate::diagnostics::logs::{Field, MainLog, node_arch, os_release};
 use crate::diagnostics::posthog::Target;
+use crate::diagnostics::processes;
 use crate::diagnostics::usage::{AppFacts, Usage};
 use crate::preferences::login::{opened_at_login, start_at_login};
 use crate::preferences::{AppPreferences, Preferences};
 use crate::quit::{Work, work_in};
 use crate::report::bundle::ReportApp;
 use crate::report::facts::facts_in;
+use crate::report::store::store_facts;
 use crate::report::{Reports, ReportsOptions, WAIT_RUNTIME};
 use crate::runtime::{
     AfterExit, FromRuntime, RESTARTS_PER_MINUTE, Runtime, RuntimeEvent, ToRuntime,
@@ -174,11 +177,20 @@ impl AttentionHooks for Told {
 /// The system and its version, as a report names it: `Linux 6.8.0`.
 pub fn system_name() -> String {
     match platform() {
-        "darwin" => format!("macOS {}", os_release()),
+        "darwin" => format!("macOS {}", mac_version().unwrap_or_else(os_release)),
         "win32" => format!("Windows {}", os_release()),
         "linux" => format!("Linux {}", os_release()),
         other => format!("{other} {}", os_release()),
     }
+}
+
+/// A Mac's version as people say it, `26.5`, from the system's own list; none elsewhere.
+fn mac_version() -> Option<String> {
+    let list = "/System/Library/CoreServices/SystemVersion.plist";
+    let said = std::fs::read_to_string(list).ok()?;
+    let after = said.split_once("<key>ProductVersion</key>")?.1;
+    let version = after.split_once("<string>")?.1.split_once("</string>")?.0;
+    Some(version.trim().to_owned())
 }
 
 /// Where a report goes, and its mail: the environment's, else the build's (`ALTHAR_REPORT_URL`, `ALTHAR_REPORT_EMAIL`),
@@ -257,10 +269,28 @@ impl Services {
             app: app.clone(),
             preferences: preferences.clone(),
             names: {
-                let ask = ask.clone();
+                let (runtime, asks) = (runtime.clone(), asks.clone());
+                let preferences = preferences.clone();
                 Arc::new(move || {
-                    let said = ask(&|request_id| ToRuntime::Names { request_id }, WAIT_NAMES)?;
-                    facts_in(&said).map(|facts| facts.names())
+                    // The runtime holds the store while it runs, and one that can't say yet adds no name; the store
+                    // itself is read only where none runs.
+                    let said = match runtime.get() {
+                        None => None,
+                        Some(runtime) => {
+                            let asked = asks.ask(
+                                |request_id| ToRuntime::Names { request_id },
+                                |message| runtime.post(message),
+                            );
+                            match asked.recv_timeout(WAIT_NAMES) {
+                                Err(RecvTimeoutError::Timeout) => return None,
+                                Err(RecvTimeoutError::Disconnected) => None,
+                                Ok(said) => value_of(&said),
+                            }
+                        }
+                    };
+                    said.and_then(|said| facts_in(&said))
+                        .or_else(|| store_facts(&preferences.profile()))
+                        .map(|facts| facts.names())
                 })
             },
             mask: mask.clone(),
@@ -269,6 +299,11 @@ impl Services {
                 .unwrap_or_default(),
         });
         crashes::start(crash_reports.clone(), crash_dumps, (options.profile)());
+        let quitting: Arc<AtomicBool> = Arc::default();
+        processes::watch(log.clone(), crash_reports.clone(), {
+            let quitting = quitting.clone();
+            move || quitting.load(Ordering::Relaxed)
+        });
         let launch = {
             let runtime = runtime.clone();
             Launch::start(log.clone(), options.started, move || {
@@ -279,7 +314,7 @@ impl Services {
         };
         let updates = {
             let changed = options.update_changed.clone();
-            let launch = launch.clone();
+            let (launch, timed) = (launch.clone(), launch.clone());
             let log = log.clone();
             let ready = AtomicBool::new(false);
             Updates::start(
@@ -296,6 +331,7 @@ impl Services {
                     }
                 },
                 move || launch.wait_drawn(),
+                move |stage, took| timed.mark(stage, took, None),
             )
         };
         let hooks = Arc::new(Told {
@@ -357,7 +393,7 @@ impl Services {
             is_online: Arc::new(AtomicBool::new(true)),
             online_changed: options.online_changed.clone(),
             watching: Arc::default(),
-            quitting: Arc::default(),
+            quitting,
         })
     }
 
@@ -419,6 +455,7 @@ impl Services {
     pub fn heard(&self, event: &RuntimeEvent) {
         match event {
             RuntimeEvent::Started { pid, .. } => {
+                self.launch.mark("runtime-start", None, None);
                 self.log.info("Runtime started", &[("pid", (*pid).into())]);
                 self.watch_attention();
             }

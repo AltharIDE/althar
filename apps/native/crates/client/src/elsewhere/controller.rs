@@ -148,6 +148,8 @@ pub trait Glances {
     fn report(&self, owner: Owner, key: &str, projects: &Value) -> Result<(), String>;
     /// A window's report isn't live any more.
     fn drop_owner(&self, owner: Owner);
+    /// What is kept is on the disk once this returns, as the app quits.
+    fn flush(&self) {}
 }
 
 /// What the controller is made with.
@@ -441,8 +443,25 @@ impl Controller {
         self.checks.borrow_mut().clear();
     }
 
+    /// The app quits: what Manage workspaces draws by is on the disk.
+    pub fn flush(&self) {
+        if let Some(glances) = &self.options.glances {
+            glances.flush();
+        }
+    }
+
     pub fn list(&self) -> Result<Vec<RemoteWorkspace>, String> {
         self.options.store.list()
+    }
+
+    /// A workspace by its id, as saved; one forgotten while a window is still open on it, as that window has it, so the
+    /// window never passes for this computer's.
+    pub fn saved_or_open(&self, id: &str, window: Option<Owner>) -> Option<RemoteWorkspace> {
+        let saved = (self.list().ok()).and_then(|all| all.into_iter().find(|one| one.id == id));
+        saved.or_else(|| {
+            let on = self.state(window?).current.workspace().cloned();
+            on.filter(|one| one.id == id)
+        })
     }
 
     /// A paired workspace's relay names, as its connection said them: only names a relay would read.
