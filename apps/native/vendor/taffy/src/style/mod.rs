@@ -26,7 +26,7 @@ pub use self::dimension::{
 use crate::sys::DefaultCheapStr;
 
 #[cfg(feature = "block_layout")]
-pub use self::block::{BlockContainerStyle, BlockItemStyle, TextAlign};
+pub use self::block::{BlockContainerStyle, BlockItemStyle, Columns, TextAlign};
 #[cfg(feature = "flexbox")]
 pub use self::flex::{FlexDirection, FlexWrap, FlexboxContainerStyle, FlexboxItemStyle};
 #[cfg(feature = "float_layout")]
@@ -805,6 +805,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// How items elements should aligned in the inline axis
     #[cfg(feature = "block_layout")]
     pub text_align: TextAlign,
+    /// The columns its children are set in, `gap.width` apart, where they are (`columns`)
+    #[cfg(feature = "block_layout")]
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub columns: Option<Columns>,
 
     // Flexbox container properties
     /// Which direction does the main axis flow in?
@@ -917,6 +921,8 @@ impl<S: CheapCloneStr> Style<S> {
         // Block
         #[cfg(feature = "block_layout")]
         text_align: TextAlign::Auto,
+        #[cfg(feature = "block_layout")]
+        columns: None,
         // Flexbox
         #[cfg(feature = "flexbox")]
         flex_direction: FlexDirection::Row,
@@ -1190,6 +1196,17 @@ impl<S: CheapCloneStr> BlockContainerStyle for Style<S> {
     fn justify_items(&self) -> AlignItems {
         self.justify_items
     }
+
+    #[inline(always)]
+    fn columns(&self) -> Option<Columns> {
+        self.columns
+    }
+
+    #[cfg(any(feature = "flexbox", feature = "grid"))]
+    #[inline(always)]
+    fn column_gap(&self) -> LengthPercentage {
+        self.gap.width
+    }
 }
 
 #[cfg(feature = "block_layout")]
@@ -1208,10 +1225,25 @@ impl<T: BlockContainerStyle> BlockContainerStyle for &'_ T {
     fn justify_items(&self) -> AlignItems {
         (*self).justify_items()
     }
+
+    #[inline(always)]
+    fn columns(&self) -> Option<Columns> {
+        (*self).columns()
+    }
+
+    #[inline(always)]
+    fn column_gap(&self) -> LengthPercentage {
+        (*self).column_gap()
+    }
 }
 
 #[cfg(feature = "block_layout")]
 impl<S: CheapCloneStr> BlockItemStyle for Style<S> {
+    #[inline(always)]
+    fn has_columns(&self) -> bool {
+        self.columns.is_some()
+    }
+
     #[inline(always)]
     fn is_table(&self) -> bool {
         self.item_is_table
@@ -1247,6 +1279,11 @@ impl<S: CheapCloneStr> BlockItemStyle for Style<S> {
 
 #[cfg(feature = "block_layout")]
 impl<T: BlockItemStyle> BlockItemStyle for &'_ T {
+    #[inline(always)]
+    fn has_columns(&self) -> bool {
+        (*self).has_columns()
+    }
+
     #[inline(always)]
     fn is_table(&self) -> bool {
         (*self).is_table()
@@ -1676,6 +1713,8 @@ mod tests {
             gap: Size::zero(),
             #[cfg(feature = "block_layout")]
             text_align: Default::default(),
+            #[cfg(feature = "block_layout")]
+            columns: None,
             #[cfg(feature = "flexbox")]
             flex_grow: 0.0,
             #[cfg(feature = "flexbox")]

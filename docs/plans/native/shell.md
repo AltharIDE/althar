@@ -28,7 +28,7 @@ What a person loses or meets, first; each line has its row below.
 
 1. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
 2. mp4 with H.264, which the engine lacks.
-3. A site that asks for a name and password (HTTP authentication) shows as one that couldn't load, where Electron shows its
+3. ✓ A site that asks for a name and password (HTTP authentication) shows as one that couldn't load, where Electron shows its
    own refusal.
 4. ✓ In a Flatpak: what the Secret portal sealed, and notifications. Neither was tried in one: none is packaged natively yet.
 
@@ -47,9 +47,9 @@ none of the cookies the Electron app kept for pages.
 | `edge` | 17 | 0 | 0 | 2 |
 | `runtimeProcess` | 19 | 0 | 0 | 0 |
 | `ipc` | 2 | 0 | 0 | 3 |
-| `workspaces` | 78 | 1 | 0 | 4 |
+| `workspaces` | 79 | 0 | 0 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
-| `browser` | 118 | 1 | 0 | 6 |
+| `browser` | 119 | 0 | 0 | 6 |
 | `canvases` | 30 | 0 | 0 | 4 |
 | `files` | 8 | 0 | 1 | 1 |
 | `computer` | 24 | 0 | 0 | 1 |
@@ -60,7 +60,7 @@ none of the cookies the Electron app kept for pages.
 | `report` | 12 | 0 | 0 | 0 |
 | `system` | 14 | 1 | 0 | 2 |
 | `updates` | 8 | 0 | 0 | 0 |
-| all | 487 | 7 | 1 | 33 |
+| all | 489 | 5 | 1 | 33 |
 
 ## boot.ts
 
@@ -417,7 +417,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| editors found on this computer by main itself (editorsHere) | partly | asks this computer's runtime (ListEditors); offers none while that runtime isn't running | app/src/editors_elsewhere.rs:26 | none | nowhere |
+| editors found on this computer by main itself (editorsHere) | yes | only those that open a folder over SSH are looked for, as no other is offered | app/src/editors_elsewhere.rs:26 | editors.rs finds_the_editors_here… | its unit tests: Linux, macOS, Windows |
 
 ### workspaces/main.ts
 
@@ -701,7 +701,7 @@ none of the cookies the Electron app kept for pages.
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | single-page app routing itself to a sign-in (did-navigate-in-page): goes back, previous address opens outside | yes |  |  | none: no page of a sign-in to try it on | nowhere |
 | address, back and forward in the bar follow in-page (pushState/hash) navigations | yes |  | web-helper/src/cef_page.rs:409 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
-| failed load said with its host; aborted loads ignored | partly | a 401 that asks for a name and password is said as failed: Chrome's own code in CEF ends that load for a prompt no windowless page has, before any handler. Electron shows the site's answer. Chrome's own error page is emptied, and its name isn't the page's; nothing loads it again by itself (`disable-auto-reload`) | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar…, a_page_that_does_not_answer… | engine alone: Linux, macOS, Windows |
+| failed load said with its host; aborted loads ignored | yes | Chrome's own error page is emptied, and its name isn't the page's; nothing loads it again by itself (`disable-auto-reload`) | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar…, a_page_that_does_not_answer…, clearing_a_page_forgets… (a 401's own answer) | engine alone: Linux |
 | "The page stopped" when its renderer dies, with Reload | yes |  | beside.rs:1060 handles it; nothing sends it | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | (native only) the whole helper dies | yes |  | beside.rs state, person_move | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
 | download refused, named, "Download in your browser" | yes |  | cef_page.rs on_before_download | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
@@ -1020,7 +1020,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | partly | The engine says how long each took (GPUI patch 86). A press is said by its event, not what it was on, and a frame without what held it: an element has no name outside a test's build | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
+| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | partly | The engine says how long each took (GPUI patches 89, 100). A press is said by its event and the role of what it was on; a frame without what held it, as there are no scripts to name | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
 
 ### diagnostics/launch.ts
 

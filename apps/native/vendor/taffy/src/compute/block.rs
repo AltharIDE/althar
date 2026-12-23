@@ -434,6 +434,7 @@ pub fn compute_block_layout(
     // Layout and paint containment also establish an independent formatting context.
     // <https://drafts.csswg.org/css-contain-2/#containment-layout>
     let establishes_new_bfc = is_scroll_container
+        || style.columns().is_some()
         || style.align_content().keyword != AlignContentKeyword::Normal
         || contain.establishes_independent_formatting_context();
     let aspect_ratio = style.aspect_ratio();
@@ -598,6 +599,7 @@ fn compute_inner(
     let overflow = style.overflow();
     let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
     let establishes_new_bfc = is_scroll_container
+        || style.columns().is_some()
         || style.align_content().keyword != AlignContentKeyword::Normal
         || style.contain().establishes_independent_formatting_context();
 
@@ -633,6 +635,8 @@ fn compute_inner(
     let text_align = style.text_align();
     let align_content = style.align_content();
     let justify_items = style.justify_items();
+    let columns = style.columns();
+    let raw_column_gap = style.column_gap();
     drop(style);
 
     // 1. Generate items
@@ -641,8 +645,19 @@ fn compute_inner(
     // 2. Compute container width
     let container_outer_width = known_dimensions.width.unwrap_or_else(|| {
         let available_width = available_space.width.maybe_sub(content_box_inset.horizontal_axis_sum());
-        let intrinsic_width = determine_content_based_container_width(tree, &items, available_width)
-            + content_box_inset.horizontal_axis_sum();
+        let mut intrinsic_width = determine_content_based_container_width(tree, &items, available_width);
+        // Each column as wide as the widest child
+        if let Some(count) = columns.and_then(|columns| columns.count) {
+            let gap = raw_column_gap.resolve_or_zero(None, |val, basis| tree.calc(val, basis));
+            let count = f32::from(count.max(1));
+            intrinsic_width = match available_width {
+                AvailableSpace::Definite(available) => {
+                    intrinsic_width.max((intrinsic_width * count + gap * (count - 1.0)).min(available))
+                }
+                _ => intrinsic_width * count + gap * (count - 1.0),
+            };
+        }
+        let intrinsic_width = intrinsic_width + content_box_inset.horizontal_axis_sum();
         // A flex item's base size is its content's, which its own `min-width` and `max-width` don't clamp
         // (https://drafts.csswg.org/css-flexbox/#algo-main-item): the share it shrinks or grows by is of that.
         // Asked its height too, that is of the width it is clamped to.
@@ -686,6 +701,14 @@ fn compute_inner(
     let resolved_border =
         raw_border.resolve_or_zero(Some(percentage_resolution_width), |val, basis| tree.calc(val, basis));
     let resolved_content_box_inset = resolved_padding + resolved_border + scrollbar_gutter;
+    // Set in columns, the children are laid out in one as wide as each is, and then dealt out
+    let column_layout = columns.map(|columns| {
+        let inner_width = f32_max(container_outer_width - resolved_content_box_inset.horizontal_axis_sum(), 0.0);
+        let gap = raw_column_gap.resolve_or_zero(Some(inner_width), |val, basis| tree.calc(val, basis));
+        let (count, width) = columns.used(inner_width, gap);
+        (count, width, gap, inner_width - width)
+    });
+    let flow_outer_width = container_outer_width - column_layout.map_or(0.0, |(_, _, _, beside)| beside);
     #[cfg_attr(not(feature = "content_size"), allow(unused_mut))]
     let (
         mut inflow_overflow_rect,
@@ -697,7 +720,7 @@ fn compute_inner(
         tree,
         run_mode,
         &mut items,
-        container_outer_width,
+        flow_outer_width,
         container_percentage_resolution_height,
         content_box_inset,
         resolved_content_box_inset,
@@ -720,6 +743,17 @@ fn compute_inner(
     if block_ctx.is_bfc_root() || establishes_new_bfc {
         intrinsic_outer_height = intrinsic_outer_height
             .max(block_ctx.floated_content_height_contribution() + resolved_content_box_inset.bottom);
+    }
+
+    if let Some((count, width, gap, beside)) = column_layout {
+        let start = resolved_content_box_inset.top;
+        let end = intrinsic_outer_height - resolved_content_box_inset.bottom;
+        let across = match direction {
+            Direction::Ltr => (0.0, width + gap),
+            Direction::Rtl => (beside, -(width + gap)),
+        };
+        intrinsic_outer_height =
+            deal_into_columns(&mut items, count, start, end, across) + resolved_content_box_inset.vertical_axis_sum();
     }
 
     let container_outer_height = known_dimensions
@@ -760,6 +794,10 @@ fn compute_inner(
                 item.static_position.y += group_offset;
             }
         }
+    }
+
+    // Moved, they reach elsewhere than where they were laid out
+    if align_content.keyword != AlignContentKeyword::Normal || column_layout.is_some() {
         let any_in_flow = items.iter().any(|item| item.final_layout.is_some());
         if any_in_flow {
             #[cfg(feature = "content_size")]
@@ -940,6 +978,64 @@ fn compute_inner(
     output
 }
 
+/// Moves the in-flow children, laid out one under another from `start` to `end`, into `count` columns, in order and
+/// as even as they let it: the columns are as tall as the least height that holds them all, and no child is broken
+/// between two (<https://www.w3.org/TR/css-multicol-1/#cb>, every child as `break-inside: avoid`). The margins
+/// about a break are dropped. `across` is where the first column is from where they were laid out, and how far
+/// each is from the one before it. Returns the height of the tallest column.
+fn deal_into_columns(items: &mut [BlockItem], count: usize, start: f32, end: f32, across: (f32, f32)) -> f32 {
+    let mut tops: Vec<f32> = Vec::new();
+    let mut bottoms: Vec<f32> = Vec::new();
+    for layout in items.iter().filter_map(|item| item.final_layout.as_ref()) {
+        tops.push(layout.location.y);
+        bottoms.push(layout.location.y + layout.size.height);
+    }
+    // The margin at the top is kept, and, where there is one column, the one at the end: the end of several is a
+    // break as any other
+    let (Some(first), Some(last)) = (tops.first_mut(), bottoms.last_mut()) else {
+        return end - start;
+    };
+    *first = start;
+    if count == 1 {
+        *last = f32_max(*last, end);
+    }
+
+    // The column each child is in where none may be taller than `most`
+    let filled = |most: f32| {
+        let (mut column, mut top) = (0, tops[0]);
+        let mut columns: Vec<usize> = Vec::new();
+        for index in 0..tops.len() {
+            if bottoms[index] - top > most && tops[index] > top {
+                column += 1;
+                top = tops[index];
+            }
+            columns.push(column);
+        }
+        columns
+    };
+    let mut heights: Vec<f32> = Vec::new();
+    for (index, top) in tops.iter().enumerate() {
+        heights.extend(bottoms[index..].iter().map(|bottom| bottom - top));
+    }
+    // None is less than the tallest child, which no column breaks
+    let tallest = tops.iter().zip(&bottoms).map(|(top, bottom)| bottom - top).fold(0.0, f32_max);
+    heights.retain(|height| *height >= tallest);
+    heights.sort_by(f32::total_cmp);
+    let least = heights.partition_point(|most| filled(*most).last().is_some_and(|last| *last >= count));
+    let height = heights[least.min(heights.len() - 1)];
+
+    let (mut column, mut top) = (0, tops[0]);
+    let placed = items.iter_mut().filter_map(|item| item.final_layout.as_mut());
+    for ((layout, place), item_top) in placed.zip(filled(height)).zip(tops.iter()) {
+        if place != column {
+            (column, top) = (place, *item_top);
+        }
+        layout.location.x += across.0 + across.1 * column as f32;
+        layout.location.y += start - top;
+    }
+    height
+}
+
 /// Create a `Vec` of `BlockItem` structs where each item in the `Vec` represents a child of the current node
 #[inline]
 fn generate_item_list(
@@ -992,6 +1088,7 @@ fn generate_item_list(
                 && is_not_floated
                 && !is_scroll_container
                 && !contain.establishes_independent_formatting_context()
+                && !child_style.has_columns()
                 && child_style.align_content().keyword == AlignContentKeyword::Normal;
 
             BlockItem {

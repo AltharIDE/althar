@@ -4241,6 +4241,19 @@ fn clearing_a_page_forgets_the_sign_ins_given_to_sites() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    // With none, what the site itself says of it shows, as in Electron, and not a load that failed.
+    until("Out", "/again");
+    assert_eq!(beside.state(owner).unwrap().line, None);
+    // On a page just opened too.
+    let other = "task_00000000000000000000000000005196";
+    beside
+        .person_open(other, &format!("http://127.0.0.1:{port}/first"))
+        .unwrap();
+    let by = Instant::now() + WAIT;
+    while beside.state(other).is_none_or(|it| it.title != "Out") {
+        assert!(Instant::now() < by, "never: {:?}", beside.state(other));
+        std::thread::sleep(Duration::from_millis(50));
+    }
     web.stop();
 }
 

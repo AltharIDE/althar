@@ -271,6 +271,9 @@ impl RenderOnce for Popover {
             crate::control::focus_handle(&(id.clone(), "trigger").into(), window, cx)
                 .tab_stop(true);
         let panel_focus = crate::control::focus_handle(&(id.clone(), "panel").into(), window, cx);
+        if shown {
+            super::overlay::opens(&trigger_focus, &panel_focus);
+        }
 
         // Escape: a part that takes it first keeps it, the consumer may prevent it, and otherwise it shuts.
         let on_escape = {
@@ -328,6 +331,7 @@ impl RenderOnce for Popover {
                 // Once it has left: Radix's focus scope gives focus back as the panel unmounts, after its exit.
                 if took_focus && !interacted && kept.read(cx).trigger_tracks {
                     let left = window.focused(cx);
+                    super::overlay::gives_back(Some(&trigger_focus), window);
                     kept.update(cx, |kept, _| {
                         kept.giving_back = true;
                         kept.left = left;
@@ -377,7 +381,12 @@ impl RenderOnce for Popover {
             let moved = window
                 .focused(cx)
                 .is_some_and(|now| Some(&now) != left.as_ref());
-            if !moved && self.return_focus.as_ref().is_none_or(|wanted| wanted(cx)) {
+            // Left for a dialog that is still to open, which has the focus then, it is the dialog that gives it back.
+            let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
+            if wanted {
+                super::overlay::gives_back(None, window);
+            }
+            if !moved && wanted {
                 let trigger = trigger_focus.clone();
                 after_frame(window, cx, move |window, cx| {
                     give_focus_back(&trigger, window, cx);
