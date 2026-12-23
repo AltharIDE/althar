@@ -168,3 +168,15 @@ export const DiagramSource: Story = {
     await expect(c.getByRole('button', { name: 'Diagram' })).toBeInTheDocument()
   },
 }
+
+/** Words that read from the right: each paragraph starts at its own side, with its bold words, code and names in their place. */
+export const FromTheRight: Story = {
+  args: {
+    source: [
+      '## תיקון ההתחברות',
+      'הבדיקות **עברו כולן** אחרי ששיניתי את `login.ts` (שורה 42), ועכשיו השגיאה של Safari לא חוזרת יותר. נשאר לבדוק את הדפדפן הישן.',
+      '- להריץ `bun run check`\n- לפתוח PR חדש',
+      'The next paragraph starts at the left, though it says שלום in the middle.',
+    ].join('\n\n'),
+  },
+}

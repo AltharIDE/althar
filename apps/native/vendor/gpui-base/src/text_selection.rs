@@ -5202,6 +5202,7 @@ mod tests {
                     glyphs,
                 }],
                 len: text.len(),
+                bidi: None,
             }),
             wrap_boundaries: smallvec::smallvec![WrapBoundary {
                 run_ix: 0,
