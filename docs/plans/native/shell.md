@@ -28,7 +28,7 @@ What a person loses or meets, first; each line has its row below.
 
 1. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
 2. mp4 with H.264, which the engine lacks.
-3. A report made with no runtime names no agents.
+3. ✓ A report made with no runtime names no agents.
 4. A page's file inputs show the system's picker without the kinds of file they take.
 5. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
 
@@ -50,17 +50,17 @@ none of the cookies the Electron app kept for pages.
 | `workspaces` | 78 | 1 | 0 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
 | `browser` | 118 | 1 | 0 | 6 |
-| `canvases` | 29 | 1 | 0 | 4 |
+| `canvases` | 30 | 0 | 0 | 4 |
 | `files` | 8 | 0 | 1 | 1 |
 | `computer` | 24 | 0 | 0 | 1 |
 | `diagnostics` | 21 | 3 | 0 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
 | `places` | 25 | 0 | 0 | 0 |
 | `preferences` | 8 | 1 | 0 | 0 |
-| `report` | 11 | 1 | 0 | 0 |
+| `report` | 12 | 0 | 0 | 0 |
 | `system` | 13 | 1 | 1 | 2 |
 | `updates` | 7 | 1 | 0 | 0 |
-| all | 479 | 12 | 4 | 33 |
+| all | 481 | 10 | 4 | 33 |
 
 ## boot.ts
 
@@ -839,7 +839,7 @@ none of the cookies the Electron app kept for pages.
 | page canvas beside a conversation, per-project profile, own origin | yes |  | web/src/canvases/shown.rs:66; app/src/pages.rs:926 | live:a_canvas_version_is_drawn…; e2e canvases | Linux, in the app; engine alone: Linux, macOS, Windows |
 | only versions a window shows or is downloading are served, in their own project | yes |  | shown.rs:102,135 | shown.rs a_version_is_served_while_a_page_shows_it… | its unit tests: Linux, macOS, Windows |
 | never reaches Althar's listeners, however named, sockets too | yes |  | web/src/gate.rs:157; schemes.rs:236 | gate.rs, live:no_socket_of_a_canvas…; e2e screenshots | Linux, in the app; engine alone: Linux, macOS, Windows |
-| reaches the web as the project's network does (system proxy, PAC) | partly | an https:// proxy is skipped (gate.rs:185); PAC scripts run on Linux through pac.rs, others via the shell's network | gate.rs:157; app/src/pages.rs:117-131 | gate.rs, pac.rs, live:a_proxy_script…; e2e canvasProxy (linux, native only) | Linux, in the app; engine alone: Linux, macOS, Windows |
+| reaches the web as the project's network does (system proxy, PAC) | yes | PAC scripts run on Linux through pac.rs, elsewhere by the system | gate.rs:157; app/src/pages.rs:117-131 | gate.rs, pac.rs, net_tls.rs what_goes_through_comes_back_whole…; live:a_proxy_script…; e2e canvasProxy (linux, native only) | Linux, in the app; engine alone: Linux, macOS, Windows |
 | permissions refused, downloads refused | yes | also lets canvases reach the local network when Chromium asks | cef_page.rs:581,641 | none | nowhere |
 | link off its version: web link to the browser, else nowhere; frames of the web allowed | yes |  | rules.rs:94; schemes.rs:418 | canv:goes_on_within…; live:a_frame_of_a_canvas…; e2e canvases | Linux, in the app; engine alone: Linux, macOS, Windows |
 | pop-ups to the browser | yes |  | cef_page.rs:493; web-view/src/lib.rs:482 | none | nowhere |
@@ -1233,7 +1233,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Without the runtime: migrations, names to hide and agents' versions read by main (SQLite read-only, CLI versions, adapters) | partly | the names and the migrations are read, by the Node Althar ships; the agents and their versions are absent |  | report/store.rs, report/mod.rs | its unit tests on Linux alone since |
+| Without the runtime: migrations, names to hide and agents' versions read by main (SQLite read-only, CLI versions, adapters) | yes | read by the Node Althar ships: the store by a script of the app's, the agents by the desktop's own code, built beside the runtime |  | report/store.rs, report/mod.rs | its unit tests: Linux, macOS, Windows |
 
 ### report/deliver.ts
 

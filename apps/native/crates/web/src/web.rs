@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::frames::{self, Frames};
-use crate::gate::{self, Kept, Upstream};
+use crate::gate::{self, Kept, Onward};
 use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
 use crate::process::{GRACE, Launch, Process};
@@ -114,7 +115,7 @@ struct Inner {
     dark: AtomicBool,
     /// What a canvas's pages never reach, and the way out they have: its port, once one opened, or why none did.
     kept: Kept,
-    upstream: OnceLock<Upstream>,
+    onward: OnceLock<Onward>,
     gate: OnceLock<Result<u16, String>>,
     /// Who hears how each helper exited, or why one didn't start.
     exits: OnceLock<Exits>,
@@ -162,7 +163,7 @@ impl Web {
                 dark: AtomicBool::new(false),
                 headless: AtomicBool::new(false),
                 kept: Kept::default(),
-                upstream: OnceLock::new(),
+                onward: OnceLock::new(),
                 gate: OnceLock::new(),
                 exits: OnceLock::new(),
             }),
@@ -174,9 +175,17 @@ impl Web {
         self.inner.kept.keep(ports);
     }
 
-    /// The proxies a canvas's connections go on through, as the person's system says them; said before one opens.
-    pub fn through(&self, upstream: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) {
-        let _ = self.inner.upstream.set(Arc::new(upstream));
+    /// The proxies a canvas's connections go on through, as the person's system says them, and what speaks TLS to one that
+    /// is spoken to so; said before one opens.
+    pub fn through(
+        &self,
+        upstream: impl Fn(&str) -> Vec<String> + Send + Sync + 'static,
+        secures: impl Fn(TcpStream, &str) -> io::Result<TcpStream> + Send + Sync + 'static,
+    ) {
+        let _ = self.inner.onward.set(Onward {
+            upstream: Arc::new(upstream),
+            secures: Some(Arc::new(secures)),
+        });
     }
 
     /// Hears how each helper exits from here on, or why one didn't start: said before one opens.
@@ -187,9 +196,12 @@ impl Web {
     /// The way out of a canvas's pages, opened with the first.
     fn gate(&self) -> Result<u16, OpenError> {
         let opened = self.inner.gate.get_or_init(|| {
-            let direct = || Arc::new(|_: &str| Vec::new()) as Upstream;
-            let upstream = self.inner.upstream.get_or_init(direct).clone();
-            gate::open(self.inner.kept.clone(), upstream).map_err(|why| why.to_string())
+            let direct = || Onward {
+                upstream: Arc::new(|_: &str| Vec::new()),
+                secures: None,
+            };
+            let onward = self.inner.onward.get_or_init(direct).clone();
+            gate::open(self.inner.kept.clone(), onward).map_err(|why| why.to_string())
         });
         opened.clone().map_err(OpenError::NotStarted)
     }

@@ -3,6 +3,8 @@
 //! (`system/proxies`), and trusting the system's own certificates, as Chromium
 //! did. Blocking: each caller is a thread of the shell's own, never one that answers the person.
 
+use std::io;
+use std::net::TcpStream;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -161,6 +163,22 @@ fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
         .user_agent(format!("Althar/{}", crate::VERSION))
         .build()
         .new_agent()
+}
+
+/// Speaks TLS on a connection to a proxy, trusting what the system trusts: [`crate::net_tls::over_tls`].
+pub fn over_tls(there: TcpStream, name: &str) -> io::Result<TcpStream> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    let config = CONFIG.get_or_init(|| {
+        let mut trusted = rustls::RootCertStore::empty();
+        trusted.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        let config = rustls::ClientConfig::builder_with_provider(ring())
+            .with_safe_default_protocol_versions()
+            .expect("ring speaks both versions of TLS")
+            .with_root_certificates(trusted)
+            .with_no_client_auth();
+        Arc::new(config)
+    });
+    crate::net_tls::over_tls(config.clone(), there, name)
 }
 
 /// Why a request failed, for a log or the update's line: the status where the server answered.
