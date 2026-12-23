@@ -20,8 +20,8 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
-    div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Task, Window,
+    accesskit, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -211,6 +211,8 @@ struct MenuKept {
     restore: Option<Option<FocusHandle>>,
     /// The menu's scroll, which keeps the item a key moved to in sight.
     reveal: Reveal,
+    /// Hears the window lose the front, while it is open.
+    leaves: Option<Subscription>,
 }
 
 /// What a menu gives the parts inside it as it draws them.
@@ -403,7 +405,11 @@ impl RenderOnce for Menu {
         });
         match change {
             Change::Opened => {
-                menu_kept.update(cx, |kept, _| kept.restore = None);
+                let leaves = super::overlay::leaves(&menu_kept, &changer, window, cx);
+                menu_kept.update(cx, |kept, _| {
+                    kept.restore = None;
+                    kept.leaves = Some(leaves);
+                });
                 // The menu takes focus as it opens; opened from the keyboard, its first item.
                 let by_keyboard = window.last_input_was_keyboard();
                 let menu = menu.clone();
@@ -424,6 +430,7 @@ impl RenderOnce for Menu {
                 menu_kept.update(cx, |kept, _| {
                     kept.restore = restore;
                     kept.search.clear();
+                    kept.leaves = None;
                 });
             }
             Change::Same => {}
@@ -2193,5 +2200,38 @@ mod keys {
         keys("escape", cx);
         letter("g", cx);
         assert_eq!(heard.get(), 1);
+    }
+
+    /// Another app come to the front shuts it, as a browser's window losing its focus does; the window back, it stays shut.
+    #[test]
+    fn another_window_coming_to_the_front_shuts_it() {
+        let mut app = app();
+        let shuts = Count::default();
+        let told = shuts.clone();
+        let cx = open(&mut app, move |_, _| {
+            let told = told.clone();
+            Menu::new("more", Button::new("trigger", "More"), "More for this task")
+                .child(MenuItem::new("Go on"))
+                .on_open_change(move |open, _, _| {
+                    if !open {
+                        told.bump();
+                    }
+                })
+                .into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        click(inside(10., 10.), cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(shuts.get(), 0);
+        cx.deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(shuts.get(), 1);
+        // Shut, it hears no more of it.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.deactivate_window();
+        cx.run_until_parked();
+        assert_eq!(shuts.get(), 1);
     }
 }

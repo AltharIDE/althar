@@ -778,7 +778,8 @@ impl RenderOnce for MergingPill {
         let still = move |here: &HashSet<SharedString>, _: &mut Window, _: &mut App| {
             still_card(&id, &rows, branch.as_ref(), leaving, shown, here)
         };
-        edge.scope(edge.ghost(still, card)).into_any_element()
+        edge.scope(edge.ghost("card", still, card))
+            .into_any_element()
     }
 }
 
@@ -982,7 +983,8 @@ impl MergingPill {
                 still_pill(&id, &rows, &cut, branch.as_ref(), leaving, here)
             }
         };
-        edge.scope(edge.ghost(still, pill)).into_any_element()
+        edge.scope(edge.ghost("pill", still, pill))
+            .into_any_element()
     }
 }
 

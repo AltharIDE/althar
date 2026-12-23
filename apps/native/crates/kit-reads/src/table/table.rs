@@ -368,7 +368,7 @@ impl RenderOnce for Table {
         let widths: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(vec![0.; count]));
         let room: Rc<RefCell<f32>> = Rc::new(RefCell::new(0.));
 
-        let cell_el = |cell: Cell, head: bool, first: bool, j: usize| -> El {
+        let cell_el = |cell: Cell, head: bool, first: bool, (row, j): (usize, usize)| -> El {
             let mut el = if first {
                 el(&STYLES, "first").tag("th")
             } else if head {
@@ -405,7 +405,8 @@ impl RenderOnce for Table {
             }
             let mut host = div().id(ElementId::NamedChild(
                 std::sync::Arc::new(id.clone()),
-                SharedString::from(format!("cell-{j}")),
+                // Its words are selected by it: no other cell of its column is it.
+                SharedString::from(format!("cell-{row}-{j}")),
             ));
             if head {
                 host = host.role(Role::ColumnHeader);
@@ -468,29 +469,34 @@ impl RenderOnce for Table {
         let head_row = row_el(
             head.into_iter()
                 .enumerate()
-                .map(|(j, cell)| cell_el(cell, true, false, j))
+                .map(|(j, cell)| cell_el(cell, true, false, (0, j)))
                 .collect(),
             0,
         );
-        let body_rows: Vec<El> =
-            rows.into_iter()
-                .enumerate()
-                .map(|(i, row)| {
-                    let given = row.len();
-                    let mut cells: Vec<El> = row
-                        .into_iter()
-                        .enumerate()
-                        .map(|(j, cell)| cell_el(cell, false, props.row_headers && j == 0, j))
-                        .collect();
-                    // Of columns of data, a cell for each column, empty past its own.
-                    if fixed {
-                        cells.extend((given..count).map(|j| {
-                            cell_el(Cell::words(""), false, props.row_headers && j == 0, j)
-                        }));
-                    }
-                    row_el(cells, i + 1)
-                })
-                .collect();
+        let body_rows: Vec<El> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let given = row.len();
+                let mut cells: Vec<El> = row
+                    .into_iter()
+                    .enumerate()
+                    .map(|(j, cell)| cell_el(cell, false, props.row_headers && j == 0, (i + 1, j)))
+                    .collect();
+                // Of columns of data, a cell for each column, empty past its own.
+                if fixed {
+                    cells.extend((given..count).map(|j| {
+                        cell_el(
+                            Cell::words(""),
+                            false,
+                            props.row_headers && j == 0,
+                            (i + 1, j),
+                        )
+                    }));
+                }
+                row_el(cells, i + 1)
+            })
+            .collect();
 
         let label: SharedString = props
             .caption
@@ -546,6 +552,7 @@ impl RenderOnce for Table {
             .child(El::new().tag("tbody").children(body_rows));
 
         let focus = althar_kit::control::focus_handle(&id, window, cx);
+        althar_kit::text::selection::words_in(&focus, cx);
         let mut wrap = el(&STYLES, "wrap")
             .when(props.flat, |wrap| wrap.class(&STYLES, "flat"))
             .when(props.fill, |wrap| wrap.class(&STYLES, "fill"))
@@ -659,5 +666,57 @@ mod tests {
             .map(|(_, value)| value.to_string())
             .collect();
         assert_eq!(titles, ["Duplicate charge, refunded in full"]);
+    }
+    /// A table dragged over is copied as one: each cell once, a row's a tab apart, and as HTML beside that.
+    #[test]
+    fn what_is_copied_of_a_table_is_a_table() {
+        use althar_kit::text::{Selection, selectable};
+        use gpui_kit::{
+            AppContext as _, IntoElement as _, Modifiers, MouseButton, Role, point, px,
+        };
+
+        use crate::harness::{app, frame, nodes, open};
+
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let held = selection.clone();
+        let cx = open(&mut app, move |_, _| {
+            let table = Table::new(
+                "refunds",
+                vec!["Endpoint".into(), "Budget".into()],
+                vec![
+                    vec!["charges".into(), "600".into()],
+                    vec!["refunds".into(), "shared".into()],
+                ],
+            );
+            selectable(&held, table).into_any_element()
+        });
+        // Its columns are measured first.
+        for _ in 0..4 {
+            frame(cx);
+        }
+        let all = nodes(cx);
+        let table = all.iter().find(|node| node.node.role() == Role::Region);
+        let bounds = table.expect("the table").bounds;
+        let from = bounds.origin + point(px(1.), px(12.));
+        let to = bounds.bottom_right() - point(px(1.), px(12.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        selection.update(cx, |selection, cx| selection.copy(cx));
+        let copied = cx.update(|_, cx| cx.read_from_clipboard()).expect("copied");
+        assert_eq!(
+            copied.text().as_deref(),
+            Some("Endpoint\tBudget\ncharges\t600\nrefunds\tshared")
+        );
+        assert_eq!(
+            copied.html(),
+            Some(
+                "<table><thead><tr><th>Endpoint</th><th>Budget</th></tr></thead>\
+                 <tbody><tr><th>charges</th><td>600</td></tr>\
+                 <tr><th>refunds</th><td>shared</td></tr></tbody></table>"
+            )
+        );
     }
 }

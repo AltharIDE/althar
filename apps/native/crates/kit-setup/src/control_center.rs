@@ -1028,22 +1028,27 @@ impl RenderOnce for ControlPicture {
 }
 
 /// A slice of a dock with the app's icon in it, as it shows there. Only a picture.
-/// The icon bounces as it changes, not as it first shows.
+/// The icon bounces when its name changes, not as it is first shown.
 #[derive(IntoElement)]
 pub struct DockPreview {
-    name: SharedString,
     picture: AnyElement,
+    name: SharedString,
     size: f32,
 }
 
 impl DockPreview {
-    /// The icon of that `name`, as the Dock shows it.
-    pub fn new(name: impl Into<SharedString>, picture: impl IntoElement) -> DockPreview {
+    pub fn new(picture: impl IntoElement) -> DockPreview {
         DockPreview {
-            name: name.into(),
             picture: picture.into_any_element(),
+            name: SharedString::default(),
             size: 52.,
         }
+    }
+
+    /// What is in the Dock: its name, which bounces it when it changes.
+    pub fn named(mut self, name: impl Into<SharedString>) -> DockPreview {
+        self.name = name.into();
+        self
     }
 
     pub fn size(mut self, size: f32) -> DockPreview {
@@ -1054,13 +1059,18 @@ impl DockPreview {
 
 impl RenderOnce for DockPreview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let first = self.name.clone();
-        let shown = window.use_keyed_state("dock-preview", cx, move |_, _| (first, 0usize));
-        if shown.read(cx).0 != self.name {
-            let name = self.name.clone();
-            shown.update(cx, |shown, _| *shown = (name, shown.1 + 1));
-        }
-        let bounces = shown.read(cx).1;
+        // The name last shown, and how often it has changed: each change is a bounce of its own.
+        let name = self.name;
+        let shown = window.use_keyed_state("dock-preview", cx, {
+            let name = name.clone();
+            move |_, _| (name, 0_usize)
+        });
+        let bounces = shown.update(cx, |shown, _| {
+            if shown.0 != name {
+                *shown = (name, shown.1 + 1);
+            }
+            shown.1
+        });
         let size = format!("{}px", self.size);
         let app = |class: &'static str| {
             el(&STYLES, class)
@@ -1076,11 +1086,17 @@ impl RenderOnce for DockPreview {
                     app("dockApp")
                         .child(
                             // The picture stands as the web's `<img>`, which `.dockIcon > img` sizes.
-                            el(&STYLES, "dockIcon")
-                                .tag("span")
-                                .when(bounces > 0, |icon| icon.class(&STYLES, "bounce"))
-                                .id(("dock-icon", bounces))
-                                .child(El::new().tag("img").styling(div().child(self.picture))),
+                            el(
+                                &STYLES,
+                                if bounces > 0 {
+                                    "dockIcon bounce"
+                                } else {
+                                    "dockIcon"
+                                },
+                            )
+                            .tag("span")
+                            .on(div().id(("dock-icon", bounces)))
+                            .child(El::new().tag("img").styling(div().child(self.picture))),
                         )
                         .child(el(&STYLES, "dockDot").tag("i")),
                 )
@@ -1388,7 +1404,7 @@ mod tests {
     use gpui_kit::{div, px};
 
     use super::*;
-    use crate::harness::{app, open, painted};
+    use crate::harness::{after, app, open, painted};
 
     #[test]
     fn says_an_agent_needs_you_in_the_words_it_is_given() {
@@ -1410,5 +1426,52 @@ mod tests {
         });
         let said = painted(cx);
         assert!(said.contains("waits on you"), "{said}");
+    }
+
+    /// The Dock's icon bounces as another is put there, not as it is first shown, and not at all with less motion.
+    #[test]
+    fn the_docks_icon_bounces_when_it_changes() {
+        use gpui_kit::{Styled as _, VisualTestContext};
+        use std::{cell::Cell, rc::Rc, time::Duration};
+
+        fn top(cx: &mut VisualTestContext) -> f32 {
+            let red = Some(gpui_kit::rgb(0xff0000).into());
+            cx.update(|window, _| {
+                (window.painted_quads().iter())
+                    .find(|quad| quad.background.as_solid() == red)
+                    .expect("the picture")
+                    .bounds
+                    .origin
+                    .y
+                    .0
+            })
+        }
+
+        for reduced in [false, true] {
+            let name = Rc::new(Cell::new("cobalt"));
+            let held = name.clone();
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let picture = div().size_full().bg(gpui_kit::rgb(0xff0000));
+                DockPreview::new(picture)
+                    .named(held.get())
+                    .into_any_element()
+            });
+            cx.update(|_, cx| cx.set_reduce_motion(reduced));
+            after(Duration::from_millis(1000), cx);
+            let still = top(cx);
+            name.set("ink");
+            cx.update(|window, _| window.refresh());
+            after(Duration::from_millis(16), cx);
+            after(Duration::from_millis(180), cx);
+            let up = top(cx);
+            after(Duration::from_millis(1000), cx);
+            assert_eq!(top(cx), still);
+            if reduced {
+                assert_eq!(up, still);
+            } else {
+                assert!(up < still - 10., "{up} from {still}");
+            }
+        }
     }
 }

@@ -55,52 +55,37 @@ Automations are left out, as they are being moved to main's newer ones.
 ## Pages, canvases and files
 
 - A page's comment opened from its chip does nothing where what it is on is gone from the page.
-- A canvas's comment is never marked as on an earlier version.
-- The pin of a canvas's comment already sent does nothing.
-- A canvas of boards forgets how it was shown as it closes, or as its version changes.
-- Its keys (V, H, U, !, ), +, −) work only with the focus in the boards.
 - A file that can't be shown offers only Try again, even one too large, never its own app.
 - ⌘F with the focus beside a document's page, not in it (to check).
 - Saving and downloading a whole version of an artifact, and a comment on part of a canvas's document.
 
 ## Home, the board, the edge and the finder
 
-- The idea over Home's composer turns while the person is in it, and changes at once where Electron's glides.
-- A chat opened again doesn't take the keys (to check).
-- A project tab's dot and Home's count stay lit after Merge until the runtime answers (to check).
-- The finder ranks on the window's own thread, so a large catalog may hold up what is typed (to check).
+- The words of the idea over Home's composer fade in and out as they change; Electron's blur too, which GPUI has none of
+  for a part.
 
 ## Settings and setting up
 
 - New project can be changed while it is being made; and after Add on a repository found here, the keys go nowhere.
-- Manage workspaces: Escape on a connection being edited closes the whole dialog; Undo stays after it can't; typing while a
-  host is checked doesn't call the check off.
 - Connect a workspace: one page takes another's place at once, where Electron's morphs.
 - In a window on another computer's workspace, a project's repositories say "this Mac".
 - Push to… is offered where an older workspace can't publish.
-- Behind the accounts flag: Pair a phone never says it reaches from anywhere, Connect a workspace says it does with accounts
-  off, and a picture that can't be read says nothing.
-- Whether a call may be made here is asked only of the workspace's version (`Calls::can_call`), not of what it says this
-  connection may call; the finder never offers Allow on a workspace paired over HTTPS.
-- An other tool's panel opened at the foot of New project isn't brought into view.
-- The welcome's scenes are there at once, not drawn.
+- Behind the accounts flag: a picture chosen for the account that can't be read says nothing.
+- The welcome's scenes are uncovered without the pencil sketch traced under them first.
 
 ## Names cut short
 
 The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them: the
 run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code names; a
-server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; a workspace, its host and its
-projects in Manage workspaces; and the workspace leading the bar.
+server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; and the workspace leading the bar.
 
 ## What a browser gives by itself
 
-- Menus and selects stay open as another app comes to the front.
 - Dragging a picture, a link or words out of a page into another app.
 - H.264 and AAC, so most .mp4 and .m4a files ([shell.md](shell.md)).
 - A proxy that signs in with the system's account, for reports and updates (to check).
 - On a Mac, a folder's picker is a window of its own, not a sheet, and doesn't follow an alias.
 - Spelling, underlined and corrected.
-- Rich text on the clipboard: copied words lose their bold, links, lists and tables where they are pasted.
 - Text or a link dragged in from another app.
 - On Linux, words selected are not the primary selection, and the middle button doesn't paste it.
 - The caret blinks at 500 ms whatever the system says; on Windows the middle button doesn't scroll (both to check).

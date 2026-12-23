@@ -271,6 +271,26 @@ fn alignment_overflows(
     [main, other]
 }
 
+/// Shuts what is open as its window leaves the front, another app or window having come to it, as a browser's page loses
+/// its focus: for a menu or a select, which hold the keys and the pointer while they are open. Held for as long.
+pub(super) fn leaves<T: 'static>(
+    kept: &Entity<T>,
+    changer: &Changer,
+    window: &mut Window,
+    cx: &mut App,
+) -> Subscription {
+    let changer = changer.clone();
+    kept.update(cx, |_, cx| {
+        cx.observe_window_activation(window, move |_, window, cx| {
+            if !window.is_window_active() {
+                let changer = changer.clone();
+                // Apart, as what it changes may be drawn from what hears this.
+                window.defer(cx, move |window, cx| changer.change(false, window, cx));
+            }
+        })
+    })
+}
+
 #[cfg(test)]
 fn place(
     anchor: Rect,

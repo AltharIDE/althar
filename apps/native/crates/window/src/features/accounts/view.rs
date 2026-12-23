@@ -76,6 +76,11 @@ fn step_of(step: Step) -> AccountSignInStep {
     }
 }
 
+/// `copilot-direct` signs in inside Althar: what it does while it checks is connect to GitHub.
+fn checking_of(agent_id: &str) -> Option<&'static str> {
+    (agent_id == "copilot-direct").then(|| words().app.settings.agent_accounts.connecting_git_hub)
+}
+
 type Act = fn(&Rc<AccountSignIn>);
 type Say = fn(&Rc<AccountSignIn>, &str);
 
@@ -136,10 +141,10 @@ pub fn agent_sign_in(
         move |words: SharedString, _: &mut Window, _: &mut App| say(&model, &words)
     };
     let going = model.clone();
-    let said = &words().app.settings.agent_accounts;
-    let mut sheet = Sheet::new(id, props).folder_words(said.folder_on(home));
-    if agent.id == "copilot-direct" {
-        sheet = sheet.checking_words(said.connecting_git_hub);
+    let folder = words().app.settings.agent_accounts.folder_on(home);
+    let mut sheet = Sheet::new(id, props).folder_words(folder);
+    if let Some(said) = checking_of(&agent.id) {
+        sheet = sheet.checking_said(said);
     }
     Some(
         sheet
@@ -163,4 +168,16 @@ pub fn agent_sign_in(
             .on_done(say(|model, name| model.done(name)))
             .on_cancel(act(|model| model.cancel())),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checking_of;
+
+    #[test]
+    fn copilot_in_althar_says_it_is_connecting_to_github() {
+        assert_eq!(checking_of("copilot-direct"), Some("Connecting to GitHub…"));
+        assert_eq!(checking_of("copilot"), None);
+        assert_eq!(checking_of("codex"), None);
+    }
 }
