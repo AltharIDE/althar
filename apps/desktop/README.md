@@ -201,6 +201,8 @@ The app is packaged for macOS on Apple silicon and on Intel, x86_64 Linux and x6
 5. Publish the draft. Then the updater and the site's Download see it. A patch to an older line, once a newer one is out, is drafted as not the latest: publish it with "Set as the latest release" unticked, so they stay on the newest line.
 6. For a new minor or major, cut its release branch at the tag through the cascade: `gh workflow run cascade.yml -f cut=release/0.11 -f at=v0.11.0` ([Release branches](../../DEVELOPMENT.md#release-branches)).
 
+From the version `apps/native/release.json` names on, the same workflow releases the native app in this one's place ([How the release is turned on](../../docs/plans/native.md#how-the-release-is-turned-on)); it names none yet.
+
 Run by hand (Actions → release → Run workflow, on main, or on the release branch for a patch), it makes the same draft without a tag; publishing it makes the tag. Run again, a release's run brings its draft up to date, and never touches a published release. Where notarizing fails, the run's `notary-logs` artifact names each file Apple found wrong.
 
 #### The release environment (once)
