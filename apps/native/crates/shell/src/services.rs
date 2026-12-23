@@ -26,6 +26,7 @@ use crate::diagnostics::crashes;
 use crate::diagnostics::launch::Launch;
 use crate::diagnostics::logs::{Field, MainLog, node_arch, os_release};
 use crate::diagnostics::posthog::Target;
+use crate::diagnostics::processes;
 use crate::diagnostics::usage::{AppFacts, Usage};
 use crate::preferences::login::{opened_at_login, start_at_login};
 use crate::preferences::{AppPreferences, Preferences};
@@ -298,6 +299,11 @@ impl Services {
                 .unwrap_or_default(),
         });
         crashes::start(crash_reports.clone(), crash_dumps, (options.profile)());
+        let quitting: Arc<AtomicBool> = Arc::default();
+        processes::watch(log.clone(), crash_reports.clone(), {
+            let quitting = quitting.clone();
+            move || quitting.load(Ordering::Relaxed)
+        });
         let launch = {
             let runtime = runtime.clone();
             Launch::start(log.clone(), options.started, move || {
@@ -308,7 +314,7 @@ impl Services {
         };
         let updates = {
             let changed = options.update_changed.clone();
-            let launch = launch.clone();
+            let (launch, timed) = (launch.clone(), launch.clone());
             let log = log.clone();
             let ready = AtomicBool::new(false);
             Updates::start(
@@ -325,6 +331,7 @@ impl Services {
                     }
                 },
                 move || launch.wait_drawn(),
+                move |stage, took| timed.mark(stage, took, None),
             )
         };
         let hooks = Arc::new(Told {
@@ -386,7 +393,7 @@ impl Services {
             is_online: Arc::new(AtomicBool::new(true)),
             online_changed: options.online_changed.clone(),
             watching: Arc::default(),
-            quitting: Arc::default(),
+            quitting,
         })
     }
 
@@ -448,6 +455,7 @@ impl Services {
     pub fn heard(&self, event: &RuntimeEvent) {
         match event {
             RuntimeEvent::Started { pid, .. } => {
+                self.launch.mark("runtime-start", None, None);
                 self.log.info("Runtime started", &[("pid", (*pid).into())]);
                 self.watch_attention();
             }

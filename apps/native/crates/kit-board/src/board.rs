@@ -6,7 +6,8 @@
 //! empty box's words ([`board_empty`]) are here too; its list of rows is [`crate::board_list`].
 //!
 //! The board measures its width as it is drawn and makes its rails from the next frame. Its cards' moves between
-//! places and lanes (ListMotion) aren't drawn; its columns ease to their new widths. A rail's name runs down it
+//! places and lanes (`ListMotion`) are drawn where it is told what they stand on ([`Board::version`]); its columns ease
+//! to their new widths. A rail's name runs down it
 //! on the web (`writing-mode: vertical-rl`), which the engine doesn't draw. The fold in a lane's head and the one on its
 //! rail have one focus, so it goes with the lane as it folds or opens; where the board does either by itself from under
 //! the focus, the fold takes it.
@@ -18,7 +19,11 @@ use althar_kit::{
     css::{El, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::BoardLane},
-    motion::{Timing, mix, now, reduced_motion},
+    motion::{
+        Timing,
+        list_motion::{Options as MotionOptions, Version, list_motion},
+        mix, now, reduced_motion,
+    },
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, LiveDot, Menu, MenuRadioGroup,
         MenuRadioItem, Placement, Pressable, Provide, provided,
@@ -225,6 +230,7 @@ pub struct Board {
     on_folds_change: Option<OnFolds>,
     narrowest: f32,
     on_pointer_lane: Option<Point>,
+    version: Option<Vec<(BoardLane, Vec<SharedString>)>>,
 }
 
 impl Board {
@@ -245,7 +251,16 @@ impl Board {
             on_folds_change: None,
             narrowest: NARROWEST,
             on_pointer_lane: None,
+            version: None,
         }
+    }
+
+    /// What its cards' places stand on, the web's `version`: their keys, lane by lane (the line up next's among Up
+    /// next's). With it, a card keyed as it is (`moves`) slides to its new place, travels to another lane, comes in and
+    /// fades out; without it, they are where they are laid out.
+    pub fn version(mut self, version: Vec<(BoardLane, Vec<SharedString>)>) -> Board {
+        self.version = Some(version);
+        self
     }
 
     /// The lanes the person collapsed and opened, where the caller keeps them.
@@ -361,6 +376,35 @@ impl RenderOnce for Board {
             ) as Point
         });
         let out = point.clone();
+        // A lane folding or opening moves what is beside it: the rails are part of what its cards' places stand on.
+        let lists = self.version.map(|lanes| {
+            // A lane that is a rail draws none of its cards: they aren't there to move, and come in as it opens.
+            let mut version: Version = lanes
+                .into_iter()
+                .filter(|(lane, _)| !rails.contains(lane))
+                .map(|(lane, keys)| (format!("{lane:?}").into(), keys))
+                .collect();
+            let rails = rails
+                .iter()
+                .map(|lane| format!("{lane:?}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            version.push((format!("rails:{rails}").into(), Vec::new()));
+            let options = MotionOptions {
+                steady: true,
+                // Not measured yet, its rails are still to be made: the web makes them before it first paints, so
+                // nothing moves from where the first draw stood.
+                still: width <= 0.,
+                ..MotionOptions::default()
+            };
+            Rc::new(list_motion(
+                (self.id.clone(), "moves"),
+                version,
+                options,
+                window,
+                cx,
+            ))
+        });
         let folding = Rc::new(Folding { rails, fold, point });
         // Its width, measured as it is drawn: a new one draws it again where it changes its rails.
         let measure = {
@@ -378,7 +422,7 @@ impl RenderOnce for Board {
             .absolute()
             .size_full()
         };
-        el(&BOARD, "board")
+        let board = el(&BOARD, "board")
             .tag("section")
             .when(!self.lanes.is_empty(), |board| {
                 board.style("grid-template-columns", columns)
@@ -397,11 +441,18 @@ impl RenderOnce for Board {
                 }))
             .observed()
             .children(self.children.into_iter().map(|child| {
-                El::new()
-                    .style("display", "contents")
-                    .element(Provide::new(folding.clone(), child))
+                let child = Provide::new(folding.clone(), child).into_any_element();
+                let child = match &lists {
+                    Some(lists) => Provide::new(lists.clone(), child).into_any_element(),
+                    None => child,
+                };
+                El::new().style("display", "contents").element(child)
             }))
-            .element(measure)
+            .element(measure);
+        match lists {
+            Some(lists) => lists.root(board).into_any_element(),
+            None => board.into_any_element(),
+        }
     }
 }
 
@@ -1236,7 +1287,8 @@ mod tests {
     // about where the focus ends, which the native board doesn't move yet (the module's note).
 
     // Skipped: "reads nothing of the page drawn again with it as it was, and moves its cards once it changes" spies
-    // on `querySelectorAll('[data-move]')`; the native board doesn't draw its cards' moves (ListMotion).
+    // on `querySelectorAll('[data-move]')`; natively the version is compared before anything is moved (`list_motion`'s
+    // own tests).
 
     // --- a lane holding two things ---
 

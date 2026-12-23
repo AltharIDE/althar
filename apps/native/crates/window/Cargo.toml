@@ -106,6 +106,8 @@ test-hooks = ["views", "gpui-kit/driver"]
 # module once it compiles, passes clippy and its tests. Nothing is ever left behind one (PORTING.md).
 
 [dev-dependencies]
+# A program of the test's own, in a folder of its own.
+tempfile = "=3.27.0"
 # A workspace's calls answered as the test says.
 althar-client = { path = "../client", features = ["testing"] }
 # The view models' tests stand on the store's own: a workspace in small, and a clock they step.

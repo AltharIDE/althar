@@ -769,6 +769,8 @@ impl Lightbox {
                     "end" if several => count - 1,
                     _ => return,
                 };
+                // Its own, so nothing scrolls by it.
+                window.prevent_default();
                 go(to, window, cx);
             }
         };

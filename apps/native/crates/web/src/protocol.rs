@@ -127,6 +127,10 @@ pub enum ToHelper {
         page: PageId,
         working: bool,
     },
+    /// Forgets the names and passwords the page's profile gave sites that asked for them (HTTP authentication).
+    ForgetSignIns {
+        page: PageId,
+    },
     /// `back`, `forward`, `reload` or `stop`.
     Move {
         page: PageId,
@@ -233,6 +237,16 @@ pub enum ToHelper {
         /// The body as base64.
         #[serde(default)]
         body: String,
+        /// How long the body is, where only its start came with this: the helper asks for the rest as the page reads it
+        /// ([`FromHelper::More`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<u64>,
+    },
+    /// The next of a body whose start was given, as base64: none where it stopped coming.
+    Rest {
+        request: u64,
+        #[serde(default)]
+        body: String,
     },
     /// What the person chose in the system's picker for the page's [`FromHelper::Choose`]: none is cancelled.
     Chosen {
@@ -335,6 +349,9 @@ pub enum FromHelper {
     Asked {
         page: PageId,
         what: String,
+        /// The host of the page or frame that asked.
+        #[serde(default)]
+        host: String,
     },
     /// The page asks for files (`<input type=file>`, `showOpenFilePicker`): `mode` is `open`, `openMultiple`, `folder`
     /// or `save`. The window shows the system's picker and answers with [`ToHelper::Chosen`].
@@ -354,6 +371,16 @@ pub enum FromHelper {
         /// The part of the file it asks for (its `Range` header), where it asks for one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<String>,
+    },
+    /// The page has read what came of an answer whose length said there was more, and wants the next of it, from `at` in
+    /// it: the window answers with [`ToHelper::Rest`]. It says the request again, so nothing is kept for one.
+    More {
+        page: PageId,
+        request: u64,
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<String>,
+        at: u64,
     },
     /// A request the page made that was refused, and why (blocked, not allowed).
     Refused {

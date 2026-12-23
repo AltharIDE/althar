@@ -64,7 +64,8 @@ libc = "=0.2.192"
 ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
 # The window manager's frame taken off where GPUI leaves it (chrome.rs), and the window's picture (picture.rs), in the
 # lock as GPUI's X11 platform has it.
-x11rb = { version = "=0.13.2", default-features = false }
+# And its monitors (screens.rs).
+x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
 
 # The system's own handle of the window (chrome.rs, picture.rs), in the lock as GPUI's platforms have it.
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
@@ -135,3 +136,5 @@ test-hooks = [
 # The app's own tests: the window's drafts on the store's test runtime.
 [dev-dependencies]
 althar-store = { path = "../store", features = ["testing"] }
+# A log's folder of a test's own.
+tempfile = "=3.27.0"
