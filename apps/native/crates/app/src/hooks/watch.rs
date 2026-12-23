@@ -3,8 +3,9 @@
 //! frame, the last picture put on the Dock, the window's clock, a finished card grown, and a panic.
 //!
 //! What animates is read off the window's own pixels, taken about thirty times a second: a change on its own is what
-//! ticks (a clock's second), and two within [`BURST`] is something moving, whatever moves it (an element's animation, a
-//! loop the scene runs alone, a colour fading).
+//! ticks (a clock's second), and two within [`BURST`] in one place is something moving, whatever moves it (an element's
+//! animation, a loop the scene runs alone, a colour fading): what moves changes where it was as well as where it is, and
+//! two clocks that tick a moment apart are each in a place of their own.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,7 +19,7 @@ use gpui_kit::{AnyWindowHandle, AsyncApp, Window};
 use image::RgbaImage;
 use serde_json::{Value, json};
 
-/// Changes closer than this are one movement, not two things that each changed once.
+/// Changes of one place closer than this are one movement, not two things that each changed once.
 const BURST: Duration = Duration::from_millis(200);
 /// How often the window's pixels are taken.
 const EVERY: Duration = Duration::from_millis(30);
@@ -50,11 +51,17 @@ fn differ(before: &RgbaImage, after: &RgbaImage, area: Area, but: Option<Area>) 
     found
 }
 
+/// Whether two boxes share a pixel, or stand against each other.
+fn meet(one: Area, other: Area) -> bool {
+    one[0] <= other[2] && other[0] <= one[2] && one[1] <= other[3] && other[1] <= one[3]
+}
+
 /// The pictures taken of a window, and the movements seen in them.
 #[derive(Default)]
 struct Watched {
     last: Option<RgbaImage>,
-    changed: Option<(Instant, Area)>,
+    /// What changed within the last [`BURST`].
+    changed: Vec<(Instant, Area)>,
     /// Whether the movement under way has been said.
     said: bool,
     captures: u32,
@@ -69,19 +76,25 @@ impl Watched {
             && let Some(found) = differ(last, &picture, area, but)
         {
             self.changes += 1;
-            match self.changed {
-                Some((before, _)) if at.duration_since(before) < BURST => {
+            (self.changed).retain(|(before, _)| at.duration_since(*before) < BURST);
+            match self.changed.iter().rfind(|(_, was)| meet(*was, found)) {
+                Some((before, was)) => {
                     if !self.said {
+                        let area = |[left, top, right, bottom]: Area| {
+                            format!("x {left}..{right}, y {top}..{bottom}")
+                        };
                         self.animations.push(format!(
-                            "pixels kept changing in x {}..{}, y {}..{}",
-                            found[0], found[2], found[1], found[3]
+                            "pixels kept changing in {}, {} ms after {}",
+                            area(found),
+                            at.duration_since(*before).as_millis(),
+                            area(*was)
                         ));
                         self.said = true;
                     }
                 }
-                _ => self.said = false,
+                None => self.said = false,
             }
-            self.changed = Some((at, found));
+            self.changed.push((at, found));
         }
         self.last = Some(picture);
     }
@@ -463,5 +476,25 @@ mod tests {
         took(&mut watched, 4, 1090);
         assert_eq!(watched.animations.len(), 1);
         assert_eq!(watched.changes, 4);
+    }
+
+    #[test]
+    fn two_clocks_a_moment_apart_are_no_animation_and_what_moves_beside_one_is() {
+        let start = Instant::now();
+        let heard = |lit: &[&[u32]]| {
+            let mut watched = Watched::default();
+            for (at, lit) in (0..).zip(lit) {
+                let mut picture = RgbaImage::new(8, 8);
+                for x in *lit {
+                    picture.put_pixel(*x, 2, Rgba([255, 0, 0, 255]));
+                }
+                let at = start + Duration::from_millis(at * 90);
+                watched.took(picture, at, [0, 0, 8, 8], None);
+            }
+            watched.animations.len()
+        };
+        assert_eq!(heard(&[&[], &[0], &[0, 6]]), 0);
+        // One blinks, and a clock ticks between.
+        assert_eq!(heard(&[&[], &[0], &[0, 6], &[6]]), 1);
     }
 }
