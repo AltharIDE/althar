@@ -706,6 +706,7 @@ pub(crate) fn with_spans(dom: &[observe::Dom]) -> Vec<observe::Dom> {
                 spans: Vec::new(),
                 style: Vec::new(),
                 computed: element.computed.clone(),
+                over: false,
             });
         }
     }
@@ -759,6 +760,7 @@ mod tests {
             spans: Vec::new(),
             style: Vec::new(),
             computed: Vec::new(),
+            over: false,
         }
     }
 

@@ -829,7 +829,10 @@ const open = async (context: BrowserContext, variants: readonly string[], clock 
   await page.addInitScript(holdFocusForScript)
   // A story that rolls a die rolls the same each time, as native's does, or no two captures of it agree.
   await page.addInitScript(() => {
-    if (new URLSearchParams(location.search).get('id')?.endsWith('--rolling')) Math.random = () => 0
+    const story = new URLSearchParams(location.search).get('id') ?? ''
+    if (story.endsWith('--rolling')) Math.random = () => 0
+    // Words that come by chance come in even bursts, and never stall.
+    if (story === 'thread-reasoning--thinking-then-folding' || story.startsWith('thread-task-thread--')) Math.random = () => 0.5
   })
   await page.addInitScript(seedFields)
   const cdp = await context.newCDPSession(page)

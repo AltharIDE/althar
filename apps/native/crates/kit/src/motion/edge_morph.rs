@@ -13,7 +13,9 @@
 //!   What goes fades out at once, from the still copy its [`Edge::ghost`] gives (`data-m-ghost`), what moved on hidden
 //!   in it (the copy is told which keys are still here).
 //! - [`Edge::other`]: whatever else floats there and stays (the run chip, the goal) glides to where the change put it,
-//!   rather than jumping.
+//!   rather than jumping. Where the edge is one place's and what changes shape on it another's, the place draws it
+//!   through [`edge_held`] and gives itself to what it holds ([`Edge::held`]): a change of any [`edge_morph`] in it is
+//!   then the edge's too.
 //!
 //! A change is a frame whose `shape` differs from the last ([`edge_morph`]): the web reads the edge as the change is
 //! asked for and plays it once it is drawn, once a change however many pills on it change (`shootEdgeOnce`); here the
@@ -33,6 +35,11 @@ use gpui_kit::{
     ElementId, Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
     Pixels, Point, Refineable, SharedString, Style, StyleRefinement, Styled, Window, div, point,
     px, size, transparent_black,
+};
+
+use crate::{
+    observe::gliding,
+    primitives::{Provide, provided},
 };
 
 use super::{ENTER, EXIT, MOVE, Moved, Transform, mix, moved, reduced_motion};
@@ -98,12 +105,82 @@ struct State {
     reduced: bool,
     /// The shot of the frame before, while a change is under way this frame.
     change: Option<Shot>,
+    /// The shot of the frame before, for a change told by something it holds ([`edge_held`]).
+    before: Shot,
     /// Where everything stands as this frame draws it, the shot of the next change.
     now: Shot,
     glides: HashMap<SharedString, Glide>,
     reshapes: HashMap<SharedString, Reshape>,
     fading_in: Rc<RefCell<HashMap<SharedString, Instant>>>,
     fading_out: Vec<(Ghost, Bounds<Pixels>, HashSet<SharedString>, Instant)>,
+}
+
+impl State {
+    /// A change from where `shot` saw everything: turned back mid-way, from where it is drawn; the copies laid down
+    /// cleared.
+    fn change(&mut self, shot: Shot) {
+        self.glides.clear();
+        self.reshapes.clear();
+        self.fading_out.clear();
+        self.change = Some(shot);
+    }
+
+    /// Puts away what has faded in.
+    fn settle(&mut self, now: Instant) {
+        let delay = if self.reduced {
+            Duration::ZERO
+        } else {
+            FRESH_AFTER
+        };
+        self.fading_in.borrow_mut().retain(|_, since| {
+            !ENTER.done(now.saturating_duration_since(*since).saturating_sub(delay))
+        });
+    }
+}
+
+/// The edge what is being made stands on, and which of what floats there it is ([`Edge::held`]).
+struct Holding {
+    state: Entity<State>,
+    key: SharedString,
+}
+
+/// An edge whose shape is that of what it holds: it changes in the frame an [`edge_morph`] in it does.
+pub fn edge_held(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Edge {
+    let state = window.use_keyed_state(id.into(), cx, |_, _| State::default());
+    let reduced = reduced_motion(cx);
+    let now = cx.background_executor().now();
+    state.update(cx, |state, _| {
+        state.reduced = reduced;
+        state.before = std::mem::take(&mut state.now);
+        state.change = None;
+        state.settle(now);
+    });
+    Edge::of(state, now, cx)
+}
+
+/// The edge that holds what is being made, if one does: what only its shape now has fades in through it, and what goes
+/// leaves its copy to it.
+pub fn edge_around(cx: &mut App) -> Option<Edge> {
+    let holding = provided::<Holding>()?;
+    let now = cx.background_executor().now();
+    Some(Edge::of(holding.state.clone(), now, cx))
+}
+
+/// Tells the edge that holds what is being made that it changed shape this frame. What changed is another thing than
+/// it was, as the web's pill and card are: it doesn't glide itself.
+fn tell_around(cx: &mut App) {
+    let Some(holding) = provided::<Holding>() else {
+        return;
+    };
+    holding.state.update(cx, |state, _| {
+        if state.change.is_none() {
+            let before = std::mem::take(&mut state.before);
+            state.change(before);
+        }
+        if let Some(shot) = &mut state.change {
+            shot.others.remove(&holding.key);
+        }
+    });
 }
 
 /// The edge as a place draws it this frame. See the module.
@@ -128,40 +205,51 @@ pub fn edge_morph(
     let reduced = reduced_motion(cx);
     let shape = shape.into();
     let state = window.use_keyed_state(id.into(), cx, |_, _| State::default());
-    let (shot, fading_in) = state.update(cx, |state, _| {
+    let changed = state.update(cx, |state, _| {
         state.reduced = reduced;
         let was = state.shape.replace(shape.clone());
         let shot = std::mem::take(&mut state.now);
         state.change = None;
         if was.is_some_and(|was| was != shape) {
-            // Turned back mid-way: from where it is drawn; the copies laid down cleared.
-            state.glides.clear();
-            state.reshapes.clear();
-            state.fading_out.clear();
-            state.change = Some(shot);
+            state.change(shot);
         }
-        let delay = if reduced { Duration::ZERO } else { FRESH_AFTER };
-        state.fading_in.borrow_mut().retain(|_, since| {
-            !ENTER.done(now.saturating_duration_since(*since).saturating_sub(delay))
-        });
-        let shot = state.change.as_ref().map(|shot| {
-            Rc::new((
-                shot.pieces.keys().cloned().collect(),
-                shot.surfaces.keys().cloned().collect(),
-            ))
-        });
-        (shot, state.fading_in.clone())
+        state.settle(now);
+        state.change.is_some()
     });
-    Edge {
-        state,
-        shot,
-        fading_in,
-        reduced,
-        now,
+    if changed {
+        tell_around(cx);
     }
+    Edge::of(state, now, cx)
 }
 
 impl Edge {
+    fn of(state: Entity<State>, now: Instant, cx: &App) -> Edge {
+        let read = state.read(cx);
+        Edge {
+            shot: read.change.as_ref().map(|shot| {
+                Rc::new((
+                    shot.pieces.keys().cloned().collect(),
+                    shot.surfaces.keys().cloned().collect(),
+                ))
+            }),
+            fading_in: read.fading_in.clone(),
+            reduced: read.reduced,
+            state,
+            now,
+        }
+    }
+
+    /// One of what floats on an edge that changes as what it holds does ([`edge_held`]): it glides to where a change
+    /// of another put it, and a change of its own is the edge's.
+    pub fn held(&self, key: impl Into<SharedString>, child: impl IntoElement) -> Glider {
+        let key = key.into();
+        let holding = Rc::new(Holding {
+            state: self.state.clone(),
+            key: key.clone(),
+        });
+        self.other(key, Provide::new(holding, child))
+    }
+
     /// Its opacity, for what fades in: what has no match, as the change is drawn, and what is fading in already.
     fn fade(&self, key: &SharedString, comes: bool) -> f32 {
         let mut fading = self.fading_in.borrow_mut();
@@ -203,6 +291,7 @@ impl Edge {
             },
             child: Some(faded(child, opacity)),
             fading: opacity < 1.,
+            read: 1.,
         }
     }
 
@@ -214,6 +303,7 @@ impl Edge {
             kind: Kind::Other,
             child: Some(child.into_any_element()),
             fading: false,
+            read: 1.,
         }
     }
 
@@ -256,6 +346,7 @@ impl Edge {
             kind: Kind::Ghost(Rc::new(copy)),
             child: Some(child.into_any_element()),
             fading: false,
+            read: 1.,
         }
     }
 
@@ -336,6 +427,17 @@ pub struct Glider {
     kind: Kind,
     child: Option<AnyElement>,
     fading: bool,
+    /// At what share of the size it is drawn its text is read at the next change ([`Glider::read_at`]).
+    read: f32,
+}
+
+impl Glider {
+    /// Its text is read at `share` of the size it is drawn at, as the web reads words: by the height of their line over
+    /// that height in whole pixels.
+    pub fn read_at(mut self, share: f32) -> Glider {
+        self.read = share;
+        self
+    }
 }
 
 pub struct Glided {
@@ -389,6 +491,8 @@ impl Element for Glider {
                 Kind::Other => {
                     if let Some(was) = state.change.as_ref().and_then(|shot| shot.others.get(&key))
                         && travel
+                        && !was.is_empty()
+                        && !bounds.is_empty()
                     {
                         let by = was.origin - bounds.origin;
                         if by.x.abs() >= px(0.5) || by.y.abs() >= px(0.5) {
@@ -435,7 +539,7 @@ impl Element for Glider {
                         key.clone(),
                         PieceWas {
                             shown: drawn(bounds, by, scale, origin),
-                            font: font * scale,
+                            font: font * scale * self.read,
                             center: *center,
                         },
                     );
@@ -454,7 +558,7 @@ impl Element for Glider {
         let child = self.child.as_mut().expect("drawn once");
         window.with_element_offset(whole, |window| {
             Moved::painted(scale, rest, about, window, |window| {
-                child.prepaint(window, cx)
+                gliding(by, scale, None, || child.prepaint(window, cx))
             })
         });
         Glided {
@@ -1027,5 +1131,72 @@ mod tests {
         // With reduced motion, at once.
         assert!(at(100, true) > 0.);
         assert_eq!(at(200, true), 1.);
+    }
+
+    /// A chip on an edge of a place's own, over one that opens on an edge of its own inside it.
+    struct Floats {
+        open: bool,
+        seen: Seen,
+    }
+
+    #[derive(gpui_kit::IntoElement)]
+    struct Pill(bool, Seen);
+
+    impl gpui_kit::RenderOnce for Pill {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            let edge = edge_morph("pill", if self.0 { "card" } else { "pill" }, window, cx);
+            assert!(edge_around(cx).is_some());
+            edge.scope(
+                div()
+                    .w(px(100.))
+                    .h(px(if self.0 { 90. } else { 30. }))
+                    .child(noted(&self.1, "pill")),
+            )
+        }
+    }
+
+    impl Render for Floats {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let edge = edge_held("floats", window, cx);
+            let chip = div()
+                .w(px(100.))
+                .h(px(30.))
+                .child(noted(&self.seen, "chip"));
+            edge.scope(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .child(edge.held("chip", chip))
+                    .child(edge.held("pill", Pill(self.open, self.seen.clone()))),
+            )
+        }
+    }
+
+    #[test]
+    fn what_else_floats_there_glides_as_one_of_them_opens_and_that_one_does_not() {
+        let app = Box::leak(Box::new(TestAppContext::build(
+            TestDispatcher::new(0),
+            None,
+        )));
+        let seen: Seen = Rc::default();
+        let (view, cx) = app.add_window_view(|_, _| Floats {
+            open: false,
+            seen: seen.clone(),
+        });
+        cx.simulate_resize(size(px(800.), px(600.)));
+        frame(cx);
+        let top = |key: &'static str| seen.borrow()[key].top();
+        assert_eq!((top("chip"), top("pill")), (px(540.), px(570.)));
+        cx.update(|_, cx| view.update(cx, |it, _| it.open = true));
+        frame(cx);
+        assert_eq!((top("chip"), top("pill")), (px(540.), px(510.)));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        frame(cx);
+        assert!(top("chip") < px(540.) && top("chip") > px(480.));
+        cx.executor().advance_clock(Duration::from_millis(500));
+        frame(cx);
+        assert_eq!((top("chip"), top("pill")), (px(480.), px(510.)));
     }
 }

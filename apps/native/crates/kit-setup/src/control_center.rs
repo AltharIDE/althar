@@ -247,7 +247,10 @@ impl RenderOnce for ControlCenter {
         // `.panel`'s own `open`: from a point 24px in from its right edge, 6px above its place.
         let popover = self.popover.width(width).entrance(24., -6.);
         el(&STYLES, "panel").styling(popover.child(Provide::new(opened, {
-            let mut fit = el(&STYLES, "fit");
+            // Named as the web's motion names it, by its class: its height glides to what the panel holds.
+            let mut fit = el(&STYLES, "fit")
+                .on(div().id(sub(&self.id, "fit-box")))
+                .finish(|fit| fit.part("fit").into_any_element());
             if let Some(height) = height {
                 fit = fit.style("height", format!("{height}px"));
             }
