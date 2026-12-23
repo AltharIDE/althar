@@ -804,6 +804,11 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
     inline.into_any_element()
 }
 
+/// The place of an element of the engine's that what is being laid out is drawn in, for what records itself without it.
+pub(crate) fn within() -> Option<crate::observe::Place> {
+    ABOVE.with_borrow(|above| (above.last()).map(|above| place_of(&above.tree, above.slot)))
+}
+
 /// A place in a tree, as what is recorded of a frame names it.
 fn place_of(tree: &Rc<Tree>, node: u32) -> crate::observe::Place {
     (tree.id.0, node)
@@ -1882,7 +1887,28 @@ impl Build {
             let pseudos = [pseudo("before"), pseudo("after")];
             self.styles.push(css);
             self.pseudos.push(pseudos);
+            if self.styles[at].weight.is_none()
+                && matches!(&*self.tree.node(node).tag, "b" | "strong")
+            {
+                let around = self.weight_around(at, window);
+                Rc::make_mut(&mut self.styles[at]).weight = Some(bolder(around));
+            }
         }
+    }
+
+    /// The weight the words around the part `at` are set in.
+    fn weight_around(&self, at: usize, window: &Window) -> f32 {
+        let mut node = self.tree.node(self.parts[at].node).parent;
+        while let Some(own) = node {
+            let Some(part) = self.parts[..at].iter().position(|part| part.node == own) else {
+                break;
+            };
+            if let Some(weight) = self.styles[part].weight {
+                return weight;
+            }
+            node = self.tree.node(own).parent;
+        }
+        window.text_style().font_weight.0
     }
 
     /// Puts each part in the states forced on it as an element (the gallery's `States` cells).
@@ -1918,7 +1944,7 @@ impl Build {
     /// The pointer, for `:hover` and `:active`. And the focus, wherever it is under the part, in a component the
     /// engine didn't make too ([`Scoped`]): for `:focus-within`; for `:focus` and `:focus-visible` of a part that
     /// stands for a control a foreign element draws inside it (`El::new().tag("textarea").element(field)`: an
-    /// `input`, a `textarea`, a `select`), so `.box:has(textarea:focus)` holds while the field has the focus; and
+    /// `input`, a `textarea`, a `select`) or is drawn as a component ([`El::styling`]), so `.box:has(textarea:focus)` holds while the field has the focus; and
     /// for the same three of a foreign element itself, which a selector reaches from an element around it
     /// (`.pickable:has(:focus-visible)`). A part is followed by its id, or the one above it.
     fn follow(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -1966,8 +1992,10 @@ impl Build {
             }
             // What stands for a control drawn inside it has the focus while the control does; one that takes
             // text shows it however it came, as Chromium's `:focus-visible` does, another only from the keyboard.
-            // So has a link, whose host takes the focus itself.
-            let control = matches!(&*node.tag, "input" | "textarea" | "select" | "a");
+            // So has a link, whose host takes the focus itself, and what is drawn as a component ([`El::styling`]),
+            // which says none of its states.
+            let control = matches!(&*node.tag, "input" | "textarea" | "select" | "a")
+                || matches!(part.host, Host::Styled(_));
             let followed = within | if control { focus } else { 0 };
             if asked & followed != 0 {
                 let (handle, holds) = kept(ElementId::from((key.clone(), "css-focus")), window, cx);
@@ -3490,7 +3518,20 @@ impl Build {
                 text,
                 spans: self.spans.split_off(spans_from),
                 style: node.inline.clone(),
+                over: self.pseudos[at].iter().flatten().any(|css| {
+                    css.position == Some(gpui_kit::Position::Absolute)
+                        && css.inset.iter().all(|len| matches!(len, Some(Len::Px(0.))))
+                }),
                 computed: vec![
+                    (
+                        "position".into(),
+                        match css.position {
+                            Some(gpui_kit::Position::Absolute) => "absolute",
+                            _ if css.extra.positioned == Some(true) => "relative",
+                            _ => "static",
+                        }
+                        .into(),
+                    ),
                     (
                         "text-align".into(),
                         match own.run.align.unwrap_or(TextAlign::Left) {
@@ -4311,6 +4352,16 @@ fn fits_alone(css: &Css, align: Option<TextAlign>) -> bool {
         && matches!(align, None | Some(TextAlign::Left))
 }
 
+/// `font-weight: bolder`, as a browser's own sheet sets `<b>` and `<strong>`: a step up from the words around them.
+fn bolder(around: f32) -> f32 {
+    match around {
+        ..350. => 400.,
+        350. ..550. => 700.,
+        550. ..900. => 900.,
+        _ => around,
+    }
+}
+
 /// Whether a box is no wider than a share of its block, whatever it holds: `max-width: 100%`.
 fn capped(css: &Css) -> bool {
     css.max_width
@@ -4396,6 +4447,10 @@ impl Dress<'_> {
             held,
         } = self;
         let mut part = css.apply_container(css.apply_item(css.apply_box(host, font)), font);
+        // `container-type`: its own width is worked out as if it held nothing.
+        if css.extra.container == Some(true) {
+            part.style().contain_inline_size = Some(true);
+        }
         let style = part.style();
         if let Some(now) = &look.spans {
             let own = spans(css, font);
@@ -7169,6 +7224,68 @@ mod tests {
         assert_eq!(f32::from(first.origin.y - before.bottom()), 12.);
     }
 
+    /// `<b>` is a step bolder than the words around it, as a browser has it, wherever its module says no weight.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_b_is_bolder_than_what_is_around_it() {
+        for (around, bold) in [("normal", "700"), ("550", "900"), ("700", "900")] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let line = |role: Role, name: &'static str, b: El| {
+                    El::new().child(
+                        El::new()
+                            .id(name)
+                            .on(div().id(name).role(role))
+                            .observed()
+                            .style("display", "inline-block")
+                            .style("font-weight", around)
+                            .child(b.tag("b").text("Sketch the settings")),
+                    )
+                };
+                El::new()
+                    .child(line(Role::Article, "plain", El::new()))
+                    .child(line(
+                        Role::Group,
+                        "said",
+                        El::new().style("font-weight", bold),
+                    ))
+                    .into_any_element()
+            });
+            let wide = |cx: &mut _, role| bounds_of(cx, role).size.width;
+            assert_eq!(wide(cx, Role::Article), wide(cx, Role::Group), "{around}");
+        }
+    }
+
+    /// A container takes no width from what it holds, so what holds it isn't widened by it (a task card's foot): it is as
+    /// wide as the room it is given.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_container_widens_nothing() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let words = |wide: &'static str| El::new().style("width", wide).style("height", "10px");
+            El::new()
+                .style("display", "flex")
+                .child(
+                    El::new()
+                        .on(div().id("card").role(Role::Article))
+                        .observed()
+                        .child(words("60px"))
+                        .child(
+                            El::new()
+                                .id("foot")
+                                .on(div().id("foot").role(Role::Group))
+                                .observed()
+                                .style("container-type", "inline-size")
+                                .child(words("200px")),
+                        ),
+                )
+                .into_any_element()
+        });
+        assert_eq!(f32::from(bounds_of(cx, Role::Article).size.width), 60.);
+        assert_eq!(f32::from(bounds_of(cx, Role::Group).size.width), 60.);
+    }
+
     /// A container's queries compare its content box: AgentTabs' `.panel` is 540px with 20px of padding at each
     /// side, 500px of content, so its `@container (max-width: 520px)` holds and the body is one column.
     #[cfg(feature = "test-support")]
@@ -7915,6 +8032,12 @@ mod tests {
                             .child(el(&LIGHTS, "close").tag("button"))
                             .element(field("among")),
                     )
+                    .child(
+                        el(&LAUNCH, "pickable")
+                            .id("worn")
+                            .style("border-radius", "6px")
+                            .child(el(&LAUNCH, "branch").styling(field("branch"))),
+                    )
                     .into_any_element()
             }
         });
@@ -7960,6 +8083,9 @@ mod tests {
         let (rings, lit) = drawn(cx);
         assert_eq!(rings, rest);
         assert_ne!(lit, unlit);
+        // So does what is drawn as a component, in the row that asks it.
+        focus(3, cx);
+        assert_eq!(drawn(cx).0, rest + 1);
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
         crate::primitives::harness::after(fast, cx);

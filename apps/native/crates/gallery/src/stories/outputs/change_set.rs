@@ -4,6 +4,7 @@
 use althar_kit_outputs::{ChangeSet, ChangeSetProps};
 use gpui_kit::{AnyElement, App, IntoElement, Window};
 
+use crate::stories::primitives::problem::problem_words;
 use crate::tree::{Props, Registry};
 
 pub fn register(registry: &mut Registry) {
@@ -26,7 +27,7 @@ fn change_set(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if !actions.is_empty() {
         card = card.actions(actions.into_iter().map(IntoElement::into_any_element));
     }
-    if let Some(error) = props.problem("error") {
+    if let Some(error) = problem_words(props, "error") {
         card = card.error(error);
     }
     if let Some(actions) = props.at("needActions")

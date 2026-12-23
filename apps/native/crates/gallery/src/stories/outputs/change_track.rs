@@ -4,6 +4,7 @@
 use althar_kit_outputs::{ChangeTrack, ChangeTrackProps};
 use gpui_kit::{AnyElement, App, IntoElement, Window};
 
+use crate::stories::primitives::problem::problem_words;
 use crate::tree::{Props, Registry};
 
 pub fn register(registry: &mut Registry) {
@@ -25,7 +26,7 @@ fn change_track(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if !actions.is_empty() {
         track = track.actions(actions.into_iter().map(IntoElement::into_any_element));
     }
-    if let Some(error) = props.problem("error") {
+    if let Some(error) = problem_words(props, "error") {
         track = track.error(error);
     }
     if let Some(on) = props.handler("onReviewDiff") {
