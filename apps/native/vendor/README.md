@@ -505,6 +505,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
+109. **Assistive technology is given the words, what can be pressed, and a dialog alone** (`gpui`). Text without an id had
+    no node, so a screen reader heard the buttons and nothing written between them: `Window::accessible_text` gives the
+    words GPUI's text draws, and the kit's own, but in a control whose name says them. What opens by the pointer going
+    down, or by its keys, says it can be pressed, and is by its keys, wherever it is scrolled to.
+    `accessibility_modal` leaves only a dialog and what is live, `accessibility_focus` gives a field its input's focus,
+    `accessibility_option` is the option a field is on, `accessible_separator` a line between groups, and
+    `accessibility_hidden` is `aria-hidden`.
 
 ### What the patches don't do yet
 

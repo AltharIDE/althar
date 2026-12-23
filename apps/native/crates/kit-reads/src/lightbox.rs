@@ -803,7 +803,15 @@ impl Lightbox {
                     modal: true,
                     ..Default::default()
                 });
-                dialog.observe().into_any_element()
+                althar_kit::aria::AriaExt::aria(
+                    dialog,
+                    althar_kit::aria::Aria {
+                        covers: true,
+                        ..Default::default()
+                    },
+                )
+                .observe()
+                .into_any_element()
             })
             .child(figure);
         // another one showing is said, by name and place

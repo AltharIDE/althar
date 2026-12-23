@@ -158,6 +158,8 @@ pub struct Span {
     pub(crate) standing: Option<Stand>,
     /// Whether its words are drawn alone, as a pseudo-element's are: no text of the document's.
     pub(crate) drawn_alone: bool,
+    /// Whether it is `aria-hidden`: drawn, and not read out.
+    pub(crate) unsaid: bool,
 }
 
 impl Span {
@@ -659,6 +661,8 @@ struct Core {
     items: Vec<Range<usize>>,
     /// Which of the text is drawn alone ([`Span::drawn_alone`]).
     drawn_alone: Vec<Range<usize>>,
+    /// Which of the text is never read out ([`Span::unsaid`]).
+    unsaid: Vec<Range<usize>>,
     stretches: Vec<Stretch>,
     atoms: Vec<AtomBox>,
     stops: Vec<Stop>,
@@ -1155,6 +1159,7 @@ impl Core {
                 pieces: Vec::new(),
                 items: Vec::new(),
                 drawn_alone: Vec::new(),
+                unsaid: Vec::new(),
                 stretches: Vec::new(),
                 atoms: Vec::new(),
                 stops: Vec::new(),
@@ -1176,6 +1181,8 @@ impl Core {
         };
         reader.style(root, white_space, inline.word_break);
         let mut alone = false;
+        // Whether each span open is one that isn't read out.
+        let mut silent: Vec<bool> = Vec::new();
         for item in std::mem::take(&mut inline.items) {
             let from = reader.core.text.len();
             match item {
@@ -1184,9 +1191,13 @@ impl Core {
                     if alone {
                         reader.core.drawn_alone.push(from..reader.core.text.len());
                     }
+                    if silent.contains(&true) {
+                        reader.core.unsaid.push(from..reader.core.text.len());
+                    }
                 }
                 Item::Open(mut span) => {
                     alone = span.drawn_alone;
+                    silent.push(span.unsaid);
                     let host = span.host.take();
                     reader.open(&span);
                     if let Some(host) = host {
@@ -1195,6 +1206,7 @@ impl Core {
                 }
                 Item::Close => {
                     alone = false;
+                    silent.pop();
                     reader.close();
                 }
                 Item::Break => {
@@ -2473,6 +2485,23 @@ impl Core {
         }
     }
 
+    /// What is read out of it: its words between its boxes, without those that aren't.
+    fn said(&self) -> Vec<String> {
+        let unsaid = |at: usize| self.unsaid.iter().any(|range| range.contains(&at));
+        let mut said = Vec::new();
+        let mut words = String::new();
+        for (at, letter) in self.text.char_indices() {
+            match letter {
+                '\u{fffc}' => said.push(std::mem::take(&mut words)),
+                _ if unsaid(at) => {}
+                '\n' => words.push(' '),
+                _ => words.push(letter),
+            }
+        }
+        said.push(words);
+        said
+    }
+
     /// The lines at a width, laid out once for each width asked.
     fn at_width(&mut self, wrap: Option<Pixels>, window: &Window) -> &Laid {
         let found = self.laid.iter().position(|laid| laid.wrap == wrap);
@@ -2695,7 +2724,16 @@ impl Element for Inline {
         for drawn in &mut self.drawn {
             drawn.shown = false;
         }
+        // Its words are read out in their order among its boxes, which say what they hold themselves.
+        let said = match window.is_a11y_active() {
+            true => (self.layout.0.borrow().as_ref()).map_or_else(Vec::new, Core::said),
+            false => Vec::new(),
+        };
+        let mut said = said.into_iter();
         for (atom, origin) in places {
+            if let Some(words) = said.next() {
+                window.accessible_text(&words, bounds);
+            }
             let DrawnAtom {
                 element,
                 inherits,
@@ -2706,6 +2744,9 @@ impl Element for Inline {
             inheriting(window, inherits, &mut |window| {
                 element.prepaint_at(origin, window, cx);
             });
+        }
+        for words in said {
+            window.accessible_text(&words, bounds);
         }
         // Each span's host over its boxes on every line it reaches, as a browser boxes a link that wraps: from
         // its first line's top to its last's bottom, as wide as the widest reach of its lines.

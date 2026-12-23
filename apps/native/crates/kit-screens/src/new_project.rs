@@ -586,11 +586,12 @@ fn name_field(
     name.on(host)
         .finish(move |host| {
             // The input's focus is this part's: tracked here too, it would be two tab stops.
-            say_focus(handle);
+            say_focus(handle.clone());
             host.aria(Aria {
                 invalid,
                 ..Aria::default()
             })
+            .focused_by(&handle)
             .observe()
             .into_any_element()
         })

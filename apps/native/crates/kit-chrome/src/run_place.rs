@@ -1246,7 +1246,14 @@ impl Places {
                 // A press picks it; focus stays in the field, which owns the keys.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, window, cx| press(index, window, cx)))
-            .finish(|row| row.observe().into_any_element())
+            .finish(move |row| {
+                row.aria(Aria {
+                    active: selected,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            })
             .child(el(&STYLES, "check").tag("span").when(current, |check| {
                 check.glyph(Icon::new(IconName::Check).size(12.))
             }))
