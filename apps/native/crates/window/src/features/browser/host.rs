@@ -9,7 +9,7 @@ use gpui_kit::{AnyView, App, Global, SharedString, Task, Window};
 
 use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, link_note, run_goes};
 use crate::features::canvases::actions::DownloadFormat;
-use crate::features::canvases::model::{BoardPart, Pin};
+use crate::features::canvases::model::{BoardPart, BoardsKey, Pin};
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::composer::chips_view::Reopens;
 use crate::shared::composer::picked::{Picked, Rect};
@@ -181,6 +181,8 @@ pub trait CanvasHand {
     fn find(&self, part: &BoardPart, cx: &mut App) -> Task<Option<Box<CanvasPointed>>>;
     /// Takes away the outline of what was pointed at.
     fn clear(&self, cx: &mut App);
+    /// On a canvas of boards: what a key pressed beside it asks of it.
+    fn asked(&self, asked: BoardsKey, cx: &mut App);
 }
 
 struct Host(Rc<dyn PageHost>);

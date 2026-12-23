@@ -30,7 +30,8 @@ use gpui_kit::{
 use super::actions::{self, DownloadFormat, Downloading};
 use super::artifacts::Then;
 use super::model::{
-    CanvasModel, Drawn, OpenCanvas, Passage, keep_shown, number_of, on_board, pins_of, shown_before,
+    BoardsKey, CanvasModel, Drawn, OpenCanvas, Passage, keep_shown, number_of, on_board, pins_of,
+    shown_before,
 };
 use super::passage::passage_in;
 use super::save::SaveModel;
@@ -42,6 +43,7 @@ use crate::shared::composer::picked::sized;
 use crate::shared::files::shown::name_of;
 use crate::shared::files::viewing::{Source, pieces_of, read_whole};
 use crate::views::live::{Live, scope};
+use crate::views::typed;
 
 /// The conversation's draft, where comments on the canvas wait for the person's message.
 #[derive(Clone)]
@@ -762,15 +764,25 @@ impl CanvasScreen {
         (self.pictured.as_ref()).is_some_and(|it| matches!(it.image, Some(Err(()))))
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<CanvasScreen>) {
+    /// Its keys, from anywhere on the panel but a field: `[` and `]` step its versions, and boards take their tools and
+    /// zoom as their ground does.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<CanvasScreen>) {
         let held = &event.keystroke.modifiers;
-        if held.platform || held.control || held.alt {
+        if held.platform || held.control || held.alt || typed(window) {
             return;
         }
         match event.keystroke.key.as_str() {
             "[" => self.step(-1, cx),
             "]" => self.step(1, cx),
-            _ => return,
+            key => {
+                let boards = (self.placed.as_ref())
+                    .filter(|placed| placed.at.boards.is_some())
+                    .and_then(|placed| placed.place.clone());
+                let (Some(place), Some(asked)) = (boards, BoardsKey::of(key, held.shift)) else {
+                    return;
+                };
+                place.hand.asked(asked, cx);
+            }
         }
         cx.stop_propagation();
     }
