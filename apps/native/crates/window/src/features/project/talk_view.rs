@@ -326,7 +326,6 @@ impl TalkScreen {
                     },
                     sent: Rc::new(move |cx: &mut App| {
                         let _ = me.update(cx, |this: &mut TalkScreen, cx| {
-                            this.blocks.to_bottom();
                             this.refresh(cx);
                             cx.emit(Said);
                             cx.notify();
