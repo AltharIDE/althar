@@ -572,7 +572,11 @@ impl IntoEl for AsidePill {
                     .tag("button")
                     .id(back_id.clone())
                     .pointer(pointer)
-                    .on(root.role(Role::Tab).aria_selected(false))
+                    // Pointed at, it alone is: what passes under it shows nothing.
+                    .on(root
+                        .role(Role::Tab)
+                        .aria_selected(false)
+                        .block_mouse_except_scroll())
                     .observed()
                     .glyph(Icon::new(IconName::ChevronL).size(12.))
                     .text(t.coordinator)
@@ -590,6 +594,7 @@ impl IntoEl for AsidePill {
                     .styling(
                         IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
                             .size(IconButtonSize::Small)
+                            .floating()
                             .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
                     ),
             );
@@ -597,6 +602,7 @@ impl IntoEl for AsidePill {
         let on_new = self.on_new.clone();
         let mut add = IconButton::new((id.clone(), "add"), IconName::Plus, t.add)
             .size(IconButtonSize::Small)
+            .floating()
             .tooltip_align(Align::End)
             .on_click(move |_, window, cx| on_new(window, cx));
         if let Some(keys) = self.new_kbd.clone() {
@@ -680,7 +686,10 @@ impl RenderOnce for HeadingButton {
             .id(id.clone())
             .pointer(pointer)
             .attr("aria-expanded", if expanded { "true" } else { "false" })
-            .on(root.role(Role::Tab).aria_selected(true))
+            .on(root
+                .role(Role::Tab)
+                .aria_selected(true)
+                .block_mouse_except_scroll())
             .finish(|host| {
                 host.aria(Aria {
                     has_popup: Some(HasPopup::Listbox),
@@ -1225,5 +1234,54 @@ mod tests {
         let rows = rows_of(&[], &[], &said, "reconcile");
         assert_eq!(rows[0].id, None);
         assert!(rows[0].said.is_some());
+    }
+
+    /// The strip floats over the conversation: pointed at one of its buttons, what passes under it isn't.
+    #[test]
+    fn the_strip_keeps_the_pointer_from_what_is_under_it() {
+        use crate::harness::{app, frame, nodes, open};
+        use gpui_kit::px;
+        let under = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let under = under.clone();
+            move |_, _| {
+                let under = under.clone();
+                let turn = div()
+                    .id("turn")
+                    .absolute()
+                    .inset_0()
+                    .on_hover(move |on, _, _| under.set(*on));
+                let pill = AsidePill::new(
+                    "asides",
+                    |_, _| div().into_any_element(),
+                    vec![aside("a", "Stripe API version", None, &[])],
+                    Some("a".into()),
+                    |_, _, _| {},
+                    |_, _| {},
+                );
+                div()
+                    .relative()
+                    .w(px(600.))
+                    .h(px(200.))
+                    .child(turn)
+                    .child(pill)
+                    .into_any_element()
+            }
+        });
+        frame(cx);
+        let none = gpui_kit::Modifiers::none();
+        let below = gpui_kit::point(px(300.), px(150.));
+        let buttons: Vec<_> = (nodes(cx).into_iter())
+            .filter(|node| matches!(node.node.role(), Role::Tab | Role::Button))
+            .map(|node| node.bounds.center())
+            .collect();
+        assert_eq!(buttons.len(), 3, "the name, the way back and +");
+        for button in buttons {
+            cx.simulate_mouse_move(below, None, none);
+            assert!(under.get());
+            cx.simulate_mouse_move(button, None, none);
+            assert!(!under.get(), "{button:?}");
+        }
     }
 }

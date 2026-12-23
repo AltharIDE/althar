@@ -4,8 +4,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, canvas, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, canvas, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -147,6 +147,7 @@ pub struct IconButton {
     pub(super) tip: Option<ElementId>,
     /// What the gallery forces on it, taken as it is made.
     forced: Forced,
+    floating: bool,
     /// What a part wrapping it puts on it ([`Slottable`]).
     slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
@@ -168,6 +169,7 @@ impl IconButton {
         let label = label.into();
         IconButton {
             id: id.into(),
+            floating: false,
             forced: forced::take(Kind::new("button").attr("aria-label", &label)),
             props: IconButtonProps {
                 icon,
@@ -199,6 +201,12 @@ impl IconButton {
     /// `<svg>` itself, which the button's own module can't say. Busy, the spinner still takes its place.
     pub fn glyph(mut self, glyph: impl IntoElement) -> IconButton {
         self.glyph = Some(glyph.into_any_element());
+        self
+    }
+
+    /// It floats over what scrolls under it: pointed at, it alone is, and nothing under it shows itself pointed at.
+    pub fn floating(mut self) -> IconButton {
+        self.floating = true;
         self
     }
 
@@ -463,7 +471,10 @@ impl RenderOnce for IconButton {
             .id(id.clone())
             .pointer(pointer)
             .disabled(disabled)
-            .on(root)
+            .on(match self.floating {
+                true => root.block_mouse_except_scroll(),
+                false => root,
+            })
             .finish(move |button| {
                 // What a tooltip of its own says of it while it shows (`aria-describedby`), told it as it is drawn.
                 let button = match told.borrow_mut().take() {
