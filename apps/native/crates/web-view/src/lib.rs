@@ -15,6 +15,7 @@ mod canvas;
 mod file;
 mod keys;
 mod pane;
+mod unopened;
 
 pub use althar_kit_browser::Docked;
 pub use canvas::CanvasPage;
