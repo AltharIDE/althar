@@ -293,5 +293,16 @@ mod tests {
         frame(cx);
         cx.simulate_mouse_up(point(px(700.), px(400.)), MouseButton::Left, none);
         assert_eq!(opened.get(), 2, "one let go of elsewhere");
+
+        // Pressed on its way, where it shows, as it passes under the pointer.
+        after(Duration::from_secs(1), cx);
+        lane.set(1);
+        frame(cx);
+        after(Duration::from_millis(60), cx);
+        let on = point(px(150.), px(40.));
+        cx.simulate_mouse_down(on, MouseButton::Left, none);
+        after(Duration::from_millis(100), cx);
+        cx.simulate_mouse_up(on, MouseButton::Left, none);
+        assert_eq!(opened.get(), 3, "one on its way");
     }
 }
