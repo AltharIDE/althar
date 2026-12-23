@@ -9,8 +9,9 @@ import { ownPort } from '@althar/testing'
 import { budget } from '@althar/testing/budget'
 import { test } from '@playwright/test'
 
-import { type App, expect, launch } from './driver/driver'
-import { ELECTRON } from './driver/electron'
+import { type App, appKind, expect, launch } from './driver/driver'
+import { terminalKeys } from './driver/edges'
+import { ELECTRON, launchElectron } from './driver/electron'
 import { openFirstProject } from './driver/flows'
 
 const progress = (message: string) => process.stdout.write(`${message}\n`)
@@ -70,7 +71,18 @@ test.skip(
   "Needs macOS to use only a disposable keychain (ALTHAR_E2E_ISOLATED_KEYCHAIN, set up by the native pairing CI job): it never touches a person's login keychain",
 )
 
-test('pairs a desktop with a separate HTTPS workspace, reconnects after restart and loses access immediately on revocation', async () => {
+const PAIRS = 'pairs a desktop with a separate HTTPS workspace, reconnects after restart and loses access immediately on revocation'
+
+test(PAIRS, () => pairs((home, env, options) => launch(home, env, options)))
+
+// The key the Electron app sealed, and the device it is to the workspace, are the native app's from its first launch.
+test('keeps a workspace the Electron app paired, once the native app takes over from it', async () => {
+  test.skip(appKind() === 'electron', 'the native app takes over from it')
+  await pairs(launchElectron)
+})
+
+/** Pairs in the app `first` launches, then goes on in the one the specs drive, on the same profile. */
+const pairs = async (first: typeof launchElectron) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-pairing-e2e-'))
   chmodSync(root, 0o700)
   repo(root, 'remote-project')
@@ -134,7 +146,7 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
       ? { HOME: process.env.HOME }
       : {}),
   }
-  let app = await launch(clientRoot, clientEnvironment).catch(async (error: unknown) => {
+  let app = await first(clientRoot, clientEnvironment, {}).catch(async (error: unknown) => {
     host.child.kill('SIGTERM')
     await host.closed
     throw error
@@ -205,8 +217,7 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
     // Its terminal, over the paired connection: Ctrl+` opens a shell on the workspace, in the project's folder there, that runs
     // what is typed and sends back what it prints.
     const drawer = remote.getByRole('region', { name: 'Runs and terminals drawer' })
-    // What takes its keys: xterm's field, or the native terminal itself.
-    const keys = drawer.getByRole('textbox', { name: 'Terminal input' }).or(drawer.getByLabel('Terminal', { exact: true }))
+    const keys = terminalKeys(app, drawer)
     await expect(async () => {
       if ((await drawer.count()) === 0) await remote.keyboard.press('Control+Backquote')
       await expect(keys).toBeFocused({ timeout: budget.small })
@@ -292,4 +303,4 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
     rmSync(root, { recursive: true, force: true })
     rmSync(clientRoot, { recursive: true, force: true })
   }
-})
+}

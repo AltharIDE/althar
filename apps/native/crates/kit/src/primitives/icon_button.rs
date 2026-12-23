@@ -29,9 +29,6 @@ use crate::{
 
 static STYLES: Module = Module::new("primitives/IconButton/IconButton.module.css");
 
-/// What wraps the button to say what it is: its tooltip, given the button and its props.
-type Wrap = Box<dyn FnOnce(AnyElement, &IconButtonProps) -> AnyElement>;
-
 /// The ring's radius in a 28-unit box, inside the medium button's edge; its stroke, in the same units.
 const RING: f32 = 12.5;
 const RING_STROKE: f32 = 1.5;
@@ -141,8 +138,6 @@ pub struct IconButton {
     has_popup: Option<HasPopup>,
     tab_index: Option<isize>,
     focus: Option<FocusHandle>,
-    /// What wraps it to say what it is, in place of a tooltip of its own: the tooltip, once the kit's is drawn round it.
-    tooltip: Option<Wrap>,
     /// The key its own tooltip is kept under, where its consumer names one ([`Tipped`]).
     pub(super) tip: Option<ElementId>,
     /// What the gallery forces on it, taken as it is made.
@@ -178,7 +173,6 @@ impl IconButton {
             has_popup: None,
             tab_index: None,
             focus: None,
-            tooltip: None,
             tip: None,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
@@ -323,15 +317,6 @@ impl IconButton {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> IconButton {
         self.on_click = Some(Rc::new(handler));
-        self
-    }
-
-    /// Draws a tooltip made by its consumer round it, in place of its own.
-    pub fn with_tooltip(
-        mut self,
-        wrap: impl FnOnce(AnyElement, &IconButtonProps) -> AnyElement + 'static,
-    ) -> IconButton {
-        self.tooltip = Some(Box::new(wrap));
         self
     }
 }
@@ -491,16 +476,15 @@ impl RenderOnce for IconButton {
             .children(ring)
             .element(glyph)
             .into_any_element();
-        match (props.tooltip.placement(), self.tooltip) {
-            (Some(_), Some(wrap)) => wrap(button, &props),
-            (Some(_), None) => {
+        match props.tooltip.placement() {
+            Some(_) => {
                 let button = OpenWith(Box::new(move |opening: Opening| {
                     *described.borrow_mut() = opening.description;
                     (button, true)
                 }));
                 named_by_tooltip(self.tip.unwrap_or(tip), button, &props, &focus)
             }
-            (None, _) => button,
+            None => button,
         }
     }
 }

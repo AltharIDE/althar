@@ -104,32 +104,23 @@ fn edge(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .iter()
         .any(|row| row.state == althar_kit::foundations::merge_line::MergeLineState::SentBack);
     let rows = de.rows.clone();
-    let above = div()
-        .flex()
-        .flex_wrap_reverse()
-        .max_w_full()
-        .gap(px(6.))
-        .child(
-            Behind::new(
-                (id.clone(), "behind"),
-                BehindProps {
-                    processes: vec![site],
-                    open: Some(now == Some(Open::Runs)),
-                    ..BehindProps::default()
-                },
-            )
-            .on_open_change(opens(Open::Runs)),
-        )
-        .child(
-            MergingPill::new(
-                (id.clone(), "merging"),
-                MergingPillProps {
-                    open: Some(now == Some(Open::Merging)),
-                    ..de
-                },
-            )
-            .on_open_change(opens(Open::Merging)),
-        );
+    let behind = Behind::new(
+        (id.clone(), "behind"),
+        BehindProps {
+            processes: vec![site],
+            open: Some(now == Some(Open::Runs)),
+            ..BehindProps::default()
+        },
+    )
+    .on_open_change(opens(Open::Runs));
+    let merging = MergingPill::new(
+        (id.clone(), "merging"),
+        MergingPillProps {
+            open: Some(now == Some(Open::Merging)),
+            ..de
+        },
+    )
+    .on_open_change(opens(Open::Merging));
     let mut composer = Composer::new(
         (id.clone(), "composer"),
         ComposerProps {
@@ -142,7 +133,8 @@ fn edge(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         on_submit: Some(Rc::new(|_, _, _| {})),
         ..ComposerHandlers::default()
     })
-    .above(above);
+    .above(behind)
+    .above(merging);
     if now != Some(Open::Merging) && sent_back {
         composer = composer.notice(MergingBack::new(rows));
     }

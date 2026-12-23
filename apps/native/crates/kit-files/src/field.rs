@@ -155,13 +155,15 @@ pub fn line(
         Some(description) => host.aria_description(description),
         None => host,
     };
-    crate::a11y::said(
+    let focus = state.read(cx).focus_handle(cx);
+    crate::a11y::said_field(
         host_el,
         host,
         Aria {
             invalid: options.invalid,
             ..Aria::default()
         },
+        focus,
     )
     .element(words)
 }

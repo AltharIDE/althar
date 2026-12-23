@@ -40,7 +40,11 @@ test('a press on what floats over a thread presses nothing scrolled under it', a
     const thread = { x: 200, y: 300 }
 
     /** The cards' buttons' middles, down the thread. */
-    const buttons = async () => Promise.all((await opens.all()).map(middle))
+    const buttons = async () =>
+      (await Promise.all((await opens.all()).map((one) => one.boundingBox())))
+        // One whose card went between the two reads is no longer drawn.
+        .filter((box) => box !== null)
+        .map((box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }))
     /** Scrolls the thread until one of its cards' buttons is under `at`: from its start, so there is the rest to scroll by. */
     const under = async (at: { readonly x: number; readonly y: number }) => {
       await page.mouse.move(thread.x, thread.y)
@@ -64,17 +68,51 @@ test('a press on what floats over a thread presses nothing scrolled under it', a
     await under(await middle(pill))
     await page.screenshot({ path: 'test-results/floating-pill.png' })
     const over = await middle(pill)
+    // The wheel over it still scrolls the thread, as Chromium has it.
+    const from = (await middle(opens.first())).y
+    await page.mouse.move(over.x, over.y)
+    await page.mouse.wheel(0, 60)
+    await expect.poll(async () => Math.round((await middle(opens.first())).y - from)).toBe(-60)
+    await under(over)
     await page.mouse.click(over.x, over.y)
     await expect(page.getByRole('option', { name: /Coordinator/ })).toBeVisible()
     await expect(project).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('option', { name: /Coordinator/ })).toHaveCount(0)
 
-    // The wheel over it still scrolls the thread, as Chromium has it.
-    const from = (await middle(opens.first())).y
-    await page.mouse.move(over.x, over.y)
-    await page.mouse.wheel(0, 60)
-    await expect.poll(async () => Math.round((await middle(opens.first())).y - from)).toBe(-60)
+    // The composer's blank edge, between its frame and its words.
+    const words = await page
+      .getByRole('textbox', { name: /^Tell|^Ask|^Message|^Talk/ })
+      .filter({ visible: true })
+      .last()
+      .boundingBox()
+    if (words === null) throw new Error('no composer')
+    const edge = { x: words.x + words.width / 2, y: words.y - 5 }
+    await under(edge)
+    await page.screenshot({ path: 'test-results/floating-composer.png' })
+    await page.mouse.click(edge.x, edge.y)
+    await page.still()
+    await expect(project).toBeVisible()
+
+    // A hover card, of what a message says, over the button it covers.
+    const tick = page
+      .getByRole('navigation', { name: 'Conversation navigation' })
+      .getByRole('button', { name: /^Go to message 1/ })
+      .filter({ visible: true })
+    const at = await middle(tick)
+    const card = page.getByRole('tooltip').filter({ visible: true }).first()
+    await page.mouse.move(at.x, at.y)
+    await expect(card).toBeVisible()
+    const said = await middle(card)
+    await under(said)
+    await page.mouse.move(at.x, at.y)
+    await expect(card).toBeVisible()
+    await page.mouse.move(said.x, said.y, { steps: 6 })
+    await expect(card).toBeVisible()
+    await page.screenshot({ path: 'test-results/floating-card.png' })
+    await page.mouse.click(said.x, said.y)
+    await page.still()
+    await expect(project).toBeVisible()
 
     // Back to the latest, over a card's button.
     const jump = await middle(latest)
