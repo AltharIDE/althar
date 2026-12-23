@@ -146,8 +146,31 @@ fn module_of(frame: &backtrace::Frame) -> (String, usize) {
     #[cfg(not(unix))]
     {
         let base = frame.module_base_address().map_or(0, |base| base as usize);
-        ("module".to_owned(), base)
+        (
+            module_named(base).unwrap_or_else(|| "unknown".to_owned()),
+            base,
+        )
     }
+}
+
+/// The file name of the program or library loaded at `base`: a module's handle is where it is loaded.
+#[cfg(windows)]
+fn module_named(base: usize) -> Option<String> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
+    if base == 0 {
+        return None;
+    }
+    let mut path = [0_u16; 1024];
+    // SAFETY: it writes at most the length it is given, and only reads the handle.
+    let length = unsafe { GetModuleFileNameW(base as _, path.as_mut_ptr(), path.len() as u32) };
+    let path = String::from_utf16_lossy(path.get(..length as usize)?);
+    let name = path.rsplit('\\').next()?;
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn module_named(_: usize) -> Option<String> {
+    None
 }
 
 /// A panic's message, where it was, and how it came there.
