@@ -279,7 +279,7 @@ chooses to; it is written with no GPUI in it so it can be.
   (`e2e/lessMotion.spec.ts`). **A known difference:** Windows' contrast themes.
   Chromium puts a page in the theme's own colours by itself (forced colours);
   Althar asks for nothing there and has no style for it, and the native app
-  keeps its own colours.
+  keeps its own colours. The others are in [what is left](native/left.md).
 - **And what main does that no screen shows:** telemetry and crash reports;
   the lag and frame logs; Linux's window chrome per desktop; file pickers
   through portals; the login item; the seasonal icons and the dock badge;
@@ -677,15 +677,37 @@ a machine without a graphics card needs. The budget leaves out only that
 driver's files: in an hour's use of both apps it also held about 60 MB of
 the window's heap and 78 MB it keeps as a graphics card's memory, which a
 real card's driver keeps off the window's figure. The budget stays as it is.
-Not yet:
-the artifact's room (saving and downloading a whole version), and a comment on
-part of a canvas's document.
+What a person
+can still meet that Electron does and the native app doesn't is
+[listed](native/left.md), line by line, each taken out as it is closed.
 
 An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
 in both apps. With a page open, native holds about 335 MB and its helper
 420, Electron 555 in all; closed, the helper goes 30 seconds after and native
-holds 340, Electron 450. While a page shows, native is then the heavier, by a
-Chromium of its own. A page that moves is shown by putting its next frame in
+holds 340, Electron 450.
+
+A known cost: while a page shows, native is the heavier, by a Chromium of its
+own. Of a plain page's 323 MB, 239 was Chromium's program, mapped from its
+file, which nothing here makes smaller and the system drops first where it is
+short; 87 was memory the helper wrote. Two processes for Chrome's own
+extensions and one kept ready for a page to come took part of it: without them
+it writes 65 MB, and in the app the helper takes 354 MB where it took 403, 378
+for a page that moves where it took 425. Going to another site takes no
+longer. The network's process stays apart: in the browser's own it would take
+16 MB less, and what a page kept was no longer cleared as it closed. The
+window itself takes 26 MB more with a page open and gives 7 back; the rest is
+taken once, however many pages follow.
+
+An hour on the board with twenty tasks changing (sixteen at work at once, 19,000
+items) is flat too: native's window 277 MB, Electron's 380. At rest each takes
+about 2% of a core; as the tasks change, the window's thread takes 4%, and
+Electron's page 9 to 13. The software driver takes 60 to 70% more in native, to
+draw the window whole fifteen times a second for a running task's dot. The
+runtime went from 433 to 490 MB on Node 24, where Electron's kept to 300: V8's
+young generation, now kept small ([the gates](../research/native-gates.md)),
+and pointers Node doesn't compress.
+
+A page that moves is shown by putting its next frame in
 the last one's place: the window's thread takes 7% of a core for a canvas
 drawn twenty times a second, where it took 69% as each frame had the whole
 window drawn. The software driver still draws each frame whole, so on Linux
