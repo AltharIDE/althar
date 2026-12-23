@@ -28,6 +28,7 @@ pub struct MainApp {
     pub task_folders: MainAppTaskFolders,
     pub save_picture: MainAppSavePicture,
     pub canvases: MainAppCanvases,
+    pub kinds_of_file: MainAppKindsOfFile,
     pub preview: MainAppPreview,
     pub page_permissions: MainAppPagePermissions,
     pub elements: MainAppElements,
@@ -219,8 +220,6 @@ impl MainAppSavePicture {
     }
 }
 
-/// Downloading a canvas, or one board of it.
-///
 /// `main.app.canvases`
 #[derive(Clone, Copy)]
 pub struct MainAppCanvases {
@@ -253,6 +252,24 @@ impl MainAppCanvases {
     /// The save dialog's kind of file, as PDF file.
     pub fn kind(&self, extension: &str) -> String {
         crate::js::Whole::whole((self.kind)(extension))
+    }
+}
+
+/// The system's picker where a page takes only some kinds of file: what each is called, then the choice of any.
+///
+/// `main.app.kindsOfFile`
+#[derive(Clone, Copy)]
+pub struct MainAppKindsOfFile {
+    pub pictures: &'static str,
+    pub sounds: &'static str,
+    pub videos: &'static str,
+    pub(crate) of: fn(&str) -> String,
+    pub every: &'static str,
+}
+impl MainAppKindsOfFile {
+    /// Files of one extension, as PDF files.
+    pub fn of(&self, extension: &str) -> String {
+        crate::js::Whole::whole((self.of)(extension))
     }
 }
 
