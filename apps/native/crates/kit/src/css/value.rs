@@ -1434,6 +1434,8 @@ impl Css {
             | "stroke"
             // What a native window has no part in, or does its own way.
             | "-moz-osx-font-smoothing"
+            // Which side a paragraph starts at: by its first letter, as `plaintext` has it, for every text here.
+            | "unicode-bidi"
             | "text-size-adjust"
             | "color-scheme"
             | "appearance"
