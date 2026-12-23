@@ -194,6 +194,7 @@ fn capture(
     } = read_tree(tree, drawing()?, story, shown, viewport, scale)?;
 
     // The pixels, where the same input leaves them.
+    clock::restart();
     pixels.update(|cx| Theme::set(shown, cx));
     let drawn = drawing()?;
     let held = held(&story.id);
@@ -218,6 +219,7 @@ fn capture(
         }
         None => {
             settle(&mut InPixels { cx: pixels, window })?;
+            clock::restart();
             let diverged = plays::replay(&tape, pixels, window)?;
             settle(&mut InPixels { cx: pixels, window })?;
             diverged
@@ -312,6 +314,9 @@ fn read_tree(
         }
         None => {
             settle(&mut InTree { cx: tree, window })?;
+            // What a story counts down to is as far from its play as from its first frame, however long it took to
+            // settle.
+            clock::restart();
             let (played, tape) =
                 plays::play(story, &drawing, root.clone(), tree, window, viewport)?;
             let settled = settle(&mut InTree { cx: tree, window })?;
@@ -359,6 +364,7 @@ pub fn open_in_tree(
     viewport: gpui_kit::Size<Pixels>,
     scale: f32,
 ) -> Result<(AnyWindowHandle, Root)> {
+    clock::restart();
     tree.update(|cx| Theme::set(shown, cx));
     let root = Rc::new(Cell::new(None));
     let window: AnyWindowHandle = tree
@@ -421,6 +427,7 @@ impl Drive for InTree<'_> {
     }
 
     fn tick(&mut self, by: Duration) {
+        clock::pass(by);
         self.cx.executor().advance_clock(by);
         self.cx.run_until_parked();
     }
@@ -438,6 +445,7 @@ impl Drive for InPixels<'_> {
     }
 
     fn tick(&mut self, by: Duration) {
+        clock::pass(by);
         self.cx.advance_clock(by);
         self.cx.run_until_parked();
     }

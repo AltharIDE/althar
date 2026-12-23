@@ -10,7 +10,7 @@ use std::{rc::Rc, time::Instant};
 use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Window, div, point, prelude::FluentBuilder as _, px,
 };
@@ -19,12 +19,12 @@ use crate::primitives::handlers::Then;
 use crate::{
     ActiveTheme,
     control::{FOCUS_OFFSET, edge, focus_handle, focus_ring},
-    css::El,
+    css::{self, El},
     dom::focus_quietly::focus_quietly,
     fonts::Family,
     foundations::{Icon, IconName},
     motion::{Moved, Timing, mix, now, reduced_motion},
-    observe::{Observe as _, ObservePart as _},
+    observe::{self, DomSaid, Observe as _, ObservePart as _},
     primitives::{LinkButton, overlay::after_frame, retheme::Retheme},
     text::Typed,
     theme::colour,
@@ -351,8 +351,11 @@ impl RenderOnce for AskAnswered {
                 (_, true) => said.flex_initial().min_w(px(0.)),
                 (true, false) => said.flex_initial().min_w(px(0.)),
                 (false, false) => said.flex_none(),
-            })
-            .child(self.said);
+            });
+        let said = Said {
+            style: said,
+            said: self.said,
+        };
         let undo = self.on_undo.map(|on| {
             LinkButton::new(
                 (id.clone(), "undo"),
@@ -441,6 +444,30 @@ impl RenderOnce for AskAnswered {
             point(px(0.), px(mix(-4., 0., progress))),
             1.,
         )
+    }
+}
+
+/// What was said: a `<span>` in the line, where the page is read.
+#[derive(IntoElement)]
+struct Said {
+    style: Div,
+    said: AnyElement,
+}
+
+impl RenderOnce for Said {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let said = self.style.child(self.said).into_any_element();
+        match observe::READS {
+            true => observe::dom_element(
+                said,
+                DomSaid {
+                    tag: "span".into(),
+                    within: css::el::within(),
+                    ..DomSaid::default()
+                },
+            ),
+            false => said,
+        }
     }
 }
 
