@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 09:16:21 +0000
+Date: Wed, 23 Dec 2026 09:51:13 +0000
 Subject: [PATCH] Words and icons lean, and a glyph read between its texels
  shows none of its neighbours
 
@@ -20,10 +20,10 @@ What leans is also drawn a pixel larger all round and fades there, where its own
  7 files changed, 216 insertions(+), 28 deletions(-)
 
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 8570189..4edf38b 100644
+index 6d946dd..a772bba 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
-@@ -2491,6 +2491,14 @@ impl TransformationMatrix {
+@@ -2521,6 +2521,14 @@ impl TransformationMatrix {
          })
      }
  
@@ -39,10 +39,10 @@ index 8570189..4edf38b 100644
      pub fn scale(self, size: Size<f32>) -> Self {
          self.compose(Self {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 9d7a7f8..e1ded93 100644
+index 45bab92..c68895d 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -5965,15 +5965,35 @@ impl Window {
+@@ -6204,15 +6204,35 @@ impl Window {
          angle: Radians,
          pivot: Point<Pixels>,
          f: impl FnOnce(&mut Self) -> R,

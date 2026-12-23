@@ -92,8 +92,21 @@ vertex QuadFragmentInput quad_vertex(
   }
 
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  // The whole pixels it touches: one with round corners or a border covers its
+  // share of those its edges fall in, the ones whose middles are outside it
+  // among them.
+  Bounds_ScaledPixels drawn = quad.bounds;
+  if (is_shaped(quad)) {
+    float2 origin = float2(drawn.origin.x, drawn.origin.y);
+    float2 corner = ceil(origin + float2(drawn.size.width, drawn.size.height));
+    origin = floor(origin);
+    drawn.origin.x = origin.x;
+    drawn.origin.y = origin.y;
+    drawn.size.width = corner.x - origin.x;
+    drawn.size.height = corner.y - origin.y;
+  }
   ClippedVertex clipped =
-      clip_to_mask(unit_vertex, quad.bounds, quad.content_mask.bounds);
+      clip_to_mask(unit_vertex, drawn, quad.content_mask.bounds);
   float4 device_position =
       to_device_position_impl(clipped.position, viewport_size);
   device_position.z = quad_depth(quad_id, *depth_scale);
