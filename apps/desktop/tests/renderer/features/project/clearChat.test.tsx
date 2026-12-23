@@ -104,6 +104,20 @@ describe('/clear in the composer', () => {
     expect((composer as HTMLTextAreaElement).value).toBe('/clear')
   })
 
+  it('keeps what Undo would put back where it is sent with the list of commands closed, and called off', async () => {
+    const { client } = fakeClient({ getCoordinator: vi.fn(async () => talk()) })
+    withServices(<Project />, client)
+    const composer = await screen.findByRole('textbox', { name: /Tell the coordinator something/ })
+    await userEvent.type(composer, '/clear{Escape}{Enter}')
+    await screen.findByRole('dialog', { name: 'Clear chat' })
+    expect((composer as HTMLTextAreaElement).value).toBe('')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(composer)
+    await userEvent.keyboard(isMac ? '{Meta>}z{/Meta}' : '{Control>}z{/Control}')
+    expect((composer as HTMLTextAreaElement).value).toBe('/clear')
+    expect(client.send).not.toHaveBeenCalled()
+  })
+
   it('clears only the view once that is pressed', async () => {
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => talk()) })
     withServices(<Project />, client)

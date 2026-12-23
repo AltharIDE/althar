@@ -763,7 +763,7 @@ export function ProjectView({
   const send = (body: string, now: boolean) => {
     // Asking to clear the chat is not said to the coordinator. Only asked, Undo keeps what came before it.
     if (clearing.command(body)) {
-      draftSent(draftOf)
+      setDraft('')
       return
     }
     // A new aside: the coordinator's composer starts it, with what it quotes, and it opens.
