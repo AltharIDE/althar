@@ -233,7 +233,7 @@ export const ReadOnly: Story = { args: { onNew: undefined, onPauseAll: undefined
 export const AllStates: Story = {
   render: (args) => (
     <States
-      size="wide"
+      size="thread"
       cells={[
         { state: 'a good morning', node: <Automations {...args} /> },
         { state: 'paused itself', node: <Automations {...args} automations={[WEEKLY_E2E]} /> },
