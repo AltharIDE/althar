@@ -30,6 +30,7 @@ use x11rb::{
 
 use std::{
     cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
+    time::Instant,
 };
 
 use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
@@ -286,6 +287,8 @@ pub struct X11WindowState {
     visibility: WindowVisibility,
     hovered: bool,
     force_render_after_recovery: bool,
+    /// When it last showed a frame.
+    shown: Option<Instant>,
     fullscreen: bool,
     client_side_decorations_supported: bool,
     decorations: WindowDecorations,
@@ -851,6 +854,7 @@ impl X11WindowState {
                 visibility: WindowVisibility::Hidden,
                 hovered: false,
                 force_render_after_recovery: false,
+                shown: None,
                 fullscreen: false,
                 maximized_vertical: false,
                 maximized_horizontal: false,
@@ -1215,6 +1219,11 @@ impl X11WindowStatePtr {
             fun(request_frame_options);
             self.callbacks.borrow_mut().request_frame = Some(fun);
         }
+    }
+
+    /// When it last showed a frame.
+    pub fn shown(&self) -> Option<Instant> {
+        self.state.borrow().shown
     }
 
     pub fn handle_input(&self, input: PlatformInput) {
@@ -1816,6 +1825,7 @@ impl PlatformWindow for X11Window {
         }
 
         renderer.draw(scene);
+        inner.shown = Some(Instant::now());
 
         if renderer.needs_redraw() {
             inner.force_render_after_recovery = true;
