@@ -1000,6 +1000,12 @@ impl TaskScreen {
         self.composer.update(cx, |composer, cx| composer.focus(cx));
     }
 
+    /// Opened, the first time or again: at its end, its composer with the keys.
+    pub fn opened(&self, cx: &mut App) {
+        self.blocks.to_bottom();
+        self.take_keys(cx);
+    }
+
     fn set_face(&mut self, face: Face, cx: &mut Context<TaskScreen>) {
         if let Some(head) = self.model.head() {
             // The conversation left for another face is back at its end when it shows again.

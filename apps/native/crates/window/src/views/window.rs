@@ -48,6 +48,7 @@ use super::{
     TaskScreen,
 };
 use super::{parts, settling};
+use crate::data::merges::Merges;
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::browser::host as browser;
 use crate::features::browser::pages::Pages;
@@ -66,6 +67,7 @@ use crate::features::tabs::bar_end::BarEnd;
 use crate::features::tabs::link_drafts::Links;
 use crate::features::tabs::looks::Looks;
 use crate::features::tabs::warm::Warm;
+use crate::features::tabs::yours::Yours;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
@@ -293,6 +295,9 @@ pub struct WindowView {
     first_screen: Option<Then>,
     /// The open tabs of its own workspace, kept warm.
     warm: Option<Warm>,
+    /// What waits in each project while a merge in it is under way, and what draws the bar again as one moves.
+    yours: Option<(Yours, Task<()>)>,
+    waiting: HashMap<String, usize>,
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
@@ -385,6 +390,8 @@ impl WindowView {
             started: cx.background_executor().now(),
             first_screen: None,
             warm: None,
+            yours: None,
+            waiting: HashMap::new(),
             looking: None,
             hearing,
             parked: false,
@@ -962,6 +969,24 @@ impl WindowView {
         for thread_id in warm.keep(kept.as_ref(), &projects) {
             let read = items_ahead(workspace.clone(), &thread_id);
             cx.spawn(async move |_, _| read.await).detach();
+        }
+    }
+
+    /// Counts what waits in the projects of the workspace on show whose merges are under way, for the bar.
+    fn count_yours(&mut self, cx: &mut Context<WindowView>) {
+        let on = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&on).cloned() else {
+            self.waiting.clear();
+            return;
+        };
+        let workspace = live.read(cx).workspace().clone();
+        if !matches!(&self.yours, Some((yours, _)) if yours.of(&workspace)) {
+            let (scope, hearing) = super::live::scope(&workspace, cx);
+            let merges = Merges::of(&workspace, &scope);
+            self.yours = Some((Yours::new(workspace, merges), hearing));
+        }
+        if let Some((yours, _)) = &mut self.yours {
+            self.waiting = yours.counts();
         }
     }
 
@@ -2185,7 +2210,10 @@ impl WindowView {
             let at = project.and_then(|id| Some((self.workspaces.workspace(&workspace)?, id)));
             (over.read(cx)).about(at.as_ref().map(|(workspace, id)| (workspace, id.as_str())));
         }
-        let bar = parts::part("bar", cx, |this, window, cx| this.tabs(window, cx));
+        let bar = parts::part("bar", cx, |this, window, cx| {
+            this.count_yours(cx);
+            this.tabs(window, cx)
+        });
         root.child(bar)
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.
