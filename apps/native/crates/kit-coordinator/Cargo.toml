@@ -12,6 +12,7 @@ test-hooks = []
 
 [dependencies]
 althar-kit = { path = "../kit" }
+althar-kit-thread = { path = "../kit-thread" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 jiff.workspace = true

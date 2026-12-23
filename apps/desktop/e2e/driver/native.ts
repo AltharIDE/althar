@@ -43,7 +43,6 @@ import {
   attributeOf,
   boundsOf,
   contentOf,
-  coverOf,
   type Element,
   type Found,
   keystroke,
@@ -442,6 +441,33 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const middle = box.y + box.height / 2
       return middle >= view.y && middle <= view.y + view.height
     }
+    /**
+     * Whether a button floats over a part's middle, where it is pressed: a pill over the end of the thread that scrolls the part.
+     * The tree doesn't say what is drawn over what: one no list scrolls, smaller than the part, stands over it, not under.
+     */
+    const covered = (now: Tree, found: Found) => {
+      if (!('element' in found) || !visibleOf(found)) return false
+      const { element } = found
+      const view = seenThrough(now, found)
+      if (view.height >= now.height) return false
+      const box = boundsOf(found)
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+      const within = (inner: ReadonlyArray<string>, outer: ReadonlyArray<string>) => outer.every((id, at) => inner[at] === id)
+      return now.elements.some((other) => {
+        const { bounds, clip } = other
+        if (!other.visible || other.role !== 'button' || bounds.width * bounds.height >= box.width * box.height) return false
+        if (within(other.path, element.path) || within(element.path, other.path)) return false
+        const floats = clip === undefined || clip.height > view.height
+        return floats && x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height
+      })
+    }
+    /** Wheels a part to the window's middle, clear of what floats at the ends of what scrolls it; a card's own corners may clip it. */
+    const clear = async (steps: ReadonlyArray<Step>) => {
+      const { found, tree: now } = await one(steps, false)
+      const box = boundsOf(found)
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+      await ask(`scroll ${x} ${y} 0 ${now.height / 2 - y} pixels`)
+    }
     /** How far a part is from being in view: what is cut off of it at one end, or its middle from its list's. */
     const awayFrom = (box: Box, view: Box) => {
       const [above, below] = [view.y - box.y, box.y + box.height - (view.y + view.height)]
@@ -539,12 +565,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           const [there, ...others] = resolve(laid, steps)
           if (there === undefined || others.length > 0) return
           if (visibleOf(there) ? !middleShows(laid, there) : scrolledOut(laid, there)) await toView(steps)
+          // As Playwright scrolls again what something else would take the press of.
+          else if (covered(laid, there)) await clear(steps)
         }
         const seen = async () => {
           const { found, tree: now } = await one(steps, true, timeout)
-          const box = boundsOf(found)
-          const cover = coverOf(now, found, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
-          return { box, cover, shows: middleShows(now, found), tall: now.height }
+          return { box: boundsOf(found), shows: middleShows(now, found) && !covered(now, found) }
         }
         for (let tries = 1; ; tries++) {
           await shown()
@@ -558,15 +584,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
             at = next
           }
           // What it is in may have moved it under something as it came to rest, as a thread still settling does: again.
-          const middle = { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2 }
-          if ((at.shows && at.cover === undefined) || tries === TRIES) return middle
-          // Out from under what floats over it, as Playwright scrolls what is covered: clear of it, away from the window's
-          // edge it is at.
-          if (at.cover !== undefined) {
-            const { y, height } = at.cover
-            const by = y + height / 2 > at.tall / 2 ? y - CLEAR - middle.y : y + height + CLEAR - middle.y
-            await ask(`scroll ${at.box.x + CLEAR} ${middle.y} 0 ${by} pixels`)
-          }
+          if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2 }
         }
       }
       const click = async (options?: { readonly timeout?: number; readonly trial?: boolean }) => {
