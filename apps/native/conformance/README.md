@@ -244,6 +244,10 @@ on this clock, stopped there for good, its loops wherever they have got to,
 and its motion's window ends there too, against where each thing stands then.
 A play it has is done by then, or the capture fails.
 
+The pointer is on nothing until a play puts it somewhere, as natively: the web's
+capture takes the mouse off each page it opens, since Chromium has one at a new
+page's corner and hovers what comes to lie there.
+
 **What moves.** A thing moves when its own opacity or transforms (`transform`,
 `translate`, `scale`, `rotate`) change, or its size, offsets (`margin-left`,
 `margin-top`, `left`, `top`) or colours change as an animation, a transition

@@ -447,8 +447,9 @@ impl RenderOnce for Board {
                     if !measured || (was - width).abs() > 0.5 {
                         kept.update(cx, |kept, _| {
                             kept.width = width;
-                            // The rails its first measure makes are where it starts: its columns don't ease to them.
-                            if !std::mem::replace(&mut kept.measured, true) {
+                            // Come back, the rails its first measure makes are where it starts: its columns don't ease
+                            // to them. The first time they do, from every lane open, as the web's.
+                            if !std::mem::replace(&mut kept.measured, true) && last > 0. {
                                 kept.rails = None;
                             }
                         });
@@ -949,7 +950,7 @@ pub fn board_divider(label: El, end: Option<AnyElement>, whole: bool) -> El {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, cell::RefCell, rc::Rc};
+    use std::{cell::Cell, cell::RefCell, rc::Rc, time::Duration};
 
     use althar_kit::foundations::{IconName, vocabulary::BoardLane};
     use gpui_kit::{
@@ -961,7 +962,7 @@ mod tests {
         Board, BoardColumn, BoardFolds, LaneChoice, LaneCount, LaneOrder, LaneShelf, RAIL,
         board_divider, rails_of,
     };
-    use crate::harness::{app, click, frame, nodes, open};
+    use crate::harness::{after, app, click, frame, nodes, open};
 
     const ALL: [BoardLane; 4] = [
         BoardLane::Next,
@@ -1217,6 +1218,46 @@ mod tests {
         width.set(1600.);
         settle(cx);
         assert!(!has(Role::Button, "Expand Settled, 40", cx));
+    }
+
+    /// The first time it is drawn its lanes ease to the rails its width makes, from every lane open, as the web's do.
+    #[test]
+    fn folds_its_empty_lane_the_first_time_it_is_measured() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let lanes = FOUR.map(|(lane, count)| {
+                let count = if lane == BoardLane::Next { 0 } else { count };
+                (lane, count)
+            });
+            let counts = lanes.map(|(lane, count)| LaneCount {
+                lane,
+                count,
+                filled: None,
+            });
+            let columns = lanes.map(|(lane, count)| {
+                BoardColumn::new(format!("lane-{}", lane.as_str()), lane, count).into_any_element()
+            });
+            div()
+                .w(px(900.))
+                .h(px(600.))
+                .child(Board::new("board", "Tasks", counts.to_vec(), columns))
+                .into_any_element()
+        });
+        let width = |cx: &mut VisualTestContext| {
+            let next = named(Role::Region, "Up next", cx).expect("the lane");
+            f32::from(next.bounds.size.width)
+        };
+        frame(cx);
+        let first = width(cx);
+        after(Duration::from_millis(50), cx);
+        let between = width(cx);
+        after(Duration::from_millis(400), cx);
+        let last = width(cx);
+        assert_eq!(last, super::RAIL);
+        assert!(
+            last < between && between < first,
+            "{first} to {last}, by {between}"
+        );
     }
 
     /// Behind a task or another tab the board isn't drawn: it comes back with its rails in its first frame, and by its
