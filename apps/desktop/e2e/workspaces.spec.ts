@@ -175,8 +175,12 @@ test('checks an SSH workspace, isolates its window and local services, and recon
     await manage.screenshot({ path: 'test-results/homes-manage.png' })
     await manage.getByRole('button', { name: 'My VPS, more' }).click()
     await remote.getByRole('menuitem', { name: 'Rename' }).click()
-    await manage.getByLabel('Name', { exact: true }).fill('Fixture VPS')
-    await manage.getByLabel('Name', { exact: true }).press('Enter')
+    // The name takes the keys chosen whole, so typing replaces it.
+    await expect(manage.getByLabel('Name', { exact: true })).toBeFocused()
+    await remote.keyboard.type('Fixture VPS')
+    await expect(manage.getByLabel('Name', { exact: true })).toHaveValue('Fixture VPS')
+    await remote.keyboard.press('Enter')
+    await expect(manage.getByRole('textbox')).toHaveCount(0)
     await manage.getByRole('button', { name: 'Done', exact: true }).click()
     await expect(remote.getByRole('button', { name: 'Fixture VPS, over SSH. Computers', exact: true })).toBeVisible()
     // Something half said in the workspace's window, which waits there while the window is parked.
@@ -226,6 +230,22 @@ test('checks an SSH workspace, isolates its window and local services, and recon
     await expect(remote.getByText(/Keep the checks green/).first()).toBeVisible()
     await remote.still()
     await remote.screenshot({ path: 'test-results/homes-flow-08-goal.png' })
+    // Its connection drops while its window is parked on that task: back there, the bar says so, and nothing over the composer
+    // does, as the person did nothing.
+    await remote.getByRole('button', { name: 'Fixture VPS, over SSH. Computers', exact: true }).click()
+    await remote.getByRole('menuitem', { name: /^This (Mac|PC|computer)/ }).click()
+    await expect.poll(() => app.showing()).toEqual([await app.window.name()])
+    await app.dropConnection()
+    await expect.poll(async () => (await remote.connection()).state).toBe('disconnected')
+    await app.window.getByRole('button', { name: 'This computer. Computers', exact: true }).click()
+    const dropped = app.window.getByRole('menuitem', { name: /^Fixture VPS/ })
+    await expect(dropped).toContainText('Disconnected')
+    await dropped.click()
+    await expect(remote.getByRole('button', { name: 'Fixture VPS, disconnected. Computers', exact: true })).toBeVisible({
+      timeout: budget.medium,
+    })
+    await expect(remote.getByRole('heading', { name: 'Work over SSH', level: 1 })).toBeVisible()
+    await expect(remote.getByText(/didn't answer/)).toHaveCount(0)
   } finally {
     await app.close()
     daemon.kill('SIGTERM')

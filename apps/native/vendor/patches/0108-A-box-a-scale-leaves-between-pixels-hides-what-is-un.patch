@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 07:12:42 +0000
+Subject: [PATCH] A box a scale leaves between pixels hides what is under the
+ pixels all its own
+
+Cut to its fraction of a pixel, a scaled box was no longer a plain rectangle anywhere, so all it covers was drawn under it
+each frame: Welcome's opening, whose window is scaled, took a third more of the processor. The whole pixels inside it are
+a plain rectangle again, and only those round them are cut.
+---
+ gpui/src/window.rs | 95 ++++++++++++++++++++++++++++++++--------------
+ 1 file changed, 66 insertions(+), 29 deletions(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index f89de37..9d7a7f8 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -6734,11 +6734,59 @@ impl Window {
+             border_style: quad.border_style,
+             rounding: Rounding::default(),
+         };
+-        let quad = match self.cut_to_a_fraction(&quad) {
+-            Some(cut) => cut,
+-            None => quad,
++        match self.cut_to_a_fraction(&quad) {
++            Some(cut) => self.insert_cut(quad, cut),
++            None => self.insert_quad(quad),
++        }
++    }
++
++    /// `quad` as `cut` draws it ([`Self::cut_to_a_fraction`]): the pixels all its own as a plain rectangle, which hides
++    /// what is under it and costs what one does, and those round it, that it covers part of or that are at its corners,
++    /// cut.
++    fn insert_cut(&mut self, quad: Quad, cut: Quad) {
++        /// Less than this, in pixels, is drawn as quickly cut whole.
++        const WORTH_IT: f32 = 16. * 16.;
++        let inside = match quad.corner_radii == Corners::default() {
++            true => quad.bounds,
++            false => Self::largest_border_interior(&quad),
+         };
+-        self.insert_quad(quad);
++        let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
++        let inside = Bounds::from_corners(
++            inside.origin.map(|edge| whole(edge, f32::ceil)),
++            inside.bottom_right().map(|edge| whole(edge, f32::floor)),
++        );
++        let (wide, tall) = (inside.size.width.0, inside.size.height.0);
++        if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
++            self.next_frame.scene.insert_primitive(cut);
++            return;
++        }
++        let part = |bounds: Bounds<ScaledPixels>| ContentMask {
++            bounds: cut.content_mask.bounds.intersect(&bounds),
++        };
++        self.next_frame.scene.insert_primitive(Quad {
++            bounds: inside,
++            corner_radii: Corners::default(),
++            ..quad
++        });
++        for round in Self::round_about(cut.bounds, inside) {
++            self.next_frame.scene.insert_primitive(Quad {
++                content_mask: part(round),
++                ..cut
++            });
++        }
++    }
++
++    /// What of `outer` is round `inner`, in it: over it, under it, and at its left and its right.
++    fn round_about(
++        outer: Bounds<ScaledPixels>,
++        inner: Bounds<ScaledPixels>,
++    ) -> [Bounds<ScaledPixels>; 4] {
++        [
++            Bounds::from_corners(outer.origin, point(outer.right(), inner.top())),
++            Bounds::from_corners(point(outer.left(), inner.bottom()), outer.bottom_right()),
++            Bounds::from_corners(point(outer.left(), inner.top()), inner.bottom_left()),
++            Bounds::from_corners(inner.top_right(), point(outer.right(), inner.bottom())),
++        ]
+     }
+ 
+     /// A box of one colour and no border whose edges are between pixels, as a scale leaves them, drawn over every
+@@ -6828,30 +6876,7 @@ impl Window {
+             });
+         }
+ 
+-        let strips = [
+-            // Top
+-            Bounds::from_corners(
+-                outer_bounds.origin,
+-                point(outer_bounds.right(), inner_bounds.top()),
+-            ),
+-            // Bottom
+-            Bounds::from_corners(
+-                point(outer_bounds.left(), inner_bounds.bottom()),
+-                outer_bounds.bottom_right(),
+-            ),
+-            // Left
+-            Bounds::from_corners(
+-                point(outer_bounds.left(), inner_bounds.top()),
+-                inner_bounds.bottom_left(),
+-            ),
+-            // Right
+-            Bounds::from_corners(
+-                inner_bounds.top_right(),
+-                point(outer_bounds.right(), inner_bounds.bottom()),
+-            ),
+-        ];
+-
+-        for strip in strips {
++        for strip in Self::round_about(outer_bounds, inner_bounds) {
+             self.next_frame.scene.insert_primitive(Quad {
+                 content_mask: ContentMask {
+                     bounds: quad.content_mask.bounds.intersect(&strip),
+@@ -13458,7 +13483,19 @@ mod tests {
+                         })
+                     });
+                     // Drawn over every pixel it touches, and cut to where it is.
+-                    let quad = &window.next_frame.scene.quads[0];
++                    let quads = &window.next_frame.scene.quads;
++                    let quad = (quads.iter())
++                        .find(|quad| quad.rounding != crate::Rounding::default())
++                        .expect("its edges");
++                    // The pixels all its own are a plain rectangle, which hides what is under it.
++                    let plain = quads
++                        .iter()
++                        .find(|quad| quad.rounding == crate::Rounding::default());
++                    let inside = plain.map(|quad| quad.bounds.size);
++                    let expected =
++                        (scale == 0.97).then(|| size(ScaledPixels(38.), ScaledPixels(38.)));
++                    assert_eq!(inside, expected);
++                    assert_eq!(quads.len(), if plain.is_some() { 5 } else { 1 });
+                     let drawn = quad.rounding.bounds;
+                     assert_eq!(quad.bounds.left().0, drawn.left().0.floor());
+                     assert_eq!(quad.bounds.bottom().0, drawn.bottom().0.ceil());
