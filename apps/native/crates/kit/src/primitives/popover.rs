@@ -263,7 +263,8 @@ impl RenderOnce for Popover {
         let changer = Changer::new(&kept, props.open, self.on_open_change.clone());
         let shown = changer.shown(cx);
         let trigger_focus =
-            crate::control::focus_handle(&(id.clone(), "trigger").into(), window, cx);
+            crate::control::focus_handle(&(id.clone(), "trigger").into(), window, cx)
+                .tab_stop(true);
         let panel_focus = crate::control::focus_handle(&(id.clone(), "panel").into(), window, cx);
 
         // Escape: a part that takes it first keeps it, the consumer may prevent it, and otherwise it shuts.
