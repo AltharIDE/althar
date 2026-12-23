@@ -36,8 +36,8 @@ use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement,
-    ListOffset, ListScrollEvent, ParentElement, Render, SharedString, Styled, Subscription, Task,
-    WeakEntity, Window, div, px,
+    ListScrollEvent, ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity,
+    Window, div,
 };
 use jiff::Timestamp;
 
@@ -890,23 +890,17 @@ impl TalkScreen {
 
     /// Scrolls to an item's block, where the conversation holds it.
     fn reveal(&mut self, item: &str, cx: &mut Context<TalkScreen>) -> bool {
-        let Some((at, id)) = self.made.as_ref().and_then(|made| {
-            let at = (made.blocks.iter()).position(|block| holds_item(block, item))?;
-            Some((at, made.blocks[at].id().to_owned()))
+        let Some(id) = self.made.as_ref().and_then(|made| {
+            let block = (made.blocks.iter()).find(|block| holds_item(block, item))?;
+            Some(block.id().to_owned())
         }) else {
             return false;
         };
-        self.found = Some((id, cx.focus_handle()));
+        self.found = Some((id.clone(), cx.focus_handle()));
         self.focuses_found = true;
         // Made anew, as what it draws the block with changed.
         self.made_of = None;
-        let list = self.blocks.list();
-        list.pause_following_tail();
-        // Its first row is what opens the conversation.
-        list.scroll_to(ListOffset {
-            item_ix: at + 1,
-            offset_in_item: px(0.),
-        });
+        self.blocks.bring_to_middle(&id);
         true
     }
 
