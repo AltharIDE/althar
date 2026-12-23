@@ -50,6 +50,7 @@ fn peek(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(editor) = props.at("editor") {
         let open = editor.handler("onOpen");
         peek = peek.editor(Editor {
+            label: None,
             name: editor.get::<SharedString>("name").unwrap_or_default(),
             on_open: Rc::new(move |_, _| {
                 if let Some(open) = &open {

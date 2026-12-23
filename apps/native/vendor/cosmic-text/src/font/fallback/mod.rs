@@ -286,6 +286,31 @@ impl<'a> FontFallbackIter<'a> {
             .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
     }
 
+    /// The face of a family at the weight nearest the one asked for, the lighter of two as near,
+    /// as fontconfig chooses it for a browser: a family with no face at exactly that weight is
+    /// still the one its script is read in.
+    fn nearest_in_family(&mut self, family_name: &str) -> Option<Arc<Font>> {
+        let id = self
+            .font_match_keys
+            .iter()
+            .filter(|m_key| self.face_contains_family(m_key.id, family_name))
+            .min_by_key(|m_key| {
+                let away = if m_key.variable_weight_match {
+                    0
+                } else {
+                    m_key.font_weight.abs_diff(self.ideal_weight.0)
+                };
+                (
+                    away,
+                    m_key.font_weight,
+                    m_key.font_style_diff,
+                    m_key.font_stretch_diff,
+                )
+            })?
+            .id;
+        self.font_system.get_font(id, self.ideal_weight)
+    }
+
     fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
         if let Some(fallback_info) = self.font_system.monospace_fallbacks_buffer.pop_first() {
             if let Some(font) = self
@@ -431,12 +456,8 @@ impl<'a> FontFallbackIter<'a> {
             while self.script_i.1 < script_families.len() {
                 let script_family = script_families[self.script_i.1];
                 self.script_i.1 += 1;
-                for m_key in font_match_keys_iter(false) {
-                    if self.face_contains_family(m_key.id, script_family) {
-                        if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
-                            return Some(font);
-                        }
-                    }
+                if let Some(font) = self.nearest_in_family(script_family) {
+                    return Some(font);
                 }
                 log::debug!(
                     "failed to find family '{}' for script {:?} and locale '{}'",
@@ -454,12 +475,8 @@ impl<'a> FontFallbackIter<'a> {
         while self.common_i < common_families.len() {
             let common_family = common_families[self.common_i];
             self.common_i += 1;
-            for m_key in font_match_keys_iter(false) {
-                if self.face_contains_family(m_key.id, common_family) {
-                    if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
-                        return Some(font);
-                    }
-                }
+            if let Some(font) = self.nearest_in_family(common_family) {
+                return Some(font);
             }
             log::debug!("failed to find family '{common_family}'");
         }
