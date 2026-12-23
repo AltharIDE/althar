@@ -41,6 +41,37 @@ them was wrong: a link in a thread, or in a task's Outputs. What is left, for a 
 - SSH's: why a connection failed, in words; a workspace's update; a worker's sign-in (any system).
 - In a page beside: ⇧⌘C and ⇧⌘D, and the keys while pointing (any system).
 
+## Moving from the Electron app
+
+What a person finds the first time the native app opens where the Electron one was. "Spec" is `e2e/movesFromElectron.spec.ts`,
+Electron from source and then the native app on one profile; "package" is `scripts/package/moveOver.ts`, the last Electron
+release on the person's own folders, updated into the native package by its own updater (on a Mac put in place by hand).
+
+**Kept, with nothing asked**
+
+- Projects, tasks, conversations, and sign-ins to code hosts: the same store. Spec, with GitHub; package, on the store 0.12.1 made.
+- Tabs, unsent drafts, folds, widths, the tour seen. Spec and package.
+- Settings, light or dark. Spec and package.
+- Text zoom, to the nearest step: 120% becomes 125%. It was lost until 23 December. Spec.
+- Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
+  `scripts/moves/sealing.ts`, on the three systems; a paired workspace itself hasn't been carried through a move.
+- Dictation's model, read from the same folder by the same name. By reading both apps, not tried.
+
+**Noticed**
+
+- The first page opened beside a conversation, or canvas, waits while its engine is fetched, 141 to 436 MB by the system; Electron had one in it.
+- Sites open in pages beside ask to be signed in to again: their cookies aren't read.
+- A comment on a page waiting in a draft keeps its words and loses its picture.
+- Windows open where the system puts them, as Electron's did: neither app keeps where a window stood.
+- Words typed in the last seconds before the Electron app quits can be missing. Electron loses them, whichever app opens next.
+
+**Left behind**: Chromium's caches and the pages' cookies (`Partitions`) stay in the window folder; the native app reads neither
+and clears neither. Whether it should is open: with them gone, a person who goes back signs in to those sites again.
+
+**Not known**: a Mac's own update from Electron. Squirrel takes only an app signed by the same Developer ID, which no check's
+package has, so the first signed one has to be tried; and with it whether the Mac asks for the microphone, the screen and
+notifications again.
+
 ## What is left, by its effect
 
 What a person loses or meets, first; each line has its row below.
@@ -181,7 +212,7 @@ none of the cookies the Electron app kept for pages.
 | Mac inset title bar, lights at 16,14 (mac) | yes |  | app/src/chrome.rs:36,143-158 | e2e fullScreen | its spec has run on Linux alone |
 | Frameless off a Mac; a frame only where the X11 window manager can't move it (win/linux) | yes | also asks _MOTIF_WM_HINTS with no compositor; its own resize edges, 5 px and 16 px corners | app/src/chrome.rs:143-194 | chrome.rs tests; e2e window | Linux, in the app |
 | Trimmed menu's shortcuts: Computers Ctrl+Shift+H, Quit, edit, zoom, F11, reload/devtools in dev (win/linux) | yes | Reload and DevTools do nothing (no page) | shell/src/windows/menu.rs:259-309; app/src/menus.rs:144-187 | menu.rs; e2e language, inTray | Linux, in the app |
-| Text zoom | yes | Chromium's steps, kept for the next launch | app/src/zoom.rs | zoom.rs; e2e mustWork "zooms its text by the keys…", by the X keyboard | Linux, in the app |
+| Text zoom | yes | Chromium's steps, kept for the next launch; Electron's read once, from its Preferences | app/src/zoom.rs | zoom.rs; e2e mustWork "zooms its text by the keys…", by the X keyboard | Linux, in the app |
 
 ### windows/windowPlaces.ts
 
