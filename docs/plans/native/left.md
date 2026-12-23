@@ -49,6 +49,8 @@ Automations are left out, as they are being moved to main's newer ones.
 - Push to… is offered where an older workspace can't publish.
 - Behind the accounts flag: a picture chosen for the account that can't be read says nothing.
 - The welcome's scenes are uncovered without the pencil sketch traced under them first.
+- Tab after Open on the welcome's last step starts at the window's bar, where Electron's goes on into the project.
+- "Find a repository on this computer" stands a pixel higher in its field than Electron's.
 
 ## Names cut short
 
