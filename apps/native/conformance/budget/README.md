@@ -37,8 +37,8 @@ bun run budget thread-282 --app native --node /path/to/node
 bun run budget --compare
 
 # What a press and a frame cost in the native app where a person is at work: the model picker over Settings, idle and
-# loaded, Home, a long thread and a board. Beside a build from before a change, not held to a limit
-bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board] [--app /path/to/althar-native]
+# loaded, Home, a long thread, a board, and a busy board beside its conversation. Beside a build from before a change, not held to a limit
+bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board,busy] [--app /path/to/althar-native]
 ```
 
 Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in `out/budget/seeds/`. Run one app
