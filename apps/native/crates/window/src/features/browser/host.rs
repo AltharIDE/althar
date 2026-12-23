@@ -2,6 +2,7 @@
 //! (crates/app/src/pages.rs). Where none is given, as in a test, every address goes to the person's browser.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{AnyView, App, Global, Task, Window};
 
@@ -95,7 +96,34 @@ pub enum FileAt {
         name: String,
         path: std::path::PathBuf,
     },
+    /// Read from its workspace as its page asks for it: a long video, which plays before all of it has come.
+    Parts { name: String, parts: Parts },
 }
+
+/// A file read a part at a time, as its page asks for it: how large it is, and what reads so many of its bytes from one
+/// on, none where they can't be had. Called off the window's thread, it waits for them.
+#[derive(Clone)]
+pub struct Parts {
+    pub size: u64,
+    pub read: Arc<ReadPart>,
+}
+
+/// Reads the bytes from one on, at most so many.
+pub type ReadPart = dyn Fn(u64, u64) -> Option<Vec<u8>> + Send + Sync;
+
+impl std::fmt::Debug for Parts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parts").field("size", &self.size).finish()
+    }
+}
+
+impl PartialEq for Parts {
+    fn eq(&self, other: &Parts) -> bool {
+        Arc::ptr_eq(&self.read, &other.read)
+    }
+}
+
+impl Eq for Parts {}
 
 /// A version of a canvas to draw.
 #[derive(Clone, Debug, PartialEq, Eq)]

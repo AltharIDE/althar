@@ -353,7 +353,9 @@ pub enum FromHelper {
         #[serde(default)]
         suggested: String,
     },
-    /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`].
+    /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`]. An
+    /// answer whose `content-length` is more than its body has only the first of it: the same request is said again, with
+    /// the range that is left, as the page takes it.
     Request {
         page: PageId,
         request: u64,

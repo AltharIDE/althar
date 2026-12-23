@@ -38,7 +38,7 @@ use crate::features::browser::host::{
 use crate::shared::composer::comments::{CommentOn, Comments, GatheredComment, Hearing};
 use crate::shared::composer::picked::sized;
 use crate::shared::files::shown::name_of;
-use crate::shared::files::viewing::{Kept, Read, Source, kept_at, read};
+use crate::shared::files::viewing::{Kept, Read, Source, read};
 use crate::views::live::{Live, scope};
 
 /// The conversation's draft, where comments on the canvas wait for the person's message.
@@ -608,11 +608,11 @@ impl CanvasScreen {
                             let filed = this.filed.as_mut().filter(|it| it.version == number);
                             if let Some(filed) = filed {
                                 filed.reading = false;
-                                if let Ok(Read::Kept(kept)) = read {
-                                    let at = kept_at(&kept, name_of(&entry));
+                                let read = (read.ok()).and_then(|read| read.at(name_of(&entry)));
+                                if let Some((at, kept)) = read {
                                     filed.view =
                                         host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
-                                    filed._kept = Some(kept);
+                                    filed._kept = kept;
                                 }
                                 cx.notify();
                             }
