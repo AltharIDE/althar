@@ -228,6 +228,8 @@ pub struct HoverCard {
     words: SharedString,
     props: HoverCardProps,
     tip: bool,
+    /// Kept shut whatever points at it, as while what it names is dragged.
+    shut: bool,
     focus: Option<FocusHandle>,
     on_open_change: Option<OnOpenChange>,
     style: StyleRefinement,
@@ -247,6 +249,7 @@ impl HoverCard {
             words: words.into(),
             props: HoverCardProps::default(),
             tip: false,
+            shut: false,
             focus: None,
             on_open_change: None,
             style: StyleRefinement::default(),
@@ -508,6 +511,13 @@ impl RenderOnce for HoverCard {
                 kept.pressed.clone(),
             )
         };
+        // Kept shut, it isn't on its way open either; let go of, it opens for the pointer's next move over it, as one that
+        // has just come.
+        let shut = self.shut;
+        if shut {
+            changer.cancel(cx);
+            hovered.set(false);
+        }
         let (trigger, _) = (self.trigger)(Opening {
             popup: None,
             expanded: None,
@@ -521,6 +531,7 @@ impl RenderOnce for HoverCard {
                 let (changer, card_kept, delays) =
                     (changer.clone(), card_kept.clone(), delays.clone());
                 move |entered, window, cx| match entered {
+                    true if shut => {}
                     true => {
                         card_kept.update(cx, |kept, _| kept.crossing = false);
                         enter(&changer, &card_kept, &delays, window, cx);
@@ -896,6 +907,7 @@ impl RenderOnce for Tooltip {
                 ..HoverCardProps::default()
             },
             tip: true,
+            shut: self.shut,
             focus: self.focus,
             on_open_change: self.on_open_change,
             style: StyleRefinement::default(),
