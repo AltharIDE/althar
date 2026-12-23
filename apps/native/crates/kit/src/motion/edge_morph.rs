@@ -71,7 +71,7 @@ struct Shot {
     pieces: HashMap<SharedString, PieceWas>,
     surfaces: HashMap<SharedString, SurfaceWas>,
     others: HashMap<SharedString, Bounds<Pixels>>,
-    ghosts: Vec<(Ghost, Bounds<Pixels>)>,
+    ghosts: Vec<(SharedString, Ghost, Bounds<Pixels>)>,
 }
 
 /// Where one thing on the edge stands.
@@ -80,7 +80,7 @@ enum Stands {
     Piece(SharedString, PieceWas),
     Surface(SharedString, SurfaceWas),
     Other(SharedString, Bounds<Pixels>),
-    Ghost(Ghost, Bounds<Pixels>),
+    Ghost(SharedString, Ghost, Bounds<Pixels>),
 }
 
 impl Shot {
@@ -95,7 +95,13 @@ impl Shot {
             Stands::Other(key, bounds) => {
                 self.others.insert(key, bounds);
             }
-            Stands::Ghost(copy, bounds) => self.ghosts.push((copy, bounds)),
+            Stands::Ghost(key, copy, bounds) => {
+                let ghost = (key, copy, bounds);
+                match self.ghosts.iter_mut().find(|one| one.0 == ghost.0) {
+                    Some(one) => *one = ghost,
+                    None => self.ghosts.push(ghost),
+                }
+            }
         }
     }
 }
@@ -135,6 +141,8 @@ struct Reshape {
 
 #[derive(Default)]
 struct State {
+    /// The frame that asked for the edge last: asked for again in it, as one laid out twice is, it is the same edge.
+    asked: Option<usize>,
     shape: Option<SharedString>,
     reduced: bool,
     /// The shot of the frame before, while a change is under way this frame.
@@ -185,7 +193,11 @@ pub fn edge_held(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) ->
     let state = window.use_keyed_state(id.into(), cx, |_, _| State::default());
     let reduced = reduced_motion(cx);
     let now = cx.background_executor().now();
+    let frame = window.drawing_frame();
     state.update(cx, |state, _| {
+        if state.asked.replace(frame) == Some(frame) {
+            return;
+        }
         state.reduced = reduced;
         state.before = std::mem::take(&mut state.now);
         state.notes.empty();
@@ -242,9 +254,13 @@ pub fn edge_morph(
     let reduced = reduced_motion(cx);
     let shape = shape.into();
     let state = window.use_keyed_state(id.into(), cx, |_, _| State::default());
+    let frame = window.drawing_frame();
     let changed = state.update(cx, |state, _| {
-        state.reduced = reduced;
         let was = state.shape.replace(shape.clone());
+        if state.asked.replace(frame) == Some(frame) && was.as_ref() == Some(&shape) {
+            return state.change.is_some();
+        }
+        state.reduced = reduced;
         let shot = std::mem::take(&mut state.now);
         state.notes.empty();
         state.change = None;
@@ -372,15 +388,16 @@ impl Edge {
         }
     }
 
-    /// What only the old shape has, drawn as `child`: once it goes, `copy` fades out where it was.
+    /// What only the old shape has, drawn as `child` and known by `key`: once it goes, `copy` fades out where it was.
     pub fn ghost<E: IntoElement>(
         &self,
+        key: impl Into<SharedString>,
         copy: impl Fn(&HashSet<SharedString>, &mut Window, &mut App) -> AnyElement + 'static,
         child: E,
     ) -> Glider {
         Glider {
             state: self.state.clone(),
-            key: SharedString::default(),
+            key: key.into(),
             kind: Kind::Ghost(Rc::new(copy)),
             child: Some(child.into_any_element()),
             fading: false,
@@ -523,7 +540,7 @@ impl Element for Glider {
             let travel = !state.reduced;
             match &self.kind {
                 Kind::Ghost(copy) => {
-                    let stands = Stands::Ghost(copy.clone(), bounds);
+                    let stands = Stands::Ghost(key.clone(), copy.clone(), bounds);
                     (Point::default(), 1., point(0., 0.), stands)
                 }
                 Kind::Other => {
@@ -898,7 +915,7 @@ impl Element for Scope {
                 state.fading_out = shot
                     .ghosts
                     .into_iter()
-                    .map(|(copy, at)| (copy, at, here.clone(), now))
+                    .map(|(_, copy, at)| (copy, at, here.clone(), now))
                     .collect();
             }
             state
@@ -953,7 +970,8 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit::{
-        Context, Entity, Render, TestAppContext, TestDispatcher, VisualTestContext, canvas, size,
+        AppContext as _, Context, Entity, Render, TestAppContext, TestDispatcher,
+        VisualTestContext, canvas, size,
     };
 
     use super::*;
@@ -1074,6 +1092,7 @@ mod tests {
                         .h(px(26.))
                         .child(
                             edge.ghost(
+                                "pill",
                                 move |here, _, _| {
                                     assert!(
                                         here.contains("name"),
@@ -1240,19 +1259,23 @@ mod tests {
     /// What stands on an edge in a part that is copied is in the shot of the frame: a change glides it from there.
     #[test]
     fn what_stands_in_a_part_copied_is_in_the_shot() {
-        struct Pill(Option<Entity<State>>);
+        struct Pill(Option<Entity<State>>, Entity<f32>);
         impl Render for Pill {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 let edge = edge_morph("edge", "pill", window, cx);
                 self.0 = Some(edge.state.clone());
-                let part = gpui_kit::kept("part", (), move |_, _| {
-                    let box_ = || div().h(px(20.)).w(px(100.));
+                let wide = self.1.clone();
+                let part = gpui_kit::kept("part", (), move |_, cx| {
+                    let wide = *wide.read(cx);
+                    let box_ = || div().h(px(20.)).w(px(wide));
                     let copy = |_: &HashSet<SharedString>, _: &mut Window, _: &mut App| {
                         div().into_any_element()
                     };
-                    div()
-                        .child(edge.other("other", box_()))
-                        .child(edge.ghost(copy, box_()))
+                    div().child(edge.other("other", box_())).child(edge.ghost(
+                        "ghost",
+                        copy,
+                        box_(),
+                    ))
                 });
                 div().child(part)
             }
@@ -1262,9 +1285,29 @@ mod tests {
             gpui_kit::base::init(cx);
             crate::Theme::set(crate::Appearance::Light, cx);
         });
-        let (pill, cx) = app.add_window_view(|_, _| Pill(None));
-        for _ in 0..3 {
-            pill.update(cx, |_, cx| cx.notify());
+        struct Around(Entity<Pill>);
+        impl Render for Around {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().child(self.0.clone().kept())
+            }
+        }
+        let (around, cx) = app.add_window_view(|_, cx| {
+            let wide = cx.new(|_| 100.);
+            Around(cx.new(|_| Pill(None, wide)))
+        });
+        let pill = around.read_with(cx, |around, _| around.0.clone());
+        for at in 0..5 {
+            // Drawn around the part copied; and then the part alone in the edge copied.
+            match at < 3 {
+                true => pill.update(cx, |_, cx| cx.notify()),
+                false => {
+                    let wide = pill.read_with(cx, |pill, _| pill.1.clone());
+                    wide.update(cx, |wide, cx| {
+                        *wide += 10.;
+                        cx.notify();
+                    });
+                }
+            }
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let state = pill.read_with(cx, |pill, _| pill.0.clone().expect("drawn"));
             let shot = state.read_with(cx, |state, _| {
@@ -1272,5 +1315,34 @@ mod tests {
             });
             assert_eq!(shot, (1, 1));
         }
+    }
+    /// An edge asked for twice in one frame, as a part laid out alone and then with what holds it, changes shape once.
+    #[test]
+    fn an_edge_asked_for_twice_in_a_frame_still_glides() {
+        struct Twice(&'static str, Option<Entity<State>>);
+        impl Render for Twice {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let _ = edge_morph("edge", self.0, window, cx);
+                let edge = edge_morph("edge", self.0, window, cx);
+                self.1 = Some(edge.state.clone());
+                let left = if self.0 == "card" { px(200.) } else { px(0.) };
+                div()
+                    .pl(left)
+                    .child(edge.other("other", div().size(px(20.))))
+            }
+        }
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::Theme::set(crate::Appearance::Light, cx);
+        });
+        let (view, cx) = app.add_window_view(|_, _| Twice("pill", None));
+        view.update(cx, |it, cx| {
+            it.0 = "card";
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let state = view.read_with(cx, |it, _| it.1.clone().expect("drawn"));
+        assert!(state.read_with(cx, |state, _| state.glides.contains_key("other")));
     }
 }
