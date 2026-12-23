@@ -89,6 +89,7 @@ use crate::shared::files::shown::shows_file;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, is_table, lines_of};
 use crate::shared::items::images::Previews;
+use crate::shared::items::model::is_sending;
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::tasks::running::address_of;
@@ -1373,7 +1374,11 @@ impl Draws {
             you = you.on_send_again(self.act(ThreadAct::TryAgain));
         }
         let mut attached = self.previews.borrow().sent_attachments(&block.pictures);
-        attached.extend(file_attachments(&block.files, shows_file));
+        attached.extend(file_attachments(
+            &block.files,
+            !is_sending(&block.id),
+            shows_file,
+        ));
         if !attached.is_empty() {
             you = you
                 .attach(attached.into_iter().map(kit::attachment).collect())
