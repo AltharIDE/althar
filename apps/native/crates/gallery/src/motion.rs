@@ -922,7 +922,7 @@ fn file(
             {
                 let side = f32::from(last.laid.size.width) * moves.scale;
                 let around = f32::from(last.bounds.size.width) / side.max(f32::EPSILON);
-                if side > 0. {
+                if side > 0. && (around - 1.).abs() > 0.0005 {
                     let size = last.laid.size;
                     let by = |at: usize, side: Pixels| {
                         px((moves.shift[at] + moves.shift[at + 2] * f32::from(side)) * around)
@@ -933,8 +933,11 @@ fn file(
                     );
                 }
             }
-            // What moves it by less than a pixel is what it is in, painted that much on from where it is laid out.
-            if rest.moves.is_none()
+            // With no move of its own, what moves it by less than a pixel is what it is in, painted that much on from where
+            // it is laid out.
+            let own =
+                |moves: Moves| moves.shift != [0.; 4] || moves.scale != 1. || moves.turns != 0.;
+            if !rest.moves.is_some_and(own)
                 && let Some(last) = drawn.last()
                 && last.bounds.size == last.laid.size
             {
