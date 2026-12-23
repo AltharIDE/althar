@@ -147,7 +147,12 @@ impl RenderOnce for OtherWorkspaces {
                                     .tag("svg")
                                     .styling(Icon::new(workspace.icon).size(GLYPH)),
                             )
-                            .child(el(&STYLES, "name").tag("span").text(workspace.name))
+                            .child(
+                                el(&STYLES, "name")
+                                    .tag("span")
+                                    .attr("title", workspace.name.clone())
+                                    .text(workspace.name),
+                            )
                             .child(el(&STYLES, "dot").tag("span"))
                             .child(
                                 el(&STYLES, "count")

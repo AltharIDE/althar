@@ -167,7 +167,7 @@ pub fn task_ask(id: &str, ask: &TaskAskItemContent, cards: &Cards, on: &OnAct) -
     let error = cards
         .error(id)
         .map(|error| words().app.projects.task_ask.failed(&error));
-    with_error(id, card, error)
+    with_error(id, crate::views::opens(&ask.thread_id, card), error)
 }
 
 /// An agent's change to a setting: a line with Undo, or a card the person presses first.

@@ -13,7 +13,6 @@ use althar_kit::foundations::vocabulary::{
 };
 use althar_kit::foundations::{Brand as KitBrand, CodeHost, IconName};
 use althar_kit::motion::list_motion::{Lists, Options as MotionOptions, Version, list_motion};
-use althar_kit::primitives::Provide;
 use althar_kit::primitives::{
     AgentsWhy, Button, ButtonSize, ButtonVariant, LinkButton, MenuItem, MergeButton,
     MergeFeelStage, NextStep, NextSteps, Problem, ProblemSize, Tooltip, TrackItem as KitTrackItem,
@@ -26,10 +25,9 @@ use althar_kit_board::{
     Fact as KitFact, FactLine, FactTone, FileChips, FindingsProps, FoldedRow, FoldedRowProps,
     HandedFile, KeptRow, KeptRowProps, LaneChoice, LaneCount, LaneOrder, LaneShelf, MoveAnswer,
     NextLine, NextLineProps, NextLineRow, NextLineSplit, NextRow, NextRowProps, Place, PullChip,
-    PullChipProps, Question as KitQuestion, Reach, Reaching, SaidBy, ScratchChat, ScratchShelf,
-    ScratchShelfProps, SettleWays, SettleWaysProps, SettledAction, SettledRow, SettledRowProps,
-    Thumb as KitThumb, Thumbs, ThumbsProps, Way, board_divider, board_empty, board_list,
-    started_by,
+    PullChipProps, Question as KitQuestion, SaidBy, ScratchChat, ScratchShelf, ScratchShelfProps,
+    SettleWays, SettleWaysProps, SettledAction, SettledRow, SettledRowProps, Thumb as KitThumb,
+    Thumbs, ThumbsProps, Way, board_divider, board_empty, board_list, started_by,
 };
 use althar_words::words;
 use gpui_kit::{
@@ -65,6 +63,7 @@ use crate::shared::tasks::waiting::ReadyTask;
 use crate::shared::tasks::{Waiting as Blocked, abandoned_blocker, blocker_words, is_folded};
 use crate::shared::words::{Brand, ago, clock};
 use crate::styles;
+use crate::views::opens;
 use crate::views::style::{colour, theme};
 
 static STYLES: Module = styles::module("renderer/features/board/Board.module.css");
@@ -166,11 +165,6 @@ pub enum BoardIntent {
     /// Opens a task, by its thread (`onOpen`).
     Open {
         thread_id: String,
-    },
-    /// The pointer reaches for a task's card (`opens`): it is read before the click.
-    Reach {
-        thread_id: String,
-        reach: Reach,
     },
     /// What a card does without opening its task: push, merge, ship, done, keep, resolve now, carry on, sign in.
     Card {
@@ -279,16 +273,6 @@ impl Draw {
         self.tell(BoardIntent::Open {
             thread_id: thread_id.to_owned(),
         })
-    }
-
-    /// `card`, which opens `thread_id`: read as the pointer rests on it or presses it.
-    fn reached(&self, thread_id: &str, card: AnyElement) -> AnyElement {
-        let (on, thread_id) = (self.on.clone(), thread_id.to_owned());
-        let reaching = Reaching(Box::new(move |reach, window, cx| {
-            let thread_id = thread_id.clone();
-            on(BoardIntent::Reach { thread_id, reach }, window, cx)
-        }));
-        Provide::new(Rc::new(reaching), card).into_any_element()
     }
 
     fn is_current(&self, thread_id: &str) -> bool {
@@ -556,21 +540,13 @@ fn corner(draw: &Draw, base: &str, task_id: &str, one: &Corner) -> AnyElement {
 }
 
 /// A row or a card, drawn again only as `key`, all that it says and asks for, isn't what it was: the pointer over one, or
-/// one that changed, draws no other. What a press on it asks goes to the screen, which answers by what it has then; so
-/// does the pointer reaching for it, heard from in here, as what is given to a kept part from around it is part of its key.
+/// one that changed, draws no other. What a press on it asks goes to the screen, which answers by what it has then.
 fn kept<K: PartialEq + 'static, E: IntoElement>(
-    draw: &Draw,
-    thread_id: &str,
     id: String,
     key: K,
-    drawn: impl Fn() -> E + 'static,
+    draw: impl Fn() -> E + 'static,
 ) -> AnyElement {
-    let (draw, thread_id) = (draw.clone(), thread_id.to_owned());
-    let key = (key, thread_id.clone());
-    css::kept(SharedString::from(id), key, move |_, _| {
-        draw.reached(&thread_id, drawn().into_any_element())
-    })
-    .into_any_element()
+    css::kept(SharedString::from(id), key, move |_, _| draw()).into_any_element()
 }
 
 /// A task's card on the kit's `BoardCard`.
@@ -580,13 +556,12 @@ fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> 
             card.clone(),
             draw.titled(task_id, &card.title),
             draw.runs_on.get(task_id).cloned(),
-            draw.is_current(thread_id),
+            (thread_id.to_owned(), draw.is_current(thread_id)),
         );
-        let id = format!("kept-card-{key}");
-        let (its, card) = (draw.clone(), card.clone());
-        let [key, task_id, thread] = [key, task_id, thread_id].map(str::to_owned);
-        kept(draw, thread_id, id, says, move || {
-            card_kit(&its, &key, &task_id, &thread, &card)
+        let (draw, card) = (draw.clone(), card.clone());
+        let [key, task_id, thread_id] = [key, task_id, thread_id].map(str::to_owned);
+        kept(format!("kept-card-{key}"), says, move || {
+            card_kit(&draw, &key, &task_id, &thread_id, &card)
         })
     };
     let drawn = match draw.landing.as_ref().filter(|landing| landing.is(task_id)) {
@@ -598,7 +573,7 @@ fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> 
     let (thread, held) = (thread_id.to_owned(), card.clone());
     let moves = key.strip_prefix(ASK).unwrap_or(key).to_owned();
     (draw.lists)
-        .item(moves, div().w_full().child(drawn))
+        .item(moves, div().w_full().child(opens(thread_id, drawn)))
         .copy(move |_, _| {
             let (draw, key, task_id) = &was;
             card_kit(draw, key, task_id, &thread, &held).into_any_element()
@@ -742,18 +717,17 @@ fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card)
 fn call_card(draw: &Draw, call: &BoardCall, one: &CallCard) -> AnyElement {
     let says = (
         one.clone(),
-        draw.is_current(&call.thread_id),
+        (call.thread_id.clone(), draw.is_current(&call.thread_id)),
         call.task_id.clone(),
     );
-    let (its, one) = (draw.clone(), one.clone());
+    let (draw, one) = (draw.clone(), one.clone());
     let (id, thread_id, task_id) = (
         call.id.clone(),
         call.thread_id.clone(),
         call.task_id.clone().unwrap_or_default(),
     );
-    let kept_as = format!("kept-call-{id}");
-    kept(draw, &call.thread_id, kept_as, says, move || {
-        call_card_kit(&its, &id, &thread_id, &task_id, &one)
+    kept(format!("kept-call-{id}"), says, move || {
+        call_card_kit(&draw, &id, &thread_id, &task_id, &one)
     })
 }
 
@@ -1180,8 +1154,11 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         .iter()
         .filter(|work| is_folded(work.stopped.as_ref()))
         .map(|work| {
-            let row = folded_row(shown, draw, work);
-            moves(draw, &work.task_id, row)
+            moves(
+                draw,
+                &work.task_id,
+                opens(&work.thread_id, folded_row(shown, draw, work)),
+            )
         })
         .collect();
     if !folded.is_empty() {
@@ -1214,7 +1191,11 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
                         .iter()
                         .position(|one| one.task_id == work.task_id)
                         .unwrap_or_default();
-                    moves(draw, &work.task_id, rows.row(work, index))
+                    moves(
+                        draw,
+                        &work.task_id,
+                        opens(&work.thread_id, rows.row(work, index)),
+                    )
                 }),
             )
             .into_any_element(),
@@ -1441,8 +1422,9 @@ fn folded_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyEleme
             }),
         );
     }
-    let id = format!("kept-folded-{}", work.task_id);
-    kept(draw, &work.thread_id, id, says, move || row.clone())
+    kept(format!("kept-folded-{}", work.task_id), says, move || {
+        row.clone()
+    })
 }
 
 fn running_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
@@ -1672,8 +1654,11 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             ),
             Ask::Call(call) => {
                 let one = call_card_of(call, shown.agent_name, signs_in(shown, call), shown.now);
-                let drawn = call_card(draw, call, &one);
-                moves(draw, &call.id, drawn)
+                moves(
+                    draw,
+                    &call.id,
+                    opens(&call.thread_id, call_card(draw, call, &one)),
+                )
             }
         });
     }
@@ -1745,8 +1730,9 @@ fn kept_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElement
             },
         }));
     }
-    let id = format!("kept-kept-{}", work.task_id);
-    kept(draw, &work.thread_id, id, says, move || row.clone())
+    kept(format!("kept-kept-{}", work.task_id), says, move || {
+        row.clone()
+    })
 }
 
 fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElement {
@@ -1826,8 +1812,9 @@ fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElem
             url,
         }));
     }
-    let id = format!("kept-settled-{}", work.task_id);
-    kept(draw, &work.thread_id, id, says, move || row.clone())
+    kept(format!("kept-settled-{}", work.task_id), says, move || {
+        row.clone()
+    })
 }
 
 fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
@@ -1881,7 +1868,10 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     if shown.shelf == Shelf::Kept && !lanes.kept.is_empty() {
         return column.children([board_list(
             &id_of("list", "kept"),
-            lanes.kept.iter().map(|work| kept_row(shown, draw, work)),
+            lanes
+                .kept
+                .iter()
+                .map(|work| opens(&work.thread_id, kept_row(shown, draw, work))),
         )
         .into_any_element()]);
     }
@@ -1896,8 +1886,9 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             lanes.settled.iter().map(|work| {
                 // Moved into Settled before, or settled before this window looked: drawn there without moving or
                 // coming in.
-                let row = settled_row(shown, draw, work);
-                let row = div().w_full().child(row);
+                let row = div()
+                    .w_full()
+                    .child(opens(&work.thread_id, settled_row(shown, draw, work)));
                 (draw.lists)
                     .item(work.task_id.clone(), row)
                     // See-through, it goes over the others on the board's own ground.

@@ -80,8 +80,7 @@ use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
 use crate::shared::cards::issue_view::unfurled;
-use crate::shared::cards::run_of::RunOpen;
-use crate::shared::cards::run_of::run_failed;
+use crate::shared::cards::run_of::{RanAt, RunOpen, ref_of, run_failed};
 use crate::shared::code::view::SaidIn;
 use crate::shared::composer::kit::commented_lines;
 use crate::shared::files::own_app::OwnApp;
@@ -127,8 +126,8 @@ pub enum ThreadAct {
     StopRun(String),
     /// Help with a run that failed: a prompt in the composer, unsent.
     HelpRun(Box<althar_contract::RunItemContent>),
-    /// Runs a runnable of the project again, its default with none.
-    RunAgain(Option<String>),
+    /// Runs what a run's card ran again, where it ran.
+    RunAgain(RanAt),
     Push {
         head: String,
         url: String,
@@ -1986,7 +1985,11 @@ impl Draws {
         card = if run.ended.is_none() {
             card.on_stop(self.act(ThreadAct::StopRun(run.launch_id.clone())))
         } else {
-            card.on_run_again(self.act(ThreadAct::RunAgain(run.runnable_id.clone())))
+            card.on_run_again(self.act(ThreadAct::RunAgain(RanAt {
+                task_id: run.task_id.clone(),
+                runnable_id: run.runnable_id.clone(),
+                at: ref_of(run),
+            })))
         };
         if run_failed(run) {
             card = card.on_help(self.act(ThreadAct::HelpRun(Box::new(run.clone()))));
@@ -2044,6 +2047,9 @@ impl Draws {
     }
 }
 
+/// The margin under an artifact's picture (ArtifactPicture.module.css, `.picture`), in px.
+pub const UNDER_ARTIFACT: f32 = 6.;
+
 /// How a block ends, which the block after it is spaced against.
 pub fn ending_of(block: &Block) -> Ending {
     match block {
@@ -2059,6 +2065,10 @@ pub fn ending_of(block: &Block) -> Ending {
                     part.as_message()
                         .is_some_and(|message| !message.text.trim().is_empty())
                 }),
+            ..Ending::default()
+        },
+        Block::Artifact { .. } => Ending {
+            under: UNDER_ARTIFACT,
             ..Ending::default()
         },
         _ => Ending::default(),

@@ -1,6 +1,6 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ReactNode } from 'react'
-import { expect, fn, userEvent, within } from 'storybook/test'
+import { expect, fn, screen, userEvent, within } from 'storybook/test'
 
 import {
   decisionChange,
@@ -303,6 +303,8 @@ export const InAMessage: Story = {
     await expect(chip).toHaveAttribute('data-open')
     await userEvent.click(chip)
     await expect(chip).not.toHaveAttribute('data-open')
+    // Shut again before the pointer has rested on it: the peek is the pointer's, and still comes.
+    await expect(await screen.findByRole('dialog', { name: 'src/refunds/limits.ts:22–33' })).toBeInTheDocument()
   },
 }
 

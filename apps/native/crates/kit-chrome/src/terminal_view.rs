@@ -419,6 +419,7 @@ impl RenderOnce for FindBar {
                 .id((id.clone(), name))
                 .pointer(pointer)
                 .attr("aria-pressed", on.to_string())
+                .attr("title", label)
                 .on(root)
                 .finish(|button| button.aria(Aria::default()).observe().into_any_element())
                 .child(face)

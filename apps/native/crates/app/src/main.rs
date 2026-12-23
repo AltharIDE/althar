@@ -294,7 +294,9 @@ fn main() {
     });
     application.run(move |cx: &mut App| {
         // Asked before anything else, as a Mac says it in the event being heard now.
-        let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
+        let at_login = althar_shell::preferences::login::opened_at_login(&argv);
+        services.usage().opened(at_login);
+        let background = packaged() && at_login;
         watch_lag(services.log().clone(), cx);
         quiet::start(cx);
         gpui_kit::base::init(cx);
@@ -419,7 +421,6 @@ fn main() {
             app_quit,
             quit_testing,
             waiting_ask: RefCell::new(None),
-            zoom: Rc::new(Cell::new(zoom::kept(&opened.saved))),
             stores,
             reported: RefCell::default(),
             connecting: Cell::new(false),
@@ -587,8 +588,6 @@ pub(crate) struct Shell {
     quit_state: Quitting,
     app_quit: Arc<AppQuit>,
     quit_testing: QuitTesting,
-    /// The zoom every window is drawn at, 1 being 100%.
-    zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
     /// What each window last told of its workspace's projects.
@@ -672,13 +671,13 @@ impl MenuDoes for Act {
         self.0.show_workspaces(cx);
     }
     fn zoom(&self, change: zoom::Zoom, cx: &mut App) {
-        let shell = &self.0;
-        shell.zoom.set(zoom::zoomed(shell.zoom.get(), change));
-        zoom::keep(&shell.saved, shell.zoom.get());
-        for window in shell.os_windows() {
-            let zoom = shell.zoom.get();
-            let _ = (window.handle).update(cx, |_, window, cx| window.set_page_zoom(zoom, cx));
-        }
+        let Some(front) = self.0.front(cx) else {
+            return;
+        };
+        let saved = front.frame.read(cx).shown().read(cx).saved().clone();
+        let zoom = zoom::zoomed(zoom::kept(&saved), change);
+        zoom::keep(&saved, zoom);
+        let _ = (front.handle).update(cx, |_, window, cx| window.set_page_zoom(zoom, cx));
     }
     fn in_front(&self, cx: &App) -> Option<AnyWindowHandle> {
         cx.active_window()
@@ -749,7 +748,10 @@ impl Shell {
             QuitTold::Quit => self.quit(cx),
             // As Quit is asked; quitting already, it is answered as the app goes.
             QuitTold::EndAsked => self.ask_quit(cx),
-            QuitTold::Stays => cx.stay(),
+            QuitTold::Stays => {
+                self.services.updates().stays();
+                cx.stay();
+            }
         }
     }
 

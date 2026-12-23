@@ -67,8 +67,16 @@ fn place_of(draw: f64, size: usize) -> usize {
     (size - 1).min((draw * size as f64).floor() as usize)
 }
 
-/// A number from 0 up to, not including, 1, at random.
+/// A number from 0 up to, not including, 1, at random; the one `ALTHAR_FAKE_DRAW` says, for a test that holds two
+/// windows to the same idea.
 fn random() -> f64 {
+    #[cfg(feature = "test-hooks")]
+    if let Some(draw) = std::env::var("ALTHAR_FAKE_DRAW")
+        .ok()
+        .and_then(|draw| draw.parse().ok())
+    {
+        return draw;
+    }
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u8(0);
     (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64

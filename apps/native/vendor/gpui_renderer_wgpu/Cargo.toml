@@ -161,6 +161,13 @@ default-features = false
 version = "31.0.1"
 features = ["wgsl-in"]
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.fontconfig_sys]
+version = "6"
+package = "yeslogic-fontconfig-sys"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.unicode-script]
+version = "0.5"
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wgpu]
 version = "31.0.1"
 features = [

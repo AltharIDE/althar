@@ -5,6 +5,7 @@
 //! so each chunk is laid out but not painted off screen, and takes its colours with the rest.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::LazyLock,
@@ -17,6 +18,7 @@ use althar_kit::{
         syntax::{TokenLines, tokens},
     },
     css::{El, Module, el},
+    dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
     foundations::DiffLineKind,
     primitives::{Pressable, VisuallyHidden},
@@ -24,9 +26,9 @@ use althar_kit::{
 use althar_tokens as tokens;
 use althar_words::{types::DiffText, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas,
-    div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -398,6 +400,8 @@ pub struct Diff {
     style: StyleRefinement,
     /// Takes the focus when a fold's button goes with its fold, where the diff is in what traps focus.
     focus_back: Option<FocusHandle>,
+    /// What scrolls it, for the line a key goes to.
+    scroller: Option<ScrollHandle>,
 }
 
 impl Diff {
@@ -420,11 +424,18 @@ impl Diff {
             text: words().kit.thread.diff,
             style: StyleRefinement::default(),
             focus_back: None,
+            scroller: None,
         }
     }
 
     pub fn focus_back(mut self, to: FocusHandle) -> Diff {
         self.focus_back = Some(to);
+        self
+    }
+
+    /// What scrolls it down the page: a line the arrows go to is brought into view in it.
+    pub fn scroller(mut self, scroller: ScrollHandle) -> Diff {
+        self.scroller = Some(scroller);
         self
     }
 
@@ -492,6 +503,11 @@ struct Drawing<'a> {
     picked: Option<DiffPick>,
     tab_at: Option<usize>,
     focus_at: gpui_kit::Entity<Option<usize>>,
+    /// The focus of the number in the tab order, whichever line's it is: the arrows move the number, and it keeps the keys.
+    tab_focus: FocusHandle,
+    /// A key went to that line: it is brought into view once it is laid out.
+    went: Rc<Cell<bool>>,
+    scroller: Option<ScrollHandle>,
     text: &'a DiffText,
 }
 
@@ -504,6 +520,32 @@ impl Drawing<'_> {
             DiffLine::Removed { .. } => self.old?.get(sides.old_at[at]?),
             _ => self.new?.get(sides.new_at[at]?),
         }
+    }
+
+    /// Brings the line a key went to into view, once it is laid out: to the nearest edge where a part of it shows, else to the
+    /// middle, as Chromium does what it focuses.
+    fn shown_in_view(&self, tabbed: bool) -> Option<impl IntoElement + use<>> {
+        let scroller = self
+            .scroller
+            .clone()
+            .filter(|_| tabbed && self.went.get())?;
+        self.went.set(false);
+        Some(
+            canvas(
+                move |line, window, _| {
+                    let view = scroller.bounds();
+                    let block = match line.bottom() <= view.top() || line.top() >= view.bottom() {
+                        true => Block::Center,
+                        false => Block::Nearest,
+                    };
+                    reveal_in_scroller(&scroller, line, block);
+                    window.refresh();
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
     }
 
     fn line(&self, at: usize, window: &mut Window, cx: &mut App) -> El {
@@ -541,12 +583,15 @@ impl Drawing<'_> {
                 let name = self.text.pick(f64::from(number), line.new().is_none());
                 let id = ElementId::NamedInteger("pick".into(), at as u64);
                 let on_pick = on_pick.clone();
-                let focus_at = self.focus_at.clone();
+                let (focus_at, tab_focus) = (self.focus_at.clone(), self.tab_focus.clone());
+                let tabbed = self.tab_at == Some(at);
                 let (host, pointer) = Pressable {
                     pressed: Some(picked),
-                    tab_index: Some(if self.tab_at == Some(at) { 0 } else { -1 }),
+                    focus: tabbed.then(|| tab_focus.clone()),
+                    tab_index: Some(if tabbed { 0 } else { -1 }),
                     on_click: Some(Rc::new(move |event, window, cx| {
                         focus_at.update(cx, |focus_at, _| *focus_at = Some(at));
+                        tab_focus.focus(window, cx);
                         on_pick(at, event.modifiers().shift, window, cx);
                     })),
                     ..Pressable::new(
@@ -564,7 +609,11 @@ impl Drawing<'_> {
                         .pointer(pointer)
                         .on(host)
                         .observed()
-                        .children(numbers),
+                        .children(numbers)
+                        .children(
+                            self.shown_in_view(tabbed)
+                                .map(|shown| El::new().element(shown)),
+                        ),
                 )
             }
             _ => row.children(numbers),
@@ -736,6 +785,7 @@ impl RenderOnce for Diff {
             text,
             style,
             focus_back,
+            scroller,
         } = self;
         let lines = &props.lines;
         let opened = window.use_keyed_state(
@@ -749,6 +799,14 @@ impl RenderOnce for Diff {
             cx,
             |_, _| None::<usize>,
         );
+        let child = |what: &str| {
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
+        };
+        let tab_focus = althar_kit::control::focus_handle(&child("tabbed"), window, cx);
+        let went = window
+            .use_keyed_state(child("went"), cx, |_, _| Rc::new(Cell::new(false)))
+            .read(cx)
+            .clone();
         // The notes by the line they go under, in the order given.
         let mut under: BTreeMap<usize, Vec<AnyElement>> = BTreeMap::new();
         for note in notes {
@@ -779,6 +837,39 @@ impl RenderOnce for Diff {
             .flatten()
             .find(|at| shown.contains(at))
             .or(shown.first().copied());
+        // The arrows go from number to number, and with Shift take the lines with them: nothing picked yet, from the line
+        // left. The view's own arrows, which go through the files, aren't heard while a number has the keys.
+        let on_key = on_pick.clone().map(|on_pick| {
+            let (tab_focus, focus_at, went) = (tab_focus.clone(), focus_at.clone(), went.clone());
+            let (shown, picked) = (shown.clone(), props.picked.is_some());
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                let forward = match event.keystroke.key.as_str() {
+                    "down" => true,
+                    "up" => false,
+                    _ => return,
+                };
+                let Some(at) = tab_at.filter(|_| tab_focus.is_focused(window)) else {
+                    return;
+                };
+                window.prevent_default();
+                cx.stop_propagation();
+                let place = shown.iter().position(|one| *one == at);
+                let next =
+                    place.and_then(|place| place.checked_add_signed(if forward { 1 } else { -1 }));
+                let Some(to) = next.and_then(|next| shown.get(next)).copied() else {
+                    return;
+                };
+                focus_at.update(cx, |focus_at, _| *focus_at = Some(to));
+                went.set(true);
+                if event.keystroke.modifiers.shift {
+                    if !picked {
+                        on_pick(at, false, window, cx);
+                    }
+                    on_pick(to, true, window, cx);
+                }
+                window.refresh();
+            }
+        });
         let sides = props.path.as_ref().map(|_| sides_of(lines));
         let path = props.path.clone().unwrap_or_default();
         let side_tokens =
@@ -813,6 +904,9 @@ impl RenderOnce for Diff {
             picked: props.picked,
             tab_at,
             focus_at,
+            tab_focus: tab_focus.clone(),
+            went,
+            scroller,
             text: &text,
         };
         let label: SharedString = props.label.clone().unwrap_or_else(|| text.changes.into());
@@ -825,7 +919,8 @@ impl RenderOnce for Diff {
                 .id(id.clone())
                 .role(Role::Group)
                 .aria_label(label)
-                .overflow_x_scroll())
+                .overflow_x_scroll()
+                .when_some(on_key, |root, on_key| root.on_key_down(on_key)))
             .observed()
             .refine(&style);
         if rows.len() <= CHUNK {
@@ -869,7 +964,12 @@ impl RenderOnce for Diff {
                     .style("--folds", folds.to_string())
                     .style("--notes", notes.to_string())
                     .style("--cols", widest.to_string());
-                root = root.child(match near.is_near(cx) {
+                // The one a key goes to is drawn wherever it is, for the line in it to take the keys.
+                let gone_to = tab_focus.is_focused(window)
+                    && chunk
+                        .iter()
+                        .any(|row| matches!(row, Row::Line { at } if Some(*at) == tab_at));
+                root = root.child(match near.is_near(cx) || gone_to {
                     true => held.children(drawing.rows(chunk, &mut under, &opened, window, cx)),
                     false => {
                         // a line is 1.75em of 11.5 px; a fold its line and its padding; a note a guess
@@ -1367,5 +1467,102 @@ mod tests {
                 .flat_map(|p| &p.stretches)
                 .all(|s| s.style == keyword)
         );
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    //! A line's number chosen from the keyboard (`Diff.tsx`' `onKeyDown`; the web's own is played by `PicksLinesByKey`).
+
+    use std::cell::RefCell;
+
+    use gpui_kit::{ParentElement as _, VisualTestContext};
+
+    use super::*;
+    use crate::harness::{app, click, frame, inside, keys, open};
+
+    type Picks = Rc<RefCell<Vec<(usize, bool)>>>;
+
+    /// `count` unchanged lines in a view 60 px high, what they pick, and what scrolls them.
+    fn lines(
+        app: &mut gpui_kit::TestAppContext,
+        count: u32,
+    ) -> (&mut VisualTestContext, Picks, ScrollHandle) {
+        let (picks, scroll) = (Picks::default(), ScrollHandle::new());
+        let picked = Rc::new(Cell::new(None::<DiffPick>));
+        let (said, scrolls) = (picks.clone(), scroll.clone());
+        let cx = open(app, move |_, _| {
+            let lines = (1..=count)
+                .map(|at| DiffLine::Context {
+                    old: at,
+                    new: at,
+                    text: format!("line {at}"),
+                })
+                .collect();
+            let (said, now) = (said.clone(), picked.clone());
+            div()
+                .id("view")
+                .h(px(60.))
+                .w(px(400.))
+                .overflow_y_scroll()
+                .track_scroll(&scrolls)
+                .child(
+                    Diff::new("diff", lines)
+                        .scroller(scrolls.clone())
+                        .picked(picked.get())
+                        .on_pick(move |at, extend, window, _| {
+                            said.borrow_mut().push((at, extend));
+                            now.set(Some(match (now.get(), extend) {
+                                (Some(was), true) => DiffPick {
+                                    from: was.from.min(at),
+                                    to: was.to.max(at),
+                                },
+                                _ => DiffPick { from: at, to: at },
+                            }));
+                            window.refresh();
+                        }),
+                )
+                .into_any_element()
+        });
+        (cx, picks, scroll)
+    }
+
+    /// The arrows go from number to number and pick nothing; Enter picks the one gone to, and Shift takes the lines with it.
+    #[test]
+    fn the_arrows_go_through_the_numbers_and_shift_picks() {
+        let mut app = app();
+        let (cx, picks, _) = lines(&mut app, 6);
+        click(inside(8., 10.), cx);
+        assert_eq!(*picks.borrow(), [(0, false)]);
+        keys("down down", cx);
+        assert_eq!(picks.borrow().len(), 1);
+        keys("enter", cx);
+        assert_eq!(picks.borrow()[1..], [(2, false)]);
+        keys("shift-down shift-down", cx);
+        assert_eq!(picks.borrow()[2..], [(3, true), (4, true)]);
+        // Past the last, and before the first, it stays.
+        keys("down down shift-down", cx);
+        assert_eq!(picks.borrow().len(), 4);
+        keys("up up up up up up up enter", cx);
+        assert_eq!(picks.borrow()[4..], [(0, false)]);
+    }
+
+    /// With nothing picked, Shift starts from the line it leaves; and the line gone to is brought into view, one in a chunk
+    /// not drawn yet too.
+    #[test]
+    fn shift_starts_from_the_line_left_and_the_line_shows() {
+        let mut app = app();
+        let count = CHUNK as u32 + 6;
+        let (cx, picks, scroll) = lines(&mut app, count);
+        click(inside(8., 10.), cx);
+        for _ in 1..count {
+            keys("down", cx);
+        }
+        frame(cx);
+        assert!(scroll.offset().y < px(-60.), "{:?}", scroll.offset());
+        let end = scroll.offset().y;
+        keys("enter", cx);
+        assert_eq!(picks.borrow().last(), Some(&(count as usize - 1, false)));
+        assert_eq!(scroll.offset().y, end);
     }
 }
