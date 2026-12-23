@@ -1,6 +1,5 @@
 //! A text area's grip, at its bottom right corner, which pulls it taller and shorter (`resize: vertical`), drawn as
-//! Chromium draws one: two strokes across the corner, black at 60% with white at
-//! 60% beside each, on whole device pixels.
+//! Chromium draws one: two strokes across the corner, black at 60%, on whole device pixels.
 
 use gpui_kit::{
     App, Bounds, DispatchPhase, Entity, InteractiveElement as _, IntoElement, MouseButton,
@@ -71,12 +70,12 @@ fn follow(pulled: Entity<Pulled>, least: f32, window: &mut Window) {
     });
 }
 
-/// The two strokes: each a step left and down for every device pixel, a pixel of CSS wide.
+/// The two strokes: each a step left and down for every device pixel, a pixel of CSS wide, a light one under each.
 fn strokes(bounds: Bounds<Pixels>, window: &mut Window) {
     let scale = window.scale_factor();
     let corner = bounds.bottom_right();
-    // The same in both themes.
-    let ink = black().opacity(0.6);
+    // In either theme.
+    let (dark, light) = (black().opacity(0.6), white().opacity(0.6));
     let wide = scale.round().max(1.);
     for across in [6.5, 2.5_f32] {
         for step in 0..(across * scale).round() as usize {
@@ -84,12 +83,15 @@ fn strokes(bounds: Bounds<Pixels>, window: &mut Window) {
                 3. * scale + step as f32,
                 (across + 2.5) * scale - step as f32,
             );
-            let at = point(px(-left / scale), px(-up.round() / scale));
-            let stroke = size(px(wide / scale), px(1. / scale));
-            window.paint_quad(fill(Bounds::new(corner + at, stroke), ink));
-            // A lit edge beside it, white at 60%, which shows on the dark theme's grounds.
-            let lit = corner + at + point(px(wide / scale), px(0.));
-            window.paint_quad(fill(Bounds::new(lit, stroke), white().opacity(0.6)));
+            let mut mark = |right: f32, ink| {
+                let at = point(px((right - left) / scale), px(-up.round() / scale));
+                let pixel = size(px(wide / scale), px(1. / scale));
+                window.paint_quad(fill(Bounds::new(corner + at, pixel), ink));
+            };
+            mark(0., dark);
+            if step > 0 {
+                mark(wide, light);
+            }
         }
     }
 }

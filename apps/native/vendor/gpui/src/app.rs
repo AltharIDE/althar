@@ -2360,6 +2360,11 @@ impl App {
         crate::elements::scrollbar_gutter(&crate::Style::default(), self).right(true)
     }
 
+    /// Whether a click in a scrollbar's track goes to the spot clicked, as the person has set their Mac.
+    pub(crate) fn scrollbars_jump(&self) -> bool {
+        self.platform.scrollbars_jump()
+    }
+
     /// Restarts the application.
     pub fn restart(&mut self) {
         self.restart_observers

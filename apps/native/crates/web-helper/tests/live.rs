@@ -3401,6 +3401,10 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
             opened["text"].as_str().unwrap().starts_with("Opened"),
             "{opened}"
         );
+        if *owner == owners[0] {
+            let phone = json!({ "op": "viewport", "viewport": "phone" });
+            beside.call(&json!(owner), &phone).unwrap();
+        }
     }
     // None is on show: past the few kept, those hidden longest sleep.
     let awake = owners
@@ -3423,6 +3427,7 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
             && state.contains("Shown: asleep; it wakes where it was when a tool needs it"),
         "{state}"
     );
+    assert!(state.contains("phone"), "{state}");
     // A tool wakes it where it was.
     let woke = beside
         .call(
@@ -3431,6 +3436,21 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
         )
         .unwrap();
     assert_eq!(woke["text"], format!("/{}", owners[0]));
+    // And laid out as it was, once its page is there to lay out.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let wide = beside
+            .call(
+                &json!(owners[0]),
+                &json!({ "op": "evaluate", "script": "screen.width" }),
+            )
+            .unwrap();
+        if wide["text"] == "390" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "woken at another width: {wide}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     assert!(!beside.is_asleep(&owners[0]));
     // Its conversation on show keeps it awake, and shows one asleep awake again.
     beside.shown(&owners[0], true);
@@ -3966,6 +3986,54 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     let state = until("the page's own sign-in", &|state| state.line.is_some());
     assert_eq!(state.line, Some(Line::SignIn(SignInService::Claude)));
     assert_eq!(*sent.lock().unwrap(), ["https://claude.ai/login?own"]);
+
+    // A page that asks to stay keeps the person on it, and not an agent, who is told.
+    evaluate(
+        "addEventListener('beforeunload', (event) => { event.preventDefault(); event.returnValue = '' }); true",
+    );
+    let page = beside.page_of(owner).unwrap();
+    // It may ask only once somebody has used it.
+    web.devtools(page)
+        .unwrap()
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "1", "userGesture": true }),
+            WAIT,
+        )
+        .unwrap();
+    until("the agent done with it", &|state| !state.working);
+    beside.person_open(owner, &url).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(beside.state(owner).unwrap().address, second, "it stayed");
+    let went = beside
+        .call(&json!(owner), &json!({ "op": "open", "url": url }))
+        .unwrap();
+    assert!(
+        went["text"].as_str().unwrap().contains("asked to stay"),
+        "{went}"
+    );
+    beside.person_open(owner, &second).unwrap();
+    until("the second page again", &|state| {
+        state.address == second && !state.loading
+    });
+
+    // On a fine screen an agent's picture is still of the page's own pixels.
+    web.resize(page, 640, 480, 2.0);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + devicePixelRatio") != "640 2" {
+        assert!(Instant::now() < deadline, "never on a fine screen");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for whole in [false, true] {
+        let shot = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "screenshot", "fullPage": whole }),
+            )
+            .unwrap();
+        assert_eq!(shot["picture"]["width"], 640, "{}", shot["text"]);
+        assert_eq!(shot["picture"]["height"], 480, "{}", shot["text"]);
+    }
 
     // Its renderer dies: said, until it is loaded again.
     let page = beside.page_of(owner).unwrap();

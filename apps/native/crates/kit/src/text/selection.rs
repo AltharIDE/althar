@@ -189,6 +189,8 @@ pub struct Selection {
     whole: Option<String>,
     /// What is selected, stretch by stretch, in the document's order: worked out as either changes.
     marked: Vec<Leaf>,
+    /// What takes the keys as the words are pressed.
+    keys: Option<FocusHandle>,
 }
 
 /// What of a run's words, by their range, is selected.
@@ -212,6 +214,16 @@ impl Selection {
             (Some(anchor), Some(head)) => anchor.0 == head.1 && anchor.1 == head.0,
             _ => true,
         }
+    }
+
+    /// `focus` takes the keys as the words are pressed, for the keys that copy and quote them.
+    pub fn keyed(&mut self, focus: &FocusHandle) {
+        self.keys = Some(focus.clone());
+    }
+
+    /// Whether the keys are the words' own: to a page, whose words take no focus, nothing has it.
+    pub fn has_keys(&self, window: &Window) -> bool {
+        (self.keys.as_ref()).is_some_and(|keys| keys.is_focused(window))
     }
 
     /// Whether the pointer is still selecting.
