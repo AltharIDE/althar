@@ -800,7 +800,7 @@ mod tests {
             .expect("Tessera");
         harness::click(harness::middle(&row), cx);
         assert_eq!(*log.borrow(), ["pick tessera"]);
-        harness::after(tokens::EXIT, cx);
+        harness::gone(cx);
         assert!(
             !harness::nodes(cx)
                 .iter()
@@ -896,15 +896,15 @@ mod tests {
         let cx = harness::open(&mut app, switcher(props(true, true), &log));
         harness::after(tokens::ENTER, cx);
         harness::keys("escape", cx);
-        harness::after(tokens::EXIT, cx);
+        harness::gone(cx);
         harness::node(cx, Role::Button, "Rename");
         // Focus given back to it opens its tooltip, which an Escape shuts before what is under it, as Radix's layers
         // take one each.
         harness::keys("escape", cx);
-        harness::after(tokens::EXIT, cx);
+        harness::gone(cx);
         harness::node(cx, Role::Button, "Rename");
         harness::keys("escape", cx);
-        harness::after(tokens::EXIT, cx);
+        harness::gone(cx);
         assert!(
             !harness::nodes(cx)
                 .iter()
