@@ -325,7 +325,7 @@ impl RenderOnce for SkillSheet {
                         (id.clone(), "tip"),
                         el(&STYLES, "filePath")
                             .tag("code")
-                            .element(Path::new((id.clone(), "path"), path.clone()))
+                            .element(Path::new((id.clone(), "path"), path.clone()).hover(false))
                             .into_any_element(),
                         path.clone(),
                     )),

@@ -127,8 +127,9 @@ test('the coordinator answers a task permission, leaves always-ask items to the 
     await expect(page.getByText('Needs your permission')).toHaveCount(0)
     await page.screenshot({ path: 'test-results/coordinator-permission.png', animations: 'disabled' })
 
-    // Deploying is still reserved for the person, even though the judge would allow it.
-    await say(page, 'command-choices')
+    // Deploying is still reserved for the person, even though the judge would allow it: with a clean environment, which runs
+    // outside the sandbox a Mac holds the lead's commands in, where one it holds isn't asked about.
+    await say(page, 'run env -i make deploy')
     await expect(page.getByText('Needs your permission')).toBeVisible()
     await page.getByRole('button', { name: /^Allow(?! everything)/ }).click()
     await expect(page.getByText('chosen=allow_once')).toHaveCount(2)
