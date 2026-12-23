@@ -42,8 +42,7 @@
 //!   ([`viewer`]).
 //! - CEF's H.264, HEVC and AAC: its standard build plays none (the gate's note).
 //! - A dialog an agent answers goes through the window's protocol, not DevTools: CEF doesn't hand DevTools'
-//!   `Page.handleJavaScriptDialog` to the dialog the helper holds. CEF's Alloy runtime denies notifications and the
-//!   location itself, so those requests aren't said in the page's line.
+//!   `Page.handleJavaScriptDialog` to the dialog the helper holds.
 //!
 //! # macOS and Windows
 //!
