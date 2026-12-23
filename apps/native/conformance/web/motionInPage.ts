@@ -27,6 +27,8 @@ export interface MotionPlan {
   readonly frame: number
   /** How long, in real ms, the clock waits for a fetch, a font or a picture before it goes on without it. */
   readonly patience: number
+  /** Where the clock stops for good, at a sample's time (held.json): the page is read as it is then, and nothing settles. */
+  readonly hold?: number
 }
 
 /** One sampled thing at one sample: its painted box in the frame and what is drawn of it. */
@@ -378,6 +380,9 @@ export const virtualClock = (plan: MotionPlan) => {
   })
   mounting.observe(document, { childList: true, subtree: true })
   let changes = 0
+  // What a script moves these by is read of itself (drawnOf): a row dragged by its transform has no size of its own moved
+  // by it, though the layout gives it another margin where it lands.
+  const drawnBy = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'visibility', 'z-index'])
   const changing = new MutationObserver((records) => {
     changes += records.length
     for (const record of records) {
@@ -386,7 +391,7 @@ export const virtualClock = (plan: MotionPlan) => {
       for (const property of new Set([...before.keys(), ...after.keys()])) {
         if (before.get(property) === after.get(property)) continue
         if (property === 'color' || property === 'background' || property === 'background-color') coloured.add(idOf(record.target))
-        else animated.add(idOf(record.target))
+        else if (!drawnBy.has(property)) animated.add(idOf(record.target))
       }
     }
   })
@@ -542,7 +547,7 @@ export const virtualClock = (plan: MotionPlan) => {
   let sampleTimes: number[] = []
   const samples: Map<string, Raw>[] = []
   let rest: Map<string, Raw> | null = null
-  let phase: 'before' | 'window' | 'settling' | 'done' = 'before'
+  let phase: 'before' | 'window' | 'settling' | 'held' | 'done' = 'before'
   let settled = false
   let settleUntil = 0
   let infinite = 0
@@ -583,6 +588,10 @@ export const virtualClock = (plan: MotionPlan) => {
     if (phase === 'window' && now === nextSample()) {
       samples.push(measure())
       sampleTimes.push(Math.round((now - start!) * 100) / 100)
+      if (plan.hold !== undefined && now - start! >= plan.hold - 0.001) {
+        phase = 'held'
+        return
+      }
       const past = samples.length >= plan.times.length
       if (past && still()) {
         settled = true
@@ -636,6 +645,13 @@ export const virtualClock = (plan: MotionPlan) => {
     let waitedSince: number | null = null
     const began = real.now()
     for (;;) {
+      if (phase === 'held') {
+        changing.disconnect()
+        await realFrame()
+        rest = measure()
+        finish()
+        return
+      }
       if (phase === 'before' && drawn && start === null) {
         // The trigger: the first frame after the story is drawn, at the time it was drawn, its pictures loaded and its
         // code coloured, however long they take.
@@ -790,6 +806,7 @@ export const virtualClock = (plan: MotionPlan) => {
     background: hexOf(raw.background),
   })
   page.__conformanceMotion = {
+    played: playDone,
     finished: async (): Promise<MotionOutcome> => {
       await finished
       return {
@@ -867,6 +884,9 @@ export const motionFinished = () => (window as any).__conformanceMotion.finished
 
 /** What moved while the clock ran, each still in the page marked for DevTools. */
 export const motionItems = () => (window as any).__conformanceMotion.items() as MotionItem[]
+
+/** Whether the story's play is done, where it has one. */
+export const motionPlayed = () => (window as any).__conformanceMotion.played() as boolean
 
 export const unmarkMotion = () => {
   ;(window as any).__conformanceMotion.unmark()
