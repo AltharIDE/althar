@@ -111,7 +111,8 @@ impl Shell {
         .detach();
     }
 
-    /// Restarts into the update in place, while no work runs: Althar quits, unasked, as nothing it would stop runs.
+    /// Restarts into the update in place, while no work runs: Althar quits as any quit does, asking first where it would
+    /// stop what isn't work to an update (a terminal running something, what an agent left running).
     pub(crate) fn restart_into_update(self: &Rc<Shell>, done: Option<Done>, cx: &mut App) {
         let services = self.services.clone();
         let (began, beginning) = async_channel::bounded(1);
@@ -128,7 +129,7 @@ impl Shell {
             let began = beginning.recv().await;
             drop(done);
             if began == Ok(true) {
-                cx.update(|cx| shell.quit(cx));
+                cx.update(|cx| shell.ask_quit(cx));
             }
         })
         .detach();

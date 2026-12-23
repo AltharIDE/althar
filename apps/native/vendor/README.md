@@ -640,6 +640,18 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from the right is set from there.
 142. **A field's placeholder wraps by its words as drawn** (`gpui-base`), as the text typed over it does. It was wrapped by
     what its letters add up to, so a kerned one that fits its row broke a word early.
+143. **A character no font of the words' has is drawn in Chromium's** (`cosmic-text`, `gpui_renderer_wgpu`). On Linux it was
+    looked for in a list of families by its script, Noto's first, so Hebrew stood in another font than the web's wherever
+    both were installed. Chromium takes the generic family the stack ends in (`sans-serif`, `monospace`), then its standard
+    font, then the first font fontconfig has for the page's language, and so does this, read on a thread of its own.
+147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
+    U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
+    room is taken back from what follows, and the mark takes no letter spacing.
+148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
+    so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
+    view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
+    it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
+    and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
 150. **Rich text is laid out as plain text is** (`gpui-base`). Its flow of text, code and pictures (`InlineFlow`) kept its own
     copy of a line's height and of where the letters stand in it, and counted the space at a line's end. It asks the text
     system for the height, stands its letters on whole device pixels, and lets that space hang past the width.

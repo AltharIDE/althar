@@ -1,4 +1,12 @@
-import { BRANCH_EVENTS, ISSUE_EVENTS, PULL_REQUEST_EVENTS } from '@althar/contracts'
+import {
+  BRANCH_EVENTS,
+  EventFilter,
+  FILTER_FIELDS,
+  FILTER_MATCHES,
+  ISSUE_EVENTS,
+  LABEL_MATCHES,
+  PULL_REQUEST_EVENTS,
+} from '@althar/contracts'
 import { Schema } from 'effect'
 
 import { StepPick } from '../workflow/plans/stepPick'
@@ -17,6 +25,8 @@ export const When = Schema.Struct({
   every_hour_at: Schema.optional(Schema.Int),
   on: Schema.optional(Schema.Literals(EVENTS)),
   label: Schema.optional(Schema.String),
+  label_match: Schema.optional(Schema.Literals(LABEL_MATCHES)),
+  only: Schema.optional(Schema.Array(EventFilter)),
 })
 /* The event a `when` may name instead of a time, as the tools offer it. */
 export const whenOn = {
@@ -27,6 +37,30 @@ export const whenOn = {
       'Instead of a time, an event, looked for every few minutes, each run on one thing it happened to after it was turned on. Pull requests (anyone’s but those Althar’s tasks opened, while open): pullRequestOpened (ready for review, by anyone but you), reviewRequested (your review asked), pullRequestPushed, checksFailed, pullRequestConflicted, pullRequestApproved, changesRequested, pullRequestCommented, mentioned (you, in a comment), pullRequestMerged, pullRequestClosed (unmerged). The default branch: branchPushed, branchChecksFailed. Issues on the project’s trackers: issueOpened, issueAssigned (to you), issueLabeled (give label). Reviews only follow a pull request’s event.',
   },
   label: { type: 'string', description: 'For on: issueLabeled, the label, as the tracker names it.' },
+  label_match: {
+    type: 'string',
+    enum: [...LABEL_MATCHES],
+    description:
+      'How label is compared: is it (when left out), contains it, or matches it as a JavaScript regular expression. In any case.',
+  },
+  only: {
+    type: 'array',
+    description:
+      'With on: runs only where every one of these holds. Pull requests: title, author (login), source (its branch), target (the branch it goes into); for checksFailed and branchChecksFailed also check (a failed check’s name), for pullRequestCommented and mentioned also comment and commenter. Issues: title, label. branchPushed takes none.',
+    items: {
+      type: 'object',
+      properties: {
+        field: { type: 'string', enum: [...FILTER_FIELDS] },
+        match: {
+          type: 'string',
+          enum: [...FILTER_MATCHES],
+          description: 'excludes is doesn’t contain; matches takes a JavaScript regular expression. Any case.',
+        },
+        value: { type: 'string' },
+      },
+      required: ['field', 'match', 'value'],
+    },
+  },
 } as const
 /* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each pull request it runs on. */
 export const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])

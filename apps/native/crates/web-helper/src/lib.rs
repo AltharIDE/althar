@@ -64,6 +64,8 @@ wrap_app! {
                 "no-first-run",
                 "no-default-browser-check",
                 "disable-component-update",
+                // Chrome's own extensions, whose hidden pages each took a process and nothing here uses.
+                "disable-component-extensions-with-background-pages",
                 // A page in the background keeps its timers, as Electron's `backgroundThrottling: false` pages did.
                 "disable-background-timer-throttling",
                 "disable-renderer-backgrounding",
@@ -73,6 +75,15 @@ wrap_app! {
             ] {
                 command_line.append_switch(Some(&CefString::from(switch)));
             }
+            // No process is kept ready for a page that may come: the next one takes no longer to show. The network's stays
+            // apart: in the browser's own, what a page kept wasn't cleared as it closed.
+            let list = CefString::from("disable-features");
+            let mut features = CefString::from(&command_line.switch_value(Some(&list))).to_string();
+            if !features.is_empty() {
+                features.push(',');
+            }
+            features.push_str("SpareRendererForSitePerProcess");
+            command_line.append_switch_with_value(Some(&list), Some(&CefString::from(features.as_str())));
             // Chromium's own camera and microphone, there on any machine, for a spec that asks a page for one.
             if std::env::var_os("ALTHAR_WEB_FAKE_MEDIA").is_some() {
                 command_line.append_switch(Some(&CefString::from("use-fake-device-for-media-stream")));

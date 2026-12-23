@@ -2500,7 +2500,13 @@ pub struct ErrorsWorkSchedule {
     pub(crate) at: fn(&str, &str) -> String,
     /// Not at a time: as something happens, each event by its kind (`AutomationEvent`).
     pub on: ErrorsWorkScheduleOn,
-    pub(crate) issue_labeled: fn(&str) -> String,
+    pub(crate) issue_labeled: fn(&str, &str) -> String,
+    pub(crate) only: fn(&str, &[&str]) -> String,
+    pub(crate) filter: fn(&str, &str) -> String,
+    /// What a filter reads, by its field (`FilterField`).
+    pub fields: ErrorsWorkScheduleFields,
+    /// How it compares, by its match (`FilterMatch`).
+    pub matches: ErrorsWorkScheduleMatches,
     pub(crate) in_line: fn(&str) -> String,
 }
 impl ErrorsWorkSchedule {
@@ -2519,9 +2525,19 @@ impl ErrorsWorkSchedule {
         crate::js::Whole::whole((self.at)(when, time))
     }
 
-    /// An issue comes to have the label named.
-    pub fn issue_labeled(&self, label: &str) -> String {
-        crate::js::Whole::whole((self.issue_labeled)(label))
+    /// An issue comes to have the label named, or one that contains it, or matches it as a pattern.
+    pub fn issue_labeled(&self, label: &str, r#match: &str) -> String {
+        crate::js::Whole::whole((self.issue_labeled)(label, r#match))
+    }
+
+    /// An event and what narrows it, each a filter in words: When a pull request opens, if its title contains “fix”.
+    pub fn only(&self, event: &str, filters: &[&str]) -> String {
+        crate::js::Whole::whole((self.only)(event, filters))
+    }
+
+    /// A filter: what it reads, then how it compares.
+    pub fn filter(&self, field: &str, compared: &str) -> String {
+        crate::js::Whole::whole((self.filter)(field, compared))
     }
 
     /// The schedule inside a sentence, after “runs”: every weekday at 9:00.
@@ -2564,6 +2580,54 @@ pub struct ErrorsWorkScheduleOn {
     pub branch_checks_failed: &'static str,
     pub issue_opened: &'static str,
     pub issue_assigned: &'static str,
+}
+
+/// What a filter reads, by its field (`FilterField`).
+///
+/// `errors.work.schedule.fields`
+#[derive(Clone, Copy)]
+pub struct ErrorsWorkScheduleFields {
+    pub title: &'static str,
+    pub author: &'static str,
+    pub source: &'static str,
+    pub target: &'static str,
+    pub check: &'static str,
+    pub comment: &'static str,
+    pub commenter: &'static str,
+    pub label: &'static str,
+}
+
+/// How it compares, by its match (`FilterMatch`).
+///
+/// `errors.work.schedule.matches`
+#[derive(Clone, Copy)]
+pub struct ErrorsWorkScheduleMatches {
+    pub(crate) contains: fn(&str) -> String,
+    pub(crate) excludes: fn(&str) -> String,
+    pub(crate) is: fn(&str) -> String,
+    pub(crate) is_not: fn(&str) -> String,
+    pub(crate) matches: fn(&str) -> String,
+}
+impl ErrorsWorkScheduleMatches {
+    pub fn contains(&self, value: &str) -> String {
+        crate::js::Whole::whole((self.contains)(value))
+    }
+
+    pub fn excludes(&self, value: &str) -> String {
+        crate::js::Whole::whole((self.excludes)(value))
+    }
+
+    pub fn is(&self, value: &str) -> String {
+        crate::js::Whole::whole((self.is)(value))
+    }
+
+    pub fn is_not(&self, value: &str) -> String {
+        crate::js::Whole::whole((self.is_not)(value))
+    }
+
+    pub fn matches(&self, value: &str) -> String {
+        crate::js::Whole::whole((self.matches)(value))
+    }
 }
 
 /// Where a screenshot in a task's collection is from.
