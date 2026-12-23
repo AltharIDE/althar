@@ -18,7 +18,7 @@ pub fn register(registry: &mut Registry) {
 }
 
 /// The rows of `runtimes`, each with its `detail` drawn.
-fn entries(props: &Props) -> Vec<RuntimeEntry> {
+pub(crate) fn entries(props: &Props) -> Vec<RuntimeEntry> {
     props
         .list("runtimes")
         .into_iter()
