@@ -505,6 +505,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
+112. **Hover stays through typing** (`gpui`). A key ended every hover until the mouse next moved, so what the pointer
+    rested on went plain as the person typed. As a browser's `:hover`, it goes by the pointer and what is under it alone,
+    and `HoverListenerMode`, which chose between the two, is gone. A tooltip still goes at a key.
 
 ### What the patches don't do yet
 
