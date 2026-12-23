@@ -1100,7 +1100,7 @@ marked!(MainAppQuitInTray: title body);
 marked!(MainAppUpdates: current downloading_detail ready_detail ready_working restart later ok failed);
 marked!(MainAppRuntime: stopped_title start_local_first);
 marked!(MainAppWindows: local_services_unavailable);
-marked!(MainAppFolders: account repository project_folders place_title place make_here clone_title clone clone_here);
+marked!(MainAppFolders: account repository project_folders place_title place make_here clone_title clone clone_here unopened unopened_detail);
 marked!(MainAppTaskFolders: home set_outside title message choose gone unwritable own_data toolchain repository);
 marked!(MainAppSavePicture: name cannot not_found failed);
 marked!(MainAppCanvases: untitled save_failed folder_failed file_missing unsafe_name not_svg board_not_loaded too_slow draw_failed no_version svg_too_large not_drawn page_missing boards_unread failed format no_board board_format board_size board_too_large board_missing board_failed);

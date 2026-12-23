@@ -6,7 +6,7 @@
 import type { App, Win } from '../../../desktop/e2e/driver/app'
 import { expect } from '../../../desktop/e2e/driver/driver'
 import { pastTheTour, showPanes } from '../../../desktop/e2e/driver/flows'
-import { CHANGED, DRAWN, PROJECT, REVIEWED, threadOf } from './seed'
+import { AUTOMATED, CHANGED, DRAWN, PROJECT, REVIEWED, threadOf } from './seed'
 
 export interface Screen {
   /** Its case's name: `<area>--<screen>`, as a story's. */
@@ -86,6 +86,50 @@ const projectSettings = (section: string): Screen => ({
   },
 })
 
+/**
+ * What a press opens over a screen: a menu, a popover or a dialog, pressed by the name `press` has where it shows, and put
+ * away by Escape.
+ */
+const over = (name: string, what: string, from: (app: App) => Promise<void>, press: string | RegExp, role: 'menu' | 'dialog'): Screen => ({
+  name,
+  what,
+  on: 'seeded',
+  open: async (app) => {
+    await from(app)
+    const button = app.window.getByRole('button', { name: press, exact: typeof press === 'string' }).filter({ visible: true })
+    await button.first().click()
+    await expect(app.window.getByRole(role).filter({ visible: true }).first()).toBeVisible()
+  },
+  close: escape(),
+})
+
+const view =
+  (name: string) =>
+  async ({ window }: App) => {
+    await project(window)
+    await window
+      .getByRole('radiogroup', { name: 'View' })
+      .getByRole('radio', { name: new RegExp(`^${name}`) })
+      .click()
+  }
+
+/** A project's automations, and not the page of one left open there. */
+const automations = async (app: App) => {
+  await view('Automations')(app)
+  const { window } = app
+  const list = window.getByRole('button', { name: 'New automation' })
+  const back = window.getByRole('button', { name: 'Automations', exact: true })
+  await expect(list.or(back).first()).toBeVisible()
+  if (await back.isVisible()) await back.click()
+  await expect(list).toBeVisible()
+}
+
+const automation = async (app: App) => {
+  await automations(app)
+  await app.window.getByRole('button', { name: AUTOMATED, exact: true }).click()
+  await expect(app.window.getByRole('heading', { name: 'Limits' })).toBeVisible()
+}
+
 const SETTINGS = [
   'agents',
   'mcp-servers',
@@ -109,6 +153,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
     on: 'seeded',
     open: async ({ window }) => {
       await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
+      await expect(window.getByText('2 commits not shipped')).toBeVisible()
     },
   },
   { name: 'project--both', what: 'A project: its conversation and its board', on: 'seeded', open: panes(true, true) },
@@ -121,6 +166,29 @@ export const SCREENS: ReadonlyArray<Screen> = [
     open: async ({ window }) => {
       await project(window)
       await window.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Artifacts' }).click()
+    },
+  },
+  { name: 'project--automations', what: 'A project’s automations', on: 'seeded', open: automations },
+  { name: 'project--automation', what: 'An automation’s page', on: 'seeded', open: automation },
+  over('menus--automation-starts', 'What an automation starts on', automation, 'On a schedule', 'menu'),
+  over('menus--automation-when', 'When an automation runs', automation, 'Every weekday at 9:00', 'menu'),
+  {
+    name: 'project--artifact',
+    what: 'An artifact in its room',
+    on: 'seeded',
+    open: async (app) => {
+      await view('Artifacts')(app)
+      await app.window
+        .getByRole('button', { name: /Store screens/ })
+        .filter({ visible: true })
+        .first()
+        .click()
+      await expect(app.window.getByRole('button', { name: 'Back to Artifacts' })).toBeVisible()
+      // Native fetches the engine its pages run on, the first time (windows.ts).
+      await expect.poll(async () => (await app.canvas.shown()) !== null, { timeout: 300_000 }).toBe(true)
+    },
+    close: async ({ window }) => {
+      await window.getByRole('button', { name: 'Back to Artifacts' }).click()
     },
   },
   { name: 'task--thread', what: 'A task’s conversation', on: 'seeded', open: face(REVIEWED, /Conversation/) },
@@ -206,6 +274,15 @@ export const SCREENS: ReadonlyArray<Screen> = [
     },
     close: escape(),
   },
+  over('menus--coordinator-model', 'Who the coordinator runs on', panes(true, false), /^Coordinator: /, 'dialog'),
+  over('menus--microphone', 'The microphones, from the composer', panes(true, false), 'Choose the microphone', 'menu'),
+  over('menus--branch', 'The branch tasks work toward', panes(true, true), 'main', 'dialog'),
+  over('menus--run', 'What the project runs', panes(true, true), 'Run', 'dialog'),
+  over('menus--machine', 'How busy this computer is', panes(true, true), /^CPU /, 'dialog'),
+  over('menus--task-more', 'The menu of a task’s header', face(REVIEWED, /Conversation/), 'More for this task', 'menu'),
+  over('menus--task-parts', 'A task’s parts', face(REVIEWED, /Conversation/), /^Parts, /, 'dialog'),
+  over('menus--task-lead', 'Who leads a task', face(REVIEWED, /Conversation/), /^Lead: /, 'dialog'),
+  over('menus--ship-route', 'How far Ship goes', face(CHANGED, /Outputs/), 'How far it goes', 'menu'),
   {
     name: 'dialogs--connect-a-workspace',
     what: 'Connect a workspace',
@@ -231,6 +308,14 @@ export const SCREENS: ReadonlyArray<Screen> = [
   },
   ...PROJECT_SECTIONS.map(projectSettings),
   ...SETTINGS.map(settings),
+  {
+    name: 'news--althar',
+    what: 'What’s new in Althar',
+    on: 'seeded',
+    open: async ({ window }) => {
+      await window.go('#/althar')
+    },
+  },
   // The last: its tab stays, with a mark of its own.
   {
     name: 'project--new',

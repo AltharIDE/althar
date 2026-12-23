@@ -529,6 +529,9 @@ impl RenderOnce for Light {
             false => None,
         };
         if moving && drift.is_none() {
+            if drifting {
+                crate::observe::never_ends();
+            }
             window.request_animation_frame();
         }
         let (poses, swayed) = match &drift {

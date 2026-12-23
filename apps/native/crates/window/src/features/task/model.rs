@@ -202,7 +202,8 @@ impl TaskModel {
             Rc::new(move |choice| conversation.choose(choice))
         };
         let lead = Lead::new(scope, choose);
-        let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope);
+        let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope)
+            .on(&workspace);
         let composer = Composer::new(
             &draft,
             &composing.drafts,

@@ -114,12 +114,13 @@ impl Render for PhonesDialog {
         let (closes, done) = (self.on_close.clone(), self.on_close.clone());
         let pairing = || self.pairing.clone();
         let (lets, codes, another) = (pairing(), pairing(), pairing());
+        let anywhere = (self.relay.as_ref()).is_some_and(RelayPlace::is_on);
         let mut pair = PairPhone::new(
             "pair-phone",
             PairPhoneProps {
                 workspace: self.name.clone().into(),
                 state: state_of(self.pairing.shows()),
-                reach: self.pairing.reach().map(Into::into),
+                reach: self.pairing.reach(anywhere).map(Into::into),
                 shut_problem: self.pairing.shut_problem().map(Into::into),
                 ..PairPhoneProps::default()
             },

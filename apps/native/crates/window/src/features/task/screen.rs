@@ -63,7 +63,7 @@ use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, Take, calls};
 use super::changes::ran_last;
-use super::changes_view::{OpenPath, changes, editor_line};
+use super::changes_view::{OpenPath, OpensIn, changes, editor_line};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane, Ways, lead_name};
 use super::computer_view::ComputerHere;
@@ -134,8 +134,9 @@ use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::dictation::Voice;
 use crate::shared::models::browser::{Browse, Browsing as TeamModels, ModelsBrowser};
+use crate::shared::models::catalog::on_worker;
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
-use crate::shared::models::view::worker_choice;
+use crate::shared::models::view::{OnChoice, worker_choice};
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::artifact_view::newest_in_rounds;
@@ -245,7 +246,7 @@ impl RunsFor for TaskRuns {
 
 pub struct TaskScreen {
     /// Its worker's files being copied here.
-    copying: Option<Task<()>>,
+    copying: bool,
     /// What it built, run with no agent; none until its task is read, and for a review, which runs nothing of what it
     /// reads.
     runs: Option<RunsView>,
@@ -444,7 +445,6 @@ impl TaskScreen {
                 goes.clone(),
                 move |cx| {
                     let _ = me.update(cx, |this, cx| {
-                        this.blocks.to_bottom();
                         this.refresh(cx);
                         cx.notify();
                     });
@@ -562,8 +562,8 @@ impl TaskScreen {
             &own_scope,
         );
         let mut screen = TaskScreen {
+            copying: false,
             draft_versions,
-            copying: None,
             runs: None,
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
@@ -2257,24 +2257,32 @@ impl TaskScreen {
         let models = self.model.models();
         let me = cx.entity().downgrade();
         let (picks, moves) = (me.clone(), me.clone());
+        let on_change: OnChoice = Rc::new(move |choice, _, cx| {
+            let _ = picks.update(cx, |this, cx| {
+                if let Some(asking) = &mut this.moving {
+                    asking.pick = choice;
+                }
+                cx.notify();
+            });
+        });
+        let known = models.as_deref().map_or(&[][..], Vec::as_slice);
         let picker = worker_choice(
             "move-pick",
             words().app.task.move_pick.owner,
-            models.as_deref().map_or(&[], Vec::as_slice),
+            known,
             &agents,
             worker,
             &asking.pick,
             &self.saved,
-            Rc::new(move |choice, _, cx| {
-                let _ = picks.update(cx, |this, cx| {
-                    if let Some(asking) = &mut this.moving {
-                        asking.pick = choice;
-                    }
-                    cx.notify();
-                });
-            }),
-        )
-        .in_a_row(None);
+            on_change.clone(),
+        );
+        let (known, agents) = match worker {
+            Some(worker) => on_worker(known, &agents, worker),
+            None => (known.to_vec(), agents),
+        };
+        let picker = (self.team_models)
+            .offer(picker, &known, &agents, &asking.pick, on_change)
+            .in_a_row(None);
         Some(
             MoveTaskDialog::new(
                 "move-task",
@@ -2487,18 +2495,21 @@ impl TaskScreen {
         let Some(head) = self.model.head() else {
             return;
         };
-        if self.copying.is_some() {
+        if self.copying {
             return;
         }
         let calls = self.live.read(cx).workspace().calls().clone();
         let saving = copies.save(calls, &head.project.id, &head.task.id);
-        self.copying = Some(cx.spawn(async move |this, cx| {
+        self.copying = true;
+        // Its own from here: the task's tab closed, the copy goes on, and says how it ended.
+        cx.spawn(async move |this, cx| {
             saving.await;
             let _ = this.update(cx, |this, cx| {
-                this.copying = None;
+                this.copying = false;
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -2534,7 +2545,7 @@ impl TaskScreen {
                     let copies = copies.clone();
                     let _ = copier.update(cx, |this, cx| this.copy_worker(copies, cx));
                 });
-                (self.copying.is_some(), copy)
+                (self.copying, copy)
             }),
             open_run: Rc::new({
                 let me = me.clone();
@@ -3444,7 +3455,11 @@ impl Render for TaskScreen {
                 .map(IntoElement::into_any_element),
         );
         over.extend(self.attach_dialog(cx).map(IntoElement::into_any_element));
-        over.extend(self.move_dialog(cx).map(IntoElement::into_any_element));
+        if let Some(dialog) = self.move_dialog(cx) {
+            over.push(dialog.into_any_element());
+            let every = self.team_models.over("move-models");
+            over.extend(every.map(IntoElement::into_any_element));
+        }
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
         let refused = self.model.turn_undo().review_files();
         let open = self.open_in_change(&head, cx);
@@ -3461,8 +3476,15 @@ impl Render for TaskScreen {
             )
         });
         over.extend(
-            changes(&head, &self.model, &refused, now, open.0, open.1, image)
-                .map(IntoElement::into_any_element),
+            {
+                let opens_in = OpensIn {
+                    actions: open.0,
+                    open: open.1,
+                    own_app: self.opened.own_app(),
+                };
+                changes(&head, &self.model, &refused, now, opens_in, image)
+            }
+            .map(IntoElement::into_any_element),
         );
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()
@@ -3513,7 +3535,15 @@ fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
         move |_, _| undoes.turn_undo().undo(&undoes.items()),
         move |_, _| closes.turn_undo().close(),
     )
-    .busy(asked.busy);
+    .busy(asked.busy)
+    .return_focus({
+        // The message it was asked from is gone by then: what it said is in the composer, which takes the keys.
+        let model = model.clone();
+        move |_, _| {
+            (model.composing().drafts).focus_draft(model.draft(), None);
+            None
+        }
+    });
     if let Some(refused) = asked.refused {
         if !refused.files.is_empty() {
             let reviews = model.clone();

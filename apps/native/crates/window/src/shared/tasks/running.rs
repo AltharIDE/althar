@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use regex::Regex;
 
 use crate::features::project::worker_placement::worker_name_of;
+use crate::shared::cards::holders::Left;
 use crate::shared::words::{ago, running};
 
 /// Marks a run's row among a lead's in the pill, so the two never share an id.
@@ -108,6 +109,17 @@ fn launched(launch: &Launch, places: bool, now: Timestamp) -> RunningProcess {
         output: Some(false),
         ..RunningProcess::default()
     }
+}
+
+/// What tasks left running that keeps a place, each with the task it is from.
+pub fn held_by(left: &[Left], now: Timestamp) -> Vec<RunningProcess> {
+    (left.iter())
+        .map(|one| RunningProcess {
+            id: one.id.clone().into(),
+            place: Some(one.r#where.clone().into()),
+            ..left_running(&one.command, now)
+        })
+        .collect()
 }
 
 /// What the pill over a composer lists: what the lead left running, then the runs under way. They are separate processes
