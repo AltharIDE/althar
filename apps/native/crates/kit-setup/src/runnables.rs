@@ -1064,7 +1064,7 @@ fn held(kept: &Entity<Kept>, order: Order, window: &mut Window, cx: &mut App) {
             window.refresh();
         }
     });
-    window.use_keyed_state(("runnable-escape", kept.entity_id()), cx, |window, cx| {
+    window.use_passing_state(("runnable-escape", kept.entity_id()), cx, |window, cx| {
         let kept = kept.clone();
         // The app hears every window's keys: another's Escape is its own.
         let here = window.window_handle();

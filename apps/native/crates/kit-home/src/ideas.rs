@@ -81,9 +81,14 @@ fn next_after(draw: f64, size: usize) -> f64 {
     draw_of(if other >= now { other + 1 } else { other }, size)
 }
 
-/// What the ideas keep across frames: the draw, and the timer that turns it.
+/// What the ideas keep across frames: the draw.
 struct Kept {
     draw: f64,
+}
+
+/// The timer that turns the draw, for as long as the ideas are drawn: hidden, they rest.
+#[derive(Default)]
+struct Turning {
     /// What the timer was set for: whether it rests, the pool's size and how long each stands.
     timer_for: Option<(usize, u32)>,
     timer: Option<Task<()>>,
@@ -174,12 +179,12 @@ impl RenderOnce for Ideas {
                 Some(start) if size > 0 => draw_of(start, size),
                 _ => random(),
             },
-            timer_for: None,
-            timer: None,
         });
+        let turns =
+            window.use_passing_state((self.id.clone(), "turning"), cx, |_, _| Turning::default());
         // The next, while nothing is written and the window is in front.
         let turning = (resting && size >= 2).then_some((size, every));
-        if kept.read(cx).timer_for != turning {
+        if turns.read(cx).timer_for != turning {
             let timer = turning.map(|(size, every)| {
                 let kept = kept.clone();
                 window.spawn(cx, async move |cx| {
@@ -199,9 +204,9 @@ impl RenderOnce for Ideas {
                     }
                 })
             });
-            kept.update(cx, |kept, _| {
-                kept.timer_for = turning;
-                kept.timer = timer;
+            turns.update(cx, |turns, _| {
+                turns.timer_for = turning;
+                turns.timer = timer;
             });
         }
         let ideas_el = el(&STYLES, "ideas").refine(&self.style);
