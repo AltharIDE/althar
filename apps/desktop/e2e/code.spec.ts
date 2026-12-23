@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
 import { openFirstProject, say, showPanes, startTask, toConversation } from './driver/flows'
-import { appPath } from './support'
+import { standInEditor } from './support'
 
 /*
  * The code an agent names, in a real window with the fake agents, which say
@@ -19,20 +19,6 @@ import { appPath } from './support'
  * (test-results/code-*).
  */
 
-/**
- * A stand-in for the person's editor, and for the Mac's `open`, which starts
- * one there: first on the app's PATH, each writes down what it was asked to
- * open, a line each, and opens nothing. Where no editor is installed, Linux
- * finds the stand-in as Cursor.
- */
-const standIn = (home: string) => {
-  const bin = join(home, 'bin')
-  mkdirSync(bin)
-  const log = join(home, 'opened.log')
-  for (const name of ['open', 'cursor']) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 })
-  return { path: `${bin}:${appPath(home)}`, asked: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') }
-}
-
 /** The panel's button to the person's editor, or to the file manager where there is none; not the one to another editor. */
 const IN_EDITOR = /^(Open in (?!another)|Show in )/
 
@@ -43,7 +29,7 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const editor = standIn(home)
+  const editor = standInEditor(home)
   const app = await launch(home, { PATH: editor.path })
   const page = app.window
   try {

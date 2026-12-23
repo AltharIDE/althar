@@ -123,6 +123,7 @@ mod hand;
 mod hold;
 mod said;
 mod served;
+mod size;
 mod timed;
 mod watch;
 
@@ -737,6 +738,7 @@ async fn run(
             Ok(json!({}))
         }
         ["fault"] => watch::fault(),
+        ["below", width, height] => size::below(width, height, window, cx),
         ["panic", ..] => {
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
