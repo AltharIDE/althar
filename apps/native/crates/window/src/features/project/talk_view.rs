@@ -202,6 +202,8 @@ pub struct TalkScreen {
     first_card: Rc<FirstCard>,
     /// What was picked to bring in from other tools and never reached the runtime.
     unsent: Rc<UnsentBringIn>,
+    /// The conversation from before a cleared view shows.
+    earlier_open: bool,
     board: Entity<BoardScreen>,
     /// The board's chats on Scratch and every task on it, as the person's moves leave them; none before it is read.
     boarded: Option<Boarded>,
@@ -406,6 +408,7 @@ impl TalkScreen {
                 project_id,
                 &scope,
             ),
+            earlier_open: false,
             unsent: Rc::new(UnsentBringIn::new(
                 workspace.clone(),
                 UnsentBringIns::new(kept.clone()),
@@ -1124,6 +1127,13 @@ impl TalkScreen {
                 asked.borrow_mut().see(&items, session.as_ref());
                 Rc::new(move |task| asked.borrow().asked(&items, session.as_ref(), task))
             },
+            // Every waiting card has the same holders, so only the newest says them.
+            holders_on: (self.model.items().iter().rev()).find_map(|item| match item {
+                ThreadItem::TaskItem(each) if each.content.queued.is_some() => {
+                    Some(each.content.thread_id.clone())
+                }
+                _ => None,
+            }),
             now: Timestamp::now(),
             on: Rc::new(move |act, _, cx| {
                 let _ = me.update(cx, |this, cx| this.on_card(act, cx));
@@ -1133,6 +1143,7 @@ impl TalkScreen {
 
     fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
         match act {
+            CardAct::OpenUrl(url) => self.act(ThreadAct::OpenUrl(url), cx),
             CardAct::ChangeTeam(task_id) => cx.emit(ChangesTeam { task_id }),
             CardAct::Open(thread) => self.goes.go(
                 Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
@@ -1353,6 +1364,12 @@ impl Render for TalkScreen {
         let view = &head.view;
         let cleared = cleared_line_shown(view.cleared, self.model.earlier(), view.earlier_open)
             .then(|| (self.model.clone(), view.earlier_open));
+        // With the conversation from before it open, the line brings itself to the top: the way back is there.
+        let back = cleared.as_ref().is_some_and(|(_, open)| *open);
+        if back && !std::mem::replace(&mut self.earlier_open, back) {
+            self.blocks.to_top();
+        }
+        self.earlier_open = back;
         // A new project's first word: what its tasks will need later, while its conversation hasn't begun.
         let new = self.model.items().is_empty() && !self.model.earlier() && !view.cleared;
         let first = new.then(|| (self.first_card.clone(), head.project.name.clone()));

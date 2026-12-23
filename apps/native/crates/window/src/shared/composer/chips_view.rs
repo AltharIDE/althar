@@ -3,7 +3,8 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use althar_kit_composer::comments::CommentChip;
+use gpui_kit::{App, Window};
 
 use super::comments::{CommentOn, Comments};
 use super::kit;
@@ -12,7 +13,7 @@ use super::kit;
 pub type Reopens = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The chips of the comments waiting under `key`, in their order, each by its number.
-pub fn comment_chips(comments: &Comments, key: &str, reopens: &Reopens) -> Vec<AnyElement> {
+pub fn comment_chips(comments: &Comments, key: &str, reopens: &Reopens) -> Vec<CommentChip> {
     let all = comments.comments_of(key);
     let chips = all.iter().enumerate().map(|(at, comment)| {
         let (dropping, of, id) = (comments.clone(), key.to_owned(), comment.id.clone());
@@ -22,7 +23,7 @@ pub fn comment_chips(comments: &Comments, key: &str, reopens: &Reopens) -> Vec<A
             let (reopens, id) = (reopens.clone(), comment.id.clone());
             chip = chip.on_open(move |window, cx| reopens(&id, window, cx));
         }
-        chip.into_any_element()
+        chip
     });
     chips.collect()
 }
