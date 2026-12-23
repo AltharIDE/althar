@@ -86,6 +86,8 @@ pub struct Scene {
     pub(crate) fades: Vec<Fade>,
     /// What each glyph and underline inserted now is coloured by ([`crate::Window::with_paint_ink`]).
     pub(crate) ink: Option<Ink>,
+    /// How much of the colour of what is inserted now is gone ([`crate::Window::with_paint_saturation`]).
+    pub(crate) drained: f32,
     /// The round corners each primitive inserted now is clipped to ([`crate::Window::with_rounded_mask`]).
     pub(crate) clip: Option<RoundedClip>,
     /// The groups being painted that fade as one ([`Self::start_group`]), the outermost first.
@@ -108,6 +110,7 @@ pub(crate) struct PaintedThrough {
     turn: Option<TransformationMatrix>,
     fades: Vec<Fade>,
     ink: Option<Ink>,
+    drained: f32,
     clip: Option<RoundedClip>,
 }
 
@@ -334,6 +337,7 @@ impl Scene {
         self.turn = None;
         self.fades.clear();
         self.ink = None;
+        self.drained = 0.;
         self.clip = None;
         self.groups.clear();
         self.overlaps = false;
@@ -880,6 +884,10 @@ impl Scene {
     }
 
     fn insert_faded(&mut self, primitive: Primitive) -> bool {
+        let primitive = match self.drained {
+            0. => primitive,
+            by => primitive.drained(by),
+        };
         if let Some(within) = self.loop_stack.last() {
             return self.insert_in_loop(primitive, *within);
         }
@@ -1061,6 +1069,7 @@ impl Scene {
             turn: self.turn,
             fades: self.fades.clone(),
             ink: self.ink.clone(),
+            drained: self.drained,
             clip: self.clip,
         }
     }
@@ -1071,6 +1080,7 @@ impl Scene {
             turn: std::mem::replace(&mut self.turn, through.turn),
             fades: std::mem::replace(&mut self.fades, through.fades),
             ink: std::mem::replace(&mut self.ink, through.ink),
+            drained: std::mem::replace(&mut self.drained, through.drained),
             clip: std::mem::replace(&mut self.clip, through.clip),
         }
     }
@@ -1108,11 +1118,13 @@ impl Scene {
         let turn = self.turn.take();
         let fades = std::mem::take(&mut self.fades);
         let ink = self.ink.take();
+        let drained = std::mem::take(&mut self.drained);
         let clip = self.clip.take();
         self.replay_operations(range, prev_scene);
         self.turn = turn;
         self.fades = fades;
         self.ink = ink;
+        self.drained = drained;
         self.clip = clip;
     }
 
@@ -1604,6 +1616,26 @@ impl Primitive {
         self
     }
 
+    /// The primitive with `by` of its colour gone. A surface, a native view and a backdrop keep theirs.
+    fn drained(mut self, by: f32) -> Primitive {
+        match &mut self {
+            Primitive::Shadow(shadow) => shadow.color = shadow.color.drained(by),
+            Primitive::Quad(quad) => {
+                quad.background = quad.background.drained(by);
+                quad.border_color = quad.border_color.drained(by);
+            }
+            Primitive::Path(path) => path.paint.color = path.paint.color.drained(by),
+            Primitive::Underline(line) => line.color = line.color.drained(by),
+            Primitive::MonochromeSprite(glyph) => glyph.color = glyph.color.drained(by),
+            Primitive::SubpixelSprite(glyph) => glyph.color = glyph.color.drained(by),
+            Primitive::PolychromeSprite(sprite) => {
+                sprite.grayscale += (1. - sprite.grayscale) * by;
+            }
+            Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_) => {}
+        }
+        self
+    }
+
     /// The primitive cut to `bounds`, `opacity` as opaque. A surface and a native view are cut alone.
     fn faded(self, bounds: Bounds<ScaledPixels>, opacity: f32) -> Primitive {
         self.dimmed(opacity).cut(bounds)
@@ -1643,8 +1675,7 @@ impl Primitive {
                     && quad.border_widths == Edges::default()
             }
             Primitive::PolychromeSprite(sprite) => {
-                sprite.grayscale == PaddedBool32::from(false)
-                    && sprite.corner_radii == Corners::default()
+                sprite.grayscale == 0. && sprite.corner_radii == Corners::default()
             }
             _ => false,
         }
@@ -2779,7 +2810,8 @@ pub struct PolychromeSprite {
     pub order: DrawOrder,
     pub pad: u32,
     pub tile: AtlasTile,
-    pub grayscale: PaddedBool32,
+    /// How much of its colour is gone: 1 is grey.
+    pub grayscale: f32,
     pub opacity: f32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
@@ -3480,6 +3512,32 @@ mod tests {
         scene.insert_primitive(quad(5.));
         scene.pop_layer();
         assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
+    }
+
+    /// `filter: saturate(0.5)`: half of each colour is its grey, and what is kept from the frame before isn't drained again.
+    #[test]
+    fn what_is_drained_of_its_colour_is_so_once() {
+        let rgb = |scene: &Scene| {
+            let Rgba { r, g, b, a } = scene.quads[0].background.as_solid().unwrap().into();
+            [r, g, b, a].map(|channel| (channel * 1000.).round() / 1000.)
+        };
+        let half = [0.606, 0.106, 0.106, 0.5];
+        let mut scene = Scene {
+            drained: 0.5,
+            ..Scene::default()
+        };
+        scene.insert_primitive(Quad {
+            background: crate::red().opacity(0.5).into(),
+            ..quad(0.)
+        });
+        assert_eq!(rgb(&scene), half);
+        let mut next = Scene {
+            drained: 0.5,
+            ..Scene::default()
+        };
+        next.replay(0..1, &scene);
+        assert_eq!(rgb(&next), half);
+        assert_eq!(next.drained, 0.5);
     }
 
     #[test]

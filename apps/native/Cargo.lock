@@ -290,6 +290,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-case"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "anyhow",
+ "gpui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "althar-client"
 version = "0.0.0"
 dependencies = [
@@ -332,6 +343,7 @@ dependencies = [
 name = "althar-gallery"
 version = "0.0.0"
 dependencies = [
+ "althar-case",
  "althar-kit",
  "althar-kit-board",
  "althar-kit-browser",
@@ -564,6 +576,7 @@ dependencies = [
 name = "althar-native"
 version = "0.0.0"
 dependencies = [
+ "althar-case",
  "althar-client",
  "althar-contract",
  "althar-kit",

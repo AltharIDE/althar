@@ -1,0 +1,266 @@
+/*
+ * The screens both apps are brought to (windows.ts), each by the same steps, through the desktop's own driver: by role
+ * and name, as a person finds them.
+ */
+
+import type { App, Win } from '../../../desktop/e2e/driver/app'
+import { expect } from '../../../desktop/e2e/driver/driver'
+import { pastTheTour, showPanes } from '../../../desktop/e2e/driver/flows'
+import { CHANGED, DRAWN, PROJECT, REVIEWED, threadOf } from './seed'
+
+export interface Screen {
+  /** Its case's name: `<area>--<screen>`, as a story's. */
+  readonly name: string
+  readonly what: string
+  /** The home it is opened on: the seeded one, or one no one has used. */
+  readonly on: 'seeded' | 'empty'
+  readonly open: (app: App) => Promise<void>
+  /** Puts away what it opened over the window. */
+  readonly close?: (app: App) => Promise<void>
+}
+
+const escape =
+  (times = 1) =>
+  async ({ window }: App) => {
+    for (let time = 0; time < times; time++) await window.keyboard.press('Escape')
+    await expect(window.getByRole('dialog').or(window.getByRole('menu'))).toHaveCount(0)
+  }
+
+const project = async (window: Win) => {
+  await window
+    .getByRole('navigation', { name: 'Projects' })
+    .getByRole('button', { name: new RegExp(`^${PROJECT}`) })
+    .first()
+    .click()
+  const back = window.getByRole('button', { name: `Back to ${PROJECT}` })
+  await expect(window.getByRole('heading', { name: PROJECT, level: 1 }).or(back).first()).toBeVisible()
+  if (await back.isVisible()) await back.click()
+  const tasks = window.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' })
+  if ((await tasks.getAttribute('aria-checked')) !== 'true') await tasks.click()
+}
+
+const panes =
+  (conversation: boolean, board: boolean) =>
+  async ({ window }: App) => {
+    await project(window)
+    await showPanes(window, { conversation, board })
+  }
+
+const face =
+  (title: string, name: RegExp) =>
+  async ({ window }: App) => {
+    await window.go(`#/threads/${threadOf(title)}`)
+    // A task looked at before is kept, hidden, with a switch of its own.
+    await expect(window.getByRole('heading', { name: title, level: 1 }).filter({ visible: true })).toBeVisible()
+    const radio = window.getByRole('radiogroup', { name: 'Face' }).filter({ visible: true }).getByRole('radio', { name })
+    await radio.click()
+    await expect(radio).toHaveAttribute('aria-checked', 'true')
+  }
+
+const settings = (section: string): Screen => ({
+  name: `settings--${section}`,
+  what: `Althar’s settings, ${section}`,
+  on: 'seeded',
+  open: async ({ window }) => {
+    await window.go(`#/settings/${section}`)
+    await expect(window.getByRole('navigation', { name: 'Settings', exact: true })).toBeVisible()
+  },
+})
+
+const PROJECT_SECTIONS = ['General', 'Code and issues', 'Tasks', 'Rules', 'Running', 'Instructions', 'Notes']
+
+const projectSettings = (section: string): Screen => ({
+  name: `project-settings--${section.toLowerCase().replaceAll(' ', '-')}`,
+  what: `The project’s settings, ${section}`,
+  on: 'seeded',
+  open: async ({ window }) => {
+    await project(window)
+    await window
+      .getByRole('radiogroup', { name: 'View' })
+      .getByRole('radio', { name: /^Settings/ })
+      .click()
+    await window
+      .getByRole('navigation', { name: 'Project settings' })
+      .getByRole('button', { name: new RegExp(`^${section}`) })
+      .click()
+  },
+})
+
+const SETTINGS = [
+  'agents',
+  'mcp-servers',
+  'skills',
+  'instructions',
+  'code-hosts',
+  'tasks',
+  'pull-requests',
+  'computers',
+  'this-mac',
+  'notifications',
+  'appearance',
+  'editor-and-browser',
+  'about',
+]
+
+export const SCREENS: ReadonlyArray<Screen> = [
+  {
+    name: 'home--home',
+    what: 'Home',
+    on: 'seeded',
+    open: async ({ window }) => {
+      await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
+    },
+  },
+  { name: 'project--both', what: 'A project: its conversation and its board', on: 'seeded', open: panes(true, true) },
+  { name: 'project--board', what: 'A project’s board alone', on: 'seeded', open: panes(false, true) },
+  { name: 'project--conversation', what: 'A project’s conversation alone', on: 'seeded', open: panes(true, false) },
+  {
+    name: 'project--artifacts',
+    what: 'A project’s artifacts',
+    on: 'seeded',
+    open: async ({ window }) => {
+      await project(window)
+      await window.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Artifacts' }).click()
+    },
+  },
+  { name: 'task--thread', what: 'A task’s conversation', on: 'seeded', open: face(REVIEWED, /Conversation/) },
+  {
+    name: 'task--artifact-in-thread',
+    what: 'A task’s conversation with an artifact in it',
+    on: 'seeded',
+    open: face(DRAWN, /Conversation/),
+  },
+  { name: 'task--graph', what: 'A task’s graph', on: 'seeded', open: face(REVIEWED, /Graph/) },
+  { name: 'task--outputs', what: 'A task’s outputs', on: 'seeded', open: face(CHANGED, /Outputs/) },
+  {
+    name: 'task--file',
+    what: 'A file a task changed, open',
+    on: 'seeded',
+    open: async (app) => {
+      await face(CHANGED, /Outputs/)(app)
+      await app.window
+        .getByRole('button', { name: /^Open the diff of src\/refunds\.ts/ })
+        .first()
+        .click()
+      await expect(app.window.getByRole('dialog', { name: 'Changes' })).toBeVisible()
+    },
+    close: escape(),
+  },
+  {
+    name: 'menus--finder',
+    what: 'The finder',
+    on: 'seeded',
+    open: async (app) => {
+      await panes(true, true)(app)
+      await app.window.keyboard.press('ControlOrMeta+k')
+      await expect(app.window.getByRole('dialog', { name: 'Search' }).getByRole('combobox')).toBeVisible()
+    },
+    close: escape(),
+  },
+  {
+    name: 'menus--finder-found',
+    what: 'The finder, with what it found',
+    on: 'seeded',
+    open: async (app) => {
+      await panes(true, true)(app)
+      await app.window.keyboard.press('ControlOrMeta+k')
+      const finder = app.window.getByRole('dialog', { name: 'Search' })
+      await finder.getByRole('combobox').fill('refund')
+      await expect(finder.getByRole('option', { name: /Rate-limit refunds/ }).first()).toBeVisible()
+    },
+    close: escape(),
+  },
+  {
+    name: 'menus--project-more',
+    what: 'The menu of a project’s header',
+    on: 'seeded',
+    open: async (app) => {
+      await panes(true, true)(app)
+      await app.window.getByRole('button', { name: 'More', exact: true }).click()
+      await expect(app.window.getByRole('menu', { name: 'More' })).toBeVisible()
+    },
+    close: escape(),
+  },
+  {
+    name: 'menus--quick-settings',
+    what: 'Althar’s settings from the foot of the window',
+    on: 'seeded',
+    open: async (app) => {
+      await panes(true, true)(app)
+      await app.window.getByRole('button', { name: /^Althar settings/ }).click()
+      await expect(app.window.getByRole('button', { name: /^All settings/ })).toBeVisible()
+    },
+    close: async ({ window }) => {
+      await window.keyboard.press('Escape')
+      await expect(window.getByRole('button', { name: /^All settings/ })).toHaveCount(0)
+    },
+  },
+  {
+    name: 'menus--computers',
+    what: 'The menu of computers',
+    on: 'seeded',
+    open: async (app) => {
+      await panes(true, true)(app)
+      await app.window.getByRole('button', { name: 'Computers', exact: true }).first().click()
+      await expect(app.window.getByRole('menu').first()).toBeVisible()
+    },
+    close: escape(),
+  },
+  {
+    name: 'dialogs--connect-a-workspace',
+    what: 'Connect a workspace',
+    on: 'seeded',
+    open: async (app) => {
+      await panes(true, true)(app)
+      await app.window.getByRole('button', { name: 'Computers', exact: true }).first().click()
+      await app.window.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
+      await expect(app.window.getByRole('dialog')).toBeVisible()
+    },
+    close: escape(),
+  },
+  {
+    name: 'dialogs--remove-a-project',
+    what: 'Remove a project',
+    on: 'seeded',
+    open: async (app) => {
+      await projectSettings('General').open(app)
+      await app.window.getByRole('navigation', { name: 'Project settings' }).getByRole('button', { name: 'Remove from Althar…' }).click()
+      await expect(app.window.getByRole('dialog')).toBeVisible()
+    },
+    close: escape(),
+  },
+  {
+    name: 'project--new',
+    what: 'A new project',
+    on: 'seeded',
+    open: async ({ window }) => {
+      await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
+    },
+  },
+  ...PROJECT_SECTIONS.map(projectSettings),
+  ...SETTINGS.map(settings),
+  {
+    name: 'welcome--tour',
+    what: 'The welcome’s first step',
+    on: 'empty',
+    open: async ({ window }) => {
+      await expect(
+        window
+          .getByRole('button', { name: 'Next', exact: true })
+          .or(window.getByRole('button', { name: /^Use Althar on this / }))
+          .first(),
+      ).toBeVisible()
+    },
+  },
+  { name: 'welcome--agents', what: 'The welcome’s agents', on: 'empty', open: ({ window }) => pastTheTour(window) },
+  {
+    name: 'welcome--project',
+    what: 'The welcome’s first project',
+    on: 'empty',
+    open: async ({ window }) => {
+      const on = window.getByRole('button', { name: /^Continue/ })
+      if (await on.isVisible()) await on.click()
+      await expect(window.getByRole('button', { name: /Choose a folder/ })).toBeVisible()
+    },
+  },
+]
