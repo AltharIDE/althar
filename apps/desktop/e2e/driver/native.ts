@@ -51,6 +51,7 @@ import {
   type Step,
   textOf,
   type Tree,
+  scrolledOut,
   visibleOf,
 } from './nativeTree'
 
@@ -420,14 +421,6 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const { clip } = 'element' in found ? found.element : found.line
       const { y, height } = boundsOf(found)
       return clip === undefined || clip.height <= 0 || y >= now.height || y + height <= 0 ? window : clip
-    }
-    /** Whether a part is laid out past the top or the bottom of what it is seen through. */
-    const scrolledOut = (now: Tree, found: Found) => {
-      const { clip } = 'element' in found ? found.element : found.line
-      const box = boundsOf(found)
-      // What clips it is empty where a card's own corners, scrolled away with it, clip it too: it starts where that ends.
-      const past = (view: Pick<Box, 'y' | 'height'>) => box.y >= view.y + view.height || box.y + box.height <= view.y
-      return (past({ y: 0, height: now.height }) || (clip !== undefined && past(clip))) && box.width > 0 && box.height > 0
     }
 
     const inView = (now: Tree, found: Found) => {
