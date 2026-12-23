@@ -857,7 +857,7 @@ mod tests {
         let (thread, _) = long_thread(400);
         let cx = show(&thread, &mut app);
         let turn = |by: f32, cx: &mut gpui_kit::VisualTestContext| {
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            cx.simulate_event(gpui_kit::ScrollEvent {
                 position: point(px(300.), px(400.)),
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
                 ..Default::default()
