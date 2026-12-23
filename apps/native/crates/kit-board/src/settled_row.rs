@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::{BOARD, Open, Shape, card, card_title};
+use crate::{BOARD, Open, Shape, card::Moves, card::moving_card, card_title};
 
 static STYLES: Module = Module::new("board/SettledRow/SettledRow.module.css");
 
@@ -66,6 +66,8 @@ pub struct SettledRow {
     on_action: Option<Open>,
     task_words: Option<TaskWords>,
     style: StyleRefinement,
+    /// Its task's key among the board's cards (`data-move`).
+    moves: Option<SharedString>,
 }
 
 impl SettledRow {
@@ -77,7 +79,14 @@ impl SettledRow {
             on_action: None,
             task_words: None,
             style: StyleRefinement::default(),
+            moves: None,
         }
+    }
+
+    /// Its task's key among the board's cards, as the web's `data-move`.
+    pub fn moves(mut self, key: impl Into<SharedString>) -> SettledRow {
+        self.moves = Some(key.into());
+        self
     }
 
     pub fn on_open(mut self, open: impl Fn(&mut Window, &mut App) + 'static) -> SettledRow {
@@ -139,7 +148,23 @@ impl RenderOnce for SettledRow {
             Outcome::Knowledge => text.outcome.knowledge,
             Outcome::Abandoned => text.outcome.abandoned,
         };
-        let row = card(&id, Shape::Row, props.current, self.on_open.clone())
+        let moves = self.moves.clone().map(|key| {
+            let (gone, row, words) = (
+                ElementId::from((id.clone(), "gone")),
+                props.clone(),
+                self.task_words.clone(),
+            );
+            Moves {
+                key,
+                copy: Some(Rc::new(move |_, _| {
+                    let mut copy = SettledRow::new(gone.clone(), row.clone());
+                    copy.task_words = words.clone();
+                    copy.into_any_element()
+                })),
+            }
+        });
+        let row = moving_card(&id, Shape::Row, props.current, self.on_open.clone(), moves)
+            .when_some(self.moves, |row, key| row.attr("data-move", key))
             .maybe_class(&STYLES, class_of(outcome))
             .refine(&self.style);
         let title = card_title(&id, props.title, self.on_open, window, cx).class(&STYLES, "title");
