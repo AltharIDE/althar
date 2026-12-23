@@ -565,6 +565,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
     container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
     with the others where the web's keeps the most a tab may take.
+120. **A small drawing's strokes cover their pixels as Chromium's do** (`gpui`). tiny-skia puts an edge to a quarter of a
+    pixel each way, where Skia does so down alone and works out what it covers across, so an icon's stroke 1.25 pixels
+    wide was drawn as 1. An SVG no larger than an icon, its strokes all wider than a pixel, is drawn four times as wide and
+    averaged; one a pixel wide or less stays the hairline both draw.
+123. **A picture drawn small is read from a half of it** (`gpui`), the one nearest the size it is drawn at, as Chromium reads
+    one from its mip levels. Read at four texels to a pixel, a screenshot under half its size lost the stems of its
+    letters. Each half is made once; one that moves, or is decoded at the size it is drawn, has none.
 
 ### What the patches don't do yet
 
