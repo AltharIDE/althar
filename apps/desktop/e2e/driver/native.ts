@@ -354,8 +354,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (child.exitCode !== null || child.signalCode !== null || pid === undefined) return hooks.close()
     // The app alone is asked: it stops its runtime as Quit does, which a signal to the runtime too would cut short.
     // Windows has no signal to ask by, only one that ends it at once: there the driver asks, twice,
-    // as the second goes past what the first may ask the person (quit.spec.ts).
-    if (PIPED) for (const _ of [1, 2]) void hooks.ask('quit').catch(() => undefined)
+    // as the second goes past what the first may ask the person (quit.spec.ts); and where a spec has Quit ask, everywhere.
+    if (PIPED || env.ALTHAR_QUIT_WITHOUT_ASKING === '0') for (const _ of [1, 2]) void hooks.ask('quit').catch(() => undefined)
     else {
       hooks.close()
       child.kill('SIGTERM')

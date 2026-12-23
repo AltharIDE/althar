@@ -455,10 +455,43 @@ pub fn styled_part(
     }
 }
 
+/// A part of a picture a component paints itself, with no element of its own to observe (a group of an `<svg>`), told as
+/// it is painted: its box and its opacity as painted, what moves it of itself, and which of its name it is among all the
+/// window draws. Nothing, unless the gallery is reading.
+pub fn painted_part(
+    name: &'static str,
+    which: impl std::hash::Hash,
+    bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+    opacity: f32,
+    moves: Moves,
+    window: &gpui_kit::Window,
+) {
+    #[cfg(feature = "test-support")]
+    recording::painted_part(name, which, bounds, opacity, moves, window);
+    #[cfg(not(feature = "test-support"))]
+    let _ = (name, which, bounds, opacity, moves, window);
+}
+
 #[cfg(feature = "test-support")]
 thread_local! {
     /// How many frames the frame being drawn asked for by a script's own motion ([`moves_by_script`]).
     static BY_SCRIPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many it asked for by what never ends ([`never_ends`]).
+    static ENDLESS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Told as a part asks for its next frame, where what moves it goes on for ever, an endless animation of the page's: a play
+/// waits for it as for any other, but nothing waits for its end before it reads where each thing rests. Nothing, unless the
+/// gallery is reading.
+pub fn never_ends() {
+    #[cfg(feature = "test-support")]
+    ENDLESS.set(ENDLESS.get() + 1);
+}
+
+/// How many of the frames asked for since the last call were for what never ends.
+#[cfg(feature = "test-support")]
+pub fn asked_for_ever() -> usize {
+    ENDLESS.take()
 }
 
 /// Told as a part asks for its next frame, where a script of its own moves it on the web (frame after frame of
@@ -1398,6 +1431,41 @@ mod recording {
             {
                 change(node);
             }
+        });
+    }
+
+    pub fn painted_part(
+        name: &'static str,
+        which: impl std::hash::Hash,
+        bounds: Bounds<Pixels>,
+        opacity: f32,
+        moves: super::Moves,
+        window: &Window,
+    ) {
+        if !RECORDS.get() {
+            return;
+        }
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&(name, which), &mut hasher);
+        FRAMES.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            frames.entry(key(window)).or_default().parts.push(Part {
+                name,
+                bounds,
+                laid: bounds,
+                looped: None,
+                place: 0,
+                kept: Some(std::hash::Hasher::finish(&hasher)),
+                colours: None,
+                moves: Some(moves),
+                styled: true,
+                above: None,
+                painted: true,
+                left: false,
+                opacity,
+                visible: shows(bounds, window),
+                layer: LAYER.get().0,
+            });
         });
     }
 

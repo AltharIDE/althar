@@ -21,6 +21,7 @@ import {
   parseName,
   readCode,
   readCodeImage,
+  withinFolder,
 } from '../../../src/workspace/worktrees/code'
 import { NotFound } from '../../../src/kit/errors/errors'
 
@@ -87,6 +88,15 @@ const onMain = (root: string, commit: string): CodeRoots => ({
 const kinds = (found: ReadonlyArray<{ readonly kind: string; readonly name: string }>) => found.map((one) => `${one.kind} ${one.name}`)
 
 describe('the names agents write', () => {
+  it('are found in a folder by their whole path, on Windows with either separator and any case', () => {
+    assert.strictEqual(withinFolder('/work/kestrel', '/work/kestrel/src/a.ts', 'linux'), 'src/a.ts')
+    assert.isNull(withinFolder('/work/kestrel', '/work/kestrel-two/a.ts', 'linux'))
+    assert.isNull(withinFolder('/work/kestrel', '/Work/kestrel/a.ts', 'linux'))
+    assert.strictEqual(withinFolder('D:/work/kestrel', 'D:\\work\\kestrel\\src\\A.csv', 'win32'), 'src/A.csv')
+    assert.strictEqual(withinFolder('D:\\work\\kestrel', 'd:/Work/kestrel/a.csv', 'win32'), 'a.csv')
+    assert.isNull(withinFolder('D:\\work\\kestrel', 'D:\\work\\kestrel-two\\a.csv', 'win32'))
+  })
+
   it('reads a path and the lines it means, without the sentence around it', () => {
     assert.deepStrictEqual(parseName('packages/runtime/src/Runs.ts:359'), { name: 'packages/runtime/src/Runs.ts', line: 359 })
     assert.deepStrictEqual(parseName('Runs.ts:12-30.'), { name: 'Runs.ts', line: 12, end: 30 })

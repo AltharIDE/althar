@@ -648,6 +648,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     text alone, so what was copied lost its bold, links, lists and tables where it was pasted. It may have HTML too, written
     as each system has it: `text/html` on X11 and Wayland, `public.html` on a Mac, and Windows' "HTML Format" with its head
     of offsets. It is only written: a paste into the app reads the text.
+146. **Words are dragged in from another app, and Linux has its primary selection** (`gpui`, `gpui-base`, and each
+     `gpui_platform_*`). Only files could be: X11 took a drag of words as one of no files, Wayland and Windows refused it,
+     and macOS never asked to hear of it. `FileDropEvent::TextEntered` brings an `ExternalText`, a drag like any of GPUI's,
+     in `on_drop` and `drag_over`: a link's address where it is a link. Of what is offered, files are taken before links, and
+     links before words, whatever the order they are named in. A field of gpui-base's takes them where they are let go, a caret
+     showing where (`App::active_drag_of`), as a paste does. On Linux and FreeBSD what is selected in a field, by the pointer
+     or the keys, is the primary selection, but never a password's, and the middle button pastes it where it is pressed.
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
     room is taken back from what follows, and the mark takes no letter spacing.
@@ -656,6 +663,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+149. **The Dock is heard whatever is open, and a window comes forward by a token given for it** (`gpui`,
+    `gpui_platform_macos`, `gpui_platform_linux`). A press on the Dock's icon was passed on only with no window open, and
+    AppKit counts a panel round the notch as one, so it opened nothing. And a notification's daemon or a launcher on Wayland
+    gives a token with the click, by which alone another program's window may come forward: `Window::activate_window_with`
+    takes it.
 150. **Rich text is laid out as plain text is** (`gpui-base`). Its flow of text, code and pictures (`InlineFlow`) kept its own
     copy of a line's height and of where the letters stand in it, and counted the space at a line's end. It asks the text
     system for the height, stands its letters on whole device pixels, and lets that space hang past the width.
@@ -667,6 +679,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     its scrollbar too, and `remeasure_items` measures only what comes near the view: `ListState::measure_again` has the
     items it names laid out at the next layout, wherever they are, once. At another width, one not laid out yet stands as
     tall as it was at the last, not as tall as the items are on average.
+156. **The system's box for a question is made apart from being shown** (`gpui_platform_macos`, `gpui_platform_windows`).
+    What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
+    a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
+    on the main thread alone.
 
 ### What the patches don't do yet
 
