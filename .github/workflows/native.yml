@@ -51,6 +51,8 @@ jobs:
         with:
           binary: 'false'
       - run: bun run check
+      # The conformance suite's own helpers.
+      - run: bun test conformance/web
         working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native
@@ -199,8 +201,9 @@ jobs:
       - uses: actions/checkout@v5
       - run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
-          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev mesa-vulkan-drivers
       - run: rustup show
+      # Its renderer's tests draw, with Mesa's software driver: the machine has no graphics card.
       - run: python3 vendor/tests/run.py
 
   window:
