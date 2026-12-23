@@ -260,16 +260,23 @@ test('a picture’s file copied in the file manager goes as a picture, not as a 
   })
 })
 
-test('an iPhone’s photo goes as a picture any agent can read', async () => {
+test('an iPhone’s photo opens as a picture, from what was sent', async () => {
   test.skip(process.platform !== 'darwin', 'only a Mac’s own sips reads HEIC')
   const { app, home } = await opened()
   await closing(app, async () => {
+    const page = app.window
     await openFirstProject(app, repository(home))
     const [picture, photo] = [join(home, 'shot.png'), join(home, 'IMG_0001.HEIC')]
-    await app.window.screenshot({ path: picture })
+    await page.screenshot({ path: picture })
     execFileSync('sips', ['-s', 'format', 'heic', picture, '--out', photo])
     await app.pasteFile(composer(app), photo)
-    await seenByCoordinator(app, 'image/jpeg')
+    await expect(page.getByRole('list', { name: '1 attachment to send' })).toBeVisible()
+    await say(page, 'What is off here?')
+    await page.getByRole('button', { name: 'Open IMG_0001.HEIC' }).click()
+    const shown = page.getByRole('complementary', { name: 'IMG_0001.HEIC' })
+    await expect(shown.getByRole('img', { name: 'IMG_0001.HEIC' })).toBeVisible()
+    await expect(shown.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+    await page.screenshot({ path: 'test-results/must-work-heic.png' })
   })
 })
 
