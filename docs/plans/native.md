@@ -353,6 +353,13 @@ pressed on both sides. A difference that can't be closed is accepted in
 a component's list is frozen once it is done, and the whole list may only
 shrink.
 
+Where the native app does better than Electron, it keeps what it does, and it
+is said here:
+
+- **Tab in a long thread** reaches every row, forward and back. The web's list
+  draws the rows around the view a moment after the focus asks for them, so
+  Tab leaves its thread after a few.
+
 **Plays become portable.** The kit's 1,480 plays are written against Testing
 Library in the browser; each moves to a small interaction script (press,
 type, hover, keys, wait for a role) that compiles both to Testing Library and

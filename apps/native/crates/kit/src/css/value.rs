@@ -2879,6 +2879,22 @@ mod tests {
         css
     }
 
+    /// `scroll-padding` and its sides reach the engine, which keeps what Tab reaches clear of them.
+    #[test]
+    fn a_scroller_keeps_its_scroll_padding() {
+        let kept = |css: Css| {
+            css.extra
+                .scroll_padding
+                .map(|side| side.unwrap_or_default())
+        };
+        let all = read(&[("scroll-padding", "36px 0 8px")]);
+        assert_eq!(kept(all), [36., 0., 8., 0.]);
+        let across = read(&[("scroll-padding-inline", "32px")]);
+        assert_eq!(kept(across), [0., 32., 0., 32.]);
+        let top = read(&[("scroll-padding-top", "calc(30px + var(--under, 24px))")]);
+        assert_eq!(kept(top), [54., 0., 0., 0.]);
+    }
+
     /// A phone's rim: the ring named first lies over the wider one named after it, so it is painted last.
     #[test]
     fn paints_the_first_shadow_in_front() {

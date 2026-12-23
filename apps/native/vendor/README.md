@@ -576,6 +576,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from before a thread to its first row in view, past those a browser has on the page and scrolls to. While the person
     moves by Tab (`Window::focus_next`, `focus_prev`) they are drawn, as where the page is read whole; the first such move
     waits for the frame that draws them, and a press or another key ends it. `focus_next_in` doesn't ask for them.
+136. **What Tab reaches keeps clear of its scroller's `scroll-padding`** (`gpui`). What Tab reached was scrolled to the
+    scroller's own edge, or its middle, so in a thread it stood under the fade at the top, and 15 px from where Chromium
+    puts it. `Style` gains `scroll_padding`, and the box a stop is brought into view in is what that leaves, for one taller
+    than it too.
 
 ### What the patches don't do yet
 
