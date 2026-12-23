@@ -3,22 +3,23 @@
 //! that know nothing of each other, so the screen that holds both says what they hold ([`MessageMotion::new`]) and each
 //! part asks, as it draws a message, whether it is in one ([`message`]): outside one, a message is only drawn.
 
-use std::cell::RefCell;
+use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, RenderOnce, SharedString, Stateful, StyleRefinement, Styled,
-    Window,
+    AnyElement, App, Div, ElementId, IntoElement, RenderOnce, SharedString, Stateful,
+    StyleRefinement, Styled, Window,
 };
 
-use crate::observe::Observe as _;
+use crate::{
+    observe::Observe as _,
+    primitives::{Provide, provided},
+};
 
 use super::list_motion::{Item, Lists, Options, Version, list_motion};
 
-thread_local! {
-    /// The scopes being drawn, the innermost last.
-    static SCOPES: RefCell<Vec<Lists>> = const { RefCell::new(Vec::new()) };
-}
+/// The lists of the scope a message is in, given to what it holds ([`provided`]): so a part in it that is drawn alone, or
+/// copied, has them as one drawn with it does.
+struct Scope(Lists);
 
 /// What holds a conversation and its composer.
 #[derive(IntoElement)]
@@ -48,10 +49,7 @@ impl MessageMotion {
 impl RenderOnce for MessageMotion {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let lists = list_motion(self.id, self.version, Options::default(), window, cx);
-        Scope {
-            child: lists.root(self.child).into_any_element(),
-            lists,
-        }
+        Provide::new(Rc::new(Scope(lists.clone())), lists.root(self.child))
     }
 }
 
@@ -62,8 +60,8 @@ pub fn message(
     said: Stateful<Div>,
     more: impl FnOnce(Item<Said>) -> Item<Said>,
 ) -> AnyElement {
-    match SCOPES.with(|scopes| scopes.borrow().last().cloned()) {
-        Some(lists) => more(lists.item(key.clone(), Said(said))).into_any_element(),
+    match provided::<Scope>() {
+        Some(scope) => more(scope.0.item(key.clone(), Said(said))).into_any_element(),
         None => said.observe().into_any_element(),
     }
 }
@@ -86,74 +84,11 @@ impl IntoElement for Said {
     }
 }
 
-/// The scope while what it holds is laid out, prepainted and painted: what it holds is made then.
-struct Scope {
-    lists: Lists,
-    child: AnyElement,
-}
-
-impl Scope {
-    fn within<R>(&mut self, draw: impl FnOnce(&mut AnyElement) -> R) -> R {
-        SCOPES.with(|scopes| scopes.borrow_mut().push(self.lists.clone()));
-        let drawn = draw(&mut self.child);
-        SCOPES.with(|scopes| scopes.borrow_mut().pop());
-        drawn
-    }
-}
-
-impl Element for Scope {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.within(|child| child.request_layout(window, cx)), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.within(|child| child.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.within(|child| child.paint(window, cx));
-    }
-}
-
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
     use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-    use gpui_kit::{InteractiveElement as _, ParentElement as _, canvas, div, px};
+    use gpui_kit::{AppContext as _, InteractiveElement as _, ParentElement as _, canvas, div, px};
 
     use super::*;
     use crate::primitives::harness::{after, app, frame, open};
@@ -223,5 +158,30 @@ mod tests {
             move |_, _| Row("one", seen.clone()).into_any_element()
         });
         assert!(seen.borrow().contains_key("one"));
+    }
+
+    /// A message in a part that is drawn alone, what holds it copied, moves by the same lists.
+    #[test]
+    fn a_part_drawn_alone_is_in_the_scope_still() {
+        let mut app = app();
+        let (word, scoped) = (app.new(|_| 0), Rc::new(RefCell::new(Vec::new())));
+        let (read, said) = (word.clone(), scoped.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (read, said) = (read.clone(), said.clone());
+            let part = crate::css::kept("part", (), move |_, cx| {
+                read.read(cx);
+                said.borrow_mut().push(provided::<Scope>().is_some());
+                div()
+            });
+            MessageMotion::new("motion", vec![], vec![], part).into_any_element()
+        });
+        scoped.borrow_mut().clear();
+        word.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let scoped = scoped.borrow();
+        assert!(
+            !scoped.is_empty() && scoped.iter().all(|within| *within),
+            "{scoped:?}"
+        );
     }
 }

@@ -523,7 +523,53 @@ impl Facts {
     }
 }
 
+/// What is told anew in each frame by what is drawn: where a list's items stand, the words that can be selected. What is
+/// told it empties it to hear a frame ([`Notes::empty`]), and what tells it does so through [`Window::note`], or a part
+/// copied from the last frame would be taken for gone.
+#[derive(Clone, Default)]
+pub struct Notes(Rc<Cell<usize>>);
+
+impl Notes {
+    /// It is emptied: what is drawn from here on tells it, and what is copied tells it again.
+    pub fn empty(&self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+/// What a frame told some [`Notes`].
+#[derive(Clone)]
+pub(crate) struct Note {
+    notes: Notes,
+    /// How often they had been emptied as it was told last.
+    told: Rc<Cell<usize>>,
+    again: Rc<dyn Fn(&mut App)>,
+}
+
 impl Window {
+    /// Says what `notes` have just been told, in the prepaint of what tells them: `again` tells it once more in a frame it is
+    /// copied into, in its place among the rest, where they were emptied since. What it says of a place holds, as what
+    /// moves is drawn anew.
+    pub fn note(&mut self, notes: &Notes, again: impl Fn(&mut App) + 'static) {
+        self.invalidator.debug_assert_prepaint();
+        self.next_frame.notes.push(Note {
+            told: Rc::new(Cell::new(notes.0.get())),
+            notes: notes.clone(),
+            again: Rc::new(again),
+        });
+    }
+
+    /// Copies the last frame's notes in `range`, each told again where what it was told to was emptied since.
+    fn copy_notes(&mut self, range: Range<usize>, cx: &mut App) {
+        for at in range {
+            let note = self.rendered_frame.notes[at].clone();
+            let emptied = note.notes.0.get();
+            if note.told.replace(emptied) != emptied {
+                (note.again)(cx);
+            }
+            self.next_frame.notes.push(note);
+        }
+    }
+
     /// How many kept parts ([`kept`]) this window has drawn anew, and how many from the last frame.
     pub fn kept_counts(&self) -> (usize, usize) {
         self.keeping.counts
@@ -1000,7 +1046,7 @@ impl Window {
         };
         let mut from = range.start.clone();
         for record in self.alone_in(range.start.records_index..range.end.records_index) {
-            self.copy_piece(from..record.prepaint.start.clone(), &mut copying);
+            self.copy_piece(from..record.prepaint.start.clone(), &mut copying, cx);
             // It is in the node it was in, which is open yet; what the piece ends with, beside it, is over.
             (self.next_frame.dispatch_tree).close_reused(&mut copying.open, record.under);
             let within = mem::replace(&mut self.hitbox_within, copying.hitbox(record.within));
@@ -1008,7 +1054,7 @@ impl Window {
             self.hitbox_within = within;
             from = record.prepaint.end.clone();
         }
-        self.copy_piece(from..range.end, &mut copying);
+        self.copy_piece(from..range.end, &mut copying, cx);
         (self.next_frame.dispatch_tree).close_reused(&mut copying.open, None);
         if copying.broken {
             debug_assert!(false, "a frame's stretch was copied in part");
@@ -1018,9 +1064,15 @@ impl Window {
     }
 
     /// Prepaints `piece` of the last frame as it was, with the records of the parts in it.
-    fn copy_piece(&mut self, piece: Range<PrepaintStateIndex>, copying: &mut Copying) {
+    fn copy_piece(
+        &mut self,
+        piece: Range<PrepaintStateIndex>,
+        copying: &mut Copying,
+        cx: &mut App,
+    ) {
         let (was, now) = (piece.start.clone(), self.prepaint_index());
         self.copy_prepaint(piece.clone(), copying);
+        self.copy_notes(piece.start.notes_index..piece.end.notes_index, cx);
         let (from, records) = (&self.rendered_frame.records, &mut self.next_frame.records);
         for (at, end) in mem::take(&mut copying.ends) {
             match end.records_index <= piece.end.records_index {
@@ -1715,6 +1767,103 @@ mod tests {
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
         rows.read_with(cx, |rows, _| rows.drawn.borrow_mut().clear());
         drawn
+    }
+
+    /// Hears what its rows tell it as they are drawn, each a part; all of it is a part itself.
+    struct Hears {
+        notes: Notes,
+        heard: Rc<RefCell<Vec<(usize, usize)>>>,
+        reads: [Entity<usize>; 3],
+        /// How often a row told it by itself, and how often one was drawn.
+        around: usize,
+    }
+
+    impl Render for Hears {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (notes, heard) = (self.notes.clone(), self.heard.clone());
+            let rows = self.reads.clone().map(|read| {
+                let (notes, heard) = (notes.clone(), heard.clone());
+                kept(("row", read.entity_id()), (), move |_, _| {
+                    let (notes, heard, read) = (notes.clone(), heard.clone(), read.clone());
+                    crate::canvas(
+                        move |_, window, cx| {
+                            let said = (*read.read(cx) / 10, *read.read(cx));
+                            heard.borrow_mut().push(said);
+                            let heard = heard.clone();
+                            window.note(&notes, move |_| heard.borrow_mut().push(said));
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .h(px(10.))
+                })
+            });
+            div()
+                .child(crate::canvas(
+                    move |_, _, _| {
+                        heard.borrow_mut().clear();
+                        notes.empty();
+                    },
+                    |_, _, _, _| {},
+                ))
+                .children(rows)
+        }
+    }
+
+    #[gpui::test]
+    fn what_a_part_told_is_told_again_in_its_place_as_it_is_copied(cx: &mut TestAppContext) {
+        struct Around(Entity<Hears>, usize);
+        impl Render for Around {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(self.0.clone().kept())
+                    .child(SharedString::from(self.1.to_string()))
+            }
+        }
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let told = heard.clone();
+        let (around, cx) = cx.add_window_view(|_, cx| {
+            let reads = [10, 20, 30].map(|at| cx.new(|_| at));
+            let hears = cx.new(|_| Hears {
+                notes: Notes::default(),
+                heard: told,
+                reads,
+                around: 0,
+            });
+            Around(hears, 0)
+        });
+        cx.run_until_parked();
+        let hears = around.read_with(cx, |around, _| around.0.clone());
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            heard.borrow().clone()
+        };
+        assert_eq!(draw(cx), [(1, 10), (2, 20), (3, 30)]);
+        // It hears again, its rows copied: each once, in their order, frame after frame.
+        for _ in 0..3 {
+            hears.update(cx, |hears, cx| {
+                hears.around += 1;
+                cx.notify();
+            });
+            assert_eq!(draw(cx), [(1, 10), (2, 20), (3, 30)]);
+        }
+        // One of them drawn anew stands between those copied.
+        let middle = hears.read_with(cx, |hears, _| hears.reads[1].clone());
+        cx.update(|_, cx| {
+            hears.update(cx, |_, cx| cx.notify());
+            middle.update(cx, |said, cx| {
+                *said = 21;
+                cx.notify();
+            });
+        });
+        assert_eq!(draw(cx), [(1, 10), (2, 21), (3, 30)]);
+        // Copied with what hears them, they have been heard: nothing is told twice.
+        around.update(cx, |around, cx| {
+            around.1 += 1;
+            cx.notify();
+        });
+        assert_eq!(draw(cx), [(1, 10), (2, 21), (3, 30)]);
+        hears.update(cx, |_, cx| cx.notify());
+        assert_eq!(draw(cx), [(1, 10), (2, 21), (3, 30)]);
     }
 
     #[gpui::test]
