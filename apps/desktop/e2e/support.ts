@@ -108,15 +108,20 @@ export const appPath = (home: string): string => {
 
 /**
  * A stand-in for the person's editor, and for the Mac's `open`, which starts one there: first on the app's PATH, each
- * writes down what it was asked to open, a line each, and opens nothing. Where no editor is installed, Linux and Windows
- * find it as Cursor, Windows by its script's ending.
+ * writes down what it was asked to open, a line each, its paths with `/` on every system, and opens nothing. It is found as
+ * Cursor: on Linux and Windows by its command, Windows' a script, and on a Mac by an app in the home's own folder, before
+ * whichever the computer has.
  */
 export const standInEditor = (home: string): { readonly path: string; readonly asked: () => string } => {
   const [bin, log] = [join(home, 'bin'), join(home, 'opened.log')]
   mkdirSync(bin)
+  mkdirSync(join(home, 'Applications', 'Cursor.app'), { recursive: true })
   for (const name of ['open', 'cursor']) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 })
   writeFileSync(join(bin, 'cursor.cmd'), `@echo %*>> "${log}"\r\n`)
-  return { path: `${bin}${delimiter}${appPath(home)}`, asked: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') }
+  return {
+    path: `${bin}${delimiter}${appPath(home)}`,
+    asked: () => (existsSync(log) ? readFileSync(log, 'utf8').replaceAll('\\', '/') : ''),
+  }
 }
 
 /**
