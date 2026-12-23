@@ -7,11 +7,13 @@
 //! in for it under a dialog or a comment. Here it is drawn with the rest.
 
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use althar_web::canvases::ground::{Ground, Laid, News};
 use althar_web::canvases::shown::Canvases;
 use althar_web::canvases::views::CanvasTarget;
-use althar_web::protocol::{PageId, ToHelper};
+use althar_web::protocol::{FromHelper, PageId, ToHelper};
 use althar_web::web::{PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
@@ -34,6 +36,8 @@ pub struct CanvasPage {
     /// The view that draws it, and the page it closes as it goes.
     page: Option<(Entity<PageView>, PageId)>,
     ground: Option<Ground>,
+    /// How often it loaded.
+    loads: Arc<AtomicU64>,
     /// Why it couldn't be drawn, where it couldn't.
     failed: Option<SharedString>,
     /// Opens it, asked for again by Try again.
@@ -81,6 +85,7 @@ impl CanvasPage {
             web,
             page: None,
             ground: None,
+            loads: Arc::default(),
             failed: None,
             opens,
             _opening: opening,
@@ -96,16 +101,25 @@ impl CanvasPage {
         cx: &mut Context<Self>,
     ) {
         let (tell, events) = std::sync::mpsc::channel();
-        // A page is there to be looked at once it is painted; boards once their ground says so.
+        // A page is there to be looked at once it is painted, each time it loads; boards once their ground says so.
         let drawn = laid.is_none().then(|| say.clone());
-        let told = std::sync::Once::new();
-        let opened = canvases.open(target, UNSHOWN.0, UNSHOWN.1, 1.0, move |event| {
-            if let (Some(drawn), PageEvent::Frame { .. }) = (&drawn, &event) {
-                told.call_once(|| {
-                    let _ = drawn.send_blocking(News::Drawn);
-                });
+        // Loaded, and not said to be drawn since: a load answered with an error shows nothing to be seen.
+        let fresh = Arc::new(AtomicBool::new(false));
+        let (loads, loaded) = (self.loads.clone(), fresh.clone());
+        let hear = move |event| {
+            if matches!(event, PageEvent::Said(FromHelper::Failed { .. })) {
+                fresh.store(false, Ordering::SeqCst);
+            }
+            if let (Some(drawn), PageEvent::Frame { .. }) = (&drawn, &event)
+                && fresh.swap(false, Ordering::SeqCst)
+            {
+                let _ = drawn.send_blocking(News::Drawn);
             }
             let _ = tell.send(event);
+        };
+        let opened = canvases.open(target, UNSHOWN.0, UNSHOWN.1, 1.0, hear, move |status| {
+            loads.fetch_add(1, Ordering::SeqCst);
+            loaded.store(status < 400, Ordering::SeqCst);
         });
         match opened {
             Ok(page) => {
@@ -144,6 +158,11 @@ impl CanvasPage {
     /// The canvas's page as drawn, where it opened.
     pub fn page(&self) -> Option<&Entity<PageView>> {
         self.page.as_ref().map(|(view, _)| view)
+    }
+
+    /// How often it loaded: what is asked of one load isn't answered by the next.
+    pub fn loads(&self) -> u64 {
+        self.loads.load(Ordering::SeqCst)
     }
 
     /// The ground a canvas of boards is laid out on, once it opened.
