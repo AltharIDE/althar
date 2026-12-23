@@ -1028,17 +1028,19 @@ impl RenderOnce for ControlPicture {
 }
 
 /// A slice of a dock with the app's icon in it, as it shows there. Only a picture.
-///
-/// The icon's bounce as it changes (`.bounce`) isn't drawn: it is there at once.
+/// The icon bounces as it changes, not as it first shows.
 #[derive(IntoElement)]
 pub struct DockPreview {
+    name: SharedString,
     picture: AnyElement,
     size: f32,
 }
 
 impl DockPreview {
-    pub fn new(picture: impl IntoElement) -> DockPreview {
+    /// The icon of that `name`, as the Dock shows it.
+    pub fn new(name: impl Into<SharedString>, picture: impl IntoElement) -> DockPreview {
         DockPreview {
+            name: name.into(),
             picture: picture.into_any_element(),
             size: 52.,
         }
@@ -1051,7 +1053,14 @@ impl DockPreview {
 }
 
 impl RenderOnce for DockPreview {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let first = self.name.clone();
+        let shown = window.use_keyed_state("dock-preview", cx, move |_, _| (first, 0usize));
+        if shown.read(cx).0 != self.name {
+            let name = self.name.clone();
+            shown.update(cx, |shown, _| *shown = (name, shown.1 + 1));
+        }
+        let bounces = shown.read(cx).1;
         let size = format!("{}px", self.size);
         let app = |class: &'static str| {
             el(&STYLES, class)
@@ -1069,6 +1078,8 @@ impl RenderOnce for DockPreview {
                             // The picture stands as the web's `<img>`, which `.dockIcon > img` sizes.
                             el(&STYLES, "dockIcon")
                                 .tag("span")
+                                .when(bounces > 0, |icon| icon.class(&STYLES, "bounce"))
+                                .id(("dock-icon", bounces))
                                 .child(El::new().tag("img").styling(div().child(self.picture))),
                         )
                         .child(el(&STYLES, "dockDot").tag("i")),
