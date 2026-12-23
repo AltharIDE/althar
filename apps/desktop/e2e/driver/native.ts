@@ -120,7 +120,12 @@ interface Wire {
 const socketOn = async (path: string, child: ChildProcess, log: string): Promise<Wire> => {
   const by = performance.now() + budget.medium
   while (!existsSync(path)) {
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`The native app ended as it started; its output is in ${log}`)
+    if (child.exitCode !== null || child.signalCode !== null) {
+      // What it said last may still be on its way to the file, and nobody can look in a runner's.
+      await sleep(100)
+      const last = readFileSync(log, 'utf8').trimEnd().split('\n').slice(-15).join('\n')
+      throw new Error(`The native app ended as it started (${child.signalCode ?? child.exitCode}); its output, in ${log}, ends:\n${last}`)
+    }
     if (performance.now() > by)
       throw new Error(`The native app serves no driver: build it with --features test-hooks (its output is in ${log})`)
     await sleep(50)
