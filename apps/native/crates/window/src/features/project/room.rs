@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::model::{Scope, State};
+use crate::shared::cards::run_of;
 use crate::shared::conversation::Conversation;
 
 /// What a clear, or a forgotten conversation, keeps: the cards that may still be open, as the runtime's rule for what is
@@ -57,6 +58,23 @@ pub struct RunRef {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
     pub repository: Option<String>,
+}
+
+impl RunRef {
+    /// What a run's card asked for, to run it again there.
+    fn asked(at: Option<&run_of::RunRef>) -> RunRef {
+        match at {
+            Some(run_of::RunRef::Branch(branch)) => RunRef {
+                branch: Some(branch.clone()),
+                ..RunRef::default()
+            },
+            Some(run_of::RunRef::PullRequest(which)) => RunRef {
+                pull_request: Some(which.clone()),
+                ..RunRef::default()
+            },
+            None => RunRef::default(),
+        }
+    }
 }
 
 struct Inner {
@@ -397,6 +415,15 @@ impl ProjectRoom {
         at: &RunRef,
     ) -> BoxedLocal<bool> {
         self.act(self.call::<calls::RunProject>(self.run_payload(task_id, runnable_id, at)))
+    }
+
+    /// Runs what a run's card ran again, where it ran.
+    pub fn run_again(&self, ran: &run_of::RanAt) -> BoxedLocal<bool> {
+        self.run_project(
+            ran.task_id.as_deref(),
+            ran.runnable_id.as_deref(),
+            &RunRef::asked(ran.at.as_ref()),
+        )
     }
 
     fn run_payload(&self, task_id: Option<&str>, runnable_id: Option<&str>, at: &RunRef) -> Value {

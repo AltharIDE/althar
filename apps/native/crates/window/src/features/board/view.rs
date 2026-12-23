@@ -63,6 +63,7 @@ use crate::shared::tasks::waiting::ReadyTask;
 use crate::shared::tasks::{Waiting as Blocked, abandoned_blocker, blocker_words, is_folded};
 use crate::shared::words::{Brand, ago, clock};
 use crate::styles;
+use crate::views::opens;
 use crate::views::style::{colour, theme};
 
 static STYLES: Module = styles::module("renderer/features/board/Board.module.css");
@@ -571,7 +572,7 @@ fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> 
     let (thread, held) = (thread_id.to_owned(), card.clone());
     let moves = key.strip_prefix(ASK).unwrap_or(key).to_owned();
     (draw.lists)
-        .item(moves, div().w_full().child(drawn))
+        .item(moves, div().w_full().child(opens(thread_id, drawn)))
         .copy(move |_, _| {
             let (draw, key, task_id) = &was;
             card_kit(draw, key, task_id, &thread, &held).into_any_element()
@@ -1151,7 +1152,13 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         .stopped
         .iter()
         .filter(|work| is_folded(work.stopped.as_ref()))
-        .map(|work| moves(draw, &work.task_id, folded_row(shown, draw, work)))
+        .map(|work| {
+            moves(
+                draw,
+                &work.task_id,
+                opens(&work.thread_id, folded_row(shown, draw, work)),
+            )
+        })
         .collect();
     if !folded.is_empty() {
         children.push(board_list(&id_of("list", "folded"), folded).into_any_element());
@@ -1183,7 +1190,11 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
                         .iter()
                         .position(|one| one.task_id == work.task_id)
                         .unwrap_or_default();
-                    moves(draw, &work.task_id, rows.row(work, index))
+                    moves(
+                        draw,
+                        &work.task_id,
+                        opens(&work.thread_id, rows.row(work, index)),
+                    )
                 }),
             )
             .into_any_element(),
@@ -1642,7 +1653,11 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             ),
             Ask::Call(call) => {
                 let one = call_card_of(call, shown.agent_name, signs_in(shown, call), shown.now);
-                moves(draw, &call.id, call_card(draw, call, &one))
+                moves(
+                    draw,
+                    &call.id,
+                    opens(&call.thread_id, call_card(draw, call, &one)),
+                )
             }
         });
     }
@@ -1852,7 +1867,10 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     if shown.shelf == Shelf::Kept && !lanes.kept.is_empty() {
         return column.children([board_list(
             &id_of("list", "kept"),
-            lanes.kept.iter().map(|work| kept_row(shown, draw, work)),
+            lanes
+                .kept
+                .iter()
+                .map(|work| opens(&work.thread_id, kept_row(shown, draw, work))),
         )
         .into_any_element()]);
     }
@@ -1867,7 +1885,9 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             lanes.settled.iter().map(|work| {
                 // Moved into Settled before, or settled before this window looked: drawn there without moving or
                 // coming in.
-                let row = div().w_full().child(settled_row(shown, draw, work));
+                let row = div()
+                    .w_full()
+                    .child(opens(&work.thread_id, settled_row(shown, draw, work)));
                 (draw.lists)
                     .item(work.task_id.clone(), row)
                     // See-through, it goes over the others on the board's own ground.

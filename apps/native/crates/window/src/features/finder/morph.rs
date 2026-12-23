@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use althar_kit::motion::named::named_at;
 use althar_kit::motion::{ENTER, EXIT, MOVE, Moved, SLIDE, Timing, mix, now};
+use althar_kit::primitives::Reveal;
 use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_tokens as tokens;
 use gpui_kit::{
@@ -247,6 +248,8 @@ struct Drew {
 /// The box's motion, from one frame to the next.
 #[derive(Default)]
 pub struct Morph {
+    /// Brings the row the keys moved to into sight.
+    pub reveal: Reveal,
     pub places: Rc<Places>,
     drew: Option<Drew>,
     flight: Option<Flight>,
