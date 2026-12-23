@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -143,6 +144,41 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await page.getByRole('radio', { name: /^Outputs/ }).click()
     await expect(page.getByRole('button', { name: /^Review the diff/ })).toBeVisible()
     await expect(file).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a name whose lines were rewritten since opens them as they were when it was said', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  const checkout = repository(projects)
+  let app = await launch(home)
+  await openFirstProject(app, checkout)
+  await say(app.window, 'The title is in `README.md:1`.')
+  await expect(app.window.getByRole('button', { name: 'Open README.md:1' }).last()).toBeVisible()
+  await app.close()
+  // The title rewritten, on the branch it is read from.
+  const git = (...args: Array<string>) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@althar.test', ...args], { cwd: checkout })
+  writeFileSync(join(checkout, 'README.md'), '# Another name\n')
+  git('commit', '-q', '-am', 'Rename it')
+  app = await launch(home)
+  const page = app.window
+  try {
+    await page
+      .getByRole('navigation', { name: 'Projects' })
+      .getByRole('button', { name: /^kestrel/ })
+      .click()
+    await showPanes(page, { conversation: true, board: false })
+    await page.getByRole('button', { name: 'Open README.md:1' }).last().click()
+    const panel = page.getByRole('complementary', { name: 'README.md' })
+    await expect(panel.getByText('# kestrel')).toBeVisible()
+    await expect(panel.getByRole('radio', { name: /^When said/ })).toBeChecked()
+    // And as they are now, a press away.
+    await panel.getByRole('button', { name: 'See it now' }).click()
+    await expect(panel.getByText('# Another name')).toBeVisible()
   } finally {
     await app.close()
   }

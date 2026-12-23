@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,10 +22,11 @@ test('shows what the lead hands back: output, a screenshot, a document, a file a
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
+  const repo = repository(projects)
   const app = await launch(home)
   const page = app.window
   try {
-    await openFirstProject(app, repository(projects))
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, 'Check the refunds page')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
@@ -67,13 +69,27 @@ test('shows what the lead hands back: output, a screenshot, a document, a file a
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
 
-    // The document opens beside the thread, from its preview, by keyboard as by pointer.
+    // The document opens beside the thread, from its preview, by keyboard as by pointer, as it is now: it names a file since.
+    const written = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repo, encoding: 'utf8' })
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => join(line.slice('worktree '.length), 'docs', 'notes.md'))
+      .find((file) => existsSync(file))
+    if (written === undefined) throw new Error('No document in a worktree')
+    appendFileSync(written, '\nWhy is in `README.md`.\n')
     await notes.getByRole('button', { name: 'Read in the panel' }).focus()
     await page.keyboard.press('Enter')
     const panel = page.getByRole('complementary', { name: 'notes.md' })
     await expect(panel.getByRole('columnheader', { name: 'Budget' })).toBeVisible()
     await page.still()
     await page.screenshot({ path: 'test-results/handed-panel.png' })
+    // A file it names opens over it, with the way back to it.
+    await panel.getByRole('button', { name: 'Open README.md' }).click()
+    const over = page.getByRole('complementary', { name: 'README.md' })
+    await expect(over).toBeVisible()
+    await over.getByRole('button', { name: 'Back to the document' }).click()
+    await expect(over).toHaveCount(0)
+    await expect(panel.getByRole('columnheader', { name: 'Budget' })).toBeVisible()
     await panel.getByRole('button', { name: /Close the panel/ }).click()
     await expect(panel).toHaveCount(0)
 
