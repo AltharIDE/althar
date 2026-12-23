@@ -116,10 +116,11 @@ impl Render for Zoomed {
         let size = window.viewport_size();
         with_edges(
             div().size_full().child(
-                div()
-                    .w(size.width / zoom)
-                    .h(size.height / zoom)
-                    .child(scaled(self.frame.clone(), zoom).origin(point(0.0, 0.0))),
+                div().w(size.width / zoom).h(size.height / zoom).child(
+                    scaled(self.frame.clone(), zoom)
+                        .origin(point(0.0, 0.0))
+                        .zoom(),
+                ),
             ),
             self.framed,
             window,

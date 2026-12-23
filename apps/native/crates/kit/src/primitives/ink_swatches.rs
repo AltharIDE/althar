@@ -2,20 +2,17 @@
 
 use std::rc::Rc;
 
-use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, ParentElement, Refineable, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
-    prelude::FluentBuilder as _, px,
+    KeyDownEvent, KeyUpEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, accesskit, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
-    ActiveTheme,
-    control::{Pointer, eased_number, focus_handle, focus_ring},
+    control::{Pointer, focus_handle},
+    css::{El, Module, el},
     forced::{self, Kind},
     foundations::ProjectInk,
-    motion::scaled,
     observe::Observe as _,
     primitives::{
         Tooltip,
@@ -23,11 +20,9 @@ use crate::{
         overlay::{OpenWith, Opening},
         roving::{Orientation, Roving},
     },
-    theme::colour,
 };
 
-/// A swatch's corners.
-const RADIUS: f32 = 5.;
+static STYLES: Module = Module::new("primitives/InkSwatches/InkSwatches.module.css");
 
 /// Called with the ink chosen.
 type ChangeHandler = Rc<dyn Fn(ProjectInk, &mut Window, &mut App)>;
@@ -115,24 +110,6 @@ pub fn ink_name(ink: ProjectInk) -> &'static str {
     }
 }
 
-/// `var(--project-<ink>)`: the ink as the theme draws a swatch of it.
-fn swatch_colour(ink: ProjectInk, theme: &tokens::Theme) -> tokens::Rgba {
-    match ink {
-        ProjectInk::Clay => theme.project_clay,
-        ProjectInk::Ochre => theme.project_ochre,
-        ProjectInk::Sand => theme.project_sand,
-        ProjectInk::Olive => theme.project_olive,
-        ProjectInk::Moss => theme.project_moss,
-        ProjectInk::Teal => theme.project_teal,
-        ProjectInk::Slate => theme.project_slate,
-        ProjectInk::Indigo => theme.project_indigo,
-        ProjectInk::Plum => theme.project_plum,
-        ProjectInk::Rose => theme.project_rose,
-        ProjectInk::Brick => theme.project_brick,
-        ProjectInk::Umber => theme.project_umber,
-    }
-}
-
 impl RenderOnce for InkSwatches {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let words = &althar_words::words().kit.primitives.ink_swatches;
@@ -210,17 +187,11 @@ impl RenderOnce for InkSwatches {
             .collect();
 
         let label: SharedString = self.label.unwrap_or_else(|| words.label.into());
-        let mut row = div()
-            .id(id)
-            .role(Role::RadioGroup)
-            .aria_label(label)
-            .flex()
-            .flex_wrap()
-            .gap(px(7.))
-            .py(px(2.))
-            .children(swatches);
-        row.style().refine(&self.style);
-        row.observe()
+        let row = el(&STYLES, "swatches")
+            .on(div().id(id).role(Role::RadioGroup).aria_label(label))
+            .observed()
+            .refine(&self.style);
+        swatches.into_iter().fold(row, El::element)
     }
 }
 
@@ -238,7 +209,6 @@ struct Swatch {
 
 impl Swatch {
     fn make(self, opening: Opening, window: &mut Window, cx: &mut App) -> AnyElement {
-        let theme = cx.theme().tokens;
         let (id, index) = (self.id, self.index);
         let forced = forced::take(Kind::new("button").role("radio").attr(
             "aria-checked",
@@ -248,39 +218,6 @@ impl Swatch {
             },
         ));
         let pointer = Pointer::read(&id, &self.focus, forced, window, cx);
-        let reduced = cx.reduce_motion();
-        // `:hover { scale(1.08) }`, `:active { scale(0.96) }`, over `--fast`; none with less motion.
-        let scale = eased_number(
-            (id.clone(), "scale"),
-            match (reduced, pointer.held, pointer.hovered) {
-                (true, _, _) => 1.,
-                (false, true, _) => 0.96,
-                (false, false, true) => 1.08,
-                (false, false, false) => 1.,
-            },
-            window,
-            cx,
-        );
-        // `[aria-checked='true'] { box-shadow: 0 0 0 2px var(--n-1), 0 0 0 3.5px var(--t-1) }`, from none: each
-        // shadow grows from nothing and transparent. Drawn as rings under the swatch, whose corners grow with them as
-        // Chromium rounds a spread shadow's, which GPUI's shadows don't.
-        let ring = eased_number(
-            (id.clone(), "ring"),
-            if self.checked { 1. } else { 0. },
-            window,
-            cx,
-        );
-        let rings = [(3.5, theme.t_1), (2., theme.n_1)].map(|(width, ink)| {
-            let width = width * ring;
-            div()
-                .absolute()
-                .top(px(-width))
-                .left(px(-width))
-                .right(px(-width))
-                .bottom(px(-width))
-                .rounded(px(RADIUS + width))
-                .bg(colour(ink).opacity(ring))
-        });
         let handle = self.focus.clone().tab_stop(self.tab_stop);
         let part = div()
             .id(id.clone())
@@ -293,23 +230,7 @@ impl Swatch {
             .when_some(opening.description, |part, description| {
                 part.aria_description(description)
             })
-            .track_focus(&handle)
-            .relative()
-            .flex_none()
-            .size(px(18.))
-            .cursor_pointer()
-            .when(ring > 0., |part| part.children(rings))
-            .child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .rounded(px(RADIUS))
-                    .bg(colour(swatch_colour(self.ink, theme))),
-            )
-            // `outline-offset: 4px`: the ring goes round the chosen ink's own, never through it.
-            .when(pointer.focus_visible, |part| {
-                part.child(focus_ring(RADIUS, 4., cx))
-            });
+            .track_focus(&handle);
         let (click, key, space) = (self.group.clone(), self.group.clone(), self.group);
         let part = Pointer::track(&id, part, window, cx)
             .on_click(move |event: &ClickEvent, window, cx| {
@@ -324,9 +245,16 @@ impl Swatch {
                     (space.choose)(index, window, cx);
                     window.prevent_default();
                 }
-            })
-            .observe();
-        scaled(part, scale).into_any_element()
+            });
+        el(&STYLES, "swatch")
+            .tag("button")
+            .id(id)
+            .pointer(pointer)
+            .attr("aria-checked", if self.checked { "true" } else { "false" })
+            .style("--swatch", format!("var(--project-{})", self.ink.as_str()))
+            .on(part)
+            .finish(|part| part.observe().into_any_element())
+            .into_any_element()
     }
 }
 

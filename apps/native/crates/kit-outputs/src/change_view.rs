@@ -602,16 +602,6 @@ impl ChangeView {
             Some(FileView::Ready { lines, .. }) => lines.clone(),
             _ => Vec::new(),
         };
-        // Focus that falls to nothing while a diff is up comes back to the view, as Radix's `FocusScope` takes it back
-        // where the diff's colours land and its words are drawn anew: the keys keep working.
-        if !lines.is_empty() && kept.read(cx).shown && window.focused(cx).is_none() {
-            let content = content.clone();
-            after_frame(window, cx, move |window, cx| {
-                if window.focused(cx).is_none() {
-                    content.focus(window, cx);
-                }
-            });
-        }
         let markdown_file = current
             .as_ref()
             .is_some_and(|file| is_markdown_path(&file.path) && !file.binary && !file.generated);
@@ -1199,6 +1189,7 @@ impl ChangeView {
                         on_comment,
                         on_edit: on_edit_comment,
                         box_focus: box_focus.clone(),
+                        view_focus: Some(content.clone()),
                     };
                     body.draw(section, &parts, window, cx)
                 }
@@ -1509,6 +1500,8 @@ struct Body<'a> {
     on_comment: Option<OnComment>,
     on_edit: Option<OnEdit>,
     box_focus: FocusHandle,
+    /// The view's own focus, given back where what held it goes.
+    view_focus: Option<FocusHandle>,
 }
 
 impl Body<'_> {
@@ -1701,6 +1694,10 @@ impl Body<'_> {
                             .size(ButtonSize::Small)
                             .on_click(move |_, window, cx| {
                                 show.update(cx, |kept, _| kept.shown = true);
+                                // The button goes, and the view takes its focus back, as Radix's `FocusScope` does.
+                                if let Some(view) = &self.view_focus {
+                                    view.focus(window, cx);
+                                }
                                 window.refresh();
                             }),
                     ),
@@ -1782,6 +1779,9 @@ impl Body<'_> {
                         .old_numbers(true)
                         .fold(3)
                         .notes(notes);
+                if let Some(view) = self.view_focus.clone() {
+                    diff = diff.focus_back(view);
+                }
                 if self.on_comment.is_some() {
                     let kept = kept.clone();
                     let lines = lines.clone();
