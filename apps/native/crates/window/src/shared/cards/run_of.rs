@@ -93,6 +93,14 @@ pub struct RunOpen {
     pub runnable_id: Option<String>,
 }
 
+/// What a card ran, to run it again there: its task's or the project's own place, or the branch or pull request asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RanAt {
+    pub task_id: Option<String>,
+    pub runnable_id: Option<String>,
+    pub at: Option<RunRef>,
+}
+
 /// What the card's presses go to.
 pub trait RunActions {
     fn on_stop(&self, launch_id: &str);
