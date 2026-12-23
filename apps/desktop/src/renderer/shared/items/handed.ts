@@ -98,10 +98,26 @@ export const kindOf = (path: string) => {
   return extension === undefined ? text.file : (text.kinds[extension] ?? extension.toUpperCase())
 }
 
+/** Whether a path is whole as Windows writes one: from a drive, or on a computer of the network. */
+const isWindows = (path: string) => /^(?:[a-z]:[\\/]|\\\\)/i.test(path)
+
+/**
+ * A path with its folders apart by `/`, as git writes them and Windows takes
+ * them too. Only one of Windows' is changed: elsewhere a name may hold a `\`.
+ */
+const slashed = (path: string, windows = isWindows(path)) => (windows ? path.replaceAll('\\', '/') : path)
+
+/** A `file://` address as its path, and any other as it is, its folders apart by `/`. */
+const localOf = (path: string, worktree: string | null) => {
+  // `file:///D:/a`: the drive's own path starts after the slash.
+  const local = path.startsWith('file://') ? decodeURIComponent(path.slice('file://'.length)).replace(/^\/(?=[a-z]:[\\/])/i, '') : path
+  return slashed(local, isWindows(local) || (worktree !== null && isWindows(worktree)))
+}
+
 /** A path inside the worktree, from the worktree; a `file://` address as its path; any other, whole. */
 export const shownPath = (path: string, worktree: string | null) => {
-  const local = path.startsWith('file://') ? decodeURIComponent(path.slice('file://'.length)) : path
-  return worktree !== null && local.startsWith(`${worktree}/`) ? local.slice(worktree.length + 1) : local
+  const local = localOf(path, worktree)
+  return worktree !== null && local.startsWith(`${slashed(worktree)}/`) ? local.slice(worktree.length + 1) : local
 }
 
 /**
@@ -109,8 +125,8 @@ export const shownPath = (path: string, worktree: string | null) => {
  * path, and one named from the task's worktree put back under it.
  */
 export const wholePath = (path: string, worktree: string | null): string => {
-  const local = path.startsWith('file://') ? decodeURIComponent(path.slice('file://'.length)) : path
-  return local.startsWith('/') || worktree === null ? local : `${worktree}/${local}`
+  const local = localOf(path, worktree)
+  return local.startsWith('/') || isWindows(local) || worktree === null ? local : `${slashed(worktree)}/${local}`
 }
 
 /**
@@ -121,7 +137,8 @@ export const wholePath = (path: string, worktree: string | null): string => {
 export const editorPath = (path: string, worktree: string | null): string | null => {
   if (worktree === null) return null
   const whole = wholePath(path, worktree)
-  const folder = worktree.slice(0, worktree.lastIndexOf('/'))
+  const within = slashed(worktree)
+  const folder = within.slice(0, within.lastIndexOf('/'))
   return folder !== '' && whole.startsWith(`${folder}/`) ? whole : null
 }
 

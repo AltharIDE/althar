@@ -414,3 +414,32 @@ fn files_as_people_read_them_knows_what_each_document_was_last_changed_by_a_call
     assert_eq!(version_of("/w/kestrel/c.md"), " four");
     assert_eq!(document_versions(&[], None)("/w/a.md"), " ");
 }
+
+#[test]
+fn files_as_people_read_them_reads_a_path_of_windows_as_any_other() {
+    let api = Some(r"D:\t\kestrel\task\api");
+    assert_eq!(
+        shown_path(r"D:\t\kestrel\task\api\docs\a.pdf", api),
+        "docs/a.pdf"
+    );
+    assert_eq!(
+        shown_path("file:///D:/t/kestrel/task/api/a%20b.pdf", api),
+        "a b.pdf"
+    );
+    assert_eq!(shown_path(r"docs\a.pdf", api), "docs/a.pdf");
+    assert_eq!(
+        whole_path("docs/a.pdf", api),
+        "D:/t/kestrel/task/api/docs/a.pdf"
+    );
+    assert_eq!(whole_path(r"C:\tmp\a.pdf", api), "C:/tmp/a.pdf");
+    assert_eq!(
+        editor_path(r"D:\t\kestrel\task\web\b.md", api).as_deref(),
+        Some("D:/t/kestrel/task/web/b.md")
+    );
+    assert_eq!(editor_path(r"C:\tmp\a.pdf", api), None);
+    // Elsewhere a name may hold one.
+    assert_eq!(
+        shown_path(r"/w/kestrel/a\b.md", Some("/w/kestrel")),
+        r"a\b.md"
+    );
+}

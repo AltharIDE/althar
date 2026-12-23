@@ -178,30 +178,63 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn local_of(path: &str) -> String {
-    match path.strip_prefix("file://") {
-        Some(rest) => percent_decoded(rest),
-        None => path.to_owned(),
+/// Whether a path is whole as Windows writes one: from a drive, or on a computer of the network.
+fn is_windows(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with(r"\\")
+        || matches!(bytes, [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+}
+
+/// A path with its folders apart by `/`, as git writes them and Windows takes them too. Only one of Windows' is
+/// changed: elsewhere a name may hold a `\`.
+fn slashed(path: &str, windows: bool) -> String {
+    if windows {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
     }
+}
+
+/// A `file://` address as its path, and any other as it is, its folders apart by `/`.
+fn local_of(path: &str, worktree: Option<&str>) -> String {
+    let local = match path.strip_prefix("file://") {
+        Some(rest) => {
+            let rest = percent_decoded(rest);
+            // `file:///D:/a`: the drive's own path starts after the slash.
+            match rest.strip_prefix('/') {
+                Some(drive) if is_windows(drive) => drive.to_owned(),
+                _ => rest,
+            }
+        }
+        None => path.to_owned(),
+    };
+    let windows = is_windows(&local) || worktree.is_some_and(is_windows);
+    slashed(&local, windows)
+}
+
+/// A worktree as [`local_of`] writes a path in it.
+fn folder_of(worktree: &str) -> String {
+    slashed(worktree, is_windows(worktree))
 }
 
 /// A path inside the worktree, from the worktree; a `file://` address as its path; any other, whole.
 pub fn shown_path(path: &str, worktree: Option<&str>) -> String {
-    let local = local_of(path);
-    match worktree {
-        Some(worktree) if local.starts_with(&format!("{worktree}/")) => {
-            local[worktree.len() + 1..].to_owned()
-        }
-        _ => local,
-    }
+    let local = local_of(path, worktree);
+    let inside = worktree.and_then(|worktree| {
+        let inside = local.strip_prefix(&folder_of(worktree))?;
+        inside.strip_prefix('/').map(str::to_owned)
+    });
+    inside.unwrap_or(local)
 }
 
 /// A file's whole path, which is which file it is: a `file://` address as its path, and one named from the task's
 /// worktree put back under it.
 pub fn whole_path(path: &str, worktree: Option<&str>) -> String {
-    let local = local_of(path);
+    let local = local_of(path, worktree);
     match worktree {
-        Some(worktree) if !local.starts_with('/') => format!("{worktree}/{local}"),
+        Some(worktree) if !local.starts_with('/') && !is_windows(&local) => {
+            format!("{}/{local}", folder_of(worktree))
+        }
         _ => local,
     }
 }
@@ -209,8 +242,8 @@ pub fn whole_path(path: &str, worktree: Option<&str>) -> String {
 /// A file's whole path, as the editor opens it: one named from the task's worktree is put back under it. Only one
 /// inside the task's folder, where all its worktrees are, opens; none for anywhere else.
 pub fn editor_path(path: &str, worktree: Option<&str>) -> Option<String> {
-    let worktree = worktree?;
-    let whole = whole_path(path, Some(worktree));
+    let whole = whole_path(path, worktree);
+    let worktree = folder_of(worktree?);
     // `slice(0, lastIndexOf('/'))`: with no slash, the index is -1 and the slice drops the last character.
     let folder = match worktree.rfind('/') {
         Some(at) => &worktree[..at],
