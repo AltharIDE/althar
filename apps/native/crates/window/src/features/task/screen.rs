@@ -96,6 +96,7 @@ use crate::features::browser::opener::{
     ConversationRuns, Links, PageRun, is_local_address, run_cards_of,
 };
 use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::draft_versions::DraftVersions;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -284,6 +285,7 @@ pub struct TaskScreen {
     benches: Benches,
     /// The canvases it was known to hold, for one its lead opens as it arrives.
     arrivals: Arrivals,
+    draft_versions: DraftVersions,
     /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
     face: Option<Face>,
     asking: Option<String>,
@@ -553,7 +555,14 @@ impl TaskScreen {
             let told = own_scope.clone();
             on_wanted(move || told.changed())
         };
+        let draft_versions = DraftVersions::new(
+            workspace.clone(),
+            &model.composing().comments,
+            model.draft(),
+            &own_scope,
+        );
         let mut screen = TaskScreen {
+            draft_versions,
             copying: None,
             runs: None,
             workspace: workspace.id.clone(),
@@ -3375,6 +3384,9 @@ impl Render for TaskScreen {
             self.show_item(&item, cx);
         }
         self.ticks.shown(self.shown, self.model.moves(&head));
+        if self.shown {
+            self.draft_versions.check();
+        }
         let items = self.model.items();
         // A canvas its lead publishes or opens beside the conversation opens as it arrives.
         if self.shown
