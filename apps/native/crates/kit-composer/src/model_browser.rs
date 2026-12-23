@@ -598,7 +598,10 @@ impl RenderOnce for ModelBrowser {
             list = list.element(css::kept(
                 (id.clone(), format!("row-of-{}", m.id)),
                 key,
-                move |window, cx| row.draw(uses, focus, live, window, cx),
+                move |window, cx| {
+                    let (row, live) = (row.clone(), live.clone());
+                    row.draw(uses.clone(), focus.clone(), live, window, cx)
+                },
             ));
         }
         let said =

@@ -469,6 +469,45 @@ thread_local! {
     static BOUNDARIES: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The boxes and the layer what is drawn now is in, for a part drawn again with nothing around it drawn (`css::kept`).
+#[derive(Clone)]
+pub(crate) struct Within {
+    boundaries: Vec<Drawn>,
+    /// Where the innermost box was: read as an overlay renders, it says nothing as it changes.
+    boundary: Option<Bounds<Pixels>>,
+    layers: Vec<u64>,
+}
+
+impl PartialEq for Within {
+    fn eq(&self, other: &Within) -> bool {
+        self.boundary == other.boundary
+            && self.layers == other.layers
+            && self.boundaries.len() == other.boundaries.len()
+            && (self.boundaries.iter().zip(&other.boundaries))
+                .all(|(one, other)| Rc::ptr_eq(one, other))
+    }
+}
+
+impl Within {
+    pub(crate) fn now() -> Within {
+        let boundaries = BOUNDARIES.with_borrow(Vec::clone);
+        Within {
+            boundary: boundaries.last().and_then(|kept| kept.get()),
+            boundaries,
+            layers: CURRENT.with_borrow(Vec::clone),
+        }
+    }
+
+    pub(crate) fn run<R>(&self, f: impl FnOnce() -> R) -> R {
+        let boundaries = BOUNDARIES.replace(self.boundaries.clone());
+        let layers = CURRENT.replace(self.layers.clone());
+        let made = f();
+        BOUNDARIES.set(boundaries);
+        CURRENT.set(layers);
+        made
+    }
+}
+
 /// The box an overlay rendered now is kept in, where a part round it keeps one ([`OverlayBoundary`]).
 pub(crate) fn boundary() -> Option<Bounds<Pixels>> {
     let kept = BOUNDARIES.with(|kept| kept.borrow().last().and_then(|kept| kept.get()))?;

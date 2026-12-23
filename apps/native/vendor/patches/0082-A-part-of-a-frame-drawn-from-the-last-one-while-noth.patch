@@ -9,7 +9,10 @@ key differs, an entity it read was notified, what it asked of the focus, the
 pointer or a scroll answers otherwise, or it is drawn elsewhere or through
 something else. Its layout nodes stay as they were laid out, so it takes its
 own size; its hitboxes, listeners, primitives and accessibility nodes are
-copied from the last frame. `Entity::cached` keeps its views by the same
+copied from the last frame. A part in it that alone changed is drawn alone, and
+the rest copied around it, while it takes the room it did; what is around it
+that GPUI doesn't know of is set around it again (`App::set_surroundings`).
+`Entity::cached` keeps its views by the same
 records, and is drawn anew by what it read, which it wasn't.
 
 `Window::refresh` draws again what read the entities its handler updated, and
@@ -17,32 +20,50 @@ the whole window where none says what changed, or a global did; a press, the
 focus and the switch between keys and pointer draw what asked about them.
 `Window::stale_in_frame` compares a frame with one drawn whole.
 ---
- gpui/src/app.rs                     |    8 +
- gpui/src/app/entity_map.rs          |    1 +
+ gpui/src/app.rs                     |   12 +
+ gpui/src/app/entity_map.rs          |   26 +-
  gpui/src/element.rs                 |    3 +-
  gpui/src/elements/div.rs            |   61 +-
  gpui/src/elements/list.rs           |   15 +-
  gpui/src/gpui.rs                    |    5 +-
- gpui/src/kept.rs                    | 1191 +++++++++++++++++++++++++++
- gpui/src/scene.rs                   |   26 +-
- gpui/src/taffy.rs                   |  245 ++++--
+ gpui/src/kept.rs                    | 2127 +++++++++++++++++++++++++++
+ gpui/src/key_dispatch.rs            |   50 +-
+ gpui/src/scene.rs                   |   36 +-
+ gpui/src/taffy.rs                   |  278 +++-
  gpui/src/text_system/line_layout.rs |   14 +-
- gpui/src/touched.rs                 |   55 ++
- gpui/src/view.rs                    |  142 ++--
- gpui/src/window.rs                  |  410 +++++++--
- gpui/src/window/a11y.rs             |  207 ++++-
+ gpui/src/touched.rs                 |   55 +
+ gpui/src/view.rs                    |  116 +-
+ gpui/src/window.rs                  |  382 ++++-
+ gpui/src/window/a11y.rs             |  259 +++-
  gpui/src/window/a11y/debug.rs       |   26 +-
- taffy/src/tree/cache.rs             |  152 +++-
- taffy/src/tree/taffy_tree.rs        |  417 ++++++++--
- 17 files changed, 2617 insertions(+), 361 deletions(-)
+ taffy/src/tree/cache.rs             |  152 +-
+ taffy/src/tree/taffy_tree.rs        |  417 +++++-
+ 18 files changed, 3619 insertions(+), 415 deletions(-)
  create mode 100644 gpui/src/kept.rs
  create mode 100644 gpui/src/touched.rs
 
 diff --git a/gpui/src/app.rs b/gpui/src/app.rs
-index 413ee0f..93084ee 100644
+index 413ee0f..6dd81cf 100644
 --- a/gpui/src/app.rs
 +++ b/gpui/src/app.rs
-@@ -1579,6 +1579,9 @@ impl App {
+@@ -1067,6 +1067,8 @@ pub struct App {
+     /// accesskit APIs will be called when this flag is set.
+     pub(crate) accessibility_force_disabled: bool,
+     pending_updates: usize,
++    /// What the parts kept from frame to frame are in that GPUI doesn't know of (`kept.rs`).
++    pub(crate) surroundings: Option<Rc<dyn crate::kept::Surroundings>>,
+     quit_mode: QuitMode,
+     quitting: bool,
+ 
+@@ -1118,6 +1120,7 @@ impl App {
+                 mode: GpuiMode::Production,
+                 actions: Rc::new(ActionRegistry::default()),
+                 pending_updates: 0,
++                surroundings: None,
+                 active_drag: None,
+                 platform_owned_drag: None,
+                 background_executor,
+@@ -1579,6 +1582,9 @@ impl App {
      }
  
      pub(crate) fn start_update(&mut self) {
@@ -52,7 +73,15 @@ index 413ee0f..93084ee 100644
          self.pending_updates += 1;
      }
  
-@@ -2860,6 +2863,7 @@ impl App {
+@@ -1605,6 +1611,7 @@ impl App {
+         })
+     }
+ 
++    /// The entities the callback accesses, which what is around it doesn't access by it.
+     pub(crate) fn detect_accessed_entities<R>(
+         &mut self,
+         callback: impl FnOnce(&mut App) -> R,
+@@ -2860,6 +2867,7 @@ impl App {
      #[track_caller]
      pub fn global_mut<G: Global>(&mut self) -> &mut G {
          let global_type = TypeId::of::<G>();
@@ -60,7 +89,7 @@ index 413ee0f..93084ee 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          self.globals_by_type
              .get_mut(&global_type)
-@@ -2871,6 +2875,7 @@ impl App {
+@@ -2871,6 +2879,7 @@ impl App {
      /// yet been assigned.
      pub fn default_global<G: Global + Default>(&mut self) -> &mut G {
          let global_type = TypeId::of::<G>();
@@ -68,7 +97,7 @@ index 413ee0f..93084ee 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          self.globals_by_type
              .entry(global_type)
-@@ -2882,6 +2887,7 @@ impl App {
+@@ -2882,6 +2891,7 @@ impl App {
      /// Sets the value of the global of the given type.
      pub fn set_global<G: Global>(&mut self, global: G) {
          let global_type = TypeId::of::<G>();
@@ -76,7 +105,7 @@ index 413ee0f..93084ee 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          self.globals_by_type.insert(global_type, Box::new(global));
      }
-@@ -2895,6 +2901,7 @@ impl App {
+@@ -2895,6 +2905,7 @@ impl App {
      /// Remove the global of the given type from the app context. Does not notify global observers.
      pub fn remove_global<G: Global>(&mut self) -> G {
          let global_type = TypeId::of::<G>();
@@ -84,7 +113,7 @@ index 413ee0f..93084ee 100644
          self.push_effect(Effect::NotifyGlobalObservers { global_type });
          *self
              .globals_by_type
-@@ -2935,6 +2942,7 @@ impl App {
+@@ -2935,6 +2946,7 @@ impl App {
      pub(crate) fn end_global_lease<G: Global>(&mut self, lease: GlobalLease<G>) {
          let global_type = TypeId::of::<G>();
  
@@ -93,10 +122,68 @@ index 413ee0f..93084ee 100644
          self.globals_by_type.insert(global_type, lease.global);
      }
 diff --git a/gpui/src/app/entity_map.rs b/gpui/src/app/entity_map.rs
-index ae3980b..72d4eae 100644
+index ae3980b..83d5c6e 100644
 --- a/gpui/src/app/entity_map.rs
 +++ b/gpui/src/app/entity_map.rs
-@@ -298,6 +298,7 @@ impl EntityMap {
+@@ -62,14 +62,13 @@ pub(crate) struct EntityMap {
+ 
+ /// The entities accessed during the current draw. An access is recorded only
+ /// in the innermost open scope, or in `frame` outside any scope, and a scope's
+-/// accesses are added to the one around it when it ends. Each scope therefore
+-/// collects exactly what was accessed inside it, without copying what the
+-/// draw accessed before it began, and `frame` ends up with every access.
++/// accesses are added to `frame` alone when it ends. Each scope therefore
++/// collects exactly what was accessed inside it and in no scope in it,
++/// and `frame` ends up with every access.
+ struct AccessedEntities {
+     /// Every entity accessed during the draw: the window subscribes to
+     /// exactly this set when the draw ends. Accesses outside any scope land
+-    /// here directly, and a scope's accesses reach it when the outermost open
+-    /// scope ends. It is the innermost set only while no scope is open, and
++    /// here directly, and a scope's accesses reach it when that ends. It is the innermost set only while no scope is open, and
+     /// unlike a scope it is never ended.
+     frame: FxHashSet<EntityId>,
+     /// The scopes currently recording, innermost last.
+@@ -205,16 +204,14 @@ impl EntityMap {
+         );
+     }
+ 
+-    /// Records entities accessed by a reused draw. Entities released since it
++    /// Records entities accessed by a reused draw, for the frame and no scope around. Entities released since it
+     /// recorded them are skipped, because the window would otherwise subscribe
+     /// to them again after `App` has cleaned up their subscriptions, and
+     /// nothing would clean those up.
+     pub fn extend_accessed(&mut self, entities: impl IntoIterator<Item = EntityId>) {
+         let ref_counts = self.ref_counts.read();
+-        self.accessed_entities.get_mut().innermost().extend(
+-            entities
+-                .into_iter()
+-                .filter(|entity_id| ref_counts.counts.contains_key(*entity_id)),
++        self.accessed_entities.get_mut().frame.extend(
++            (entities.into_iter()).filter(|entity_id| ref_counts.counts.contains_key(*entity_id)),
+         );
+     }
+ 
+@@ -232,15 +229,15 @@ impl EntityMap {
+             .push(FxHashSet::default());
+     }
+ 
+-    /// Ends the innermost scope, adds its accessed entities to the scope
+-    /// around it, and returns them.
++    /// Ends the innermost scope, whose accessed entities are no concern of the scope around it: the frame alone hears of
++    /// them. Returns them.
+     pub fn pop_access_scope(&mut self) -> FxHashSet<EntityId> {
+         let accessed_entities = self.accessed_entities.get_mut();
+         let Some(scope) = accessed_entities.scopes.pop() else {
+             debug_assert!(false, "popped an access scope that wasn't pushed");
+             return FxHashSet::default();
+         };
+-        accessed_entities.innermost().extend(scope.iter().copied());
++        accessed_entities.frame.extend(scope.iter().copied());
+         scope
+     }
+ 
+@@ -298,6 +295,7 @@ impl EntityMap {
              .get_mut()
              .innermost()
              .insert(entity_id);
@@ -104,6 +191,15 @@ index ae3980b..72d4eae 100644
          self.entities.remove(entity_id)
      }
  
+@@ -1323,7 +1321,7 @@ mod test {
+ 
+         assert_eq!(inner, FxHashSet::from_iter([second.entity_id()]));
+         let both = FxHashSet::from_iter([first.entity_id(), second.entity_id()]);
+-        assert_eq!(outer, both);
++        assert_eq!(outer, FxHashSet::from_iter([first.entity_id()]));
+         assert_eq!(entity_map.take_accessed(), both);
+ 
+         drop(second);
 diff --git a/gpui/src/element.rs b/gpui/src/element.rs
 index e81be0c..11fc129 100644
 --- a/gpui/src/element.rs
@@ -335,7 +431,7 @@ index 754a40a..b4bd871 100644
          // the bubble phase (which runs in reverse registration order),
          // children's scroll-wheel handlers run first and can stop propagation
 diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
-index c8850ed..2047cf7 100644
+index c8850ed..c801c59 100644
 --- a/gpui/src/gpui.rs
 +++ b/gpui/src/gpui.rs
 @@ -43,6 +43,7 @@ mod global;
@@ -369,16 +465,16 @@ index c8850ed..2047cf7 100644
  pub use input::*;
  pub use inspector::*;
  pub use interactive::*;
-+pub use kept::{Kept, kept};
++pub use kept::{Kept, Surroundings, kept};
  pub use keymap::*;
  pub(crate) use looped::PaintedLoop;
  pub use looped::{LoopMotion, LoopPose};
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
 new file mode 100644
-index 0000000..6c35d8b
+index 0000000..9c27cd0
 --- /dev/null
 +++ b/gpui/src/kept.rs
-@@ -0,0 +1,1191 @@
+@@ -0,0 +1,2127 @@
 +//! Parts of a frame drawn again from what the last frame drew of them.
 +//!
 +//! A [`Kept`] element is drawn anew only when what it is drawn from isn't the same: its key, which its maker says holds
@@ -386,32 +482,46 @@ index 0000000..6c35d8b
 +//! place it is drawn in. Otherwise its layout nodes are kept as they were laid out, so the layout around it neither knows
 +//! nor changes, and its hitboxes, listeners, primitives and accessibility nodes are copied from the last frame.
 +//!
-+//! It is a view of its own to what is inside it: a hover, a transition or a caret there draws it alone, and what is around
-+//! it, itself kept elsewhere, is not drawn. Moved, as a row of a list that scrolls, it is drawn where it comes to be.
++//! It is a view of its own to what is inside it: a hover, a transition or a caret there draws it alone. What it is in, kept
++//! too, stays: the frame is copied up to it, it is drawn anew in its place, and the rest is copied after it, as long as it
++//! takes the room it did. So a frame costs what changed in it, however much is around it. Moved, as a row of a list that
++//! scrolls, a part is drawn where it comes to be.
 +//!
 +//! What is drawn from the last frame may hold parts kept in it. They aren't visited, so the frame carries a record of where
-+//! each is in it ([`Records`]), moved along with the copy: any of them can be drawn from there once what is around it is
-+//! drawn anew. [`crate::Entity::cached`] keeps its views by the same records.
++//! each is in it ([`Records`]), moved along with the copy. What each was drawn from is in its [`Facts`], which it shares
++//! with the parts it is in. [`crate::Entity::cached`] keeps its views by the same.
 +
 +use crate::{
 +    AnyElement, App, AppContext as _, Bounds, ContentMask, Corners, Element, ElementId, Entity,
 +    EntityId, FocusId, GlobalElementId, HitboxId, InspectorElementId, IntoElement, LayoutId,
-+    PaintScale, Pixels, Point, Render, TextStyle, Window,
++    PaintScale, Pixels, Point, Render, TextStyle, TextStyleRefinement, Window,
++    key_dispatch::{DispatchNodeId, ReusedSubtree},
 +    window::{InputModality, PaintIndex, PrepaintStateIndex},
 +};
 +use gpui_util::collections::{FxHashMap, FxHashSet};
 +use smallvec::SmallVec;
-+use std::{any::TypeId, cell::RefCell, ops::Range, rc::Rc, sync::OnceLock, time::Instant};
++use std::{
++    any::{Any, TypeId},
++    cell::{Cell, RefCell},
++    mem,
++    ops::Range,
++    rc::Rc,
++    sync::OnceLock,
++    time::Instant,
++};
 +
 +/// `draw`'s element, drawn again only when `key` isn't the one it was last drawn from, or something it read changed.
 +///
 +/// `key` holds all that `draw` reads and that isn't an entity of GPUI's: what it closes over, and what that says now. An
 +/// entity it reads is seen to change by its `notify`; a global isn't, and neither is state shared some other way.
 +/// `id` is its own among what is beside it, as an element's.
++///
++/// `draw` can be called again with nothing around it drawn, for what it read or what is in it: it finds what it needs in
++/// what it closes over, not in what was set around it as it was first drawn.
 +pub fn kept<K, E>(
 +    id: impl Into<ElementId>,
 +    key: K,
-+    draw: impl FnOnce(&mut Window, &mut App) -> E + 'static,
++    draw: impl Fn(&mut Window, &mut App) -> E + 'static,
 +) -> Kept<K>
 +where
 +    K: PartialEq + 'static,
@@ -421,7 +531,8 @@ index 0000000..6c35d8b
 +        id: id.into(),
 +        view: None,
 +        key: Some(key),
-+        draw: Some(Box::new(|window, cx| draw(window, cx).into_any_element())),
++        draw: Rc::new(move |window, cx| draw(window, cx).into_any_element()),
++        stays: false,
 +    }
 +}
 +
@@ -439,14 +550,15 @@ index 0000000..6c35d8b
 +            id: ElementId::View(id),
 +            view: Some(id),
 +            key: Some(key),
-+            draw: Some(Box::new(move |window, cx| {
++            draw: Rc::new(move |window, cx| {
 +                self.update(cx, |view, cx| view.render(window, cx).into_any_element())
-+            })),
++            }),
++            stays: false,
 +        }
 +    }
 +}
 +
-+type Draw = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
++type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 +
 +/// See [`kept`].
 +pub struct Kept<K> {
@@ -454,60 +566,84 @@ index 0000000..6c35d8b
 +    /// The view it draws, where it is one's; otherwise it is a view of its own.
 +    view: Option<EntityId>,
 +    key: Option<K>,
-+    draw: Option<Draw>,
++    draw: Draw,
++    stays: bool,
++}
++
++impl<K> Kept<K> {
++    /// While `stays`, it is as it was last drawn, whatever says that it changed: for what stands behind something the person
++    /// is at, by one who draws the window whole once they rest. Let go, it is drawn again if anything did.
++    pub fn stays(mut self, stays: bool) -> Self {
++        self.stays = stays;
++        self
++    }
 +}
 +
 +/// What a kept part is to the views around it, where it stands for no other.
 +struct Own;
 +
-+/// What a kept part was last drawn from, and what it left.
++/// What an element keeps of its part from frame to frame.
 +pub struct Held<K> {
-+    own: Option<Entity<Own>>,
-+    key: Option<K>,
++    key: K,
++    facts: Rc<Facts>,
++}
++
++/// What a part was last drawn from, and what it left.
++pub(crate) struct Facts {
++    view: EntityId,
++    /// Which it is in a frame.
 +    record: RecordId,
++    /// What it is to the views around it, where it is no view's, for as long as it is kept.
++    _own: Option<Entity<Own>>,
++    /// Whether it stays as it is ([`Kept::stays`]), and whether something said that it changed since.
++    stays: Cell<bool>,
++    owes: Cell<bool>,
++    /// Draws it, where it can be drawn with nothing around it drawn.
++    draw: RefCell<Option<Draw>>,
++    last: RefCell<Last>,
++}
++
++/// How a part was last drawn.
++#[derive(Default)]
++struct Last {
++    /// Whether it was, and nothing has shown since that it has to be anew.
++    sound: bool,
++    /// The frame it was drawn anew in.
++    frame: usize,
++    id: Option<GlobalElementId>,
 +    text_style: TextStyle,
++    /// What that is put together of.
++    text_styles: Vec<TextStyleRefinement>,
 +    rem_size: Pixels,
-+    layout: LayoutId,
-+    /// The layout nodes it asked for.
++    layout: Option<LayoutId>,
++    /// The layout nodes it asked for, but for those of the parts in it; and those it asked for as it was prepainted, a
++    /// list's rows, laid out one by one.
 +    nodes: Rc<[LayoutClaim]>,
-+    /// The element states read as its layout was asked for, which keep for as long as it does.
++    later: Rc<[LayoutClaim]>,
++    /// Where each of its nodes, and of the parts in it, was laid out.
++    shape: Rc<[[f32; 4]]>,
++    /// What was around it that GPUI doesn't know of ([`Surroundings`]).
++    around: Option<Rc<dyn Any>>,
++    /// Whether what it is in had drawn its own box yet, as it was prepainted and painted ([`Window::stack_content`]).
++    opened: (bool, bool),
++    /// The element states read as its layout was asked for, but for the parts' in it, which keep for as long as it does.
 +    states: Rc<[(GlobalElementId, TypeId)]>,
++    /// What it read, but for what the parts in it did; what it put over the window (`deferred`) reads for it.
 +    accessed: FxHashSet<EntityId>,
-+    /// What it read as its layout was asked for.
-+    laid: Reads,
-+    drawn: Option<Drawn>,
-+    /// What was read by what it put over the window (`deferred`), which is drawn after it.
-+    over: Over,
-+    /// What it was last painted by, and whether that was something else the time before: then it is drawn anew until that
-+    /// stays, rather than drawn from the last frame and found to be otherwise in each.
-+    painted: Option<Painted>,
-+    restless: bool,
-+}
-+
-+/// What is read by what a part puts over the window, drawn once the rest is: it is as much the part's as what is in its place.
-+#[derive(Clone, Default)]
-+pub(crate) struct Over(Rc<RefCell<(FxHashSet<EntityId>, Reads)>>);
-+
-+impl Over {
-+    pub(crate) fn add(&self, accessed: &FxHashSet<EntityId>, reads: &Reads) {
-+        let mut over = self.0.borrow_mut();
-+        over.0.extend(accessed.iter().copied());
-+        over.1.add(reads);
-+    }
-+}
-+
-+/// What a part's prepaint and paint went by, beside what the part is.
-+pub(crate) struct Drawn {
-+    pub(crate) place: Place,
-+    pub(crate) painted: Painted,
-+    pub(crate) reads: Reads,
-+    /// The layout nodes asked for as it was prepainted: a list's rows, laid out one by one.
-+    pub(crate) nodes: Rc<[LayoutClaim]>,
++    reads: Reads,
++    /// The parts in it: first those laid out with it, `with` of them, and then those it laid out as it was prepainted.
++    inside: Vec<Rc<Facts>>,
++    with: usize,
++    place: Option<Place>,
++    /// What it is painted by, and for how many frames more it is drawn anew since that changed: until it stays, rather than
++    /// copied and found to be otherwise in each.
++    painted: Painted,
++    restless: u8,
 +}
 +
 +/// Where a part is, and what it is drawn through there.
 +#[derive(Clone, PartialEq)]
-+pub(crate) struct Place {
++struct Place {
 +    bounds: Bounds<Pixels>,
 +    offset: Point<Pixels>,
 +    content_mask: ContentMask<Pixels>,
@@ -515,20 +651,24 @@ index 0000000..6c35d8b
 +    text_style: TextStyle,
 +    rem_size: Pixels,
 +    paint_scale: PaintScale,
-+    opacity: (u32, u32),
++    opacity: (f32, f32),
 +}
 +
-+/// What is only known as a part is painted: how opaque what is around it is, and whether something turns, tints or cuts it.
++/// What is only known as a part is painted, as what is around it is hovered or pressed: how opaque that is, what turns,
++/// tints or cuts what is in it, and how its text is set.
 +#[derive(Clone, Default, PartialEq)]
-+pub(crate) struct Painted {
-+    /// By bits, so that a NaN is itself.
-+    pub(crate) opacity: (u32, u32),
-+    pub(crate) through: crate::scene::PaintedThrough,
++struct Painted {
++    opacity: (f32, f32),
++    rotation: crate::TransformationMatrix,
++    content_mask: ContentMask<Pixels>,
++    rounded_mask: Option<(Bounds<Pixels>, Corners<Pixels>)>,
++    text_style: TextStyle,
++    through: crate::scene::PaintedThrough,
 +}
 +
 +/// What a part read as it was drawn that says nothing as it changes.
-+#[derive(Clone, Default)]
-+pub(crate) struct Reads {
++#[derive(Default)]
++struct Reads {
 +    /// What it asked whether the pointer is over, and the answer: known again once a frame is prepainted.
 +    hovers: Vec<(HitboxId, bool)>,
 +    /// What it asked of the window, and the answers: they are known again before anything is drawn.
@@ -549,31 +689,36 @@ index 0000000..6c35d8b
 +    Touch,
 +}
 +
-+impl Reads {
-+    pub(crate) fn add(&mut self, other: &Reads) {
-+        self.hovers.extend_from_slice(&other.hovers);
-+        self.asked.extend_from_slice(&other.asked);
-+        self.still.extend(other.still.iter().cloned());
-+    }
++/// What is around a part that GPUI doesn't know of, for an app whose elements read what the ones above them say as they
++/// are drawn, as a stylesheet's do: a part is drawn anew once it isn't the same, and where a part is drawn with nothing
++/// around it drawn, it is set around it again. See [`App::set_surroundings`].
++pub trait Surroundings: 'static {
++    /// What is around what is being drawn now.
++    fn now(&self, cx: &App) -> Rc<dyn Any>;
++    /// Whether what `now` said once is what it said another time, to what is drawn in it.
++    fn same(&self, one: &dyn Any, other: &dyn Any) -> bool;
++    /// Runs `draw` as inside `around`.
++    fn within(&self, around: &dyn Any, cx: &mut App, draw: &mut dyn FnMut(&mut App));
 +}
 +
-+impl Place {
-+    pub(crate) fn of(bounds: Bounds<Pixels>, window: &Window) -> Place {
-+        Place {
-+            bounds,
-+            offset: window.element_offset(),
-+            content_mask: window.content_mask(),
-+            rounded_mask: window.rounded_mask,
-+            text_style: window.text_style(),
-+            rem_size: window.rem_size(),
-+            paint_scale: window.paint_scale(),
-+            opacity: window.opacity_bits(),
-+        }
++impl App {
++    /// Has the kept parts of every window ([`kept`]) drawn by `surroundings` too.
++    pub fn set_surroundings(&mut self, surroundings: impl Surroundings) {
++        self.surroundings = Some(Rc::new(surroundings));
 +    }
 +}
 +
 +/// A layout node an element asked for, and under which path.
 +pub(crate) type LayoutClaim = (crate::PathHash, LayoutId);
++
++/// What of a part has to be drawn anew.
++enum Change {
++    /// It has.
++    Own,
++    /// These parts in it, or none: the rest is as it was. With each, whether it is laid out apart from this one, in a list's
++    /// row, which nothing lays out again unless it is asked for.
++    Inside(Vec<(Rc<Facts>, bool)>),
++}
 +
 +/// Which part a record is of.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -581,8 +726,10 @@ index 0000000..6c35d8b
 +
 +/// Where a kept part is in a frame.
 +#[derive(Clone)]
-+pub(crate) struct Record {
++struct Record {
 +    id: RecordId,
++    /// The dispatch node it is in.
++    under: Option<DispatchNodeId>,
 +    prepaint: Range<PrepaintStateIndex>,
 +    /// None until it is painted.
 +    paint: Option<Range<PaintIndex>>,
@@ -607,6 +754,13 @@ index 0000000..6c35d8b
 +        self.by_id.clear();
 +    }
 +
++    /// The records from `from` on say nothing of where they are: their parts are drawn anew the next time.
++    fn lose(&mut self, from: usize) {
++        for record in &mut self.all[from..] {
++            (record.paint, record.was) = (None, None);
++        }
++    }
++
 +    /// Forgets the records from `len` on, and says which of them were copied from the last frame.
 +    pub(crate) fn truncate(&mut self, len: usize) -> SmallVec<[RecordId; 4]> {
 +        let mut copied = SmallVec::new();
@@ -627,45 +781,36 @@ index 0000000..6c35d8b
 +        self.by_id.get(&id).map(|at| &mut self.all[*at])
 +    }
 +
-+    fn add(&mut self, record: Record) {
++    fn add(&mut self, record: Record) -> usize {
 +        self.by_id.insert(record.id, self.all.len());
 +        self.all.push(record);
++        self.all.len() - 1
 +    }
++}
 +
-+    /// Takes the records of `from` in `range`, prepainted where they were in a stretch that began at `was` and begins at
-+    /// `now`; or none, and those parts are drawn anew, where the copy isn't the stretch it is of.
-+    pub(crate) fn copy(
-+        &mut self,
-+        from: &Records,
-+        range: Range<usize>,
-+        was: &PrepaintStateIndex,
-+        now: &PrepaintStateIndex,
-+    ) {
-+        for record in &from.all[range] {
-+            self.add(Record {
-+                id: record.id,
-+                prepaint: record.prepaint.start.moved(was, now)
-+                    ..record.prepaint.end.moved(was, now),
-+                paint: None,
-+                was: record.paint.clone(),
-+            });
-+        }
-+    }
++/// A stretch of the last frame being copied into this one, around the parts in it drawn anew.
++#[derive(Default)]
++pub(crate) struct Copying {
++    /// The nodes of the last frame's dispatch tree whose copies are open.
++    pub(crate) open: Vec<DispatchNodeId>,
++    pub(crate) subtrees: Vec<ReusedSubtree>,
++    /// The dispatch node the stretch is in.
++    under: Option<DispatchNodeId>,
++    /// Whether a piece of it wasn't the one it is a copy of.
++    broken: bool,
++    /// Records whose stretch ends in a later piece: which, and where it ended.
++    ends: Vec<(usize, PrepaintStateIndex)>,
++}
 +
-+    /// The records in `range` were copied with a stretch painted from `was` in the last frame, and now from `now`.
-+    pub(crate) fn painted(&mut self, range: Range<usize>, was: &PaintIndex, now: &PaintIndex) {
-+        for record in &mut self.all[range] {
-+            if let Some(paint) = record.was.take() {
-+                record.paint = Some(paint.start.moved(was, now)..paint.end.moved(was, now));
-+            }
-+        }
-+    }
-+
-+    /// The records in `range` say nothing of where they are: their parts are drawn anew the next time.
-+    pub(crate) fn lose(&mut self, range: Range<usize>) {
-+        for record in &mut self.all[range] {
-+            (record.paint, record.was) = (None, None);
-+        }
++impl Copying {
++    /// Where the last frame's node `id` is in this one.
++    pub(crate) fn node(&self, id: DispatchNodeId) -> DispatchNodeId {
++        (self.subtrees.iter())
++            .find(|subtree| subtree.holds(id))
++            .map(|subtree| subtree.refresh_node_id(id))
++            // What isn't in the stretch is what it is in.
++            .or(self.under)
++            .unwrap_or(id)
 +    }
 +}
 +
@@ -673,27 +818,144 @@ index 0000000..6c35d8b
 +#[derive(Default)]
 +pub(crate) struct Keeping {
 +    next: u64,
++    /// Which frame is drawn now.
++    frame: usize,
 +    /// The parts copied from the last frame into a stretch then thrown away, to be prepainted again: their listeners went
 +    /// with it, so they are drawn anew.
 +    pub(crate) spent: SmallVec<[RecordId; 4]>,
 +    /// The entities notified since the last frame, views or not.
 +    pub(crate) notified: FxHashSet<EntityId>,
 +    /// The parts that turned out, as they were painted from the last frame, to have to be drawn anew.
-+    pub(crate) again: SmallVec<[EntityId; 2]>,
++    again: SmallVec<[EntityId; 2]>,
 +    /// How many parts were drawn anew, and how many from the last frame, since the window opened.
-+    pub(crate) counts: (usize, usize),
-+    /// Whether what is prepainted now had something kept in it drawn anew where it was moved to, for each part open.
-+    moved_in: Vec<bool>,
-+    /// What each part being drawn read, the innermost last.
-+    reads: RefCell<Vec<Reads>>,
-+    /// What each part being prepainted puts over the window, the innermost last.
-+    overs: Vec<Over>,
++    counts: (usize, usize),
++    /// The parts being drawn, the innermost last.
++    open: RefCell<Vec<Rc<Facts>>>,
++    /// The parts drawn anew in a frame copied around them, until they are painted.
++    alone: Vec<Alone>,
++    /// Where in the frame's element states those of parts are, as what holds the parts asks for its layout.
++    states: Vec<Range<usize>>,
++    /// Whether the frame can't be shown, and is drawn whole in its place.
++    pub(crate) unsound: bool,
++}
++
++/// A part drawn anew in a frame copied around it.
++struct Alone {
++    part: Rc<Facts>,
++    /// Where it was, and is.
++    place: Place,
++    /// None while it is prepainted, or painted.
++    element: Option<AnyElement>,
++    prepainted: bool,
 +}
 +
 +impl Keeping {
-+    /// Has what is put over the window now be from `overs`; what it was from before.
-+    pub(crate) fn put_from(&mut self, overs: impl IntoIterator<Item = Over>) -> Vec<Over> {
-+        std::mem::replace(&mut self.overs, overs.into_iter().collect())
++    /// Ends the frame.
++    pub(crate) fn finish(&mut self) {
++        self.frame += 1;
++        self.notified.clear();
++        self.spent.clear();
++        self.alone.clear();
++        self.states.clear();
++    }
++
++    /// Whether `facts` is drawn alone this frame.
++    fn is_alone(&self, record: RecordId) -> bool {
++        self.alone.iter().any(|alone| alone.part.record == record)
++    }
++}
++
++impl Place {
++    fn of(bounds: Bounds<Pixels>, window: &Window) -> Place {
++        Place {
++            bounds,
++            offset: window.element_offset(),
++            content_mask: window.content_mask(),
++            rounded_mask: window.rounded_mask,
++            text_style: window.text_style(),
++            rem_size: window.rem_size(),
++            paint_scale: window.paint_scale(),
++            opacity: window.opacities(),
++        }
++    }
++}
++
++impl Facts {
++    pub(crate) fn new(view: Option<EntityId>, window: &mut Window, cx: &mut App) -> Rc<Facts> {
++        window.keeping.next += 1;
++        let own = view.is_none().then(|| cx.new(|_| Own));
++        Rc::new(Facts {
++            view: view
++                .or(own.as_ref().map(Entity::entity_id))
++                .expect("it is a view, or stands for one"),
++            record: RecordId(window.keeping.next),
++            _own: own,
++            stays: Cell::default(),
++            owes: Cell::default(),
++            draw: RefCell::default(),
++            last: RefCell::default(),
++        })
++    }
++
++    /// Whether it can be drawn with nothing around it drawn: it is known how, and where.
++    fn can_be_alone(&self) -> bool {
++        self.draw.borrow().is_some() && self.last.borrow().place.is_some()
++    }
++
++    /// Forgets how it was drawn, as it is drawn anew.
++    fn begin(&self, window: &Window) {
++        self.owes.set(false);
++        let mut last = self.last.borrow_mut();
++        let (painted, restless) = (mem::take(&mut last.painted), last.restless);
++        let (id, around) = (last.id.take(), last.around.take());
++        *last = Last {
++            around,
++            sound: true,
++            frame: window.keeping.frame,
++            id,
++            text_style: window.text_style(),
++            text_styles: window.text_style_stack.clone(),
++            rem_size: window.rem_size(),
++            painted,
++            restless,
++            ..Last::default()
++        };
++    }
++
++    /// It has to be drawn anew the next time, whatever it reads.
++    fn spoil(&self) {
++        self.last.borrow_mut().sound = false;
++    }
++
++    /// Calls `each` with it and every part in it, but for those `skip` says and what is in them.
++    fn each(self: &Rc<Self>, skip: &dyn Fn(&Facts) -> bool, each: &mut dyn FnMut(&Rc<Facts>)) {
++        each(self);
++        // What is in it doesn't change under this.
++        for part in &self.last.borrow().inside {
++            if !skip(part) {
++                part.each(skip, each);
++            }
++        }
++    }
++
++    /// The layout nodes of it and what is in it.
++    fn nodes(self: &Rc<Self>, skip: &dyn Fn(&Facts) -> bool) -> Vec<LayoutClaim> {
++        let mut nodes = Vec::new();
++        self.each(skip, &mut |part| {
++            nodes.extend_from_slice(&part.last.borrow().nodes)
++        });
++        nodes
++    }
++
++    /// Whether it is in this part, or it is this one.
++    fn holds(&self, record: RecordId) -> bool {
++        self.record == record
++            || self
++                .last
++                .borrow()
++                .inside
++                .iter()
++                .any(|part| part.holds(record))
 +    }
 +}
 +
@@ -704,7 +966,7 @@ index 0000000..6c35d8b
 +    }
 +
 +    /// Whether the frame is drawn whole: nothing in it from the last one.
-+    pub(crate) fn draws_whole(&self) -> bool {
++    fn draws_whole(&self) -> bool {
 +        #[cfg(any(test, feature = "test-support"))]
 +        if self.painted_text.is_some() {
 +            return true;
@@ -712,134 +974,622 @@ index 0000000..6c35d8b
 +        self.refreshing
 +    }
 +
-+    pub(crate) fn new_record(&mut self) -> RecordId {
-+        self.keeping.next += 1;
-+        RecordId(self.keeping.next)
-+    }
-+
-+    /// Whether the view `view`, which read `accessed` as it was drawn, has to be drawn anew for what was notified.
-+    pub(crate) fn has_changed(&self, view: EntityId, accessed: &FxHashSet<EntityId>) -> bool {
-+        self.dirty_views.contains(&view)
-+            || match self.keeping.notified.len() < accessed.len() {
-+                true => (self.keeping.notified.iter()).any(|entity| accessed.contains(entity)),
-+                false => accessed
-+                    .iter()
-+                    .any(|entity| self.keeping.notified.contains(entity)),
-+            }
-+    }
-+
-+    /// Whether the last frame has the part `id` whole, to draw it from.
-+    pub(crate) fn has_record(&self, id: RecordId) -> bool {
++    /// Whether the last frame has the part whole, to draw it from.
++    fn has_record(&self, id: RecordId) -> bool {
 +        !self.keeping.spent.contains(&id)
 +            && (self.rendered_frame.records.get(id)).is_some_and(|record| record.paint.is_some())
 +    }
 +
-+    /// Prepaints the part `id` as the last frame has it.
-+    pub(crate) fn prepaint_from_record(&mut self, id: RecordId) {
-+        let Some(record) = self.rendered_frame.records.get(id) else {
-+            debug_assert!(false, "a part with no record is drawn anew");
-+            return;
++    /// What of a part has to be drawn anew for what was notified, or for what answers otherwise now.
++    fn change_in(&self, facts: &Rc<Facts>) -> Change {
++        let change = match self.changed_in(facts) {
++            Change::Inside(_) if facts.owes.get() => Change::Own,
++            change => change,
 +        };
-+        self.reuse_prepaint(record.prepaint.clone());
++        let same = matches!(&change, Change::Inside(anew) if anew.is_empty());
++        if facts.stays.get() && !same && self.can_stay(facts) {
++            facts.owes.set(true);
++            return Change::Inside(Vec::new());
++        }
++        change
 +    }
 +
-+    /// Paints the part `id` as the last frame has it.
-+    pub(crate) fn paint_from_record(&mut self, id: RecordId) {
-+        let Some(record) = self.next_frame.records.get(id) else {
-+            debug_assert!(false, "a part prepainted has its record");
-+            return;
-+        };
-+        let records = record.prepaint.start.records_index..record.prepaint.end.records_index;
-+        let Some(was) = record.was.clone() else {
-+            return;
-+        };
-+        self.reuse_paint(was, records);
++    /// Whether the last frame has the part as it was last drawn.
++    fn can_stay(&self, facts: &Facts) -> bool {
++        let last = facts.last.borrow();
++        last.sound && last.frame != self.keeping.frame && self.has_record(facts.record)
 +    }
 +
-+    /// Prepaints the part `id` anew.
++    fn changed_in(&self, facts: &Rc<Facts>) -> Change {
++        let last = facts.last.borrow();
++        let notified = &self.keeping.notified;
++        let read = |entity: &EntityId| last.accessed.contains(entity);
++        let changed = !last.sound
++            // Drawn anew already, and thrown away with what it was in: the last frame has it as it was before.
++            || last.frame == self.keeping.frame
++            || last.restless > 0
++            || notified.contains(&facts.view)
++            || match notified.len() < last.accessed.len() {
++                true => notified.iter().any(read),
++                false => (last.accessed.iter()).any(|entity| notified.contains(entity)),
++            }
++            || !(last.reads.asked.iter()).all(|(asked, answer)| self.answer(*asked) == *answer)
++            || !last.reads.still.iter().all(|still| still())
++            // Laid out and shown nowhere, as a list's row measured, it has none.
++            || (last.place.is_some() && !self.has_record(facts.record));
++        if changed {
++            return Change::Own;
++        }
++        let mut anew = Vec::new();
++        for (at, part) in last.inside.iter().enumerate() {
++            let apart = at >= last.with;
++            match self.change_in(part) {
++                Change::Own if part.can_be_alone() => anew.push((part.clone(), apart)),
++                Change::Own => return Change::Own,
++                Change::Inside(parts) => {
++                    anew.extend(
++                        parts
++                            .into_iter()
++                            .map(|(part, within)| (part, within || apart)),
++                    );
++                }
++            }
++        }
++        Change::Inside(anew)
++    }
++
++    /// Keeps the layout nodes and the element states of a part and of those in it but `anew`, and has the window hear what
++    /// they read: false, with none kept, where a node is gone.
++    fn keep_part(&mut self, facts: &Rc<Facts>, anew: &[(Rc<Facts>, bool)], cx: &mut App) -> bool {
++        let skip = |part: &Facts| anew.iter().any(|(anew, _)| anew.record == part.record);
++        let nodes = facts.nodes(&skip);
++        if !(self.layout_engine.as_mut()).is_some_and(|engine| engine.keep(&nodes)) {
++            return false;
++        }
++        facts.each(&skip, &mut |part| {
++            let last = part.last.borrow();
++            let from = self.next_frame.accessed_element_states.len();
++            self.next_frame
++                .accessed_element_states
++                .extend_from_slice(&last.states);
++            let to = self.next_frame.accessed_element_states.len();
++            self.keeping.states.push(from..to);
++            cx.entities
++                .extend_accessed(last.accessed.iter().copied().chain([part.view]));
++        });
++        true
++    }
++
++    /// Lets go of the layout nodes of a part, and of those in it but the ones drawn alone, to be asked for again.
++    fn let_go_around(&mut self, facts: &Rc<Facts>) {
++        let nodes = facts.nodes(&|part| self.keeping.is_alone(part.record));
++        if let Some(engine) = &mut self.layout_engine {
++            engine.let_go(&nodes);
++        }
++    }
++
++    /// Runs `draw`, in which what is read is read by the part `facts`.
++    pub(crate) fn drawing_part<R>(
++        &mut self,
++        facts: &Rc<Facts>,
++        cx: &mut App,
++        draw: impl FnOnce(&mut Self, &mut App) -> R,
++    ) -> R {
++        self.keeping.open.get_mut().push(facts.clone());
++        let (result, accessed) = cx.detect_accessed_entities(|cx| {
++            self.with_rendered_view(facts.view, |window| draw(window, cx))
++        });
++        self.keeping.open.get_mut().pop();
++        facts.last.borrow_mut().accessed.extend(accessed);
++        result
++    }
++
++    /// [`Self::drawing_part`], in what is around the part.
++    fn drawing_inside<R>(
++        &mut self,
++        facts: &Rc<Facts>,
++        cx: &mut App,
++        draw: impl FnOnce(&mut Self, &mut App) -> R,
++    ) -> R {
++        self.drawing_part(facts, cx, |window, cx| {
++            window.within_surroundings(facts, cx, draw)
++        })
++    }
++
++    /// Runs `draw` as inside what was around the part, whether that is drawn or not ([`Surroundings`]).
++    fn within_surroundings<R>(
++        &mut self,
++        facts: &Rc<Facts>,
++        cx: &mut App,
++        draw: impl FnOnce(&mut Self, &mut App) -> R,
++    ) -> R {
++        let around = facts.last.borrow().around.clone();
++        let Some((surroundings, around)) = cx.surroundings.clone().zip(around) else {
++            return draw(self, cx);
++        };
++        let (mut draw, mut result) = (Some(draw), None);
++        surroundings.within(&*around, cx, &mut |cx| {
++            if let Some(draw) = draw.take() {
++                result = Some(draw(self, cx));
++            }
++        });
++        result.expect("what is around a part draws it")
++    }
++
++    /// The part being drawn, for what it puts over the window, which reads for it.
++    pub(crate) fn open_part(&self) -> Option<Rc<Facts>> {
++        self.keeping.open.borrow().last().cloned()
++    }
++
++    /// Runs `draw`, of something `part` put over the window: what it reads is the part's.
++    pub(crate) fn drawing_over<R>(
++        &mut self,
++        part: Option<&Rc<Facts>>,
++        cx: &mut App,
++        draw: impl FnOnce(&mut Self, &mut App) -> R,
++    ) -> R {
++        let open = mem::take(self.keeping.open.get_mut());
++        let result = match part {
++            Some(part) => self.drawing_part(part, cx, draw),
++            None => draw(self, cx),
++        };
++        *self.keeping.open.get_mut() = open;
++        result
++    }
++
++    /// Has the part `facts` known to the one it is in.
++    fn enter_part(&mut self, facts: &Rc<Facts>) {
++        if let Some(around) = self.keeping.open.get_mut().last() {
++            let inside = &mut around.last.borrow_mut().inside;
++            if !inside.iter().any(|part| Rc::ptr_eq(part, facts)) {
++                inside.push(facts.clone());
++            }
++        }
++    }
++
++    /// Draws a part anew, and asks for its layout.
++    fn lay_out_part(&mut self, facts: &Rc<Facts>, cx: &mut App) -> (AnyElement, LayoutId) {
++        self.keeping.counts.0 += 1;
++        if self.keeping.is_alone(facts.record) {
++            // Drawn already, alone, and not as it has to be.
++            (self.keeping.alone).retain(|alone| alone.part.record != facts.record);
++            let nodes = facts.nodes(&|_| false);
++            if let Some(engine) = &mut self.layout_engine {
++                engine.let_go(&nodes);
++            }
++        }
++        facts.begin(self);
++        facts.last.borrow_mut().id = Some(self.element_id_stack.global_id());
++        let (nodes, states) = (
++            self.layout_claims(),
++            self.next_frame.accessed_element_states.len(),
++        );
++        let parts = self.keeping.states.len();
++        let draw = facts.draw.borrow().clone().expect("a part has its drawing");
++        let (element, layout) = self.drawing_inside(facts, cx, |window, cx| {
++            let mut element = draw(window, cx);
++            let layout = element.request_layout(window, cx);
++            (element, layout)
++        });
++        let mut last = facts.last.borrow_mut();
++        last.layout = Some(layout);
++        // Taken from the frame's: what is around it asked for the rest.
++        last.nodes = self.take_layout_claims(nodes);
++        let mut own = Vec::new();
++        let mut from = states;
++        for part in self.keeping.states.drain(parts..) {
++            own.extend_from_slice(&self.next_frame.accessed_element_states[from..part.start]);
++            from = part.end;
++        }
++        own.extend_from_slice(&self.next_frame.accessed_element_states[from..]);
++        last.states = own.into();
++        (self.keeping.states).push(states..self.next_frame.accessed_element_states.len());
++        drop(last);
++        (element, layout)
++    }
++
++    /// Prepaints a part drawn anew, in `bounds`.
++    fn prepaint_part(
++        &mut self,
++        facts: &Rc<Facts>,
++        element: &mut AnyElement,
++        bounds: Bounds<Pixels>,
++        cx: &mut App,
++    ) {
++        let place = Place::of(bounds, self);
++        {
++            let mut last = facts.last.borrow_mut();
++            last.with = last.inside.len();
++            last.opened.0 = self.next_frame.stack_opened;
++        }
++        let shape = self.shape_of(facts);
++        self.prepaint_recorded(facts, cx, |window, cx| {
++            window.within_surroundings(facts, cx, |window, cx| {
++                element.prepaint(window, cx);
++            });
++        });
++        let mut last = facts.last.borrow_mut();
++        last.place = Some(place);
++        last.shape = shape;
++    }
++
++    /// Prepaints a part anew by `prepaint`, with its record in the frame.
 +    pub(crate) fn prepaint_recorded<R>(
 +        &mut self,
-+        id: RecordId,
-+        prepaint: impl FnOnce(&mut Self) -> R,
++        facts: &Rc<Facts>,
++        cx: &mut App,
++        prepaint: impl FnOnce(&mut Self, &mut App) -> R,
 +    ) -> R {
++        let nodes = self.layout_claims();
 +        let start = self.prepaint_index();
 +        self.next_frame.records.add(Record {
-+            id,
++            id: facts.record,
++            under: self.next_frame.dispatch_tree.active_node_id(),
 +            prepaint: start.clone()..start,
 +            paint: None,
 +            was: None,
 +        });
-+        let result = prepaint(self);
++        let result = self.drawing_part(facts, cx, prepaint);
 +        let end = self.prepaint_index();
-+        if let Some(record) = self.next_frame.records.get_mut(id) {
++        if let Some(record) = self.next_frame.records.get_mut(facts.record) {
 +            record.prepaint.end = end;
 +        }
++        facts.last.borrow_mut().later = self.take_layout_claims(nodes);
 +        result
 +    }
 +
-+    /// Paints the part `id` anew.
-+    pub(crate) fn paint_recorded(&mut self, id: RecordId, paint: impl FnOnce(&mut Self)) {
++    /// Paints a part drawn anew.
++    pub(crate) fn paint_part(&mut self, facts: &Rc<Facts>, element: &mut AnyElement, cx: &mut App) {
++        let painted = self.painted_by();
 +        let start = self.paint_index();
-+        paint(self);
++        facts.last.borrow_mut().opened.1 = self.next_frame.stack_opened;
++        self.drawing_inside(facts, cx, |window, cx| element.paint(window, cx));
 +        let end = self.paint_index();
-+        if let Some(record) = self.next_frame.records.get_mut(id) {
++        if let Some(record) = self.next_frame.records.get_mut(facts.record) {
 +            record.paint = Some(start..end);
 +        }
++        let mut last = facts.last.borrow_mut();
++        last.restless -= u8::from(last.restless > 0 && last.painted == painted);
++        last.painted = painted;
 +    }
 +
 +    /// What a part is painted by now.
-+    pub(crate) fn painted_by(&self) -> Painted {
++    fn painted_by(&self) -> Painted {
 +        Painted {
-+            opacity: self.opacity_bits(),
++            opacity: self.opacities(),
++            rotation: self.rotation(),
++            content_mask: self.content_mask(),
++            rounded_mask: self.rounded_mask,
++            text_style: self.text_style(),
 +            through: self.next_frame.scene.paints_through(),
 +        }
 +    }
 +
-+    /// Runs `draw`, and what it read.
-+    pub(crate) fn reading<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> (R, Reads) {
-+        self.keeping.reads.get_mut().push(Reads::default());
-+        let result = draw(self);
-+        let reads = self.keeping.reads.get_mut().pop().unwrap_or_default();
-+        self.has_read(&reads);
-+        (result, reads)
++    /// Where the layout nodes of a part, and those the parts in it begin with, are laid out.
++    fn shape_of(&self, facts: &Facts) -> Rc<[[f32; 4]]> {
++        let last = facts.last.borrow();
++        let inside = (last.inside[..last.with].iter()).filter_map(|part| part.last.borrow().layout);
++        let nodes = last.nodes.iter().map(|(_, id)| *id).chain(inside);
++        match &self.layout_engine {
++            Some(engine) => nodes.map(|id| engine.shape_of(id)).collect(),
++            None => Rc::from([]),
++        }
 +    }
 +
-+    /// Prepaints a part, `over` hearing what it puts over the window.
-+    pub(crate) fn putting_over<R>(
++    /// Whether what of the part `facts` is copied is laid out as it was, around the parts in it drawn anew.
++    fn shape_stands(&self, facts: &Rc<Facts>) -> bool {
++        let last = facts.last.borrow();
++        let holds = |part: &Rc<Facts>| {
++            (self.keeping.alone.iter()).any(|alone| part.holds(alone.part.record))
++        };
++        if !(last.inside.iter()).any(holds) {
++            return true;
++        }
++        last.shape == self.shape_of(facts)
++            && (last.inside.iter())
++                .all(|part| self.keeping.is_alone(part.record) || self.shape_stands(part))
++    }
++
++    /// Draws `part`, in a part copied around it, and asks for its layout where it was: false where it is laid out `apart`,
++    /// and what is laid out there with it doesn't stand as it did.
++    fn draw_alone(&mut self, part: &Rc<Facts>, apart: bool, cx: &mut App) -> bool {
++        let (was, place) = {
++            let last = part.last.borrow();
++            let was = last.layout.expect("it was laid out");
++            (was, last.place.clone().expect("it was placed"))
++        };
++        let engine = self.layout_engine.as_ref().expect("it is not laid out now");
++        let row = apart.then(|| {
++            let top = engine.top_of(was);
++            (
++                top,
++                engine.laid_out_with(top),
++                engine.shapes_around(top, was),
++            )
++        });
++        let (element, layout) =
++            self.in_place_of(part, None, cx, |window, cx| window.lay_out_part(part, cx));
++        self.keeping.alone.push(Alone {
++            part: part.clone(),
++            place,
++            element: Some(element),
++            prepainted: false,
++        });
++        if was != layout
++            && let Some(engine) = &mut self.layout_engine
++        {
++            engine.put_in_place(was, layout);
++        }
++        let Some((top, input, shapes)) = row else {
++            return true;
++        };
++        let top = if top == was { layout } else { top };
++        self.lay_out_in_place(top, top, input, cx);
++        (self.layout_engine.as_ref())
++            .is_some_and(|engine| engine.shapes_around(top, layout) == shapes)
++    }
++
++    /// The part `facts`, where it was drawn alone and what it is in is drawn anew after all.
++    fn take_drawn(&mut self, facts: &Rc<Facts>) -> Option<(AnyElement, LayoutId)> {
++        let alone = &mut self.keeping.alone;
++        let at = alone
++            .iter()
++            .position(|alone| alone.part.record == facts.record)?;
++        let alone = alone.swap_remove(at);
++        let layout = facts.last.borrow().layout?;
++        (!alone.prepainted).then_some((alone.element?, layout))
++    }
++
++    /// Runs `draw` with all set around it that was around `part` as it was last drawn: at `place`, once it is laid out.
++    fn in_place_of<R>(
 +        &mut self,
-+        over: &Over,
-+        prepaint: impl FnOnce(&mut Self) -> R,
++        part: &Rc<Facts>,
++        place: Option<&Place>,
++        cx: &mut App,
++        draw: impl FnOnce(&mut Self, &mut App) -> R,
 +    ) -> R {
-+        self.keeping.overs.push(over.clone());
-+        let result = prepaint(self);
-+        self.keeping.overs.pop();
++        let (id, text_styles, rem_size) = {
++            let last = part.last.borrow();
++            let id = last.id.clone().expect("it was drawn");
++            (id, last.text_styles.clone(), last.rem_size)
++        };
++        let mut path = crate::window::ElementIdStack::default();
++        for id in id.iter() {
++            path.push(id.clone());
++        }
++        let path = mem::replace(&mut self.element_id_stack, path);
++        let styles = mem::replace(&mut self.text_style_stack, text_styles);
++        let open = mem::take(self.keeping.open.get_mut());
++        let at = place.map(|place| self.set_place(place));
++        let result = self.with_rem_size(Some(rem_size), |window| draw(window, cx));
++        if let Some(at) = at {
++            self.put_back(at);
++        }
++        *self.keeping.open.get_mut() = open;
++        self.text_style_stack = styles;
++        self.element_id_stack = path;
 +        result
 +    }
 +
-+    /// The parts being prepainted, for what is put over the window from them.
-+    pub(crate) fn puts_over(&self) -> SmallVec<[Over; 2]> {
-+        self.keeping.overs.iter().cloned().collect()
-+    }
-+
-+    /// Whether anything read by what was put over the window changed.
-+    pub(crate) fn has_changed_over(&self, over: &Over) -> bool {
-+        let over = over.0.borrow();
-+        (over.0.iter()).any(|entity| self.keeping.notified.contains(entity)) || !self.still(&over.1)
-+    }
-+
-+    /// What is drawn now read `reads`, through what is in it.
-+    pub(crate) fn has_read(&mut self, reads: &Reads) {
-+        if let Some(around) = self.keeping.reads.get_mut().last_mut() {
-+            around.add(reads);
++    /// Puts what is drawn now at `place`; what was set before.
++    fn set_place(&mut self, place: &Place) -> PlaceBefore {
++        PlaceBefore {
++            offsets: mem::replace(&mut self.element_offset_stack, vec![place.offset]),
++            masks: mem::replace(&mut self.content_mask_stack, vec![place.content_mask]),
++            rounded: mem::replace(&mut self.rounded_mask, place.rounded_mask),
++            scale: mem::replace(&mut self.paint_scale, place.paint_scale),
++            opacity: self.set_opacities(place.opacity),
 +        }
++    }
++
++    fn put_back(&mut self, before: PlaceBefore) {
++        self.element_offset_stack = before.offsets;
++        self.content_mask_stack = before.masks;
++        self.rounded_mask = before.rounded;
++        self.paint_scale = before.scale;
++        self.set_opacities(before.opacity);
++    }
++
++    /// The parts in the stretch `range` of the last frame's records drawn anew in this one, in order, each with its record.
++    fn alone_in(&self, range: Range<usize>) -> Vec<Record> {
++        let mut alone = Vec::new();
++        if self.keeping.alone.is_empty() {
++            return alone;
++        }
++        let all = &self.rendered_frame.records.all;
++        let mut at = range.start;
++        while at < range.end {
++            let record = &all[at];
++            if self.keeping.is_alone(record.id) {
++                alone.push(record.clone());
++                at = record.prepaint.end.records_index;
++            } else {
++                at += 1;
++            }
++        }
++        alone
++    }
++
++    /// Prepaints the stretch `range` of the last frame as it was, around the parts in it drawn anew.
++    pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>, cx: &mut App) {
++        let first = self.next_frame.records.len();
++        let mut copying = Copying {
++            under: self.next_frame.dispatch_tree.active_node_id(),
++            ..Copying::default()
++        };
++        let mut from = range.start.clone();
++        for record in self.alone_in(range.start.records_index..range.end.records_index) {
++            self.copy_piece(from..record.prepaint.start.clone(), &mut copying);
++            // It is in the node it was in, which is open yet; what the piece ends with, beside it, is over.
++            (self.next_frame.dispatch_tree).close_reused(&mut copying.open, record.under);
++            self.prepaint_alone(&record, cx);
++            from = record.prepaint.end.clone();
++        }
++        self.copy_piece(from..range.end, &mut copying);
++        (self.next_frame.dispatch_tree).close_reused(&mut copying.open, None);
++        if copying.broken {
++            debug_assert!(false, "a frame's stretch was copied in part");
++            // It isn't known where in it each part is.
++            self.next_frame.records.lose(first);
++        }
++    }
++
++    /// Prepaints `piece` of the last frame as it was, with the records of the parts in it.
++    fn copy_piece(&mut self, piece: Range<PrepaintStateIndex>, copying: &mut Copying) {
++        let (was, now) = (piece.start.clone(), self.prepaint_index());
++        self.copy_prepaint(piece.clone(), copying);
++        let (from, records) = (&self.rendered_frame.records, &mut self.next_frame.records);
++        for (at, end) in mem::take(&mut copying.ends) {
++            match end.records_index <= piece.end.records_index {
++                true => records.all[at].prepaint.end = end.moved(&was, &now),
++                false => copying.ends.push((at, end)),
++            }
++        }
++        for record in &from.all[piece.start.records_index..piece.end.records_index] {
++            let start = record.prepaint.start.moved(&was, &now);
++            let ends = record.prepaint.end.records_index <= piece.end.records_index;
++            let end = match ends {
++                true => record.prepaint.end.moved(&was, &now),
++                false => start.clone(),
++            };
++            let at = records.add(Record {
++                id: record.id,
++                under: record.under.map(|under| copying.node(under)),
++                prepaint: start..end,
++                paint: None,
++                was: record.paint.clone(),
++            });
++            if !ends {
++                copying.ends.push((at, record.prepaint.end.clone()));
++            }
++        }
++        copying.broken |= piece.end.moved(&was, &now) != self.prepaint_index();
++    }
++
++    /// Prepaints a part drawn anew where `record` of the last frame has it.
++    fn prepaint_alone(&mut self, record: &Record, cx: &mut App) {
++        let alone = |alone: &&mut Alone| alone.part.record == record.id;
++        let Some(alone) = self.keeping.alone.iter_mut().find(alone) else {
++            return;
++        };
++        alone.prepainted = true;
++        let (part, place) = (alone.part.clone(), alone.place.clone());
++        let Some(mut element) = alone.element.take() else {
++            return;
++        };
++        let opened = mem::replace(
++            &mut self.next_frame.stack_opened,
++            part.last.borrow().opened.0,
++        );
++        let nodes = self.a11y.nodes.begin_alone();
++        self.in_place_of(&part, Some(&place), cx, |window, cx| {
++            window.prepaint_part(&part, &mut element, place.bounds, cx);
++        });
++        // What holds it in the accessibility tree, copied, says the nodes it had.
++        let was = record.prepaint.start.a11y_index..record.prepaint.end.a11y_index;
++        self.keeping.unsound |= !self.a11y.nodes.end_alone(nodes, was);
++        self.next_frame.stack_opened = opened;
++        self.put_alone(record.id, element);
++    }
++
++    fn put_alone(&mut self, record: RecordId, element: AnyElement) {
++        let alone = |alone: &&mut Alone| alone.part.record == record;
++        if let Some(alone) = self.keeping.alone.iter_mut().find(alone) {
++            alone.element = Some(element);
++        }
++    }
++
++    /// Paints again what the last frame painted in `range`, which holds the parts whose records are `records` of this
++    /// one's, around those drawn anew.
++    pub(crate) fn reuse_paint(
++        &mut self,
++        range: Range<PaintIndex>,
++        records: Range<usize>,
++        cx: &mut App,
++    ) {
++        let mut alone = Vec::new();
++        let mut at = records.start;
++        while !self.keeping.alone.is_empty() && at < records.end {
++            let record = &self.next_frame.records.all[at];
++            if self.keeping.is_alone(record.id) {
++                alone.push((at, record.id));
++                at = record.prepaint.end.records_index;
++            } else {
++                at += 1;
++            }
++        }
++        // Where each piece copied began, and begins.
++        let mut pieces: SmallVec<[(PaintIndex, PaintIndex); 4]> = SmallVec::new();
++        let mut whole = true;
++        let mut from = range.start.clone();
++        for (_, id) in &alone {
++            let painted = (self.rendered_frame.records.get(*id)).and_then(|it| it.paint.clone());
++            let painted = painted.expect("what is drawn alone was painted");
++            pieces.push((from.clone(), self.paint_index()));
++            whole &= self.copy_paint(from..painted.start);
++            self.paint_alone(*id, cx);
++            from = painted.end;
++        }
++        pieces.push((from.clone(), self.paint_index()));
++        whole &= self.copy_paint(from..range.end);
++        debug_assert!(whole, "a frame's stretch was painted in part");
++        for at in records {
++            let record = &mut self.next_frame.records.all[at];
++            let ends = record.prepaint.end.records_index;
++            let Some(was) = record.was.take() else {
++                continue;
++            };
++            if !whole {
++                // Not the stretch it is a copy of: each part in it is drawn anew the next time.
++                record.paint = None;
++                continue;
++            }
++            let before = |place: usize| alone.iter().filter(|(at, _)| *at < place).count();
++            let (first, last) = (&pieces[before(at)], &pieces[before(ends)]);
++            record.paint =
++                Some(was.start.moved(&first.0, &first.1)..was.end.moved(&last.0, &last.1));
++        }
++    }
++
++    /// Paints a part drawn anew in a frame copied around it.
++    fn paint_alone(&mut self, id: RecordId, cx: &mut App) {
++        let alone = |alone: &&mut Alone| alone.part.record == id;
++        let Some(alone) = self.keeping.alone.iter_mut().find(alone) else {
++            return;
++        };
++        let part = alone.part.clone();
++        let Some(mut element) = alone.element.take() else {
++            return;
++        };
++        let (painted, opened) = {
++            let last = part.last.borrow();
++            (last.painted.clone(), last.opened.1)
++        };
++        let place = Place {
++            content_mask: painted.content_mask,
++            rounded_mask: painted.rounded_mask,
++            ..alone.place.clone()
++        };
++        let opened = mem::replace(&mut self.next_frame.stack_opened, opened);
++        self.in_place_of(&part, Some(&place), cx, |window, cx| {
++            let opacity = window.set_opacities(painted.opacity);
++            let through = window.next_frame.scene.paint_through(painted.through);
++            let rotation = window.set_rotation(painted.rotation);
++            window.paint_part(&part, &mut element, cx);
++            window.set_rotation(rotation);
++            window.next_frame.scene.paint_through(through);
++            window.set_opacities(opacity);
++        });
++        self.next_frame.stack_opened = opened;
++        self.put_alone(id, element);
 +    }
 +
 +    /// Whether the pointer is over `hitbox` was asked, and answered.
 +    pub(crate) fn asked_hover(&self, hitbox: HitboxId, over: bool) {
 +        if self.invalidator.is_painting()
-+            && let Some(reads) = self.keeping.reads.borrow_mut().last_mut()
++            && let Some(part) = self.keeping.open.borrow().last()
 +        {
-+            reads.hovers.push((hitbox, over));
++            part.last.borrow_mut().reads.hovers.push((hitbox, over));
 +        }
 +    }
 +
@@ -847,11 +1597,12 @@ index 0000000..6c35d8b
 +    pub(crate) fn asked_focus(&self, asked: Asked) -> bool {
 +        let answer = self.answer(asked);
 +        if !self.invalidator.not_drawing()
-+            && let Ok(mut reads) = self.keeping.reads.try_borrow_mut()
-+            && let Some(reads) = reads.last_mut()
-+            && reads.asked.last() != Some(&(asked, answer))
++            && let Some(part) = self.keeping.open.borrow().last()
 +        {
-+            reads.asked.push((asked, answer));
++            let reads = &mut part.last.borrow_mut().reads.asked;
++            if !reads.contains(&(asked, answer)) {
++                reads.push((asked, answer));
++            }
 +        }
 +        answer
 +    }
@@ -870,82 +1621,132 @@ index 0000000..6c35d8b
 +
 +    /// Something is drawn by what `still` says is as it was: a kept part drawn from it is drawn anew once it isn't.
 +    pub(crate) fn drawn_by(&mut self, still: impl Fn() -> bool + 'static) {
-+        if let Some(reads) = self.keeping.reads.get_mut().last_mut() {
-+            reads.still.push(Rc::new(still));
++        if let Some(part) = self.keeping.open.get_mut().last() {
++            part.last.borrow_mut().reads.still.push(Rc::new(still));
 +        }
-+    }
-+
-+    /// Whether everything a part read is as it was, but for the pointer.
-+    pub(crate) fn still(&self, reads: &Reads) -> bool {
-+        (reads.asked.iter()).all(|(asked, answer)| self.answer(*asked) == *answer)
-+            && reads.still.iter().all(|still| still())
-+    }
-+
-+    /// Whether the pointer is over what it was over, of what a part asked of it.
-+    pub(crate) fn hovers_as(&self, reads: &Reads, over: &Over) -> bool {
-+        self.hovers_as_read(reads) && self.hovers_as_read(&over.0.borrow().1)
-+    }
-+
-+    fn hovers_as_read(&self, reads: &Reads) -> bool {
-+        (reads.hovers.iter()).all(|(hitbox, over)| hitbox.is_hovered_now(self) == *over)
 +    }
 +
 +    /// The parts that turned out to have to be drawn anew, as the frame was painted.
 +    pub(crate) fn take_drawn_again(&mut self) -> SmallVec<[EntityId; 2]> {
-+        std::mem::take(&mut self.keeping.again)
++        mem::take(&mut self.keeping.again)
 +    }
 +
-+    /// Has the view `view` drawn anew before the frame shows.
-+    pub(crate) fn draw_again(&mut self, view: EntityId) {
-+        self.keeping.again.push(view);
++    // What `Entity::cached` keeps its views by.
++
++    /// Whether the view, in `bounds`, can be prepainted as the last frame has it: then it is.
++    pub(crate) fn prepaint_cached(
++        &mut self,
++        facts: &Rc<Facts>,
++        bounds: Bounds<Pixels>,
++        cx: &mut App,
++    ) -> bool {
++        self.enter_part(facts);
++        let place = Place::of(bounds, self);
++        let stands = !self.draws_whole()
++            && facts.last.borrow().place.as_ref() == Some(&place)
++            && matches!(self.change_in(facts), Change::Inside(anew) if anew.is_empty())
++            && self.keep_part(facts, &[], cx);
++        if stands {
++            self.prepaint_from_record(facts, cx);
++        }
++        stands
++    }
++
++    /// Prepaints the view anew by `prepaint`.
++    pub(crate) fn prepaint_cached_anew<R>(
++        &mut self,
++        facts: &Rc<Facts>,
++        bounds: Bounds<Pixels>,
++        cx: &mut App,
++        prepaint: impl FnOnce(&mut Self, &mut App) -> R,
++    ) -> R {
++        self.keeping.counts.0 += 1;
++        facts.begin(self);
++        let place = Place::of(bounds, self);
++        let result = self.prepaint_recorded(facts, cx, prepaint);
++        facts.last.borrow_mut().place = Some(place);
++        result
++    }
++
++    /// Prepaints a part as the last frame has it, but for those in it drawn anew.
++    fn prepaint_from_record(&mut self, facts: &Rc<Facts>, cx: &mut App) {
++        self.keeping.counts.1 += 1;
++        let Some(record) = self.rendered_frame.records.get(facts.record) else {
++            debug_assert!(false, "a part with no record is drawn anew");
++            return;
++        };
++        self.reuse_prepaint(record.prepaint.clone(), cx);
++        // A list's rows, where they are all there still: gone, they are laid out again when it is drawn.
++        let alone: Vec<RecordId> = self
++            .keeping
++            .alone
++            .iter()
++            .map(|alone| alone.part.record)
++            .collect();
++        let mut later = Vec::new();
++        facts.each(&|part| alone.contains(&part.record), &mut |part| {
++            later.push(part.last.borrow().later.clone());
++        });
++        if let Some(engine) = &mut self.layout_engine {
++            for nodes in later {
++                engine.keep(&nodes);
++            }
++        }
++    }
++
++    /// Paints a part as the last frame has it, but for those in it drawn anew; or has it, or one in it, drawn anew before
++    /// the frame shows, where what it is painted by is something else, as is known only now.
++    pub(crate) fn paint_from_record(&mut self, facts: &Rc<Facts>, cx: &mut App) {
++        let Some(record) = self.next_frame.records.get(facts.record) else {
++            debug_assert!(false, "a part prepainted has its record");
++            return;
++        };
++        let records = record.prepaint.start.records_index..record.prepaint.end.records_index;
++        let Some(was) = record.was.clone() else {
++            return;
++        };
++        self.reuse_paint(was, records, cx);
++        let painted = self.painted_by();
++        {
++            let mut last = facts.last.borrow_mut();
++            if last.painted != painted {
++                last.restless = 2;
++                last.painted = painted;
++                self.keeping.again.push(facts.view);
++            }
++        }
++        let mut again: SmallVec<[EntityId; 2]> = SmallVec::new();
++        let alone: Vec<RecordId> = self
++            .keeping
++            .alone
++            .iter()
++            .map(|alone| alone.part.record)
++            .collect();
++        facts.each(&|part| alone.contains(&part.record), &mut |part| {
++            let hovers = &part.last.borrow().reads.hovers;
++            if !(hovers.iter()).all(|(hitbox, over)| hitbox.is_hovered_now(self) == *over) {
++                again.push(part.view);
++            }
++        });
++        self.keeping.again.extend(again);
 +    }
 +}
 +
-+impl<K: PartialEq + 'static> Held<K> {
-+    /// Whether what `kept` would draw is what was drawn, as far as is known before it is laid out.
-+    fn stands(&self, view: EntityId, key: &K, window: &Window) -> bool {
-+        !window.draws_whole()
-+            && !self.restless
-+            && self.key.as_ref() == Some(key)
-+            && !window.has_changed(view, &self.accessed)
-+            && !window.has_changed_over(&self.over)
-+            && window.still(&self.laid)
-+            && self.rem_size == window.rem_size()
-+            && self.text_style == window.text_style()
-+            && (self.drawn.as_ref()).is_some_and(|drawn| window.still(&drawn.reads))
-+            && window.has_record(self.record)
-+    }
++/// What was set of where things are drawn, before a part was drawn in its own place.
++struct PlaceBefore {
++    offsets: Vec<Point<Pixels>>,
++    masks: Vec<ContentMask<Pixels>>,
++    rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
++    scale: PaintScale,
++    opacity: (f32, f32),
 +}
 +
 +/// A kept part between its layout and its prepaint.
 +#[doc(hidden)]
 +pub struct Laid {
 +    layout: LayoutId,
-+    /// Drawn anew; none where it stands as it was.
++    /// Drawn anew; none where it stands as it was, but for parts in it.
 +    element: Option<AnyElement>,
-+}
-+
-+impl<K: PartialEq + 'static> Kept<K> {
-+    /// Draws the part anew, and asks for its layout.
-+    fn draw(
-+        &mut self,
-+        view: EntityId,
-+        window: &mut Window,
-+        cx: &mut App,
-+    ) -> (AnyElement, LayoutId, FxHashSet<EntityId>, Reads) {
-+        let draw = self.draw.take().expect("a part is drawn once a frame");
-+        window.keeping.counts.0 += 1;
-+        let (((element, layout), accessed), reads) = window.reading(|window| {
-+            cx.detect_accessed_entities(|cx| {
-+                window.with_rendered_view(view, |window| {
-+                    let mut element = draw(window, cx);
-+                    let layout = element.request_layout(window, cx);
-+                    (element, layout)
-+                })
-+            })
-+        });
-+        (element, layout, accessed, reads)
-+    }
 +}
 +
 +impl<K: PartialEq + 'static> Element for Kept<K> {
@@ -969,59 +1770,57 @@ index 0000000..6c35d8b
 +    ) -> (LayoutId, Laid) {
 +        let id = id.expect("a kept part has an id");
 +        let laid = window.with_element_state(id, |held: Option<Held<K>>, window| {
-+            let restless = held.as_ref().is_some_and(|held| held.restless);
-+            let painted =
-+                (held.as_ref()).and_then(|held| Some(held.drawn.as_ref()?.painted.clone()));
-+            let own = match (self.view, held.as_ref().and_then(|held| held.own.clone())) {
-+                (Some(_), _) => None,
-+                (None, Some(own)) => Some(own),
-+                (None, None) => Some(cx.new(|_| Own)),
-+            };
-+            let view = self
-+                .view
-+                .or(own.as_ref().map(Entity::entity_id))
-+                .expect("it is a view, or stands for one");
-+            // Notified, it is heard only if the frame read it.
-+            cx.entities.extend_accessed([view]);
 +            let key = self.key.take().expect("a part is laid out once a frame");
-+            if let Some(mut held) = held
-+                && held.stands(view, &key, window)
-+                && !window.is_inspector_picking(cx)
-+                && window.keep_layout(&held.nodes)
-+            {
-+                window.keep_element_states(&held.states);
-+                window.has_read(&held.laid);
-+                cx.entities.extend_accessed(held.accessed.iter().copied());
-+                held.key = Some(key);
-+                let laid = Laid {
-+                    layout: held.layout,
-+                    element: None,
-+                };
-+                return (laid, held);
-+            }
-+            let (nodes, states) = (window.layout_claims(), window.element_states_read());
-+            let (element, layout, accessed, laid) = self.draw(view, window, cx);
-+            let held = Held {
-+                own,
-+                key: Some(key),
-+                record: window.new_record(),
-+                text_style: window.text_style(),
-+                rem_size: window.rem_size(),
-+                layout,
-+                nodes: window.layout_claims_from(nodes),
-+                states: window.element_states_from(states),
-+                accessed,
-+                laid,
-+                drawn: None,
-+                over: Over::default(),
-+                restless,
-+                painted,
++            let (facts, same, key) = match held {
++                // It stays as another key had it, which it is drawn for once it is let go.
++                Some(held) if self.stays && held.key != key && window.can_stay(&held.facts) => {
++                    (held.facts, true, held.key)
++                }
++                Some(held) => (held.facts, held.key == key, key),
++                None => (Facts::new(self.view, window, cx), false, key),
 +            };
++            facts.stays.set(self.stays);
++            window.enter_part(&facts);
++            *facts.draw.borrow_mut() = Some(self.draw.clone());
++            // Notified, it is heard only if the frame read it.
++            cx.entities.extend_accessed([facts.view]);
++            let around = cx.surroundings.clone().map(|around| around.now(cx));
++            let same = same && !window.draws_whole() && !window.is_inspector_picking(cx) && {
++                let last = facts.last.borrow();
++                last.rem_size == window.rem_size()
++                    && last.text_style == window.text_style()
++                    && match (&cx.surroundings, &around, &last.around) {
++                        (Some(kept), Some(now), Some(last)) => kept.same(&**now, &**last),
++                        (_, now, last) => now.is_none() && last.is_none(),
++                    }
++            };
++            facts.last.borrow_mut().around = around;
++            if same && let Some((element, layout)) = window.take_drawn(&facts) {
++                let laid = Laid {
++                    layout,
++                    element: Some(element),
++                };
++                return (laid, Held { key, facts });
++            }
++            if same
++                && let Change::Inside(anew) = window.change_in(&facts)
++                && window.keep_part(&facts, &anew, cx)
++            {
++                if (anew.iter()).all(|(part, apart)| window.draw_alone(part, *apart, cx)) {
++                    let laid = Laid {
++                        layout: facts.last.borrow().layout.expect("it was laid out"),
++                        element: None,
++                    };
++                    return (laid, Held { key, facts });
++                }
++                window.let_go_around(&facts);
++            }
++            let (element, layout) = window.lay_out_part(&facts, cx);
 +            let laid = Laid {
 +                layout,
 +                element: Some(element),
 +            };
-+            (laid, held)
++            (laid, Held { key, facts })
 +        });
 +        (laid.layout, laid)
 +    }
@@ -1037,66 +1836,34 @@ index 0000000..6c35d8b
 +    ) -> Option<AnyElement> {
 +        let id = id.expect("a kept part has an id");
 +        window.with_element_state(id, |held: Option<Held<K>>, window| {
-+            let mut held = held.expect("it was laid out");
-+            let view = (self.view)
-+                .or(held.own.as_ref().map(Entity::entity_id))
-+                .expect("it is a view, or stands for one");
-+            window.set_view_id(view);
-+            let place = Place::of(bounds, window);
++            let held = held.expect("it was laid out");
++            let facts = held.facts.clone();
++            window.set_view_id(facts.view);
 +            let mut element = laid.element.take();
 +            if element.is_none() {
-+                if let Some(drawn) = &held.drawn
-+                    && drawn.place == place
++                let place = Place::of(bounds, window);
++                // One in it drawn anew can move what is around it yet.
++                if facts.last.borrow().place.as_ref() == Some(&place) && window.shape_stands(&facts)
 +                {
-+                    window.keeping.counts.1 += 1;
-+                    window.prepaint_from_record(held.record);
-+                    window.keep_layout(&drawn.nodes);
-+                    window.has_read(&drawn.reads);
++                    window.prepaint_from_record(&facts, cx);
 +                    return (None, held);
 +                }
-+                // Moved, or cut otherwise: drawn anew, on the layout it kept.
-+                let input = window.laid_out_with(laid.layout);
-+                window.let_go_of_layout(&held.nodes);
-+                let (nodes, states) = (window.layout_claims(), window.element_states_read());
-+                let (drawn, layout, accessed, reads) = self.draw(view, window, cx);
-+                held.laid = reads;
++                // Moved, or cut otherwise: drawn anew, on the layout it has.
++                let input = (window.layout_engine.as_ref())
++                    .and_then(|engine| engine.laid_out_with(laid.layout));
++                window.let_go_around(&facts);
++                let (drawn, layout) = window.lay_out_part(&facts, cx);
 +                window.lay_out_in_place(laid.layout, layout, input, cx);
-+                held.layout = layout;
-+                held.nodes = window.layout_claims_from(nodes);
-+                held.states = window.element_states_from(states);
-+                held.accessed = accessed;
-+                held.record = window.new_record();
-+                held.over = Over::default();
-+                for moved in &mut window.keeping.moved_in {
-+                    *moved = true;
++                if layout != laid.layout {
++                    // What it is in keeps the nodes it asked for, which aren't what holds this one now.
++                    for around in window.keeping.open.get_mut() {
++                        around.spoil();
++                    }
 +                }
 +                element = Some(drawn);
 +            }
 +            let mut element = element.expect("it is drawn anew");
-+            window.keeping.moved_in.push(false);
-+            let nodes = window.layout_claims();
-+            let (((), accessed), reads) = window.reading(|window| {
-+                cx.detect_accessed_entities(|cx| {
-+                    window.with_rendered_view(view, |window| {
-+                        window.putting_over(&held.over, |window| {
-+                            window.prepaint_recorded(held.record, |window| {
-+                                element.prepaint(window, cx);
-+                            });
-+                        });
-+                    });
-+                })
-+            });
-+            held.accessed.extend(accessed);
-+            // The layout nodes it asked for aren't all it has now: they can't be kept for it.
-+            if window.keeping.moved_in.pop() == Some(true) {
-+                held.key = None;
-+            }
-+            held.drawn = Some(Drawn {
-+                place,
-+                painted: Painted::default(),
-+                reads,
-+                nodes: window.layout_claims_from(nodes),
-+            });
++            window.prepaint_part(&facts, &mut element, bounds, cx);
 +            (Some(element), held)
 +        })
 +    }
@@ -1113,42 +1880,10 @@ index 0000000..6c35d8b
 +    ) {
 +        let id = id.expect("a kept part has an id");
 +        window.with_element_state(id, |held: Option<Held<K>>, window| {
-+            let mut held = held.expect("it was prepainted");
-+            let view = (self.view)
-+                .or(held.own.as_ref().map(Entity::entity_id))
-+                .expect("it is a view, or stands for one");
-+            let painted = window.painted_by();
++            let held = held.expect("it was prepainted");
 +            match element {
-+                Some(element) => {
-+                    let (((), accessed), reads) = window.reading(|window| {
-+                        cx.detect_accessed_entities(|cx| {
-+                            window.with_rendered_view(view, |window| {
-+                                window.paint_recorded(held.record, |window| {
-+                                    element.paint(window, cx);
-+                                });
-+                            });
-+                        })
-+                    });
-+                    held.accessed.extend(accessed);
-+                    if let Some(drawn) = &mut held.drawn {
-+                        drawn.painted = painted.clone();
-+                        drawn.reads.add(&reads);
-+                    }
-+                    held.restless &= held.painted.as_ref() != Some(&painted);
-+                    held.painted = Some(painted);
-+                }
-+                None => {
-+                    window.paint_from_record(held.record);
-+                    // What it was painted by is known only now: painted by something else, it is drawn anew.
-+                    let same = (held.drawn.as_ref()).is_some_and(|drawn| drawn.painted == painted);
-+                    let over = (held.drawn.as_ref())
-+                        .is_some_and(|drawn| window.hovers_as(&drawn.reads, &held.over));
-+                    held.restless |= !same;
-+                    if !(same && over) {
-+                        held.key = None;
-+                        window.draw_again(view);
-+                    }
-+                }
++                Some(element) => window.paint_part(&held.facts, element, cx),
++                None => window.paint_from_record(&held.facts, cx),
 +            }
 +            ((), held)
 +        })
@@ -1227,6 +1962,8 @@ index 0000000..6c35d8b
 +            ("glyph", said(&scene.subpixel_sprites)),
 +            ("picture", said(&scene.polychrome_sprites)),
 +            ("hitbox", hears),
++            ("key node", frame.dispatch_tree.said()),
++            ("tab stop", said(&frame.tab_stops.insertion_history)),
 +            ("node", self.a11y.said()),
 +        ])
 +    }
@@ -1235,6 +1972,8 @@ index 0000000..6c35d8b
 +    /// same. None where nothing is stale, or what differs moves by the clock: it isn't in two whole frames in turn either.
 +    pub fn stale_in_frame(&mut self, cx: &mut App) -> Option<String> {
 +        self.draw(cx).clear(cx);
++        // Something in it moves: the next frame, asked for already, has it where it goes.
++        let moves = !self.next_frame_callbacks.borrow().is_empty();
 +        let kept = self.seen();
 +        self.refresh_whole();
 +        self.draw(cx).clear(cx);
@@ -1249,7 +1988,7 @@ index 0000000..6c35d8b
 +                let again = again.0.iter().find(|(kind, all)| {
 +                    kind == what && all.get(at) == whole.get(at) && all.len() == whole.len()
 +                });
-+                if again.is_none() {
++                if again.is_none() || moves {
 +                    return None;
 +                }
 +                return Some(format!(
@@ -1283,6 +2022,7 @@ index 0000000..6c35d8b
 +        faded: f32,
 +        counted: Entity<usize>,
 +        over: bool,
++        stays: bool,
 +        /// A row with something over the window that reads this.
 +        popped: Option<Entity<usize>>,
 +        focus: FocusHandle,
@@ -1306,7 +2046,7 @@ index 0000000..6c35d8b
 +                        .bg(rgb(0x222222))
 +                        .hover(|style| style.bg(rgb(0x880000)))
 +                        .on_click(|_, _, _| {})
-+                        .child(text)
++                        .child(text.clone())
 +                        .children(count)
 +                        .children(
 +                            (at == 2).then(|| deferred(Popped(popped.clone())).into_any_element()),
@@ -1319,6 +2059,7 @@ index 0000000..6c35d8b
 +                                .tab_index(0)
 +                        }))
 +                })
++                .stays(self.stays)
 +            });
 +            div()
 +                .size_full()
@@ -1361,6 +2102,7 @@ index 0000000..6c35d8b
 +            faded: 1.,
 +            counted: cx.new(|_| 0),
 +            over: false,
++            stays: false,
 +            popped: Some(cx.new(|_| 0)),
 +            focus: cx.focus_handle(),
 +        });
@@ -1440,6 +2182,32 @@ index 0000000..6c35d8b
 +            cx.set_global(Said);
 +        };
 +        assert_eq!(refreshed(cx, &both), [0, 1, 2]);
++    }
++
++    #[gpui::test]
++    fn a_part_stays_as_it_was_until_it_is_let_go(cx: &mut TestAppContext) {
++        let (rows, cx) = rows(cx);
++        let change = |rows: &mut Rows, cx: &mut Context<Rows>| {
++            rows.words[0] = "another".into();
++            rows.counted.update(cx, |count, cx| {
++                *count += 1;
++                cx.notify();
++            });
++            cx.notify();
++        };
++        rows.update(cx, |rows, cx| {
++            rows.stays = true;
++            change(rows, cx);
++        });
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        rows.update(cx, |_, cx| cx.notify());
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        rows.read_with(cx, |rows, _| assert!(rows.drawn.borrow().is_empty()));
++        let let_go = drawn_by(&rows, cx, |rows, cx| {
++            rows.stays = false;
++            cx.notify();
++        });
++        assert_eq!(let_go, [0, 1]);
 +    }
 +
 +    #[gpui::test]
@@ -1523,7 +2291,7 @@ index 0000000..6c35d8b
 +                    div()
 +                        .id("group")
 +                        .role(Role::Group)
-+                        .child(inner.kept())
++                        .child(inner.clone().kept())
 +                        .child(format!("shown {shown}"))
 +                }))
 +        }
@@ -1566,12 +2334,380 @@ index 0000000..6c35d8b
 +            });
 +        });
 +        cx.update(|window, cx| window.draw(cx).clear(cx));
-+        assert_eq!((drawn.get(), leaves.get()), (before.0 + 1, before.1 + 1));
++        // The outer as well, as it stands taller.
++        assert_eq!((drawn.get(), leaves.get()), (before.0, before.1 + 1));
 +        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
 +    }
++
++    /// One of a tree of parts, each kept in the one it is in, with something of its own on either side of those in it.
++    struct Branch {
++        name: usize,
++        inside: Vec<Entity<Branch>>,
++        /// Over the window, from here.
++        over: Option<Entity<Branch>>,
++        /// Drawn as a list's rows, made as they come into view.
++        rows: Option<(crate::ListState, Vec<Entity<Branch>>)>,
++        words: SharedString,
++        hue: f32,
++        clips: bool,
++        fades: bool,
++        said: bool,
++        level: Option<i32>,
++        focus: FocusHandle,
++        drawn: Rc<RefCell<Vec<usize>>>,
++    }
++
++    impl Render for Branch {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            use crate::util::FluentBuilder as _;
++            self.drawn.borrow_mut().push(self.name);
++            let rows = self.rows.clone().map(|(state, rows)| {
++                crate::list(state, move |at, _, _| {
++                    div()
++                        .p(px(1.))
++                        .child(rows[at].clone().kept())
++                        .into_any_element()
++                })
++                .w_full()
++                .h(px(60.))
++            });
++            let body = div()
++                .id(("branch", self.name))
++                .key_context(if self.fades { "faded" } else { "branch" })
++                .track_focus(&self.focus)
++                .tab_index(0)
++                .p(px(2.))
++                .bg(crate::hsla(self.hue, 0.5, 0.5, 0.9))
++                .border_1()
++                .hover(|style| style.border_color(rgb(0xff0000)))
++                .on_click(|_, _, _| {})
++                .when(self.said, |body| {
++                    body.role(Role::Group).aria_label(self.words.clone())
++                })
++                .when(self.clips, |body| body.overflow_hidden().rounded(px(6.)))
++                .when(self.fades, |body| body.opacity(0.7))
++                .child(div().id("before").h(px(3.)).w(px(20.)).bg(rgb(0x00ff00)))
++                .child(self.words.clone())
++                .children(self.inside.iter().map(|part| part.clone().kept()))
++                .children(rows)
++                .children(
++                    (self.over.clone()).map(|part| deferred(div().absolute().child(part.kept()))),
++                )
++                .child(
++                    div()
++                        .id("after")
++                        .cursor_pointer()
++                        .h(px(3.))
++                        .w(px(30.))
++                        .bg(rgb(0x0000ff)),
++                );
++            Stacks(self.level, body.into_any_element())
++        }
++    }
++
++    /// Stacked at a level of its own, if any.
++    struct Stacks(Option<i32>, AnyElement);
++
++    impl Element for Stacks {
++        type RequestLayoutState = ();
++        type PrepaintState = ();
++        fn id(&self) -> Option<ElementId> {
++            None
++        }
++        fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++            None
++        }
++        fn request_layout(
++            &mut self,
++            _: Option<&GlobalElementId>,
++            _: Option<&InspectorElementId>,
++            window: &mut Window,
++            cx: &mut App,
++        ) -> (LayoutId, ()) {
++            (self.1.request_layout(window, cx), ())
++        }
++        fn prepaint(
++            &mut self,
++            _: Option<&GlobalElementId>,
++            _: Option<&InspectorElementId>,
++            _: Bounds<Pixels>,
++            _: &mut (),
++            window: &mut Window,
++            cx: &mut App,
++        ) {
++            match self.0 {
++                Some(level) => window.with_stacking(level, |window| {
++                    self.1.prepaint(window, cx);
++                }),
++                None => {
++                    self.1.prepaint(window, cx);
++                }
++            }
++        }
++        fn paint(
++            &mut self,
++            _: Option<&GlobalElementId>,
++            _: Option<&InspectorElementId>,
++            _: Bounds<Pixels>,
++            _: &mut (),
++            _: &mut (),
++            window: &mut Window,
++            cx: &mut App,
++        ) {
++            match self.0 {
++                Some(level) => window.with_stacking(level, |window| self.1.paint(window, cx)),
++                None => self.1.paint(window, cx),
++            }
++        }
++    }
++
++    struct Trunk(Entity<Branch>);
++
++    impl Render for Trunk {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div().size_full().child(self.0.clone().kept())
++        }
++    }
++
++    /// A tree of parts four deep, and all of them.
++    fn branches(
++        cx: &mut TestAppContext,
++        drawn: Rc<RefCell<Vec<usize>>>,
++    ) -> (Vec<Entity<Branch>>, &mut VisualTestContext) {
++        fn grow(
++            deep: usize,
++            all: &mut Vec<Entity<Branch>>,
++            drawn: &Rc<RefCell<Vec<usize>>>,
++            cx: &mut App,
++        ) -> Entity<Branch> {
++            let inside = (0..if deep == 0 { 0 } else { 3 })
++                .map(|_| grow(deep - 1, all, drawn, cx))
++                .collect();
++            let over = (deep == 1 && all.len() % 2 == 0).then(|| grow(0, all, drawn, cx));
++            let rows = (deep == 2).then(|| {
++                let rows: Vec<_> = (0..6).map(|_| grow(0, all, drawn, cx)).collect();
++                let state = crate::ListState::new(rows.len(), crate::ListAlignment::Top, px(10.));
++                (state, rows)
++            });
++            let name = all.len();
++            let part = cx.new(|cx| Branch {
++                name,
++                inside,
++                over,
++                rows,
++                words: format!("part {name}").into(),
++                hue: 0.1,
++                clips: name % 3 == 0,
++                fades: name % 5 == 0,
++                said: name % 2 == 0,
++                level: (name % 4 == 0).then_some(1),
++                focus: cx.focus_handle(),
++                drawn: drawn.clone(),
++            });
++            all.push(part.clone());
++            part
++        }
++        let mut all = Vec::new();
++        let (_, cx) = cx.add_window_view(|_, cx| Trunk(grow(3, &mut all, &drawn, cx)));
++        let handle = cx.update(|window, _| window.window_handle());
++        cx.test_window(handle).simulate_accessibility_activation();
++        cx.simulate_resize(size(px(300.), px(4000.)));
++        cx.run_until_parked();
++        drawn.borrow_mut().clear();
++        (all, cx)
++    }
++
++    #[gpui::test]
++    fn a_part_that_changes_is_drawn_alone_in_what_it_is_in(cx: &mut TestAppContext) {
++        let drawn: Rc<RefCell<Vec<usize>>> = Rc::default();
++        let (all, cx) = branches(cx, drawn.clone());
++        for (at, part) in all.iter().enumerate() {
++            part.update(cx, |part, cx| {
++                part.hue += 0.3;
++                cx.notify();
++            });
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            let parts = mem::take(&mut *drawn.borrow_mut());
++            // A row out of its list's view isn't drawn.
++            assert!(parts == [at] || parts.is_empty(), "{at}: {parts:?}");
++            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++            drawn.borrow_mut().clear();
++        }
++    }
++
++    #[gpui::test(iterations = 12)]
++    fn whatever_changes_nothing_shown_is_stale(
++        cx: &mut TestAppContext,
++        mut rng: rand::rngs::StdRng,
++    ) {
++        use rand::Rng as _;
++        let drawn: Rc<RefCell<Vec<usize>>> = Rc::default();
++        let (all, cx) = branches(cx, drawn);
++        for step in 0..60 {
++            let mut did = Vec::new();
++            if rng.random_range(0..12) == 0 {
++                let to = point(
++                    px(rng.random_range(0. ..300.)),
++                    px(rng.random_range(0. ..1500.)),
++                );
++                cx.simulate_mouse_move(to, None, Modifiers::default());
++            }
++            // One, or a few in a frame.
++            let changes: Vec<_> = (0..rng.random_range(1..4))
++                .map(|_| {
++                    (
++                        all[rng.random_range(0..all.len())].clone(),
++                        rng.random_range(1..12),
++                    )
++                })
++                .collect();
++            cx.update(|window, cx| {
++                for (part, what) in changes {
++                    part.update(cx, |part, cx| {
++                        did.push((part.name, what));
++                        match what {
++                            1 => part.clips = !part.clips,
++                            2 => part.fades = !part.fades,
++                            3 => part.said = !part.said,
++                            4 => {
++                                part.words = match part.words.contains('\n') {
++                                    true => "one line".into(),
++                                    false => "two
++lines"
++                                        .into(),
++                                }
++                            }
++                            5 => part.level = part.level.is_none().then_some(1),
++                            6 => window.focus(&part.focus, cx),
++                            7 => {
++                                if let Some(first) = part.inside.pop() {
++                                    part.inside.insert(0, first);
++                                }
++                            }
++                            8 => {
++                                if let Some((state, _)) = &part.rows {
++                                    let down = state.logical_scroll_top().item_ix < 2;
++                                    state.scroll_by(px(if down { 25. } else { -40. }));
++                                }
++                            }
++                            _ => part.hue = (part.hue + 0.17) % 1.,
++                        }
++                        cx.notify();
++                    });
++                }
++            });
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            let stale = cx.update(|window, cx| window.stale_in_frame(cx));
++            assert_eq!(stale, None, "after {step} steps, by {did:?}");
++        }
++    }
 +}
+diff --git a/gpui/src/key_dispatch.rs b/gpui/src/key_dispatch.rs
+index 6120791..f9420a5 100644
+--- a/gpui/src/key_dispatch.rs
++++ b/gpui/src/key_dispatch.rs
+@@ -107,6 +107,11 @@ impl ReusedSubtree {
+         DispatchNodeId((node_id.0 - self.old_range.start) + self.new_range.start)
+     }
+ 
++    /// Whether the last frame's node `node_id` is in it.
++    pub fn holds(&self, node_id: DispatchNodeId) -> bool {
++        self.old_range.contains(&node_id.0)
++    }
++
+     pub fn contains_focus(&self) -> bool {
+         self.contains_focus
+     }
+@@ -261,16 +266,18 @@ impl DispatchTree {
+         target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
+     }
+ 
++    /// Takes the nodes of `source` in `old_range`, which can end inside some of them, and begin where a range before it
++    /// ended: `open` is those of the source left open, the innermost last, for [`Self::close_reused`].
+     pub fn reuse_subtree(
+         &mut self,
+         old_range: Range<usize>,
+         source: &mut Self,
+         focus: Option<FocusId>,
++        open: &mut Vec<DispatchNodeId>,
+     ) -> ReusedSubtree {
+         let new_range = self.nodes.len()..self.nodes.len() + old_range.len();
+ 
+         let mut contains_focus = false;
+-        let mut source_stack = vec![];
+         for (source_node_id, source_node) in source
+             .nodes
+             .iter_mut()
+@@ -279,27 +286,22 @@ impl DispatchTree {
+             .take(old_range.len())
+         {
+             let source_node_id = DispatchNodeId(source_node_id);
+-            while let Some(source_ancestor) = source_stack.last() {
++            while let Some(source_ancestor) = open.last() {
+                 if source_node.parent == Some(*source_ancestor) {
+                     break;
+                 } else {
+-                    source_stack.pop();
++                    open.pop();
+                     self.pop_node();
+                 }
+             }
+ 
+-            source_stack.push(source_node_id);
++            open.push(source_node_id);
+             if source_node.focus_id.is_some() && source_node.focus_id == focus {
+                 contains_focus = true;
+             }
+             self.move_node(source_node);
+         }
+ 
+-        while !source_stack.is_empty() {
+-            source_stack.pop();
+-            self.pop_node();
+-        }
+-
+         ReusedSubtree {
+             old_range,
+             new_range,
+@@ -307,6 +309,36 @@ impl DispatchTree {
+         }
+     }
+ 
++    /// Closes the nodes left open by [`Self::reuse_subtree`] up to the source's `until`, or all.
++    pub fn close_reused(&mut self, open: &mut Vec<DispatchNodeId>, until: Option<DispatchNodeId>) {
++        while let Some(last) = open.last()
++            && Some(*last) != until
++        {
++            open.pop();
++            self.pop_node();
++        }
++    }
++
++    /// Each node: what it is in, and what it says.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn said(&self) -> Vec<String> {
++        (self.nodes.iter())
++            .map(|node| {
++                let heard = (
++                    node.key_listeners.len(),
++                    node.action_listeners.len(),
++                    node.modifiers_changed_listeners.len(),
++                );
++                format!(
++                    "in {:?}, {:?}, focus {:?}, hears {heard:?}",
++                    node.parent.map(|parent| parent.0),
++                    node.context,
++                    node.focus_id
++                )
++            })
++            .collect()
++    }
++
+     pub fn truncate(&mut self, index: usize) {
+         for node in &self.nodes[index..] {
+             if let Some(focus_id) = node.focus_id {
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 98d3439..abe9c64 100644
+index 98d3439..381784c 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
 @@ -100,6 +100,15 @@ pub struct Scene {
@@ -1608,7 +2744,7 @@ index 98d3439..abe9c64 100644
  pub(crate) struct Fade {
      /// Down the window, else across it.
      pub(crate) down: bool,
-@@ -975,6 +984,17 @@ impl Scene {
+@@ -975,6 +984,27 @@ impl Scene {
          }
      }
  
@@ -1623,10 +2759,20 @@ index 98d3439..abe9c64 100644
 +        }
 +    }
 +
++    /// Has what is inserted from now on turned, faded, tinted and cut by `through`; what did before.
++    pub(crate) fn paint_through(&mut self, through: PaintedThrough) -> PaintedThrough {
++        PaintedThrough {
++            turn: std::mem::replace(&mut self.turn, through.turn),
++            fades: std::mem::replace(&mut self.fades, through.fades),
++            ink: std::mem::replace(&mut self.ink, through.ink),
++            clip: std::mem::replace(&mut self.clip, through.clip),
++        }
++    }
++
      pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
          // What is replayed was kept as it was drawn: already turned, faded and clipped, where it was.
          let turn = self.turn.take();
-@@ -2273,7 +2293,7 @@ impl From<Backdrop> for Primitive {
+@@ -2273,7 +2303,7 @@ impl From<Backdrop> for Primitive {
  }
  
  /// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
@@ -1636,7 +2782,7 @@ index 98d3439..abe9c64 100644
      pub(crate) rounding: Rounding,
      pub(crate) depth: usize,
 diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
-index 3eef310..b7375eb 100644
+index 3eef310..e46e34c 100644
 --- a/gpui/src/taffy.rs
 +++ b/gpui/src/taffy.rs
 @@ -143,6 +143,8 @@ pub struct TaffyLayoutEngine {
@@ -1672,7 +2818,7 @@ index 3eef310..b7375eb 100644
      }
  
      pub fn request_layout(
-@@ -300,6 +305,100 @@ impl TaffyLayoutEngine {
+@@ -300,6 +305,133 @@ impl TaffyLayoutEngine {
          id.into()
      }
  
@@ -1698,7 +2844,6 @@ index 3eef310..b7375eb 100644
 +        for (_, id) in claims {
 +            cache.nodes[node_key(id.0)].frame = cache.frame;
 +        }
-+        self.claims.extend_from_slice(claims);
 +        true
 +    }
 +
@@ -1713,6 +2858,40 @@ index 3eef310..b7375eb 100644
 +                node.frame = cache.frame.wrapping_sub(1);
 +            }
 +        }
++    }
++
++    /// What `id` is in that is in nothing itself.
++    pub(crate) fn top_of(&self, id: LayoutId) -> LayoutId {
++        let mut top = id.0;
++        while let Some(parent) = self.taffy.parent(top) {
++            top = parent;
++        }
++        top.into()
++    }
++
++    /// Where `top` and each node in it is laid out, `but` for what is in that one.
++    pub(crate) fn shapes_around(&self, top: LayoutId, but: LayoutId) -> Vec<[f32; 4]> {
++        let mut shapes = Vec::new();
++        let mut stack = vec![top];
++        while let Some(id) = stack.pop() {
++            shapes.push(self.shape_of(id));
++            if id != but {
++                stack.extend(self.taffy.child_ids(id.0).map(LayoutId::from));
++            }
++        }
++        shapes
++    }
++
++    /// Where `id` was last laid out in what it is in, and the room it takes.
++    pub(crate) fn shape_of(&self, id: LayoutId) -> [f32; 4] {
++        self.taffy.layout(id.0).map_or([f32::NAN; 4], |layout| {
++            [
++                layout.location.x,
++                layout.location.y,
++                layout.size.width,
++                layout.size.height,
++            ]
++        })
 +    }
 +
 +    /// What `id` was laid out with, for [`Self::lay_out_in_place`]: read before its nodes are asked for again.
@@ -1773,7 +2952,7 @@ index 3eef310..b7375eb 100644
      fn acquire_node(
          &mut self,
          scope: PathHash,
-@@ -314,6 +413,7 @@ impl TaffyLayoutEngine {
+@@ -314,6 +446,7 @@ impl TaffyLayoutEngine {
          let cache = &mut self.cache;
  
          let frame = cache.frame;
@@ -1781,7 +2960,7 @@ index 3eef310..b7375eb 100644
          let scope = cache.scopes.entry(scope).or_default();
          let ordinal = scope.requested;
          scope.requested += 1;
-@@ -363,6 +463,7 @@ impl TaffyLayoutEngine {
+@@ -363,6 +496,7 @@ impl TaffyLayoutEngine {
          };
  
          cache.nodes[node_key(id)].frame = frame;
@@ -1789,7 +2968,7 @@ index 3eef310..b7375eb 100644
          id
      }
  
-@@ -481,19 +582,7 @@ impl TaffyLayoutEngine {
+@@ -481,19 +615,7 @@ impl TaffyLayoutEngine {
          }
  
          if !self.computed_layouts.insert(id) {
@@ -1810,7 +2989,7 @@ index 3eef310..b7375eb 100644
          }
  
          let scale_factor = window.scale_factor();
-@@ -509,71 +598,13 @@ impl TaffyLayoutEngine {
+@@ -509,71 +631,13 @@ impl TaffyLayoutEngine {
              transform(available_space.width),
              transform(available_space.height),
          );
@@ -1883,7 +3062,7 @@ index 3eef310..b7375eb 100644
                  },
              )
              .expect(EXPECT_MESSAGE);
-@@ -646,6 +677,76 @@ impl TaffyLayoutEngine {
+@@ -646,6 +710,76 @@ impl TaffyLayoutEngine {
      }
  }
  
@@ -2053,10 +3232,10 @@ index 0000000..bff91c2
 +    draw()
 +}
 diff --git a/gpui/src/view.rs b/gpui/src/view.rs
-index e840275..f3b0de4 100644
+index e840275..47a0692 100644
 --- a/gpui/src/view.rs
 +++ b/gpui/src/view.rs
-@@ -1,18 +1,18 @@
+@@ -1,18 +1,15 @@
  use crate::{
 -    AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
 -    Corners, Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId,
@@ -2065,38 +3244,33 @@ index e840275..f3b0de4 100644
 +    AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, Context, Element, ElementId,
 +    Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render,
 +    RenderOnce, Size, Style, StyleRefinement, WeakEntity,
-+};
-+use crate::{
-+    Empty, Window,
-+    kept::{Drawn, Over, Painted, Place},
  };
 -use crate::{Empty, Window};
++use crate::{Empty, Window, kept::Facts};
  use anyhow::Result;
- use gpui_util::collections::FxHashSet;
+-use gpui_util::collections::FxHashSet;
  use refineable::Refineable;
 -use std::mem;
  use std::{
      any::{TypeId, type_name},
      fmt,
 -    ops::Range,
++    rc::Rc,
  };
  
  /// A dynamically-typed view handle that can be downcast to a specific `Entity<V>`.
-@@ -313,24 +313,14 @@ impl<V: View> ViewElement<V> {
+@@ -313,22 +310,7 @@ impl<V: View> ViewElement<V> {
  }
  
  struct ViewElementState {
 -    prepaint_range: Range<PrepaintStateIndex>,
 -    paint_range: Range<PaintIndex>,
 -    cache_key: ViewElementCacheKey,
-+    record: crate::kept::RecordId,
-+    drawn: crate::kept::Drawn,
-+    over: Over,
-     /// The entities the view accessed while it was last drawn, in any phase,
-     /// restored when its prepaint is reused so the window stays subscribed.
-     accessed_entities: FxHashSet<EntityId>,
- }
- 
+-    /// The entities the view accessed while it was last drawn, in any phase,
+-    /// restored when its prepaint is reused so the window stays subscribed.
+-    accessed_entities: FxHashSet<EntityId>,
+-}
+-
 -struct ViewElementCacheKey {
 -    bounds: Bounds<Pixels>,
 -    content_mask: ContentMask<Pixels>,
@@ -2105,12 +3279,11 @@ index e840275..f3b0de4 100644
 -    opacity: f32,
 -    /// What was drawn under a paint scale is drawn again when the scale changes.
 -    paint_scale: crate::PaintScale,
--}
--
++    facts: Rc<Facts>,
+ }
+ 
  #[cfg(not(gpui_hot_reload))]
- #[inline]
- fn render_view<V: View>(view: V, window: &mut Window, cx: &mut App) -> AnyElement {
-@@ -538,58 +528,56 @@ fn prepaint_view(
+@@ -538,60 +520,20 @@ fn prepaint_view(
          window.with_element_state::<ViewElementState, _>(
              global_id.unwrap(),
              |element_state, window| {
@@ -2129,62 +3302,39 @@ index e840275..f3b0de4 100644
 -                    && element_state.cache_key.paint_scale == window.paint_scale()
 -                    && !window.dirty_views.contains(&entity_id)
 -                    && !window.refreshing
-+                let place = Place::of(bounds, window);
-+                if let Some(element_state) = element_state
-+                    && element_state.drawn.place == place
-+                    && !window.has_changed(entity_id, &element_state.accessed_entities)
-+                    && window.still(&element_state.drawn.reads)
-+                    && !window.has_changed_over(&element_state.over)
-+                    && window.has_record(element_state.record)
-+                    && !window.draws_whole()
-                 {
+-                {
 -                    let prepaint_start = window.prepaint_index();
 -                    window.reuse_prepaint(element_state.prepaint_range.clone());
-+                    window.keeping.counts.1 += 1;
-+                    window.prepaint_from_record(element_state.record);
-+                    window.keep_layout(&element_state.drawn.nodes);
-+                    window.has_read(&element_state.drawn.reads);
-                     cx.entities
-                         .extend_accessed(element_state.accessed_entities.iter().copied());
+-                    cx.entities
+-                        .extend_accessed(element_state.accessed_entities.iter().copied());
 -                    let prepaint_end = window.prepaint_index();
 -                    element_state.prepaint_range = prepaint_start..prepaint_end;
 -
-                     return (None, element_state);
+-                    return (None, element_state);
++                let facts = match element_state {
++                    Some(ViewElementState { facts }) => facts,
++                    None => Facts::new(Some(entity_id), window, cx),
++                };
++                if window.prepaint_cached(&facts, bounds, cx) {
++                    return (None, ViewElementState { facts });
                  }
- 
+-
 -                let refreshing = mem::replace(&mut window.refreshing, true);
 -                let prepaint_start = window.prepaint_index();
 -                let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
--                    let mut element = render(window, cx);
--                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
--                    element.prepaint_at(bounds.origin, window, cx);
--                    element
-+                window.keeping.counts.0 += 1;
-+                let (record, nodes) = (window.new_record(), window.layout_claims());
-+                let over = Over::default();
-+                let ((element, accessed_entities), reads) = window.reading(|window| {
-+                    cx.detect_accessed_entities(|cx| {
-+                        window.putting_over(&over, |window| {
-+                            window.prepaint_recorded(record, |window| {
-+                                let mut element = render(window, cx);
-+                                element.layout_as_root(
-+                                    Size::<AvailableSpace>::from(bounds.size),
-+                                    window,
-+                                    cx,
-+                                );
-+                                element.prepaint_at(bounds.origin, window, cx);
-+                                element
-+                            })
-+                        })
-+                    })
++                let element = window.prepaint_cached_anew(&facts, bounds, cx, |window, cx| {
+                     let mut element = render(window, cx);
+                     element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
+                     element.prepaint_at(bounds.origin, window, cx);
+                     element
                  });
- 
+-
 -                let prepaint_end = window.prepaint_index();
 -                window.refreshing = refreshing;
 -
-                 (
-                     Some(element),
-                     ViewElementState {
+-                (
+-                    Some(element),
+-                    ViewElementState {
 -                        accessed_entities,
 -                        prepaint_range: prepaint_start..prepaint_end,
 -                        paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -2195,61 +3345,47 @@ index e840275..f3b0de4 100644
 -                            text_style,
 -                            opacity,
 -                            paint_scale: window.paint_scale(),
-+                        record,
-+                        over,
-+                        drawn: Drawn {
-+                            place,
-+                            painted: Painted::default(),
-+                            reads,
-+                            nodes: window.layout_claims_from(nodes),
-                         },
-+                        accessed_entities,
-                     },
-                 )
+-                        },
+-                    },
+-                )
++                (Some(element), ViewElementState { facts })
              },
-@@ -627,31 +615,31 @@ fn paint_view(
+         )
+     })
+@@ -625,33 +567,15 @@ fn paint_view(
+             window.with_element_state::<ViewElementState, _>(
+                 global_id.unwrap(),
                  |element_state, window| {
-                     let mut element_state = element_state.unwrap();
- 
+-                    let mut element_state = element_state.unwrap();
+-
 -                    let paint_start = window.paint_index();
 -                    let opacity = window.element_opacity();
 -
++                    let element_state: ViewElementState = element_state.unwrap();
                      // Prepaint can only predict the opacity paint applies: an ancestor's
                      // hover or drag-over style depends on this frame's hit test, which
 -                    // isn't known until prepaint finishes. The key records what was
 -                    // actually painted, and output replayed under a different opacity is
 -                    // redrawn on the next frame.
-+                    // isn't known until prepaint finishes, and neither is what the pointer
-+                    // is over. Output replayed under another is redrawn before it shows.
-+                    let painted = window.painted_by();
-                     if let Some(element) = element {
+-                    if let Some(element) = element {
 -                        let refreshing = mem::replace(&mut window.refreshing, true);
 -                        let ((), accessed_entities) =
 -                            cx.detect_accessed_entities(|cx| element.paint(window, cx));
-+                        let (((), accessed_entities), reads) = window.reading(|window| {
-+                            cx.detect_accessed_entities(|cx| {
-+                                window.paint_recorded(element_state.record, |window| {
-+                                    element.paint(window, cx);
-+                                });
-+                            })
-+                        });
-                         element_state.accessed_entities.extend(accessed_entities);
+-                        element_state.accessed_entities.extend(accessed_entities);
 -                        window.refreshing = refreshing;
 -                        element_state.cache_key.opacity = opacity;
-+                        element_state.drawn.painted = painted;
-+                        element_state.drawn.reads.add(&reads);
-                     } else {
+-                    } else {
 -                        window.reuse_paint(element_state.paint_range.clone());
 -                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
 -                            window.request_animation_frame();
-+                        window.paint_from_record(element_state.record);
-+                        if element_state.drawn.painted != painted
-+                            || !window.hovers_as(&element_state.drawn.reads, &element_state.over)
-+                        {
-+                            window.draw_again(entity_id);
-                         }
+-                        }
++                    // isn't known until prepaint finishes, and neither is what the pointer
++                    // is over. Output replayed under another is redrawn before it shows.
++                    match element {
++                        Some(element) => window.paint_part(&element_state.facts, element, cx),
++                        None => window.paint_from_record(&element_state.facts, cx),
                      }
- 
+-
 -                    let paint_end = window.paint_index();
 -                    element_state.paint_range = paint_start..paint_end;
 -
@@ -2257,7 +3393,7 @@ index e840275..f3b0de4 100644
                  },
              )
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 4e3dc77..dd6733c 100644
+index 4e3dc77..ce15498 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -279,6 +279,11 @@ impl WindowInvalidator {
@@ -2320,18 +3456,31 @@ index 4e3dc77..dd6733c 100644
              return false;
          }
          self.hit_test(window)
-@@ -1067,6 +1076,8 @@ pub(crate) struct DeferredDraw {
-     /// The entities the deferred element accessed while it was last drawn, in
-     /// any phase, restored when its prepaint is reused.
-     accessed_entities: FxHashSet<EntityId>,
-+    /// The parts kept from frame to frame it was put over the window from (`kept.rs`).
-+    over: SmallVec<[crate::kept::Over; 2]>,
+@@ -1064,24 +1073,27 @@ pub(crate) struct DeferredDraw {
+     absolute_offset: Point<Pixels>,
+     prepaint_range: Range<PrepaintStateIndex>,
+     paint_range: Range<PaintIndex>,
+-    /// The entities the deferred element accessed while it was last drawn, in
+-    /// any phase, restored when its prepaint is reused.
+-    accessed_entities: FxHashSet<EntityId>,
++    /// The part kept from frame to frame it was put over the window from, if any, whose reads are its own (`kept.rs`).
++    part: Option<Rc<crate::kept::Facts>>,
  }
  
  pub(crate) struct Frame {
-@@ -1082,6 +1093,10 @@ pub(crate) struct Frame {
+     pub(crate) focus: Option<FocusId>,
+     pub(crate) window_active: bool,
+     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
+-    accessed_element_states: Vec<(GlobalElementId, TypeId)>,
++    pub(crate) accessed_element_states: Vec<(GlobalElementId, TypeId)>,
+     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
+     pub(crate) dispatch_tree: DispatchTree,
+     pub(crate) scene: Scene,
+     pub(crate) hitboxes: Vec<Hitbox>,
+     pub(crate) stacked_hitboxes: crate::stacking::StackedHitboxes,
      /// Whether a stack was started whose own box hasn't been drawn yet ([`Window::stack_content`]).
-     stack_opened: bool,
+-    stack_opened: bool,
++    pub(crate) stack_opened: bool,
      pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
 +    /// Where each part that can be drawn from this frame is in it (`kept.rs`).
 +    pub(crate) records: crate::kept::Records,
@@ -2340,7 +3489,7 @@ index 4e3dc77..dd6733c 100644
      pub(crate) deferred_draws: Vec<DeferredDraw>,
      pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
      pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
-@@ -1098,7 +1113,7 @@ pub(crate) struct Frame {
+@@ -1098,7 +1110,7 @@ pub(crate) struct Frame {
      pub(crate) tab_stops: TabStopMap,
  }
  
@@ -2349,12 +3498,12 @@ index 4e3dc77..dd6733c 100644
  pub(crate) struct PrepaintStateIndex {
      hitboxes_index: usize,
      hitbox_marks_index: usize,
-@@ -1107,9 +1122,35 @@ pub(crate) struct PrepaintStateIndex {
+@@ -1107,9 +1119,35 @@ pub(crate) struct PrepaintStateIndex {
      dispatch_tree_index: usize,
      accessed_element_states_index: usize,
      line_layout_index: LineLayoutIndex,
 +    pub(crate) records_index: usize,
-+    a11y_index: usize,
++    pub(crate) a11y_index: usize,
  }
  
 -#[derive(Clone, Default)]
@@ -2386,7 +3535,7 @@ index 4e3dc77..dd6733c 100644
  pub(crate) struct PaintIndex {
      scene_index: usize,
      #[cfg(any(test, feature = "test-support"))]
-@@ -1121,6 +1162,39 @@ pub(crate) struct PaintIndex {
+@@ -1121,6 +1159,39 @@ pub(crate) struct PaintIndex {
      tab_handle_index: usize,
      line_layout_index: LineLayoutIndex,
      painted_images_index: usize,
@@ -2426,7 +3575,7 @@ index 4e3dc77..dd6733c 100644
  }
  
  impl Frame {
-@@ -1143,6 +1217,8 @@ impl Frame {
+@@ -1143,6 +1214,8 @@ impl Frame {
              stacked_hitboxes: Default::default(),
              stack_opened: false,
              window_control_hitboxes: Vec::new(),
@@ -2435,7 +3584,7 @@ index 4e3dc77..dd6733c 100644
              deferred_draws: Vec::new(),
              input_handlers: Vec::new(),
              tooltip_requests: Vec::new(),
-@@ -1177,6 +1253,7 @@ impl Frame {
+@@ -1177,6 +1250,7 @@ impl Frame {
          self.stacked_hitboxes.clear();
          self.stack_opened = false;
          self.window_control_hitboxes.clear();
@@ -2443,7 +3592,7 @@ index 4e3dc77..dd6733c 100644
          self.deferred_draws.clear();
          self.tab_stops.clear();
          self.focus = None;
-@@ -1486,7 +1563,7 @@ impl WindowImageAtlasCache {
+@@ -1486,7 +1560,7 @@ impl WindowImageAtlasCache {
  }
  
  #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
@@ -2452,7 +3601,16 @@ index 4e3dc77..dd6733c 100644
      Mouse,
      Keyboard,
      Touch,
-@@ -1625,6 +1702,8 @@ pub struct Window {
+@@ -1581,7 +1655,7 @@ pub struct Window {
+     /// a given rem size.
+     rem_size_override_stack: SmallVec<[Pixels; 8]>,
+     pub(crate) viewport_size: Size<Pixels>,
+-    layout_engine: Option<TaffyLayoutEngine>,
++    pub(crate) layout_engine: Option<TaffyLayoutEngine>,
+     pub(crate) root: Option<AnyView>,
+     pub(crate) element_id_stack: ElementIdStack,
+     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
+@@ -1625,6 +1699,8 @@ pub struct Window {
      pub(crate) tooltip_bounds: Option<TooltipBounds>,
      pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
      pub(crate) dirty_views: FxHashSet<EntityId>,
@@ -2461,7 +3619,7 @@ index 4e3dc77..dd6733c 100644
      focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
      pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
      focus_lost_path: SmallVec<[FocusId; 8]>,
-@@ -1654,7 +1733,7 @@ pub struct Window {
+@@ -1654,7 +1730,7 @@ pub struct Window {
      pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
      #[cfg(feature = "profiler")]
      pub(crate) window_profiler: profiler::WindowProfiler,
@@ -2470,7 +3628,7 @@ index 4e3dc77..dd6733c 100644
      touch_gestures: TouchGestureRecognizer,
      touch_prediction_enabled: bool,
      long_press_timer: Option<Task<()>>,
-@@ -2357,7 +2436,7 @@ impl Window {
+@@ -2357,7 +2433,7 @@ impl Window {
                  .spawn(async move {
                      while activation_receiver.recv().await.is_ok() {
                          handle
@@ -2479,7 +3637,7 @@ index 4e3dc77..dd6733c 100644
                              .with_context(|| {
                                  format!(
                                      "handling accessibility activation for window {:?}",
-@@ -2374,7 +2453,7 @@ impl Window {
+@@ -2374,7 +2450,7 @@ impl Window {
                  .spawn(async move {
                      while deactivation_receiver.recv().await.is_ok() {
                          handle
@@ -2488,7 +3646,7 @@ index 4e3dc77..dd6733c 100644
                              .with_context(|| {
                                  format!(
                                      "handling accessibility deactivation for window {:?}",
-@@ -2605,7 +2684,7 @@ impl Window {
+@@ -2605,7 +2681,7 @@ impl Window {
                                  if force_render {
                                      // Bypass cached view reuse so we don't replay stale
                                      // atlas tile references after a GPU device recovery.
@@ -2497,7 +3655,7 @@ index 4e3dc77..dd6733c 100644
                                  }
                                  let arena_clear_needed = window.draw(cx);
                                  window.advance_scene_animations(cx);
-@@ -2675,7 +2754,7 @@ impl Window {
+@@ -2675,7 +2751,7 @@ impl Window {
              let mut cx = cx.to_async();
              move || {
                  handle
@@ -2506,7 +3664,7 @@ index 4e3dc77..dd6733c 100644
                      .with_context(|| {
                          format!(
                              "handling visual viewport change for window {:?}",
-@@ -2689,7 +2768,7 @@ impl Window {
+@@ -2689,7 +2765,7 @@ impl Window {
              let mut cx = cx.to_async();
              move |_| {
                  handle
@@ -2515,7 +3673,7 @@ index 4e3dc77..dd6733c 100644
                      .with_context(|| {
                          format!("handling insets change for window {:?}", handle.window_id())
                      })
-@@ -2771,7 +2850,7 @@ impl Window {
+@@ -2771,7 +2847,7 @@ impl Window {
                              .retain(|callback| callback(window, cx));
  
                          window.bounds_changed(cx);
@@ -2524,7 +3682,7 @@ index 4e3dc77..dd6733c 100644
  
                          SystemWindowTabController::update_last_active(cx, window.handle.id);
                      })
-@@ -2806,7 +2885,7 @@ impl Window {
+@@ -2806,7 +2882,7 @@ impl Window {
                  handle
                      .update(&mut cx, |_, window, _| {
                          window.hovered.set(active);
@@ -2533,7 +3691,7 @@ index 4e3dc77..dd6733c 100644
                      })
                      .with_context(|| {
                          format!(
-@@ -3010,6 +3089,7 @@ impl Window {
+@@ -3010,6 +3086,7 @@ impl Window {
              next_tooltip_id: TooltipId::default(),
              tooltip_bounds: None,
              dirty_views: FxHashSet::default(),
@@ -2541,7 +3699,7 @@ index 4e3dc77..dd6733c 100644
              focus_listeners: SingleSubscriberSet::new(),
              focus_lost_listeners: SingleSubscriberSet::new(),
              focus_lost_path: SmallVec::new(),
-@@ -3258,7 +3338,7 @@ impl Window {
+@@ -3258,7 +3335,7 @@ impl Window {
      {
          let view = cx.new(|cx| build_view(self, cx));
          self.root = Some(view.clone().into());
@@ -2550,7 +3708,7 @@ index 4e3dc77..dd6733c 100644
          view
      }
  
-@@ -3277,14 +3357,46 @@ impl Window {
+@@ -3277,14 +3354,46 @@ impl Window {
          self.handle
      }
  
@@ -2598,7 +3756,7 @@ index 4e3dc77..dd6733c 100644
      /// Close this window.
      pub fn remove_window(&mut self) {
          self.removed = true;
-@@ -3319,7 +3431,7 @@ impl Window {
+@@ -3319,7 +3428,7 @@ impl Window {
          self.focus_generation = self.focus_generation.wrapping_add(1);
          self.clear_pending_keystrokes(cx);
  
@@ -2607,7 +3765,7 @@ index 4e3dc77..dd6733c 100644
      }
  
      /// Remove focus from all elements within this context's window.
-@@ -3335,7 +3447,7 @@ impl Window {
+@@ -3335,7 +3444,7 @@ impl Window {
          }
          self.focus = None;
          self.sync_native_view_focus();
@@ -2616,7 +3774,7 @@ index 4e3dc77..dd6733c 100644
      }
  
      /// Blur the window and don't allow anything in it to be focused again.
-@@ -3758,7 +3870,7 @@ impl Window {
+@@ -3758,7 +3867,7 @@ impl Window {
          cx.sync_window_update_display(self);
          self.mouse_position = self.platform_window.mouse_position();
  
@@ -2625,7 +3783,7 @@ index 4e3dc77..dd6733c 100644
  
          self.bounds_observers
              .clone()
-@@ -4147,7 +4259,7 @@ impl Window {
+@@ -4147,7 +4256,7 @@ impl Window {
                  layout_engine.clear_layout_cache();
              }
          }
@@ -2634,7 +3792,7 @@ index 4e3dc77..dd6733c 100644
      }
  
      /// The size of an em for the base font of the application. Adjusting this value allows the
-@@ -4547,12 +4659,12 @@ impl Window {
+@@ -4547,12 +4656,12 @@ impl Window {
      /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
      /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
      pub fn last_input_was_keyboard(&self) -> bool {
@@ -2649,7 +3807,7 @@ index 4e3dc77..dd6733c 100644
      }
  
      /// The current state of the keyboard's capslock
-@@ -4562,8 +4674,33 @@ impl Window {
+@@ -4562,8 +4671,40 @@ impl Window {
  
      /// Produces a new frame and assigns it to `rendered_frame`. To actually show
      /// the contents of the new [`Scene`], use [`Self::present`].
@@ -2658,17 +3816,24 @@ index 4e3dc77..dd6733c 100644
 +    /// A part drawn from the last frame that turns out, once the frame is laid out, to be under the pointer now or not to be
 +    /// any more, or painted through something else, is drawn anew in a frame drawn at once in its place (`kept.rs`).
      pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
-+        let drawn = self.draw_frame(cx);
-+        let again = self.take_drawn_again();
-+        if again.is_empty() {
-+            return drawn;
++        let mut drawn = self.draw_frame(cx);
++        // What is in a part drawn anew can be painted through something else in turn: seldom more than once.
++        for _ in 0..4 {
++            let again = self.take_drawn_again();
++            let unsound = mem::take(&mut self.keeping.unsound);
++            if again.is_empty() && !unsound {
++                return drawn;
++            }
++            drawn.clear(cx);
++            if unsound {
++                self.refresh_whole();
++            }
++            for view in again {
++                self.invalidator.dirty_view(view);
++            }
++            drawn = self.draw_frame(cx);
 +        }
-+        drawn.clear(cx);
-+        for view in again {
-+            self.invalidator.dirty_view(view);
-+        }
-+        let drawn = self.draw_frame(cx);
-+        // Said again, it moves by itself: the next frame has it.
++        // Said still, it moves by itself: the next frame has it.
 +        for view in self.take_drawn_again() {
 +            self.on_next_frame(move |_, cx| cx.notify(view));
 +        }
@@ -2684,7 +3849,7 @@ index 4e3dc77..dd6733c 100644
          // Drain every draw in profiler builds so a previous frame's
          // first-invalidation timestamp can't be attributed to this one.
          #[cfg(feature = "profiler")]
-@@ -4576,7 +4713,7 @@ impl Window {
+@@ -4576,7 +4717,7 @@ impl Window {
          let arena_scope = ElementArenaScope::enter(&cx.element_arena);
  
          if self.platform_window.prepare_frame() {
@@ -2693,7 +3858,7 @@ index 4e3dc77..dd6733c 100644
          }
          self.invalidate_entities();
          cx.entities.clear_accessed();
-@@ -4588,7 +4725,7 @@ impl Window {
+@@ -4588,7 +4729,7 @@ impl Window {
              let now = crate::ScrollbarLook::of(&scrollbars, cx);
              if now != look {
                  cx.scrollbars = Some((scrollbars, now));
@@ -2702,16 +3867,15 @@ index 4e3dc77..dd6733c 100644
              }
          }
  
-@@ -4640,6 +4777,8 @@ impl Window {
+@@ -4640,6 +4781,7 @@ impl Window {
              }
          }
          self.dirty_views.clear();
-+        self.keeping.notified.clear();
-+        self.keeping.spent.clear();
++        self.keeping.finish();
          self.next_frame.window_active = self.active.get();
  
          // Register requested input handler with the platform window.
-@@ -4736,7 +4875,7 @@ impl Window {
+@@ -4736,7 +4878,7 @@ impl Window {
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
          if self.focus != focus_before_listeners {
@@ -2720,7 +3884,7 @@ index 4e3dc77..dd6733c 100644
          }
          self.needs_present.set(true);
  
-@@ -4771,6 +4910,7 @@ impl Window {
+@@ -4771,6 +4913,7 @@ impl Window {
          let mut views = self.invalidator.take_views();
          for entity in views.drain() {
              self.mark_view_dirty(entity);
@@ -2728,7 +3892,7 @@ index 4e3dc77..dd6733c 100644
          }
          self.invalidator.replace_views(views);
      }
-@@ -4826,7 +4966,7 @@ impl Window {
+@@ -4826,7 +4969,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn set_debug_frame_overlay_mode(&mut self, mode: DebugFrameOverlayMode) {
          self.debug_frame_overlay.set_mode(mode);
@@ -2737,7 +3901,7 @@ index 4e3dc77..dd6733c 100644
      }
  
      /// Advances the debug frame overlay through its hidden, frame-time-only,
-@@ -4841,7 +4981,7 @@ impl Window {
+@@ -4841,7 +4984,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn reset_debug_frame_overlay_stats(&mut self) {
          self.debug_frame_overlay.reset_stats();
@@ -2746,7 +3910,7 @@ index 4e3dc77..dd6733c 100644
      }
  
      fn draw_roots(&mut self, cx: &mut App) {
-@@ -4851,7 +4991,15 @@ impl Window {
+@@ -4851,7 +4994,15 @@ impl Window {
          self.a11y.sync_active_flag();
          if self.a11y.is_active() {
              self.a11y.begin_frame();
@@ -2762,7 +3926,7 @@ index 4e3dc77..dd6733c 100644
  
          let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
          let root_size = {
-@@ -4877,10 +5025,12 @@ impl Window {
+@@ -4877,10 +5028,12 @@ impl Window {
          let scale_factor = self.scale_factor();
          #[cfg(feature = "profiler")]
          let request_layout_start = Instant::now();
@@ -2775,7 +3939,7 @@ index 4e3dc77..dd6733c 100644
          self.layout_engine
              .as_mut()
              .unwrap()
-@@ -4925,6 +5075,7 @@ impl Window {
+@@ -4925,6 +5078,7 @@ impl Window {
          #[cfg(feature = "profiler")]
          let paint_start = Instant::now();
          self.invalidator.set_phase(DrawPhase::Paint);
@@ -2783,7 +3947,7 @@ index 4e3dc77..dd6733c 100644
          self.with_stacking(0, |window| root_element.paint(window, cx));
  
          #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -4942,6 +5093,7 @@ impl Window {
+@@ -4942,6 +5096,7 @@ impl Window {
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector_hitbox(cx);
@@ -2791,7 +3955,19 @@ index 4e3dc77..dd6733c 100644
  
          #[cfg(feature = "profiler")]
          self.window_profiler
-@@ -4968,6 +5120,7 @@ impl Window {
+@@ -4956,7 +5111,10 @@ impl Window {
+         self.a11y.sync_active_flag();
+         let a11y_active_end_of_frame = self.a11y.is_active();
+ 
+-        let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
++        let should_send_a11y_update = a11y_active_start_of_frame
++            && a11y_active_end_of_frame
++            // A tree that isn't true isn't sent: the frame is drawn whole in its place.
++            && !self.keeping.unsound;
+ 
+         if a11y_active_start_of_frame {
+             // Harvest frame metadata for the debug dump while the live window
+@@ -4968,6 +5126,7 @@ impl Window {
              };
              // clear the builder state regardless
              let tree_update = self.a11y.end_frame(frame_info);
@@ -2799,80 +3975,65 @@ index 4e3dc77..dd6733c 100644
  
              if should_send_a11y_update {
                  log::debug!(
-@@ -5099,17 +5252,31 @@ impl Window {
+@@ -5099,8 +5258,11 @@ impl Window {
                  if let Some(mut element) = element {
                      let content_mask =
                          self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
 -                    let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
 -                        self.with_rendered_view(current_view, |window| {
--                            window.with_rem_size(Some(rem_size), |window| {
--                                window.with_absolute_element_offset(absolute_offset, |window| {
--                                    window.with_content_mask(content_mask, |window| {
--                                        element.prepaint(window, cx);
--                                    });
-+                    let over = self.next_frame.deferred_draws[deferred_draw_ix]
-+                        .over
++                    let part = self.next_frame.deferred_draws[deferred_draw_ix]
++                        .part
 +                        .clone();
-+                    // What it puts over the window in turn is theirs too.
-+                    let nested = self.keeping.put_from(over.clone());
-+                    let (((), accessed_entities), reads) = self.reading(|window| {
-+                        cx.detect_accessed_entities(|cx| {
-+                            window.with_rendered_view(current_view, |window| {
-+                                window.with_rem_size(Some(rem_size), |window| {
-+                                    window.with_absolute_element_offset(
-+                                        absolute_offset,
-+                                        |window| {
-+                                            window.with_content_mask(content_mask, |window| {
-+                                                element.prepaint(window, cx);
-+                                            });
-+                                        },
-+                                    );
-                                 });
++                    self.drawing_over(part.as_ref(), cx, |window, cx| {
++                        window.with_rendered_view(current_view, |window| {
+                             window.with_rem_size(Some(rem_size), |window| {
+                                 window.with_absolute_element_offset(absolute_offset, |window| {
+                                     window.with_content_mask(content_mask, |window| {
+@@ -5110,17 +5272,9 @@ impl Window {
                              });
--                        });
-+                        })
+                         });
                      });
-+                    self.keeping.put_from(nested);
-+                    for over in &over {
-+                        over.add(&accessed_entities, &reads);
-+                    }
-                     self.next_frame.deferred_draws[deferred_draw_ix].accessed_entities =
-                         accessed_entities;
+-                    self.next_frame.deferred_draws[deferred_draw_ix].accessed_entities =
+-                        accessed_entities;
                      self.next_frame.deferred_draws[deferred_draw_ix].element = Some(element);
-@@ -5157,18 +5324,25 @@ impl Window {
+                 } else {
+-                    cx.entities.extend_accessed(
+-                        self.next_frame.deferred_draws[deferred_draw_ix]
+-                            .accessed_entities
+-                            .iter()
+-                            .copied(),
+-                    );
+-                    self.reuse_prepaint(prepaint_range);
++                    self.reuse_prepaint(prepaint_range, cx);
+                 }
+                 let prepaint_end = self.prepaint_index();
+                 self.end_stack();
+@@ -5157,8 +5311,9 @@ impl Window {
              let paint_start = self.paint_index();
              let content_mask = deferred_draw.content_mask;
              if let Some(element) = deferred_draw.element.as_mut() {
 -                let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
 -                    self.with_rendered_view(deferred_draw.current_view, |window| {
--                        window.with_content_mask(content_mask, |window| {
--                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
--                                element.paint(window, cx);
--                            });
-+                let (((), accessed_entities), reads) = self.reading(|window| {
-+                    cx.detect_accessed_entities(|cx| {
-+                        window.with_rendered_view(deferred_draw.current_view, |window| {
-+                            window.with_content_mask(content_mask, |window| {
-+                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-+                                    element.paint(window, cx);
-+                                });
-+                            })
++                let part = deferred_draw.part.clone();
++                self.drawing_over(part.as_ref(), cx, |window, cx| {
++                    window.with_rendered_view(deferred_draw.current_view, |window| {
+                         window.with_content_mask(content_mask, |window| {
+                             window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                                 element.paint(window, cx);
+@@ -5166,9 +5321,10 @@ impl Window {
                          })
                      })
                  });
-+                for over in &deferred_draw.over {
-+                    over.add(&accessed_entities, &reads);
-+                }
-                 deferred_draw.accessed_entities.extend(accessed_entities);
+-                deferred_draw.accessed_entities.extend(accessed_entities);
              } else {
 -                self.reuse_paint(deferred_draw.paint_range.clone());
 +                let records = deferred_draw.prepaint_range.start.records_index
 +                    ..deferred_draw.prepaint_range.end.records_index;
-+                self.reuse_paint(deferred_draw.paint_range.clone(), records);
++                self.reuse_paint(deferred_draw.paint_range.clone(), records, cx);
              }
              let paint_end = self.paint_index();
              self.end_stack();
-@@ -5194,10 +5368,21 @@ impl Window {
+@@ -5194,10 +5350,19 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -2881,60 +4042,62 @@ index 4e3dc77..dd6733c 100644
          }
      }
  
-     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
-+        let began = self.prepaint_index();
+-    pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
++    /// Prepaints `range` of the last frame as it was, but for the records of the parts in it.
++    pub(crate) fn copy_prepaint(
++        &mut self,
++        range: Range<PrepaintStateIndex>,
++        copying: &mut crate::kept::Copying,
++    ) {
 +        self.a11y
 +            .replay(range.start.a11y_index..range.end.a11y_index, self.focus);
-+        self.next_frame.records.copy(
-+            &self.rendered_frame.records,
-+            range.start.records_index..range.end.records_index,
-+            &range.start,
-+            &began,
-+        );
          let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
          self.next_frame.stacked_hitboxes.marks.extend(
              self.rendered_frame.stacked_hitboxes.marks
-@@ -5252,8 +5437,81 @@ impl Window {
+@@ -5229,11 +5394,13 @@ impl Window {
+             range.start.dispatch_tree_index..range.end.dispatch_tree_index,
+             &mut self.rendered_frame.dispatch_tree,
+             self.focus,
++            &mut copying.open,
+         );
+ 
+         if reused_subtree.contains_focus() {
+             self.next_frame.focus = self.focus;
+         }
++        copying.subtrees.push(reused_subtree);
+ 
+         self.next_frame.deferred_draws.extend(
+             self.rendered_frame.deferred_draws
+@@ -5241,7 +5408,7 @@ impl Window {
+                 .iter()
+                 .map(|deferred_draw| DeferredDraw {
+                     current_view: deferred_draw.current_view,
+-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
++                    parent_node: copying.node(deferred_draw.parent_node),
+                     element_id_stack: deferred_draw.element_id_stack.clone(),
+                     text_style_stack: deferred_draw.text_style_stack.clone(),
+                     content_mask: deferred_draw.content_mask,
+@@ -5251,11 +5418,60 @@ impl Window {
+                     absolute_offset: deferred_draw.absolute_offset,
                      prepaint_range: deferred_draw.prepaint_range.clone(),
                      paint_range: deferred_draw.paint_range.clone(),
-                     accessed_entities: deferred_draw.accessed_entities.clone(),
-+                    over: deferred_draw.over.clone(),
+-                    accessed_entities: deferred_draw.accessed_entities.clone(),
++                    part: deferred_draw.part.clone(),
                  }),
          );
-+        // Not the stretch it is a copy of, it isn't known where in it each part is.
-+        if range.end.moved(&range.start, &began) != self.prepaint_index() {
-+            debug_assert!(false, "a frame's stretch was copied in part");
-+            let copied = began.records_index..self.next_frame.records.len();
-+            self.next_frame.records.lose(copied);
-+        }
-+    }
-+
+     }
+ 
 +    /// The layout nodes asked for so far this frame: a place among them, for [`Self::layout_claims_from`].
 +    pub(crate) fn layout_claims(&self) -> usize {
 +        (self.layout_engine.as_ref()).map_or(0, |engine| engine.claims.len())
 +    }
 +
-+    /// The layout nodes asked for since `from`.
-+    pub(crate) fn layout_claims_from(&self, from: usize) -> Rc<[crate::kept::LayoutClaim]> {
-+        (self.layout_engine.as_ref())
-+            .map_or_else(|| Rc::from([]), |engine| engine.claims[from..].into())
-+    }
-+
-+    /// Keeps the layout nodes `nodes`, as they were laid out: false, with none kept, where one is gone.
-+    pub(crate) fn keep_layout(&mut self, nodes: &[crate::kept::LayoutClaim]) -> bool {
-+        (self.layout_engine.as_mut()).is_some_and(|engine| engine.keep(nodes))
-+    }
-+
-+    /// Lets go of nodes kept this frame, for what they are of to ask for them again.
-+    pub(crate) fn let_go_of_layout(&mut self, nodes: &[crate::kept::LayoutClaim]) {
-+        if let Some(engine) = self.layout_engine.as_mut() {
-+            engine.let_go(nodes);
-+        }
-+    }
-+
-+    /// What `id` was laid out with, for [`Self::lay_out_in_place`].
-+    pub(crate) fn laid_out_with(&self, id: LayoutId) -> Option<taffy::LayoutInput> {
-+        (self.layout_engine.as_ref()).and_then(|engine| engine.laid_out_with(id))
++    /// Takes the layout nodes asked for since `from`, which are no concern of what is around what asked for them.
++    pub(crate) fn take_layout_claims(&mut self, from: usize) -> Rc<[crate::kept::LayoutClaim]> {
++        (self.layout_engine.as_mut()).map_or_else(
++            || Rc::from([]),
++            |engine| engine.claims.drain(from..).collect(),
++        )
 +    }
 +
 +    /// Lays out `now` where `was`, kept this frame, was laid out, with what it was.
@@ -2951,32 +4114,32 @@ index 4e3dc77..dd6733c 100644
 +        }
 +    }
 +
-+    /// The element states read so far this frame: a place among them, for [`Self::element_states_from`].
-+    pub(crate) fn element_states_read(&self) -> usize {
-+        self.next_frame.accessed_element_states.len()
++    /// How opaque what is drawn now is, as it is laid out and as it is painted.
++    pub(crate) fn opacities(&self) -> (f32, f32) {
++        (self.element_opacity, self.painted_opacity)
 +    }
 +
-+    pub(crate) fn element_states_from(&self, from: usize) -> Rc<[(GlobalElementId, TypeId)]> {
-+        self.next_frame.accessed_element_states[from..].into()
-+    }
-+
-+    /// Keeps the element states `states` for another frame.
-+    pub(crate) fn keep_element_states(&mut self, states: &[(GlobalElementId, TypeId)]) {
-+        self.next_frame
-+            .accessed_element_states
-+            .extend_from_slice(states);
-+    }
-+
-+    /// How opaque what is drawn now is, as it is laid out and as it is painted, each by its bits.
-+    pub(crate) fn opacity_bits(&self) -> (u32, u32) {
++    /// Has what is drawn from now on be so opaque; how opaque it was.
++    pub(crate) fn set_opacities(&mut self, (element, painted): (f32, f32)) -> (f32, f32) {
 +        (
-+            self.element_opacity.to_bits(),
-+            self.painted_opacity.to_bits(),
++            mem::replace(&mut self.element_opacity, element),
++            mem::replace(&mut self.painted_opacity, painted),
 +        )
-     }
- 
++    }
++
++    /// How the glyphs and SVGs painted now are rotated.
++    pub(crate) fn rotation(&self) -> TransformationMatrix {
++        self.sprite_rotation
++    }
++
++    pub(crate) fn set_rotation(&mut self, rotation: TransformationMatrix) -> TransformationMatrix {
++        mem::replace(&mut self.sprite_rotation, rotation)
++    }
++
      pub(crate) fn paint_index(&self) -> PaintIndex {
-@@ -5268,10 +5526,22 @@ impl Window {
+         PaintIndex {
+             scene_index: self.next_frame.scene.len(),
+@@ -5268,10 +5484,22 @@ impl Window {
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
              painted_images_index: self.next_frame.painted_images.len(),
@@ -2986,8 +4149,8 @@ index 4e3dc77..dd6733c 100644
      }
  
 -    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
-+    /// Paints again what the last frame painted in `range`, which holds the parts whose records are `records` of this one's.
-+    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, records: Range<usize>) {
++    /// Paints again what the last frame painted in `range`: whether that is all of it.
++    pub(crate) fn copy_paint(&mut self, range: Range<PaintIndex>) -> bool {
 +        let began = self.paint_index();
 +        self.a11y
 +            .replay_actions(range.start.a11y_actions_index..range.end.a11y_actions_index);
@@ -3000,22 +4163,15 @@ index 4e3dc77..dd6733c 100644
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5319,6 +5589,14 @@ impl Window {
+@@ -5319,6 +5547,7 @@ impl Window {
              &self.rendered_frame.painted_images
                  [range.start.painted_images_index..range.end.painted_images_index],
          );
-+        if range.end.moved(&range.start, &began) == self.paint_index() {
-+            self.next_frame
-+                .records
-+                .painted(records, &range.start, &began);
-+        } else {
-+            // Not the stretch it is a copy of: each part in it is drawn anew the next time.
-+            self.next_frame.records.lose(records);
-+        }
++        range.end.moved(&range.start, &began) == self.paint_index()
      }
  
      /// Push a text style onto the stack, and call a function with that style active.
-@@ -5821,6 +6099,9 @@ impl Window {
+@@ -5821,6 +6050,9 @@ impl Window {
                  .accessed_element_states
                  .truncate(index.accessed_element_states_index);
              self.text_system.truncate_layouts(index.line_layout_index);
@@ -3025,15 +4181,16 @@ index 4e3dc77..dd6733c 100644
          }
          result
      }
-@@ -6093,6 +6374,7 @@ impl Window {
+@@ -6092,7 +6324,7 @@ impl Window {
+             absolute_offset,
              prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
              paint_range: PaintIndex::default()..PaintIndex::default(),
-             accessed_entities: FxHashSet::default(),
-+            over: self.puts_over(),
+-            accessed_entities: FxHashSet::default(),
++            part: self.open_part(),
          });
      }
  
-@@ -7546,7 +7828,7 @@ impl Window {
+@@ -7546,7 +7778,7 @@ impl Window {
              _ => self.last_input_modality,
          };
          if self.last_input_modality != old_modality {
@@ -3042,7 +4199,7 @@ index 4e3dc77..dd6733c 100644
          }
  
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -7637,12 +7919,12 @@ impl Window {
+@@ -7637,12 +7869,12 @@ impl Window {
                      if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                          cx.active_drag.take();
                      }
@@ -3057,7 +4214,7 @@ index 4e3dc77..dd6733c 100644
                      PlatformInput::FileDrop(FileDropEvent::Ended)
                  }
              },
-@@ -7731,7 +8013,7 @@ impl Window {
+@@ -7731,7 +7963,7 @@ impl Window {
          if self.platform_window.start_external_drag(&payload)
              && cx.hand_active_drag_to_platform(self.handle.window_id())
          {
@@ -3066,7 +4223,7 @@ index 4e3dc77..dd6733c 100644
          }
      }
  
-@@ -7895,6 +8177,7 @@ impl Window {
+@@ -7895,6 +8127,7 @@ impl Window {
          // special purposes, such as detecting events outside of a given Bounds.
          for listener in &mut mouse_listeners {
              let listener = listener.as_mut().unwrap();
@@ -3074,7 +4231,7 @@ index 4e3dc77..dd6733c 100644
              listener(event, DispatchPhase::Capture, self, cx);
              if !cx.propagate_event {
                  break;
-@@ -7905,6 +8188,7 @@ impl Window {
+@@ -7905,6 +8138,7 @@ impl Window {
          if cx.propagate_event {
              for listener in mouse_listeners.iter_mut().rev() {
                  let listener = listener.as_mut().unwrap();
@@ -3082,7 +4239,7 @@ index 4e3dc77..dd6733c 100644
                  listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      break;
-@@ -7918,12 +8202,12 @@ impl Window {
+@@ -7918,12 +8152,12 @@ impl Window {
              if event.is::<MouseMoveEvent>() {
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
@@ -3097,7 +4254,7 @@ index 4e3dc77..dd6733c 100644
              }
          }
  
-@@ -8232,6 +8516,7 @@ impl Window {
+@@ -8232,6 +8466,7 @@ impl Window {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
  
              for key_listener in node.key_listeners.clone() {
@@ -3105,7 +4262,7 @@ index 4e3dc77..dd6733c 100644
                  key_listener(event, DispatchPhase::Capture, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8244,6 +8529,7 @@ impl Window {
+@@ -8244,6 +8479,7 @@ impl Window {
              // Handle low level key events
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for key_listener in node.key_listeners.clone() {
@@ -3113,7 +4270,7 @@ index 4e3dc77..dd6733c 100644
                  key_listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8264,6 +8550,7 @@ impl Window {
+@@ -8264,6 +8500,7 @@ impl Window {
          for node_id in dispatch_path.iter().rev() {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for listener in node.modifiers_changed_listeners.clone() {
@@ -3121,7 +4278,7 @@ index 4e3dc77..dd6733c 100644
                  listener(event, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8501,6 +8788,7 @@ impl Window {
+@@ -8501,6 +8738,7 @@ impl Window {
                  if action_type == any_action.type_id() {
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -3129,7 +4286,7 @@ index 4e3dc77..dd6733c 100644
                      listener(any_action, DispatchPhase::Capture, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -8525,6 +8813,7 @@ impl Window {
+@@ -8525,6 +8763,7 @@ impl Window {
                      cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -3137,7 +4294,7 @@ index 4e3dc77..dd6733c 100644
                      listener(any_action, DispatchPhase::Bubble, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9021,11 +9310,7 @@ impl Window {
+@@ -9021,11 +9260,7 @@ impl Window {
          action: accesskit::Action,
          listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
      ) {
@@ -3150,7 +4307,7 @@ index 4e3dc77..dd6733c 100644
      }
  
      #[cfg(not(target_family = "wasm"))]
-@@ -9037,6 +9322,7 @@ impl Window {
+@@ -9037,6 +9272,7 @@ impl Window {
              let mut matched = false;
              for (action, listener) in &mut listeners {
                  if *action == request.action {
@@ -3158,7 +4315,7 @@ index 4e3dc77..dd6733c 100644
                      listener(extra_data, self, cx);
                      matched = true;
                  }
-@@ -9104,7 +9390,7 @@ impl Window {
+@@ -9104,7 +9340,7 @@ impl Window {
                  None
              }
          };
@@ -3168,7 +4325,7 @@ index 4e3dc77..dd6733c 100644
  
      /// Returns true if the window is in inspector mode.
 diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
-index 882e661..3562c65 100644
+index 882e661..655906a 100644
 --- a/gpui/src/window/a11y.rs
 +++ b/gpui/src/window/a11y.rs
 @@ -147,10 +147,17 @@ pub(crate) struct A11y {
@@ -3322,7 +4479,7 @@ index 882e661..3562c65 100644
      pub(crate) fn debug_tree_json(&self) -> Option<String> {
          self.debug.to_json()
      }
-@@ -370,7 +462,24 @@ impl<'a> A11ySubtreeBuilder<'a> {
+@@ -370,7 +462,26 @@ impl<'a> A11ySubtreeBuilder<'a> {
      }
  }
  
@@ -3342,22 +4499,25 @@ index 882e661..3562c65 100644
 +    /// What was said of the tree this frame, and the last.
 +    log: Vec<Logged>,
 +    last_log: Vec<Logged>,
-+    /// How many of the nodes open now are the last frame's, which the platform has.
-+    replayed: usize,
++    /// Which of the nodes open now are the last frame's, which the platform has.
++    replayed: SmallVec<[NodeId; 16]>,
++    /// Those open around a part drawn anew in them ([`Self::begin_alone`]).
++    around: SmallVec<[NodeId; 16]>,
      ids_stack: SmallVec<[NodeId; 16]>,
      nodes_stack: SmallVec<[accesskit::Node; 16]>,
      /// This is the exact type required by accesskit, so we can't just make it a
-@@ -392,6 +501,9 @@ pub(crate) struct A11yNodeBuilder {
+@@ -392,6 +503,10 @@ pub(crate) struct A11yNodeBuilder {
  impl A11yNodeBuilder {
      fn new() -> Self {
          Self {
 +            log: Vec::new(),
 +            last_log: Vec::new(),
-+            replayed: 0,
++            replayed: SmallVec::new(),
++            around: SmallVec::new(),
              ids_stack: SmallVec::new(),
              nodes_stack: SmallVec::new(),
              all_nodes: Vec::new(),
-@@ -424,14 +536,20 @@ impl A11yNodeBuilder {
+@@ -424,14 +539,20 @@ impl A11yNodeBuilder {
          true
      }
  
@@ -3379,7 +4539,7 @@ index 882e661..3562c65 100644
  
          if let Some(parent) = self.nodes_stack.last_mut() {
              parent.push_child(id);
-@@ -455,9 +573,78 @@ impl A11yNodeBuilder {
+@@ -455,9 +576,124 @@ impl A11yNodeBuilder {
              parent.push_child(id);
          }
          self.all_nodes.push((id, node));
@@ -3432,7 +4592,7 @@ index 882e661..3562c65 100644
 +        if !self.can_push(id) {
 +            return;
 +        }
-+        if self.replayed == 0
++        if self.replayed.is_empty()
 +            && let Some(parent) = self.nodes_stack.last_mut()
 +        {
 +            parent.push_child(id);
@@ -3442,7 +4602,7 @@ index 882e661..3562c65 100644
 +    fn replay_push(&mut self, id: NodeId, bounds: Bounds<Pixels>) {
 +        self.log.push(Logged::Push(id, bounds));
 +        self.replay_child(id);
-+        self.replayed += 1;
++        self.replayed.push(id);
 +    }
 +
 +    fn replay_leaf(&mut self, id: NodeId) {
@@ -3452,13 +4612,59 @@ index 882e661..3562c65 100644
 +
 +    fn replay_pop(&mut self) {
 +        self.log.push(Logged::Pop);
-+        self.replayed -= 1;
++        self.replayed.pop();
++    }
++
++    /// Something is drawn anew among nodes of the last frame's, until [`Self::end_alone`].
++    pub(crate) fn begin_alone(&mut self) -> (SmallVec<[NodeId; 16]>, usize) {
++        // Hears the nodes it has: the one it is in is the last frame's.
++        self.nodes_stack
++            .push(accesskit::Node::new(accesskit::Role::Unknown));
++        let around = self.around.len();
++        self.around.extend(self.replayed.iter().copied());
++        (std::mem::take(&mut self.replayed), around)
++    }
++
++    /// What was drawn anew is over: whether the node it is in has the nodes it had, as said of them in `was` of the last
++    /// frame. If not that node, which the platform has, isn't true.
++    pub(crate) fn end_alone(
++        &mut self,
++        (replayed, around): (SmallVec<[NodeId; 16]>, usize),
++        was: std::ops::Range<usize>,
++    ) -> bool {
++        self.replayed = replayed;
++        self.around.truncate(around);
++        let Some(heard) = self.nodes_stack.pop() else {
++            return true;
++        };
++        if self.replayed.is_empty() {
++            if let Some(parent) = self.nodes_stack.last_mut() {
++                for child in heard.children() {
++                    parent.push_child(*child);
++                }
++            }
++            return true;
++        }
++        let mut depth = 0usize;
++        let mut had = Vec::new();
++        for logged in &self.last_log[was] {
++            match logged {
++                Logged::Push(id, _) => {
++                    had.extend((depth == 0).then_some(*id));
++                    depth += 1;
++                }
++                Logged::Leaf(id) => had.extend((depth == 0).then_some(*id)),
++                Logged::Pop => depth = depth.saturating_sub(1),
++                Logged::Focusable(..) | Logged::Focus(_) | Logged::ActiveDescendant(_) => {}
++            }
++        }
++        heard.children() == had
 +    }
 +
      pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
          self.nodes_stack.last_mut()
      }
-@@ -469,11 +656,15 @@ impl A11yNodeBuilder {
+@@ -469,11 +705,16 @@ impl A11yNodeBuilder {
  
          if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
              self.all_nodes.push((id, node));
@@ -3470,11 +4676,21 @@ index 882e661..3562c65 100644
      fn begin_frame(&mut self, window_title: Option<&SharedString>) {
 +        self.last_log.clear();
 +        std::mem::swap(&mut self.log, &mut self.last_log);
-+        self.replayed = 0;
++        self.replayed.clear();
++        self.around.clear();
          self.all_nodes.clear();
          self.ids_stack.clear();
          self.nodes_stack.clear();
-@@ -527,6 +718,7 @@ impl A11yNodeBuilder {
+@@ -509,7 +750,7 @@ impl A11yNodeBuilder {
+         // The current node is on top of the stack; everything below it is an
+         // ancestor.
+         let ancestor_count = self.ids_stack.len().saturating_sub(1);
+-        self.ids_stack[..ancestor_count].contains(&focus)
++        self.ids_stack[..ancestor_count].contains(&focus) || self.around.contains(&focus)
+     }
+ 
+     pub(crate) fn set_active_descendant(&mut self, id: NodeId) {
+@@ -527,6 +768,7 @@ impl A11yNodeBuilder {
              }
          }
          self.active_descendant = Some(id);
@@ -3482,7 +4698,7 @@ index 882e661..3562c65 100644
      }
  
      pub(crate) fn set_focus(&mut self, id: NodeId) {
-@@ -541,6 +733,7 @@ impl A11yNodeBuilder {
+@@ -541,6 +783,7 @@ impl A11yNodeBuilder {
              }
          }
          self.focus = Some(id);
@@ -3490,7 +4706,7 @@ index 882e661..3562c65 100644
      }
  
      fn finalize(&mut self) -> TreeUpdate {
-@@ -585,14 +778,14 @@ impl A11yNodeBuilder {
+@@ -585,14 +828,14 @@ impl A11yNodeBuilder {
              focus,
          };
  
@@ -3509,7 +4725,7 @@ index 882e661..3562c65 100644
          // Focus must point to a node in the tree.
          if !node_ids.contains(&update.focus) {
              log::error!(
-@@ -604,7 +797,7 @@ impl A11yNodeBuilder {
+@@ -604,7 +847,7 @@ impl A11yNodeBuilder {
              update.focus = ROOT_NODE_ID;
          }
  

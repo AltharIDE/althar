@@ -3,16 +3,13 @@ use crate::{
     Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render,
     RenderOnce, Size, Style, StyleRefinement, WeakEntity,
 };
-use crate::{
-    Empty, Window,
-    kept::{Drawn, Over, Painted, Place},
-};
+use crate::{Empty, Window, kept::Facts};
 use anyhow::Result;
-use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
 use std::{
     any::{TypeId, type_name},
     fmt,
+    rc::Rc,
 };
 
 /// A dynamically-typed view handle that can be downcast to a specific `Entity<V>`.
@@ -313,12 +310,7 @@ impl<V: View> ViewElement<V> {
 }
 
 struct ViewElementState {
-    record: crate::kept::RecordId,
-    drawn: crate::kept::Drawn,
-    over: Over,
-    /// The entities the view accessed while it was last drawn, in any phase,
-    /// restored when its prepaint is reused so the window stays subscribed.
-    accessed_entities: FxHashSet<EntityId>,
+    facts: Rc<Facts>,
 }
 
 #[cfg(not(gpui_hot_reload))]
@@ -528,58 +520,20 @@ fn prepaint_view(
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
-                let place = Place::of(bounds, window);
-                if let Some(element_state) = element_state
-                    && element_state.drawn.place == place
-                    && !window.has_changed(entity_id, &element_state.accessed_entities)
-                    && window.still(&element_state.drawn.reads)
-                    && !window.has_changed_over(&element_state.over)
-                    && window.has_record(element_state.record)
-                    && !window.draws_whole()
-                {
-                    window.keeping.counts.1 += 1;
-                    window.prepaint_from_record(element_state.record);
-                    window.keep_layout(&element_state.drawn.nodes);
-                    window.has_read(&element_state.drawn.reads);
-                    cx.entities
-                        .extend_accessed(element_state.accessed_entities.iter().copied());
-                    return (None, element_state);
+                let facts = match element_state {
+                    Some(ViewElementState { facts }) => facts,
+                    None => Facts::new(Some(entity_id), window, cx),
+                };
+                if window.prepaint_cached(&facts, bounds, cx) {
+                    return (None, ViewElementState { facts });
                 }
-
-                window.keeping.counts.0 += 1;
-                let (record, nodes) = (window.new_record(), window.layout_claims());
-                let over = Over::default();
-                let ((element, accessed_entities), reads) = window.reading(|window| {
-                    cx.detect_accessed_entities(|cx| {
-                        window.putting_over(&over, |window| {
-                            window.prepaint_recorded(record, |window| {
-                                let mut element = render(window, cx);
-                                element.layout_as_root(
-                                    Size::<AvailableSpace>::from(bounds.size),
-                                    window,
-                                    cx,
-                                );
-                                element.prepaint_at(bounds.origin, window, cx);
-                                element
-                            })
-                        })
-                    })
+                let element = window.prepaint_cached_anew(&facts, bounds, cx, |window, cx| {
+                    let mut element = render(window, cx);
+                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
+                    element.prepaint_at(bounds.origin, window, cx);
+                    element
                 });
-
-                (
-                    Some(element),
-                    ViewElementState {
-                        record,
-                        over,
-                        drawn: Drawn {
-                            place,
-                            painted: Painted::default(),
-                            reads,
-                            nodes: window.layout_claims_from(nodes),
-                        },
-                        accessed_entities,
-                    },
-                )
+                (Some(element), ViewElementState { facts })
             },
         )
     })
@@ -613,33 +567,15 @@ fn paint_view(
             window.with_element_state::<ViewElementState, _>(
                 global_id.unwrap(),
                 |element_state, window| {
-                    let mut element_state = element_state.unwrap();
-
+                    let element_state: ViewElementState = element_state.unwrap();
                     // Prepaint can only predict the opacity paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
                     // isn't known until prepaint finishes, and neither is what the pointer
                     // is over. Output replayed under another is redrawn before it shows.
-                    let painted = window.painted_by();
-                    if let Some(element) = element {
-                        let (((), accessed_entities), reads) = window.reading(|window| {
-                            cx.detect_accessed_entities(|cx| {
-                                window.paint_recorded(element_state.record, |window| {
-                                    element.paint(window, cx);
-                                });
-                            })
-                        });
-                        element_state.accessed_entities.extend(accessed_entities);
-                        element_state.drawn.painted = painted;
-                        element_state.drawn.reads.add(&reads);
-                    } else {
-                        window.paint_from_record(element_state.record);
-                        if element_state.drawn.painted != painted
-                            || !window.hovers_as(&element_state.drawn.reads, &element_state.over)
-                        {
-                            window.draw_again(entity_id);
-                        }
+                    match element {
+                        Some(element) => window.paint_part(&element_state.facts, element, cx),
+                        None => window.paint_from_record(&element_state.facts, cx),
                     }
-
                     ((), element_state)
                 },
             )

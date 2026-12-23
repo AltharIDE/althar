@@ -30,6 +30,14 @@ pub(crate) fn all() -> Vec<Rc<dyn Any>> {
     PROVIDED.with(|provided| provided.borrow().clone())
 }
 
+/// Runs `f` with `all` given to what it makes, and nothing else.
+pub(crate) fn providing_all<R>(all: Vec<Rc<dyn Any>>, f: impl FnOnce() -> R) -> R {
+    let around = PROVIDED.with(|provided| provided.replace(all));
+    let made = f();
+    PROVIDED.with(|provided| provided.replace(around));
+    made
+}
+
 /// Runs `f` with `value` given to what it makes, however it ends.
 pub fn providing<R>(value: Rc<dyn Any>, f: impl FnOnce() -> R) -> R {
     struct Off;

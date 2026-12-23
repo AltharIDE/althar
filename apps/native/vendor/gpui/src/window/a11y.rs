@@ -478,8 +478,10 @@ pub(crate) struct A11yNodeBuilder {
     /// What was said of the tree this frame, and the last.
     log: Vec<Logged>,
     last_log: Vec<Logged>,
-    /// How many of the nodes open now are the last frame's, which the platform has.
-    replayed: usize,
+    /// Which of the nodes open now are the last frame's, which the platform has.
+    replayed: SmallVec<[NodeId; 16]>,
+    /// Those open around a part drawn anew in them ([`Self::begin_alone`]).
+    around: SmallVec<[NodeId; 16]>,
     ids_stack: SmallVec<[NodeId; 16]>,
     nodes_stack: SmallVec<[accesskit::Node; 16]>,
     /// This is the exact type required by accesskit, so we can't just make it a
@@ -503,7 +505,8 @@ impl A11yNodeBuilder {
         Self {
             log: Vec::new(),
             last_log: Vec::new(),
-            replayed: 0,
+            replayed: SmallVec::new(),
+            around: SmallVec::new(),
             ids_stack: SmallVec::new(),
             nodes_stack: SmallVec::new(),
             all_nodes: Vec::new(),
@@ -622,7 +625,7 @@ impl A11yNodeBuilder {
         if !self.can_push(id) {
             return;
         }
-        if self.replayed == 0
+        if self.replayed.is_empty()
             && let Some(parent) = self.nodes_stack.last_mut()
         {
             parent.push_child(id);
@@ -632,7 +635,7 @@ impl A11yNodeBuilder {
     fn replay_push(&mut self, id: NodeId, bounds: Bounds<Pixels>) {
         self.log.push(Logged::Push(id, bounds));
         self.replay_child(id);
-        self.replayed += 1;
+        self.replayed.push(id);
     }
 
     fn replay_leaf(&mut self, id: NodeId) {
@@ -642,7 +645,53 @@ impl A11yNodeBuilder {
 
     fn replay_pop(&mut self) {
         self.log.push(Logged::Pop);
-        self.replayed -= 1;
+        self.replayed.pop();
+    }
+
+    /// Something is drawn anew among nodes of the last frame's, until [`Self::end_alone`].
+    pub(crate) fn begin_alone(&mut self) -> (SmallVec<[NodeId; 16]>, usize) {
+        // Hears the nodes it has: the one it is in is the last frame's.
+        self.nodes_stack
+            .push(accesskit::Node::new(accesskit::Role::Unknown));
+        let around = self.around.len();
+        self.around.extend(self.replayed.iter().copied());
+        (std::mem::take(&mut self.replayed), around)
+    }
+
+    /// What was drawn anew is over: whether the node it is in has the nodes it had, as said of them in `was` of the last
+    /// frame. If not that node, which the platform has, isn't true.
+    pub(crate) fn end_alone(
+        &mut self,
+        (replayed, around): (SmallVec<[NodeId; 16]>, usize),
+        was: std::ops::Range<usize>,
+    ) -> bool {
+        self.replayed = replayed;
+        self.around.truncate(around);
+        let Some(heard) = self.nodes_stack.pop() else {
+            return true;
+        };
+        if self.replayed.is_empty() {
+            if let Some(parent) = self.nodes_stack.last_mut() {
+                for child in heard.children() {
+                    parent.push_child(*child);
+                }
+            }
+            return true;
+        }
+        let mut depth = 0usize;
+        let mut had = Vec::new();
+        for logged in &self.last_log[was] {
+            match logged {
+                Logged::Push(id, _) => {
+                    had.extend((depth == 0).then_some(*id));
+                    depth += 1;
+                }
+                Logged::Leaf(id) => had.extend((depth == 0).then_some(*id)),
+                Logged::Pop => depth = depth.saturating_sub(1),
+                Logged::Focusable(..) | Logged::Focus(_) | Logged::ActiveDescendant(_) => {}
+            }
+        }
+        heard.children() == had
     }
 
     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
@@ -664,7 +713,8 @@ impl A11yNodeBuilder {
     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
         self.last_log.clear();
         std::mem::swap(&mut self.log, &mut self.last_log);
-        self.replayed = 0;
+        self.replayed.clear();
+        self.around.clear();
         self.all_nodes.clear();
         self.ids_stack.clear();
         self.nodes_stack.clear();
@@ -700,7 +750,7 @@ impl A11yNodeBuilder {
         // The current node is on top of the stack; everything below it is an
         // ancestor.
         let ancestor_count = self.ids_stack.len().saturating_sub(1);
-        self.ids_stack[..ancestor_count].contains(&focus)
+        self.ids_stack[..ancestor_count].contains(&focus) || self.around.contains(&focus)
     }
 
     pub(crate) fn set_active_descendant(&mut self, id: NodeId) {

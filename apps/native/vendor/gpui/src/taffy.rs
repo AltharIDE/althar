@@ -327,7 +327,6 @@ impl TaffyLayoutEngine {
         for (_, id) in claims {
             cache.nodes[node_key(id.0)].frame = cache.frame;
         }
-        self.claims.extend_from_slice(claims);
         true
     }
 
@@ -342,6 +341,40 @@ impl TaffyLayoutEngine {
                 node.frame = cache.frame.wrapping_sub(1);
             }
         }
+    }
+
+    /// What `id` is in that is in nothing itself.
+    pub(crate) fn top_of(&self, id: LayoutId) -> LayoutId {
+        let mut top = id.0;
+        while let Some(parent) = self.taffy.parent(top) {
+            top = parent;
+        }
+        top.into()
+    }
+
+    /// Where `top` and each node in it is laid out, `but` for what is in that one.
+    pub(crate) fn shapes_around(&self, top: LayoutId, but: LayoutId) -> Vec<[f32; 4]> {
+        let mut shapes = Vec::new();
+        let mut stack = vec![top];
+        while let Some(id) = stack.pop() {
+            shapes.push(self.shape_of(id));
+            if id != but {
+                stack.extend(self.taffy.child_ids(id.0).map(LayoutId::from));
+            }
+        }
+        shapes
+    }
+
+    /// Where `id` was last laid out in what it is in, and the room it takes.
+    pub(crate) fn shape_of(&self, id: LayoutId) -> [f32; 4] {
+        self.taffy.layout(id.0).map_or([f32::NAN; 4], |layout| {
+            [
+                layout.location.x,
+                layout.location.y,
+                layout.size.width,
+                layout.size.height,
+            ]
+        })
     }
 
     /// What `id` was laid out with, for [`Self::lay_out_in_place`]: read before its nodes are asked for again.

@@ -1,10 +1,11 @@
 //! A part of a component drawn again only when what it is drawn from isn't the same: a row of a long list, a card, a
-//! block of a thread. The rest of the frames it comes from the last one (GPUI's `kept`, vendor/README.md, patch 80), so
-//! the pointer over one row, or a switch turned in it, costs that row.
+//! block of a thread. The rest of the frames it comes from the last one (GPUI's `kept`, vendor/README.md, patch
+//! 82), so the pointer over one row, or a switch turned in it, costs that row.
 //!
 //! [`kept`] takes a key: everything the part reads that isn't a GPUI entity, compared by `PartialEq`. What reaches the part
-//! from around it is compared for it: the elements it stands in and beside, whose classes, attributes, states and custom
-//! properties its selectors read, the text style it inherits, the theme, and what is [`provided`] to it.
+//! from around it is compared for it ([`Around`]): the elements it stands in and beside, whose classes, attributes, states
+//! and custom properties its selectors read, the text style it inherits, the theme, what is [`provided`] to it, and the
+//! layer and the selection it is in. Drawn again with nothing around it drawn, it is put back in all of that.
 //!
 //! What the part does when pressed is made once, when it is drawn, and stays as it was while the part is kept. A handler that
 //! uses what changes without the part being drawn again (the others' state, a list it adds to) reads it from a [`Latest`],
@@ -14,40 +15,23 @@
 
 use std::{any::Any, cell::RefCell, rc::Rc};
 
-use gpui_kit::{App, ElementId, IntoElement, RenderOnce, Window};
+use gpui_kit::{App, BorrowAppContext as _, ElementId, Entity, Surroundings, Window};
 
-use super::el::{Seat, seat};
-use crate::{primitives::provide, theme::ActiveTheme as _};
+pub use gpui_kit::kept;
 
-/// The element `draw` makes, drawn again only as `key`, or what is around it, isn't what it was, or an entity it read is
-/// notified. `id` is its own among what is beside it.
-///
-/// It stands where it is put: its first [`super::El`] in the place of the foreign element it is
-/// ([`super::El::element`]).
-pub fn kept<K, E>(
-    id: impl Into<ElementId>,
-    key: K,
-    draw: impl FnOnce(&mut Window, &mut App) -> E + 'static,
-) -> impl IntoElement
-where
-    K: PartialEq + 'static,
-    E: IntoElement,
-{
-    Part {
-        id: id.into(),
-        key,
-        draw: Box::new(|window, cx| draw(window, cx).into_any_element()),
-    }
+use super::el::Seat;
+use crate::{
+    primitives::{overlay, provide},
+    text::selection::{self, Selection},
+    theme::Theme,
+};
+
+/// Has GPUI's kept parts, the window's own too, drawn by what the kit's elements read of what is around them.
+pub(crate) fn init(cx: &mut App) {
+    cx.set_surroundings(Kit);
 }
 
-type Draw = Box<dyn FnOnce(&mut Window, &mut App) -> gpui_kit::AnyElement>;
-
-#[derive(IntoElement)]
-struct Part<K: PartialEq + 'static> {
-    id: ElementId,
-    key: K,
-    draw: Draw,
-}
+struct Kit;
 
 /// What is around a part.
 struct Around {
@@ -56,27 +40,56 @@ struct Around {
     provided: Vec<Rc<dyn Any>>,
     /// The theme, which a part can set anew for what it holds.
     theme: &'static althar_tokens::Theme,
+    layers: overlay::Within,
+    selected_in: Vec<Entity<Selection>>,
 }
 
 impl PartialEq for Around {
     fn eq(&self, other: &Around) -> bool {
         self.seat == other.seat
             && std::ptr::eq(self.theme, other.theme)
+            && self.layers == other.layers
+            && self.selected_in == other.selected_in
             && self.provided.len() == other.provided.len()
             && (self.provided.iter().zip(&other.provided))
                 .all(|(one, other)| Rc::ptr_eq(one, other))
     }
 }
 
-impl<K: PartialEq + 'static> RenderOnce for Part<K> {
-    // As it is laid out, what is around it is in reach.
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let around = Around {
-            seat: seat(),
+impl Surroundings for Kit {
+    fn now(&self, cx: &App) -> Rc<dyn Any> {
+        Rc::new(Around {
+            seat: Seat::now(),
             provided: provide::all(),
-            theme: cx.theme().tokens,
+            theme: cx.global::<Theme>().tokens,
+            layers: overlay::Within::now(),
+            selected_in: selection::around(),
+        })
+    }
+
+    fn same(&self, one: &dyn Any, other: &dyn Any) -> bool {
+        let one = one.downcast_ref::<Around>();
+        one.is_some() && one == other.downcast_ref::<Around>()
+    }
+
+    fn within(&self, around: &dyn Any, cx: &mut App, draw: &mut dyn FnMut(&mut App)) {
+        let Some(around) = around.downcast_ref::<Around>() else {
+            return draw(cx);
         };
-        gpui_kit::kept(self.id, (self.key, around), self.draw)
+        let theme = cx.global::<Theme>().tokens;
+        let set =
+            |tokens, cx: &mut App| cx.update_global(|theme: &mut Theme, _| theme.tokens = tokens);
+        if !std::ptr::eq(theme, around.theme) {
+            set(around.theme, cx);
+        }
+        around.seat.within(|| {
+            provide::providing_all(around.provided.clone(), || {
+                (around.layers).run(|| selection::within_all(&around.selected_in, || draw(cx)))
+            })
+        });
+        if !std::ptr::eq(theme, around.theme) {
+            set(theme, cx);
+        }
     }
 }
 
