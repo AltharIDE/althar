@@ -76,7 +76,7 @@ impl<'a> Props<'a> {
     }
 
     /// [`Props::rendered`]'s, to read as any component's.
-    #[cfg(all(feature = "thread", feature = "composer"))]
+    #[cfg(any(feature = "screens", all(feature = "thread", feature = "composer")))]
     pub fn rendered_props(&self, module: &str) -> Option<Props<'a>> {
         (self.rendered(module)).map(|props| Props::new(props, self.at.clone()))
     }

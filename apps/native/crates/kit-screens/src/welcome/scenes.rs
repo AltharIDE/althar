@@ -4,6 +4,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use althar_kit::observe::ObservePart as _;
 use althar_kit::{
     ActiveTheme as _,
     css::{El, Module, el},
@@ -25,8 +26,9 @@ use althar_kit_thread::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, Hsla, IntoElement as _, LineCap, PathBuilder, PathStyle,
-    Pixels, StrokeOptions, Styled as _, Window, canvas, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement as _, LineCap,
+    PathBuilder, PathStyle, Pixels, StrokeOptions, Styled as _, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{demo, station::played};
@@ -374,6 +376,14 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
         cx,
     );
     let (read, fixed, aside, sealed) = (passed >= 1, passed >= 2, passed >= 3, passed >= 4);
+    // Shown from a frame after the scene arrives, though it arrives finished: the web's effect sets it once mounted,
+    // so the line rises in there too.
+    let now = motion::now(cx);
+    let arrived = window.use_keyed_state(sub(id, "arrived"), cx, |_, _| now);
+    let sealed = sealed && *arrived.read(cx) < now;
+    if *arrived.read(cx) == now {
+        window.request_animation_frame();
+    }
     let review = Review::new(
         sub(id, "review"),
         ReviewProps {
@@ -399,6 +409,8 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
     el(&STYLES, "review").element(review).child(
         el(&STYLES, "sealed")
             .id(sub(id, "sealed"))
+            .on(div().id(sub(id, "sealed-line")))
+            .finish(|line| line.part("sealed").into_any_element())
             .when(sealed, |line| line.attr("data-shown", "true"))
             .when(!sealed, |line| line.attr("aria-hidden", "true"))
             .element(PullChip::new(PullChipProps {
