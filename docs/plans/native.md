@@ -570,8 +570,8 @@ A native release then, on a tag or by hand as any release is:
 1. **Is refused before anyone is asked to approve it** unless the last Electron release has every migration of its store
    (`storeKnown.ts`; today it names nine that 0.12.1 lacks, so an Electron 0.13 comes first), the web engine's archives it pins
    are on CEF's CDN with the pinned length and SHA-256 (`webEngine.ts`: they are fetched on first use, and are in no package),
-   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`. Nothing starts those two on main: run
-   them by hand on the commit (`gh workflow run native.yml`, and `native-package.yml`) before its tag.
+   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`
+   ([what starts them](#what-starts-the-native-suites-before-a-tag)).
 2. **Is built in the jobs Electron's is built in**, in the same `release` environment, with the same secrets and variables and
    no other. A Mac's two builds are signed by the Developer ID in the job's keychain, notarized, stapled and held to Gatekeeper
    by the script that holds Electron's (`apps/desktop/scripts/release.ts --native`). Windows' is unsigned, as Electron's is. The
@@ -583,6 +583,18 @@ A native release then, on a tag or by hand as any release is:
    out of the feed. The draft is made only once every system's are together.
 
 `native-package.yml` runs all of that without secrets, a Mac's two builds and their one feed included, less the signing.
+
+#### What starts the native suites before a tag
+
+`release.yml` wants both on the very commit that is tagged, and no pull request pays for either:
+
+- **`native-package.yml` runs every night on main**, three jobs of up to an hour or so: tag the commit the night passed on, and
+  its packages are tried already.
+- **`native.yml`'s specs run by hand** (`gh workflow run native.yml --ref main`, or the release branch for a patch): dozens of
+  jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
+  `firstNative` names a version, they belong in the night too: add the same `schedule` there, and `schedule` beside
+  `workflow_dispatch` in the `if` of its jobs that want one.
+- **A patch on a release branch** has no night of its own: both are run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
 

@@ -47,10 +47,13 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
+      # Its binary too, whose own `Intl` the dates are read from below, and what it is linked to.
       - uses: ./.github/actions/electron
-        with:
-          binary: 'false'
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libgtk-3-0t64 libnss3 libasound2t64 libgbm1
       - run: bun run check
+        working-directory: apps/native
       # The conformance suite's own helpers.
       - run: bun test conformance/web
         working-directory: apps/native
@@ -63,6 +66,10 @@ jobs:
       - run: bun run contract:check
         working-directory: apps/native
       - run: bun run store-vectors --check
+        working-directory: apps/native
+      - run: bun run news:check
+        working-directory: apps/native
+      - run: bun run dates:check
         working-directory: apps/native
       - run: rustup show
       - run: cargo fmt --all -- --check

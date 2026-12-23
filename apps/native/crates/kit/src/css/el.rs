@@ -3539,6 +3539,13 @@ impl Build {
                 true => word(across).to_owned(),
                 false => format!("{} {}", word(across), word(down)),
             };
+            let padding = |side: usize| {
+                let far = match css.padding[side] {
+                    Some(Len::Px(far)) => far,
+                    _ => 0.,
+                };
+                SharedString::from(format!("{far}px"))
+            };
             crate::observe::DomSaid {
                 place,
                 within: self.within.filter(|_| at == 0),
@@ -3581,6 +3588,10 @@ impl Build {
                         "scroll-padding-top".into(),
                         format!("{}px", css.extra.scroll_padding[0].unwrap_or(0.)).into(),
                     ),
+                    ("padding-top".into(), padding(0)),
+                    ("padding-right".into(), padding(1)),
+                    ("padding-bottom".into(), padding(2)),
+                    ("padding-left".into(), padding(3)),
                     ("overflow".into(), overflow.into()),
                     ("overflow-x".into(), word(across).into()),
                     ("overflow-y".into(), word(down).into()),
