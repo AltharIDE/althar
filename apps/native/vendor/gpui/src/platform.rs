@@ -498,6 +498,15 @@ pub trait Platform: 'static {
         directory: &Path,
         suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>>;
+    /// [`Self::prompt_for_new_path`] for a file of one kind, where the platform's dialog says kinds.
+    fn prompt_for_new_file(
+        &self,
+        directory: &Path,
+        suggested_name: Option<&str>,
+        _kind: PathKind,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+        self.prompt_for_new_path(directory, suggested_name)
+    }
     fn can_select_mixed_files_and_dirs(&self) -> bool;
     fn reveal_path(&self, path: &Path);
     fn open_with_system(&self, path: &Path);
@@ -3218,6 +3227,15 @@ pub struct PathPromptOptions {
     pub directory: Option<PathBuf>,
     /// Hidden files show. On Linux the picker is the desktop's, which is asked for no such thing.
     pub hidden: bool,
+}
+
+/// The one kind of file a save dialog offers
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathKind {
+    /// What the dialog calls it, as "PNG picture"
+    pub name: SharedString,
+    /// Its extension, without the point
+    pub extension: SharedString,
 }
 
 /// What kind of prompt styling to show

@@ -1560,7 +1560,6 @@ mod tests {
                 files: false,
                 directories: true,
                 multiple: true,
-                prompt: None,
                 ..Default::default()
             })
         });
@@ -1587,7 +1586,6 @@ mod tests {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: None,
                 ..Default::default()
             })
         });

@@ -12,8 +12,8 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -158,19 +158,33 @@ fn program_beside(dir: &std::path::Path) -> PathBuf {
 /// How long a helper asked to end has: three seconds are its pages' cookies' to be written (its `pages::ENDS`), and one more.
 pub const GRACE: Duration = Duration::from_secs(4);
 
+/// How a helper whose output ended exited: asked a few times, as it closes its output a little before it goes.
+fn exited(child: &Mutex<Child>) -> Option<ExitStatus> {
+    let deadline = Instant::now() + GRACE;
+    loop {
+        let asked = (child.lock().unwrap_or_else(|poison| poison.into_inner())).try_wait();
+        match asked {
+            Ok(Some(status)) => return Some(status),
+            Err(_) => return None,
+            Ok(None) if Instant::now() >= deadline => return None,
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
 /// A running helper.
 pub struct Process {
-    child: Mutex<Child>,
+    child: Arc<Mutex<Child>>,
     stdin: Mutex<Option<ChildStdin>>,
 }
 
 impl Process {
     /// Starts the helper; `heard` gets each of its lines as it comes, and `ended` once, when its output ends (it
-    /// stopped, or crashed).
+    /// stopped, or crashed), with how it exited, where the system says so within a moment.
     pub fn start(
         launch: &Launch,
         heard: impl Fn(FromHelper) + Send + 'static,
-        ended: impl FnOnce() + Send + 'static,
+        ended: impl FnOnce(Option<ExitStatus>) + Send + 'static,
     ) -> io::Result<Self> {
         #[cfg(windows)]
         let_containers_read(launch);
@@ -180,6 +194,8 @@ impl Process {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("the helper has no output"))?;
+        let child = Arc::new(Mutex::new(child));
+        let ending = child.clone();
         thread::Builder::new()
             .name("web-helper-lines".into())
             .spawn(move || {
@@ -191,10 +207,10 @@ impl Process {
                         Err(_) => continue,
                     }
                 }
-                ended();
+                ended(exited(&ending));
             })?;
         Ok(Self {
-            child: Mutex::new(child),
+            child,
             stdin: Mutex::new(stdin),
         })
     }
@@ -327,7 +343,7 @@ mod tests {
         let process = Process::start(
             &launch,
             move |line| tell.send(line).unwrap(),
-            move || told_end.send(()).unwrap(),
+            move |status| told_end.send(status).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -337,7 +353,8 @@ mod tests {
             }
         );
         process.stop(Duration::from_secs(5));
-        ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        let status = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(status.is_some(), "how it exited is said");
         assert!(!process.send(&ToHelper::Quit), "gone");
     }
 }

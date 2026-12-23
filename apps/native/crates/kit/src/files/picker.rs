@@ -18,8 +18,7 @@ pub fn pick_files(cx: &App) -> Task<Vec<PathBuf>> {
         files: true,
         directories: true,
         multiple: true,
-        prompt: None,
-        ..PathPromptOptions::default()
+        ..Default::default()
     });
     cx.foreground_executor().spawn(async move {
         let answered = picked.await.ok().and_then(Result::ok).flatten();

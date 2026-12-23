@@ -17,10 +17,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use althar_client::{Connected, HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::{Client, Connection, Handshake};
+use althar_shell::diagnostics::launch::Launch;
 use althar_shell::runtime::{AfterExit, FromRuntime, Role, Runtime, RuntimeEvent};
 use althar_shell::runtime_process::store_failure::{
     Stopped, StoreFailure, failure_for_window, store_failure_of,
@@ -50,10 +51,14 @@ pub struct Here {
     /// What the runtime last said it can't serve, with the copy's own path, which the file manager is shown.
     failure: RefCell<Option<StoreFailure>>,
     home: PathBuf,
+    /// Each step of this launch the window reaches, for main.log.
+    launch: Launch,
+    /// When the window's first connection began.
+    began: Cell<Option<Instant>>,
 }
 
 impl Here {
-    pub fn new(runtime: Arc<Runtime>, workspaces: Rc<Workspaces>) -> Rc<Here> {
+    pub fn new(runtime: Arc<Runtime>, workspaces: Rc<Workspaces>, launch: Launch) -> Rc<Here> {
         let connected = workspaces.add(HERE, true);
         workspaces.set_standing(HERE, Standing::Opening { stage: None });
         Rc::new(Here {
@@ -65,6 +70,8 @@ impl Here {
             home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(PathBuf::from)
                 .unwrap_or_default(),
+            launch,
+            began: Cell::new(None),
         })
     }
 
@@ -154,6 +161,11 @@ impl Here {
     fn connect(self: &Rc<Self>, launch: Option<u32>, cx: &mut App) {
         let attempt = self.attempt.get() + 1;
         self.attempt.set(attempt);
+        if self.began.get().is_none() {
+            self.began.set(Some(Instant::now()));
+            self.launch.mark("open-window-start", None, None);
+            self.launch.mark("client-created-start", None, None);
+        }
         let runtime = self.runtime.clone();
         let (said, opened) = async_channel::bounded(1);
         let thread = std::thread::Builder::new()
@@ -195,6 +207,8 @@ impl Here {
                 self.set(Standing::Connected);
                 self.watch(launch, number, ended, cx);
                 if !self.workspaces.opened(HERE) {
+                    self.launch.mark("port-received", None, None);
+                    self.launch.mark("client-created", self.since_began(), None);
                     let here = self.clone();
                     cx.spawn(async move |cx: &mut AsyncApp| here.open_store(cx).await)
                         .detach();
@@ -258,6 +272,11 @@ impl Here {
         .detach();
     }
 
+    /// How long since the window's first connection began, in milliseconds.
+    fn since_began(&self) -> Option<f64> {
+        self.began.get().map(whole_ms)
+    }
+
     async fn open_store(self: &Rc<Self>, cx: &mut AsyncApp) {
         let runtime = executor::runtime(
             cx.background_executor().clone(),
@@ -271,7 +290,13 @@ impl Here {
                 ..Pages::default()
             },
         };
+        self.launch.mark("first-collections-start", None, None);
+        let opening = Instant::now();
         self.workspaces.open(HERE, runtime, options).await;
+        self.launch
+            .mark("first-collections", Some(whole_ms(opening)), None);
+        self.launch
+            .mark("open-window-resolved", self.since_began(), None);
     }
 
     /// The person asks to try again: where another Althar had the profile, the runtime that found it held stops and a
@@ -308,6 +333,10 @@ impl Here {
         self.attempt.set(self.attempt.get() + 1);
         self.connected.close();
     }
+}
+
+fn whole_ms(since: Instant) -> f64 {
+    since.elapsed().as_millis() as f64
 }
 
 /// A connection open, and what says it ended.

@@ -11,6 +11,8 @@ const MODULE: &str = "src/setup/ProjectPulse/ProjectPulse.tsx";
 const STORIES: &str = "src/setup/ProjectPulse/ProjectPulse.stories.tsx";
 
 pub fn register(registry: &mut Registry) {
+    // "Surprise me" lands where the web's capture has it land.
+    althar_kit_setup::project_pulse::ink_strip::pin_rolls();
     registry.component(MODULE, "ProjectPulse", project_pulse);
     registry.local(STORIES, "Kept", kept);
     registry.local(STORIES, "Page", page);
