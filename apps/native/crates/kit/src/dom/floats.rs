@@ -104,8 +104,7 @@ mod tests {
     use std::cell::RefCell;
 
     use gpui_kit::{
-        AppContext as _, Context, ParentElement as _, Render, TestAppContext, VisualTestContext,
-        div, px,
+        Context, ParentElement as _, Render, TestAppContext, VisualTestContext, div, px,
     };
 
     use super::*;
