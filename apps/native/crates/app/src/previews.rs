@@ -95,7 +95,11 @@ impl Previews {
             .find(|one| one.workspace == workspace && one.launch == target.launch_id)
             .map(|one| one.window);
         if let Some(window) = shown {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
+            let _ = window.update(cx, |_, window, _| {
+                if !crate::quiet::on() {
+                    window.activate_window();
+                }
+            });
             return true;
         }
         let coming = (workspace.to_owned(), target.launch_id.clone());
