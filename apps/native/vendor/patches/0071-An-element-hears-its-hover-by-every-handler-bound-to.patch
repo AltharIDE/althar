@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:03:39 +0000
-Subject: [PATCH 71/79] An element hears its hover by every handler bound to it
+Subject: [PATCH] An element hears its hover by every handler bound to it
 
 A second on_hover took the first's place in a release, and stopped a debug
 build. A component's own is heard now beside the one that follows the pointer

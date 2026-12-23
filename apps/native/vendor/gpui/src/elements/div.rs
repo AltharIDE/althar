@@ -15,6 +15,7 @@
 //! and Tailwind-like styling that you can use to build your own custom elements. Div is
 //! constructed by combining these two systems into an all-in-one element.
 
+use super::scrollbars::{self, Scrolling};
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
     ContentMask, DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
@@ -26,7 +27,6 @@ use crate::{
     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
 };
-use super::scrollbars::{self, Scrolling};
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
 use smallvec::SmallVec;
@@ -2137,6 +2137,10 @@ impl Element for Div {
             (child_max - child_min).into()
         };
 
+        // What it lays out itself scrolls as CSS says; only what is laid out another way says how large its content is.
+        self.interactivity.scroll_range = (self.interactivity.layout_id)
+            .filter(|_| self.interactivity.scroll_offset.is_some())
+            .map(|id| window.scroll_range(id));
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -2261,6 +2265,8 @@ impl scrollbars::Scrolls for ScrolledBox {
 #[derive(Default)]
 pub struct Interactivity {
     pub(crate) layout_id: Option<LayoutId>,
+    /// How far its content scrolls, where the layout says it.
+    pub(crate) scroll_range: Option<Size<Pixels>>,
     /// What its content shows in, where scrollbars take room beside it.
     pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
     pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
@@ -2440,7 +2446,13 @@ impl Interactivity {
     }
 
     /// Where what it scrolls is, inside its borders and beside its scrollbars.
-    fn scrolling(&self, bounds: Bounds<Pixels>, style: &Style, window: &Window, cx: &App) -> Scrolling {
+    fn scrolling(
+        &self,
+        bounds: Bounds<Pixels>,
+        style: &Style,
+        window: &Window,
+        cx: &App,
+    ) -> Scrolling {
         let border = style.border_widths.to_pixels(window.rem_size());
         // An app that shows no scrollbars has asked the layout for no room for any.
         let room = (self.layout_id)
@@ -2587,11 +2599,12 @@ impl Interactivity {
                             );
                             self.beside_scrollbars =
                                 scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
-                            let result = window.with_content_mask(self.beside_scrollbars, |window| {
-                                window.with_element_opacity(style.opacity, |window| {
-                                    f(&style, scroll_offset, hitbox, window, cx)
-                                })
-                            });
+                            let result =
+                                window.with_content_mask(self.beside_scrollbars, |window| {
+                                    window.with_element_opacity(style.opacity, |window| {
+                                        f(&style, scroll_offset, hitbox, window, cx)
+                                    })
+                                });
                             self.scrollbars = scrolling.and_then(|scrolling| {
                                 scrollbars::prepaint(
                                     &style,
@@ -2693,7 +2706,11 @@ impl Interactivity {
                 let borders = bounds.size - scrolling.inside.size;
                 padded_content_size = padded_content_size + borders + scrolling.room;
             }
-            let scroll_max = Point::from(padded_content_size - bounds.size)
+            let scroll_max = (self.scroll_range)
+                .map_or(
+                    Point::from(padded_content_size - bounds.size),
+                    Point::from,
+                )
                 .map(round_to_two_decimals)
                 .max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
@@ -2839,10 +2856,18 @@ impl Interactivity {
                                             }
                                         }
 
+                                        if let Some(drawn) = &self.scrollbars
+                                            && let Some(offset) = self.scroll_offset.clone()
+                                        {
+                                            let scrolls = Rc::new(ScrolledBox(offset));
+                                            drawn.hear_keys(scrolls, hitbox, window);
+                                        }
+
                                         window.stack_content();
-                                        window.with_content_mask(self.beside_scrollbars, |window| {
-                                            f(&style, window, cx)
-                                        });
+                                        window
+                                            .with_content_mask(self.beside_scrollbars, |window| {
+                                                f(&style, window, cx)
+                                            });
                                         if let Some(drawn) = self.scrollbars.take()
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
@@ -3275,6 +3300,9 @@ impl Interactivity {
                                     && !stroke.modifiers.modified();
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
+                                if is_activation_key {
+                                    window.scrolls_by_key.presses();
+                                }
                             }
                         }
                     });
