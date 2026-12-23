@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactElement, ReactNode, Ref } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -19,6 +19,8 @@ export interface SplitButtonProps extends Omit<ButtonProps, 'variant'> {
   moreClassName?: string
   /** The chevron's accessible name: what choosing does, such as "Choose another model". */
   moreLabel: string
+  /** The chevron, to give focus back to it from what its menu opened. */
+  moreRef?: Ref<HTMLButtonElement>
   /** Renders the menu of alternatives around the given trigger, usually a Menu. */
   menu: (trigger: ReactElement) => ReactNode
   /** Renders the main button inside something of the consumer's, such as a HoverCard that says what it does. */
@@ -27,6 +29,7 @@ export interface SplitButtonProps extends Omit<ButtonProps, 'variant'> {
 
 export function SplitButton({
   moreLabel,
+  moreRef,
   menu,
   variant = 'default',
   size = 'medium',
@@ -44,6 +47,7 @@ export function SplitButton({
       {menu(
         /* while the main action works, its alternatives wait too */
         <Button
+          ref={moreRef}
           variant={variant}
           size={size}
           className={cx(s.more, moreClassName)}

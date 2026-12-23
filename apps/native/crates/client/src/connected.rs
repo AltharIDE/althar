@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use althar_contract::{AnswerPayload, Client};
+use althar_contract::{AnswerPayload, ApiError, Client};
 use futures_lite::future::BoxedLocal;
 
 use crate::errors::Failed;
@@ -18,6 +18,9 @@ pub struct Connected(Rc<RefCell<Link>>);
 /// Answers a permission where the workspace takes it another way than its call: a paired one, confirmed in the browser.
 pub type Answers = Rc<dyn Fn(&AnswerPayload) -> BoxedLocal<Result<(), Failed>>>;
 
+/// Whether the disk a workspace keeps everything on has no room left.
+pub type DiskFull = Rc<dyn Fn() -> bool>;
+
 #[derive(Default)]
 struct Link {
     /// The launch running, as whoever connects it last said.
@@ -26,6 +29,7 @@ struct Link {
     client: Option<(u64, Client)>,
     taken: u64,
     answers: Option<Answers>,
+    full: Option<DiskFull>,
 }
 
 impl Connected {
@@ -45,6 +49,17 @@ impl Connected {
 
     pub fn set_answers(&self, answers: Option<Answers>) {
         self.0.borrow_mut().answers = answers;
+    }
+
+    /// Has `full` asked as a call fails, for a workspace whose disk is this computer's.
+    pub fn set_disk_full(&self, full: DiskFull) {
+        self.0.borrow_mut().full = Some(full);
+    }
+
+    /// A call's failure, as its client gave it, and whether it was for want of room.
+    pub fn failed(&self, error: Box<ApiError>) -> Failed {
+        let full = self.0.borrow().full.clone();
+        Failed::of(error).on_a_disk(|| full.is_some_and(|full| full()))
     }
 
     /// Whether a connection is open.

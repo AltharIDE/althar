@@ -70,6 +70,9 @@ const pageView = {
     checksum: 'Althar’s built-in browser arrived damaged, so it was thrown away.',
     disk: 'Althar couldn’t save its built-in browser. Check that this computer has room for it.',
     start: 'Althar’s built-in browser couldn’t start.',
+    /** Where something waits for it the first time, how much of it has come, from 0 to 100; then, all of it here, how much is unpacked. */
+    downloading: (percent: number) => `This needs Althar’s built-in browser, which is downloading: ${number(percent)}%`,
+    unpacking: (percent: number) => `This needs Althar’s built-in browser, which is being set up: ${number(percent)}%`,
   },
   tryAgain: 'Try again',
   reload: 'Reload',

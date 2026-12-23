@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use crate::blocks::Blocks;
+
 /// CEF's version, as its CDN names it, and Chromium's under it.
 pub const CEF_VERSION: &str = "158.0.7+g8900448+chromium-158.0.8127.108";
 
@@ -105,8 +107,8 @@ pub enum State {
     Downloading { got: u64, total: u64 },
     /// Fetched, its checksum being taken.
     Checking,
-    /// Checked, being unpacked.
-    Unpacking,
+    /// Checked, being unpacked: `done` of the archive's `total` bytes.
+    Unpacking { done: u64, total: u64 },
     /// There, in `dir`.
     Ready { dir: PathBuf },
     /// Not there, and why.
@@ -146,13 +148,16 @@ impl Why {
 }
 
 impl State {
-    /// How far along, from 0 to 1, for a progress bar: unpacking and checking count as done fetching.
+    /// How far along, from 0 to 1, for a progress bar, which starts again as it is unpacked: checking counts as done
+    /// fetching.
     pub fn fraction(&self) -> Option<f32> {
         match self {
-            Self::Downloading { got, total } if *total > 0 => {
-                Some((*got as f64 / *total as f64).min(1.0) as f32)
+            Self::Downloading { got: done, total } | Self::Unpacking { done, total }
+                if *total > 0 =>
+            {
+                Some((*done as f64 / *total as f64).min(1.0) as f32)
             }
-            Self::Checking | Self::Unpacking => Some(1.0),
+            Self::Checking => Some(1.0),
             _ => None,
         }
     }
@@ -321,8 +326,7 @@ impl Installer {
 
     fn once(&self, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
         let archive = self.fetch(told)?;
-        told(State::Unpacking);
-        self.unpack(&archive)
+        self.unpack(&archive, told)
     }
 
     /// Holds the folder against another Althar until what it gives is dropped, or this process ends. While another has
@@ -449,7 +453,9 @@ impl Installer {
 
     /// Unpacks what CEF needs at run time, its `Release` and `Resources` folders, into one folder (where CEF looks for
     /// its resources beside its library), then throws the archive away.
-    fn unpack(&self, archive: &Path) -> Result<PathBuf, Why> {
+    fn unpack(&self, archive: &Path, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
+        let total = self.pin.size;
+        told(State::Unpacking { done: 0, total });
         let dir = self.dir();
         let unpacking = dir.with_file_name(format!(
             "cef-{}-{}.unpacking",
@@ -459,7 +465,14 @@ impl Installer {
         let _ = fs::remove_dir_all(&unpacking);
         fs::create_dir_all(&unpacking).map_err(disk)?;
         let file = File::open(archive).map_err(disk)?;
-        let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(io::BufReader::new(file)));
+        let mut last_told = 0;
+        let mut came = |done| {
+            if done - last_told >= total / 100 {
+                told(State::Unpacking { done, total });
+                last_told = done;
+            }
+        };
+        let mut tar = tar::Archive::new(Blocks::of(file, &mut came));
         tar.set_preserve_permissions(true);
         for entry in tar.entries().map_err(disk)? {
             let mut entry = entry.map_err(disk)?;
@@ -477,6 +490,8 @@ impl Installer {
                 entry.unpack(&to).map_err(disk)?;
             }
         }
+        // It holds the archive open, which is thrown away below.
+        drop(tar);
         fs::write(unpacking.join(MARK), self.pin.sha256).map_err(disk)?;
         let _ = fs::remove_dir_all(&dir);
         fs::rename(&unpacking, &dir).map_err(disk)?;
@@ -571,6 +586,10 @@ mod tests {
             Some(0.25)
         );
         assert_eq!(State::Checking.fraction(), Some(1.0));
+        assert_eq!(
+            State::Unpacking { done: 1, total: 4 }.fraction(),
+            Some(0.25)
+        );
         assert_eq!(State::Absent.fraction(), None);
     }
 }
