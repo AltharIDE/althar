@@ -1,6 +1,34 @@
 //! Style types for Block layout
-use crate::style::{AlignContent, AlignItems, AlignSelf};
+use crate::style::{AlignContent, AlignItems, AlignSelf, LengthPercentage};
+use crate::util::sys::{f32_max, floor};
 use crate::{CoreStyle, Style};
+
+/// `columns` (<https://www.w3.org/TR/css-multicol-1/#columns>): how many columns a block container sets its
+/// children in, how wide each is at least, or both.
+#[derive(Copy, Clone, PartialEq, Debug, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Columns {
+    /// `column-count`: as many, or at most as many where a width is given too
+    pub count: Option<u16>,
+    /// `column-width`: as many as fit at this width, each then as wide as they are together
+    pub width: Option<f32>,
+}
+
+impl Columns {
+    /// How many columns a content box `width` wide holds, `gap` apart, and how wide each is.
+    pub(crate) fn used(self, width: f32, gap: f32) -> (usize, f32) {
+        let most = self.count.map_or(usize::MAX, |count| usize::from(count.max(1)));
+        let fitting = self.width.map_or(usize::MAX, |least| {
+            let step = f32_max(least, 1.0) + gap;
+            f32_max(floor((width + gap) / step), 1.0) as usize
+        });
+        let count = match most.min(fitting) {
+            usize::MAX => 1,
+            count => count,
+        };
+        (count, f32_max((width - gap * (count - 1) as f32) / count as f32, 0.0))
+    }
+}
 
 /// The set of styles required for a Block layout container
 pub trait BlockContainerStyle: CoreStyle {
@@ -22,6 +50,18 @@ pub trait BlockContainerStyle: CoreStyle {
     #[inline(always)]
     fn justify_items(&self) -> AlignItems {
         Style::<Self::CustomIdent>::DEFAULT.justify_items
+    }
+
+    /// The columns this container sets its children in (`columns`), where it does
+    #[inline(always)]
+    fn columns(&self) -> Option<Columns> {
+        None
+    }
+
+    /// The gap between its columns (`column-gap`)
+    #[inline(always)]
+    fn column_gap(&self) -> LengthPercentage {
+        LengthPercentage::length(0.0)
     }
 }
 
@@ -54,6 +94,12 @@ pub trait BlockItemStyle: CoreStyle {
     #[inline(always)]
     fn align_content(&self) -> AlignContent {
         AlignContent::NORMAL
+    }
+
+    /// Whether the item sets its children in columns, which establishes an independent formatting context
+    #[inline(always)]
+    fn has_columns(&self) -> bool {
+        false
     }
 
     /// Whether the item is a floated

@@ -745,8 +745,9 @@ impl<H: Host> Driver<'_, H> {
         left: Option<&Measure>,
     ) -> Run<()> {
         let element = self.one(target)?;
-        let top = top.map(|top| self.measure(top)).transpose()?;
-        let left = left.map(|left| self.measure(left)).transpose()?;
+        // Chromium keeps what is set at a whole pixel, and a script reads it back so.
+        let top = (top.map(|top| self.measure(top)).transpose()?).map(f64::round);
+        let left = (left.map(|left| self.measure(left)).transpose()?).map(f64::round);
         let page = self.page()?;
         let Some(bounds) = targets::bounds(page, &element) else {
             return fails("it isn't there to scroll");
