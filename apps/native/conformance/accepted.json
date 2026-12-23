@@ -277,5 +277,12 @@
     "saying": ["a spot at 455, 235*"],
     "reason": "The fixture paints its slide on a canvas of whole pixels, 381 tall, which the page stretches to 381.94, so its words are softer there than native's, drawn at the size they show",
     "by": "native-p3-shell"
+  },
+  {
+    "case": "board-chips--pictures/*@1",
+    "component": "Chips",
+    "threshold": 0.0065,
+    "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
+    "by": "native-p3-window-home"
   }
 ]
