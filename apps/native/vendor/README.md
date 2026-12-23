@@ -627,6 +627,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
     whole disc. It is posed by the app's clock, as for the screen.
+140. **Words that start from the right are set from there on Windows** (`gpui_platform_windows`). DirectWrite set every
+    line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
+    and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
+    from the right is set from there.
 
 ### What the patches don't do yet
 
