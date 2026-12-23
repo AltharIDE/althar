@@ -816,13 +816,13 @@ impl Host for AppHost {
 
     fn set_app_icon(&self, icon: &str) -> BoxedLocal<bool> {
         let (profile, icon) = (self.places.profile.clone(), icon.to_owned());
-        let shown = icon.clone();
+        let (shown, cx) = (icon.clone(), self.cx.clone());
         let keeping = self
             .behind(move || icons::set_app_icon(&profile, &icon, jiff::Timestamp::now()).is_ok());
         async move {
             let kept = keeping.await;
             if kept {
-                crate::dock::show_icon(&shown);
+                cx.update(|cx| crate::dock::wear(&shown, cx));
             }
             kept
         }

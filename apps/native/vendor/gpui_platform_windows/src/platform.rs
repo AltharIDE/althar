@@ -1707,23 +1707,31 @@ fn file_open_dialog(
     if options.directories {
         dialog_options |= FOS_PICKFOLDERS;
     }
+    if options.hidden {
+        dialog_options |= FOS_FORCESHOWHIDDEN;
+    }
 
     unsafe {
         folder_dialog.SetOptions(dialog_options)?;
 
-        if let Some(prompt) = options.prompt {
-            let prompt: &str = &prompt;
-            folder_dialog.SetOkButtonLabel(&HSTRING::from(prompt))?;
-        }
         if let Some(title) = options.title {
             let title: &str = &title;
             folder_dialog.SetTitle(&HSTRING::from(title))?;
         }
-        if let Some(folder) = options.directory.and_then(folder_item) {
-            folder_dialog
-                .SetFolder(&folder)
-                .context("failed to set dialog folder")
-                .log_err();
+        // One that isn't there, or can't be named, leaves the dialog where the system opens it.
+        if let Some(directory) = options
+            .directory
+            .and_then(|directory| directory.canonicalize().ok())
+        {
+            let directory = HSTRING::from(dunce::simplified(&directory).as_os_str());
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&directory, None) {
+                folder_dialog.SetFolder(&item).log_err();
+            }
+        }
+
+        if let Some(prompt) = options.prompt {
+            let prompt: &str = &prompt;
+            folder_dialog.SetOkButtonLabel(&HSTRING::from(prompt))?;
         }
 
         if let Err(error) = folder_dialog.Show(window) {
@@ -1748,18 +1756,6 @@ fn file_open_dialog(
     }
 
     Ok(Some(paths))
-}
-
-/// A folder as a dialog opens at it; none where it isn't there.
-fn folder_item(directory: PathBuf) -> Option<IShellItem> {
-    let full_path = directory
-        .canonicalize()
-        .context("failed to canonicalize directory")
-        .log_err()?;
-    let full_path = dunce::simplified(&full_path).display().to_string();
-    unsafe { SHCreateItemFromParsingName(&HSTRING::from(full_path), None) }
-        .context("failed to find dialog folder")
-        .log_err()
 }
 
 fn file_save_dialog(

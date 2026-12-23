@@ -5,10 +5,8 @@
 //! The edit roles are the kit's text field's own actions (copy, paste…), which a Mac's Edit menu sends to the field with
 //! the focus and which the field binds its keys for everywhere, so they are not bound again here.
 //!
-//! Not as Electron's yet, said rather than approximated:
-//! - Reload and the developer tools, kept for a build from source, have no page to act on in a native window.
-//! - Computers opens the workspaces' popover in Electron (`althar:workspaces-open`), and Report a Problem… the report
-//!   dialog; neither is drawn by the native window yet, so each brings the window forward and goes no further.
+//! Not as Electron's: reload and the developer tools, kept for a build from source, have no page to act on in a native
+//! window; and Speech and Substitutions, which act on AppKit's text views, aren't in the Edit menu.
 
 use althar_shell::windows::menu::{Does, Item, MenuFor, app_menu, keystroke, shortcuts};
 use gpui_kit::component::input;
@@ -66,6 +64,8 @@ fn action(does: Does) -> Option<Box<dyn gpui_kit::Action>> {
         Does::Quit => Box::new(Quit),
         Does::Workspaces => Box::new(Workspaces),
         Does::Close => Box::new(CloseWindow),
+        // The field binds no keys for it: this does, for every window.
+        Does::PasteAndMatchStyle => Box::new(input::PasteAsText),
         Does::ResetZoom => Box::new(ResetZoom),
         Does::ZoomIn => Box::new(ZoomIn),
         Does::ZoomOut => Box::new(ZoomOut),
@@ -82,6 +82,7 @@ fn action(does: Does) -> Option<Box<dyn gpui_kit::Action>> {
         | Does::Cut
         | Does::Copy
         | Does::Paste
+        | Does::Delete
         | Does::SelectAll => return None,
     })
 }
@@ -97,6 +98,14 @@ fn menu_item(item: &Item) -> MenuItem {
             Does::Cut => MenuItem::os_action(label.clone(), input::Cut, OsAction::Cut),
             Does::Copy => MenuItem::os_action(label.clone(), input::Copy, OsAction::Copy),
             Does::Paste => MenuItem::os_action(label.clone(), input::Paste, OsAction::Paste),
+            Does::PasteAndMatchStyle => MenuItem::os_action(
+                label.clone(),
+                input::PasteAsText,
+                OsAction::PasteAndMatchStyle,
+            ),
+            Does::Delete => {
+                MenuItem::os_action(label.clone(), input::DeleteSelection, OsAction::Delete)
+            }
             Does::SelectAll => {
                 MenuItem::os_action(label.clone(), input::SelectAll, OsAction::SelectAll)
             }

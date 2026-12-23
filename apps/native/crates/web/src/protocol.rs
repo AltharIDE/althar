@@ -127,6 +127,10 @@ pub enum ToHelper {
         page: PageId,
         working: bool,
     },
+    /// Forgets the names and passwords the page's profile gave sites that asked for them (HTTP authentication).
+    ForgetSignIns {
+        page: PageId,
+    },
     /// `back`, `forward`, `reload` or `stop`.
     Move {
         page: PageId,
@@ -345,6 +349,9 @@ pub enum FromHelper {
     Asked {
         page: PageId,
         what: String,
+        /// The host of the page or frame that asked.
+        #[serde(default)]
+        host: String,
     },
     /// The page asks for files (`<input type=file>`, `showOpenFilePicker`): `mode` is `open`, `openMultiple`, `folder`
     /// or `save`. The window shows the system's picker and answers with [`ToHelper::Chosen`].
