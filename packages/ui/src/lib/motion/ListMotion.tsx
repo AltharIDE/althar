@@ -375,6 +375,16 @@ interface Running {
 /** What of ours is moving each item. */
 const running = new Map<HTMLElement, Running>()
 
+/** The item of `root` that shows at a point while its copy travels there, and where it shows: it is unseen in its own place till then. */
+export const travellingAt = (root: HTMLElement, x: number, y: number) => {
+  for (const [el, one] of [...running].toReversed()) {
+    if (el.style.visibility !== 'hidden' || !root.contains(el)) continue
+    const shown = one.shown()
+    if (x >= shown.left && x <= shown.right && y >= shown.top && y <= shown.bottom) return { el, shown }
+  }
+  return null
+}
+
 /** What a ListMotion set moving, each put away by calling it. */
 type Own = Set<() => void>
 
