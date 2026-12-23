@@ -19,6 +19,7 @@ use althar_kit::{
         Button, ButtonSize, ButtonVariant, Caret, ChangeCheck, ChangedFile, Checks, Delta,
         Disclosure, DisclosureTrigger, FileChanges, Fold, LinkButton, LiveDot, MergeFeel,
         MergeFeelStage, ModelInfo, ModelList, OpenWith, Opening, Pressable, Problem, ProblemSize,
+        ProblemWords,
     },
     slot::Slotted,
 };
@@ -125,7 +126,7 @@ pub struct ChangeSet {
     push: Option<AnyElement>,
     note: Option<AnyElement>,
     actions: Vec<AnyElement>,
-    error: Option<AnyElement>,
+    error: Option<ProblemWords>,
     need_actions: Vec<(SharedString, AnyElement)>,
     on_review_diff: Option<Act>,
     on_open_file: Option<OpenFile>,
@@ -167,8 +168,8 @@ impl ChangeSet {
     }
 
     /// Why the last action did not go through, as a problem under the buttons.
-    pub fn error(mut self, error: impl IntoElement) -> ChangeSet {
-        self.error = Some(error.into_any_element());
+    pub fn error(mut self, error: impl Into<ProblemWords>) -> ChangeSet {
+        self.error = Some(error.into());
         self
     }
 

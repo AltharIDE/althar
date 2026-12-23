@@ -25,7 +25,7 @@ fn change_track(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if !actions.is_empty() {
         track = track.actions(actions.into_iter().map(IntoElement::into_any_element));
     }
-    if let Some(error) = props.node("error") {
+    if let Some(error) = props.problem("error") {
         track = track.error(error);
     }
     if let Some(on) = props.handler("onReviewDiff") {

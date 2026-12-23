@@ -14,7 +14,7 @@ use althar_kit::{
     primitives::{
         Button, ButtonVariant, ChangeCheck, ChangedFile, Checks, Delta, FileChanges, MergeButton,
         MergeStanding, Model, ModelInfo, ModelList, ModelListPart, NoteForm, NoteFormText, Problem,
-        ProblemSize, Tooltip,
+        ProblemSize, ProblemWords, Tooltip,
     },
 };
 use althar_words::words;
@@ -83,7 +83,7 @@ pub struct AcceptPeek {
     on_ship: Option<Act>,
     on_send_back: Option<ActOn>,
     on_open_file: Option<ActOn>,
-    error: Option<AnyElement>,
+    error: Option<ProblemWords>,
 }
 
 impl AcceptPeek {
@@ -137,8 +137,8 @@ impl AcceptPeek {
         self
     }
 
-    pub fn error(mut self, error: impl IntoElement) -> AcceptPeek {
-        self.error = Some(error.into_any_element());
+    pub fn error(mut self, error: impl Into<ProblemWords>) -> AcceptPeek {
+        self.error = Some(error.into());
         self
     }
 }

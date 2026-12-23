@@ -18,7 +18,7 @@ fn call_peek(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(on) = props.handler("onChoiceChange") {
         peek = peek.on_choice_change(move |choice, _, _| on.call(choice.to_string()));
     }
-    if let Some(error) = props.node("error") {
+    if let Some(error) = props.problem("error") {
         peek = peek.error(error);
     }
     peek.into_any_element()
