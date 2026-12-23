@@ -13,6 +13,7 @@
 
 use std::{
     f32::consts::TAU,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     sync::LazyLock,
     time::{Duration, Instant},
 };
@@ -20,11 +21,11 @@ use std::{
 use althar_kit::{
     ActiveTheme as _,
     css::{El, Module, el},
-    dom::on_screen::on_screen,
+    dom::on_screen::{on_screen, shows},
     fonts::{self, Family},
     foundations::{IconName, loops, picture::Picture},
     motion,
-    observe::{Looped, ObservePart as _, READS},
+    observe::{self, Looped, Moves, ObservePart as _, READS},
     primitives::{Align, IconButton, IconButtonSize, Placement},
     text::{faded, unread},
     theme::colour,
@@ -58,6 +59,8 @@ const WHOLE: f32 = 0.86;
 const REST: f32 = 0.88;
 /// How long the loop takes.
 const LOOP: Duration = Duration::from_secs(17);
+/// Its own loop has only begun, as the page may still be going to where it shows.
+const BEGUN: Duration = Duration::from_millis(50);
 /// How long the work takes along a wire, and a worker's light to go out.
 const RUN: f32 = 2.4;
 
@@ -299,6 +302,10 @@ struct Pen<'a> {
     scale: f32,
     origin: (f32, f32),
     alpha: f32,
+    /// Whose drawing it is, among all the window draws.
+    whose: u64,
+    /// What it has drawn takes up, as an SVG's group does, for what reads its motion.
+    reach: Option<Bounds<Pixels>>,
 }
 
 impl Pen<'_> {
@@ -310,7 +317,7 @@ impl Pen<'_> {
         (scale, x, y, dx): (f32, f32, f32, f32),
         paint: impl FnOnce(&mut Pen),
     ) {
-        if alpha <= 0. {
+        if alpha <= 0. && !READS {
             return;
         }
         let to = self.scale * scale;
@@ -318,17 +325,61 @@ impl Pen<'_> {
             self.origin.0 + (x + dx) * self.scale - x * to,
             self.origin.1 + y * self.scale - y * to,
         );
-        paint(&mut Pen {
+        let mut pen = Pen {
             window: self.window,
             cx: self.cx,
             scale: to,
             origin,
             alpha: self.alpha * alpha,
-        });
+            whose: self.whose,
+            reach: None,
+        };
+        paint(&mut pen);
+        if let Some(reach) = pen.reach {
+            self.reaches(reach);
+        }
     }
 
     fn fade(&mut self, alpha: f32, paint: impl FnOnce(&mut Pen)) {
         self.group(alpha, (1., 0., 0., 0.), paint);
+    }
+
+    /// [`Pen::group`], the `nth` of those the web's styles call `name`: its motion is told as it is painted.
+    fn named(
+        &mut self,
+        (name, nth): (&'static str, usize),
+        alpha: f32,
+        by: (f32, f32, f32, f32),
+        paint: impl FnOnce(&mut Pen),
+    ) {
+        self.group(alpha, by, |pen| {
+            paint(pen);
+            let Some(reach) = pen.reach else {
+                return;
+            };
+            let moves = Moves {
+                opacity: alpha,
+                scale: by.0,
+                shift: [by.3, 0., 0., 0.],
+                ..Moves::default()
+            };
+            let which = (pen.whose, nth);
+            observe::painted_part(name, which, reach, pen.alpha, moves, pen.window);
+        });
+    }
+
+    /// Takes in what is drawn in `bounds`.
+    fn reaches(&mut self, bounds: Bounds<Pixels>) {
+        self.reach = Some(self.reach.map_or(bounds, |reach| reach.union(&bounds)));
+    }
+
+    /// Takes in a rectangle, and says whether anything of it shows.
+    fn takes(&mut self, (x, y, w, h): Rect) -> bool {
+        if READS {
+            let room = size(px(w * self.scale), px(h * self.scale));
+            self.reaches(Bounds::new(self.at(x, y), room));
+        }
+        self.alpha > 0.
     }
 
     fn at(&self, x: f32, y: f32) -> Point<Pixels> {
@@ -341,6 +392,9 @@ impl Pen<'_> {
     /// A rectangle, filled, with a line `line` wide along its edge. A path, not a quad, which GPUI sets on whole pixels:
     /// the drawing's parts are smaller than that and move by less.
     fn rect(&mut self, rect: Rect, radius: f32, ink: Hsla, line: Option<(f32, Hsla)>) {
+        if !self.takes(rect) {
+            return;
+        }
         let fill = PathBuilder::fill();
         self.round(fill, rect, [radius; 2], ink);
         if let Some((wide, ink)) = line {
@@ -395,6 +449,13 @@ impl Pen<'_> {
     }
 
     fn line(&mut self, points: &[(f32, f32)], wide: f32, cap: LineCap, dash: &[f32], ink: Hsla) {
+        let mut shows = self.alpha > 0.;
+        for (x, y) in points {
+            shows = self.takes((*x, *y, 0., 0.));
+        }
+        if !shows {
+            return;
+        }
         let k = self.scale;
         let mut path = PathBuilder::fill().with_style(PathStyle::Stroke(StrokeOptions {
             line_width: wide * k,
@@ -461,6 +522,13 @@ impl Pen<'_> {
         };
         let height = line.ascent + line.descent;
         let at = self.at(x, y) - point(px(start), line.ascent);
+        // As tall as a browser has a line's words: its ascent and its descent each to a whole pixel.
+        let (over, under) = (line.ascent.round(), line.descent.round());
+        let from = point(at.x, at.y + line.ascent - over);
+        self.reaches(Bounds::new(from, size(line.width, over + under)));
+        if self.alpha <= 0. {
+            return;
+        }
         if let Some(ground) = halo {
             for run in &mut runs {
                 run.color = ground.opacity(self.alpha);
@@ -525,6 +593,8 @@ struct Story {
     looping: bool,
     /// With motion reduced nothing runs along the wires.
     still: bool,
+    /// Whose drawing it is, among all the window draws.
+    whose: u64,
 }
 
 impl Story {
@@ -573,12 +643,33 @@ impl Story {
             scale,
             origin,
             alpha: self.alpha(),
+            whose: self.whose,
+            reach: None,
         }
+    }
+
+    /// How large a worker's light is as it goes out, against the light itself. Held, each is at its start.
+    fn pinged(&self, node: &Node) -> f32 {
+        let ran = if loops::held() { 0. } else { self.ran };
+        1. + 2.6 * EASE_OUT.sample(((ran + node.ahead) / RUN).fract())
+    }
+
+    /// Tells what moves of the whole drawing, which fades as its loop comes round.
+    fn tell(&self, bounds: Bounds<Pixels>, window: &Window) {
+        let (left, top, width) = Story::placed(bounds).0;
+        let room = size(px(width), px(width / 2.));
+        let moves = Moves {
+            opacity: self.alpha(),
+            ..Moves::default()
+        };
+        let bounds = Bounds::new(point(px(left), px(top)), room);
+        observe::painted_part("scene", self.whose, bounds, self.alpha(), moves, window);
     }
 
     /// The rings, the wires, the workers, what travels the first wire, and runner-1's terminal.
     fn fleet(&self, pen: &mut Pen, inks: &Inks, labels: bool) {
         let (t, s) = (self.t, &words().kit.screens.your_workers_picture);
+        let still = (1., 0., 0., 0.);
         for ring in &RINGS {
             pen.fade(win(ring.from + 0.02, ring.from + 0.08).at(t), |pen| {
                 let round = ellipse(ring, 1.);
@@ -601,11 +692,15 @@ impl Story {
             } else {
                 win(node.a, node.b)
             };
-            pen.fade(shows.at(t), |pen| {
+            pen.named(("spoke", i), shows.at(t), still, |pen| {
                 let wire = [HOME, (node.x, node.y)];
                 let faint = inks.live.opacity(0.3);
                 pen.line(&wire, 0.9, LineCap::Butt, &[], faint);
                 pen.fade(work, |pen| {
+                    // As long as its wire, all but a piece of it dashed away.
+                    if work <= 0. {
+                        return;
+                    }
                     let mut gone = ((self.ran + node.ahead) / RUN).fract();
                     if i % 3 == 1 {
                         gone = 1. - gone;
@@ -622,11 +717,14 @@ impl Story {
                 });
             });
         }
-        for node in NODES.iter() {
+        for (i, node) in NODES.iter().enumerate() {
             let came = win(node.a, node.b).at(t);
-            pen.fade(came, |pen| {
+            pen.named(("node", i), came, still, |pen| {
                 let grown = 0.3 + 0.7 * along(t, node.a, node.b);
-                pen.group(1., (grown, node.x, node.y, 0.), |pen| {
+                pen.named(("machine", i), 1., (grown, node.x, node.y, 0.), |pen| {
+                    // Its light going out is painted over it (`pings`), and is as much of it.
+                    let r = 2.3 * self.pinged(node);
+                    pen.takes((node.x - r, node.y - r, r * 2., r * 2.));
                     pen.rect(
                         (node.x - 6.5, node.y - 6.5, 13., 13.),
                         3.5,
@@ -651,24 +749,36 @@ impl Story {
             });
         }
         // The task, out along runner-1's wire; then its commits, back.
-        let pill = |pen: &mut Pen, shows: Win, (from, to, w): (f32, f32, f32), gone: f32, said| {
-            pen.group(shows.at(t), (1., 0., 0., (to - from) * gone), |pen| {
-                pen.rect((from, HOME.1 - 5.5, w, 11.), 5.5, inks.live, None);
-                let set = Set {
-                    weight: 600.,
-                    tracking: Some(0.06),
-                    ..mono(4.3, gpui_kit::white())
-                };
-                pen.word(from + w / 2., HOME.1 + 1.6, Anchor::Middle, said, set);
-            });
-        };
+        let pill =
+            |pen: &mut Pen, nth, shows: Win, (from, to, w): (f32, f32, f32), gone: f32, said| {
+                let by = (1., 0., 0., (to - from) * gone);
+                pen.named(("travel", nth), 1., by, |pen| {
+                    pen.named(("fade", nth), shows.at(t), still, |pen| {
+                        pen.rect((from, HOME.1 - 5.5, w, 11.), 5.5, inks.live, None);
+                        let set = Set {
+                            weight: 600.,
+                            tracking: Some(0.06),
+                            ..mono(4.3, gpui_kit::white())
+                        };
+                        pen.word(from + w / 2., HOME.1 + 1.6, Anchor::Middle, said, set);
+                    });
+                });
+            };
         let out = (EDGE + 2., ONE - 9. - 54., 54.);
         let back = (ONE - 9. - 40., EDGE + 2., 40.);
         let sent = along(t, 0.05, 0.13);
-        pill(pen, until(0.035, 0.05, 0.12, 0.14), out, sent, s.task_pill);
+        pill(
+            pen,
+            0,
+            until(0.035, 0.05, 0.12, 0.14),
+            out,
+            sent,
+            s.task_pill,
+        );
         let home = along(t, 0.31, 0.37);
         pill(
             pen,
+            1,
             until(0.3, 0.315, 0.36, 0.38),
             back,
             home,
@@ -681,56 +791,63 @@ impl Story {
     fn terminal(&self, pen: &mut Pen, inks: &Inks) {
         let (t, s) = (self.t, &words().kit.screens.your_workers_picture);
         let folded = 1. - 0.75 * along(t, 0.4, 0.47);
-        pen.group(gone(0.4, 0.47).at(t), (folded, ONE, HOME.1, 0.), |pen| {
-            pen.rect((ONE + 12., HOME.1 - 50., 140., 104.), 7., inks.term, None);
-            let top = HOME.1 - 35.;
-            let start = Anchor::Start;
-            pen.word(ONE + 22., top, start, ">_", mono(6., inks.term_3));
-            let name = Set {
-                weight: 600.,
-                ..mono(6.5, inks.term_1)
-            };
-            pen.word(ONE + 34., top, start, WORKER, name);
-            let state = sans(5.4, inks.term_3);
-            let mut says = |shows: Win, said: &'static str, lit: bool| {
-                pen.fade(shows.at(t), |pen| {
-                    if lit {
-                        pen.dot(ONE + 113., HOME.1 - 37., 2., inks.term_live);
-                    }
-                    pen.word(ONE + 143., top, Anchor::End, said, state);
-                });
-            };
-            says(gone(0.13, 0.15), s.free, false);
-            says(until(0.14, 0.16, 0.3, 0.315), s.running, true);
-            says(win(0.315, 0.33), s.sent_back, false);
-            pen.line(
-                &[(ONE + 22., HOME.1 - 27.), (ONE + 142., HOME.1 - 27.)],
-                0.6,
-                LineCap::Butt,
-                &[],
-                inks.term_edge,
-            );
-            // What it runs for the task: commands typed, what comes back not, and when each comes.
-            let ran = [
-                (0.16, s.run.task, false),
-                (0.19, "bun install", true),
-                (0.215, s.run.setup_done, false),
-                (0.24, "bun test src/refunds", true),
-                (0.27, s.run.passed, false),
-                (0.31, s.run.commits_back, false),
-            ];
-            for (i, (at, line, typed)) in ran.into_iter().enumerate() {
-                pen.fade(win(at, at + 0.012).at(t), |pen| {
-                    let y = HOME.1 - 15. + i as f32 * 10.;
-                    let said: Vec<(SharedString, Hsla)> = match typed {
-                        true => vec![("$ ".into(), inks.term_live), (line.into(), inks.term_1)],
-                        false => vec![(line.into(), inks.term_3)],
-                    };
-                    let set = mono(5.4, inks.term_3);
-                    pen.words(ONE + 22., y, Anchor::Start, &said, set, None);
-                });
-            }
-        });
+        let still = (1., 0., 0., 0.);
+        let card = ("card", 0);
+        pen.named(
+            card,
+            gone(0.4, 0.47).at(t),
+            (folded, ONE, HOME.1, 0.),
+            |pen| {
+                pen.rect((ONE + 12., HOME.1 - 50., 140., 104.), 7., inks.term, None);
+                let top = HOME.1 - 35.;
+                let start = Anchor::Start;
+                pen.word(ONE + 22., top, start, ">_", mono(6., inks.term_3));
+                let name = Set {
+                    weight: 600.,
+                    ..mono(6.5, inks.term_1)
+                };
+                pen.word(ONE + 34., top, start, WORKER, name);
+                let state = sans(5.4, inks.term_3);
+                let mut says = |name, shows: Win, said: &'static str, lit: bool| {
+                    pen.named(name, shows.at(t), still, |pen| {
+                        if lit {
+                            pen.dot(ONE + 113., HOME.1 - 37., 2., inks.term_live);
+                        }
+                        pen.word(ONE + 143., top, Anchor::End, said, state);
+                    });
+                };
+                says(("state", 0), gone(0.13, 0.15), s.free, false);
+                says(("fade", 2), until(0.14, 0.16, 0.3, 0.315), s.running, true);
+                says(("state", 1), win(0.315, 0.33), s.sent_back, false);
+                pen.line(
+                    &[(ONE + 22., HOME.1 - 27.), (ONE + 142., HOME.1 - 27.)],
+                    0.6,
+                    LineCap::Butt,
+                    &[],
+                    inks.term_edge,
+                );
+                // What it runs for the task: commands typed, what comes back not, and when each comes.
+                let ran = [
+                    (0.16, s.run.task, false),
+                    (0.19, "bun install", true),
+                    (0.215, s.run.setup_done, false),
+                    (0.24, "bun test src/refunds", true),
+                    (0.27, s.run.passed, false),
+                    (0.31, s.run.commits_back, false),
+                ];
+                for (i, (at, line, typed)) in ran.into_iter().enumerate() {
+                    pen.named(("log", i), win(at, at + 0.012).at(t), still, |pen| {
+                        let y = HOME.1 - 15. + i as f32 * 10.;
+                        let said: Vec<(SharedString, Hsla)> = match typed {
+                            true => vec![("$ ".into(), inks.term_live), (line.into(), inks.term_1)],
+                            false => vec![(line.into(), inks.term_3)],
+                        };
+                        let set = mono(5.4, inks.term_3);
+                        pen.words(ONE + 22., y, Anchor::Start, &said, set, None);
+                    });
+                }
+            },
+        );
     }
 
     /// This computer, at the middle: a MacBook, the task open on it, then how many agents are at work.
@@ -763,7 +880,8 @@ impl Story {
         pen.rect(lit, 0., inks.alu_hi, None);
         pen.rect((HOME.0 - 13., BASE.1, 26., 1.9), 0.95, inks.alu_lo, None);
 
-        pen.fade(gone(0.42, 0.48).at(t), |pen| {
+        let still = (1., 0., 0., 0.);
+        pen.named(("fade", 3), gone(0.42, 0.48).at(t), still, |pen| {
             let start = Anchor::Start;
             let task = Set {
                 weight: 620.,
@@ -776,14 +894,19 @@ impl Story {
             let asked = sans(5.2, inks.ink_2);
             pen.word(sx + sw - 80., sy + 41.3, start, s.asked, asked);
             let status = sans(5.8, inks.ink_2);
-            pen.fade(gone(0.13, 0.15).at(t), |pen| {
+            pen.named(("status", 0), gone(0.13, 0.15).at(t), still, |pen| {
                 pen.word(sx + 8., sy + 66., start, s.starting, status);
             });
-            pen.fade(until(0.14, 0.16, 0.36, 0.375).at(t), |pen| {
-                pen.dot(sx + 10., sy + 64., 1.9, inks.live);
-                pen.word(sx + 15., sy + 66., start, s.on, status);
-            });
-            pen.fade(win(0.375, 0.39).at(t), |pen| {
+            pen.named(
+                ("fade", 4),
+                until(0.14, 0.16, 0.36, 0.375).at(t),
+                still,
+                |pen| {
+                    pen.dot(sx + 10., sy + 64., 1.9, inks.live);
+                    pen.word(sx + 15., sy + 66., start, s.on, status);
+                },
+            );
+            pen.named(("status", 1), win(0.375, 0.39).at(t), still, |pen| {
                 let said = [
                     (s.finished.into(), inks.ok),
                     (" ".into(), inks.ink_2),
@@ -794,7 +917,7 @@ impl Story {
                 pen.words(sx + 8., sy + 66., start, &said, status, None);
             });
         });
-        pen.fade(win(0.47, 0.53).at(t), |pen| {
+        pen.named(("fade", 5), win(0.47, 0.53).at(t), still, |pen| {
             let count = Set {
                 weight: 640.,
                 tracking: Some(-0.03),
@@ -964,7 +1087,8 @@ fn pings(story: Story, live: Hsla) -> impl IntoElement {
                 let e = gone(story.ran + node.ahead);
                 let grown = 1. + 2.6 * e;
                 let came = win(node.a, node.b).at(story.t);
-                let r = 2.3 * grown * (0.3 + 0.7 * along(story.t, node.a, node.b));
+                let machine = 0.3 + 0.7 * along(story.t, node.a, node.b);
+                let r = 2.3 * grown * machine;
                 let ring = canvas(
                     |_, _, _| {},
                     move |bounds, _, window, cx| {
@@ -974,6 +1098,8 @@ fn pings(story: Story, live: Hsla) -> impl IntoElement {
                             scale: k,
                             origin: (f32::from(bounds.left()), f32::from(bounds.top())),
                             alpha: 1.,
+                            whose: 0,
+                            reach: None,
                         };
                         pen.edge((0., 0., r * 2., r * 2.), r, r / 2.3, live);
                     },
@@ -990,8 +1116,12 @@ fn pings(story: Story, live: Hsla) -> impl IntoElement {
                     .looping_part(
                         "ping",
                         Looped {
-                            // Against where its round starts for it, partway in, where it settles.
-                            scale: Some(grown / (1. + 2.6 * gone(node.ahead))),
+                            // Against where its round starts for it, partway in, where it settles: on a machine
+                            // grown whole, where the story's own loop is what grows it.
+                            scale: Some(
+                                grown / (1. + 2.6 * gone(node.ahead))
+                                    * if story.looping { machine } else { 1. },
+                            ),
                             ..Looped::default()
                         },
                     )
@@ -1029,8 +1159,8 @@ impl RenderOnce for YourWorkers {
         let now = motion::now(cx);
         let paused = kept.read(cx).paused;
         // Before it has been drawn once nothing says whether it shows: its time starts with its first frame.
-        let shows = screen.shows || !kept.read(cx).drawn;
-        let moving = shows && !still && !paused && !loops::held();
+        let seen = screen.shows || !kept.read(cx).drawn;
+        let moving = seen && !still && !paused && !loops::held();
         let plays = moving && self.at.is_none();
         kept.update(cx, |kept, _| {
             let since = kept.last.filter(|_| moving);
@@ -1040,9 +1170,16 @@ impl RenderOnce for YourWorkers {
             kept.drawn = true;
             if plays {
                 kept.clock = Some(kept.clock.unwrap_or_default() + passed);
+            } else if !seen && kept.clock.is_some_and(|clock| clock < BEGUN) {
+                // Out of sight as it began: it rests, and begins once it is seen.
+                kept.clock = None;
             }
         });
-        if moving && !loops::sampled() {
+        if plays {
+            // Its story is a script's on the web, frame after frame.
+            observe::moves_by_script();
+        }
+        if plays || (moving && !loops::sampled()) {
             window.request_animation_frame();
         }
         let (clock, ran) = (kept.read(cx).clock, kept.read(cx).ran);
@@ -1059,14 +1196,27 @@ impl RenderOnce for YourWorkers {
             count: at_work(time),
             looping: self.at.is_none(),
             still,
+            whose: {
+                let mut hasher = DefaultHasher::new();
+                self.id.hash(&mut hasher);
+                hasher.finish()
+            },
         };
         let inks = Inks::of(cx);
-        let draws = move |act: fn(&Story, &mut Pen, &Inks, bool)| {
+        let begins = plays && clock.is_none_or(|clock| clock < BEGUN);
+        let draws = move |tells: bool, act: fn(&Story, &mut Pen, &Inks, bool)| {
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
+                    let mut story = story;
+                    if begins && !shows(bounds, window.content_mask().bounds, 0.) {
+                        story.t = REST;
+                    }
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         let narrow = Story::placed(bounds).1;
+                        if tells {
+                            story.tell(bounds, window);
+                        }
                         act(&story, &mut story.pen(bounds, window, cx), &inks, !narrow);
                     });
                 },
@@ -1137,14 +1287,14 @@ impl RenderOnce for YourWorkers {
             )
             .element(measured)
             .element(glow)
-            .element(draws(|story, pen, inks, labels| {
+            .element(draws(true, |story, pen, inks, labels| {
                 story.fleet(pen, inks, labels)
             }))
-            .when(!still && shows, |figure| {
+            .when(!still && seen, |figure| {
                 figure.element(pings(story, inks.live))
             })
             .element(shade)
-            .element(draws(|story, pen, inks, _| story.mac(pen, inks)));
+            .element(draws(false, |story, pen, inks, _| story.mac(pen, inks)));
         let figure = pause.into_iter().fold(figure, El::element);
         El::new().element(screen.watch(0., figure))
     }

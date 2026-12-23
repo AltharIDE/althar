@@ -43,6 +43,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
     ("kit/src/css/resolve.rs", "STYLES", Cache),
+    ("kit/src/css/sticky.rs", "HOLDING", Around),
     ("kit/src/css/tree.rs", "MADE", Stays),
     ("kit/src/css/value.rs", "DEVICE", Within),
     ("kit/src/forced.rs", "FORCERS", Observed),
@@ -53,6 +54,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/observe.rs", "BY_SCRIPT", Observed),
     ("kit/src/observe.rs", "COPY", Observed),
     ("kit/src/observe.rs", "DOM_STACK", Observed),
+    ("kit/src/observe.rs", "ENDLESS", Observed),
     ("kit/src/observe.rs", "FRAMES", Observed),
     ("kit/src/observe.rs", "GLIDE", Observed),
     ("kit/src/observe.rs", "LAST", Observed),
@@ -88,6 +90,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
         "LEFT",
         Event,
     ),
+    ("window/src/features/canvases/model.rs", "SHOWN", Event),
     ("window/src/features/canvases/opening.rs", "ASKED", Event),
     (
         "window/src/features/canvases/opening.rs",
