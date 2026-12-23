@@ -27,12 +27,14 @@ use althar_kit::{
 use althar_tokens as tokens;
 use althar_words::{types::ControlLineText, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, ParentElement, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, GlobalElementId,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window,
     base::{Transition, transition},
-    div,
+    canvas, div,
     prelude::FluentBuilder as _,
+    px,
 };
 use serde::Deserialize;
 
@@ -570,9 +572,16 @@ pub struct ControlToggle {
     on_open: Option<Press>,
     /// Classes a consumer's module gives it, as a `className` does.
     classes: Vec<(&'static Module, &'static str)>,
+    /// Whether its title, cut short with …, shows whole as the pointer rests on it.
+    titled_when_cut: bool,
 }
 
 impl ControlToggle {
+    pub fn titled_when_cut(mut self) -> ControlToggle {
+        self.titled_when_cut = true;
+        self
+    }
+
     /// Adds a class of the consumer's module, as `className={s.tile}` does.
     pub fn class(mut self, module: &'static Module, class: &'static str) -> ControlToggle {
         self.classes.push((module, class));
@@ -596,6 +605,7 @@ impl ControlToggle {
             on_change: None,
             on_open: None,
             classes: Vec::new(),
+            titled_when_cut: false,
         }
     }
 
@@ -629,6 +639,31 @@ impl ControlToggle {
         self.on_open = Some(Rc::new(on));
         self
     }
+}
+
+/// Says in `cut` whether `words`, set as they are where this stands, are wider than it.
+fn measures_cut(words: SharedString, cut: Entity<bool>) -> AnyElement {
+    canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let line = window.text_system().shape_line(
+                words.clone(),
+                size,
+                &[style.to_run(words.len())],
+                None,
+            );
+            let now = line.width > bounds.size.width + px(1.);
+            if *cut.read(cx) != now {
+                cut.update(cx, |cut, _| *cut = now);
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 impl RenderOnce for ControlToggle {
@@ -665,13 +700,23 @@ impl RenderOnce for ControlToggle {
             }))
             .observed()
             .element(self.glyph);
+        // Cut short as last drawn, its title says it whole.
+        let cut = self
+            .titled_when_cut
+            .then(|| window.use_keyed_state(sub(&id, "cut"), cx, |_, _| false));
+        let mut title = el(&STYLES, "toggleTitle")
+            .tag("span")
+            .text(self.title.clone());
+        if let Some(cut) = cut {
+            if *cut.read(cx) {
+                title = title.attr("title", self.title.clone());
+            }
+            title = title
+                .style("position", "relative")
+                .element(measures_cut(self.title.clone(), cut));
+        }
         let words = |part: El| {
-            part.child(
-                el(&STYLES, "toggleTitle")
-                    .tag("span")
-                    .text(self.title.clone()),
-            )
-            .when_some(self.line, |part, line| {
+            part.child(title).when_some(self.line, |part, line| {
                 part.child(el(&STYLES, "toggleLine").tag("span").element(line))
             })
         };

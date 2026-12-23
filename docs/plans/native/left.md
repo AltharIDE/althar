@@ -62,10 +62,9 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Names cut short
 
-The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them: the
-run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code names; a
-server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; and the workspace
-leading the bar.
+The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them:
+the run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code
+names; and the workspace leading the bar.
 
 ## What a browser gives by itself
 
