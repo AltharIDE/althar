@@ -477,6 +477,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     box of one colour covers part of the pixels its edges then fall in, where the shaders drew them whole or not at all.
 102. **A box that ends where a round corner does is cut once** (`gpui`). Patch 72 split one off the corner for ever, where
     its edge and the corner's end differed by the last bit of a float, until the stack ran out.
+103. **A slow press says the role of what it was on** (`gpui`). `Took::Press` has the role of the innermost that hears
+    clicks where it was: a button, a menu's item. Never its name or its id, which can hold what a person wrote.
 
 ### What the patches don't do yet
 
