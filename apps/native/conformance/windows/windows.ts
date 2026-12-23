@@ -131,6 +131,14 @@ const standing = async (app: App, every = 300, within = 15_000) => {
   }
 }
 
+/** Puts the app in a theme: an artifact's page too, a view of its own in Electron that the window's emulation doesn't reach. */
+const wears = async (app: App, theme: 'light' | 'dark') => {
+  await app.window.emulate({ colorScheme: theme })
+  await ELECTRON.get(app)?.electronApp.evaluate(({ nativeTheme }, source) => {
+    nativeTheme.themeSource = source
+  }, theme)
+}
+
 const failures: string[] = []
 let taken = 0
 
@@ -166,6 +174,7 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
       const names = options.sizes.flatMap(({ width }) => options.themes.map((theme) => caseKey(screen.name, theme, 1, [`w${width}`])))
       try {
         await window.setSize(1280, 840)
+        await wears(app, 'light')
         await screen.open(app)
         for (const { width, height } of options.sizes) {
           await window.setSize(width, height)
@@ -174,7 +183,7 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
             const folder = join(options.out, kind, key)
             rmSync(folder, { recursive: true, force: true })
             mkdirSync(folder, { recursive: true })
-            await window.emulate({ colorScheme: theme })
+            await wears(app, theme)
             // On the bar, over nothing that answers it.
             await window.mouse.move(Math.round(width / 2), 2)
             const { read, settled } = await standing(app)
