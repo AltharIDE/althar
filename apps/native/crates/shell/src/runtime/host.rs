@@ -545,6 +545,11 @@ fn supervise(
     commands: &Receiver<Command>,
     own: &Sender<Command>,
 ) -> Option<Stopped> {
+    // The end-to-end tests' stand-in for a runtime that never runs (Electron's `noRuntime`): the window's failure screen.
+    if cfg!(feature = "test-hooks") && std::env::var("ALTHAR_NO_RUNTIME").is_ok_and(|on| on == "1")
+    {
+        return finish(shared, None);
+    }
     let mut restarts = Restarts::default();
     let mut number = 0;
     loop {
