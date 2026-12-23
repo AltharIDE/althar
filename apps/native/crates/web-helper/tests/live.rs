@@ -1266,6 +1266,120 @@ fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
     Some(web)
 }
 
+/// A page that is only drawn, for a picture of it, is silent however loud it is: what the computer plays, to a sound server
+/// of the test's own, is a tone until the page is muted and nothing after.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_muted_is_not_heard() {
+    use std::process::{Child, Command, Stdio};
+    struct Ends(Child);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let socket = cache.path().join("sound");
+    let server = Command::new("pulseaudio")
+        .env("HOME", cache.path())
+        .env("XDG_RUNTIME_DIR", cache.path())
+        .args(["-n", "--daemonize=no", "--exit-idle-time=-1"])
+        .args(["-L", "module-null-sink sink_name=heard", "-L"])
+        .arg(format!(
+            "module-native-protocol-unix auth-anonymous=1 socket={}",
+            socket.display()
+        ))
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(server) = server else {
+        eprintln!("skipped: PulseAudio isn't installed");
+        return;
+    };
+    let _server = Ends(server);
+    let by = Instant::now() + WAIT;
+    while !socket.exists() {
+        assert!(Instant::now() < by, "the sound server didn't start");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sounds = format!("unix:{}", socket.display());
+    let heard = cache.path().join("heard.raw");
+    let recording = Command::new("parec")
+        .env("PULSE_SERVER", &sounds)
+        .args(["-d", "heard.monitor", "--latency-msec=20"])
+        .stdout(std::fs::File::create(&heard).unwrap())
+        .spawn()
+        .unwrap();
+    let _recording = Ends(recording);
+    // SAFETY: read by the helper this test starts; those of the tests beside it play nothing.
+    unsafe { std::env::set_var("PULSE_SERVER", &sounds) };
+    let Some(web) = web_for("muted", &cache.path().join("cef")) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<title>Loud</title>");
+    // A page that plays a tone, muted as it opens or not.
+    let loud = |muted: bool| {
+        let (tell, events) = mpsc::channel();
+        let opening = Opening {
+            url: url.clone(),
+            width: 200,
+            height: 100,
+            scale: 1.0,
+            purpose: Purpose::Shot,
+            profile: None,
+            listening: vec![],
+            allowed: vec!["http:".into()],
+        };
+        let page = web
+            .open(opening, move |event| {
+                let _ = tell.send(event);
+            })
+            .unwrap();
+        if muted {
+            web.send(ToHelper::Muted { page });
+        }
+        wait_for(
+            &events,
+            "the page",
+            |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+        );
+        let tone = "(async () => { const context = new AudioContext(); const tone = new OscillatorNode(context); tone.connect(context.destination); tone.start(); await context.resume(); return context.state })()";
+        let started = web.devtools(page).unwrap().call(
+            "Runtime.evaluate",
+            json!({ "expression": tone, "awaitPromise": true, "returnByValue": true, "userGesture": true }),
+            WAIT,
+        );
+        assert_eq!(started.unwrap()["result"]["value"], "running");
+        page
+    };
+    let page = loud(false);
+    // What was played from `from` on, and whether any of it was more than silence.
+    let since = |from: usize| {
+        let played = std::fs::read(&heard).unwrap_or_default();
+        let new = played.get(from..).unwrap_or_default();
+        (played.len(), new.iter().any(|sample| *sample != 0))
+    };
+    let by = Instant::now() + WAIT;
+    while !since(0).1 {
+        assert!(Instant::now() < by, "nothing was heard of the page");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    web.send(ToHelper::Muted { page });
+    std::thread::sleep(Duration::from_secs(1));
+    let (from, _) = since(0);
+    std::thread::sleep(Duration::from_secs(1));
+    let (to, sounds) = since(from);
+    assert!(to > from, "nothing is being recorded");
+    assert!(!sounds, "it is heard though it is muted");
+    // As a shot is: muted as it opens.
+    let shot = loud(true);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!since(from).1, "a page muted as it opens is heard");
+    web.close(shot);
+    web.close(page);
+}
+
 #[test]
 fn a_screenshot_is_taken_offscreen_as_the_runtime_asks_for_it() {
     use althar_web::shots::{Shot, WITHIN, take};
