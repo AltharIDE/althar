@@ -641,6 +641,9 @@ struct PolychromeSpriteFragmentInput {
   float2 tile_position;
   uint sprite_id [[flat]];
   float opacity [[flat]];
+  // The middles of its tile's first and last texels: a picture drawn larger
+  // than it is reads no further, past which is what is round it in the atlas.
+  float4 tile_middles [[flat]];
 };
 
 vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
@@ -661,11 +664,17 @@ vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
   bool simple =
       !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u &&
       !is_rounded(sprite.rounding);
+  float2 atlas = float2((float)atlas_size->width, (float)atlas_size->height);
+  float2 first = float2(sprite.tile.bounds.origin.x,
+                        sprite.tile.bounds.origin.y) + 0.5;
+  float2 last = first + float2(sprite.tile.bounds.size.width,
+                               sprite.tile.bounds.size.height) - 1.0;
   return PolychromeSpriteFragmentInput{
       device_position,
       tile_position,
       sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u),
-      sprite.opacity};
+      sprite.opacity,
+      float4(first / atlas, last / atlas)};
 }
 
 fragment float4 polychrome_sprite_fragment(
@@ -675,7 +684,9 @@ fragment float4 polychrome_sprite_fragment(
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
   float4 color =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+      atlas_texture.sample(atlas_texture_sampler,
+                           clamp(input.tile_position, input.tile_middles.xy,
+                                 input.tile_middles.zw));
   if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
     return float4(color.rgb, color.a * input.opacity);
   }

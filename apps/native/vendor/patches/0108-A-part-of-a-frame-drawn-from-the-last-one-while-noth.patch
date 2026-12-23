@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 07:03:04 +0000
+Date: Wed, 23 Dec 2026 07:46:28 +0000
 Subject: [PATCH] A part of a frame drawn from the last one while nothing it is
  drawn from changed
 
@@ -26,19 +26,19 @@ focus and the switch between keys and pointer draw what asked about them.
  gpui/src/elements/div.rs            |   33 +-
  gpui/src/elements/list.rs           |    9 +
  gpui/src/gpui.rs                    |    5 +-
- gpui/src/kept.rs                    | 2348 +++++++++++++++++++++++++++
+ gpui/src/kept.rs                    | 2390 +++++++++++++++++++++++++++
  gpui/src/key_dispatch.rs            |   50 +-
  gpui/src/scene.rs                   |   36 +-
  gpui/src/taffy.rs                   |  278 +++-
  gpui/src/text_system/line_layout.rs |   14 +-
  gpui/src/touched.rs                 |   55 +
  gpui/src/view.rs                    |  119 +-
- gpui/src/window.rs                  |  400 ++++-
+ gpui/src/window.rs                  |  404 ++++-
  gpui/src/window/a11y.rs             |  259 ++-
  gpui/src/window/a11y/debug.rs       |   26 +-
  taffy/src/tree/cache.rs             |    8 +-
  taffy/src/tree/taffy_tree.rs        |   26 +
- 18 files changed, 3409 insertions(+), 298 deletions(-)
+ 18 files changed, 3453 insertions(+), 300 deletions(-)
  create mode 100644 gpui/src/kept.rs
  create mode 100644 gpui/src/touched.rs
 
@@ -215,7 +215,7 @@ index e81be0c..11fc129 100644
                              if pushed_a11y_node {
                                  let view = window
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 7d588f0..078ecc7 100644
+index 5a8a0b7..fcf77a7 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
 @@ -2785,7 +2785,14 @@ impl Interactivity {
@@ -383,10 +383,10 @@ index c8850ed..c801c59 100644
  pub use looped::{LoopMotion, LoopPose};
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
 new file mode 100644
-index 0000000..64f892f
+index 0000000..1947d4e
 --- /dev/null
 +++ b/gpui/src/kept.rs
-@@ -0,0 +1,2348 @@
+@@ -0,0 +1,2390 @@
 +//! Parts of a frame drawn again from what the last frame drew of them.
 +//!
 +//! A [`Kept`] element is drawn anew only when what it is drawn from isn't the same: its key, which its maker says holds
@@ -601,6 +601,8 @@ index 0000000..64f892f
 +    /// Whether the person last pressed a key, or touched the screen.
 +    Keyboard,
 +    Touch,
++    /// Whether what has the focus shows that it does ([`Window::focus_is_visible`]).
++    Visible,
 +}
 +
 +/// What is around a part that GPUI doesn't know of, for an app whose elements read what the ones above them say as they
@@ -1574,6 +1576,7 @@ index 0000000..64f892f
 +            Asked::Within(id) => focus.is_some_and(|focus| tree.focus_contains(focus, id)),
 +            Asked::Keyboard => self.last_input_modality == InputModality::Keyboard,
 +            Asked::Touch => self.last_input_modality == InputModality::Touch,
++            Asked::Visible => self.keyed_since_press,
 +        }
 +    }
 +
@@ -1970,6 +1973,7 @@ index 0000000..64f892f
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++    use crate::prelude::FluentBuilder as _;
 +    use crate::{
 +        self as gpui, Context, FocusHandle, InteractiveElement, Modifiers, ParentElement, Role,
 +        SharedString, StatefulInteractiveElement, Styled, TestAppContext, VisualTestContext,
@@ -2733,6 +2737,44 @@ index 0000000..64f892f
 +        assert!(hit(true) > seen);
 +        assert_eq!(hit(false), seen);
 +        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
++
++    /// Says whether focus shows, in a part.
++    struct Ringed(Rc<RefCell<Vec<bool>>>);
++
++    impl Render for Ringed {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let said = self.0.clone();
++            div().size_full().child(kept("ring", (), move |window, _| {
++                let shows = window.focus_is_visible();
++                said.borrow_mut().push(shows);
++                div().size(px(20.)).when(shows, |ring| ring.border_1())
++            }))
++        }
++    }
++
++    #[gpui::test]
++    fn a_part_that_shows_the_focus_is_drawn_again_as_it_begins_and_ceases_to_show(
++        cx: &mut TestAppContext,
++    ) {
++        let said = Rc::<RefCell<Vec<_>>>::default();
++        let told = said.clone();
++        let (_, cx) = cx.add_window_view(|_, _| Ringed(told));
++        let since = |cx: &mut VisualTestContext| {
++            cx.run_until_parked();
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            let since = mem::take(&mut *said.borrow_mut());
++            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++            said.borrow_mut().clear();
++            since.last().copied()
++        };
++        since(cx);
++        cx.simulate_keystrokes("a");
++        assert_eq!(since(cx), Some(true));
++        cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
++        assert_ne!(since(cx), Some(false), "the pointer moving keeps it");
++        cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
++        assert_eq!(since(cx), Some(false));
 +    }
 +}
 diff --git a/gpui/src/key_dispatch.rs b/gpui/src/key_dispatch.rs
@@ -3529,7 +3571,7 @@ index ca1ab58..47a0692 100644
                  },
              )
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index cb1963c..6250d8c 100644
+index f89de37..839fe88 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -279,6 +279,11 @@ impl WindowInvalidator {
@@ -3768,16 +3810,19 @@ index cb1963c..6250d8c 100644
      focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
      pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
      focus_lost_path: SmallVec<[FocusId; 8]>,
-@@ -1726,7 +1805,7 @@ pub struct Window {
+@@ -1726,9 +1805,9 @@ pub struct Window {
      pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
      #[cfg(feature = "profiler")]
      pub(crate) window_profiler: profiler::WindowProfiler,
 -    last_input_modality: InputModality,
 +    pub(crate) last_input_modality: InputModality,
+     /// Whether a key was pressed since the last press of a pointer.
+-    keyed_since_press: bool,
++    pub(crate) keyed_since_press: bool,
      touch_gestures: TouchGestureRecognizer,
      touch_prediction_enabled: bool,
      long_press_timer: Option<Task<()>>,
-@@ -2454,7 +2533,7 @@ impl Window {
+@@ -2456,7 +2535,7 @@ impl Window {
                  .spawn(async move {
                      while activation_receiver.recv().await.is_ok() {
                          handle
@@ -3786,7 +3831,7 @@ index cb1963c..6250d8c 100644
                              .with_context(|| {
                                  format!(
                                      "handling accessibility activation for window {:?}",
-@@ -2471,7 +2550,7 @@ impl Window {
+@@ -2473,7 +2552,7 @@ impl Window {
                  .spawn(async move {
                      while deactivation_receiver.recv().await.is_ok() {
                          handle
@@ -3795,7 +3840,7 @@ index cb1963c..6250d8c 100644
                              .with_context(|| {
                                  format!(
                                      "handling accessibility deactivation for window {:?}",
-@@ -2703,7 +2782,7 @@ impl Window {
+@@ -2705,7 +2784,7 @@ impl Window {
                                  if force_render {
                                      // Bypass cached view reuse so we don't replay stale
                                      // atlas tile references after a GPU device recovery.
@@ -3804,7 +3849,7 @@ index cb1963c..6250d8c 100644
                                  }
                                  let arena_clear_needed = window.draw(cx);
                                  window.advance_scene_animations(cx);
-@@ -2774,7 +2853,7 @@ impl Window {
+@@ -2776,7 +2855,7 @@ impl Window {
              let mut cx = cx.to_async();
              move || {
                  handle
@@ -3813,7 +3858,7 @@ index cb1963c..6250d8c 100644
                      .with_context(|| {
                          format!(
                              "handling visual viewport change for window {:?}",
-@@ -2788,7 +2867,7 @@ impl Window {
+@@ -2790,7 +2869,7 @@ impl Window {
              let mut cx = cx.to_async();
              move |_| {
                  handle
@@ -3822,7 +3867,7 @@ index cb1963c..6250d8c 100644
                      .with_context(|| {
                          format!("handling insets change for window {:?}", handle.window_id())
                      })
-@@ -2870,7 +2949,7 @@ impl Window {
+@@ -2872,7 +2951,7 @@ impl Window {
                              .retain(|callback| callback(window, cx));
  
                          window.bounds_changed(cx);
@@ -3831,7 +3876,7 @@ index cb1963c..6250d8c 100644
  
                          SystemWindowTabController::update_last_active(cx, window.handle.id);
                      })
-@@ -2905,7 +2984,7 @@ impl Window {
+@@ -2907,7 +2986,7 @@ impl Window {
                  handle
                      .update(&mut cx, |_, window, _| {
                          window.hovered.set(active);
@@ -3840,7 +3885,7 @@ index cb1963c..6250d8c 100644
                      })
                      .with_context(|| {
                          format!(
-@@ -3112,6 +3191,7 @@ impl Window {
+@@ -3114,6 +3193,7 @@ impl Window {
              next_tooltip_id: TooltipId::default(),
              tooltip_bounds: None,
              dirty_views: FxHashSet::default(),
@@ -3848,7 +3893,7 @@ index cb1963c..6250d8c 100644
              focus_listeners: SingleSubscriberSet::new(),
              focus_lost_listeners: SingleSubscriberSet::new(),
              focus_lost_path: SmallVec::new(),
-@@ -3368,7 +3448,7 @@ impl Window {
+@@ -3371,7 +3451,7 @@ impl Window {
      {
          let view = cx.new(|cx| build_view(self, cx));
          self.root = Some(view.clone().into());
@@ -3857,7 +3902,7 @@ index cb1963c..6250d8c 100644
          view
      }
  
-@@ -3387,8 +3467,34 @@ impl Window {
+@@ -3390,8 +3470,34 @@ impl Window {
          self.handle
      }
  
@@ -3893,7 +3938,7 @@ index cb1963c..6250d8c 100644
          if self.invalidator.not_drawing() {
              self.refreshing = true;
              self.invalidator.set_dirty(true);
-@@ -3398,6 +3504,14 @@ impl Window {
+@@ -3401,6 +3507,14 @@ impl Window {
          }
      }
  
@@ -3908,7 +3953,7 @@ index cb1963c..6250d8c 100644
      /// Close this window.
      pub fn remove_window(&mut self) {
          self.removed = true;
-@@ -3443,7 +3557,7 @@ impl Window {
+@@ -3446,7 +3560,7 @@ impl Window {
          self.focus_generation = self.focus_generation.wrapping_add(1);
          self.clear_pending_keystrokes(cx);
  
@@ -3917,7 +3962,7 @@ index cb1963c..6250d8c 100644
      }
  
      /// Remove focus from all elements within this context's window.
-@@ -3459,7 +3573,7 @@ impl Window {
+@@ -3462,7 +3576,7 @@ impl Window {
          }
          self.focus = None;
          self.sync_native_view_focus();
@@ -3926,7 +3971,7 @@ index cb1963c..6250d8c 100644
      }
  
      /// Blur the window and don't allow anything in it to be focused again.
-@@ -3975,7 +4089,7 @@ impl Window {
+@@ -4015,7 +4129,7 @@ impl Window {
          cx.sync_window_update_display(self);
          self.mouse_position = self.platform_window.mouse_position();
  
@@ -3935,7 +3980,7 @@ index cb1963c..6250d8c 100644
  
          self.bounds_observers
              .clone()
-@@ -4374,7 +4488,7 @@ impl Window {
+@@ -4414,7 +4528,7 @@ impl Window {
              if let Some(layout_engine) = self.layout_engine.as_mut() {
                  layout_engine.clear_layout_cache();
              }
@@ -3944,12 +3989,19 @@ index cb1963c..6250d8c 100644
          }
      }
  
-@@ -4775,12 +4889,12 @@ impl Window {
+@@ -4815,18 +4929,18 @@ impl Window {
      /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
      /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
      pub fn last_input_was_keyboard(&self) -> bool {
 -        self.last_input_modality == InputModality::Keyboard
 +        self.asked_focus(crate::kept::Asked::Keyboard)
+     }
+ 
+     /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
+     /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
+     pub fn focus_is_visible(&self) -> bool {
+-        self.keyed_since_press
++        self.asked_focus(crate::kept::Asked::Visible)
      }
  
      /// Returns whether the last input event came from a touch screen.
@@ -3959,7 +4011,7 @@ index cb1963c..6250d8c 100644
      }
  
      /// The current state of the keyboard's capslock
-@@ -4790,8 +4904,40 @@ impl Window {
+@@ -4836,8 +4950,40 @@ impl Window {
  
      /// Produces a new frame and assigns it to `rendered_frame`. To actually show
      /// the contents of the new [`Scene`], use [`Self::present`].
@@ -4001,7 +4053,7 @@ index cb1963c..6250d8c 100644
          // Drain every draw in profiler builds so a previous frame's
          // first-invalidation timestamp can't be attributed to this one.
          #[cfg(feature = "profiler")]
-@@ -4804,7 +4950,7 @@ impl Window {
+@@ -4850,7 +4996,7 @@ impl Window {
          let arena_scope = ElementArenaScope::enter(&cx.element_arena);
  
          if self.platform_window.prepare_frame() {
@@ -4010,7 +4062,7 @@ index cb1963c..6250d8c 100644
          }
          self.invalidate_entities();
          cx.entities.clear_accessed();
-@@ -4816,7 +4962,7 @@ impl Window {
+@@ -4862,7 +5008,7 @@ impl Window {
              let now = crate::ScrollbarLook::of(&scrollbars, cx);
              if now != look {
                  cx.scrollbars = Some((scrollbars, now));
@@ -4019,7 +4071,7 @@ index cb1963c..6250d8c 100644
              }
          }
  
-@@ -4868,6 +5014,7 @@ impl Window {
+@@ -4914,6 +5060,7 @@ impl Window {
              }
          }
          self.dirty_views.clear();
@@ -4027,7 +4079,7 @@ index cb1963c..6250d8c 100644
          self.next_frame.window_active = self.active.get();
  
          // Register requested input handler with the platform window.
-@@ -4965,7 +5112,7 @@ impl Window {
+@@ -5011,7 +5158,7 @@ impl Window {
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
          if mem::take(&mut self.refresh_once_drawn) || self.focus != focus_before_listeners {
@@ -4036,7 +4088,7 @@ index cb1963c..6250d8c 100644
          }
          self.needs_present.set(true);
  
-@@ -5000,6 +5147,7 @@ impl Window {
+@@ -5046,6 +5193,7 @@ impl Window {
          let mut views = self.invalidator.take_views();
          for entity in views.drain() {
              self.mark_view_dirty(entity);
@@ -4044,7 +4096,7 @@ index cb1963c..6250d8c 100644
          }
          self.invalidator.replace_views(views);
      }
-@@ -5056,7 +5204,7 @@ impl Window {
+@@ -5102,7 +5250,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn set_debug_frame_overlay_mode(&mut self, mode: DebugFrameOverlayMode) {
          self.debug_frame_overlay.set_mode(mode);
@@ -4053,7 +4105,7 @@ index cb1963c..6250d8c 100644
      }
  
      /// Advances the debug frame overlay through its hidden, frame-time-only,
-@@ -5071,7 +5219,7 @@ impl Window {
+@@ -5117,7 +5265,7 @@ impl Window {
      #[cfg(feature = "profiler")]
      pub fn reset_debug_frame_overlay_stats(&mut self) {
          self.debug_frame_overlay.reset_stats();
@@ -4062,7 +4114,7 @@ index cb1963c..6250d8c 100644
      }
  
      fn draw_roots(&mut self, cx: &mut App) {
-@@ -5081,7 +5229,21 @@ impl Window {
+@@ -5127,7 +5275,21 @@ impl Window {
          self.a11y.sync_active_flag();
          if self.a11y.is_active() {
              self.a11y.begin_frame();
@@ -4084,7 +4136,7 @@ index cb1963c..6250d8c 100644
  
          let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
          let root_size = {
-@@ -5107,10 +5269,12 @@ impl Window {
+@@ -5153,10 +5315,12 @@ impl Window {
          let scale_factor = self.scale_factor();
          #[cfg(feature = "profiler")]
          let request_layout_start = Instant::now();
@@ -4097,7 +4149,7 @@ index cb1963c..6250d8c 100644
          self.layout_engine
              .as_mut()
              .unwrap()
-@@ -5158,6 +5322,7 @@ impl Window {
+@@ -5204,6 +5368,7 @@ impl Window {
          #[cfg(feature = "profiler")]
          let paint_start = Instant::now();
          self.invalidator.set_phase(DrawPhase::Paint);
@@ -4105,7 +4157,7 @@ index cb1963c..6250d8c 100644
          self.with_stacking(0, |window| root_element.paint(window, cx));
  
          #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -5175,6 +5340,7 @@ impl Window {
+@@ -5221,6 +5386,7 @@ impl Window {
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector_hitbox(cx);
@@ -4113,7 +4165,7 @@ index cb1963c..6250d8c 100644
  
          #[cfg(feature = "profiler")]
          self.window_profiler
-@@ -5189,7 +5355,10 @@ impl Window {
+@@ -5235,7 +5401,10 @@ impl Window {
          self.a11y.sync_active_flag();
          let a11y_active_end_of_frame = self.a11y.is_active();
  
@@ -4125,7 +4177,7 @@ index cb1963c..6250d8c 100644
  
          if a11y_active_start_of_frame {
              // Harvest frame metadata for the debug dump while the live window
-@@ -5201,6 +5370,7 @@ impl Window {
+@@ -5247,6 +5416,7 @@ impl Window {
              };
              // clear the builder state regardless
              let tree_update = self.a11y.end_frame(frame_info);
@@ -4133,7 +4185,7 @@ index cb1963c..6250d8c 100644
  
              if should_send_a11y_update {
                  log::debug!(
-@@ -5332,8 +5502,11 @@ impl Window {
+@@ -5378,8 +5548,11 @@ impl Window {
                  if let Some(mut element) = element {
                      let content_mask =
                          self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
@@ -4147,7 +4199,7 @@ index cb1963c..6250d8c 100644
                              window.with_rem_size(Some(rem_size), |window| {
                                  window.with_absolute_element_offset(absolute_offset, |window| {
                                      window.with_content_mask(content_mask, |window| {
-@@ -5343,17 +5516,9 @@ impl Window {
+@@ -5389,17 +5562,9 @@ impl Window {
                              });
                          });
                      });
@@ -4166,7 +4218,7 @@ index cb1963c..6250d8c 100644
                  }
                  let prepaint_end = self.prepaint_index();
                  self.end_stack();
-@@ -5390,8 +5555,9 @@ impl Window {
+@@ -5436,8 +5601,9 @@ impl Window {
              let paint_start = self.paint_index();
              let content_mask = deferred_draw.content_mask;
              if let Some(element) = deferred_draw.element.as_mut() {
@@ -4178,7 +4230,7 @@ index cb1963c..6250d8c 100644
                          window.with_content_mask(content_mask, |window| {
                              window.with_rem_size(Some(deferred_draw.rem_size), |window| {
                                  element.paint(window, cx);
-@@ -5399,9 +5565,10 @@ impl Window {
+@@ -5445,9 +5611,10 @@ impl Window {
                          })
                      })
                  });
@@ -4191,7 +4243,7 @@ index cb1963c..6250d8c 100644
              }
              let paint_end = self.paint_index();
              self.end_stack();
-@@ -5427,10 +5594,19 @@ impl Window {
+@@ -5473,10 +5640,19 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -4212,7 +4264,7 @@ index cb1963c..6250d8c 100644
          let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
          self.next_frame.stacked_hitboxes.marks.extend(
              self.rendered_frame.stacked_hitboxes.marks
-@@ -5443,13 +5619,12 @@ impl Window {
+@@ -5489,13 +5665,12 @@ impl Window {
                  .iter()
                  .cloned(),
          );
@@ -4228,7 +4280,7 @@ index cb1963c..6250d8c 100644
                      ..*place
                  }),
          );
-@@ -5472,11 +5647,13 @@ impl Window {
+@@ -5518,11 +5693,13 @@ impl Window {
              range.start.dispatch_tree_index..range.end.dispatch_tree_index,
              &mut self.rendered_frame.dispatch_tree,
              self.focus,
@@ -4242,7 +4294,7 @@ index cb1963c..6250d8c 100644
  
          self.next_frame.deferred_draws.extend(
              self.rendered_frame.deferred_draws
-@@ -5484,7 +5661,7 @@ impl Window {
+@@ -5530,7 +5707,7 @@ impl Window {
                  .iter()
                  .map(|deferred_draw| DeferredDraw {
                      current_view: deferred_draw.current_view,
@@ -4251,7 +4303,7 @@ index cb1963c..6250d8c 100644
                      element_id_stack: deferred_draw.element_id_stack.clone(),
                      text_style_stack: deferred_draw.text_style_stack.clone(),
                      content_mask: deferred_draw.content_mask,
-@@ -5494,11 +5671,60 @@ impl Window {
+@@ -5540,11 +5717,60 @@ impl Window {
                      absolute_offset: deferred_draw.absolute_offset,
                      prepaint_range: deferred_draw.prepaint_range.clone(),
                      paint_range: deferred_draw.paint_range.clone(),
@@ -4313,7 +4365,7 @@ index cb1963c..6250d8c 100644
      pub(crate) fn paint_index(&self) -> PaintIndex {
          PaintIndex {
              scene_index: self.next_frame.scene.len(),
-@@ -5511,10 +5737,22 @@ impl Window {
+@@ -5557,10 +5783,22 @@ impl Window {
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
              painted_images_index: self.next_frame.painted_images.len(),
@@ -4337,7 +4389,7 @@ index cb1963c..6250d8c 100644
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5562,6 +5800,7 @@ impl Window {
+@@ -5608,6 +5846,7 @@ impl Window {
              &self.rendered_frame.painted_images
                  [range.start.painted_images_index..range.end.painted_images_index],
          );
@@ -4345,7 +4397,7 @@ index cb1963c..6250d8c 100644
      }
  
      /// Push a text style onto the stack, and call a function with that style active.
-@@ -6135,6 +6374,9 @@ impl Window {
+@@ -6181,6 +6420,9 @@ impl Window {
                  .accessed_element_states
                  .truncate(index.accessed_element_states_index);
              self.text_system.truncate_layouts(index.line_layout_index);
@@ -4355,7 +4407,7 @@ index cb1963c..6250d8c 100644
          }
          result
      }
-@@ -6406,7 +6648,7 @@ impl Window {
+@@ -6452,7 +6694,7 @@ impl Window {
              absolute_offset,
              prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
              paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -4364,16 +4416,16 @@ index cb1963c..6250d8c 100644
          });
      }
  
-@@ -7960,7 +8202,7 @@ impl Window {
-             _ => self.last_input_modality,
-         };
-         if self.last_input_modality != old_modality {
+@@ -8012,7 +8254,7 @@ impl Window {
+             _ => {}
+         }
+         if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
 -            self.refresh();
 +            self.draw_what_changed();
          }
  
          // Handlers may set this to false by calling `stop_propagation`.
-@@ -8051,12 +8293,12 @@ impl Window {
+@@ -8103,12 +8345,12 @@ impl Window {
                      if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                          cx.active_drag.take();
                      }
@@ -4388,7 +4440,7 @@ index cb1963c..6250d8c 100644
                      PlatformInput::FileDrop(FileDropEvent::Ended)
                  }
              },
-@@ -8145,7 +8387,7 @@ impl Window {
+@@ -8197,7 +8439,7 @@ impl Window {
          if self.platform_window.start_external_drag(&payload)
              && cx.hand_active_drag_to_platform(self.handle.window_id())
          {
@@ -4397,7 +4449,7 @@ index cb1963c..6250d8c 100644
          }
      }
  
-@@ -8313,6 +8555,7 @@ impl Window {
+@@ -8365,6 +8607,7 @@ impl Window {
          // special purposes, such as detecting events outside of a given Bounds.
          for listener in &mut mouse_listeners {
              let listener = listener.as_mut().unwrap();
@@ -4405,7 +4457,7 @@ index cb1963c..6250d8c 100644
              listener(event, DispatchPhase::Capture, self, cx);
              if !cx.propagate_event {
                  break;
-@@ -8323,6 +8566,7 @@ impl Window {
+@@ -8375,6 +8618,7 @@ impl Window {
          if cx.propagate_event {
              for listener in mouse_listeners.iter_mut().rev() {
                  let listener = listener.as_mut().unwrap();
@@ -4413,7 +4465,7 @@ index cb1963c..6250d8c 100644
                  listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      break;
-@@ -8351,12 +8595,12 @@ impl Window {
+@@ -8403,12 +8647,12 @@ impl Window {
              if event.is::<MouseMoveEvent>() {
                  // If this was a mouse move event, redraw the window so that the
                  // active drag can follow the mouse cursor.
@@ -4428,7 +4480,7 @@ index cb1963c..6250d8c 100644
              }
          }
  
-@@ -8671,6 +8915,7 @@ impl Window {
+@@ -8723,6 +8967,7 @@ impl Window {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
  
              for key_listener in node.key_listeners.clone() {
@@ -4436,7 +4488,7 @@ index cb1963c..6250d8c 100644
                  key_listener(event, DispatchPhase::Capture, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8683,6 +8928,7 @@ impl Window {
+@@ -8735,6 +8980,7 @@ impl Window {
              // Handle low level key events
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for key_listener in node.key_listeners.clone() {
@@ -4444,7 +4496,7 @@ index cb1963c..6250d8c 100644
                  key_listener(event, DispatchPhase::Bubble, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8713,6 +8959,7 @@ impl Window {
+@@ -8765,6 +9011,7 @@ impl Window {
          for node_id in dispatch_path.iter().rev() {
              let node = self.rendered_frame.dispatch_tree.node(*node_id);
              for listener in node.modifiers_changed_listeners.clone() {
@@ -4452,7 +4504,7 @@ index cb1963c..6250d8c 100644
                  listener(event, self, cx);
                  if !cx.propagate_event {
                      return;
-@@ -8950,6 +9197,7 @@ impl Window {
+@@ -9002,6 +9249,7 @@ impl Window {
                  if action_type == any_action.type_id() {
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4460,7 +4512,7 @@ index cb1963c..6250d8c 100644
                      listener(any_action, DispatchPhase::Capture, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -8974,6 +9222,7 @@ impl Window {
+@@ -9026,6 +9274,7 @@ impl Window {
                      cx.propagate_event = false; // Actions stop propagation by default during the bubble phase
                      #[cfg(feature = "profiler")]
                      self.window_profiler.begin_action_handler(action, cx);
@@ -4468,7 +4520,7 @@ index cb1963c..6250d8c 100644
                      listener(any_action, DispatchPhase::Bubble, self, cx);
                      #[cfg(feature = "profiler")]
                      self.window_profiler.end_action_handler();
-@@ -9470,11 +9719,7 @@ impl Window {
+@@ -9522,11 +9771,7 @@ impl Window {
          action: accesskit::Action,
          listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
      ) {
@@ -4481,7 +4533,7 @@ index cb1963c..6250d8c 100644
      }
  
      #[cfg(not(target_family = "wasm"))]
-@@ -9486,6 +9731,7 @@ impl Window {
+@@ -9538,6 +9783,7 @@ impl Window {
              let mut matched = false;
              for (action, listener) in &mut listeners {
                  if *action == request.action {
@@ -4489,7 +4541,7 @@ index cb1963c..6250d8c 100644
                      listener(extra_data, self, cx);
                      matched = true;
                  }
-@@ -9553,7 +9799,7 @@ impl Window {
+@@ -9605,7 +9851,7 @@ impl Window {
                  None
              }
          };

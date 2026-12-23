@@ -516,6 +516,9 @@ wrap_request_handler! {
             let main = frame.map(|frame| frame.is_main() != 0).unwrap_or(true);
             let Some(request) = request else { return 0 };
             let url = CefString::from(&request.url()).to_string();
+            if main {
+                self.shared.failed.store(false, Ordering::SeqCst);
+            }
             if self.shared.purpose == Purpose::Beside {
                 // What the app asked for itself (an agent's `page_open`, the address bar) loads as asked; what the page
                 // does, a link, a form, a script or a redirect, goes through the guards (`guards.ts`'s `navigation`).

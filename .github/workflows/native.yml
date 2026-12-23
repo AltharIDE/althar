@@ -350,8 +350,10 @@ jobs:
       specs: >-
         smoke window quit language newProject panes fullScreen
         inTray app update savePicture browser viewer computers handed links homesManage
-      # Windows takes longest, and a part has thirty minutes.
-      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4]' || '[1, 2, 3]' }}
+        files images drafts terminal terminalBar finderFile dictation screenshots commandLine report crashReports phones
+        restarts profileInUse appearance mustWork
+      # Windows takes longest, and a spec that fails there waits four minutes, twice.
+      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8]' || '[1, 2, 3, 4]' }}
       web: true
 
   # WSL as it is, not a stand-in for it: a distribution on the runner, listed, run in, copied into and kept running as a

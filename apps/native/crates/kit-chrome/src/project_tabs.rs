@@ -511,10 +511,12 @@ fn close_button(
             pointed || reached || forced_focus,
         ));
     }
-    let button = button.tipped(tip, window, cx);
+    // `.close:focus-visible { outline-offset: -2px }`: its ring inside it, clear of the tab's edge.
+    let button = button
+        .dressed(|button| button.style("outline-offset", "-2px"))
+        .tipped(tip, window, cx);
     // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's: where it
-    // is placed, its size, and that it shows only on the tab pointed at or where the keyboard has it. (Its ring
-    // stays the IconButton's own, outside it: `outline-offset: -2px` isn't something `Styled` hands on.)
+    // is placed, its size, and that it shows only on the tab pointed at or where the keyboard has it.
     el(&STYLES, "close")
         .tag("button")
         .state(State::Focus, reached || forced_focus)

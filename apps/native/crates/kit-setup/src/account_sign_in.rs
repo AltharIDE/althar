@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
+    fonts::{Family, input_width},
     foundations::{IconName, device::device, vocabulary::SignInWay},
     primitives::{
         Button, ButtonSize, CopyButton, Field, FieldError, Form, IconButton, IconButtonSize,
@@ -27,11 +28,11 @@ static STYLES: Module = Module::new("setup/Accounts/AccountSignIn.module.css");
 const NAME_FONT: f32 = 13.;
 
 /// How wide the field that names an account is: the web's `<input size={Math.max(6, name.length + 1)}>`, which
-/// Chromium makes that many of its face's average letters wide and the room it keeps beside them (at `.nameField`'s
-/// 13px, 8px a letter and 28px), within the class's `min-width: 60px` and `max-width: 220px`.
-fn name_width(name: &str) -> f32 {
-    let size = (name.chars().count() + 1).max(6) as f32;
-    (size * 8. + 28.).clamp(60., 220.)
+/// Chromium makes that many letters wide ([`input_width`]), within the class's `min-width: 60px` and
+/// `max-width: 220px`.
+fn name_width(name: &str, scale: f32) -> f32 {
+    let size = (name.chars().count() + 1).max(6);
+    input_width(Family::Sans, size, NAME_FONT, scale).clamp(60., 220.)
 }
 /// The accounts' own module, whose line the sheet's first line is drawn as.
 static ACCOUNTS: Module = Module::new("setup/Accounts/Accounts.module.css");
@@ -385,6 +386,7 @@ impl RenderOnce for AccountSignIn {
                             .tag("input")
                             .when(empty, |field| field.attr("aria-invalid", "true"))
                             .styling({
+                                let scale = window.scale_factor();
                                 let mut field = Field::new((id.clone(), "name"))
                                     .aria_label(said.name_field)
                                     .default_value(now.name.to_string())
@@ -408,7 +410,8 @@ impl RenderOnce for AccountSignIn {
                                 style.margin.bottom = Some(gpui_kit::px(-2.).into());
                                 style.padding.top = Some(gpui_kit::px(1.).into());
                                 style.padding.bottom = Some(gpui_kit::px(2.).into());
-                                style.size.width = Some(gpui_kit::px(name_width(&now.name)).into());
+                                style.size.width =
+                                    Some(gpui_kit::px(name_width(&now.name, scale)).into());
                                 style.box_shadow = Some(Vec::new());
                                 field.line_height(gpui_kit::px(line))
                             }),
@@ -1035,11 +1038,11 @@ mod naming {
     /// The field is as wide as the web's `size` makes it: six letters at least, one more than its name.
     #[test]
     fn the_name_field_is_as_wide_as_its_name() {
-        assert_eq!(name_width("side"), 76.);
-        assert_eq!(name_width("weekend"), 92.);
-        assert_eq!(name_width("Account 2"), 108.);
-        assert_eq!(name_width(" Side project "), 148.);
-        assert_eq!(name_width(&"a".repeat(40)), 220.);
+        assert_eq!(name_width("side", 1.), 76.);
+        assert_eq!(name_width("weekend", 1.), 92.);
+        assert_eq!(name_width("Account 2", 1.), 108.);
+        assert_eq!(name_width(" Side project ", 1.), 148.);
+        assert_eq!(name_width(&"a".repeat(40), 1.), 220.);
     }
 }
 

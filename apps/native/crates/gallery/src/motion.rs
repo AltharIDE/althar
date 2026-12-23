@@ -40,7 +40,7 @@ const EVERY: u64 = 500;
 const CAP: u64 = 5000;
 /// When the frame `count` is drawn, at 1/60 s each: never short of it, so what lasts a whole number of frames (200 ms)
 /// has ended at its last.
-fn frame_time(count: u64) -> Duration {
+pub fn frame_time(count: u64) -> Duration {
     Duration::from_nanos((count * 1_000_000_000).div_ceil(60))
 }
 
@@ -562,6 +562,8 @@ struct Sampled<'a, 'b> {
     recorder: &'b mut Recorder,
     /// Whether nothing was done to the window since the clock last moved.
     ticked: bool,
+    /// Where the clock stops for good (held.json), and the page with it.
+    held: Option<Duration>,
 }
 
 impl Host for Sampled<'_, '_> {
@@ -569,10 +571,15 @@ impl Host for Sampled<'_, '_> {
     /// it is done, so a motion it starts is told it is that frame already ([`Recorder::showing`]), while a timer it
     /// starts runs from now. A frame the clock brought is drawn when it is.
     fn apply(&mut self, op: &Op) -> Result<plays::Done> {
+        if self.held.is_some_and(|at| self.recorder.now >= at) {
+            return Ok(plays::Done::default());
+        }
         if let Op::Tick(by) = op {
             self.ticked = true;
             self.recorder.changed = false;
-            self.recorder.advance(*by, self.tree)?;
+            let left = self.held.map(|at| at - self.recorder.now);
+            let by = left.map_or(*by, |left| left.min(*by));
+            self.recorder.advance(by, self.tree)?;
             return Ok(plays::Done {
                 changed: self.recorder.changed,
                 ..plays::Done::default()
@@ -679,6 +686,7 @@ pub fn capture(
     tree.apply(&Op::Frame)?;
     althar_kit::foundations::loops::unseen(false);
     let played = plays::has_play(story)?;
+    let held = crate::capture::held(&story.id);
     {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
@@ -686,6 +694,7 @@ pub fn capture(
             tree: &mut tree,
             recorder: &mut recorder,
             ticked: false,
+            held,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
     }
@@ -695,6 +704,10 @@ pub fn capture(
     // Then a frame every 1/60 s, and the samples due, until nothing moves.
     let mut frames = frames_by(recorder.now);
     let settled = loop {
+        // Read where its clock stops, and no further (held.json).
+        if held.is_some_and(|at| recorder.now >= at) {
+            break false;
+        }
         if recorder.samples.len() >= TIMES.len() && recorder.still() {
             break true;
         }
@@ -721,33 +734,35 @@ pub fn capture(
             frames += 1;
         }
     };
-    // The web finishes what still runs before it reads where each thing rests, letting the clock go on for the cap
-    // while a new transition keeps starting (a countdown's bar, a second at a time) and then ending that one: here the
-    // clock runs on to just short of the next second.
-    // A timer due at the last sample rings first; one due a frame after it too where the play pressed something,
-    // which on the web runs on past the last sample.
-    let due = match recorder.interactions.is_empty() {
-        true => Duration::ZERO,
-        false => Duration::from_millis(18),
-    };
-    recorder.tick(due, &mut tree)?;
-    recorder.now += due;
-    if tree.apply(&Op::Frame)?.asked > 0 {
-        let until = recorder.now - due + Duration::from_millis(CAP + 980);
-        let frame = frame_time(1);
-        recorder.ran_on = true;
-        while recorder.now < until {
-            recorder.tick(frame, &mut tree)?;
-            recorder.now += frame;
-            tree.apply(&Op::Frame)?;
-            recorder.watch(tree.published());
+    if held.is_none() {
+        // The web finishes what still runs before it reads where each thing rests, letting the clock go on for the cap
+        // while a new transition keeps starting (a countdown's bar, a second at a time) and then ending that one: here the
+        // clock runs on to just short of the next second.
+        // A timer due at the last sample rings first; one due a frame after it too where the play pressed something,
+        // which on the web runs on past the last sample.
+        let due = match recorder.interactions.is_empty() {
+            true => Duration::ZERO,
+            false => Duration::from_millis(18),
+        };
+        recorder.tick(due, &mut tree)?;
+        recorder.now += due;
+        if tree.apply(&Op::Frame)?.asked > 0 {
+            let until = recorder.now - due + Duration::from_millis(CAP + 980);
+            let frame = frame_time(1);
+            recorder.ran_on = true;
+            while recorder.now < until {
+                recorder.tick(frame, &mut tree)?;
+                recorder.now += frame;
+                tree.apply(&Op::Frame)?;
+                recorder.watch(tree.published());
+            }
         }
+        althar_kit::foundations::loops::hold(true);
+        // What still eases is there at once, as the web finishes it before it reads where each thing rests.
+        althar_kit::foundations::loops::unseen(true);
+        tree.apply(&Op::Frame)?;
+        althar_kit::foundations::loops::unseen(false);
     }
-    althar_kit::foundations::loops::hold(true);
-    // What still eases is there at once, as the web finishes it before it reads where each thing rests.
-    althar_kit::foundations::loops::unseen(true);
-    tree.apply(&Op::Frame)?;
-    althar_kit::foundations::loops::unseen(false);
     recorder.rest = read(tree.published()).into_iter().collect();
     // The ids of the nodes in this window: the tree where the story settled, read as the case's was, node for node.
     let last = tree.published();

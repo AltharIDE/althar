@@ -1,7 +1,9 @@
 //! `coordinator/TaskCard`: `<TaskCard task title status steps at … meta? footNote? onOpen? />` and
 //! `<TaskMark task verb detail? at steps step now last? onJump? />`.
 
+use althar_kit::css::El;
 use althar_kit_coordinator::{TaskCard, TaskCardProps, TaskMark, TaskMarkProps};
+use althar_kit_thread::part::IntoEl as _;
 use gpui_kit::{AnyElement, App, IntoElement, Window};
 
 use crate::tree::{Props, Registry};
@@ -27,10 +29,15 @@ fn task_card(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     card.into_any_element()
 }
 
-fn task_mark(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+fn task_mark(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    mark_part(props, window, cx).into_any_element()
+}
+
+/// The mark as a part of a thread's flow, where the thread's selectors read its rhythm.
+pub fn mark_part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let mut mark = TaskMark::new(props.id(), props.de::<TaskMarkProps>());
     if let Some(on) = props.handler("onJump") {
         mark = mark.on_jump(move |_, _| on.call(()));
     }
-    mark.into_any_element()
+    mark.into_el(window, cx)
 }

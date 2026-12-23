@@ -63,6 +63,8 @@ pub struct Node {
     pub next: Option<u32>,
     pub first_child: Option<u32>,
     pub last_child: Option<u32>,
+    /// How many siblings stand before it and after it that aren't in its tree ([`super::El::among`]).
+    pub unseen: (u16, u16),
 }
 
 impl Node {
@@ -401,6 +403,11 @@ impl<'a> Element<'a> for At<'a> {
 
     fn next(self) -> Option<Self> {
         self.to(self.own().next)
+    }
+
+    fn unseen(self, after: bool) -> i32 {
+        let (before, behind) = self.own().unseen;
+        i32::from(if after { behind } else { before })
     }
 
     fn first_child(self) -> Option<Self> {
