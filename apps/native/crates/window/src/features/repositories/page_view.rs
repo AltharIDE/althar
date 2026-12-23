@@ -67,7 +67,7 @@ impl RepositoryPage<'_> {
         let one = self.repository;
         let here = match &one.path {
             None => fact("here", t.not_here(place)),
-            Some(at) => fact("here", t.here(place)).note(path(short_folder(at)).into_any_element()),
+            Some(at) => fact("here", t.here(place)).note(path(short_folder(at))),
         };
         let mut rows = SettingList::new().rows(here).rows(self.goes_to());
         if let (Some(host), Some(fork)) = (&one.host, &one.fork) {
@@ -248,7 +248,7 @@ impl RepositoryPage<'_> {
         if remote != "upstream" {
             said = said.text(format!(" · {}", t.called_as(remote)));
         }
-        fact("forks", t.forks).note(said.into_any_element())
+        fact("forks", t.forks).note(said)
     }
 
     /// Where its pull requests open.

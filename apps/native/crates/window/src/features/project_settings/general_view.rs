@@ -66,7 +66,6 @@ pub fn general(
         Some(folders) => el(&STYLES, "path")
             .tag("code")
             .text(short_folder(&folders))
-            .into_any_element()
             .into(),
     };
     let rows = SettingList::new()
@@ -78,7 +77,7 @@ pub fn general(
                     .on_click(move |_, window, cx| on_computers(window, cx))
                     .into_any_element()
             })
-            .note(computer.into_any_element())
+            .note(computer)
             .more(t.kept_on_more),
         )
         .rows(

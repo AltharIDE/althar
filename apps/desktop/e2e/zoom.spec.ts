@@ -10,7 +10,7 @@ import type { App, Loc } from './driver/app'
 import { expect, launch } from './driver/driver'
 import { openFirstProject } from './driver/flows'
 import { launchWithPage } from './driver/page'
-import { zoomTo, type ZoomStep } from './driver/zoom'
+import { zoomOf, zoomTo } from './driver/zoom'
 
 /*
  * Althar zoomed: a page's px are larger, so its window is as many fewer of them, and everything asks that window: which
@@ -34,7 +34,7 @@ const started = async () => {
 }
 
 /** What of `opened` is out of the window at `zoom`, in px: nothing, where all of it shows. */
-const outOf = async (opened: Loc, zoom: ZoomStep) => {
+const outOf = async (opened: Loc, zoom: number) => {
   const box = await opened.boundingBox()
   if (box === null) throw new Error('It isn’t drawn.')
   const [right, bottom] = [WINDOW.width / zoom, WINDOW.height / zoom]
@@ -49,12 +49,13 @@ const settingsOf = async (app: App) => {
   return page.getByRole('navigation', { name: 'Settings', exact: true })
 }
 
-for (const zoom of [0.8, 1.25, 1.5, 2] as const)
-  test(`at ${zoom * 100}% every menu, popover and dialog opens inside the window, and is pressed where it is`, async () => {
+for (const level of [-1, 1, 2, 3.5])
+  test(`at ${Math.round(zoomOf(level) * 100)}% every menu, popover and dialog opens inside the window, and is pressed where it is`, async () => {
     const app = await started()
     const page = app.window
+    const zoom = zoomOf(level)
     try {
-      await zoomTo(app, zoom)
+      await zoomTo(app, level)
       const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true }).first()
       for (const [opener, opened] of [
         ['More', page.getByRole('menu')],
@@ -98,12 +99,12 @@ test('zoomed in, a screen takes the layout it has in a window as small', async (
     const up = page.getByRole('button', { name: /^(Expand )?Up next/ })
     // Three of the board's columns stand open beside the conversation; zoomed, the first folds.
     await expect(page.getByRole('button', { name: 'Collapse Up next' })).toBeVisible()
-    await zoomTo(app, 1.5)
+    await zoomTo(app, 2)
     await expect(page.getByRole('button', { name: 'Collapse Up next' })).toHaveCount(0)
     await expect(up.first()).toBeVisible()
 
     // The settings' side stands over the page, and goes up with it as it scrolls.
-    await zoomTo(app, 1)
+    await zoomTo(app, 0)
     const nav = await settingsOf(app)
     await nav.getByRole('button', { name: 'Tasks', exact: true }).click()
     const title = page.getByRole('heading', { name: 'Tasks', level: 1 })
@@ -111,7 +112,7 @@ test('zoomed in, a screen takes the layout it has in a window as small', async (
     await expect(title).toBeVisible()
     const [beside, side] = [await title.boundingBox(), await last.boundingBox()]
     expect(beside!.x).toBeGreaterThan(side!.x + side!.width)
-    await zoomTo(app, 2)
+    await zoomTo(app, 4)
     const apart = async () => (await title.boundingBox())!.y - (await last.boundingBox())!.y
     const before = await apart()
     expect(before).toBeGreaterThan(0)
@@ -147,10 +148,10 @@ test('a page beside the conversation isn’t zoomed with Althar: it has as many 
     const panel = page.getByRole('complementary', { name: 'Page' })
     await expect.poll(() => inside.run<string>('document.title')).toBe('Zoomed')
     const wide = async () => Math.round((await panel.boundingBox())!.width)
-    for (const zoom of [1, 1.25] as const) {
-      await zoomTo(app, zoom)
+    for (const level of [0, 1]) {
+      await zoomTo(app, level)
       // The panel's edge is a px of its own.
-      await expect.poll(async () => Math.abs((await inside.run<number>('innerWidth')) - (await wide()) * zoom)).toBeLessThan(4)
+      await expect.poll(async () => Math.abs((await inside.run<number>('innerWidth')) - (await wide()) * zoomOf(level))).toBeLessThan(4)
       expect(await inside.run<number>('devicePixelRatio')).toBe(1)
     }
   } finally {

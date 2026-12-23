@@ -28,7 +28,7 @@ use crate::diagnostics::logs::{Field, MainLog, node_arch, os_release};
 use crate::diagnostics::posthog::Target;
 use crate::diagnostics::processes;
 use crate::diagnostics::usage::{AppFacts, Usage};
-use crate::preferences::login::{opened_at_login, start_at_login};
+use crate::preferences::login::start_at_login;
 use crate::preferences::{AppPreferences, Preferences};
 use crate::quit::{Work, work_in};
 use crate::report::bundle::ReportApp;
@@ -245,12 +245,7 @@ impl Services {
             platform: platform().to_owned(),
             arch: node_arch().to_owned(),
         };
-        let usage = Arc::new(Usage::start(
-            target.clone(),
-            preferences.clone(),
-            &app,
-            opened_at_login(&options.argv),
-        ));
+        let usage = Arc::new(Usage::start(target.clone(), preferences.clone(), &app));
         let install_id = usage.install().id.clone();
         let runtime: Arc<OnceLock<Arc<Runtime>>> = Arc::default();
         let asks = Arc::new(Asks::default());
@@ -483,12 +478,13 @@ impl Services {
                     self.log.error("Runtime exited", &[("code", said)]);
                 }
                 if *next == AfterExit::GiveUp {
+                    // The exit it gives up at is counted too.
+                    let restarts = RESTARTS_PER_MINUTE + 1;
                     self.log.error(
                         "Runtime keeps stopping; quitting",
-                        &[("restarts", RESTARTS_PER_MINUTE.into())],
+                        &[("restarts", restarts.into())],
                     );
-                    self.crash_reports
-                        .keeps_stopping(RESTARTS_PER_MINUTE, *code);
+                    self.crash_reports.keeps_stopping(restarts, *code);
                 }
             }
         }
@@ -791,7 +787,7 @@ mod tests {
         said("level=INFO message=\"Althar started\" version=1.2.3 native=true");
         said("level=INFO message=Startup stage=first-screen-drawn");
         said("level=ERROR message=\"Runtime exited\" code=1");
-        said("level=ERROR message=\"Runtime keeps stopping; quitting\" restarts=3");
+        said("level=ERROR message=\"Runtime keeps stopping; quitting\" restarts=4");
         said("level=ERROR message=\"Uncaught in the main process\" error=\"the window went (at ");
         said("level=INFO message=\"Althar quit\"");
         // The install's one id, kept for the next launch.

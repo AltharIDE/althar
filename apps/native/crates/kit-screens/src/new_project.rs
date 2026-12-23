@@ -572,7 +572,8 @@ fn name_field(
     let host = div()
         .id(sub(id, "name"))
         .role(Role::TextInput)
-        .aria_label(t.name.clone())
+        // Its label is set in capitals (`.label`), and named as it is set.
+        .aria_label(althar_kit::text::Case::Upper.of(&t.name))
         .aria_placeholder(t.name_placeholder.clone())
         .aria_description(described)
         .when(!typed.is_empty(), |host| host.aria_value(typed))

@@ -592,6 +592,20 @@ impl Hsla {
         }
     }
 
+    /// It with `by` of its colour gone, 1 being grey: CSS's `saturate()` and `grayscale()`, on its sRGB channels.
+    pub(crate) fn drained(self, by: f32) -> Self {
+        let Rgba { r, g, b, a } = self.to_rgb();
+        let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let mix = |channel: f32| channel + (grey - channel) * by;
+        Rgba {
+            r: mix(r),
+            g: mix(g),
+            b: mix(b),
+            a,
+        }
+        .into()
+    }
+
     /// Returns a new HSLA color with the same hue, and lightness, but with no saturation.
     pub fn grayscale(&self) -> Self {
         Hsla {
@@ -920,6 +934,15 @@ impl LinearColorStop {
 }
 
 impl Background {
+    /// It with `by` of its colour gone, as [`Hsla::drained`].
+    pub(crate) fn drained(mut self, by: f32) -> Self {
+        self.solid = self.solid.drained(by);
+        for stop in &mut self.colors {
+            stop.color = stop.color.drained(by);
+        }
+        self
+    }
+
     /// Returns the solid color if this is a solid background, None otherwise.
     pub fn as_solid(&self) -> Option<Hsla> {
         if self.tag == BackgroundTag::Solid {

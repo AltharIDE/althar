@@ -19,7 +19,10 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::preferences::{SettingGroup, SettingList, SettingRow};
+use crate::{
+    preferences::{SettingGroup, SettingList, SettingRow},
+    setting_parts::in_section,
+};
 
 static STYLES: Module = Module::new("setup/AboutAlthar/AboutAlthar.module.css");
 
@@ -192,7 +195,10 @@ impl RenderOnce for AboutHeader {
         });
         el(&STYLES, "header")
             .tag("header")
-            .on(div().id(id.clone()).role(Role::Banner))
+            // In a page's section a `<header>` is no banner.
+            .on(div()
+                .id(id.clone())
+                .when(!in_section(), |head| head.role(Role::Banner)))
             .observed()
             .child(head)
             .child(
