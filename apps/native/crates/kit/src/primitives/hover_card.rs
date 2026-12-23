@@ -566,6 +566,8 @@ impl RenderOnce for HoverCard {
                 .line_height(Line::Times(1.45))
                 .text_color(colour(theme.t_2))
                 .text_left()
+                // `white-space: normal`, over what stands round what it describes.
+                .whitespace_normal()
                 .opacity(opacity)
                 .when_some(props.width, |card, width| card.w(px(width)))
                 .when(self.tip, |card| {

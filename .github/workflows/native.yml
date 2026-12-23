@@ -225,6 +225,8 @@ jobs:
       - uses: ./.github/actions/electron
         with:
           binary: 'false'
+      # Beside the memory budget's `ready`, slower here than Electron's: what of it is starting the store's readers.
+      - run: node scripts/readerStart.ts
       - run: bunx vp build --config vite.node.config.ts
         working-directory: apps/desktop
       - run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run

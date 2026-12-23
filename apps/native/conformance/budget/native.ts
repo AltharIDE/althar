@@ -265,10 +265,10 @@ export const nativeDriver = (
       // Its first screen as itself, as electron.ts waits for the launch's veil to go; then still, as it waits there.
       const on = await driven().catch(() => undefined)
       if (on === undefined) return shown
-      await on.ask('ready')
+      const { cpuMs } = await on.ask('ready')
       const ready = performance.now() - started
       await on.ask('still')
-      return { ...shown, ready }
+      return { ...shown, ready, ...(typeof cpuMs === 'number' ? { 'its CPU until then': cpuMs } : {}) }
     },
     root: () => launched().pid ?? 0,
     ask: async (command) => (await driven()).ask(command),

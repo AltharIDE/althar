@@ -38,11 +38,14 @@ pub struct Options {
     /// With reduced motion, as well as or instead of without: the README's `reduced` variant, the only one drawn yet.
     pub reduced: Vec<bool>,
     pub viewport: (f32, f32),
+    /// Every story with its scrollbars, not only those about them, as the web's `--scrollbars shown` has them.
+    pub scrollbars: bool,
     pub out: PathBuf,
 }
 
 const USAGE: &str = "usage: althar-gallery capture [--stories <glob,…>] [--themes light,dark] [--scales 1,2] \
-                     [--viewport 900x900] [--variants none,reduced] [--out <dir>] | list [--missing | --ported | --json] [--stories <glob,…>]";
+                     [--viewport 900x900] [--variants none,reduced] [--scrollbars shown] \
+                     [--out <dir>] | list [--missing | --ported | --json] [--stories <glob,…>]";
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -171,6 +174,7 @@ fn options(args: Vec<String>) -> Result<Options> {
         themes: vec![Appearance::Light, Appearance::Dark],
         scales: vec![1.],
         reduced: vec![false],
+        scrollbars: false,
         viewport: (900., 900.),
         // The suite's own folder, wherever the gallery is run from.
         out: PathBuf::from(concat!(
@@ -227,6 +231,7 @@ fn options(args: Vec<String>) -> Result<Options> {
                     })
                     .collect::<Result<_>>()?
             }
+            "--scrollbars" => options.scrollbars = value == "shown",
             "--out" => options.out = PathBuf::from(value),
             _ => bail!("unknown option {flag}"),
         }

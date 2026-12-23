@@ -101,7 +101,7 @@ const options = (() => {
     const value = inline ?? argv[index] ?? fail(`--${name} needs a value`)
     given.set(name, [...(given.get(name) ?? []), value])
   }
-  const known = new Set(['stories', 'themes', 'scales', 'variants', 'viewport', 'pages', 'timeout', 'static', 'out', 'plays'])
+  const known = new Set(['stories', 'themes', 'scales', 'variants', 'viewport', 'pages', 'timeout', 'static', 'out', 'plays', 'scrollbars'])
   for (const name of given.keys()) if (!known.has(name)) fail(`there is no --${name}`)
   const list = (name: string, fallback: string) =>
     (given.get(name) ?? [fallback])
@@ -140,6 +140,8 @@ const options = (() => {
     staticDir: resolve(one('static', join(conformance, 'out/storybook'))),
     out: resolve(one('out', join(conformance, 'out/web'))),
     build: flags.has('build'),
+    // Every story with its scrollbars, not only those about them, as the native side's `--scrollbars shown` has them.
+    scrollbars: one('scrollbars', 'hidden') === 'shown',
     plays: given.has('plays') ? (inputs.find((input) => input === one('plays', '')) ?? fail('--plays is real or testing-library')) : null,
   }
 })()
@@ -511,9 +513,10 @@ const readExtras = async (cdp: CDPSession, marked: ReturnType<typeof markForDevT
       if (!whole) continue
       const value = node.nodeValue
       // A field's text over several lines is read line by line, as it is painted (README, "A Text is one line of
-      // painted text"): each of its line boxes with the characters in it, where the browser says which those are.
+      // painted text"): each of its line boxes with the characters in it, where the browser says which those are. One
+      // line with spaces at an end is read so too, since its box runs from its first printed character to its last.
       const shown = (text: string) => (password && !placeholder ? '•'.repeat([...new Intl.Segmenter().segment(text)].length) : text)
-      const lines = rects.length > 1 ? await linesOf(node.backendNodeId, rects) : null
+      const lines = rects.length > 1 || value !== value.trim() ? await linesOf(node.backendNodeId, rects) : null
       if (lines) {
         for (const line of lines) {
           if (line.text !== '') pieces.push({ mark, where: 'field', text: shown(line.text), placeholder, rects: [ltrb(line.rect)] })
@@ -762,7 +765,7 @@ const SCROLLBARS_SHOWN = 'foundations-scrollbars--'
 
 const chromium = findChromium()
 const started = performance.now()
-const isShown = (story: string) => story.startsWith(SCROLLBARS_SHOWN)
+const isShown = (story: string) => options.scrollbars || story.startsWith(SCROLLBARS_SHOWN)
 const parts = [
   { stories: stories.filter((story) => !isShown(story)), launch: {} },
   { stories: stories.filter(isShown), launch: { ignoreDefaultArgs: ['--hide-scrollbars'] } },
