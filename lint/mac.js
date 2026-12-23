@@ -45,6 +45,9 @@ const macIn = (value) => {
   return undefined
 }
 
+/** A comment that turns a rule off: oxlint honours ESLint's spelling too. */
+const DISABLES = /^(oxlint|eslint)-disable/
+
 const isDarwin = (node) => node?.type === 'Literal' && node.value === 'darwin'
 
 /** Whether a condition holding means the system is a Mac. */
@@ -99,7 +102,7 @@ export const macOnly = defineRule({
       Program() {
         for (const comment of context.sourceCode.getAllComments()) {
           const directive = comment.value.trim()
-          if (directive.startsWith('oxlint-disable') && directive.includes('althar/mac-only') && !/\s--\s+\S/.test(directive))
+          if (DISABLES.test(directive) && directive.includes('althar/mac-only') && !/\s--\s+\S/.test(directive))
             context.report({ loc: comment.loc, messageId: 'why' })
         }
       },

@@ -1500,7 +1500,10 @@ check(tsx, 'mac-only', macOnly, {
     // The other side of a test is every other system's.
     { code: `const label = platform === 'darwin' ? files : 'Show in Finder'`, errors: macs('Finder') },
     { code: `const words = { windows: 'Show in Finder' }`, errors: macs('Finder') },
-    // An exception that doesn't say why.
+    // An exception that doesn't say why, however it is spelled.
     { code: `// oxlint-disable-next-line althar/mac-only\nconst a = 1`, errors: [{ messageId: 'why' }] },
+    { code: `// eslint-disable-next-line althar/mac-only\nconst a = 1`, errors: [{ messageId: 'why' }] },
+    { code: `const a = 1 // eslint-disable-line althar/mac-only`, errors: [{ messageId: 'why' }] },
+    { code: `/* oxlint-disable althar/mac-only */\nconst a = 1`, errors: [{ messageId: 'why' }] },
   ],
 })
