@@ -287,6 +287,8 @@ pub struct WindowView {
     drawn_in: Option<WindowId>,
     /// The whole frame drawn once the person's hand rests.
     settling: Option<Task<()>>,
+    /// When a key or the pointer was last pressed in it.
+    touched: Instant,
     _hearing: Task<()>,
     _keys: Subscription,
 }
@@ -372,6 +374,7 @@ impl WindowView {
             parked: false,
             drawn_in: None,
             settling: None,
+            touched: Instant::now(),
             _keys: cx.observe_keystrokes(Self::heard_key),
             _hearing,
         };
@@ -647,6 +650,16 @@ impl WindowView {
             page.clone().update(cx, |page, cx| page.leaves(cx));
         }
         cx.notify();
+    }
+
+    /// How long nothing has been pressed in it.
+    pub fn rested(&self) -> Duration {
+        self.touched.elapsed()
+    }
+
+    /// Whether a project has a tab in it.
+    pub fn has_project(&self) -> bool {
+        (self.tabs.get().kept).is_some_and(|kept| !kept.open.is_empty())
     }
 
     /// The project on show.
@@ -1744,6 +1757,7 @@ impl WindowView {
         window: &mut Window,
         cx: &mut Context<WindowView>,
     ) {
+        self.touched = Instant::now();
         self.settling = Some(settling::once_at_rest(window, cx));
         // Parked behind another in the same OS window, it isn't the one the person is pressing keys in.
         if event.action.is_some()
@@ -2023,6 +2037,7 @@ impl WindowView {
                         if phase.capture() {
                             super::keep_host(up.clone(), cx);
                             let _ = me.update(cx, |this, cx| {
+                                this.touched = Instant::now();
                                 this.settling = Some(settling::once_at_rest(window, cx));
                             });
                         }

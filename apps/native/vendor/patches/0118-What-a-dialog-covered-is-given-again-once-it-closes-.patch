@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 11:18:50 +0000
-Subject: [PATCH] What a dialog covered is given again once it closes, and
- words are known by the view that draws them
+Date: Wed, 23 Dec 2026 12:50:50 +0000
+Subject: [PATCH] What a dialog covered is given again once it closes, and a
+ test reads the tree assistive technology is given
 
 A tree drawn in part from the last frame's counts on the platform having what was sent then. It hasn't what a modal
 dialog took out of it, so the page kept behind one named nodes AccessKit had let go of as the dialog closed, which it
@@ -11,11 +11,14 @@ and so is the one after it.
 
 Words with no id were known by how many came before them in the node around them, which a part drawn alone can't say: a
 frame with one was drawn whole again wherever assistive technology listened. They are known by the view that draws them.
+
+`Window::read_accessibility_tree`, for tests alone, gives the tree as it is now.
 ---
- gpui/src/element.rs     |   4 ++
- gpui/src/window.rs      |  66 +++++++++++++++++-
- gpui/src/window/a11y.rs | 145 ++++++++++++++++++++++++++++++++++------
- 3 files changed, 194 insertions(+), 21 deletions(-)
+ gpui/src/element.rs           |   4 +
+ gpui/src/window.rs            |  76 +++++++++++++++-
+ gpui/src/window/a11y.rs       | 157 ++++++++++++++++++++++++++++++----
+ gpui/src/window/a11y/debug.rs |   5 ++
+ 4 files changed, 221 insertions(+), 21 deletions(-)
 
 diff --git a/gpui/src/element.rs b/gpui/src/element.rs
 index 1eb624f..12169a3 100644
@@ -33,7 +36,7 @@ index 1eb624f..12169a3 100644
                              if pushed_a11y_node {
                                  let view = window
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index d21b32e..3c33969 100644
+index 323efe2..3c33969 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -5374,6 +5374,7 @@ impl Window {
@@ -73,7 +76,24 @@ index d21b32e..3c33969 100644
          }
      }
  
-@@ -12754,6 +12759,63 @@ mod tests {
+@@ -9843,6 +9848,16 @@ impl Window {
+         self.a11y.debug_tree_json()
+     }
+ 
++    /// All that assistive technology is given of the window as it is now, for a test that holds it: given from then on, as
++    /// where a screen reader runs.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn read_accessibility_tree(&mut self, cx: &mut App) -> Option<accesskit::TreeUpdate> {
++        self.a11y.activate();
++        self.refresh();
++        self.draw(cx).clear(cx);
++        self.a11y.last_tree()
++    }
++
+     /// Register a listener for an accessibility action on a specific node.
+     /// The listener will be called when a screen reader requests the given
+     /// action on the node identified by `node_id`.
+@@ -12744,6 +12759,63 @@ mod tests {
          );
      }
  
@@ -138,7 +158,7 @@ index d21b32e..3c33969 100644
      fn callback_queued_during_a_frame_requests_a_follow_up(cx: &mut TestAppContext) {
          let window = cx.add_window(|_, _| Empty);
 diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
-index 4c104cc..a77b385 100644
+index 0ef0a45..a77b385 100644
 --- a/gpui/src/window/a11y.rs
 +++ b/gpui/src/window/a11y.rs
 @@ -167,6 +167,9 @@ pub(crate) struct A11y {
@@ -187,7 +207,7 @@ index 4c104cc..a77b385 100644
                  Logged::Pop => self.nodes.replay_pop(),
                  Logged::Focusable(id, focus) => {
                      self.set_focusable(id, focus);
-@@ -382,6 +395,29 @@ impl A11y {
+@@ -382,12 +395,47 @@ impl A11y {
          update
      }
  
@@ -217,7 +237,25 @@ index 4c104cc..a77b385 100644
      /// What the last tree says of each node, in the order of their ids: for a test to compare with another's.
      #[cfg(any(test, feature = "test-support"))]
      pub(crate) fn said(&self) -> Vec<String> {
-@@ -480,6 +516,8 @@ enum Logged {
+         self.debug.said()
+     }
+ 
++    /// As where assistive technology asks for the tree.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn activate(&mut self) {
++        self.active_flag.store(true, Ordering::SeqCst);
++    }
++
++    /// The last frame's whole tree.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_tree(&self) -> Option<TreeUpdate> {
++        self.debug.last_tree()
++    }
++
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+         self.debug.to_json()
+     }
+@@ -468,6 +516,8 @@ enum Logged {
      /// A node opened, and where it is.
      Push(NodeId, Bounds<Pixels>),
      Leaf(NodeId),
@@ -226,7 +264,7 @@ index 4c104cc..a77b385 100644
      Pop,
      Focusable(NodeId, FocusId),
      Focus(NodeId),
-@@ -492,6 +530,8 @@ pub(crate) struct A11yNodeBuilder {
+@@ -480,6 +530,8 @@ pub(crate) struct A11yNodeBuilder {
      last_log: Vec<Logged>,
      /// Which of the nodes open now are the last frame's, which the platform has.
      replayed: SmallVec<[NodeId; 16]>,
@@ -235,7 +273,7 @@ index 4c104cc..a77b385 100644
      /// Those open around a part drawn anew in them ([`Self::begin_alone`]).
      around: SmallVec<[NodeId; 16]>,
      ids_stack: SmallVec<[NodeId; 16]>,
-@@ -508,8 +548,12 @@ pub(crate) struct A11yNodeBuilder {
+@@ -496,8 +548,12 @@ pub(crate) struct A11yNodeBuilder {
      /// pattern, which allows a focused container to act as if a descendant is
      /// focused.
      active_descendant: Option<NodeId>,
@@ -250,7 +288,7 @@ index 4c104cc..a77b385 100644
      /// How many of what is being drawn say they are hidden from assistive technology.
      hidden: usize,
      /// The option the field that has the focus is on, of a list it stands apart from.
-@@ -526,6 +570,7 @@ impl A11yNodeBuilder {
+@@ -514,6 +570,7 @@ impl A11yNodeBuilder {
              log: Vec::new(),
              last_log: Vec::new(),
              replayed: SmallVec::new(),
@@ -258,7 +296,7 @@ index 4c104cc..a77b385 100644
              around: SmallVec::new(),
              ids_stack: SmallVec::new(),
              nodes_stack: SmallVec::new(),
-@@ -534,6 +579,7 @@ impl A11yNodeBuilder {
+@@ -522,6 +579,7 @@ impl A11yNodeBuilder {
              focus: None,
              active_descendant: None,
              texts: SmallVec::new(),
@@ -266,7 +304,7 @@ index 4c104cc..a77b385 100644
              hidden: 0,
              option: None,
              modals: SmallVec::new(),
-@@ -583,7 +629,7 @@ impl A11yNodeBuilder {
+@@ -571,7 +629,7 @@ impl A11yNodeBuilder {
          }
          self.ids_stack.push(id);
          self.nodes_stack.push(node);
@@ -275,7 +313,7 @@ index 4c104cc..a77b385 100644
          true
      }
  
-@@ -593,6 +639,14 @@ impl A11yNodeBuilder {
+@@ -581,6 +639,14 @@ impl A11yNodeBuilder {
      ///
      /// Returns `true` if the node was successfully pushed.
      pub(crate) fn push_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
@@ -290,7 +328,7 @@ index 4c104cc..a77b385 100644
          if !self.can_push(id) {
              return false;
          }
-@@ -601,10 +655,16 @@ impl A11yNodeBuilder {
+@@ -589,10 +655,16 @@ impl A11yNodeBuilder {
              parent.push_child(id);
          }
          self.all_nodes.push((id, node));
@@ -308,7 +346,7 @@ index 4c104cc..a77b385 100644
      /// How much was said of the tree so far this frame.
      pub(crate) fn logged(&self) -> usize {
          self.log.len()
-@@ -616,10 +676,20 @@ impl A11yNodeBuilder {
+@@ -604,10 +676,20 @@ impl A11yNodeBuilder {
          let mut gone = FxHashSet::default();
          for logged in self.log.drain(len..) {
              match logged {
@@ -330,7 +368,7 @@ index 4c104cc..a77b385 100644
                      }
                      depth += usize::from(matches!(logged, Logged::Push(..)));
                  }
-@@ -647,6 +717,7 @@ impl A11yNodeBuilder {
+@@ -635,6 +717,7 @@ impl A11yNodeBuilder {
      /// Whether `id` can stand in this frame's tree: said to the node it is in, unless that is the last frame's too, which
      /// has it already.
      fn replay_child(&mut self, id: NodeId) {
@@ -338,7 +376,7 @@ index 4c104cc..a77b385 100644
          if !self.can_push(id) {
              return;
          }
-@@ -668,6 +739,14 @@ impl A11yNodeBuilder {
+@@ -656,6 +739,14 @@ impl A11yNodeBuilder {
          self.replay_child(id);
      }
  
@@ -353,7 +391,7 @@ index 4c104cc..a77b385 100644
      fn replay_pop(&mut self) {
          self.log.push(Logged::Pop);
          self.replayed.pop();
-@@ -678,6 +757,10 @@ impl A11yNodeBuilder {
+@@ -666,6 +757,10 @@ impl A11yNodeBuilder {
          // Hears the nodes it has: the one it is in is the last frame's.
          self.nodes_stack
              .push(accesskit::Node::new(accesskit::Role::Unknown));
@@ -364,7 +402,7 @@ index 4c104cc..a77b385 100644
          let around = self.around.len();
          self.around.extend(self.replayed.iter().copied());
          (std::mem::take(&mut self.replayed), around)
-@@ -692,6 +775,8 @@ impl A11yNodeBuilder {
+@@ -680,6 +775,8 @@ impl A11yNodeBuilder {
      ) -> bool {
          self.replayed = replayed;
          self.around.truncate(around);
@@ -373,7 +411,7 @@ index 4c104cc..a77b385 100644
          let Some(heard) = self.nodes_stack.pop() else {
              return true;
          };
-@@ -711,7 +796,9 @@ impl A11yNodeBuilder {
+@@ -699,7 +796,9 @@ impl A11yNodeBuilder {
                      had.extend((depth == 0).then_some(*id));
                      depth += 1;
                  }
@@ -384,7 +422,7 @@ index 4c104cc..a77b385 100644
                  Logged::Pop => depth = depth.saturating_sub(1),
                  Logged::Focusable(..) | Logged::Focus(_) | Logged::ActiveDescendant(_) => {}
              }
-@@ -737,7 +824,7 @@ impl A11yNodeBuilder {
+@@ -725,7 +824,7 @@ impl A11yNodeBuilder {
  
      /// Words drawn in the current node, as a node of their own: nothing where they have no letter or digit, where what
      /// is drawn is hidden from assistive technology, or in what is read by its name, or its value, alone.
@@ -393,7 +431,7 @@ index 4c104cc..a77b385 100644
          if self.hidden > 0 || !text.contains(char::is_alphanumeric) {
              return;
          }
-@@ -759,21 +846,31 @@ impl A11yNodeBuilder {
+@@ -747,21 +846,31 @@ impl A11yNodeBuilder {
          let mut node = accesskit::Node::new(accesskit::Role::Label);
          node.set_value(text);
          node.set_bounds(bounds);
@@ -434,7 +472,7 @@ index 4c104cc..a77b385 100644
      }
  
      /// Whether what is drawn from now on is hidden from assistive technology, until as many say it isn't.
-@@ -797,6 +894,11 @@ impl A11yNodeBuilder {
+@@ -785,6 +894,11 @@ impl A11yNodeBuilder {
          self.option = self.current();
      }
  
@@ -446,7 +484,7 @@ index 4c104cc..a77b385 100644
      pub(crate) fn is_hidden(&self) -> bool {
          self.hidden > 0
      }
-@@ -850,6 +952,7 @@ impl A11yNodeBuilder {
+@@ -838,6 +952,7 @@ impl A11yNodeBuilder {
          self.last_log.clear();
          std::mem::swap(&mut self.log, &mut self.last_log);
          self.replayed.clear();
@@ -454,7 +492,7 @@ index 4c104cc..a77b385 100644
          self.around.clear();
          self.all_nodes.clear();
          self.ids_stack.clear();
-@@ -865,7 +968,8 @@ impl A11yNodeBuilder {
+@@ -853,7 +968,8 @@ impl A11yNodeBuilder {
          self.ids_stack.push(ROOT_NODE_ID);
          self.nodes_stack.push(root_node);
          self.texts.clear();
@@ -464,7 +502,7 @@ index 4c104cc..a77b385 100644
          self.hidden = 0;
          self.option = None;
          self.modals.clear();
-@@ -970,6 +1074,9 @@ impl A11yNodeBuilder {
+@@ -958,6 +1074,9 @@ impl A11yNodeBuilder {
  
          let mut nodes = std::mem::take(&mut self.all_nodes);
          self.leave_the_modal(&mut nodes);
@@ -474,3 +512,19 @@ index 4c104cc..a77b385 100644
          // Left behind what the dialog covers, focus is on the dialog.
          let focus = match self.modals.last() {
              Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
+diff --git a/gpui/src/window/a11y/debug.rs b/gpui/src/window/a11y/debug.rs
+index c17fd14..f7fafd0 100644
+--- a/gpui/src/window/a11y/debug.rs
++++ b/gpui/src/window/a11y/debug.rs
+@@ -122,6 +122,11 @@ impl A11yDebug {
+ 
+     /// Serialize the last tree update to a readable JSON string. Node ids are
+     /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_tree(&self) -> Option<TreeUpdate> {
++        self.last_tree_update.clone()
++    }
++
+     pub(crate) fn to_json(&self) -> Option<String> {
+         let update = self.last_tree_update.as_ref()?;
+ 
