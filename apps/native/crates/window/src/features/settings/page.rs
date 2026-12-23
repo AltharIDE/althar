@@ -145,6 +145,8 @@ impl SettingsState {
     ) -> SettingsState {
         let workspace = live.read(cx).workspace().clone();
         let (scope, _telling) = scope(&workspace, cx);
+        // Its models are read through it alone, by who hears it: what they say draws no other view.
+        let scope = scope.apart();
         let preferences = PreferencesModel::new(store, &scope);
         let update = UpdateModel::new(host.clone(), &scope);
         let writing = workspace.clone();
@@ -433,6 +435,8 @@ impl SettingsScreen {
             )
         };
         let (scope, _telling) = scope(&workspace, cx);
+        // Its models are read through it alone, by who hears it: what they say draws no other view.
+        let scope = scope.apart();
         // Agents opens on its page, but while one is signing in: on that one.
         let opened = signing.map(|flow| flow.agent_id);
         // This computer's storage is measured by its own runtime, which another workspace's window doesn't reach.
