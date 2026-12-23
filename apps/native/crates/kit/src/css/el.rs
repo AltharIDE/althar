@@ -749,6 +749,8 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
         && !run.ellipsis
         && run.clamp.is_none()
         && !crate::text::clamp::counts()
+        // A code block's words start at its left, whichever way they read, which a formatting context knows.
+        && !gpui_kit::has_right_to_left(text)
         && place.is_none()
     {
         return collapsed(text).into_any_element();
@@ -944,10 +946,12 @@ impl Colour {
     }
 }
 
-/// The same where they paint the same: a colour written another way starts no transition.
+/// The same where they paint the same: a colour written another way starts no transition, nor does none where a
+/// transparent one is written.
 impl PartialEq for Colour {
     fn eq(&self, other: &Colour) -> bool {
-        self.0 == other.0
+        let painted = |colour: Option<Hsla>| colour.filter(|colour| colour.a > 0.);
+        painted(self.0) == painted(other.0)
     }
 }
 
@@ -1085,6 +1089,9 @@ const SPANS: [(&str, &[&str]); 18] = [
 ];
 
 type Spans = [Option<Reach>; SPANS.len()];
+
+/// Where `left` is among [`SPANS`].
+const LEFT: usize = 5;
 
 /// [`SPANS`] as an element's style has them: a margin or a padding it doesn't set is none, and a share of its box as a
 /// corner stays one.
@@ -1225,6 +1232,9 @@ impl Look {
             scale: self.scale,
             shift: [self.dx, self.dy, self.sx, self.sy],
             turns: self.turns,
+            left: (self.spans.as_deref())
+                .and_then(|spans| spans[LEFT])
+                .map_or(0., |left| left.px + left.share),
             ran: self.ran,
             sized: false,
             plays: false,
@@ -1250,6 +1260,7 @@ impl Look {
         let moves = self.moves();
         crate::observe::Moves {
             ran: false,
+            left: 0.,
             ..moves
         } != crate::observe::Moves::default()
     }
@@ -4452,7 +4463,7 @@ impl Dress<'_> {
         };
         let covers = css.extra.positioned == Some(true)
             || css.extra.z_index.flatten().is_some()
-            || self.look.drawn_apart()
+            || self.look.stacks_apart()
             || css.margin.iter().any(pulled);
         match hears(css) {
             // A script's press is given to the element itself, whatever it says; it covers nothing all the same.
@@ -4590,6 +4601,16 @@ mod tests {
     static COMPOSER: Module = Module::new("composer/Composer/Composer.module.css");
     static TABS: Module = Module::new("setup/AgentTabs/AgentTabs.module.css");
     static DOT: Module = Module::new("primitives/LiveDot/LiveDot.module.css");
+
+    #[test]
+    fn no_colour_is_the_same_as_a_transparent_one() {
+        let clear = gpui_kit::transparent_black();
+        let black = gpui_kit::black();
+        assert!(Colour::legacy(None) == Colour::legacy(Some(clear)));
+        assert!(Colour::legacy(Some(clear)) == Colour::legacy(None));
+        assert!(Colour::legacy(None) != Colour::legacy(Some(black)));
+        assert!(Colour::legacy(Some(black)) != Colour::legacy(Some(clear)));
+    }
 
     /// A part observed by its role, `height` tall.
     #[cfg(feature = "test-support")]
@@ -5304,6 +5325,60 @@ mod tests {
             ..still()
         };
         assert!(faded.stacks_apart());
+    }
+
+    /// A row whose colour has eased, as one the pointer has been over, still stacks what it holds with what the rows beside
+    /// it hold: a line one of them runs into the next one's node stays under it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_colour_that_eases_makes_no_stack() {
+        let mut app = app();
+        let lit = Rc::new(Cell::new(false));
+        let state = lit.clone();
+        let cx = open(&mut app, move |_, _| {
+            let part = |name: &'static str, level: &'static str, colour: &'static str| {
+                El::new()
+                    .id(name)
+                    .style("position", "absolute")
+                    .style("inset", "0")
+                    .style("z-index", level)
+                    .style("background", colour)
+            };
+            let row = El::new()
+                .id("row")
+                .style("height", "40px")
+                .style("transition", "background 100ms linear")
+                .style(
+                    "background",
+                    if state.get() {
+                        "rgb(0 255 0)"
+                    } else {
+                        "rgb(0 0 0)"
+                    },
+                )
+                .child(part("node", "2", "rgb(255 0 0)"));
+            El::new()
+                .id("rows")
+                .style("position", "relative")
+                .style("width", "100px")
+                .style("height", "40px")
+                .child(part("line", "1", "rgb(0 0 255)"))
+                .child(row)
+                .into_any_element()
+        });
+        let last = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                let solid = |quad: &gpui_kit::Quad| quad.background.as_solid();
+                window.painted_quads().iter().rev().find_map(solid)
+            })
+        };
+        let red = |colour: Option<Hsla>| colour.is_some_and(|colour| colour.to_rgb().r > 0.5);
+        assert!(red(last(cx)), "at rest");
+        lit.set(true);
+        for ms in [0, 50, 50, 100] {
+            after(Duration::from_millis(ms), cx);
+            assert!(red(last(cx)), "{ms} ms on");
+        }
     }
 
     /// A button's `:active` is followed where its component doesn't say it, and its `transform` eased as its

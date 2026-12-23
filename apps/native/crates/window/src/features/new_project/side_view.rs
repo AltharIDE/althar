@@ -37,7 +37,7 @@ use crate::features::connections::ways::{hosts_code, service_id, service_named};
 use crate::features::workspaces::folder_offer_view::folder_offer;
 use crate::shared::repositories::found::facts_of;
 use crate::shared::repositories::host_repositories as hosted;
-use crate::shared::words::Brand;
+use crate::shared::words::{Brand, under};
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/newProject/NewProject.module.css");
@@ -242,7 +242,7 @@ impl Side<'_> {
                 let place = match (cloned, &clone.here, into) {
                     (Some(cloned), _, _) => cloned.place.clone(),
                     (None, Some(here), _) => here.r#where.clone(),
-                    (None, None, Some(into)) => format!("{into}/{folder}"),
+                    (None, None, Some(into)) => under(into, folder),
                     (None, None, None) => clone.host_name.clone(),
                 };
                 let mark = match clone.product {

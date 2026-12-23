@@ -154,8 +154,9 @@ const STAYS: Duration = Duration::from_millis(500);
 const FADES: Duration = Duration::from_millis(250);
 
 /// The room scrollbars beside the content take, asked of the layout for a box that scrolls: nothing for overlays, for
-/// one that shows none, or in an app that shows none.
-pub(crate) fn reserve(style: &mut Style, cx: &App) {
+/// one that shows none, or in an app that shows none. As thick on the screen however far the window is zoomed, as in
+/// Chromium.
+pub(crate) fn reserve(style: &mut Style, zoom: f32, cx: &App) {
     if style.overflow.x != Overflow::Scroll && style.overflow.y != Overflow::Scroll {
         return;
     }
@@ -166,7 +167,7 @@ pub(crate) fn reserve(style: &mut Style, cx: &App) {
     if size == ScrollbarSize::None || look == ScrollbarLook::Overlay {
         return;
     }
-    let thick = px(look.thickness(size == ScrollbarSize::Thin));
+    let thick = px(look.thickness(size == ScrollbarSize::Thin) / zoom);
     let gutter = style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto);
     if look == ScrollbarLook::Hidden && gutter == ScrollbarGutter::Auto {
         return;
@@ -191,7 +192,7 @@ pub(crate) struct Gutter {
 }
 
 /// The room `style`'s vertical scrollbar takes: none for overlays, or in an app that shows none.
-pub(crate) fn gutter(style: &Style, cx: &App) -> Gutter {
+pub(crate) fn gutter(style: &Style, zoom: f32, cx: &App) -> Gutter {
     let thick = (cx.scrollbars)
         .filter(|(_, look)| *look != ScrollbarLook::Overlay)
         .and_then(|(scrollbars, look)| match scrollbars.size_in(style) {
@@ -199,7 +200,7 @@ pub(crate) fn gutter(style: &Style, cx: &App) -> Gutter {
             size => Some(look.thickness(size == ScrollbarSize::Thin)),
         });
     Gutter {
-        thick: px(thick.unwrap_or(0.)),
+        thick: px(thick.unwrap_or(0.) / zoom),
         when: style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto),
         hidden: (cx.scrollbars).is_some_and(|(_, look)| look == ScrollbarLook::Hidden),
     }
@@ -272,6 +273,8 @@ struct Bar {
     axis: Axis,
     look: ScrollbarLook,
     thin: bool,
+    /// How long a px of the screen's is in the window's own, which are larger where it is zoomed.
+    unit: f32,
     color: ScrollbarColor,
     bounds: Bounds<Pixels>,
     /// Where the track starts and how long it is, between the arrows.
@@ -289,8 +292,7 @@ struct Bar {
 impl Bar {
     fn new(
         axis: Axis,
-        look: ScrollbarLook,
-        thin: bool,
+        (look, thin, unit): (ScrollbarLook, bool, f32),
         color: ScrollbarColor,
         bounds: Bounds<Pixels>,
         scrolling: &Scrolling,
@@ -303,14 +305,14 @@ impl Bar {
         let visible = f32::from(scrolling.inside.size.along(axis) - scrolling.room.along(axis));
         let max = f32::from(scrolling.max.along(axis));
         let offset = f32::from(-scrolling.offset.along(axis)).clamp(0., max.max(0.));
-        let button = round(look.button(thin));
+        let button = round(look.button(thin) * unit);
         let button = if length < 2. * button {
             round(length / 2.)
         } else {
             button
         };
         let track = (start + button, (length - 2. * button).max(0.));
-        let long = round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin)));
+        let long = round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin) * unit));
         let thumb = (max > 0. && long < track.1).then(|| {
             let travel = track.1 - long;
             let at = (offset * travel / max * scale).floor() / scale;
@@ -322,6 +324,7 @@ impl Bar {
             axis,
             look,
             thin,
+            unit,
             color,
             bounds,
             track,
@@ -370,21 +373,24 @@ impl Bar {
 
     /// Where the thumb is painted: inside the length it moves by, and between the scrollbar's sides.
     fn painted_thumb(&self, (start, long): (f32, f32), scale: f32) -> Bounds<Pixels> {
-        let whole = self.look.thickness(self.thin);
+        let of = |px: f32| px * self.unit;
+        let whole = of(self.look.thickness(self.thin));
         match self.look {
             ScrollbarLook::Classic => {
-                let thick = if self.thin { 6. } else { 9. };
+                let thick = of(if self.thin { 6. } else { 9. });
                 self.piece((start, long), (whole - thick) / 2., thick)
             }
             ScrollbarLook::Beside => {
                 let (near, far) = if self.thin { (2., 3.) } else { (4., 3.) };
-                self.piece((start + 3., long - 6.), near, whole - near - far)
+                let (near, far) = (of(near), of(far));
+                self.piece((start + of(3.), long - of(6.)), near, whole - near - far)
             }
             ScrollbarLook::Overlay | ScrollbarLook::Hidden => {
-                let narrow = if self.thin { 10. } else { 12. };
+                let narrow = of(if self.thin { 10. } else { 12. });
                 let girth = ((narrow + (whole - narrow) * self.wide) * scale).round() / scale;
-                let thick = (girth - 5.).max(6.);
-                self.piece((start + 2., long - 4.), whole - 2. - thick, thick)
+                let thick = (girth - of(5.)).max(of(6.));
+                let at = (start + of(2.), long - of(4.));
+                self.piece(at, whole - of(2.) - thick, thick)
             }
         }
     }
@@ -411,7 +417,7 @@ impl Bar {
         }
         let button = self.track.0 - f32::from(self.bounds.origin.along(self.axis));
         if button > 0. {
-            let whole = self.look.thickness(self.thin);
+            let whole = self.look.thickness(self.thin) * self.unit;
             for (arrow, start) in [
                 (Part::Back, self.track.0 - button),
                 (Part::Forward, self.track.0 + self.track.1),
@@ -713,7 +719,8 @@ pub(crate) fn prepaint(
     }
     let thin = size == ScrollbarSize::Thin;
     let color = style.scrollbar_color.unwrap_or(scrollbars.color);
-    let thick = px(look.thickness(thin));
+    let unit = 1. / window.page_zoom();
+    let thick = px(look.thickness(thin) * unit);
     let inside = scrolling.inside;
     let both = shows(Axis::Vertical) && shows(Axis::Horizontal);
     let scale = window.scale_factor();
@@ -738,7 +745,7 @@ pub(crate) fn prepaint(
                 crate::size(inside.size.width - other, thick),
             ),
         };
-        let mut bar = Bar::new(axis, look, thin, color, bounds, scrolling, scale);
+        let mut bar = Bar::new(axis, (look, thin, unit), color, bounds, scrolling, scale);
         if look == ScrollbarLook::Overlay {
             let holds = kept.hold.as_ref().is_some_and(|hold| hold.axis == axis);
             let shown = match axis {
@@ -1817,7 +1824,8 @@ mod tests {
             track: hsla(0., 0., 0., 0.),
         };
         let bounds = Bounds::new(point(px(200.) - thick, px(0.)), size(thick, px(200.)));
-        Bar::new(Axis::Vertical, look, thin, color, bounds, &scrolling, 1.)
+        let kind = (look, thin, 1.);
+        Bar::new(Axis::Vertical, kind, color, bounds, &scrolling, 1.)
     }
 
     /// Between two arrows, the thumb is the share of the content that shows, and leaves its end once scrolled at all.

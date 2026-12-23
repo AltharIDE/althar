@@ -1100,7 +1100,9 @@ impl TextLayout {
                 line_origin.y = line_bottom;
                 line_start_ix += line.len() + 1;
             } else {
-                let position_within_line = position - line_origin;
+                let mut position_within_line = position - line_origin;
+                let row = (position_within_line.y / line_height) as usize;
+                position_within_line.x -= line.row_inset(row, bounds.size.width);
                 match line.index_for_position(position_within_line, line_height) {
                     Ok(index_within_line) => return Ok(line_start_ix + index_within_line),
                     Err(index_within_line) => return Err(line_start_ix + index_within_line),
@@ -1135,7 +1137,10 @@ impl TextLayout {
                 continue;
             } else {
                 let ix_within_line = index - line_start_ix;
-                return Some(line_origin + line.position_for_index(ix_within_line, line_height)?);
+                let mut position = line.position_for_index(ix_within_line, line_height)?;
+                let row = (position.y / line_height).round() as usize;
+                position.x += line.row_inset(row, bounds.size.width);
+                return Some(line_origin + position);
             }
         }
 
@@ -1210,10 +1215,11 @@ impl TextLayout {
 
         for wrapped in self.0.borrow().as_ref().unwrap().lines.iter() {
             let mut seen = 0;
-            for boundary in wrapped.layout.wrap_boundaries.iter() {
-                let index = wrapped.layout.unwrapped_layout.runs[boundary.run_ix].glyphs
-                    [boundary.glyph_ix]
-                    .index;
+            for row in 0..wrapped.layout.wrap_boundaries.len() {
+                let Some((bytes, _)) = wrapped.layout.row(row + 1) else {
+                    break;
+                };
+                let index = bytes.start;
 
                 accumulator.push_str(&wrapped.text[seen..index]);
                 accumulator.push('\n');

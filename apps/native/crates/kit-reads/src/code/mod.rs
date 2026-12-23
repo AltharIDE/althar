@@ -10,7 +10,7 @@ mod code_ref;
 mod code_view;
 
 pub use code_lines::{CodeLines, shown_lines};
-pub use code_panel::{CodePanel, ModeOption, Nav, modes_of};
+pub use code_panel::{CodePanel, ModeOption, Nav, OnStep, modes_of};
 pub use code_ref::{CodeRef, code_ref, where_of};
 pub use code_view::{CodePeek, Editor, OnGo, OnMode, Then, code_title};
 
