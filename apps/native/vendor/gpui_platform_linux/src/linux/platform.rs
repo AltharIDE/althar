@@ -836,16 +836,21 @@ impl Platform for LinuxPlatform {
                     "Open File"
                 };
 
-                let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
+                let request = ashpd::desktop::file_chooser::OpenFileRequest::default()
                     .identifier(identifier.await)
                     .modal(true)
-                    .title(title)
+                    .title(options.title.as_ref().map_or(title, gpui::SharedString::as_str))
                     .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
                     .multiple(options.multiple)
-                    .directory(options.directories)
-                    .send()
-                    .await
-                {
+                    .directory(options.directories);
+                let request = match options.directory.filter(|path| path.is_dir()) {
+                    Some(directory) => request
+                        .current_folder(directory)
+                        .expect("a folder's path has no nul"),
+                    None => request,
+                };
+
+                let request = match request.send().await {
                     Ok(request) => request,
                     Err(err) => {
                         let result = match err {

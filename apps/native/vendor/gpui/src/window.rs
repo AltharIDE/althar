@@ -3910,6 +3910,12 @@ impl Window {
         self.platform_window.resize(size);
     }
 
+    /// Whether the window is put away, on the Dock, the taskbar or in the window manager's list, and so covers nothing.
+    /// Always `false` on Wayland, which never says.
+    pub fn is_minimized(&self) -> bool {
+        self.platform_window.is_minimized()
+    }
+
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
         self.platform_window.is_fullscreen()

@@ -70,6 +70,7 @@ use crate::control::PagesAsk;
 use crate::conversation::Conversation;
 use crate::page_comments::of_draft;
 use crate::page_runs::PageRuns;
+use crate::window_host::{Asks, picking};
 
 /// Althar's tokens, which a canvas may read at `/.althar/tokens.css`.
 const TOKENS: &str = include_str!("../../../../../packages/ui/src/styles/tokens.css");
@@ -1249,10 +1250,13 @@ async fn save_download(
             let name = format!("{name}.{extension}");
             save_as(&folder, &name, cx).await
         }
-        Saves::Folder => crate::window_host::picking("", false, cx)
-            .await
-            .into_iter()
-            .next(),
+        Saves::Folder => {
+            let asks = Asks {
+                at: Some(folder),
+                ..Asks::default()
+            };
+            picking(asks, false, cx).await.into_iter().next()
+        }
     };
     let Some(at) = chosen else { return Ok(None) };
     cx.background_executor()

@@ -14,7 +14,7 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::AsyncApp;
 
-use crate::window_host::picking;
+use crate::window_host::{Asks, picking};
 
 pub struct AppTaskFolders {
     pub root: Arc<Root>,
@@ -83,7 +83,18 @@ impl TaskFoldersHost for AppTaskFolders {
         if let Some(why) = self.root.set_outside() {
             return async { Err(why) }.boxed_local();
         }
-        let picked = picking(words().main.app.task_folders.choose, false, &self.cx);
+        let said = words().main.app.task_folders;
+        let places = crate::places::Places::here();
+        let now = places.chosen_worktrees.unwrap_or(places.worktrees);
+        let asks = Asks {
+            title: said.title,
+            message: said.message.into(),
+            button: said.choose,
+            // Beside where they go now.
+            at: now.parent().map(Into::into),
+            ..Asks::default()
+        };
+        let picked = picking(asks, false, &self.cx);
         let asks = AppTaskFolders {
             root: self.root.clone(),
             services: self.services.clone(),

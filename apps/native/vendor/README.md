@@ -428,7 +428,16 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     a wash standing over its top and left made it scroll, and the margin before its first child was lost from its end. It
     is where the furthest of them ends now, with its margin and the box's padding (`TaffyTree::scroll_range`); less than
     half a pixel makes no scrollbar.
-87. **A picture that moves holds one frame until it is in sight** (`gpui`). Patch 69 kept its second frame and its decoder
+86. **Pickers say what they are for, and a window says it is minimized** (`gpui`, `gpui_platform_linux`,
+    `gpui_platform_macos`, `gpui_platform_windows`). `PathPromptOptions` takes a title, a message over the files (a Mac's
+    alone), the folder it opens in and whether hidden files show, which Electron's `dialog.showOpenDialog` takes.
+    `Window::is_minimized` says so on X11, a Mac and Windows; Wayland never tells a client.
+87. **A Mac's Edit and Help menus are whole** (`gpui`, `gpui-base`, `gpui-component`, `gpui_platform_macos`). `OsAction`
+    gains Paste and Match Style and Delete, sent as AppKit's selectors, so a page with the focus hears them as well; a
+    field pastes the clipboard's text alone by `PasteAsText` and deletes what is selected by `DeleteSelection`. The Help
+    menu is said to AppKit, which puts its search of the menus there. A pop-up is transient, so Mission Control leaves
+    it out, as Electron's `hiddenInMissionControl`.
+88. **A picture that moves holds one frame until it is in sight** (`gpui`). Patch 69 kept its second frame and its decoder
     from when it was read, so nine pictures below a README's first held 29 MB no one had seen.
 
 ### What the patches don't do yet
