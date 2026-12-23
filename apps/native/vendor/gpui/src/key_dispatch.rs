@@ -107,6 +107,11 @@ impl ReusedSubtree {
         DispatchNodeId((node_id.0 - self.old_range.start) + self.new_range.start)
     }
 
+    /// Whether the last frame's node `node_id` is in it.
+    pub fn holds(&self, node_id: DispatchNodeId) -> bool {
+        self.old_range.contains(&node_id.0)
+    }
+
     pub fn contains_focus(&self) -> bool {
         self.contains_focus
     }
@@ -261,16 +266,18 @@ impl DispatchTree {
         target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
     }
 
+    /// Takes the nodes of `source` in `old_range`, which can end inside some of them, and begin where a range before it
+    /// ended: `open` is those of the source left open, the innermost last, for [`Self::close_reused`].
     pub fn reuse_subtree(
         &mut self,
         old_range: Range<usize>,
         source: &mut Self,
         focus: Option<FocusId>,
+        open: &mut Vec<DispatchNodeId>,
     ) -> ReusedSubtree {
         let new_range = self.nodes.len()..self.nodes.len() + old_range.len();
 
         let mut contains_focus = false;
-        let mut source_stack = vec![];
         for (source_node_id, source_node) in source
             .nodes
             .iter_mut()
@@ -279,25 +286,20 @@ impl DispatchTree {
             .take(old_range.len())
         {
             let source_node_id = DispatchNodeId(source_node_id);
-            while let Some(source_ancestor) = source_stack.last() {
+            while let Some(source_ancestor) = open.last() {
                 if source_node.parent == Some(*source_ancestor) {
                     break;
                 } else {
-                    source_stack.pop();
+                    open.pop();
                     self.pop_node();
                 }
             }
 
-            source_stack.push(source_node_id);
+            open.push(source_node_id);
             if source_node.focus_id.is_some() && source_node.focus_id == focus {
                 contains_focus = true;
             }
             self.move_node(source_node);
-        }
-
-        while !source_stack.is_empty() {
-            source_stack.pop();
-            self.pop_node();
         }
 
         ReusedSubtree {
@@ -305,6 +307,36 @@ impl DispatchTree {
             new_range,
             contains_focus,
         }
+    }
+
+    /// Closes the nodes left open by [`Self::reuse_subtree`] up to the source's `until`, or all.
+    pub fn close_reused(&mut self, open: &mut Vec<DispatchNodeId>, until: Option<DispatchNodeId>) {
+        while let Some(last) = open.last()
+            && Some(*last) != until
+        {
+            open.pop();
+            self.pop_node();
+        }
+    }
+
+    /// Each node: what it is in, and what it says.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn said(&self) -> Vec<String> {
+        (self.nodes.iter())
+            .map(|node| {
+                let heard = (
+                    node.key_listeners.len(),
+                    node.action_listeners.len(),
+                    node.modifiers_changed_listeners.len(),
+                );
+                format!(
+                    "in {:?}, {:?}, focus {:?}, hears {heard:?}",
+                    node.parent.map(|parent| parent.0),
+                    node.context,
+                    node.focus_id
+                )
+            })
+            .collect()
     }
 
     pub fn truncate(&mut self, index: usize) {

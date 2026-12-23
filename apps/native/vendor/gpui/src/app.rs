@@ -1067,6 +1067,8 @@ pub struct App {
     /// accesskit APIs will be called when this flag is set.
     pub(crate) accessibility_force_disabled: bool,
     pending_updates: usize,
+    /// What the parts kept from frame to frame are in that GPUI doesn't know of (`kept.rs`).
+    pub(crate) surroundings: Option<Rc<dyn crate::kept::Surroundings>>,
     quit_mode: QuitMode,
     quitting: bool,
 
@@ -1118,6 +1120,7 @@ impl App {
                 mode: GpuiMode::Production,
                 actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
+                surroundings: None,
                 active_drag: None,
                 platform_owned_drag: None,
                 background_executor,
@@ -1608,6 +1611,7 @@ impl App {
         })
     }
 
+    /// The entities the callback accesses, which what is around it doesn't access by it.
     pub(crate) fn detect_accessed_entities<R>(
         &mut self,
         callback: impl FnOnce(&mut App) -> R,

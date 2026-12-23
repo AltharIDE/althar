@@ -995,6 +995,16 @@ impl Scene {
         }
     }
 
+    /// Has what is inserted from now on turned, faded, tinted and cut by `through`; what did before.
+    pub(crate) fn paint_through(&mut self, through: PaintedThrough) -> PaintedThrough {
+        PaintedThrough {
+            turn: std::mem::replace(&mut self.turn, through.turn),
+            fades: std::mem::replace(&mut self.fades, through.fades),
+            ink: std::mem::replace(&mut self.ink, through.ink),
+            clip: std::mem::replace(&mut self.clip, through.clip),
+        }
+    }
+
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
         // What is replayed was kept as it was drawn: already turned, faded and clipped, where it was.
         let turn = self.turn.take();

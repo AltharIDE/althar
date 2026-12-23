@@ -459,20 +459,56 @@ pub(crate) fn at_the_root<R>(make: impl FnOnce() -> R) -> R {
     make()
 }
 
-/// Where what is being drawn stands, as far as it can tell: what its selectors can read of the elements above it and beside
-/// them, and what its text inherits. Two alike draw the same.
-#[derive(Clone, PartialEq)]
-pub(crate) struct Seat(Option<(u64, Type, bool)>);
+/// Where what is being drawn stands. Two are the same as far as what is drawn there can tell: what its selectors can read of
+/// the elements above it and beside them, and what its text inherits.
+#[derive(Clone)]
+pub(crate) struct Seat {
+    /// The element it stands in, naming what is made in it apart from what is made beside it.
+    above: Option<Rc<Above>>,
+    told: Option<(u64, Type, bool)>,
+}
 
-/// Where what is being drawn stands now.
-pub(crate) fn seat() -> Seat {
-    let above = ABOVE.with_borrow(|above| above.last().cloned());
-    Seat(above.map(|above| {
-        let mut hasher = DefaultHasher::new();
-        above.named.hash(&mut hasher);
-        above.tree.stands(above.slot, &mut hasher);
-        (hasher.finish(), above.inherited, above.under)
-    }))
+impl PartialEq for Seat {
+    fn eq(&self, other: &Seat) -> bool {
+        self.told == other.told
+    }
+}
+
+impl Seat {
+    /// Where what is being drawn stands now: asked once for each part there, as each takes a name of its own.
+    pub(crate) fn now() -> Seat {
+        let above = ABOVE
+            .with_borrow(|above| above.last().cloned())
+            .map(|above| {
+                Rc::new(Above {
+                    tree: above.tree.clone(),
+                    slot: above.slot,
+                    under: above.under,
+                    inherited: above.inherited,
+                    named: above.name(),
+                    made: Cell::new(0),
+                })
+            });
+        let told = above.as_ref().map(|above| {
+            let mut hasher = DefaultHasher::new();
+            above.named.hash(&mut hasher);
+            above.tree.stands(above.slot, &mut hasher);
+            (hasher.finish(), above.inherited, above.under)
+        });
+        Seat { above, told }
+    }
+
+    /// Runs `draw` there, whatever is above it now.
+    pub(crate) fn within<R>(&self, draw: impl FnOnce() -> R) -> R {
+        if let Some(above) = &self.above {
+            // Made again, it is named as it was.
+            above.made.set(0);
+        }
+        let around = ABOVE.replace(self.above.iter().cloned().collect());
+        let drawn = draw();
+        ABOVE.set(around);
+        drawn
+    }
 }
 
 /// Whether what is being drawn stands where an [`El`] lays its children out as its items (`display: flex`, `grid`):
