@@ -995,7 +995,6 @@ fn hear(
             handle.set_offset(point(was.x, to));
             let scroll = -f32::from(to);
             state.update(cx, |kept, _| kept.reorder.scrolled(scroll));
-            window.refresh();
         }
     }
     window.request_animation_frame();
