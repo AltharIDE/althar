@@ -655,7 +655,7 @@ struct Laid {
 
 /// How large the context is at a width, [`Core::least`] or not, and where its first line's baseline is, its lines let go.
 #[derive(Debug)]
-struct Measured {
+struct Tried {
     wrap: Option<Pixels>,
     least: bool,
     size: Size<Pixels>,
@@ -689,7 +689,7 @@ struct Core {
     /// too wide for its line (`overflow-wrap: break-word`) counts whole.
     least: bool,
     /// How large it is at each width asked.
-    measured: Vec<Measured>,
+    measured: Vec<Tried>,
     /// Where it was last drawn, and how wide.
     origin: Point<Pixels>,
     width: Pixels,
@@ -2546,7 +2546,7 @@ impl Core {
         }
         let laid = self.at_width(wrap, window);
         let (size, baseline) = (laid.size, laid.lines.first().map(|line| line.baseline));
-        self.measured.push(Measured {
+        self.measured.push(Tried {
             wrap,
             least: self.least,
             size,
