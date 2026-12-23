@@ -852,7 +852,7 @@ impl RenderOnce for AutomationPage {
                 column.child(el(&STYLES, "error").element(Problem::new(self.sub("error"), error)))
             })
             .when_some(props.paused_itself.clone(), |column, why| {
-                column.child(self.needs(why))
+                column.child(self.needs(why, &kept))
             })
             .child(body);
         let dialog = deleting.then(|| self.deleting(&kept)).flatten();

@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use althar_contract::{
-    AutomationDefinition, AutomationWork, HeardAutomationDefinition, HeardSchedule, Schedule};
+    AutomationDefinition, AutomationWork, HeardAutomationDefinition, HeardSchedule, Schedule,
+};
 use althar_words::words;
 use jiff::{ToSpan, ZonedDateTime, civil};
 use serde_json::{Value, json};
@@ -29,7 +30,14 @@ pub enum Subject {
 const EVENTS: [(&str, Subject, &[&str]); 16] = {
     use Subject::{Branch, Issue, PullRequest};
     const PULL: &[&str] = &["title", "author", "source", "target"];
-    const SAID: &[&str] = &["comment", "commenter", "title", "author", "source", "target"];
+    const SAID: &[&str] = &[
+        "comment",
+        "commenter",
+        "title",
+        "author",
+        "source",
+        "target",
+    ];
     [
         ("pullRequestOpened", PullRequest, PULL),
         ("reviewRequested", PullRequest, PULL),
@@ -360,7 +368,7 @@ impl When {
                 let event = match self {
                     When::On { event, .. } => event_words(event).to_owned(),
                     _ => (self.label())
-                        .map(|label| t.issue_labeled(label.value.trim(), label.compare.into()))
+                        .map(|label| t.issue_labeled(label.value.trim(), label.compare))
                         .unwrap_or_default(),
                 };
                 let only: Vec<String> = self.only().iter().map(Filter::said).collect();

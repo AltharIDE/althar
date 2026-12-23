@@ -14,12 +14,12 @@ use althar_contract::{
     HeardAutomationDefinition,
 };
 use althar_kit::css::El;
+use althar_kit::primitives::SelectOption;
 use althar_kit_coordinator::{
     AutomationCard, AutomationCardProps, AutomationChoice, AutomationChoiceAsks, AutomationFilter,
     AutomationLabel, AutomationMatch, AutomationOnly, AutomationReview, AutomationRole,
     AutomationStage, AutomationStart, AutomationTime,
 };
-use althar_kit::primitives::SelectOption;
 use althar_words::words;
 use gpui_kit::{AnyElement, IntoElement as _, SharedString};
 use jiff::ZonedDateTime;
@@ -29,8 +29,8 @@ use super::schedule::{
     match_name, reads_as_pattern, when_starts,
 };
 use super::words::{
-    ends_for, ends_value_of, ends_words, first_work, limit_words, next_said, next_words, same_step, task,
-    work_of, work_on,
+    ends_for, ends_value_of, ends_words, first_work, limit_words, next_said, next_words, same_step,
+    task, work_of, work_on,
 };
 use crate::shared::models::Choice;
 use crate::shared::models::browser::Browsing;
