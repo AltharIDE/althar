@@ -14,8 +14,7 @@ use althar_kit_chrome::title_bar::TitleBar;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Context, Div, Empty, InteractiveElement as _, IntoElement, Keystroke, ParentElement as _,
-    Styled as _, Window, div,
+    App, Context, Div, Empty, IntoElement, Keystroke, ParentElement as _, Styled as _, Window, div,
 };
 
 use super::WindowView;
@@ -487,9 +486,6 @@ impl WindowView {
             .left_0()
             .w_full()
             .child(bar.bg(gpui_kit::transparent_black()).border_b_0())
-            // Drawn over the screen, so after it, but first for the keys, as Electron's bar stands before it.
-            .tab_index(-1)
-            .tab_group()
     }
 
     /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.

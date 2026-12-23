@@ -111,9 +111,12 @@ pub fn attached_text(images: usize, files: usize) -> String {
 /// The ids the window gives what the person sent until the store's copy arrives.
 const SENDING: &str = "sending:";
 
+/// And the ids of commands (`althar_client::command_id`), which a conversation's own copy of a message goes by until then.
+const COMMAND: &str = "cmd_";
+
 /// One of the window's own copies of what the person sent.
 pub fn is_sending(id: &str) -> bool {
-    id.starts_with(SENDING)
+    id.starts_with(SENDING) || id.starts_with(COMMAND)
 }
 
 /// What the person sent, as the window shows it the moment it is sent.

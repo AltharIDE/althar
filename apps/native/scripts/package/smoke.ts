@@ -45,7 +45,7 @@ const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 const updating = !process.argv.includes('--no-update')
 /** A feed with nobody there: a launch left open long enough would else bring down the last release, and install it as it quits. */
-const NOWHERE = 'http://127.0.0.1:9/'
+const NOWHERE = 'http://127.0.0.1:47999/'
 /** A version newer than any. */
 const NEWER = '99.0.0'
 
