@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { defaultProfile } from '../../../../packages/runtime/src/kit/files/locations.ts'
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { desktop, productName, version } from './stage.ts'
+import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
 
 /*
  * A person's move from the Electron app to the native one, as it reaches them (`bun run package`, then this): the last Electron release
@@ -84,9 +85,13 @@ const gh = (path: string, ...args: ReadonlyArray<string>) =>
   execFileSync('gh', ['api', `repos/${repository}/${path}`, ...args], { maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] })
 interface Release {
   readonly tag_name: string
+  readonly draft: boolean
+  readonly prerelease: boolean
   readonly assets: ReadonlyArray<{ readonly id: number; readonly name: string }>
 }
-const release = (JSON.parse(gh('releases?per_page=30').toString()) as ReadonlyArray<Release>).find((one) => /^v\d/.test(one.tag_name))
+const releases = JSON.parse(gh('releases?per_page=100').toString()) as ReadonlyArray<Release>
+const last = lastElectron(releases, FIRST_NATIVE)
+const release = releases.find((one) => one.tag_name === last)
 if (release === undefined) throw new Error('No release of the app.')
 const before = release.tag_name.slice(1)
 /** A file of that release's. */
