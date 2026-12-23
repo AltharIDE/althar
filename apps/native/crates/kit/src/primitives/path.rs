@@ -4,11 +4,15 @@
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui_kit::{
-    App, ElementId, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Refineable,
-    RenderOnce, SharedString, StyleRefinement, Styled, StyledText, Window, canvas, div, px,
+    App, ElementId, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, RenderOnce,
+    SharedString, StyleRefinement, Styled, StyledText, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 
-use crate::code::short_path::{ellipsis_of, folders_to_drop, parts_of};
+use crate::{
+    code::short_path::{ellipsis_of, folders_to_drop, parts_of},
+    css::El,
+};
 
 /// A path, shortened where its room is narrow by whole folders from its start, never by part of a name:
 /// "…/tests/coordinatorTools.test.ts". It measures its folders in the type it inherits, so it holds for any font, and
@@ -17,8 +21,7 @@ use crate::code::short_path::{ellipsis_of, folders_to_drop, parts_of};
 /// the name gives way to "…", as the last thing to.
 ///
 /// The web keeps the folders that gave way in the page, out of sight, so a screen reader and a copy have the whole
-/// path: a part that names itself by a path gives the whole path as its name ([`Path::whole`]). Its `title`, the
-/// whole path on hover, has no counterpart in GPUI's divs; a part that wants it puts a tooltip on itself.
+/// path: a part that names itself by a path gives the whole path as its name ([`Path::whole`]).
 #[derive(IntoElement)]
 pub struct Path {
     id: ElementId,
@@ -31,6 +34,8 @@ pub struct Path {
     name_weight: Option<FontWeight>,
     /// Where it says how many folders gave way.
     told: Option<Rc<Cell<usize>>>,
+    /// Shows the whole path on hover; on by default.
+    hover: bool,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -46,6 +51,7 @@ impl Path {
             name: None,
             name_weight: None,
             told: None,
+            hover: true,
             style: StyleRefinement::default(),
         }
     }
@@ -54,6 +60,12 @@ impl Path {
     /// web does ([`spoken_path`]); the window is drawn again when that changes.
     pub fn telling(mut self, out: Rc<Cell<usize>>) -> Path {
         self.told = Some(out);
+        self
+    }
+
+    /// Whether the whole path shows on hover: not where what holds it says it already.
+    pub fn hover(mut self, hover: bool) -> Path {
+        self.hover = hover;
         self
     }
 
@@ -201,13 +213,20 @@ impl RenderOnce for Path {
         let whole_text = crate::observe::whole_text(self.path.clone());
         let words = StyledText::new(SharedString::from(text)).with_highlights(highlights);
 
-        let mut path = div()
-            .relative()
-            .min_w(px(0.))
-            .overflow_hidden()
-            .whitespace_nowrap();
-        path.style().refine(&self.style);
-        path.child(
+        let mut path = El::new()
+            .tag("span")
+            .id(self.id)
+            .style("display", "block")
+            .style("position", "relative")
+            .style("min-width", "0")
+            .style("overflow", "hidden")
+            .style("white-space", "nowrap")
+            .refine(&self.style);
+        // The whole path on hover.
+        if self.hover {
+            path = path.attr("title", self.path);
+        }
+        path.element(
             canvas(
                 move |bounds, window, _| {
                     let now = f32::from(bounds.size.width);
@@ -222,7 +241,7 @@ impl RenderOnce for Path {
             .left_0()
             .size_full(),
         )
-        .child(
+        .element(
             div()
                 .min_w(px(0.))
                 .overflow_hidden()
@@ -230,10 +249,10 @@ impl RenderOnce for Path {
                 .child(words),
         )
         // Cut, it is whole on the web's page all the same: a test that reads the page's text finds it.
-        .children(whole_text)
+        .map(|path| whole_text.into_iter().fold(path, El::element))
         // Whole, after it and not seen: the room the path asks for stays the same as it shortens. Its mark is in it,
         // as the web's hidden copy holds its "…/" beside every folder and its end.
-        .child(div().h(px(0.)).w(px(whole)).max_w_full())
+        .element(div().h(px(0.)).w(px(whole)).max_w_full())
     }
 }
 
