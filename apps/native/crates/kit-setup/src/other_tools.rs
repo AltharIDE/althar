@@ -23,10 +23,12 @@
 //!   opacity; shutting, it goes at once. What the panel showed before another tile of its row took it (`.was`, a
 //!   fade that starts from an `@starting-style` too) isn't drawn.
 //! - **The page keeping pace.** The web scrolls the page with the fold so an opened panel comes into view
-//!   (`followFold`); nothing scrolls here.
+//!   (`followFold`): here the page is the [`Scroller`] its screen gives it, and each frame takes its share of what
+//!   is still to go, measured again. Where none is given, nothing scrolls.
 //! - **Escape** is heard by the window on the web; here by the part, so where the focus is inside it.
 
 use std::{
+    cell::Cell,
     collections::HashSet,
     rc::Rc,
     time::{Duration, Instant},
@@ -35,17 +37,18 @@ use std::{
 use althar_kit::{
     ActiveTheme as _,
     css::{El, Module, State, el},
+    dom::Scroller,
     forced::{self, Kind},
     foundations::{Brand, BrandMark, Icon, IconName},
     motion::{self, Timing},
     observe::ObservePart as _,
-    primitives::{LinkButton, Pressable},
+    primitives::{LinkButton, Pressable, provided},
     theme::colour,
 };
 use althar_tokens as tokens;
 use althar_words::{types::OtherToolsText, words};
 use gpui_kit::{
-    App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement, PathBuilder,
+    App, ClickEvent, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, PathBuilder,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
     Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
@@ -75,6 +78,70 @@ const POPS: Timing = Timing {
 };
 /// The notch grows once its panel has started to: `80ms`.
 const NOTCH_WAITS: Duration = Duration::from_millis(80);
+
+/// The panel the page is scrolling to: whose, since when, how much of the fold is behind it, and whether it is done.
+#[derive(Clone)]
+struct Following {
+    tile: SharedString,
+    since: Instant,
+    gone: f32,
+    done: bool,
+}
+
+/// What the page needs to bring an open panel into view: measured as the parts are drawn, read once all are.
+struct Follow {
+    state: Entity<Option<Following>>,
+    scroller: Rc<Scroller>,
+    /// The panel's whole height.
+    full: f32,
+    /// Over the first row, the heading above it stays in view; over another, the row.
+    first: bool,
+    panel_top: Rc<Cell<f32>>,
+    tile_top: Rc<Cell<f32>>,
+}
+
+/// How long after the fold the page takes its last step, once the panel is laid out whole.
+const SETTLES: Duration = Duration::from_millis(40);
+
+/// Scrolls the page by this frame's share of what is left to show of the panel, as `followFold` does: never so far
+/// that the row it opened from, or the heading over the first, leaves the top.
+fn follow_fold(follow: &Follow, heading_top: f32, window: &mut Window, cx: &mut App) {
+    let Some(mut at) = follow.state.read(cx).clone() else {
+        return;
+    };
+    if at.done {
+        return;
+    }
+    let scroll = &follow.scroller.0;
+    let view = scroll.bounds();
+    let row = if follow.first {
+        heading_top
+    } else {
+        follow.tile_top.get()
+    };
+    let left = (follow.panel_top.get() + follow.full + 16. - f32::from(view.bottom()))
+        .min(row - f32::from(view.top()) - 12.);
+    let elapsed = motion::now(cx).saturating_duration_since(at.since);
+    let reduced = motion::reduced_motion(cx);
+    let share = if reduced { 1. } else { FOLDS.progress(elapsed) };
+    at.done = reduced || elapsed >= FOLDS.duration + SETTLES;
+    let step = match share < 1. {
+        true => left * (share - at.gone) / (1. - at.gone),
+        false => left,
+    };
+    at.gone = share;
+    if step > 0. {
+        let offset = scroll.offset();
+        // GPUI's offset grows negative as it scrolls down, and stops at its end.
+        let y = (offset.y - px(step)).max(-scroll.max_offset().y);
+        scroll.set_offset(point(offset.x, y));
+        window.refresh();
+    }
+    if !at.done {
+        window.request_animation_frame();
+    }
+    follow.state.update(cx, |state, _| *state = Some(at));
+}
 
 /// How long a thing has been drawn: since the first frame that asked by this id, on the kit's clock.
 fn drawn_for(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Duration {
@@ -702,6 +769,9 @@ impl RenderOnce for OtherTools {
             tiles.push(tile);
         }
 
+        let scroller = provided::<Scroller>();
+        let (panel_top, tile_top) = (Rc::new(Cell::new(0.)), Rc::new(Cell::new(0.)));
+        let mut follow = None;
         let mut grid = el(&STYLES, "grid").style(
             "grid-template-columns",
             format!("repeat({columns}, minmax(0, 1fr))"),
@@ -812,7 +882,19 @@ impl RenderOnce for OtherTools {
             if is_open {
                 face = face.attr("data-open", "true");
             }
-            grid = grid.child(face.child(take).child(opens));
+            let mut face = face.child(take).child(opens);
+            if is_open {
+                let top = tile_top.clone();
+                face = face.element(
+                    canvas(
+                        move |bounds, _, _| top.set(f32::from(bounds.top())),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            }
+            grid = grid.child(face);
 
             if last_of_row && let Some(found) = drawers.iter().position(|(of, _)| *of == row) {
                 let (_, drawer) = drawers.swap_remove(found);
@@ -845,6 +927,36 @@ impl RenderOnce for OtherTools {
                     *fold
                 });
                 let open_for = opened.map(|at| now.saturating_duration_since(at));
+                // Opened, or given to another tile, the page follows it once its height is known.
+                let following =
+                    window.use_keyed_state((drawer_id.clone(), "follow"), cx, |_, _| {
+                        None::<Following>
+                    });
+                if !drawer.open {
+                    following.update(cx, |following, _| *following = None);
+                } else if let Some(scroller) = &scroller
+                    && full > 0.
+                {
+                    following.update(cx, |following, _| {
+                        if following.as_ref().is_none_or(|at| at.tile != drawer.tile) {
+                            *following = Some(Following {
+                                tile: drawer.tile.clone(),
+                                since: now,
+                                gone: 0.,
+                                done: false,
+                            });
+                        }
+                    });
+                    follow = Some(Follow {
+                        state: following.clone(),
+                        scroller: scroller.clone(),
+                        full,
+                        first: row == 0,
+                        panel_top: panel_top.clone(),
+                        tile_top: tile_top.clone(),
+                    });
+                }
+                let top_of_panel = drawer.open.then(|| panel_top.clone());
                 // While it opens, its height is the fold's share of what's in it.
                 let folding = open_for.filter(|open_for| !reduced && *open_for < FOLDS.duration);
                 let h = match (drawer.open, folding) {
@@ -946,6 +1058,9 @@ impl RenderOnce for OtherTools {
                                         .element(
                                             canvas(
                                                 move |bounds, window, cx| {
+                                                    if let Some(top) = &top_of_panel {
+                                                        top.set(f32::from(bounds.top()));
+                                                    }
                                                     // `offsetHeight`, a whole number of px.
                                                     let now = f32::from(bounds.size.height).round();
                                                     if *measured.read(cx) != now {
@@ -1026,6 +1141,9 @@ impl RenderOnce for OtherTools {
             .element(
                 canvas(
                     move |bounds, window, cx| {
+                        if let Some(follow) = &follow {
+                            follow_fold(follow, f32::from(bounds.top()), window, cx);
+                        }
                         let now = f32::from(bounds.size.width);
                         if *measured.read(cx) != now {
                             measured.update(cx, |width, _| *width = now);
@@ -1048,6 +1166,8 @@ mod tests {
     use std::cell::RefCell;
 
     use gpui_kit::{ParentElement as _, TestAppContext, VisualTestContext, accesskit::Toggled};
+
+    use althar_kit::primitives::Provide;
 
     use super::*;
     use crate::harness::{after, app, click, keys, nodes, open};
@@ -1348,5 +1468,45 @@ mod tests {
         assert_eq!(state_of(&keys, &picked(&[])), (Taken::Off, 0));
         assert_eq!(state_of(&keys, &picked(&["a", "x"])), (Taken::Mixed, 1));
         assert_eq!(state_of(&keys, &picked(&["a", "b", "s"])), (Taken::On, 3));
+    }
+
+    /// An opened panel past the page's foot is brought into view, with the fold or, with less motion, at once; its row
+    /// stays in view.
+    #[test]
+    fn an_opened_panel_at_the_foot_of_the_page_is_brought_into_view() {
+        use gpui_kit::StatefulInteractiveElement as _;
+
+        for reduced in [false, true] {
+            let scroll = gpui_kit::ScrollHandle::new();
+            let held = scroll.clone();
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let tools = OtherTools::new("tools", tiles(), []);
+                div()
+                    .id("page")
+                    .w(px(720.))
+                    .h(px(340.))
+                    .overflow_y_scroll()
+                    .track_scroll(&held)
+                    // As at the foot of New project: what is above it, to scroll off.
+                    .child(div().h(px(200.)))
+                    .child(Provide::new(Rc::new(Scroller(held.clone())), tools))
+                    .into_any_element()
+            });
+            cx.update(|_, cx| cx.set_reduce_motion(reduced));
+            after(Duration::from_millis(16), cx);
+            let chevron = one(cx, Role::Button, "What’s in Conductor");
+            click(chevron.bounds.center(), cx);
+            for _ in 0..if reduced { 4 } else { 40 } {
+                after(Duration::from_millis(16), cx);
+            }
+            let gone = -f32::from(scroll.offset().y);
+            assert!(gone > 0., "reduced {reduced}: not scrolled");
+            let row = one(cx, Role::Button, "Conductor").bounds.top();
+            assert!(
+                row >= scroll.bounds().top(),
+                "reduced {reduced}: the row left"
+            );
+        }
     }
 }
