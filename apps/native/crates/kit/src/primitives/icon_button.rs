@@ -386,6 +386,12 @@ impl RenderOnce for IconButton {
             ..Pressable::new(id.clone(), props.label.clone(), self.forced)
         }
         .build(window, cx);
+        // The kit's `:hover:not(:disabled)` outranks a class of its consumer's: what that fills and inks it with at rest
+        // goes while it is pointed at.
+        if (pointer.hovered || pointer.held) && !disabled {
+            self.style.background = None;
+            self.style.text.color = None;
+        }
 
         // How far its work has come: a hairline ring in cobalt, round the glyph. The module draws the `svg`'s box;
         // the arcs are drawn here, their fill eased over `--fast` linearly as `stroke-dashoffset` is, from the top

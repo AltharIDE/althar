@@ -36,10 +36,60 @@ pub fn follow_scheme(changed: impl Fn(Option<Scheme>) + Send + 'static) {
     let _ = std::thread::Builder::new()
         .name("althar-color-scheme".into())
         .spawn(move || {
-            if zbus::block_on(follow(&changed)).is_err() {
-                changed(None);
+            let mut failures = 0;
+            // The bus, or the portal's, may go and come back: followed again, each wait longer than the last, as
+            // Electron starts its monitor again.
+            loop {
+                let started = std::time::Instant::now();
+                if zbus::block_on(follow(&changed)).is_err() && failures == 0 {
+                    changed(None);
+                }
+                if started.elapsed() > std::time::Duration::from_secs(30) {
+                    failures = 0;
+                }
+                std::thread::sleep(super::scheme::restart_after(failures));
+                failures += 1;
             }
         });
+}
+
+/// The scheme the portal says now, waited for no longer than `within`: for the first window of a first launch.
+#[cfg(target_os = "linux")]
+pub fn first_scheme(within: std::time::Duration) -> Option<Scheme> {
+    let (say, said) = std::sync::mpsc::channel();
+    let asked = std::thread::Builder::new()
+        .name("althar-first-scheme".into())
+        .spawn(move || {
+            let read = async {
+                let bus = zbus::Connection::session().await?;
+                read_scheme(&bus).await
+            };
+            let _ = say.send(zbus::block_on(read).ok().flatten());
+        });
+    asked.ok()?;
+    said.recv_timeout(within).ok().flatten()
+}
+
+/// The scheme as the portal says it: `ReadOne`, else the older `Read`.
+#[cfg(target_os = "linux")]
+async fn read_scheme(bus: &zbus::Connection) -> zbus::Result<Option<Scheme>> {
+    let read = |method: &'static str| async move {
+        let answer = bus
+            .call_method(
+                Some(PORTAL),
+                PORTAL_PATH,
+                Some(SETTINGS),
+                method,
+                &(NAMESPACE, KEY),
+            )
+            .await?;
+        let value = answer.body().deserialize::<zbus::OwnedVariant>()?;
+        zbus::Result::Ok(scheme_in(&value))
+    };
+    match read("ReadOne").await {
+        Ok(scheme) => Ok(scheme),
+        Err(_) => read("Read").await,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -58,26 +108,7 @@ async fn follow(changed: &(impl Fn(Option<Scheme>) + Send)) -> zbus::Result<()> 
         .build()?;
     // Listening before the first reading, so a switch between the two isn't lost.
     let mut signals = MessageStream::for_match_rule(rule, &bus, None).await?;
-    let read = |method: &'static str| {
-        let bus = bus.clone();
-        async move {
-            let answer = bus
-                .call_method(
-                    Some(PORTAL),
-                    PORTAL_PATH,
-                    Some(SETTINGS),
-                    method,
-                    &(NAMESPACE, KEY),
-                )
-                .await?;
-            let value = answer.body().deserialize::<OwnedValue>()?;
-            zbus::Result::Ok(scheme_in(&value))
-        }
-    };
-    let first = match read("ReadOne").await {
-        Ok(scheme) => scheme,
-        Err(_) => read("Read").await.unwrap_or(None),
-    };
+    let first = read_scheme(&bus).await.unwrap_or(None);
     changed(first);
     while let Some(Ok(signal)) = signals.next().await {
         let Ok((namespace, key, value)) =
@@ -168,5 +199,44 @@ mod tests {
         );
         assert_eq!(scheme_in(&Value::U32(7)), None);
         assert_eq!(scheme_in(&Value::from("dark")), None);
+    }
+
+    /// On a session bus of its own: `dbus-run-session -- cargo test -p althar-shell --lib a_portal -- --ignored`.
+    #[test]
+    #[ignore = "needs a session bus of its own, whose portal it is"]
+    fn a_portal_is_heard_within_the_wait_and_one_that_says_nothing_holds_no_window() {
+        use futures_lite::StreamExt;
+        let within = std::time::Duration::from_millis(1500);
+        assert_eq!(first_scheme(within), None, "no portal");
+
+        let (ready, up) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            zbus::block_on(async {
+                let bus = zbus::Connection::session().await.unwrap();
+                let mut calls = zbus::MessageStream::from(&bus);
+                bus.request_name(PORTAL).await.unwrap();
+                ready.send(()).unwrap();
+                let mut asked = 0;
+                while let Some(Ok(call)) = calls.next().await {
+                    if call
+                        .header()
+                        .member()
+                        .is_none_or(|member| member != "ReadOne")
+                    {
+                        continue;
+                    }
+                    asked += 1;
+                    // The first is answered; the second never is.
+                    if asked == 1 {
+                        bus.reply(&call.header(), &Value::U32(1)).await.unwrap();
+                    }
+                }
+            });
+        });
+        up.recv().unwrap();
+        assert_eq!(first_scheme(within), Some(Scheme::Dark));
+        let started = std::time::Instant::now();
+        assert_eq!(first_scheme(within), None);
+        assert!(started.elapsed() < within * 2);
     }
 }

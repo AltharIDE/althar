@@ -3333,7 +3333,15 @@ impl Build {
                 ],
             }
         });
-        let element = match (host, followed, part.key()) {
+        // A box that scrolls where nothing around it is named is known by its class and its place in the tree: with no
+        // key it couldn't scroll at all.
+        let key = part.key().or_else(|| {
+            let name = scrolls
+                .then(|| part_name(&self.tree, part.node))
+                .flatten()?;
+            Some(ElementId::from((name, part.node as usize)))
+        });
+        let element = match (host, followed, key) {
             // What the component draws of its own is under this element, as far as selectors read it.
             (Host::Styled(component), ..) => Scoped {
                 above: Some(Rc::new(Above {
@@ -4730,6 +4738,13 @@ mod tests {
             cx.update(|window, cx| titled::said(window, cx)).as_deref(),
             Some("The whole name")
         );
+        // On one line, whatever room GPUI lays a tooltip out in.
+        let tall = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .map(|quad| quad.bounds.size.height.as_f32() / window.scale_factor())
+                .fold(0., f32::max)
+        });
+        assert!(tall < 30., "{tall}");
         // From the name to the row around it.
         rest(cx, 40., 600);
         assert!(shown(cx));
@@ -7107,6 +7122,32 @@ mod tests {
         assert_eq!(top(cx), rest - 200.);
         wheel(-500., cx);
         assert_eq!(top(cx), rest);
+    }
+
+    /// A box that scrolls does so though neither it nor anything around it is named, as Runnables' scripts are.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_overflows_scrolls_with_no_name() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let list = El::new()
+                .style("max-height", "100px")
+                .style("width", "200px")
+                .style("overflow", "auto")
+                .child(seen("first", Role::Heading, "300px"));
+            El::new().child(list).into_any_element()
+        });
+        let rest = bounds_of(cx, Role::Heading).top();
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: inside(10., 10.),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
+        });
+        frame(cx);
+        frame(cx);
+        assert_eq!(bounds_of(cx, Role::Heading).top(), rest - px(60.));
     }
 
     /// An item that nothing stretches and that is wider at its narrowest than its track (the side panel in a narrow

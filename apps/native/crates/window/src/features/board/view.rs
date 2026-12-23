@@ -12,6 +12,7 @@ use althar_kit::foundations::vocabulary::{
     BoardLane, Outcome, TaskKind, TaskStatus as KitStatus, TrackStep, Wait,
 };
 use althar_kit::foundations::{Brand as KitBrand, CodeHost, IconName};
+use althar_kit::motion::list_motion::{Lists, Options as MotionOptions, Version, list_motion};
 use althar_kit::primitives::{
     AgentsWhy, Button, ButtonSize, ButtonVariant, LinkButton, MenuItem, MergeButton,
     MergeFeelStage, NextStep, NextSteps, Problem, ProblemSize, Tooltip, TrackItem as KitTrackItem,
@@ -97,6 +98,8 @@ pub struct BoardShown<'a> {
     pub more_settled: bool,
     /// Titles as they are drawn now, where an agent renames a task.
     pub titles: Titles,
+    /// What makes its cards taller or shorter, beside which lanes they are in: another as that changes.
+    pub revision: u64,
     /// The card something flies to, or has just come down on.
     pub landing: Option<Landing>,
     pub line_failed: Option<&'a str>,
@@ -227,6 +230,8 @@ struct Draw {
     runs_on: Rc<HashMap<String, RunsOn>>,
     titles: Titles,
     landing: Option<Landing>,
+    /// The lists its cards and rows move in, from lane to lane.
+    lists: Lists,
 }
 
 /// Titles an agent's rename is typing itself into, by the task's id.
@@ -521,10 +526,78 @@ fn corner(draw: &Draw, base: &str, task_id: &str, one: &Corner) -> AnyElement {
 /// A task's card on the kit's `BoardCard`.
 fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> AnyElement {
     let drawn = card_kit(draw, key, task_id, thread_id, card).into_any_element();
-    match draw.landing.as_ref().filter(|landing| landing.is(task_id)) {
+    let drawn = match draw.landing.as_ref().filter(|landing| landing.is(task_id)) {
         Some(landing) => landing.holding(drawn),
         None => drawn,
-    }
+    };
+    // As it was, for it to fade where it stood once it is gone.
+    let was = (draw.clone(), key.to_owned(), task_id.to_owned());
+    let (thread, held) = (thread_id.to_owned(), card.clone());
+    let moves = key.strip_prefix(ASK).unwrap_or(key).to_owned();
+    (draw.lists)
+        .item(moves, div().w_full().child(drawn))
+        .copy(move |_, _| {
+            let (draw, key, task_id) = &was;
+            card_kit(draw, key, task_id, &thread, &held).into_any_element()
+        })
+        .into_any_element()
+}
+
+/// What a card's own key starts with where it is a call's, not its task's.
+const ASK: &str = "ask-";
+
+/// An item of the board's lists that isn't a card: it slides and travels by its key, and is simply gone as it goes.
+fn moves(draw: &Draw, key: &str, drawn: AnyElement) -> AnyElement {
+    (draw.lists)
+        .item(key.to_owned(), div().w_full().child(drawn))
+        .into_any_element()
+}
+
+/// What each lane draws, by the key it moves by, as [`board`] draws it: what the places of its cards stand on.
+fn drawn_in(shown: &BoardShown<'_>) -> Version {
+    let lanes = shown.lanes;
+    let ids = |all: &[Task]| -> Vec<SharedString> {
+        all.iter().map(|work| work.task_id.clone().into()).collect()
+    };
+    let calls =
+        (lanes.calls.iter()).map(
+            |call| match is_ask(call) && chat_of(shown, call).is_some() {
+                true => call.task_id.clone().unwrap_or_default().into(),
+                false => call.id.clone().into(),
+            },
+        );
+    let yours = (lanes.waiting.iter())
+        .map(|waiting| waiting.task.task_id.clone().into())
+        .chain(calls)
+        .chain(ids(&lanes.issues))
+        .chain(ids(&lanes.abandoned))
+        .chain(ids(&lanes.ready))
+        .collect();
+    let settled = match shown.shelf == Shelf::Kept && !lanes.kept.is_empty() {
+        true => ("kept".into(), ids(&lanes.kept)),
+        // The lane says nothing is settled yet until its count comes, and draws no row till then.
+        false if lanes.settled_total > 0. || !lanes.kept.is_empty() => {
+            ("settled".into(), ids(&lanes.settled))
+        }
+        false => ("settled".into(), Vec::new()),
+    };
+    vec![
+        (
+            "next".into(),
+            ids(&lanes.next)
+                .into_iter()
+                .chain(ids(&lanes.stopped))
+                .collect(),
+        ),
+        (
+            "running".into(),
+            (running_in(&lanes.running, shown.order).iter())
+                .map(|work| work.task_id.clone().into())
+                .collect(),
+        ),
+        ("yours".into(), yours),
+        settled,
+    ]
 }
 
 fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> BoardCard {
@@ -1018,7 +1091,7 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         .stopped
         .iter()
         .filter(|work| is_folded(work.stopped.as_ref()))
-        .map(|work| folded_row(shown, draw, work))
+        .map(|work| moves(draw, &work.task_id, folded_row(shown, draw, work)))
         .collect();
     if !folded.is_empty() {
         children.push(board_list(&id_of("list", "folded"), folded).into_any_element());
@@ -1050,7 +1123,7 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
                         .iter()
                         .position(|one| one.task_id == work.task_id)
                         .unwrap_or_default();
-                    rows.row(work, index)
+                    moves(draw, &work.task_id, rows.row(work, index))
                 }),
             )
             .into_any_element(),
@@ -1112,6 +1185,7 @@ fn next_line(
             None => div().into_any_element(),
         },
     )
+    .lists(draw.lists.clone())
     .head("planned", move |_, _| divider(text().planned, None, false))
     .head("after", move |_, _| {
         divider(text().waits_anyway, None, false)
@@ -1312,7 +1386,7 @@ fn running_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         .children(running_in(&lanes.running, shown.order).iter().map(|work| {
             // An artifact's own chat at work: the artifact, still (ADR-104).
             if work.artifact.is_some() {
-                return artifact(shown, draw, work, None);
+                return moves(draw, &work.task_id, artifact(shown, draw, work, None));
             }
             card(
                 draw,
@@ -1354,7 +1428,7 @@ fn artifact_ask(
     let one = permission_card_of(call, true, shown.now);
     card_kit(
         draw,
-        &format!("ask-{}", call.id),
+        &format!("{ASK}{}", call.id),
         task_id,
         &call.thread_id,
         &one,
@@ -1467,18 +1541,17 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         children.push(match ask {
             // An artifact's own chat asking: the artifact, its question answered on it (ADR-104).
             Ask::Task(waiting) if waiting.task.artifact.is_some() => {
-                if is_ask(&waiting.call) {
-                    artifact_ask(shown, draw, &waiting.task.task_id, &waiting.call)
-                } else {
-                    artifact(shown, draw, &waiting.task, Some(&waiting.call))
-                }
+                let task_id = &waiting.task.task_id;
+                let asking = match is_ask(&waiting.call) {
+                    true => artifact_ask(shown, draw, task_id, &waiting.call),
+                    false => artifact(shown, draw, &waiting.task, Some(&waiting.call)),
+                };
+                moves(draw, task_id, asking)
             }
-            Ask::Call(call) if is_ask(call) && chat_of(shown, call).is_some() => artifact_ask(
-                shown,
-                draw,
-                call.task_id.as_deref().unwrap_or_default(),
-                call,
-            ),
+            Ask::Call(call) if is_ask(call) && chat_of(shown, call).is_some() => {
+                let task_id = call.task_id.as_deref().unwrap_or_default();
+                moves(draw, task_id, artifact_ask(shown, draw, task_id, call))
+            }
             Ask::Task(waiting) => card(
                 draw,
                 &waiting.task.task_id,
@@ -1498,11 +1571,10 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
                 &call.thread_id,
                 &permission_card_of(call, false, shown.now),
             ),
-            Ask::Call(call) => call_card(
-                draw,
-                call,
-                &call_card_of(call, shown.agent_name, signs_in(shown, call), shown.now),
-            ),
+            Ask::Call(call) => {
+                let one = call_card_of(call, shown.agent_name, signs_in(shown, call), shown.now);
+                moves(draw, &call.id, call_card(draw, call, &one))
+            }
         });
     }
     for work in &lanes.issues {
@@ -1720,10 +1792,15 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     children.push(
         board_list(
             &id_of("list", "settled"),
-            lanes
-                .settled
-                .iter()
-                .map(|work| settled_row(shown, draw, work)),
+            lanes.settled.iter().map(|work| {
+                // Moved into Settled before, or settled before this window looked: drawn there without moving or
+                // coming in.
+                let row = div().w_full().child(settled_row(shown, draw, work));
+                (draw.lists)
+                    .item(work.task_id.clone(), row)
+                    .seen(shown.arrived.arrives_quietly(&work.task_id))
+                    .into_any_element()
+            }),
         )
         .into_any_element(),
     );
@@ -1742,16 +1819,33 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
 
 /// The board: its four lanes, each collapsed to a rail where the person collapsed it or there is no room for it.
 ///
-/// Gaps, each of a part the renderer has that isn't ported: a drawn page's picture on its artifact's tile (`host.canvases.picture`, which
-/// the native app doesn't keep yet), a title an agent
-/// renamed (`useTaskTitle`), and a settled row's move-in (`data-move-seen`).
-pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
+/// Its cards and rows move as one list does ([`list_motion`]): each slides as its place changes, and travels as it
+/// changes lanes. A row moves into Settled once ([`Arrived`]).
+pub fn board(
+    shown: &BoardShown<'_>,
+    on: On,
+    on_move: OnMove,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let lists = list_motion(
+        "board-motion",
+        drawn_in(shown),
+        MotionOptions {
+            steady: true,
+            revision: shown.revision,
+            ..MotionOptions::default()
+        },
+        window,
+        cx,
+    );
     let draw = Draw {
         on,
         on_move,
         current: shown.current.map(str::to_owned),
         titles: shown.titles.clone(),
         landing: shown.landing.clone(),
+        lists: lists.clone(),
         runs_on: Rc::new(
             tasks_of(shown.lanes)
                 .filter_map(|work| {
@@ -1762,6 +1856,12 @@ pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
         ),
     };
     let lanes = shown.lanes;
+    let columns = [
+        up_next(shown, &draw).into_any_element(),
+        running_lane(shown, &draw).into_any_element(),
+        yours_lane(shown, &draw).into_any_element(),
+        settled_lane(shown, &draw).into_any_element(),
+    ];
     // What Settled draws has moved into it: once drawn, it arrives there no more, whatever the board does next. What is
     // drawn outside it is watched: only a task that settles while watched moves in.
     let settled_shown = shown.shelf == Shelf::Settled || lanes.kept.is_empty();
@@ -1808,20 +1908,13 @@ pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
             filled: Some(lanes.settled_total > 0.0 || !lanes.kept.is_empty()),
         },
     ];
-    let columns = [
-        up_next(shown, &draw).into_any_element(),
-        running_lane(shown, &draw).into_any_element(),
-        yours_lane(shown, &draw).into_any_element(),
-        settled_lane(shown, &draw).into_any_element(),
-    ];
     let on_folds = draw.on.clone();
     let mut kit = Board::new("board", text().label, counts, columns);
     if shown.beside {
         kit = kit.narrowest(BESIDE);
     }
-    kit.folds(kit_folds(shown.folds))
-        .on_folds_change(move |folds, window, cx| {
-            on_folds(BoardIntent::Fold(window_folds(folds)), window, cx)
-        })
-        .into_any_element()
+    let kit = (kit.folds(kit_folds(shown.folds))).on_folds_change(move |folds, window, cx| {
+        on_folds(BoardIntent::Fold(window_folds(folds)), window, cx)
+    });
+    lists.root(kit).into_any_element()
 }

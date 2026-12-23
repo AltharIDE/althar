@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 02:17:48 +0000
+Subject: [PATCH] A press on nothing that takes the focus lets go of it
+
+What had it kept it, so a key pressed after a click on empty page went to a field or a button left behind: Space in
+Settings pressed the old button. As in a browser, a press whose default nothing prevented, and that moved no focus,
+leaves none. What takes the focus prevents the default already, as does what means to leave it be; and a window moved by
+its bar keeps its own.
+---
+ gpui/src/elements/scrollbars.rs | 45 +++++++++++++++++++++++++++++++++
+ gpui/src/window.rs              | 13 ++++++++++
+ 2 files changed, 58 insertions(+)
+
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index 7fcc258..2722295 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -1903,6 +1903,51 @@ mod tests {
+         assert_eq!(at_list(&list), 320.);
+     }
+ 
++    /// A press on nothing that takes the focus lets go of it, and the keys scroll what was pressed; one that says it leaves
++    /// the focus alone does.
++    #[crate::test]
++    fn a_press_on_nothing_lets_the_focus_go(cx: &mut TestAppContext) {
++        let list = ScrollHandle::new();
++        let field = cx.update(|cx| cx.focus_handle());
++        let shows = {
++            let (list, field) = (list.clone(), field.clone());
++            move || {
++                let field = div()
++                    .track_focus(&field)
++                    .size(px(20.))
++                    .on_key_down(|_, _, cx| cx.stop_propagation());
++                let leaves = div()
++                    .id("leaves")
++                    .size(px(20.))
++                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
++                div()
++                    .child(field)
++                    .child(leaves)
++                    .child(
++                        div()
++                            .id("list")
++                            .size(px(100.))
++                            .overflow_y_scroll()
++                            .track_scroll(&list)
++                            .child(div().h(px(400.))),
++                    )
++                    .into_any_element()
++            }
++        };
++        let cx = shown(ScrollbarLook::Classic, cx, shows);
++        let press = |cx: &mut VisualTestContext, y: f32| {
++            cx.simulate_click(at(10., y), Modifiers::default());
++            cx.update(|window, cx| window.focused(cx).is_some())
++        };
++        assert!(press(cx, 10.));
++        assert!(press(cx, 30.));
++        key(cx, "down");
++        assert_eq!(f32::from(list.offset().y), 0.);
++        assert!(!press(cx, 80.));
++        key(cx, "down");
++        assert_eq!(f32::from(list.offset().y), -40.);
++    }
++
+     /// A list goes to its end though it has guessed where that is.
+     #[crate::test]
+     fn the_end_key_takes_a_list_to_its_end(cx: &mut TestAppContext) {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 52184aa..0c23558 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -8002,6 +8002,7 @@ impl Window {
+             return;
+         }
+ 
++        let focus = self.focus_generation;
+         if event.is::<crate::MouseDownEvent>() {
+             self.scrolls_by_key.press_starts();
+         }
+@@ -8030,6 +8031,18 @@ impl Window {
+ 
+         self.rendered_frame.mouse_listeners = mouse_listeners;
+         if event.is::<crate::MouseDownEvent>() {
++            // Pressed where nothing takes the focus, what had it lets go of it, as in a browser. What takes it, or means
++            // to leave it where it is, prevents the default; and a window is moved by its bar with the focus kept.
++            let moves_the_window = (self.rendered_frame.window_control_hitboxes.iter())
++                .any(|(_, hitbox)| self.mouse_hit_test.ids.contains(&hitbox.id));
++            if cx.propagate_event
++                && !self.default_prevented
++                && self.focus.is_some()
++                && self.focus_generation == focus
++                && !moves_the_window
++            {
++                self.blur(cx);
++            }
+             self.scrolls_by_key.pressed(self.focus_generation);
+         }
+ 
