@@ -26,6 +26,9 @@ pub const INTERVAL: Duration = Duration::from_millis(50);
 /// How long Storybook waits after a story's play (or its first render) before it looks whether animations still
 /// run, and then, with none running, calls `afterEach` and says the story is rendered (`waitForAnimations`).
 pub const COMPLETING: Duration = Duration::from_millis(100);
+/// How long after the play it waits for them at most, one that goes on for ever by a component's own hand among them
+/// (the light's drift).
+const COMPLETED: Duration = Duration::from_millis(5000);
 
 /// Why a run stopped: the play failed at a step, or the capture itself broke.
 pub enum Stop {
@@ -159,8 +162,8 @@ impl<'a, H: Host> Driver<'a, H> {
             }
             // Storybook lets a story complete before `afterEach` (its `completing` phase): 100 ms pass, then every
             // finite animation still running finishes.
+            let until = self.elapsed + COMPLETED;
             self.advance(COMPLETING)?;
-            let until = self.elapsed + PATIENCE;
             // Storybook puts focus down the moment the last animation it waited for finishes, before that
             // animation's own end is heard: focus an exit gives back as it ends (a popover's, to its trigger) is
             // given after, and stays. So where focus moved as the last animation finished, it isn't put down.
