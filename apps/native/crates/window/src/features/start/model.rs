@@ -49,6 +49,8 @@ struct Inner {
     started: HashSet<String>,
     /// How many times the agents were read here: a read that found nothing changed moves it on too.
     checked: u64,
+    /// The person asked for them to be looked for again, and they are.
+    checking: bool,
 }
 
 /// The agents, their accounts, and the projects.
@@ -196,6 +198,21 @@ impl StartModel {
     pub fn recheck(&self) {
         let asking = self.rechecking();
         self.inner.scope().detach(asking);
+    }
+
+    /// The person asks for them to be looked for again: it says it is looking until it has.
+    pub fn check_again(&self) {
+        self.inner.update(|inner| inner.checking = true);
+        let (asking, inner) = (self.rechecking(), self.inner.clone());
+        self.inner.scope().detach(async move {
+            asking.await;
+            inner.update(|inner| inner.checking = false);
+        });
+    }
+
+    /// Whether they are being looked for again, as the person asked.
+    pub fn checking(&self) -> bool {
+        self.inner.get().checking
     }
 
     /// The same, done once it is read. The projects too, where they couldn't be read.

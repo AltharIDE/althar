@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use althar_client::reads::{Watch, keys};
+use althar_client::reads::{Reads, Watch, keys};
 use althar_client::{Pressed, Presses, Workspace, command_id};
 use althar_contract::{ConnectionList, DisconnectPayload, HeardConnectionSummary, Lane, calls};
 
@@ -52,6 +52,11 @@ impl ConnectionsModel {
                 .unwrap_or_default(),
             ..(*list).clone()
         })
+    }
+
+    /// The workspace's reads, for a first read that failed to be tried again.
+    pub fn reads(&self) -> &Reads {
+        self.workspace.reads()
     }
 
     pub fn error(&self) -> Option<String> {

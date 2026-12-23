@@ -143,7 +143,7 @@ impl Screen {
     fn ready(&self, cx: &App) -> bool {
         match self {
             Screen::Home(home) => home.read(cx).ready(),
-            Screen::Board(board) => board.read(cx).ready(),
+            Screen::Board(board) => board.read(cx).ready(cx),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),

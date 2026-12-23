@@ -130,8 +130,6 @@ pub struct ProjectScreen {
     /// The error the person dismissed, until another is said.
     dismissed: Option<String>,
     shown: bool,
-    /// Its board is read, or said why it can't be.
-    ready: bool,
     _saying: Option<[Subscription; 3]>,
     _telling: Task<()>,
     _observing: [Subscription; 7],
@@ -208,10 +206,7 @@ impl ProjectScreen {
                 }
             }),
             // The board moves: the header's counts follow, and the window hears the screen is ready.
-            cx.observe(&board, |this: &mut ProjectScreen, board, cx| {
-                this.ready = board.read(cx).ready();
-                cx.notify();
-            }),
+            cx.observe(&board, |_, _, cx| cx.notify()),
             // Asked from the board, the coordinator's composer takes the keys, whichever pane it is under.
             cx.subscribe(&board, |this: &mut ProjectScreen, _, _: &Talk, cx| {
                 if let Some(talk) = this.talk.clone() {
@@ -278,7 +273,6 @@ impl ProjectScreen {
             width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &scope),
             dismissed: None,
             shown: false,
-            ready: false,
             saved,
             _saying: None,
             _telling: telling,
@@ -563,7 +557,6 @@ impl ProjectScreen {
         self.repositories.set_shown(shown);
         self.header.set_shown(shown);
         self.follow(cx);
-        self.ready = self.board.read(cx).ready();
         cx.notify();
     }
 
@@ -609,9 +602,11 @@ impl ProjectScreen {
         }
     }
 
-    /// Read, or said why it can't be: it draws as itself once its board does.
-    pub fn ready(&self) -> bool {
-        self.ready
+    /// Read, or said why it can't be: it draws as itself once its board does, and its conversation's head is read, which
+    /// the header's Run and branch come with, or they would come in beside the views and move them from under the pointer.
+    pub fn ready(&self, cx: &App) -> bool {
+        let read = self.model.conversation().head().is_some() || self.model.error().is_some();
+        read && self.board.read(cx).ready()
     }
 
     /// Does what a key of the screen's does, wherever the focus is but where something is typed: whether it was one.

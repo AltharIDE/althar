@@ -1,8 +1,5 @@
 //! An agent's own sign-in, in the line it is for (`AgentSignIn` in the renderer's
 //! `features/accounts/AgentAccounts.tsx`): the ways in the agent offers, then each step of the way chosen.
-//!
-//! The kit's `AccountSignIn` takes no words of the window's yet, so `copilot-direct`'s Connecting GitHub is said as any
-//! check is, and a folder's button names this computer whichever workspace the window is on.
 
 use std::rc::Rc;
 
@@ -12,6 +9,7 @@ use althar_kit_setup::{
     AccountSignIn as Sheet, AccountSignInProps, AccountSignInStep, AccountSignInWays, FoundFolder,
     SigningAccount,
 };
+use althar_words::words;
 use gpui_kit::{App, ElementId, SharedString, Window};
 
 use super::sign_in::{AccountSignIn, Step, Way};
@@ -89,6 +87,7 @@ pub fn agent_sign_in(
     model: &Rc<AccountSignIn>,
     position: usize,
     account: Option<String>,
+    home: &str,
 ) -> Option<Sheet> {
     let flow = model
         .signing_in()
@@ -137,8 +136,13 @@ pub fn agent_sign_in(
         move |words: SharedString, _: &mut Window, _: &mut App| say(&model, &words)
     };
     let going = model.clone();
+    let said = &words().app.settings.agent_accounts;
+    let mut sheet = Sheet::new(id, props).folder_words(said.folder_on(home));
+    if agent.id == "copilot-direct" {
+        sheet = sheet.checking_words(said.connecting_git_hub);
+    }
     Some(
-        Sheet::new(id, props)
+        sheet
             .on_way(move |way, _, _| {
                 going.way(match way {
                     SignInWay::Browser => Way::Browser,
