@@ -474,10 +474,13 @@ impl SettingRow {
                             words.child(line.into(el(&PARTS, "rowLine").tag("span")))
                         }),
                 )
-                .child(self.beside.into_iter().fold(
-                    el(&PARTS, "rowControl").element(Provide::new(Rc::new(GivesWidthUp), control)),
-                    El::element,
-                ))
+                .child(
+                    self.beside.into_iter().fold(
+                        el(&PARTS, "rowControl")
+                            .element(Provide::new(Rc::new(GivesWidthUp(true)), control)),
+                        El::element,
+                    ),
+                )
                 .when_some(self.under, |row, under| {
                     row.child(el(&PARTS, "rowUnder").element(under))
                 });

@@ -109,7 +109,7 @@ pub use preferences::{
 };
 pub use preferences::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
-    NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,
+    NotificationSound, NotificationWords, NotifyChoices, NotifyPermission, Toggle, UsageData,
 };
 pub use preferences::{EdgeHere, EdgePlaceOption, EdgePlaces, EdgeScene};
 pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};

@@ -214,6 +214,12 @@ impl FontSystem {
         Self::new_with_locale_and_db_and_fallback(locale, db, PlatformFallback)
     }
 
+    /// Takes the fallbacks for what a font lacks from `fallback` from here on.
+    pub fn set_fallback(&mut self, fallback: impl Fallback + 'static) {
+        self.fallbacks = Fallbacks::new(&fallback, &[], &self.locale);
+        self.dyn_fallback = Box::new(fallback);
+    }
+
     /// Create a new [`FontSystem`] with a pre-specified locale, font database and font fallback list.
     pub fn new_with_locale_and_db_and_fallback(
         locale: String,

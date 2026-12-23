@@ -116,6 +116,8 @@ pub enum IconName {
     Conflict,
     /// A tracker's issues, moving through its statuses as their tasks go.
     Issues,
+    /// What narrows something to some of what it would take.
+    Filter,
     /// The order a list is in, and choosing another.
     Sort,
     /// Loads a page again.
@@ -162,7 +164,7 @@ pub enum IconName {
 
 impl IconName {
     /// Every name in the set, in its order (`ICON_NAMES`).
-    pub const ALL: [IconName; 100] = [
+    pub const ALL: [IconName; 101] = [
         IconName::Work,
         IconName::Knowledge,
         IconName::Artifact,
@@ -242,6 +244,7 @@ impl IconName {
         IconName::Pr,
         IconName::Conflict,
         IconName::Issues,
+        IconName::Filter,
         IconName::Sort,
         IconName::Reload,
         IconName::Comment,
@@ -277,7 +280,7 @@ impl IconName {
 }
 
 /// Each name as icons.ts writes it, with the file its drawing is in, by `IconName as usize`.
-const NAMES: [(&str, &str); 100] = [
+const NAMES: [(&str, &str); 101] = [
     ("work", "task-list.svg"),
     ("knowledge", "book.svg"),
     ("artifact", "archive.svg"),
@@ -357,6 +360,7 @@ const NAMES: [(&str, &str); 100] = [
     ("pr", "git-pull-request.svg"),
     ("conflict", "git-compare.svg"),
     ("issues", "kanban-board.svg"),
+    ("filter", "filter-list.svg"),
     ("sort", "sort.svg"),
     ("reload", "refresh.svg"),
     ("comment", "chat-plus-in.svg"),
@@ -410,6 +414,7 @@ pub(super) const FILES: &[(&str, &str)] = &[
     ("edit-pencil.svg", include_str!("../../../assets/icons/edit-pencil.svg")),
     ("edit.svg", include_str!("../../../assets/icons/edit.svg")),
     ("expand.svg", include_str!("../../../assets/icons/expand.svg")),
+    ("filter-list.svg", include_str!("../../../assets/icons/filter-list.svg")),
     ("flask.svg", include_str!("../../../assets/icons/flask.svg")),
     ("folder.svg", include_str!("../../../assets/icons/folder.svg")),
     ("frame.svg", include_str!("../../../assets/icons/frame.svg")),

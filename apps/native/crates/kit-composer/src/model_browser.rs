@@ -284,7 +284,7 @@ impl RenderOnce for ModelBrowser {
         let t_foot = text(&p.text.foot, &base.foot);
         let t_retry = text(&p.text.retry, &base.retry);
 
-        let kept = window.use_keyed_state((id.clone(), "kept"), cx, |window, cx| {
+        let kept = window.use_passing_state((id.clone(), "kept"), cx, |window, cx| {
             // Gone, it gives focus back, unless what is drawn now has taken it.
             let me = cx.entity();
             window
