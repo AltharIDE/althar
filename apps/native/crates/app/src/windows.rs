@@ -35,6 +35,7 @@ use crate::elsewhere_host::ElsewhereHost;
 #[cfg(feature = "test-hooks")]
 use crate::hooks;
 use crate::places::Places;
+use crate::slow_frames;
 use crate::{
     ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
     pages, window_host, window_icon, window_size, workspace_updates, zoom,
@@ -207,7 +208,12 @@ impl Shell {
         };
         let shell = self.clone();
         let shows = (id.to_owned(), view);
+        let launch = self.services.launch().clone();
+        let log = self.services.log().clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+            let made = window.window_handle().window_id().as_u64();
+            launch.mark("renderer-entry", None, Some(made));
+            slow_frames::watch(log, window, cx);
             window.on_next_frame(|_, _| println!("first frame"));
             if !framed {
                 chrome::without_frame(window);

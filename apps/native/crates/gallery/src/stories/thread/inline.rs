@@ -6,7 +6,7 @@ use althar_kit_thread::{
     inline::{Cite, FileRef},
     part::IntoEl as _,
 };
-use gpui_kit::{App, IntoElement, ParentElement as _, Window, div};
+use gpui_kit::{App, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
 use crate::tree::{Props, Registry};
 
@@ -40,7 +40,12 @@ pub fn cite(props: &Props, window: &mut Window, cx: &mut App) -> El {
         .iter()
         .map(|node| super::flow::says(node).to_string())
         .collect();
-    let card = div().children(props.children());
+    // Each stands in the card's own column, 6px apart, as the web's card holds its words and what is bold among them.
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .children(props.children());
     Cite::new(
         props.id(),
         props.get::<f64>("n").unwrap_or_default(),
