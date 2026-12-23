@@ -5045,12 +5045,12 @@ mod tests {
         // From the first line's start to past the last's end.
         assert_eq!(
             drag(cx, at(0., 8.), at(300., 50.), 1),
-            "Run npm test before.\nThen push it."
+            "Run npm test before.\n\nThen push it."
         );
         // Up as down.
         assert_eq!(
             drag(cx, at(300., 50.), at(0., 8.), 1),
-            "Run npm test before.\nThen push it."
+            "Run npm test before.\n\nThen push it."
         );
         // A button's words go with those around them, but a drag that starts on it selects nothing.
         assert_eq!(

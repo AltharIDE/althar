@@ -334,7 +334,7 @@ fn read_tree(
             observe::nodes(window),
             // Each part takes the lines painted inside it as it paints: the frame's lines are all of them, in order,
             // of which the page's text is what the web reads (a list's markers are none of it).
-            case::painted(observe::page_text(window), viewport),
+            case::painted(observe::page_text(window), viewport, window.scale_factor()),
         )
     })?;
     tree.clone()
