@@ -7,6 +7,15 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## The conversation
 
+- A task a lead started is a plain line where it was, not a chip that says how the task stands.
+- A link pasted to an issue or a pull request stays an address in the person's words, not its key.
+- A document open beside the thread draws no pictures it names, has no Changes where the task changed it, isn't read again as
+  it opens again (to check), nor as the lead edits it while settling a review.
+- The latest handoff shows its own pictures, not the task's whole gallery as it stands.
+- Trust, under a review bot's comment, says nothing there of what became of it.
+- Signing in is offered for an agent the person turned off, under a call to a server, a turn that failed and a stuck step.
+- Shift with a click extends nothing after a plain click, nor do the arrows with Shift; and copying a selection made across
+  messages never drawn leaves those out (to check).
 - What a preset offers to keep of a plan's parts never shows; the kit's `PresetOffer` is there, unused.
 - What didn't come in from the person's other tools is one line: no list of what and why, and no Try again.
 - An artifact in the thread that started it has an empty well where its picture goes (`artifact_picture.rs`).
@@ -27,10 +36,16 @@ Automations are left out, as they are being moved to main's newer ones.
 - Pasting or cutting within a second of typing is one Undo with it.
 - A comment taken off doesn't fade, and ⌘Z may not bring it back (to check).
 - Move task to…, and an artifact's first words, pick a model without All models or Make default.
+- A chat on no project offers commands that need a board: Scratch, Board, and Make it a change or Run (to check).
 - A file added in a window on another computer's workspace says it couldn't be read, not that files don't go there yet.
 
 ## Changes, code and tables
 
+- A change that can't be read says it is being read for ever, in the code panel.
+- A task's header says "this Mac" of another computer, as a stuck step's card does, and in small letters where it starts.
+- On the graph, a review's popover leaves out its verdict's words, and a permission's doesn't take the keys (to check).
+- Open on a run in the header's parts goes by where links open, not beside the conversation always; and a started task's
+  countdown there moves once a minute.
 - In a diff, the arrows don't go from line number to line number, nor Shift with them pick several, so the keys can't
   comment on any line but the first.
 - Nothing sticks (`position: sticky` is read as `relative`): line numbers slide away as code scrolls sideways, and the head
@@ -57,6 +72,14 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Settings and setting up
 
+- New project can be changed while it is being made; and after Add on a repository found here, the keys go nowhere.
+- Manage workspaces: Escape on a connection being edited closes the whole dialog; Undo stays after it can't; typing while a
+  host is checked doesn't call the check off.
+- Connect a workspace: one page takes another's place at once, where Electron's morphs.
+- In a window on another computer's workspace, a project's repositories say "this Mac".
+- Push to… is offered where an older workspace can't publish.
+- Behind the accounts flag: Pair a phone never says it reaches from anywhere, Connect a workspace says it does with accounts
+  off, and a picture that can't be read says nothing.
 - Whether a call may be made here is asked only of the workspace's version (`Calls::can_call`), not of what it says this
   connection may call; the finder never offers Allow on a workspace paired over HTTPS.
 - An other tool's panel opened at the foot of New project isn't brought into view.
@@ -66,11 +89,16 @@ Automations are left out, as they are being moved to main's newer ones.
 
 The kit shows an element's `title`, but these were ported before it did, and say nothing as the pointer rests on them: the
 run or terminal in the foot's head; a model's short name; a picture's caption, opened; the branch a peek at code names; a
-server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; and the workspace
-leading the bar.
+server's or skill's tile; the names in Setting up a project, on its board and in the workspace's welcome; a workspace, its host and its
+projects in Manage workspaces; and the workspace leading the bar.
 
 ## What a browser gives by itself
 
+- Menus and selects stay open as another app comes to the front.
+- Dragging a picture, a link or words out of a page into another app.
+- H.264 and AAC, so most .mp4 and .m4a files ([shell.md](shell.md)).
+- A proxy that signs in with the system's account, for reports and updates (to check).
+- On a Mac, a folder's picker is a window of its own, not a sheet, and doesn't follow an alias.
 - Spelling, underlined and corrected.
 - Rich text on the clipboard: copied words lose their bold, links, lists and tables where they are pasted.
 - Text or a link dragged in from another app.

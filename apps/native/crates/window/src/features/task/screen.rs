@@ -244,7 +244,7 @@ impl RunsFor for TaskRuns {
 
 pub struct TaskScreen {
     /// Its worker's files being copied here.
-    copying: Option<Task<()>>,
+    copying: bool,
     /// What it built, run with no agent; none until its task is read, and for a review, which runs nothing of what it
     /// reads.
     runs: Option<RunsView>,
@@ -554,7 +554,7 @@ impl TaskScreen {
             on_wanted(move || told.changed())
         };
         let mut screen = TaskScreen {
-            copying: None,
+            copying: false,
             runs: None,
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
@@ -2472,18 +2472,21 @@ impl TaskScreen {
         let Some(head) = self.model.head() else {
             return;
         };
-        if self.copying.is_some() {
+        if self.copying {
             return;
         }
         let calls = self.live.read(cx).workspace().calls().clone();
         let saving = copies.save(calls, &head.project.id, &head.task.id);
-        self.copying = Some(cx.spawn(async move |this, cx| {
+        self.copying = true;
+        // Its own from here: the task's tab closed, the copy goes on, and says how it ended.
+        cx.spawn(async move |this, cx| {
             saving.await;
             let _ = this.update(cx, |this, cx| {
-                this.copying = None;
+                this.copying = false;
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -2519,7 +2522,7 @@ impl TaskScreen {
                     let copies = copies.clone();
                     let _ = copier.update(cx, |this, cx| this.copy_worker(copies, cx));
                 });
-                (self.copying.is_some(), copy)
+                (self.copying, copy)
             }),
             open_run: Rc::new({
                 let me = me.clone();
