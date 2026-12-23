@@ -624,15 +624,15 @@ impl RenderOnce for NextLine {
         // On a board that moves its cards, its rows are among them (a task goes from the line to Running): the lists it
         // is given, whose line within keeps its own order as one is dragged, or those the board provides, where the
         // drag's rows are held, and the update that ends it moves nothing.
-        let given = self.lists.take();
-        let board = match &given {
+        let handed = self.lists.take();
+        let board = match &handed {
             Some(_) => None,
             None => provided::<Lists>(),
         };
         let held = board.is_some() && (dragging.is_some() || state.read(cx).dragged);
         state.update(cx, |kept, _| kept.dragged = dragging.is_some());
-        let outer = given.is_some() || board.is_some();
-        let lists = match (&given, &board) {
+        let outer = handed.is_some() || board.is_some();
+        let lists = match (&handed, &board) {
             (Some(lists), _) => {
                 lists.line("line", &shown, dragging.is_some(), cx);
                 lists.clone()
