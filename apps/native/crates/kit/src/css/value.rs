@@ -2262,6 +2262,8 @@ fn length(term: &Term, reading: &Reading) -> Option<Len> {
             "rem" => Len::Px(number * 16.),
             "vw" => Len::Px(number * width / 100.),
             "vh" => Len::Px(number * height / 100.),
+            "vmin" => Len::Px(number * width.min(height) / 100.),
+            "vmax" => Len::Px(number * width.max(height) / 100.),
             // The kit writes across the page: its inline size is its width.
             "cqw" | "cqi" | "cqh" | "cqb" | "cqmin" | "cqmax" => {
                 let (across, down) = container().unwrap_or((width, height));
@@ -2920,6 +2922,16 @@ mod tests {
         assert_eq!(kept(across), [0., 32., 0., 32.]);
         let top = read(&[("scroll-padding-top", "calc(30px + var(--under, 24px))")]);
         assert_eq!(kept(top), [54., 0., 0., 0.]);
+    }
+
+    /// A diff's picked lines are tinted by a shadow wider than any of them.
+    #[test]
+    fn reads_shares_of_the_viewports_longer_and_shorter_sides() {
+        let spread = |value: &str| {
+            let css = read(&[("box-shadow", &format!("inset 0 0 0 {value} #000000"))]);
+            f32::from(css.shadows.unwrap()[0].spread_radius)
+        };
+        assert_eq!((spread("100vmax"), spread("50vmin")), (800., 300.));
     }
 
     /// A phone's rim: the ring named first lies over the wider one named after it, so it is painted last.

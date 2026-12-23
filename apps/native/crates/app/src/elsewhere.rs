@@ -182,6 +182,8 @@ pub struct Elsewhere {
     /// The WSL folders picked or dropped in this run, by the ids the windows hold them by.
     pub folders: Arc<WslFolders>,
     distros: Distros,
+    /// Whether the person's Althar account is on (its feature flag).
+    accounts: Rc<dyn Fn() -> bool>,
 }
 
 /// The first window's owner: this computer's.
@@ -228,6 +230,8 @@ impl Elsewhere {
             // Heard while connected, as Electron's main heard each workspace with a window connected to it.
             let attention = attention.clone();
             let standing = Rc::downgrade(&workspaces);
+            // The connections heard, by the workspace each is to.
+            let heard: RefCell<HashMap<String, String>> = RefCell::default();
             workspaces.subscribe(move |id| {
                 let Some(workspaces) = standing.upgrade() else {
                     return;
@@ -236,11 +240,30 @@ impl Elsewhere {
                     return;
                 }
                 match workspaces.standing(id) {
-                    Some(Standing::Connected) => attention.watch(id),
+                    Some(Standing::Connected) => {}
                     Some(Standing::Disconnected { .. } | Standing::Failed { .. }) => {
+                        heard.borrow_mut().remove(id);
                         attention.forget(id);
                     }
-                    _ => {}
+                    _ => return,
+                }
+                // One workspace saved twice, by SSH and paired say, is heard once, through whichever connected first; that
+                // one gone, through the other.
+                for one in workspaces.ids() {
+                    if one == HERE
+                        || !matches!(workspaces.standing(&one), Some(Standing::Connected))
+                        || heard.borrow().contains_key(&one)
+                    {
+                        continue;
+                    }
+                    let whose = (workspaces.connected(&one))
+                        .and_then(|link| link.client())
+                        .and_then(|client| Some(client.info()?.identity.workspace_id.clone()))
+                        .unwrap_or_else(|| one.clone());
+                    if !heard.borrow().values().any(|heard| *heard == whose) {
+                        heard.borrow_mut().insert(one.clone(), whose);
+                        attention.watch(&one);
+                    }
                 }
             });
         }
@@ -342,13 +365,14 @@ impl Elsewhere {
                     .collect(),
             );
         }
+        let accounts: Rc<dyn Fn() -> bool> = Rc::new(move || flags.now().accounts);
         let connections = Connections::new(connections::Options {
             controller,
             workspaces,
             transports,
             keys,
             // Through Althar's relay too only while the person's account is on (the Accounts flag), as Electron's main.
-            relayed: Rc::new(move || flags.now().accounts),
+            relayed: accounts.clone(),
             runtime,
             // The system's opener is told on a thread of its own: it may wait on the browser.
             open_page: Rc::new(|url| {
@@ -376,6 +400,7 @@ impl Elsewhere {
             updates,
             folders,
             distros,
+            accounts,
         });
         (elsewhere, openings)
     }
@@ -578,7 +603,10 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
             return Err(said.code_expired.to_owned());
         }
         Ok(PairingInfo {
-            relayed: Some(code.relays.is_some_and(|relays| !relays.is_empty())),
+            // Said only while the person's Althar account is on, as the relay's other offers are.
+            relayed: Some(
+                (self.elsewhere.accounts)() && code.relays.is_some_and(|relays| !relays.is_empty()),
+            ),
             origin: code.origin,
             workspace_id: code.workspace_id,
             expires_at: code.expires_at,
@@ -660,6 +688,10 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
 }
 
 impl althar_window::features::workspaces::edit::EditHost for AppWorkspaces {
+    fn cancel_check(&self) {
+        self.elsewhere.controller().cancel(self.owner);
+    }
+
     fn inspect(
         &self,
         target: &althar_contract::transport::ssh::SshTarget,
