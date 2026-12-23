@@ -471,7 +471,9 @@
   stroke-width: 1.5;
 }
 
+/* Placed, to be over the wall: what fades is painted after what isn't placed, and washed the words out. */
 .emptyWords {
+  position: relative;
   max-width: 380px;
   margin: -64px 0 0;
   padding: 0 40px 40px;
