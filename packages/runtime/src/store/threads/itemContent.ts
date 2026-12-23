@@ -290,6 +290,9 @@ const Setup = Schema.Struct({
   command: Text,
   kept: Flag,
   startedAt: Text,
+  /** What it cloned from the person's checkout before it ran, and what it copied byte by byte (DEV-349). */
+  cloned: kept(Each(Schema.String)),
+  copied: kept(Each(Schema.String)),
   ended: kept(Schema.NullOr(Kept({ ...Ended, timedOut: Flag, missing: kept(Each(Schema.String)) }))),
 })
 

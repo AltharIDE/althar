@@ -166,6 +166,25 @@ describe('making a project on a workspace from a window on another computer', ()
     ),
   )
 
+  it.live('grants a folder the person chose on another computer that reaches its disk, by its path there, as WSL’s distros are', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = temp('althar-home-')
+        const site = repositoryAt(join(home, 'work', 'deep', 'site'))
+        writeFileSync(join(home, 'notes.txt'), 'not a folder')
+        const client = yield* onHome(home)
+        const granted = yield* client.GrantWorkspaceFolder({ path: site })
+        assert.strictEqual(slashPath(granted.where), '~/work/deep/site')
+        assert.strictEqual((yield* client.ReadFolder({ grant: granted.grant })).kind, 'repository')
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: granted.grant, name: 'Site' })
+        assert.strictEqual(project.name, 'Site')
+        // A path that isn't a folder there, or isn't a whole one, is refused alike.
+        for (const path of [join(home, 'notes.txt'), join(home, 'gone'), 'work/deep/site'])
+          assert.deepInclude(yield* Effect.flip(client.GrantWorkspaceFolder({ path })), { reason: 'NotFound' })
+      }),
+    ),
+  )
+
   it.live('starts a new repository in the usual place, made as the first project there is', () =>
     Effect.scoped(
       Effect.gen(function* () {

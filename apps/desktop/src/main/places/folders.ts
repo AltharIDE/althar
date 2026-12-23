@@ -7,6 +7,8 @@ import { BrowserWindow, clipboard, dialog, shell } from 'electron'
 
 import { attachedOf, clipboardPaths, pastedOf, rawFormat } from './attachments'
 import { answer, answerLocal } from '../ipc/ipc'
+import type { WslFolder } from '../../workspaces/workspaces'
+import { wslPathOf, type WslFolders } from '../workspaces/wsl/paths'
 
 /*
  * Folders and files the window hands the runtime, each as a grant: the
@@ -24,9 +26,26 @@ export interface FoldersOptions {
   readonly onThisComputer: (id: number) => boolean
   /** Tells the runtime a folder the person chose, and returns the grant the window opens it by. */
   readonly allow: (path: string) => Promise<string | null>
+  /** The WSL folders picked or dropped, held by an id for connecting their distro's workspace (workspaces/wsl/paths.ts). */
+  readonly wsl: WslFolders
 }
 
-export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
+export const answerFolders = ({ onThisComputer, allow: allowHere, wsl }: FoldersOptions) => {
+  /*
+   * A folder in a WSL distro, picked or dropped on Windows: granted as any is, and known by its grant as the distro's,
+   * so New project offers it as a project there, where its code runs beside it, rather than read across a file share.
+   */
+  const inDistros = new Map<string, WslFolder>()
+  const allow = async (path: string) => {
+    const grant = await allowHere(path)
+    const there = process.platform === 'win32' ? wslPathOf(path) : null
+    if (grant !== null && there !== null) inDistros.set(grant, wsl.hold(there.distro, there.path))
+    return grant
+  }
+  answerLocal(onThisComputer, 'althar:wsl-folder', (_event, grant: unknown) =>
+    typeof grant === 'string' ? (inDistros.get(grant) ?? null) : null,
+  )
+
   answerLocal(onThisComputer, 'althar:pick-folder', async (event, purpose: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     // An account's folder is often hidden, as ~/.codex-work is: those show too.
@@ -71,6 +90,8 @@ export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
   // A folder dropped on the window, by the path the preload read from the drop: only a folder on disk gets a grant.
   answerLocal(onThisComputer, 'althar:grant-dropped', async (_event, path: unknown) => {
     if (typeof path !== 'string' || path === '') return null
+    // A distro's folder is one as WSL has it: stat across its file share isn't asked.
+    if (process.platform === 'win32' && wslPathOf(path) !== null) return allow(path)
     const found = await stat(path).catch(() => undefined)
     return found?.isDirectory() === true ? allow(path) : null
   })

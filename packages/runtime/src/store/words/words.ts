@@ -1,3 +1,5 @@
+import { posix } from 'node:path'
+
 import { codeWords } from '@althar/contracts'
 import { productInfo } from '@althar/connectors'
 import {
@@ -11,6 +13,7 @@ import {
 import { sendSizeWords } from '@althar/worker-protocol/agent-runs'
 import { Cause, Option } from 'effect'
 
+import type { LeftOut } from '../../agents/tools/workerMcp'
 import { thisDevice } from './device'
 import { redact } from '../artifacts/diagnostics'
 import { codeOf, lastLine } from '../../kit/errors/errorCodes'
@@ -91,15 +94,47 @@ export const modelGoneWords = (model: string, within: string) =>
 /** An agent that couldn't start where the folder it starts in is gone: deleted by hand, or a Local task's checkout moved. */
 export const folderGoneWords = (path: string) => `Its folder isn't there any more: ${path}.`
 
-/** The quiet line for MCP servers a worker doesn't have, in the worker's name as Settings shows it. */
-export const missingMcpWords = (worker: string, names: ReadonlyArray<string>) =>
-  names.length === 1
-    ? { title: `${names[0]} isn’t on ${worker}.`, description: null }
-    : { title: `${names.length} of its MCP servers aren’t on ${worker}.`, description: names.join(', ') }
+/** A program as the line names it: an absolute path of the person's computer by its name alone. */
+const programName = (program: string) => posix.basename(program) || program
 
-/** What a start lacked on its worker, to compare with the last: the worker's id and the sorted names; null where nothing was. */
-export const missingMcpKey = (workerId: string, names: ReadonlyArray<string>): string | null =>
-  names.length === 0 ? null : JSON.stringify([workerId, [...names].sort()])
+/** Why an MCP server isn't on a worker, a sentence naming it, as `@althar/words`' `mcpWhy` says it. */
+const mcpWhy = (left: LeftOut, worker: string): string => {
+  switch (left.why) {
+    case 'update':
+      return `Update ${worker} to give its leads ${left.name}.`
+    case 'missing':
+      return `${left.name} starts ${programName(left.program)}, which isn’t installed on ${worker}.`
+    case 'checking':
+      return `${worker} is still getting ${programName(left.program)} ready for ${left.name}.`
+    case 'unreachable':
+      return `${left.name} can’t be reached from ${worker}.`
+  }
+}
+
+/**
+ * The quiet line for MCP servers a lead started without on a worker, each with why, in the worker's name as Settings shows
+ * it. The window says it in its language by its key (`mcpLeftOut`), with each server's name, why and program as JSON;
+ * the title and description are the English an older window shows.
+ */
+export const missingMcpWords = (worker: string, left: ReadonlyArray<LeftOut>) => ({
+  title: left.length === 1 ? `${left[0]?.name} isn’t on ${worker}.` : `${left.length} of its MCP servers aren’t on ${worker}.`,
+  description: left.map((one) => mcpWhy(one, worker)).join(' '),
+  copy: {
+    key: 'mcpLeftOut',
+    with: {
+      worker,
+      servers: JSON.stringify(
+        left.map((one) => ({ name: one.name, why: one.why, ...('program' in one ? { program: programName(one.program) } : {}) })),
+      ),
+    },
+  },
+})
+
+/** What a start lacked on its worker, to compare with the last: the worker's id, and each server's name and why, sorted; null where nothing was. */
+export const missingMcpKey = (workerId: string, left: ReadonlyArray<LeftOut>): string | null =>
+  left.length === 0
+    ? null
+    : JSON.stringify([workerId, left.map(({ name, why }) => [name, why]).sort(([a], [b]) => (a! < b! ? -1 : a! > b! ? 1 : 0))])
 
 /** What the workspace sent a worker as a task started there, for the thread: its size, and what it carried. */
 export const sentWords = (sent: { readonly bytes: number; readonly thin: boolean; readonly keeps: boolean }, worker: string): string => {

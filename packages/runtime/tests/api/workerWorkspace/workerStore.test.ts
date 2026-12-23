@@ -130,6 +130,8 @@ describe('the private worker ledger', () => {
       reopened.folders.lose(run.runId)
       expect(reopened.agents.finish(worker, stopped)).toBe(true)
       expect(reopened.agents.outstanding(worker)).toEqual([])
+      expect(reopened.agents.ranHere!(worker, run.folderId)).toBe(true)
+      expect(reopened.agents.ranHere!(other, run.folderId)).toBe(false)
       expect(reopened.folders.lost().map(({ runId, workerId }) => ({ runId, workerId }))).toEqual([{ runId: run.runId, workerId: worker }])
       reopened.folders.forget(run.runId)
       expect(reopened.folders.lost()).toEqual([])

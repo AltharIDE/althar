@@ -23,6 +23,7 @@ import {
   takingBackground,
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
+import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
 import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
@@ -319,6 +320,14 @@ export interface AgentSession {
   ): Stream.Stream<SessionEvent, Failure | TurnInProgress>
   /** Updates that arrive between turns, such as the agent changing its own mode. */
   readonly events: Stream.Stream<SessionEvent>
+  /**
+   * Says this in the turn running, without stopping it, where the agent takes words steered into a turn
+   * (`AgentInfo.steering`; `steering.ts`): true once it has them, and the turn goes on to answer them before it ends; false
+   * where no turn of Althar's runs, the agent doesn't steer, or it says no turn could take them now, as when the turn
+   * ended first. False, nothing was said, and the caller says it as a prompt of its own. Images and files go after the
+   * words as in a prompt (`promptBlocks`).
+   */
+  steer(text: string, parts?: ReadonlyArray<PromptPart>): Effect.Effect<boolean, Failure>
   /** Asks the agent to stop the current turn; the turn then ends with `cancelled`. */
   readonly cancel: Effect.Effect<void, Failure>
   /** Cancels the current turn, if there is one, and waits until it has ended. The start of interrupt-and-continue. */
@@ -1275,11 +1284,32 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           yield* Deferred.await(turn.value.done)
         })
 
+        /*
+         * Only into a turn of Althar's, and never one stopping: the agent is asked to keep the words where it has no turn
+         * to take them, rather than start one of its own, so a turn's end it hears first leaves them unsaid, for the caller.
+         */
+        const steer = (text: string, parts: ReadonlyArray<PromptPart> = []) =>
+          Effect.gen(function* () {
+            const turn = Option.getOrUndefined(yield* Ref.get(state.current))
+            if (!info.steering || unheld !== undefined || turn === undefined || turn.cancelled) return false
+            const request: SteerRequest = {
+              sessionId,
+              prompt: promptBlocks(text, parts, info),
+              _meta: { steering: { idleBehavior: 'promptRequired' } },
+            }
+            return steeredIn(
+              yield* call(steeringMethod, (signal) =>
+                connection.agent.request<SteerResponse>(steeringMethod, request, { cancellationSignal: signal }),
+              ),
+            )
+          })
+
         return {
           sessionId,
           options: Ref.get(current),
           mode: Ref.get(mode),
           prompt,
+          steer,
           events: Stream.fromPubSub(state.between),
           cancel,
           interrupt,

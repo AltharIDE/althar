@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Edit, KeptObject } from '@althar/client-store'
-import { makeFakeWorkspace } from '@althar/client-store/testing'
+import { boardTask, makeFakeWorkspace } from '@althar/client-store/testing'
 import { ApiError, refusedAs } from '@althar/contracts'
 
-import { boardSnapshotOf, heldError, homeOf, UNREADABLE } from '../../../src/renderer/data/boards'
+import { boardSnapshotOf, heldError, homeOf, namedIn, UNREADABLE } from '../../../src/renderer/data/boards'
 import { caughtUp, settledCard, startSyncNow } from '../../../src/renderer/data/synced'
 
 /*
@@ -76,6 +76,62 @@ describe('the board in the window’s store', () => {
     expect(heldError({ ...failed, failed: false, missing: true }, 'project', undefined)).toMatch(/project/)
     // Read before, it shows as it was while it is asked again.
     expect(heldError({ ...failed, read: true }, 'project', undefined)).toBeNull()
+  })
+})
+
+describe('the other tasks a card names', () => {
+  // As the workspace sends them (cardObject): another task by id alone, its own holder's line whole.
+  const at = '2026-12-18T00:00:00.000Z'
+  const holder = (taskId: string, title: string, threadId: string | null) => ({
+    taskId,
+    title,
+    threadId,
+    kept: false,
+    running: [{ id: 'dev', command: 'bun dev', url: null, startedAt: at, ended: null }],
+  })
+  const blank = (taskId: string) => ({ taskId, title: '', threadId: null, kept: false, running: [] })
+  const login = {
+    ...boardTask({ id: 'login', threadId: 'thread-login', title: 'Fix the login', createdAt: at }),
+    queued: { busy: 1, atOnce: 1, holders: [holder('login', 'Fix the login', 'thread-login')] },
+  }
+  const dark = {
+    ...boardTask({ id: 'dark', threadId: 'thread-dark', title: 'Dark mode', createdAt: at }),
+    waitsForCheckout: { why: 'taken' as const, by: { taskId: 'login', title: '' } },
+    queued: { busy: 1, atOnce: 1, holders: [blank('login')] },
+  }
+  const named = { why: 'taken', by: { taskId: 'login', title: 'Fix the login' } }
+
+  it('are named from their own cards: the checkout’s holder and the places’ holders', () => {
+    const [first, second] = namedIn([login, dark])
+    expect(first).toBe(login)
+    expect(second?.waitsForCheckout).toEqual(named)
+    expect(second?.queued?.holders).toEqual([holder('login', 'Fix the login', 'thread-login')])
+  })
+
+  it('stay as they came where their card isn’t held, and a task naming none is the same task', () => {
+    const [only] = namedIn([dark])
+    expect(only).toBe(dark)
+    const changes = { ...dark, waitsForCheckout: { why: 'changes' as const, repository: 'kestrel' }, queued: null }
+    expect(namedIn([login, changes])[1]).toBe(changes)
+  })
+
+  it('are named on the board and on Home alike', () => {
+    const card = (task: typeof login) => ({
+      kind: 'card' as const,
+      id: task.taskId,
+      projectId: 'p',
+      at: 1,
+      task,
+      calls: [],
+      onHome: true,
+      settled: false,
+      turnsAt: null,
+    })
+    const held = { read: true, whole: true, stale: false, failed: false, missing: false }
+    const open = [card(login), card(dark)]
+    const board = boardSnapshotOf({ own: undefined, open, settled: [], openHeld: held, settledHeld: held, settledTotal: 0 })
+    expect(board?.tasks[1]?.waitsForCheckout).toEqual(named)
+    expect(homeOf({ cards: open, calls: [], held })?.tasks[1]?.waitsForCheckout).toEqual(named)
   })
 })
 

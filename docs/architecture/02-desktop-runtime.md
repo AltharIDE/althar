@@ -223,6 +223,12 @@ pointer against where the island draws. Settings asks it where the edge is,
 on every system, and offers a choice only where there is a notch. The island
 never takes focus from what the person is typing in.
 
+The tray's sheet is made only when it is wanted, since a page kept hidden all
+day holds a process of its own and a watch on the runtime. It is made as the
+pointer reaches the mark, where the system says so (a Mac's menu bar, a Windows
+taskbar), and otherwise at the click. It is let go three minutes after it was
+last hidden. Opened again within that time, it opens at once.
+
 ### Dictation
 
 The composer's microphone records in the window, in memory. The first time

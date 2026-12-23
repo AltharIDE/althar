@@ -123,6 +123,60 @@ describe('connection credentials', () => {
   })
 })
 
+describe('the key this window offers a workspace as its owner', () => {
+  const other = `home_${'9'.repeat(32)}`
+  it('is one for each workspace, made once and sealed, and signs in only once the workspace took it', async () => {
+    const profile = temporary()
+    const protect = protection()
+    const store = connectionCredentials(profile, protect)
+    const [first, again] = await Promise.all([store.ownerKey(workspaceId), store.ownerKey(workspaceId)])
+    expect(again).toEqual(first)
+    expect((await store.ownerKey(other)).publicKey).not.toBe(first.publicKey)
+    // Offered, not taken: no way in as the owner yet.
+    expect(await store.owner(workspaceId)).toBeUndefined()
+    await store.ownerTaken(workspaceId, first.publicKey, deviceId)
+    const owner = await connectionCredentials(profile, protect).owner(workspaceId)
+    expect(owner?.deviceId).toBe(deviceId)
+    expect(owner?.key.publicKey).toBe(first.publicKey)
+    expect(await store.ownerKey(workspaceId)).toEqual({ ...first, deviceId })
+    const bytes = readFileSync(join(profile, 'connection-keys/owners.json'), 'utf8')
+    expect(bytes).not.toContain(owner?.key.privateKey)
+    expect(bytes).not.toContain('privateKey')
+    // A release from before owners reads its devices as ever: owners are a file of their own.
+    expect(() => readFileSync(join(profile, 'connection-keys/devices.json'))).toThrow()
+  })
+
+  it('is taken only as the key it offered that workspace, and never as another’s', async () => {
+    const profile = temporary()
+    const protect = protection()
+    const store = connectionCredentials(profile, protect)
+    const first = await store.ownerKey(workspaceId)
+    const second = await store.ownerKey(other)
+    await expect(store.ownerTaken(workspaceId, second.publicKey, deviceId)).rejects.toThrow('safely')
+    await expect(store.ownerTaken(other, first.publicKey, deviceId)).rejects.toThrow('safely')
+    await expect(store.ownerTaken(workspaceId, first.publicKey, 'dev_not-one')).rejects.toThrow()
+    expect(await store.owner(workspaceId)).toBeUndefined()
+    // Sealed data moved to another workspace's record doesn't open there.
+    await store.ownerTaken(workspaceId, first.publicKey, deviceId)
+    await store.ownerTaken(other, second.publicKey, deviceId)
+    const path = join(profile, 'connection-keys/owners.json')
+    const file = JSON.parse(readFileSync(path, 'utf8')) as { owners: Array<{ sealed: string }> }
+    writeFileSync(path, JSON.stringify({ ...file, owners: [{ ...file.owners[0], sealed: file.owners[1]?.sealed }, file.owners[1]] }), {
+      mode: 0o600,
+    })
+    await expect(store.owner(workspaceId)).rejects.toThrow('safely')
+  })
+
+  it('makes none where OS protection is unavailable', async () => {
+    const profile = temporary()
+    const store = connectionCredentials(profile, async () => {
+      throw new Error('Unlock the keyring.')
+    })
+    await expect(store.ownerKey(workspaceId)).rejects.toThrow('Unlock the keyring')
+    expect(() => readFileSync(join(profile, 'connection-keys/owners.json'))).toThrow()
+  })
+})
+
 /** A saved workspace as homes.json keeps it: its id, and its HTTPS target's, named `homeId`. */
 const stored = ({ workspaceId, https, ...rest }: { readonly workspaceId: string; readonly https?: { readonly workspaceId: string } }) => ({
   ...rest,

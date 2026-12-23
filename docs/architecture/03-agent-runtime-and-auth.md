@@ -122,6 +122,7 @@ interface AgentSession {
   options: Effect<ConfigOption[]> // as last reported: mode, model, effort
   mode: Effect<string>
   prompt(text: string): Stream<SessionEvent, Failure | TurnInProgress> // one turn, ending with TurnEnded
+  steer(text: string): Effect<boolean, Failure> // said in the turn running, where the agent takes it; false otherwise
   events: Stream<SessionEvent> // what the agent says between turns
   cancel: Effect<void, Failure>
   interrupt: Effect<void, Failure> // cancel, and wait for the turn to end
@@ -156,8 +157,15 @@ What it guarantees:
   no form elicitation, so the agent is offered no way to ask.
 - **Nothing is dropped.** An update this version doesn't know is an `Other`
   event with its raw payload.
+- **Steering goes only into a turn of Althar's.** `steer` sends
+  `_session/steering` where the agent advertises it, asking it never to start
+  a turn of its own with the words (`idleBehavior: promptRequired`), and is
+  true only once the agent says it took them. Where the agent's entry says it
+  steers (`strategy.steers`), the runtime says what the person sends now in
+  the turn running rather than stopping it
+  ([agents](../decisions/agents.md#steering-a-turn)).
 
-Not built yet: loading a session, account status side channels, and steering.
+Not built yet: loading a session and account status side channels.
 
 The adapter reports, rather than fakes, capabilities:
 
@@ -220,8 +228,10 @@ September 2026 it covers:
 It does not cover:
 
 - usage limits and quotas, which the protocol leaves to a future proposal;
-- steering a turn in progress, so interrupt-and-continue is a cancel followed
-  by a new prompt ([01](01-concepts-and-project-model.md));
+- steering a turn in progress. Claude Code's adapter takes it as an extension,
+  `_session/steering`, which Althar uses; for every other agent
+  interrupt-and-continue is a cancel followed by a new prompt
+  ([01](01-concepts-and-project-model.md));
 - moving history between agents: a session can only be loaded by the agent
   that created it.
 
@@ -1193,8 +1203,10 @@ Superset, Conductor and Codex do, before the lead starts
   after another from the repository's folder until one fails. The files are
   copied first, only from inside the checkout, and never over or into
   what the worktree has, nor through a folder of it that is a symbolic
-  link, which a commit can point anywhere. One that couldn't be copied, gone
-  from the checkout say, fails the setup, and the lead is told which. Without one
+  link, which a commit can point anywhere; each is a clone where the disk
+  can make one (`fs.cp` with `COPYFILE_FICLONE_FORCE`, then, where that
+  fails at its first file, `COPYFILE_FICLONE`). One that couldn't be
+  copied, gone from the checkout say, fails the setup, and the lead is told which. Without one
   recorded, the setup kept for the repository (`set_run_command`'s `setup`,
   the same one a run of the project starts with), else the install
   its lockfile names: `bun install --frozen-lockfile`, `pnpm install
@@ -1205,6 +1217,25 @@ Superset, Conductor and Codex do, before the lead starts
   install is skipped where `node_modules` is there; in a worktree it runs
   whatever `node_modules` holds, since an install Althar quitting cut short
   leaves one, and whether the worktree is set up is kept on its folder.
+- **The checkout's installed packages** are cloned in before an install,
+  the lockfile's or a recorded setup's commands
+  ([DEV-349](../decisions/folders-and-runs.md#setting-up-a-tasks-folder)):
+  where the worktree's lockfile is the checkout's byte for byte, and its
+  package manager's install keeps what is installed (Bun's, pnpm's and
+  Yarn's; not `npm ci`), each `node_modules` beside the lockfile and its
+  workspaces' that the worktree lacks, beside a folder it has. Only as a
+  clone: the checkout's lockfile is cloned into the new folder first,
+  which fails at once where the disk can't clone, and then the system's
+  own copy clones the folder (`cp -c -R` on a Mac, `cp -R
+  --reflink=always` on Linux, on the runner's thread, many times faster
+  than Node's file by file), or, where there is none or it fails, Node's
+  `fs.cp` with `COPYFILE_FICLONE_FORCE`; its symbolic links as they are.
+  Where the clone fails, what it made goes, and nothing more is cloned.
+  The install runs over the clone as it would over nothing, and checks it.
+  A line kept with `set_run_command` gets none, as it skips its install
+  where `node_modules` is there; nor does a Local task's folder, which is
+  the checkout, nor a worker's, which has none. A Python environment is
+  never cloned: its scripts name the folder it was made in.
 - **Nobody writes the recorded setup.** Where none is recorded, the lead's
   brief asks it to get its folder ready first (its dependencies, what its
   tools download, the ignored files it needs from the person's checkout,
@@ -1231,7 +1262,9 @@ Superset, Conductor and Codex do, before the lead starts
   it ended and the end of what it printed, so the lead can deal with it.
   A setup that fails never holds the task up.
 - **The thread shows it,** as Althar's own line: "Installing dependencies
-  in meridian…", then "Installed dependencies in meridian", with what it
+  in meridian…", then "Installed dependencies in meridian", each saying
+  after it what it cloned and copied from the person's checkout, once it
+  has (" · cloned node_modules and .env from your checkout"), with what it
   copied and the end of what it printed folded under it; failed, that
   stands open under the line, with its exit code. The card says
   "Installing dependencies" while it runs, or "Setting up" for a kept

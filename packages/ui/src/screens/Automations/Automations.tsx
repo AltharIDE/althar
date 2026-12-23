@@ -12,26 +12,28 @@ import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import { Menu, MenuItem } from '../../primitives/Menu/Menu'
-import { AutomationChip, type AutomationRunMark, type AutomationTone, RunMarks } from './Marks'
+import { AutomationChip, type AutomationRunMark, type AutomationTone, type AutomationTrigger, RunMarks, TRIGGER_MARKS } from './Marks'
 import s from './Automations.module.css'
 
-export type { AutomationRunMark, AutomationTone } from './Marks'
+export type { AutomationRunMark, AutomationTone, AutomationTrigger } from './Marks'
 
 /*
  * A project's Automations tab, a view of its own beside the board: work
- * that starts by itself, on a schedule. A head with the way to make one and
- * to pause them all, then the automations as cards, one column down the
- * middle of the project's ground. The one that paused itself comes first,
- * violet, saying why in place of its prompt; one the person paused is
- * quiet. Each card says when it runs and where it stands, two lines of its
- * prompt, and its last seven runs as marks with what the last one did; the
- * whole card opens the automation as its own page (AutomationPage). Making
- * one is asking the coordinator, or New automation: no form opens in the
- * list. With none yet, the tab says what they are for and offers a few to
- * start from, each opening a new one filled in, with New automation for a
- * blank one. While there are too few to fill a row, the same starters fill
- * out the rest of it beside the cards, dashed and quiet. Once all are paused,
- * a band under the head says so with Resume all, and every card is quiet.
+ * that starts by itself, at a time or as something happens. A head with the
+ * way to make one and to pause them all, then the automations as cards, one
+ * list down the middle of the project's ground, in the order they are given.
+ * The one that paused itself comes first, violet, saying why in place of its
+ * prompt; one the person paused is quiet. Each card's chip marks what starts
+ * it (a clock, a pull request, the branch, an issue); it says when it runs
+ * and where it stands, two lines of its prompt, and its last seven runs as
+ * marks with what the last one did; the whole card opens the automation as
+ * its own page (AutomationPage). Making one is asking the coordinator, or
+ * New automation: no form opens in the list. With none yet, the tab says
+ * what they are for and offers a few to start from, each opening a new one
+ * filled in, with New automation for a blank one. While there are too few to
+ * fill a row, the same starters fill out the rest of it beside the cards,
+ * dashed and quiet. Once all are paused, a band under the head says so with
+ * Resume all, and every card is quiet.
  */
 
 export interface AutomationsText extends Omit<Words['kit']['screens']['automations'], 'empty'> {
@@ -49,6 +51,8 @@ export interface AutomationTile {
   name: string
   /** When it runs, in words: Every weekday at 9:00. */
   when: string
+  /** What starts it, as its chip marks it: a time where unsaid. */
+  trigger?: AutomationTrigger
   /** Where it stands, in a few words, at its right: Next tomorrow 9:00, Running since 9:21, Paused itself. */
   standing: string
   tone: AutomationTone
@@ -66,6 +70,7 @@ export interface AutomationStarter {
   id: string
   name: string
   when: string
+  trigger?: AutomationTrigger
   prompt: string
 }
 
@@ -108,7 +113,7 @@ function Tile({ one, onOpen, t }: { one: AutomationTile; onOpen: (id: string) =>
   return (
     <article className={cx(s.card, one.tone === 'yours' && s.cardYours, one.tone === 'paused' && s.cardPaused)}>
       <span className={s.cardTop}>
-        <AutomationChip tone={one.tone} paused={one.paused} />
+        <AutomationChip tone={one.tone} paused={one.paused} {...(one.trigger === undefined ? {} : { trigger: one.trigger })} />
         <span className={s.cardTitle}>
           <button type="button" className={s.cardName} onClick={() => onOpen(one.id)}>
             {one.name}
@@ -191,7 +196,7 @@ function Ideas({
               <span className={s.ideaName}>{one.name}</span>
             </span>
             <span className={s.ideaWhen}>
-              <Icon name="clock" size={11} />
+              <Icon name={TRIGGER_MARKS[one.trigger ?? 'time']} size={11} />
               {one.when}
             </span>
             <span className={s.ideaPrompt}>{one.prompt}</span>
@@ -228,7 +233,7 @@ function NoneYet({
       </div>
       {starters.length > 0 && onNew !== undefined && (
         <>
-          <Heading level={below(level)} className={s.groupHead}>
+          <Heading level={below(level)} className={s.startersHead}>
             {t.starters}
           </Heading>
           <ul className={s.starters}>
@@ -237,7 +242,7 @@ function NoneYet({
                 <button type="button" className={s.starter} onClick={() => onNew(one.id)}>
                   <span className={s.starterName}>{one.name}</span>
                   <span className={s.starterWhen}>
-                    <Icon name="clock" size={12} />
+                    <Icon name={TRIGGER_MARKS[one.trigger ?? 'time']} size={12} />
                     {one.when}
                   </span>
                   <span className={s.starterPrompt}>{one.prompt}</span>
@@ -314,17 +319,12 @@ export function Automations({
         {none ? (
           <NoneYet starters={starters} level={below(headingLevel)} t={t} {...(onNew === undefined ? {} : { onNew })} />
         ) : (
-          <section className={s.group} aria-label={t.scheduled}>
-            <Heading level={below(headingLevel)} className={s.groupHead}>
-              {t.scheduled} <span className={s.groupCount}>{automations.length}</span>
-            </Heading>
-            <div className={cx(s.cards, allPaused && s.cardsPaused)}>
-              {automations.map((one) => (
-                <Tile key={one.id} one={one} onOpen={onOpen} t={t} />
-              ))}
-              {onNew !== undefined && <Ideas automations={automations} starters={starters} onNew={onNew} />}
-            </div>
-          </section>
+          <div className={cx(s.cards, allPaused && s.cardsPaused)}>
+            {automations.map((one) => (
+              <Tile key={one.id} one={one} onOpen={onOpen} t={t} />
+            ))}
+            {onNew !== undefined && <Ideas automations={automations} starters={starters} onNew={onNew} />}
+          </div>
         )}
       </div>
     </div>

@@ -2,9 +2,13 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AgentsAtOnce, EdgeScene, NotificationSound, SettingSwitch } from '../../../src/setup/Preferences/Preferences'
+import { AgentsAtOnce, EdgeScene, KeepAwake, NotificationSound, SettingSwitch } from '../../../src/setup/Preferences/Preferences'
+import { InSettingsPage } from '../../../src/setup/SettingParts/inSettingsPage'
 
-/* The app's preferences, at their edges: a slider not laid out yet, a sound chosen away, a picture of the menu bar. */
+/*
+ * The app's preferences, at their edges: a slider not laid out yet, a sound chosen away, keeping the computer awake
+ * where the system won't, a picture of the menu bar.
+ */
 
 const MACHINE = { count: 4, memory: 16, cores: 10 }
 
@@ -45,6 +49,19 @@ describe('a notification’s sound', () => {
     await userEvent.click(await within(document.body).findByRole('option', { name: 'None' }))
     expect(onChange).toHaveBeenCalledWith(null)
     expect(onPlay).not.toHaveBeenCalled()
+  })
+})
+
+describe('keeping the computer awake where the system won’t', () => {
+  it('says so in the note’s place while it is on, on a settings page and off one, and only the note while it is off', () => {
+    const awake = (on: boolean) => <KeepAwake on={on} onChange={vi.fn()} onBattery={false} onBatteryChange={vi.fn()} refused />
+    const name = { name: 'Keep this Mac awake while work runs' }
+    const { rerender } = render(awake(true))
+    expect(screen.getByRole('switch', name)).toHaveAccessibleDescription('Can’t keep this Mac awake here.')
+    rerender(<InSettingsPage.Provider value>{awake(true)}</InSettingsPage.Provider>)
+    expect(screen.getByRole('switch', name)).toHaveAccessibleDescription('Can’t keep this Mac awake here.')
+    rerender(<InSettingsPage.Provider value>{awake(false)}</InSettingsPage.Provider>)
+    expect(screen.getByRole('switch', name)).toHaveAccessibleDescription('The display can still sleep.')
   })
 })
 

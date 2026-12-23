@@ -12,7 +12,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { recordedOf } from '../../../src/workspace/launches/recordedSetup'
 import type { SetUp } from '../../../src/workspace/launches/setups'
-import { tornWords } from '../../../src/workspace/launches/teardowns'
+import { tornWords, workerTornDown } from '../../../src/workspace/launches/teardowns'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
 import { Runs } from '../../../src/workflow/runs/runs'
@@ -210,7 +210,41 @@ describe('a teardown that didn’t go through', () => {
       said({ code: null, timedOut: false, started: true }),
       'kestrel-api’s teardown didn’t finish, so what its setup started may still be running.',
     )
+    // On a worker, there.
+    assert.strictEqual(
+      tornWords('kestrel-api', { code: null, timedOut: true, started: true }, 'Hermes'),
+      'kestrel-api’s teardown on Hermes ran out of time and was stopped, so what its setup started there may still be running.',
+    )
   })
+})
+
+describe('a teardown a worker ran as it let a task’s folder go', () => {
+  it.live('is said in the task’s thread where it didn’t go through, naming the worker, with the teardown and what it printed', () =>
+    Effect.gen(function* () {
+      const teardown = 'docker compose down --volumes'
+      const { path, task } = yield* taskWith({ copy: [], commands: [], teardown: [teardown] })
+      const sql = yield* SqlClient.SqlClient
+      const [folder] = yield* sql<{ id: string; projectId: string }>`SELECT id, project_id FROM folders WHERE task_id = ${task.taskId}`
+      if (folder === undefined) return assert.fail('The task should have a folder')
+      const workerId = 'wrk_' + '1'.repeat(32)
+      const ran = (code: number, timedOut = false) => ({
+        projectId: folder.projectId,
+        folderId: folder.id,
+        repositories: [{ folderId: folder.id, code, timedOut, printed: 'network in use' }],
+      })
+      // One that went through says nothing, as here.
+      yield* workerTornDown(workerId, [ran(0)])
+      assert.deepStrictEqual(yield* warnings(task.threadId), [])
+      yield* workerTornDown(workerId, [ran(1)])
+      const [said] = yield* warnings(task.threadId)
+      assert.match(
+        said?.title ?? '',
+        new RegExp(`^${basename(path)}’s teardown on .+ failed with exit code 1, so what its setup started there may still be running\\.$`),
+      )
+      assert.include(said?.details ?? '', teardown)
+      assert.include(said?.details ?? '', 'network in use')
+    }).pipe(Effect.provide(withCleanup())),
+  )
 })
 
 describe('a stack the task’s other changes still work beside', () => {

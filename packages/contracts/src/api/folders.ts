@@ -81,8 +81,9 @@ export const FoldersApi = RpcGroup.make(
   call('GetTaskFolders', {}, TaskFolders, { socket: true }),
   /**
    * What a place Althar keeps data in takes on disk, as the same walk counts what removing task folders frees. Kept for the session; `refresh` measures again, for longer. Giving up on the call (About closed) stops the walk when no one else waits on it.
+   * This computer's own disk, as About's: only a window on it (`here`).
    */
-  call('GetStorageSize', { place: PlaceId, refresh: Schema.Boolean }, StorageSize),
+  call('GetStorageSize', { place: PlaceId, refresh: Schema.Boolean }, StorageSize, { here: true }),
   /** Removes every finished task's folder nothing holds, whatever its wait; their branches stay, and each comes back when its task needs it. */
   command('CleanUpFolders', {}, FoldersFreed, { socket: true }),
   /**

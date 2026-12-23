@@ -11,12 +11,12 @@ import { SqlClient } from 'effect/sql'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
 import { Projects } from '../../../src/workspace/projects/projects'
-import { installIn, runOf, setupIn } from '../../../src/kit/machine/runCommand'
+import { installedIn, installIn, runOf, setupIn } from '../../../src/kit/machine/runCommand'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { lastLinesOf, type SetUp, Setups, shellFor, toldOf } from '../../../src/workspace/launches/setups'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { items, repository, runtime, until } from '../../support/support'
+import { clonesHere, items, repository, runtime, until } from '../../support/support'
 
 /** Windows, where what some tests stand on isn't (each says what). */
 const windows = process.platform === 'win32'
@@ -212,7 +212,19 @@ it.live('plans setup per worker repository and records the worker result without
     const mixed = yield* plan()
     if (mixed === undefined) return assert.fail('The worker should get the recorded commands')
     assert.deepStrictEqual(mixed.spec, { commands: ['make lint', 'make prepare'], directory: 'packages/api' })
+    assert.isUndefined(mixed.teardown)
     yield* mixed.record({ code: 0, timedOut: false, output: '' })
+    // Its teardown goes with it, from the same folder; one with nothing else to set up still goes, and records nothing.
+    const torn = (commands: ReadonlyArray<string>) =>
+      sql`UPDATE repository_bindings SET recorded_setup = ${JSON.stringify({ taskId: null, at: '2026-11-22T07:00:00Z', commands, copy: [], teardown: ['docker compose down'] })}
+        WHERE id = ${folder.binding}`
+    yield* torn(['docker compose up -d'])
+    assert.deepStrictEqual((yield* plan())?.teardown, { commands: ['docker compose down'], directory: 'packages/api' })
+    yield* torn([])
+    const teardownOnly = yield* plan()
+    assert.deepStrictEqual(teardownOnly?.teardown, { commands: ['docker compose down'], directory: 'packages/api' })
+    assert.isUndefined(teardownOnly?.spec)
+    yield* teardownOnly!.record({ code: 0, timedOut: false, output: '' })
     const setup = yield* setupItems(task.threadId)
     assert.lengthOf(setup, 3)
     assert.include(JSON.stringify(setup[0]), 'timed out on worker')
@@ -283,6 +295,33 @@ describe('what sets up a worktree', () => {
     const optional = folder()
     manifest(optional, { optionalDependencies: { fsevents: '2' } })
     assert.strictEqual(installIn(optional), 'npm install --no-package-lock')
+  })
+
+  it('knows where its lockfile’s install keeps its packages, for a worktree to clone the checkout’s; none where npm ci starts over', () => {
+    const root = folder()
+    manifest(root, { name: 'meridian', private: true, workspaces: ['packages/*'] })
+    mkdirSync(join(root, 'packages', 'app'), { recursive: true })
+    manifest(join(root, 'packages', 'app'), { name: 'app' })
+    writeFileSync(join(root, 'bun.lock'), '')
+    const installed = { lockfile: 'bun.lock', folders: ['node_modules', 'packages/app/node_modules'] }
+    assert.deepStrictEqual(installedIn(root), installed)
+    // A folder of it whose lockfile is the root's: the root's packages, from the root.
+    assert.deepStrictEqual(installedIn(join(root, 'packages', 'app'), root), installed)
+    // A folder with a lockfile of its own: its packages, beside it.
+    const larger = folder()
+    const web = join(larger, 'apps', 'web')
+    mkdirSync(web, { recursive: true })
+    manifest(web, { dependencies: { react: '19' } })
+    writeFileSync(join(web, 'pnpm-lock.yaml'), '')
+    assert.deepStrictEqual(installedIn(web, larger), { lockfile: 'apps/web/pnpm-lock.yaml', folders: ['apps/web/node_modules'] })
+    // npm ci removes what is installed before it installs, and with no lockfile there is nothing to match.
+    const npm = folder()
+    manifest(npm, { dependencies: { react: '19' } })
+    writeFileSync(join(npm, 'package-lock.json'), '{}')
+    assert.isNull(installedIn(npm))
+    const loose = folder()
+    manifest(loose, { dependencies: { react: '19' } })
+    assert.isNull(installedIn(loose))
   })
 
   it('is the setup kept for the repository, else the install it needs; one value, before a run and in a new worktree alike', () => {
@@ -409,6 +448,52 @@ describe('setting up a task’s worktree', () => {
       // The lead's first turn says so.
       const brief = yield* lead(task.threadId)
       assert.include(brief, `When the worktree was made, Althar set it up with \`${INSTALL}\`, and that went through`)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('starts from a clone of the checkout’s installed packages, where its lockfile is the same and the disk clones', () =>
+    Effect.gen(function* () {
+      const path = withPackages()
+      // The person's checkout has its packages installed, with something beside them no install makes.
+      execFileSync('bun', ['install', '--frozen-lockfile'], { cwd: path, stdio: 'ignore' })
+      writeFileSync(join(path, 'node_modules', '.mark'), 'the checkout’s')
+      const { task } = yield* taskIn(path)
+      const [folder] = yield* setUp(task.taskId)
+      // The install ran all the same, over the clone where there is one, and checked it.
+      assert.deepInclude(folder?.setup, { command: INSTALL, code: 0 }, folder?.setup?.last ?? '')
+      assert.isTrue(existsSync(join(task.worktree, 'node_modules', 'greet', 'index.js')))
+      assert.strictEqual(git(task.worktree, 'status', '--porcelain'), '')
+      assert.strictEqual(existsSync(join(task.worktree, 'node_modules', '.mark')), clonesHere)
+      // The thread says what it cloned; where the disk can't clone, nothing was, and it installed as before.
+      const [item] = yield* setupItems(task.threadId)
+      if (clonesHere) {
+        assert.deepInclude(item, { cloned: ['node_modules'] })
+        assert.include(folder?.setup?.last ?? '', 'Cloned node_modules from the checkout, whose bun.lock is the same')
+      } else assert.notProperty(item ?? {}, 'cloned')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('installs as before where the task’s lockfile isn’t the checkout’s, or a line kept for runs sets it up', () =>
+    Effect.gen(function* () {
+      const installed = () => {
+        const path = withPackages()
+        execFileSync('bun', ['install', '--frozen-lockfile'], { cwd: path, stdio: 'ignore' })
+        writeFileSync(join(path, 'node_modules', '.mark'), 'the checkout’s')
+        return path
+      }
+      // The checkout has moved on: its lockfile isn't the one the task starts from.
+      const moved = installed()
+      writeFileSync(join(moved, 'bun.lock'), `${readFileSync(join(moved, 'bun.lock'), 'utf8')}\n`)
+      // A line kept for runs, which skips its install where `node_modules` is there: a clone would never be checked.
+      const kept = installed()
+      for (const { task } of [yield* taskIn(moved), yield* taskIn(kept, INSTALL)]) {
+        const [folder] = yield* setUp(task.taskId)
+        assert.deepInclude(folder?.setup, { command: INSTALL, code: 0 }, folder?.setup?.last ?? '')
+        assert.isTrue(existsSync(join(task.worktree, 'node_modules', 'greet', 'index.js')))
+        assert.isFalse(existsSync(join(task.worktree, 'node_modules', '.mark')))
+        const [item] = yield* setupItems(task.threadId)
+        assert.notProperty(item ?? {}, 'cloned')
+      }
     }).pipe(Effect.provide(runtime())),
   )
 
