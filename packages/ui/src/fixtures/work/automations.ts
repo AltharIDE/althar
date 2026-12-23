@@ -1,3 +1,4 @@
+import type { AutomationStart } from '../../coordinator/AutomationCard/AutomationWhen'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import type { AutomationRunRow } from '../../screens/Automations/AutomationPage'
 import type { AutomationStarter, AutomationTile } from '../../screens/Automations/Automations'
@@ -190,4 +191,73 @@ export const REVIEW_RUNS: readonly AutomationRunRow[] = [
   ...MORNING_REVIEW.runs.map((one) => ({ ...one, opens: one.state === AutomationRunState.Made })),
   { ...run('o8', AutomationRunState.Failed, '13 Oct 9:00', 'GitHub didn’t answer'), opens: false },
   { ...run('o9', AutomationRunState.Starting, '10 Oct 9:00', 'Starting'), opens: false },
+]
+
+/** The times the When menu offers. */
+export const TIMES = [
+  { value: 'weekdays', label: 'Every weekday at 9:00' },
+  { value: 'daily', label: 'Every day at 9:00' },
+  { value: 'monday', label: 'Every Monday at 9:00' },
+  { value: 'friday', label: 'Every Friday at 16:00' },
+  { value: 'nightly', label: 'Every night at 2:00' },
+  { value: 'hourly', label: 'Every hour' },
+]
+
+/** What can start it: a time, or what something happens to, each with its own; one event asks for a label. */
+export const startsOf = (times: AutomationStart['choices'] = TIMES): readonly AutomationStart[] => [
+  { value: 'time', label: 'On a schedule', timed: true, choices: times },
+  {
+    value: 'pullRequest',
+    label: 'A pull request',
+    choices: [
+      { value: 'pullRequestOpened', label: 'opens' },
+      { value: 'reviewRequested', label: 'asks for my review' },
+      { value: 'pullRequestPushed', label: 'gets new commits' },
+      { value: 'checksFailed', label: 'has failing checks' },
+      { value: 'pullRequestConflicted', label: 'has conflicts' },
+      { value: 'pullRequestApproved', label: 'is approved' },
+      { value: 'changesRequested', label: 'has changes requested' },
+      { value: 'pullRequestCommented', label: 'gets a comment' },
+      { value: 'mentioned', label: 'mentions me' },
+      { value: 'pullRequestMerged', label: 'merges' },
+      { value: 'pullRequestClosed', label: 'closes unmerged' },
+    ],
+  },
+  {
+    value: 'branch',
+    label: 'The default branch',
+    choices: [
+      { value: 'branchPushed', label: 'gets new commits' },
+      { value: 'branchChecksFailed', label: 'has failing checks' },
+    ],
+  },
+  {
+    value: 'issue',
+    label: 'An issue',
+    choices: [
+      { value: 'issueOpened', label: 'opens' },
+      { value: 'issueAssigned', label: 'is assigned to me' },
+      { value: 'issueLabeled', label: 'gets a label', asks: 'label' },
+    ],
+  },
+]
+/** How a label is compared, and a filter. */
+export const LABEL_MATCHES = [
+  { value: 'is', label: 'is' },
+  { value: 'contains', label: 'contains' },
+  { value: 'matches', label: 'matches regex', pattern: '^(fix|feat)' },
+]
+export const MATCHES = [
+  { value: 'contains', label: 'contains' },
+  { value: 'excludes', label: 'doesn’t contain' },
+  { value: 'is', label: 'is' },
+  { value: 'isNot', label: 'isn’t' },
+  { value: 'matches', label: 'matches regex', pattern: '^(fix|feat)' },
+]
+/** What of a pull request a filter compares. */
+export const FIELDS = [
+  { value: 'title', label: 'Title' },
+  { value: 'author', label: 'Author' },
+  { value: 'source', label: 'Branch' },
+  { value: 'target', label: 'Target branch' },
 ]
