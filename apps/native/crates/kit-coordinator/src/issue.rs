@@ -251,8 +251,7 @@ impl Issue {
                 .on(div()
                     .id(id)
                     .role(Role::Link)
-                    .track_focus(&focus)
-                    .tab_index(0)
+                    .track_focus(&focus.tab_stop(true))
                     .cursor_pointer()
                     .aria_label(name)
                     .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
@@ -384,5 +383,47 @@ impl RenderOnce for IssuePart {
         el(&STYLES, "tray")
             .element(self.card)
             .child(el(&STYLES, "foot").element(choice))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::{Appearance, Theme};
+    use gpui_kit::{AppContext as _, Context, Render, TestAppContext, TestDispatcher};
+    use serde_json::json;
+
+    use super::*;
+
+    struct Shown;
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let props: IssueProps = serde_json::from_value(json!({
+                "mark": "github",
+                "source": "GitHub",
+                "id": "PR #1",
+                "title": "Add a retry",
+                "href": "https://github.test/kestrel/api/pull/1",
+            }))
+            .expect("props");
+            Issue::new("issue", props)
+        }
+    }
+
+    /// A link: Tab stops at it, as at any other.
+    #[test]
+    fn tab_stops_at_it() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            Theme::set(Appearance::Light, cx);
+        });
+        let (_, cx) = app.add_window_view(|window, cx| {
+            let view = cx.new(|_| Shown);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus_next(cx));
+        assert!(cx.update(|window, cx| window.focused(cx)).is_some());
     }
 }
