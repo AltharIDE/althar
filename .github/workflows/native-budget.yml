@@ -96,13 +96,27 @@ jobs:
       - if: ${{ !cancelled() }}
         run: echo '```' >> "$GITHUB_STEP_SUMMARY"
       # What its window draws and what that costs while nothing is asked of it (budget/frames.ts), a budget of its own.
+      # Five minutes or so. It says what it asks of the app as it asks it, in the log and not the summary, so where one stops
+      # answering the last line says at what; and what of the app still runs then is said after it.
       - name: Frames while idle
+        id: frames
         if: ${{ !cancelled() && matrix.scenario == 'ten-tasks' }}
+        timeout-minutes: 15
         run: |
           set -o pipefail
-          eval "$ROOT bun run budget:frames --window $WINDOW --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/frames.txt" || failed=1
+          eval "$ROOT bun run budget:frames --window $WINDOW --node '$(node -p process.execPath)'" | tee "$RUNNER_TEMP/frames.txt" || failed=1
           { echo '```'; cat "$RUNNER_TEMP/frames.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "${failed:-0}"
+      - name: What of the app still runs, on Windows
+        if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), steps.frames.outcome) && runner.os == 'Windows' }}
+        timeout-minutes: 3
+        shell: powershell
+        run: |
+          Get-Process | Where-Object { $_.Name -match 'althar|node|bun' } | ForEach-Object {
+            $waits = $_.Threads | Group-Object ThreadState, WaitReason | ForEach-Object { "$($_.Count) $($_.Name)" }
+            "$($_.Name) $($_.Id): $([int]$_.CPU) s of the processor, responding $($_.Responding), threads: $($waits -join '; ')"
+          }
+          Get-ChildItem conformance/out/budget/frames*.log | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 40 }
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:

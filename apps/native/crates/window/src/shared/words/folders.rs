@@ -1,5 +1,11 @@
 //! A folder as the person would recognise it (`shared/words/folders.ts`): under their home, from `~`.
 
+/// `name` in `place`, with what that computer puts between folders, as the kit's panel says it (`repository_clone`).
+pub fn under(place: &str, name: &str) -> String {
+    let between = if place.contains('\\') { '\\' } else { '/' };
+    format!("{place}{between}{name}")
+}
+
 /// `path.replace(/^\/(?:Users|home)\/[^/]+(?=\/)/, '~')`.
 pub fn short_folder(path: &str) -> String {
     for home in ["/Users/", "/home/"] {

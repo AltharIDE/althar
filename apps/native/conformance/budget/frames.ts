@@ -107,6 +107,17 @@ const rows: Row[] = []
 // screen that stands still costs.
 process.env.ALTHAR_FAKE_LOAD = '0.3'
 
+/** What is asked of the app, written as it goes and beside the table: where a run stops short, the last line says at what. */
+const asks = (what: string) => process.stderr.write(`${new Date().toISOString().slice(11, 23)} ${what.slice(0, 100)}\n`)
+/** The same driver, each thing asked of it said first. */
+const heard = (app: NativeDriver): NativeDriver => ({
+  ...app,
+  ask: (command: string) => {
+    asks(command)
+    return app.ask(command)
+  },
+})
+
 /** Launches the app on `facts`' profile, a profile no one has set up yet where `first`, and counts on each screen `take` brings it to. */
 const on = async (facts: Facts, log: string, first: boolean, take: (on: NativeDriver) => Promise<void>) => {
   driver = nativeDriver(
@@ -114,13 +125,17 @@ const on = async (facts: Facts, log: string, first: boolean, take: (on: NativeDr
     { width, height },
     { command, runtime: NATIVE_RUNTIME, log: join(out, log), ...(values.node === undefined ? {} : { node: values.node }) },
   )
+  asks(`launch, its output in ${log}`)
   await driver.launch()
+  asks('launched')
   // What the runtime reads as it starts, and the window hears of, is over: half a minute of it.
   if (!first) await Bun.sleep(30_000)
-  await take(driver)
+  await take(heard(driver))
   const done = driver
   driver = undefined
+  asks('close')
   await done.close()
+  asks('closed')
 }
 
 /** What the window does over the idle seconds, a second. */

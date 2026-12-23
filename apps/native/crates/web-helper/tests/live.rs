@@ -709,6 +709,21 @@ fn listener() -> (std::net::TcpListener, u16) {
     (listener, port)
 }
 
+/// Answers each connection to `server` on a thread of its own. Chromium may open one to spare and say nothing on it: a
+/// server that read them in turn waited on that one for good, and the page on its answer.
+fn answering(
+    server: std::net::TcpListener,
+    answer: impl Fn(std::net::TcpStream) + Send + Sync + 'static,
+) {
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        for stream in server.incoming().flatten() {
+            let answer = answer.clone();
+            std::thread::spawn(move || answer(stream));
+        }
+    });
+}
+
 #[test]
 fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printed() {
     let Some(cef) = cef() else {
@@ -1079,20 +1094,16 @@ fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
     web.set_cef(cef);
     // A page on this computer that sends itself elsewhere as it loads.
     let (server, port) = listener();
-    std::thread::spawn(move || {
-        for stream in server.incoming() {
-            use std::io::{Read, Write};
-            let Ok(mut stream) = stream else { continue };
-            let mut buffer = [0u8; 2048];
-            let _ = stream.read(&mut buffer);
-            let body = "<html><head><title>Here</title></head><body>here<script>\
-                        setTimeout(()=>location='http://127.0.0.2:9/elsewhere',50)</script></body></html>";
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
+    answering(server, |mut stream| {
+        use std::io::{Read, Write};
+        let _ = stream.read(&mut [0u8; 2048]);
+        let body = "<html><head><title>Here</title></head><body>here<script>\
+                    setTimeout(()=>location='http://127.0.0.2:9/elsewhere',50)</script></body></html>";
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
     });
     let here = format!("http://127.0.0.1:{port}/");
     let (tell, events) = mpsc::channel();
@@ -1287,17 +1298,12 @@ fn serve(body: &'static str) -> String {
 fn redirecting(to: &'static str) -> String {
     use std::io::{Read as _, Write as _};
     let (listener, port) = listener();
-    std::thread::spawn(move || {
-        for connection in listener.incoming() {
-            let Ok(mut connection) = connection else {
-                continue;
-            };
-            let _ = connection.read(&mut [0u8; 4096]);
-            let _ = write!(
-                connection,
-                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
-        }
+    answering(listener, move |mut connection| {
+        let _ = connection.read(&mut [0u8; 4096]);
+        let _ = write!(
+            connection,
+            "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
     });
     format!("http://127.0.0.1:{port}/start")
 }
@@ -1925,15 +1931,12 @@ fn a_preview_reaches_its_own_run_and_nothing_else_however_its_page_tries() {
     let (other, elsewhere) = listener();
     let reached: Arc<Mutex<Vec<String>>> = Arc::default();
     let hearing = reached.clone();
-    std::thread::spawn(move || {
-        for stream in other.incoming() {
-            let Ok(mut stream) = stream else { continue };
-            let mut head = [0u8; 1024];
-            let read = stream.read(&mut head).unwrap_or(0);
-            let line = String::from_utf8_lossy(&head[..read]).into_owned();
-            let line = line.lines().next().unwrap_or_default().to_owned();
-            hearing.lock().unwrap().push(line);
-        }
+    answering(other, move |mut stream| {
+        let mut head = [0u8; 1024];
+        let read = stream.read(&mut head).unwrap_or(0);
+        let line = String::from_utf8_lossy(&head[..read]).into_owned();
+        let line = line.lines().next().unwrap_or_default().to_owned();
+        hearing.lock().unwrap().push(line);
     });
     let there = format!("127.0.0.1:{elsewhere}");
     let page = format!(
@@ -4344,30 +4347,28 @@ fn clearing_a_page_forgets_the_sign_ins_given_to_sites() {
     // Whether each request for the page came with the name and password.
     let heard: Arc<Mutex<Vec<bool>>> = Arc::default();
     let hearing = heard.clone();
-    std::thread::spawn(move || {
-        for mut stream in server.incoming().flatten() {
-            let mut buffer = [0u8; 4096];
-            let read = stream.read(&mut buffer).unwrap_or(0);
-            let asked = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
-            // `ana:refunds`.
-            let known = asked.contains(&"authorization: basic YW5hOnJlZnVuZHM=".to_lowercase());
-            if !asked.contains("favicon") {
-                hearing.lock().unwrap().push(known);
-            }
-            let (status, title) = match known {
-                true => ("200 OK", "In"),
-                false => (
-                    "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"",
-                    "Out",
-                ),
-            };
-            let body = format!("<title>{title}</title>");
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
+    answering(server, move |mut stream| {
+        let mut buffer = [0u8; 4096];
+        let read = stream.read(&mut buffer).unwrap_or(0);
+        let asked = String::from_utf8_lossy(&buffer[..read]).to_lowercase();
+        // `ana:refunds`.
+        let known = asked.contains(&"authorization: basic YW5hOnJlZnVuZHM=".to_lowercase());
+        if !asked.contains("favicon") {
+            hearing.lock().unwrap().push(known);
         }
+        let (status, title) = match known {
+            true => ("200 OK", "In"),
+            false => (
+                "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"",
+                "Out",
+            ),
+        };
+        let body = format!("<title>{title}</title>");
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
     });
     let beside = Beside::new(web.clone(), String::new());
     let owner = "task_00000000000000000000000000005195";
@@ -5124,11 +5125,9 @@ fn a_page_that_does_not_answer_says_so_and_is_empty_until_it_does() {
     assert_eq!(said.unwrap()["result"]["value"], 0);
 
     let server = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
-    std::thread::spawn(move || {
-        for mut stream in server.incoming().flatten() {
-            let _ = stream.read(&mut [0u8; 4096]);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<title>Shop</title>");
-        }
+    answering(server, |mut stream| {
+        let _ = stream.read(&mut [0u8; 4096]);
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<title>Shop</title>");
     });
     beside.person_move(owner, PageMove::Reload);
     until("page", &|| {

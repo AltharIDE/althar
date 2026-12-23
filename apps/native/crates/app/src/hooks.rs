@@ -53,6 +53,7 @@
 //! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
 //! - `hand …`: the person's hand, one movement at a time: a key held, the pointer pulled past the window's edge (hand.rs);
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
+//! - `zoom in|out|reset`: zooms Althar as the View menu's items do;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
@@ -908,6 +909,22 @@ async fn run(
             }
             _ => Err(format!("motion is reduce or full, not {motion}")),
         },
+        // As the View menu's items, a step at a time.
+        ["zoom", step] => {
+            let does: Option<Box<dyn gpui_kit::Action>> = match *step {
+                "in" => Some(Box::new(crate::menus::ZoomIn)),
+                "out" => Some(Box::new(crate::menus::ZoomOut)),
+                "reset" => Some(Box::new(crate::menus::ResetZoom)),
+                _ => None,
+            };
+            match does {
+                Some(does) => {
+                    cx.update(|cx| cx.dispatch_action(does.as_ref()));
+                    Ok(json!({ "zoom": step }))
+                }
+                None => Err(format!("zoom is in, out or reset, not {step}")),
+            }
+        }
         ["kept", key] => Ok(json!({ "kept": cx.update(|cx| view.read(cx).saved().get(key)) })),
         ["keep", key, ..] => {
             let value = line.splitn(3, ' ').nth(2).unwrap_or("");

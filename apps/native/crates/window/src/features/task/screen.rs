@@ -125,7 +125,7 @@ use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
 use crate::shared::code::picture_view::pictures;
-use crate::shared::code::view::{CodeBeside, editors_elsewhere};
+use crate::shared::code::view::{CodeBeside, Steps, editors_elsewhere, steps};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
@@ -1002,6 +1002,10 @@ impl TaskScreen {
 
     fn set_face(&mut self, face: Face, cx: &mut Context<TaskScreen>) {
         if let Some(head) = self.model.head() {
+            // The conversation left for another face is back at its end when it shows again.
+            if face != Face::Talk && self.shown_face(&head) == Face::Talk {
+                self.blocks.to_bottom();
+            }
             choose_face(&head.task.id, face);
         }
         self.face = Some(face);
@@ -1593,6 +1597,20 @@ impl TaskScreen {
         .detach();
     }
 
+    /// The thread's items, in the order they read.
+    fn said(&self) -> Vec<String> {
+        let blocks = self.rounds.iter().flat_map(|rounds| rounds.blocks.iter());
+        blocks.flat_map(items_in).collect()
+    }
+
+    /// Opens the code the thread names next, or last, beside it, and brings where it is named into view.
+    pub fn step(&mut self, forward: bool, cx: &mut Context<TaskScreen>) {
+        if let Some(item) = self.opened.code().step(&self.said(), forward) {
+            self.reveal(&item);
+            cx.notify();
+        }
+    }
+
     /// Brings the block holding an item into view, where it is read; a review's line opens, to what it holds.
     fn reveal(&mut self, item: &str) -> bool {
         let Some(rounds) = &self.rounds else {
@@ -1865,6 +1883,15 @@ impl TaskScreen {
             }
         });
         let (beside, opened) = (self.beside.clone(), self.opened.clone());
+        opened.code().set_steps(opened.code().is_open().then(|| {
+            let steps = cx.entity().downgrade();
+            Steps {
+                items: self.said().into(),
+                go: Rc::new(move |by, _, cx| {
+                    let _ = steps.update(cx, |this, cx| this.step(by > 0, cx));
+                }),
+            }
+        }));
         let page = beside.is_some() || opened.is_page();
         let versions = rounds_drawn.versions.clone();
         let ran = ran_last(items);
@@ -2809,7 +2836,7 @@ impl TaskScreen {
         &self,
         head: &ThreadSnapshot,
         items: &[ThreadItem],
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<TaskScreen>,
     ) -> AnyElement {
         let face = el(&STYLES, "outputsFace");
@@ -2856,15 +2883,34 @@ impl TaskScreen {
         let connecting = self.connecting.read(Clone::clone);
         let home = workspace_name(self.workspace != althar_client::HERE, None).title;
         let connects = cx.entity().downgrade();
-        let face = match connecting {
-            Some(_) => el(&STYLES, "withPanel"),
-            None => face,
+        // A file a lead's report names, beside it, as beside the thread.
+        self.opened.code().set_steps(None);
+        let opened = self.opened.clone();
+        let named = (connecting.is_none() && opened.code().is_open())
+            .then(|| {
+                let ran = ran_last(items);
+                let page = opened.is_page();
+                self.benches.beside(page, window, cx, |width, window, cx| {
+                    (opened.code()).panel(width, Timestamp::now(), &ran, window, cx)
+                })
+            })
+            .flatten();
+        let face = match (&connecting, &named) {
+            (Some(_), _) => el(&STYLES, "withPanel"),
+            (None, Some((width, _))) => {
+                el(&STYLES, "withPanel").style("--panel-width", format!("{width}px"))
+            }
+            (None, None) => face,
         };
         let whole = f32::from(window.viewport_size().width);
         // Beside the panel, as wide as it leaves (`.withPanel`'s columns).
         let panel = (whole * 0.38).clamp(420., 600.);
         let words = outputs(&Shown {
-            width: whole - connecting.as_ref().map_or(0., |_| panel),
+            width: match (&connecting, &named) {
+                (Some(_), _) => whole - panel,
+                (None, Some((width, _))) => whole - width,
+                (None, None) => whole,
+            },
             put_on,
             head,
             items,
@@ -2894,7 +2940,10 @@ impl TaskScreen {
                     end_walk(&connecting);
                 }))
             }
-            None => face,
+            None => match named {
+                Some((_, bench)) => face.element(bench),
+                None => face,
+            },
         }
         .into_any_element()
     }
@@ -3099,6 +3148,15 @@ impl TaskScreen {
                 self.model.changes().show(None);
             }
             return changed;
+        }
+        // ⌥↓ and ⌥↑: the next and the last of the code the thread names.
+        if !self.within
+            && let Some(forward) = steps(keystroke)
+            && self.face() == Face::Talk
+            && !taken(window, cx)
+        {
+            self.step(forward, cx);
+            return true;
         }
         if self.within || modifiers.number_of_modifiers() > 0 {
             return false;

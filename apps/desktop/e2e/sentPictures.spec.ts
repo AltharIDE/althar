@@ -64,11 +64,15 @@ test('refuses a file with nothing on disk behind it, and sends a wide picture dr
     await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'refunds.png' })).toBeVisible()
     await say(page, 'A picture as it is.')
     await expect(page.getByRole('list', { name: /to send/ })).toHaveCount(0)
+    // Answered before the next is sent: one sent meanwhile would be one message with it.
+    const seen = shown(page, /saw images: image\/png \d+ B/).last()
+    await expect(seen).toBeVisible()
+    const first = await seen.textContent()
     await dropMade(app, composer(page), [{ name: 'wide.png', type: 'image/png', bytes: png(3000, 1500) }])
     await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'wide.png' })).toBeVisible()
     await say(page, 'What is off here?')
     // What the lead was sent: the picture as drawn smaller, in its thread alone. The coordinator's, kept hidden, has its own.
-    await expect(shown(page, /saw images: image\/png \d+ B/).last()).toBeVisible()
+    await expect(seen).not.toHaveText(first ?? '')
     // On the message, from the store, it opens full size, as wide as it was sent.
     await page.getByRole('button', { name: 'View wide.png' }).click()
     const dialog = page.getByRole('dialog')

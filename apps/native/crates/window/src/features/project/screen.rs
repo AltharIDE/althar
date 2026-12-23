@@ -48,6 +48,7 @@ use crate::model::Scope;
 use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
+use crate::shared::code::view::steps;
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::models::browser::Browsing;
 use crate::shared::thread::workbench_view::Over;
@@ -636,6 +637,14 @@ impl ProjectScreen {
             talk.update(cx, |talk, cx| talk.toggle_search(cx));
             return true;
         }
+        // ⌥↓ and ⌥↑: the next and the last of the code the conversation names.
+        if let Some(forward) = steps(keystroke)
+            && let Some(talk) = self.talk.clone().filter(|_| shown_of(self.room).talk)
+            && !taken(window, cx)
+        {
+            talk.update(cx, |talk, cx| talk.step(forward, cx));
+            return true;
+        }
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
             return false;
         }
@@ -732,6 +741,12 @@ impl ProjectScreen {
             ProjectIntent::DismissError => self.dismissed = self.model.error(),
         }
         self.tabs.view(self.model.project_id(), self.room.as_str());
+        if shown_of(was).talk
+            && !shown_of(self.room).talk
+            && let Some(talk) = &self.talk
+        {
+            talk.read(cx).put_away();
+        }
         self.follow(cx);
         cx.notify();
         if was == Room::Settings

@@ -154,7 +154,9 @@ export function ProjectHeader({
       <Heading level={headingLevel} className={s.crumb} title={name}>
         <button type="button" className={s.home} onClick={() => onRoom(Room.Board)}>
           <ProjectMark seed={seed} ink={ink} size={18} className={s.mark} data-ink={ink} />
-          <span className={s.name}>{name}</span>
+          <span dir="auto" className={s.name}>
+            {name}
+          </span>
         </button>
       </Heading>
     </TitleBar>

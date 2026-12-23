@@ -33,7 +33,7 @@ pub(crate) fn expand_tabs(line: &mut ShapedLine, stop: Pixels) {
 
 /// The width of `layout` (shaped from `text`) once its tabs are expanded.
 pub(crate) fn expanded_width(layout: &LineLayout, text: &str, stop: Pixels) -> Pixels {
-    if stop <= px(0.) {
+    if stop <= px(0.) || layout.bidi.is_some() {
         return layout.width;
     }
 
@@ -93,7 +93,8 @@ const TAB_STOP_SNAP_MAX: f64 = 0.5;
 
 /// `layout` with its tabs widened, or `None` when it has none to widen.
 fn expanded_layout(layout: &LineLayout, text: &str, stop: Pixels) -> Option<LineLayout> {
-    if stop <= px(0.) || !text.contains('\t') {
+    // Among words from the right a tab keeps the width it was shaped at.
+    if stop <= px(0.) || !text.contains('\t') || layout.bidi.is_some() {
         return None;
     }
 
@@ -133,6 +134,7 @@ fn expanded_layout(layout: &LineLayout, text: &str, stop: Pixels) -> Option<Line
         descent: layout.descent,
         runs,
         len: layout.len,
+        bidi: None,
     })
 }
 
@@ -168,6 +170,7 @@ mod tests {
                 glyphs,
             }],
             len: text.len(),
+            bidi: None,
         }
     }
 

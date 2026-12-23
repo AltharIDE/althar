@@ -1058,3 +1058,8 @@ export const CouldntRead: Story = unsentFoot(
   'Althar couldn’t read the branch here: gitfile does not point to a valid repository: ~/.local/share/althar/worktrees/orchy/fix-login/orchy/.git.',
 )
 export const CouldntReadDark: Story = { ...CouldntRead, globals: { theme: 'dark' } }
+
+/** A title that reads from the right: it starts there, and wraps from there. */
+export const TitledFromTheRight: Story = {
+  args: { ...CHANGE_CONFLICT, title: 'תיקון ההתחברות ב-Safari כשהעוגיות חסומות' },
+}

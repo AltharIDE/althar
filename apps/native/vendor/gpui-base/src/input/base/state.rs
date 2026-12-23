@@ -94,6 +94,7 @@ actions!(
         DeleteSelection,
         DeleteToBeginningOfLine,
         DeleteToEndOfLine,
+        DeleteToEndOfParagraph,
         DeleteToPreviousWordStart,
         DeleteToNextWordEnd,
         Indent,
@@ -185,7 +186,7 @@ pub(crate) fn init(cx: &mut App) {
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-backspace", DeleteToBeginningOfLine, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
-        KeyBinding::new("ctrl-k", DeleteToEndOfLine, Some(CONTEXT)),
+        KeyBinding::new("ctrl-k", DeleteToEndOfParagraph, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-delete", DeleteToEndOfLine, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -313,11 +314,11 @@ pub(crate) fn init(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
-        KeyBinding::new("ctrl-a", MoveHome, Some(CONTEXT)),
+        KeyBinding::new("ctrl-a", MoveToStartOfLine, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-left", MoveHome, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
-        KeyBinding::new("ctrl-e", MoveEnd, Some(CONTEXT)),
+        KeyBinding::new("ctrl-e", MoveToEndOfLine, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-right", MoveEnd, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -2134,8 +2135,9 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Get start of line byte offset for the given `offset`.
     ///
-    /// When soft wrap is active, first press goes to visual line start,
-    /// second press (already at visual start) goes to logical line start.
+    /// When soft wrap is active, first press goes to visual line start. In
+    /// code a second press (already at visual start) goes to logical line
+    /// start; in a text field, as in a browser's, it stays where it is.
     pub(super) fn start_of_line_at(&self, offset: usize, line_end_affinity: bool) -> usize {
         if self.is_single_line() {
             return 0;
@@ -2144,7 +2146,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let row = self.text.offset_to_point(offset).row;
         let logical_start = self.text.line_start_offset(row);
 
-        if self.soft_wrap && self.is_code_editor() {
+        if self.soft_wrap {
             let wrap_point = self
                 .display_map
                 .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
@@ -2152,7 +2154,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 && let Some(range) = line.wrapped_lines.get(wrap_point.local_row)
             {
                 let visual_start = logical_start + range.start;
-                if offset != visual_start {
+                if offset != visual_start || !self.is_code_editor() {
                     return visual_start;
                 }
             }
@@ -2163,8 +2165,9 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Get end of line byte offset for the given `offset`.
     ///
-    /// When soft wrap is active, first press goes to visual line end,
-    /// second press (already at visual end) goes to logical line end.
+    /// When soft wrap is active, first press goes to visual line end. In code
+    /// a second press (already at visual end) goes to logical line end; in a
+    /// text field, as in a browser's, it stays where it is.
     pub(super) fn end_of_line_at(&self, offset: usize, line_end_affinity: bool) -> usize {
         if self.is_single_line() {
             return self.text.len();
@@ -2174,7 +2177,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let logical_start = self.text.line_start_offset(row);
         let logical_end = self.text.line_end_offset(row);
 
-        if self.soft_wrap && self.is_code_editor() {
+        if self.soft_wrap {
             // Use the row the caret is drawn on: at a wrap boundary the raw offset would name
             // the next row, and a second End press would keep walking down instead of falling
             // through to the logical line end.
@@ -2185,7 +2188,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 && let Some(range) = line.wrapped_lines.get(wrap_point.local_row)
             {
                 let visual_end = logical_start + range.end;
-                if offset != visual_end {
+                if offset != visual_end || !self.is_code_editor() {
                     return visual_end;
                 }
             }
@@ -2510,7 +2513,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.delete_selections(
             false,
             EditIntent::Backspace,
-            |s, offset| s.previous_boundary(offset)..offset,
+            |s, offset| s.backspace_start(offset)..offset,
             window,
             cx,
         );
@@ -2562,6 +2565,33 @@ impl<M: InputModeKind> InputBaseState<M> {
                 }
                 start..offset
             },
+            window,
+            cx,
+        );
+    }
+
+    /// macOS's `deleteToEndOfParagraph:`, past the rows a line is wrapped to.
+    pub(super) fn delete_to_end_of_paragraph(
+        &mut self,
+        _: &DeleteToEndOfParagraph,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self
+            .text
+            .line_end_offset(self.text.offset_to_point(self.cursor()).row);
+        let has_more = self.selections.is_single()
+            && self.active_selection().is_empty()
+            && self.cursor() < end
+            && !self.is_code_editor();
+        if !has_more {
+            self.delete_to_end_of_line(&DeleteToEndOfLine, window, cx);
+            return;
+        }
+        self.delete_selections(
+            true,
+            EditIntent::Atomic,
+            |_, offset| offset..end.max(offset),
             window,
             cx,
         );
@@ -4902,6 +4932,31 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.clamp_offset_to_visible_backward(offset)
     }
 
+    /// Where Backspace deletes from: a letter's last mark alone, as it was
+    /// typed by itself (an accent, a vowel sign, a point), and all of an emoji
+    /// or of a letter with its variation, as a browser has it.
+    pub(super) fn backspace_start(&self, offset: usize) -> usize {
+        let start = self.previous_boundary(offset);
+        let cluster = self.text.slice(start..offset).to_string();
+        let whole = cluster.chars().any(|c| {
+            matches!(c,
+                '\r'
+                | '\u{200d}'
+                | '\u{20e3}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{1f000}'..='\u{1ffff}'
+                | '\u{e0020}'..='\u{e01ef}')
+        });
+        // A token goes whole, whatever its letters are.
+        if whole || previous_grapheme_boundary(&self.text, offset) != start {
+            return start;
+        }
+        match cluster.char_indices().next_back() {
+            Some((last, _)) => start + last,
+            None => start,
+        }
+    }
+
     pub(super) fn next_boundary(&self, offset: usize) -> usize {
         let offset = self.cursor_boundary(next_grapheme_boundary(&self.text, offset), Bias::Right);
         self.clamp_offset_to_visible_forward(offset)
@@ -6325,6 +6380,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                         window.listener_for(&entity, InputBaseState::delete_to_beginning_of_line),
                     )
                     .on_action(window.listener_for(&entity, InputBaseState::delete_to_end_of_line))
+                    .on_action(
+                        window.listener_for(&entity, InputBaseState::delete_to_end_of_paragraph),
+                    )
                     .on_action(window.listener_for(&entity, InputBaseState::delete_previous_word))
                     .on_action(window.listener_for(&entity, InputBaseState::delete_next_word))
                     .on_action(window.listener_for(&entity, InputBaseState::enter))
@@ -6364,6 +6422,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             .on_action(window.listener_for(&entity, InputBaseState::select_to_next_word))
             .on_action(window.listener_for(&entity, InputBaseState::home))
             .on_action(window.listener_for(&entity, InputBaseState::end))
+            .on_action(window.listener_for(&entity, InputBaseState::start_of_paragraph))
+            .on_action(window.listener_for(&entity, InputBaseState::end_of_paragraph))
             .on_action(window.listener_for(&entity, InputBaseState::move_to_start))
             .on_action(window.listener_for(&entity, InputBaseState::move_to_end))
             .on_action(window.listener_for(&entity, InputBaseState::move_to_previous_word))
@@ -13611,6 +13671,70 @@ mod tests {
     }
 
     #[gpui::test]
+    fn home_and_end_keep_to_the_row_of_a_wrapped_line(cx: &mut TestAppContext) {
+        let view = multi_line(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.set_value("abcdef ".repeat(30), window, cx);
+                state.display_map.on_layout_changed(Some(px(60.)), cx);
+                let rows = state.display_map.line(0).unwrap().wrapped_lines.clone();
+                assert!(rows.len() > 2);
+                let row = rows[1].clone();
+                state.move_to(row.start + 2, None, cx);
+                // Pressed again it stays, as in a browser's text field.
+                for _ in 0..2 {
+                    state.end(&MoveEnd, window, cx);
+                    assert_eq!(state.cursor(), row.end);
+                }
+                for _ in 0..2 {
+                    state.home(&MoveHome, window, cx);
+                    assert_eq!(state.cursor(), row.start);
+                }
+                state.select_to_end_of_line(&SelectToEndOfLine, window, cx);
+                assert_eq!(state.selected_range(), row.start..row.end);
+                state.move_to(row.start + 2, None, cx);
+                state.start_of_paragraph(&MoveToStartOfLine, window, cx);
+                assert_eq!(state.cursor(), 0);
+                state.end_of_paragraph(&MoveToEndOfLine, window, cx);
+                assert_eq!(state.cursor(), state.text.len());
+                state.move_to(row.start, None, cx);
+                state.delete_to_end_of_paragraph(&DeleteToEndOfParagraph, window, cx);
+                assert_eq!(state.text.len(), row.start);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn backspace_takes_a_mark_alone_and_an_emoji_whole(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                for (text, left) in [
+                    ("e\u{301}", "e"),
+                    ("ที่", "ที"),
+                    ("שָׁ", "שׁ"),
+                    ("हि", "ह"),
+                    ("a👨‍👩‍👧", "a"),
+                    ("a👍🏽", "a"),
+                    ("a🇸🇪", "a"),
+                    ("a1️⃣", "a"),
+                    ("a❤️", "a"),
+                    ("한", ""),
+                ] {
+                    state.set_value(text, window, cx);
+                    state.move_to(text.len(), None, cx);
+                    state.backspace(&Backspace, window, cx);
+                    let now = state.value().to_string();
+                    let marks = |text: &str| text.chars().count();
+                    assert_eq!(marks(&now), marks(left), "{text}: {now}");
+                }
+            });
+        });
+    }
+
+    #[gpui::test]
     fn test_shift_end_respects_soft_wrap_end(cx: &mut TestAppContext) {
         let view = InputView::<EditorMode>::new(cx);
         let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
@@ -15368,11 +15492,11 @@ mod tests {
         });
         assert_eq!(selection(&mut cx).2, text.find(' ').unwrap());
 
-        // Left to right keeps the logical meaning.
+        // So it is in a window laid out from the left: the paragraph decides.
         cx.update(|_, cx| crate::LayoutDirection::Ltr.set_global(cx));
         place(&mut cx, 4);
         cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
-        assert_eq!(selection(&mut cx).2, 6);
+        assert_eq!(selection(&mut cx).2, 2);
     }
 
     #[gpui::test]
