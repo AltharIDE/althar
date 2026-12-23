@@ -153,6 +153,8 @@ pub struct Extra {
     pub translate: Option<(Len, Len)>,
     /// `filter: brightness()`, darker than it is.
     pub brightness: Option<f32>,
+    /// `filter: saturate()` and `grayscale()`: how much of its colour is left.
+    pub saturation: Option<f32>,
     /// `border-radius: inherit`.
     pub radius_inherited: bool,
     /// `font-family: inherit`: its parent's fonts, over those a browser's own sheet gives code.

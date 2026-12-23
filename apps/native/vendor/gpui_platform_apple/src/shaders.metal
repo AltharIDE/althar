@@ -695,7 +695,7 @@ vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
   float2 tile_position =
       to_tile_position(clipped.unit_vertex, sprite.tile, atlas_size);
   bool simple =
-      !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u &&
+      !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0.0 &&
       !is_rounded(sprite.rounding);
   return PolychromeSpriteFragmentInput{
       device_position,
@@ -720,11 +720,9 @@ fragment float4 polychrome_sprite_fragment(
   }
 
   PolychromeSprite sprite = sprites[input.sprite_id];
-  if (sprite.grayscale) {
-    float grayscale = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
-    color.r = grayscale;
-    color.g = grayscale;
-    color.b = grayscale;
+  if (sprite.grayscale != 0.0) {
+    float grey = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
+    color.rgb = mix(color.rgb, float3(grey), sprite.grayscale);
   }
   float distance =
       quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);

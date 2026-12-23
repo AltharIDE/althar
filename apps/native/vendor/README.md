@@ -627,10 +627,31 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 137. **A picture of a window has what the scene moves where it is** (`gpui`). `Window::render_to_image` drew the last frame as
     it was painted, and one drawn and not presented yet, as a test driver's is, had all that loops at rest: a halo was a
     whole disc. It is posed by the app's clock, as for the screen.
+138. **gpui-base's own tests hold on the patched crates** (`gpui-base`): they ran nowhere. A row's fill covers whole device
+    pixels, a length is laid out in 64ths of one, a press on nothing that takes the focus lets go of it, a toast on its way
+    stands between two pixels, and the text a menu's Delete is tried on ends with a line of its own.
+139. **What is painted can have less of its colour** (`gpui`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`,
+    `gpui_platform_apple`), as CSS's `filter: saturate()` and `grayscale()` (`Window::with_paint_saturation`). Fills,
+    borders, glyphs and shadows are mixed with their grey as they are painted and pictures in the renderers, where
+    `PolychromeSprite::grayscale` says how much. The mix is linear, so draining each thing drains the whole.
 140. **Words that start from the right are set from there on Windows** (`gpui_platform_windows`). DirectWrite set every
     line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
     and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
     from the right is set from there.
+142. **A field's placeholder wraps by its words as drawn** (`gpui-base`), as the text typed over it does. It was wrapped by
+    what its letters add up to, so a kerned one that fits its row broke a word early.
+143. **A character no font of the words' has is drawn in Chromium's** (`cosmic-text`, `gpui_renderer_wgpu`). On Linux it was
+    looked for in a list of families by its script, Noto's first, so Hebrew stood in another font than the web's wherever
+    both were installed. Chromium takes the generic family the stack ends in (`sans-serif`, `monospace`), then its standard
+    font, then the first font fontconfig has for the page's language, and so does this, read on a thread of its own.
+147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
+    U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
+    room is taken back from what follows, and the mark takes no letter spacing.
+148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
+    so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
+    view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
+    it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
+    and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
 
 ### What the patches don't do yet
 
@@ -656,6 +677,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 - Under a paint turn, hitboxes aren't turned, so what is turned should hear no pointer (the kit prepaints it under
   an empty content mask); canvas paths and surfaces aren't turned, and an emoji or an image keeps its own way up
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
+- gpui-base's rich text (`TextView`, its `InlineFlow`), which the app draws none of, still places and wraps a line that
+  holds inline code or a picture as before patches 1 and 3 set plain text as Chromium does: three of its tests hold the
+  two equal, and `tests/run.py` names them.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
 

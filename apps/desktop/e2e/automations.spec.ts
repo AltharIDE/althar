@@ -7,12 +7,13 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
 import { openFirstProject, say } from './driver/flows'
+import { inFront } from './driver/frame'
 
 /*
  * Automations (ADR-061), the person's way through: asking the coordinator
  * for one, which proposes it on a card; turning it on there; finding it on
  * the project's Automations view, and on its own page, with its limits and
- * its runs; making one by hand; running it now, its run on its page until
+ * its runs; making one by hand, on an event and back on a schedule; running it now, its run on its page until
  * it made something, and its task opened from there; and pausing it. The
  * screenshots are this change's own evidence (test-results/automations-*.png).
  */
@@ -23,6 +24,7 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
   const page = app.window
   try {
     await openFirstProject(app, repository(home))
+    inFront(app)
     await say(page, 'Every Friday at 16:00, write release notes from what merged this week. [coordinator:automate]')
 
     // Proposed on a card, off until the person turns it on.
@@ -65,6 +67,31 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
     // Turned on, it is made, and its own page opens.
     await page.getByPlaceholder('Name it').fill('Changelog')
     await page.getByPlaceholder('What should each run do?').fill('Write the changelog from what merged. [lead:finish] [lead:terse]')
+
+    // As something happens: what starts it, then which of its events, a label beside the one that asks for it, and only
+    // if its title reads as a pattern. Half written, none of it is made; and back on a schedule, it is as it was.
+    const pick = async (button: string, choice: string) => {
+      await page.getByRole('button', { name: button, exact: true }).click()
+      await page.getByRole('menuitemradio', { name: choice, exact: true }).click()
+    }
+    await pick('On a schedule', 'An issue')
+    await pick('opens', 'gets a label')
+    await expect(page.getByRole('textbox', { name: 'Label' })).toBeFocused()
+    await page.getByRole('button', { name: 'Turn on' }).click()
+    await expect(page.getByText('Name a label first')).toBeVisible()
+    await page.getByRole('textbox', { name: 'Label' }).fill('bug')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Add a filter' }).click()
+    await expect(page.getByRole('textbox', { name: 'Title' })).toBeFocused()
+    await page.keyboard.type('fix(')
+    await page.getByRole('combobox', { name: 'How Title is compared' }).click()
+    await page.getByRole('option', { name: 'matches regex' }).click()
+    await expect(page.getByText('This isn’t a valid regex')).toBeVisible()
+    await page.screenshot({ path: 'test-results/automations-5-event.png', animations: 'disabled' })
+    await page.getByRole('button', { name: 'Remove the Title filter' }).click()
+    await pick('An issue', 'On a schedule')
+    await expect(page.getByRole('button', { name: 'Every weekday at 9:00' })).toBeVisible()
+    await expect(page.getByText('Only if')).toHaveCount(0)
     await page.getByRole('button', { name: 'Turn on' }).click()
     const runNow = page.getByRole('button', { name: 'Run now' })
     await expect(runNow).toBeVisible()

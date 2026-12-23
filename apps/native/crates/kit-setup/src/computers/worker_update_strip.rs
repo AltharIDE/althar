@@ -125,6 +125,7 @@ impl RenderOnce for WorkerUpdateStrip {
                 text.child(
                     el(&STYLES, "updateLine")
                         .tag("span")
+                        .attr("title", fleet.line.clone())
                         .text(fleet.line.clone()),
                 )
             });

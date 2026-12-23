@@ -11,10 +11,10 @@ use gpui::{
 };
 use gpui::{
     HighlightStyle, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, LayoutId,
-    LineFragment, LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    ParentElement as _, Path, Pixels, Point, Position, ShapedLine, SharedString, Size,
-    StrikethroughStyle, Style, Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent,
-    TouchPhase, UnderlineStyle, Window, fill, point, px, relative, size,
+    LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Path,
+    Pixels, Point, Position, ShapedLine, SharedString, Size, StrikethroughStyle, Style,
+    Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent, TouchPhase, UnderlineStyle, Window,
+    fill, point, px, relative, size,
 };
 use ropey::Rope;
 use smallvec::SmallVec;
@@ -2142,7 +2142,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         cx: &mut gpui::Context<InputBaseState<M>>,
     ) -> Pixels {
         for _ in 0..2 {
-            let room = if state.beside_scrollbar { taken } else { px(0.) };
+            let room = if state.beside_scrollbar {
+                taken
+            } else {
+                px(0.)
+            };
             let wrap_width = Self::wrap_width(state, text_width - room);
             if measures || (state.last_layout.as_ref()).is_none_or(|l| l.wrap_width != wrap_width) {
                 state.display_map.on_layout_changed(wrap_width, cx);
@@ -2153,7 +2157,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             }
             state.beside_scrollbar = over;
         }
-        if state.beside_scrollbar { taken } else { px(0.) }
+        if state.beside_scrollbar {
+            taken
+        } else {
+            px(0.)
+        }
     }
 
     /// Layout shaped lines for whitespace indicators (space and tab).
@@ -3412,22 +3420,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             let mut placeholder_lines = SmallVec::new();
             let mut line_has_background = false;
 
-            let font = window.text_style().font();
             for (line, line_runs) in placeholder_line_runs(&placeholder_text, runs) {
-                // It wraps as the text typed over it will.
-                let breaks: Vec<usize> = match last_layout.wrap_width {
-                    Some(width) => window
-                        .text_system()
-                        .line_wrapper(font.clone(), font_size)
-                        .wrap_line(
-                            &[LineFragment::text(line)],
-                            width,
-                            gpui::IndentAdjustment::NoIndent,
-                        )
-                        .map(|boundary| boundary.ix)
-                        .collect(),
-                    None => Vec::new(),
-                };
+                // It wraps as the text typed over it will: where its words are as wide as they are
+                // drawn, kerned, not as their letters add up to.
+                let breaks =
+                    placeholder_breaks(line, &line_runs, font_size, last_layout.wrap_width, window);
                 let starts = std::iter::once(0).chain(breaks.iter().copied());
                 let ends = breaks.iter().copied().chain([line.len()]);
                 for row in starts.zip(ends).map(|(start, end)| start..end) {
@@ -4184,7 +4181,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
                         let fits = state.mode.max_rows() as f64;
-                        Self::wrap_beside_scrollbar(state, width - reserved, fits, (true, taken), cx);
+                        Self::wrap_beside_scrollbar(
+                            state,
+                            width - reserved,
+                            fits,
+                            (true, taken),
+                            cx,
+                        );
                         state.mode.update_auto_grow(&state.display_map);
                     }
                     state.mode.max_rows().min(state.mode.rows())
@@ -5421,6 +5424,34 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
     }
 }
 
+/// Where a line of the placeholder wraps, in a row `wrap_width` wide.
+fn placeholder_breaks(
+    line: &str,
+    runs: &[TextRun],
+    font_size: Pixels,
+    wrap_width: Option<Pixels>,
+    window: &Window,
+) -> Vec<usize> {
+    let Some(width) = wrap_width else {
+        return Vec::new();
+    };
+    let shaped = window.text_system().shape_text(
+        line.to_string().into(),
+        font_size,
+        runs,
+        Some(width),
+        None,
+    );
+    let Some(wrapped) = shaped.ok().and_then(|lines| lines.into_iter().next()) else {
+        return Vec::new();
+    };
+    wrapped
+        .wrap_boundaries()
+        .iter()
+        .map(|at| wrapped.unwrapped_layout.runs[at.run_ix].glyphs[at.glyph_ix].index)
+        .collect()
+}
+
 /// Split placeholder text into display lines and trim runs to each line.
 fn placeholder_line_runs<'a>(
     display_text: &'a str,
@@ -6254,8 +6285,18 @@ mod tests {
             let state = editor.read(cx);
             for row in 0..3 {
                 let band = state.row_bounds(row).unwrap().scale(window.scale_factor());
+                // A fill starts and ends on whole device pixels, each edge on the nearest.
+                let covers = |bounds: &Bounds<gpui::ScaledPixels>| {
+                    let near = |at: gpui::ScaledPixels, edge: gpui::ScaledPixels| {
+                        (at.0 - edge.0).abs() <= 0.5
+                    };
+                    near(bounds.top(), band.top())
+                        && near(bounds.bottom(), band.bottom())
+                        && bounds.left().0 <= band.left().0 + 0.5
+                        && bounds.right().0 >= band.right().0 - 0.5
+                };
                 assert!(
-                    painted.iter().any(|bounds| bounds.intersect(&band) == band),
+                    painted.iter().any(covers),
                     "row {row}: no red background over {band:?} in {painted:?}"
                 );
             }
@@ -10616,6 +10657,43 @@ mod tests {
             offset += run.len;
         }
         assert_eq!(offset, display_text.len());
+    }
+
+    /// A placeholder as wide as its row stays on it, in a font whose words are narrower than their letters add up to.
+    #[test]
+    fn a_placeholder_wraps_by_its_words_as_drawn() {
+        use crate::text::inline::test_fonts::{BODY, WideMonoTextSystem, with_kerning};
+        use gpui::{AbsoluteLength, Empty, TestApp};
+        use std::sync::Arc;
+
+        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+        let mut window = app.open_window(|_, _| Empty);
+        let font_size = px(10.);
+        let style = TextStyle {
+            font_family: BODY.into(),
+            font_size: AbsoluteLength::Pixels(font_size),
+            ..Default::default()
+        };
+        let line = "How you like agents to work and talk with you: the language to write in";
+        with_kerning(60., || {
+            window.update(|_, window, _| {
+                let runs = [style.to_run(line.len())];
+                let shape = |words: &'static str| {
+                    let runs = [style.to_run(words.len())];
+                    let system = window.text_system();
+                    system.shape_line(words.into(), font_size, &runs, None)
+                };
+                let whole = shape(line).width();
+                let letters: Pixels = (line.char_indices())
+                    .map(|(at, letter)| shape(&line[at..at + letter.len_utf8()]).width())
+                    .sum();
+                assert!(whole + px(10.) < letters, "{whole:?} of {letters:?}");
+                let breaks =
+                    |width| placeholder_breaks(line, &runs, font_size, Some(width), window);
+                assert!(breaks(whole + px(1.)).is_empty());
+                assert_eq!(breaks(whole - px(10.)), [line.rfind("in").unwrap()]);
+            });
+        });
     }
 
     #[test]

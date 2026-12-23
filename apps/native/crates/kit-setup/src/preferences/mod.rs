@@ -21,7 +21,7 @@ pub use sections::{
 };
 pub use settings::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
-    NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,
+    NotificationSound, NotificationWords, NotifyChoices, NotifyPermission, Toggle, UsageData,
 };
 
 /// `Preferences.module.css`.

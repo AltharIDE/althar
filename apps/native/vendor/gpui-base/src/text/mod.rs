@@ -6,7 +6,7 @@ pub mod editor_host;
 mod editor_seam;
 mod format;
 mod hit_test;
-mod inline;
+pub(crate) mod inline;
 mod inline_element;
 mod inline_flow;
 mod inline_object;

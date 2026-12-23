@@ -1130,6 +1130,8 @@ struct Look {
     opacity: f32,
     /// How much of black is washed over it, for a `brightness()` that darkens it.
     dim: f32,
+    /// How much of its colour is left, for a `saturate()` or a `grayscale()`.
+    saturation: f32,
     scale: f32,
     /// `scaleX()`: the share of its width it is drawn at.
     across: f32,
@@ -1194,6 +1196,7 @@ impl Look {
             shadows: css.shadows.clone().map(Shadows),
             opacity: css.opacity.unwrap_or(1.),
             dim: 1. - css.extra.brightness.unwrap_or(1.),
+            saturation: css.extra.saturation.unwrap_or(1.),
             scale: transform.map_or(1., |transform| transform.scale) * css.scale.unwrap_or(1.),
             across: transform.map_or(1., |transform| transform.across),
             dx: moved(
@@ -1258,6 +1261,9 @@ impl Look {
     /// Whether it is a stacking context for how it is drawn. A transition of its colours alone, running or just
     /// ended, makes none, as it makes none in CSS.
     fn stacks_apart(&self) -> bool {
+        if self.dim > 0. || self.saturation < 1. {
+            return true;
+        }
         let moves = self.moves();
         crate::observe::Moves {
             ran: false,
@@ -1295,6 +1301,7 @@ impl Look {
             },
             opacity: motion::mix(self.opacity, to.opacity, progress),
             dim: motion::mix(self.dim, to.dim, progress),
+            saturation: motion::mix(self.saturation, to.saturation, progress),
             scale: motion::mix(self.scale, to.scale, progress),
             across: motion::mix(self.across, to.across, progress),
             dx: motion::mix(self.dx, to.dx, progress),
@@ -1328,6 +1335,7 @@ struct Declared {
     border: Vec<bool>,
     shadows: Vec<bool>,
     opacity: Vec<bool>,
+    filter: Vec<bool>,
     scale: Vec<bool>,
     moved: Vec<bool>,
     slide: Vec<bool>,
@@ -1343,6 +1351,7 @@ impl Declared {
             border: set(|css| css.border_colour.is_some()),
             shadows: set(|css| css.shadows.is_some()),
             opacity: set(|css| css.opacity.is_some()),
+            filter: set(|css| css.extra.brightness.is_some() || css.extra.saturation.is_some()),
             scale: set(|css| css.extra.transform.is_some() || css.scale.is_some()),
             moved: set(|css| {
                 css.extra.transform.is_some()
@@ -1403,6 +1412,9 @@ fn sample(
     property(&declared.opacity, |look, at| {
         look.opacity = at.opacity.clamp(0., 1.)
     });
+    property(&declared.filter, |look, at| {
+        (look.dim, look.saturation) = (at.dim, at.saturation)
+    });
     property(&declared.scale, |look, at| {
         (look.scale, look.across) = (at.scale, at.across)
     });
@@ -1436,6 +1448,7 @@ impl SceneMotion {
             &declared.colour,
             &declared.border,
             &declared.shadows,
+            &declared.filter,
         ];
         let frames: Vec<(f32, Look)> = (frames.iter())
             .map(|(offset, css)| (*offset, Look::of(css, em)))
@@ -2235,6 +2248,9 @@ impl Build {
         }
         if let Some((id, policy)) = eased("css-filter", &["filter"]) {
             look.dim = ease(ran, id, look.dim, policy, window, cx);
+        }
+        if let Some((id, policy)) = eased("css-saturation", &["filter"]) {
+            look.saturation = ease(ran, id, look.saturation, policy, window, cx);
         }
         if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
             look.scale = ease(ran, id, look.scale, policy, window, cx);
@@ -3792,6 +3808,15 @@ impl Build {
             .into_any_element(),
             None => element,
         };
+        // `filter: saturate()`: less of the colour of all it paints.
+        let element = match look.saturation {
+            1. => element,
+            saturation => Drained {
+                child: element,
+                saturation,
+            }
+            .into_any_element(),
+        };
         // `background-clip: text`: its words are filled with its background's colours.
         let element = match layers.filter(|_| filling) {
             Some(layers) => Filled {
@@ -4068,6 +4093,60 @@ impl Element for Filled {
             }
             None => self.child.paint(window, cx),
         }
+    }
+}
+
+/// `child` with `saturation` of the colour of what it paints left, as `filter: saturate()` leaves it.
+struct Drained {
+    child: AnyElement,
+    saturation: f32,
+}
+
+impl Element for Drained {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_paint_saturation(self.saturation, |window| self.child.paint(window, cx));
     }
 }
 
@@ -4904,6 +4983,7 @@ mod tests {
             shadows: None,
             opacity: 1.,
             dim: 0.,
+            saturation: 1.,
             scale: 1.,
             across: 1.,
             dx: 0.,
@@ -4932,6 +5012,7 @@ mod tests {
             border: vec![false; 2],
             shadows: vec![false; 2],
             opacity: vec![true, true],
+            filter: vec![false; 2],
             scale: vec![false; 2],
             moved: vec![true, false],
             slide: vec![false; 2],
@@ -6251,12 +6332,10 @@ mod tests {
     #[test]
     fn takes_its_parents_corners_and_darkens_in_its_own() {
         let mut app = app();
-        let cx = app.add_empty_window();
-        cx.draw(
-            gpui_kit::point(px(0.), px(0.)),
-            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
-            |_, _| {
-                div().child(
+        let cx = open(&mut app, move |_, _| {
+            El::new()
+                .style("width", "100px")
+                .child(
                     El::new().style("border-radius", "8px").child(
                         El::new()
                             .style("border-radius", "inherit")
@@ -6265,8 +6344,9 @@ mod tests {
                             .style("background", "red"),
                     ),
                 )
-            },
-        );
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
         let rounded = |ink: Hsla| {
             quads.iter().any(|quad| {
@@ -6275,6 +6355,42 @@ mod tests {
         };
         assert!(rounded(gpui_kit::hsla(0., 1., 0.5, 1.)), "the box");
         assert!(rounded(gpui_kit::black().opacity(0.25)), "the wash over it");
+    }
+
+    /// `filter: saturate()` takes of the colour of all it holds, one in another of what is left, and nothing beside it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_it_holds_has_the_colour_its_filter_leaves() {
+        let mut app = app();
+        let red = || {
+            El::new()
+                .style("width", "100px")
+                .style("height", "20px")
+                .style("background", "rgb(255, 0, 0)")
+        };
+        let cx = open(&mut app, move |_, _| {
+            El::new()
+                .child(
+                    El::new()
+                        .style("filter", "saturate(0.6)")
+                        .child(red())
+                        .child(El::new().style("filter", "grayscale(1)").child(red())),
+                )
+                .child(red())
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn: Vec<[u32; 3]> = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .filter_map(|quad| quad.background.as_solid())
+                .map(|colour| {
+                    let gpui_kit::Rgba { r, g, b, .. } = colour.to_rgb();
+                    [r, g, b].map(|channel| (channel * 255.).round() as u32)
+                })
+                .collect()
+        });
+        // As Chromium draws them.
+        assert_eq!(drawn, [[175, 22, 22], [54, 54, 54], [255, 0, 0]]);
     }
 
     /// A span that says `opacity` fades its own words, and a span inside it is faded by both, as Chromium paints
