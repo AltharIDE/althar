@@ -45,6 +45,11 @@ pub(crate) use window::*;
 
 pub use platform::MacPlatform;
 
+/// The box a question is asked in, for a test to read without showing it.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use window::alert_of;
+
 trait BoolExt {
     fn to_objc(self) -> Bool;
 }
