@@ -875,6 +875,7 @@ fn open_on(
         })
     };
     let (shown, owner) = (pane.downgrade(), owner.to_owned());
+    let closes = (core.beside.as_ref()).map_or(0, |beside| beside.closes(&owner));
     cx.spawn(async move |cx: &mut AsyncApp| {
         // The engine's download, said as it comes: off the window's thread, its progress heard on it.
         let (tell, told) = async_channel::unbounded::<f32>();
@@ -889,7 +890,7 @@ fn open_on(
                 })
             };
             cef.and_then(|()| match &core.beside {
-                Some(beside) => beside.person_open(&owner, &url).map(|_| ()),
+                Some(beside) => (beside.person_open_after(&owner, &url, closes)).map(|_| ()),
                 None => Err("Althar's in-page driver is missing from this build".into()),
             })
         });

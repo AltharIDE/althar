@@ -71,6 +71,12 @@ pub trait Styled: Sized {
         self
     }
 
+    /// What it keeps clear at its top as it scrolls what the focus reaches into view (`scroll-padding-top`).
+    fn scroll_padding_top(mut self, clear: impl Into<AbsoluteLength>) -> Self {
+        self.style().scroll_padding.top = Some(clear.into());
+        self
+    }
+
     /// Sets the whitespace of the element to `normal`.
     /// [Docs](https://tailwindcss.com/docs/whitespace#normal)
     fn whitespace_normal(mut self) -> Self {
