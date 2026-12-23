@@ -58,6 +58,17 @@ impl<'a> Props<'a> {
         self
     }
 
+    /// What a story's own component rendered at first, for a builder that draws it again as its state changes.
+    #[cfg(all(
+        feature = "board",
+        feature = "composer",
+        feature = "outputs",
+        feature = "thread"
+    ))]
+    pub fn renders(&self) -> Option<&'a Value> {
+        self.renders
+    }
+
     /// The props a story's own component first gave the `module` it renders: what its builder keeps of it.
     #[cfg(any(feature = "screens", all(feature = "thread", feature = "composer")))]
     pub fn rendered(&self, module: &str) -> Option<&'a Value> {

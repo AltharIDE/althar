@@ -16,6 +16,7 @@ use althar_kit::{
     },
     css::{El, Module, el},
     foundations::{Icon, IconName},
+    observe::{self, ObservePart as _},
     primitives::Pressable,
 };
 use althar_words::{types::CodeLinesText, words};
@@ -247,6 +248,8 @@ impl RenderOnce for CodeLines {
                 .track_scroll(&handle))
             // measured on the host itself, out of the tree selectors read (`.gap:first-child`)
             .finish(move |host| {
+                // `--box`, as the web's own observer sets it: the lines are as wide as their panel is made.
+                observe::say_sized();
                 host.child(
                     gpui_kit::canvas(
                         move |bounds, window, cx| {
@@ -263,6 +266,7 @@ impl RenderOnce for CodeLines {
                     .left_0()
                     .size_full(),
                 )
+                .part("lines")
                 .into_any_element()
             });
         let gap =
