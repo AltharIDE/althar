@@ -1432,6 +1432,7 @@ impl RenderOnce for Permissions {
             .style("padding-bottom", format!("{}px", peeks * 7));
         for k in (0..2).rev() {
             let mut peek = el(&STYLES, "peek")
+                .id(named(&id, format!("peek-{k}")))
                 .tag("i")
                 .attr("aria-hidden", "true")
                 .style("bottom", format!("{}px", peeks.saturating_sub(k + 1) * 7))
