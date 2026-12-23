@@ -120,6 +120,11 @@ A run's file pages move by up to 7 MB between two of one binary, with what of it
 binary not run for a while reads less by that. Read it once (`cat <binary> > /dev/null`) before each run to compare two;
 what is its own and what is shared come out the same to a megabyte or so.
 
+Drawing a frame's parts from the last one (GPUI patch 107) costs about 2 MB: on 23 December, one build held 260 MB with the
+model picker open over Settings, and 258 with nothing kept, one run each, 71 of its own in both. Against a build from before
+it, the window held 6 to 7 MB more in pages of the program's own code. That isn't attributed: some 150 other commits lie
+between the two.
+
 ## Frames while idle
 
 `bun run budget:frames` (`frames.ts`) holds the native app to what it may draw while nothing is asked of it: on Home, a
