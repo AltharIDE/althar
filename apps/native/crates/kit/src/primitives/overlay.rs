@@ -651,7 +651,9 @@ impl Element for Anchored {
         let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
-            window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
+            window.with_paint_corner(placed.rect.bounds().origin, |window| {
+                window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
+            })
         });
     }
 }
