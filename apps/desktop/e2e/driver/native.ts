@@ -475,10 +475,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return theirs
     }
     /** Puts words in the field that has the keys, a new line as one, not as the Enter that sends. */
-    const typing = async (words: string) => {
+    /** Puts words where the caret is, a line at a time, each whole, as a page's `fill` does. */
+    const putting = async (words: string) => {
       for (const [index, line] of words.split('\n').entries()) {
         if (index > 0) await ask('key shift-enter')
-        if (line !== '') await ask(`type ${JSON.stringify(line)}`)
+        if (line !== '') await ask(`insert ${JSON.stringify(line)}`)
       }
     }
     /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
@@ -690,7 +691,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         fill: async (words) => {
           await focus()
           await ask(`key ${keystroke('ControlOrMeta+a')}`)
-          await (words === '' ? ask('key backspace') : typing(words))
+          await (words === '' ? ask('key backspace') : putting(words))
         },
         press: async (chord) => {
           await focus()
