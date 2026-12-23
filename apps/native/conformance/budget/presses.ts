@@ -5,12 +5,13 @@
  * cards as the pointer goes over them. Reported beside each other before and after a change, never held to a limit: the
  * specs hold the press (`modelBrowser.spec.ts`).
  *
- *   bun conformance/budget/presses.ts [--only picker,home,thread,board] [--window 1180x900] [--out <dir>] [--app <program>]
+ *   bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board] [--window 1180x900] [--out <dir>] [--app <program>]
  *
  * On the scenarios' seeded profiles (seed.ts), with the app's build of its driver's hooks. A frame's time is the app's own
  * (`GPUI_MEASUREMENTS`), read from its log. Written to out/budget/presses.json and printed as a table.
  */
 
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -24,7 +25,7 @@ import { scenarioNamed } from './scenarios'
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
   options: {
-    only: { type: 'string', default: 'picker,home,thread,board' },
+    only: { type: 'string', default: 'picker,pointer,home,thread,board' },
     window: { type: 'string', default: '1180x900' },
     out: { type: 'string' },
     app: { type: 'string' },
@@ -99,6 +100,12 @@ const on = async (scenario: string, take: (app: NativeDriver, tools: ReturnType<
     await app.close()
   }
 }
+
+/** The app's window on the display. */
+const xWindow = (app: NativeDriver) =>
+  execFileSync('xdotool', ['search', '--onlyvisible', '--pid', String(app.root())], { encoding: 'utf8', env: process.env })
+    .trim()
+    .split('\n')[0]
 
 const toolsOf = (app: NativeDriver, log: string) => {
   const drawnSince = (from: number) =>
@@ -184,7 +191,7 @@ const loaded = async (act: () => Promise<void>) => {
 try {
   mkdirSync(out, { recursive: true })
   if (!existsSync(command[0] ?? '')) throw new Error(`No native app at ${command[0]}`)
-  if (only.includes('picker'))
+  for (const by of ['picker', 'pointer'].filter((one) => only.includes(one)))
     await on('ten-tasks', async (app, { row, found, click, middle }) => {
       await app.ask('open settings tasks')
       await sleep(1000)
@@ -217,8 +224,46 @@ try {
         }
         return took
       }
-      await row('Model picker over Settings, pressed', press(20))
-      await loaded(() => row('The same, every core busy', press(20)))
+      if (by === 'picker') {
+        await row('Model picker over Settings, pressed', press(20))
+        await loaded(() => row('The same, every core busy', press(20)))
+        return
+      }
+      // By the pointer itself: the driver draws five frames of its own, each whole, for every press it makes. Its clock
+      // starts as a press is asked for, of nothing here, and what goes by before the button is pressed is taken off.
+      const real = (times: number) => async () => {
+        const pointer = Bun.spawn(['xdotool', '-'], { stdin: 'pipe', env: { ...process.env } })
+        const xdo = (line: string) => {
+          pointer.stdin.write(`${line}\n`)
+          pointer.stdin.flush()
+        }
+        const took: number[] = []
+        xdo(`windowmove ${xWindow(app)} 0 0`)
+        await sleep(300)
+        for (let i = 0; i < times; i++) {
+          const [now] = await found(new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
+          if (now === undefined) break
+          await app.ask(`timed ${name}`)
+          xdo(`mousemove ${middle(now)}`)
+          await sleep(600)
+          const asked = performance.now()
+          await app.ask('click "nothing by this name"').catch(() => undefined)
+          await sleep(200)
+          const pressed = performance.now()
+          xdo('click 1')
+          let ms: unknown = null
+          for (let tries = 0; ms === null && tries < 50; tries++) {
+            await sleep(100)
+            ms = (await app.ask('took')).ms
+          }
+          if (ms === null) throw new Error('A press of the pointer changed nothing')
+          took.push(Number(ms) - (pressed - asked))
+        }
+        pointer.kill()
+        return took
+      }
+      await row('Model picker, pressed by the pointer itself', real(12))
+      await loaded(() => row('The same, every core busy', real(12)))
       await row('The pointer over its rows', async () => {
         for (let i = 0; i < 60; i++) {
           await app.ask(`move ${first.bounds.x - 200} ${300 + (i % 12) * 34}`)
