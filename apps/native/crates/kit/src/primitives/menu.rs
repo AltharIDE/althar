@@ -581,7 +581,8 @@ impl RenderOnce for Menu {
     }
 }
 
-/// The highlighted item's description, at the foot of a menu of one-line rows: drawn after the items, which say it.
+/// The highlighted item's description, at the foot of a menu of one-line rows: drawn after the items, which say it. Not
+/// as the menu goes, when it is gone from the page's at once.
 #[derive(IntoElement)]
 struct Said;
 
@@ -594,7 +595,7 @@ impl RenderOnce for Said {
             .entries
             .borrow()
             .iter()
-            .find(|entry| entry.focus.is_focused(window))
+            .find(|entry| !menu.closing && entry.focus.is_focused(window))
             .and_then(|entry| entry.description.clone());
         match said {
             None => div().into_any_element(),

@@ -1212,6 +1212,28 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
     web.stop();
 }
 
+/// Says how each page's process of this computer stands, and what the system does with one that crashes: a page that
+/// isn't said to be gone in time may be held by what takes its dump.
+#[cfg(target_os = "linux")]
+fn say_renderers() {
+    let core = std::fs::read_to_string("/proc/sys/kernel/core_pattern").unwrap_or_default();
+    eprintln!("a crash goes to: {}", core.trim());
+    for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let read = |file: &str| std::fs::read(process.path().join(file)).unwrap_or_default();
+        let command = String::from_utf8_lossy(&read("cmdline")).replace('\0', " ");
+        if command.contains("--type=renderer") {
+            let status = String::from_utf8_lossy(&read("status")).into_owned();
+            let held = (status.lines())
+                .filter(|line| line.starts_with("State:") || line.starts_with("CoreDumping:"));
+            eprintln!(
+                "a renderer, {}: {}",
+                process.file_name().to_string_lossy(),
+                held.collect::<Vec<_>>().join(", ")
+            );
+        }
+    }
+}
+
 /// A server of the test's own on this computer, answering every request with `body`. Each connection is answered on a
 /// thread of its own: Chromium opens connections it sends nothing on, and one of those mustn't hold the next up.
 fn serve(body: &'static str) -> String {
@@ -4299,7 +4321,13 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     // Its renderer dies: said, until it is loaded again.
     let page = beside.page_of(owner).unwrap();
     let devtools = web.devtools(page).unwrap();
-    std::thread::spawn(move || devtools.call("Page.crash", json!({}), Duration::from_secs(1)));
+    std::thread::spawn(move || {
+        let answer = devtools.call("Page.crash", json!({}), Duration::from_secs(1));
+        eprintln!("asked to crash: {answer:?}");
+        std::thread::sleep(Duration::from_secs(10));
+        #[cfg(target_os = "linux")]
+        say_renderers();
+    });
     until("the page gone", &|state| {
         state.line == Some(Line::Gone) && !state.loading
     });

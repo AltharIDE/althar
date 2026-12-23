@@ -258,12 +258,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const engines = process.env.ALTHAR_NATIVE_WEB
   if (engines !== undefined) {
     // Without its helper beside it the app draws no page, and a spec of one only waits for it.
-    if (!existsSync(join(dirname(program(options.build)), 'althar-web-helper')))
+    if (!existsSync(join(dirname(program(options.build)), PIPED ? 'althar-web-helper.exe' : 'althar-web-helper')))
       throw new Error('No althar-web-helper beside the native app, so no page draws: cargo build --release -p althar-web-helper')
     const web = join(home, 'profile', 'web')
     mkdirSync(web, { recursive: true })
     for (const name of readdirSync(engines))
-      if (name.startsWith('cef-') && !existsSync(join(web, name))) symlinkSync(join(engines, name), join(web, name))
+      if (/^cef-.*(?<!\.lock)$/.test(name) && !existsSync(join(web, name)))
+        symlinkSync(join(engines, name), join(web, name), PIPED ? 'junction' : undefined)
   }
   const kept = { ...env }
   /** Starts the app on the home, until its first screen shows. */
