@@ -78,7 +78,7 @@ export const storeFacts = (profile: string): Pick<RuntimeFacts, 'migrations' | '
 }
 
 /** Each agent Althar knows, by its CLI's version and its adapter's; whether it is signed in is unknown without the runtime. */
-const agentFacts = async (): Promise<ReadonlyArray<AgentFacts>> => {
+export const agentFacts = async (): Promise<ReadonlyArray<AgentFacts>> => {
   // Loaded only when a report needs it, so the main process doesn't carry the agents' code from the start.
   const { agents, agentVersion } = await import('@althar/provider-adapters')
   const { Effect } = await import('effect')
