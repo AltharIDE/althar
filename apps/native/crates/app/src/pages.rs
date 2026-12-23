@@ -132,7 +132,7 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         // A Linux desktop's proxy script is run here, for the app's own requests too.
         let runs = web.clone();
         net::run_scripts_by(move |script, address| althar_web::pac::run(&runs, script, address));
-        web.through(net::ways_for);
+        web.through(net::ways_for, net::over_tls);
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }

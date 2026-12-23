@@ -347,6 +347,7 @@ impl Services {
             preferences: preferences.clone(),
             install_id: Arc::new(move || install_id.clone()),
             logs: options.logs.clone(),
+            agents: Some(crate::resources::or_built("runtime/agents.js")),
             ask_runtime: {
                 let ask = ask.clone();
                 Arc::new(move |thread_id| {
