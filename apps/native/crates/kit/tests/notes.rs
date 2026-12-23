@@ -52,6 +52,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/observe.rs", "BY_SCRIPT", Observed),
     ("kit/src/observe.rs", "COPY", Observed),
     ("kit/src/observe.rs", "DOM_STACK", Observed),
+    ("kit/src/observe.rs", "ENDLESS", Observed),
     ("kit/src/observe.rs", "FRAMES", Observed),
     ("kit/src/observe.rs", "GLIDE", Observed),
     ("kit/src/observe.rs", "LAST", Observed),
