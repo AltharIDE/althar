@@ -299,6 +299,8 @@ pub struct TaskScreen {
     /// Hears of a message found by a search, for one of its own while it shows.
     _wanted: Hears,
     reads_files: ReadsFiles,
+    /// Its window is parked behind another: hidden, though nothing in it changed place.
+    parked: bool,
     earlier: Earlier,
     at_top: bool,
     beside: Option<AnyView>,
@@ -570,6 +572,7 @@ impl TaskScreen {
             origin: None,
             _wanted: wanted,
             reads_files: ReadsFiles::default(),
+            parked: false,
             earlier: Earlier::default(),
             at_top: false,
             beside: None,
@@ -619,7 +622,7 @@ impl TaskScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.connections.set_shown(shown);
-        if !shown {
+        if !shown && !self.parked {
             // Shown again, what it changed is read again: a commit made meanwhile with nothing to say so shows.
             self.reads_files = ReadsFiles::default();
         }
@@ -630,6 +633,12 @@ impl TaskScreen {
         self.hold();
         self.refresh(cx);
         cx.notify();
+    }
+
+    /// Its window is parked, or back. Said before what it shows is: back from there isn't shown again, as Electron's
+    /// hidden window keeps its page, so nothing is read, nor said to have failed, that the person didn't come for.
+    pub fn set_parked(&mut self, parked: bool) {
+        self.parked = parked;
     }
 
     /// What the screen holds while it shows: its thread, and, once it says whose it is, its project's open board, which
@@ -3103,6 +3112,9 @@ impl TaskScreen {
                 &self.scope,
             );
             self.editors = Some((task.clone(), editors));
+        }
+        if self.parked {
+            return;
         }
         let now = ReadsFiles {
             task: self.shown,

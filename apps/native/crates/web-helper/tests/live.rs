@@ -1972,7 +1972,9 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         assert!(Instant::now() < by, "its page stayed open");
         std::thread::sleep(Duration::from_millis(50));
     }
-    // And opens again with the next.
+    // Opened ahead of one that is coming, it draws in the page that is there.
+    diagrams.ready();
+    assert!(diagrams.is_open() && web.pages() == 1);
     assert!(diagrams.draw("graph LR\n  A --> B", &colours).is_ok());
     web.stop();
 }
