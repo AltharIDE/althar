@@ -20,7 +20,7 @@ use althar_kit::{
     },
     observe::{Observe as _, ObservePart as _},
     primitives::{
-        ActionButton, ActionTone, InLayer, Layer, OnEscape, WithOverlay, after_frame,
+        ActionButton, ActionTone, InLayer, Layer, OnEscape, Tabbing as _, WithOverlay, after_frame,
         current_layer, loop_tab,
     },
 };
@@ -747,15 +747,10 @@ impl Lightbox {
 
         let content = althar_kit::control::focus_handle(&child("content"), window, cx);
         let keys = {
-            let (content, go, zoom) = (content.clone(), go.clone(), zoom.clone());
+            let (go, zoom) = (go.clone(), zoom.clone());
             let kept_now = kept.clone();
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = &event.keystroke;
-                if key.key == "tab" {
-                    loop_tab(&content, key.modifiers.shift, window, cx);
-                    window.prevent_default();
-                    return;
-                }
                 if key.modifiers.platform || key.modifiers.control || key.modifiers.alt {
                     return;
                 }
@@ -789,6 +784,16 @@ impl Lightbox {
                 .role(Role::Dialog)
                 .aria_label(name.clone())
                 .track_focus(&content)
+                // Tab goes round inside it: heard before the window's own.
+                .on_tab(
+                    {
+                        let content = content.clone();
+                        move |back, window, cx| {
+                            loop_tab(&content, back, window, cx);
+                        }
+                    },
+                    cx,
+                )
                 .on_key_down(keys))
             // A modal dialog: the page under it is hidden from the tree, as Radix hides it on the web.
             .finish(|dialog| {
