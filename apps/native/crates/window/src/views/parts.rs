@@ -7,6 +7,8 @@
 //! - **Its view**, and any other entity it reads: by `notify`, seen by itself.
 //! - **The view models** ([`crate::model`]), which are shared by `Rc`: by [`moved`], which every one of them moves as it
 //!   says it changed. So a part is drawn again as any model says it did, whichever it reads.
+//! - **What streams on a thread**, an agent's words twenty times a second: by the entity it is told to
+//!   ([`Streams`](super::live::Streams)), which moves no other part.
 //! - **The kit's theme, the words' language, the text's size, motion**: by the whole window, which is drawn again whole.
 //! - **Anything else** has to be in its key, or to notify the view.
 //!
@@ -48,6 +50,11 @@ pub fn view<V: Render>(view: &Entity<V>) -> Kept<u64> {
     view.clone().kept_by(moved())
 }
 
+/// [`view`], and drawn again as `key`, what the view holding it hands it with no word to it, isn't what it was.
+pub fn view_by<V: Render, K: PartialEq + 'static>(view: &Entity<V>, key: K) -> Kept<(u64, K)> {
+    view.clone().kept_by((moved(), key))
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -61,6 +68,7 @@ mod tests {
 
     use super::{part, view};
     use crate::model::Scope;
+    use crate::views::live::Streams;
 
     type Drawn = Rc<RefCell<Vec<&'static str>>>;
 
@@ -213,5 +221,66 @@ mod tests {
         scope.changed();
         screen.update(cx, |_, cx| cx.notify());
         assert_eq!(since(&drawn, cx), ["bar", "page", "composer"]);
+    }
+
+    /// A thread in small: a header, and its conversation, which reads what streams.
+    struct Thread {
+        streams: Entity<Streams>,
+        drawn: Drawn,
+    }
+
+    impl Render for Thread {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Thread>) -> impl IntoElement {
+            self.drawn.borrow_mut().push("thread");
+            let conversation = part("conversation", cx, |this, _, cx| {
+                this.drawn.borrow_mut().push("conversation");
+                div().child(format!("{} words", this.streams.read(cx).moves()))
+            });
+            div().child("header").child(conversation)
+        }
+    }
+
+    struct Around {
+        thread: Entity<Thread>,
+        _observing: gpui_kit::Subscription,
+    }
+
+    impl Render for Around {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Around>) -> impl IntoElement {
+            div().child(view(&self.thread))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_word_an_agent_says_draws_the_conversation_alone(cx: &mut TestAppContext) {
+        let runtime = althar_store::testing::TestRuntime::new();
+        let (scope, changed) = Scope::counted(runtime.runtime());
+        let drawn = Drawn::default();
+        let told = drawn.clone();
+        let (scope, streams) = cx.update(|cx| Streams::of(scope, cx));
+        let (_around, cx) = cx.add_window_view(|_, cx| {
+            let thread = cx.new(|_| Thread {
+                streams,
+                drawn: told.clone(),
+            });
+            let observing = cx.observe(&thread, move |_, _, cx| {
+                told.borrow_mut().push("told");
+                cx.notify();
+            });
+            Around {
+                thread,
+                _observing: observing,
+            }
+        });
+        cx.run_until_parked();
+        drawn.borrow_mut().clear();
+        // Once for however many came before the next frame, and nothing that observes the thread hears of it.
+        scope.streamed();
+        scope.streamed();
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(std::mem::take(&mut *drawn.borrow_mut()), ["conversation"]);
+        assert_eq!(changed.get(), 0);
+        assert_eq!(stale(cx), None);
     }
 }

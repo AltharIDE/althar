@@ -127,6 +127,7 @@ use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
 use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
+use crate::shared::dictation::Voice;
 use crate::shared::models::browser::{Browse, ModelsBrowser};
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
 use crate::shared::models::view::worker_choice;
@@ -145,7 +146,7 @@ use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
-use crate::views::live::{Holds, Live, scope};
+use crate::views::live::{Holds, Live, Streams, scope};
 use crate::views::parts;
 use crate::views::{Goes, Going, taken};
 
@@ -195,7 +196,7 @@ struct MadeOf {
     head: *const ThreadSnapshot,
     items: *const Vec<ThreadItem>,
     /// Counts each word streamed or line printed, and each press shown.
-    heard: u64,
+    heard: (u64, u64),
     pending: bool,
     tick: i64,
 }
@@ -248,6 +249,10 @@ pub struct TaskScreen {
     made_of: Option<MadeOf>,
     /// Told how often anything it hears moved.
     heard: u64,
+    /// What streams on it, which it draws alone.
+    streams: Entity<Streams>,
+    /// Its composer's dictation: read there, each letter written would draw the thread too.
+    voice: Option<Voice>,
     parts: PartReads,
     /// The code its lead names, and the file open beside its thread.
     opened: ThreadHost,
@@ -372,6 +377,7 @@ impl TaskScreen {
     ) -> TaskScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        let (scope, streams) = Streams::of(scope, cx);
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
@@ -472,7 +478,10 @@ impl TaskScreen {
                 })
             });
         }
-        let model = composer.read(cx).model().clone();
+        let (model, voice) = {
+            let composer = composer.read(cx);
+            (composer.model().clone(), composer.voice().cloned())
+        };
         let blocks = Blocks::new();
         let me = cx.entity().downgrade();
         blocks
@@ -523,6 +532,7 @@ impl TaskScreen {
             saved,
             model,
             composer,
+            voice,
             thread: None,
             task: None,
             project: None,
@@ -535,6 +545,7 @@ impl TaskScreen {
             rounds: None,
             made_of: None,
             heard: 0,
+            streams,
             parts,
             opened,
             benches,
@@ -1260,7 +1271,7 @@ impl TaskScreen {
         let made_of = MadeOf {
             head: Rc::as_ptr(head),
             items: Rc::as_ptr(items),
-            heard: self.heard,
+            heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.conversation().pending(),
             tick: now.as_millisecond() / pace,
         };
@@ -1746,11 +1757,9 @@ impl TaskScreen {
             .blocks(&self.blocks, list)
             .selecting({
                 let model = self.model.clone();
-                quote_selected(
-                    &self.selection,
-                    self.composer.read(cx).voice(),
-                    move |words| model.composer().quote(words),
-                )
+                quote_selected(&self.selection, self.voice.as_ref(), move |words| {
+                    model.composer().quote(words)
+                })
             })
             .composer(parts::view(&self.composer));
         // Code opened since takes a canvas's place, as a canvas opened takes its.
@@ -3241,7 +3250,19 @@ impl Render for TaskScreen {
             self.outputs_words.update(cx, Selection::clear);
         }
         let face = match shown {
-            Face::Talk => self.conversation_face(&head, &items, now, window, cx),
+            // Apart from the bar, the foot and what is open over it, which what streams on the thread doesn't draw; but where a
+            // panel of its own goes over the board, drawn with it by what holds both.
+            Face::Talk if self.benches.over_a_board() => {
+                self.conversation_face(&head, &items, now, window, cx)
+            }
+            Face::Talk => parts::part("conversation", cx, |this, window, cx| {
+                let Some(head) = this.model.head() else {
+                    return div().into_any_element();
+                };
+                let items = this.model.items();
+                this.conversation_face(&head, &items, Timestamp::now(), window, cx)
+            })
+            .into_any_element(),
             Face::Out => {
                 let face = self.outputs_face(&head, &items, window, cx);
                 ThreadShellProvider::new(self.opened.shell(false), face).into_any_element()

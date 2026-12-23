@@ -43,6 +43,8 @@ pub struct Scope {
     changed: Rc<dyn Fn()>,
     /// Whether what changes on it concerns its own view alone ([`Scope::apart`]).
     apart: bool,
+    /// How what streams on a thread is told, where its view hears it apart ([`Scope::streaming_to`]).
+    streamed: Option<Rc<dyn Fn()>>,
 }
 
 impl Scope {
@@ -53,6 +55,7 @@ impl Scope {
             runtime,
             changed: Rc::new(changed),
             apart: false,
+            streamed: None,
         }
     }
 
@@ -61,6 +64,15 @@ impl Scope {
     pub fn apart(self) -> Scope {
         Scope {
             apart: true,
+            ..self
+        }
+    }
+
+    /// The same, with what streams on a thread, an agent's words and a command's output, told to `streamed` instead: twenty
+    /// times a second, for the thread alone to draw ([`Scope::streamed`]).
+    pub fn streaming_to(self, streamed: impl Fn() + 'static) -> Scope {
+        Scope {
+            streamed: Some(Rc::new(streamed)),
             ..self
         }
     }
@@ -98,6 +110,14 @@ impl Scope {
             MOVED.set(MOVED.get() + 1);
         }
         (self.changed)();
+    }
+
+    /// Tells what streams on a thread moved: to what hears it apart, where its view does, and else as any change.
+    pub fn streamed(&self) {
+        match &self.streamed {
+            Some(streamed) => streamed(),
+            None => self.changed(),
+        }
     }
 
     /// Runs `work` on the window's thread, until it ends or what it gives is dropped. It isn't run before this
