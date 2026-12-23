@@ -160,6 +160,11 @@ jobs:
         run: |
           echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # Nor on a Mac, whose runner starts at 1024 by 768.
+      - if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: swift .github/scripts/larger-display.swift
       # A window grows no larger than the screen on Windows, and a runner's starts smaller than the specs' windows.
       - if: runner.os == 'Windows'
         shell: pwsh
