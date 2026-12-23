@@ -547,6 +547,15 @@ impl Seat {
         Seat { above, told }
     }
 
+    /// What was drawn there last is put back as it `was`: what is beside it reads what it is all the same.
+    pub(crate) fn wears(&self, was: &Seat) {
+        if let (Some(now), Some(was)) = (&self.above, &was.above)
+            && let Some(worn) = was.tree.node(was.slot).worn.get()
+        {
+            (now.tree.node(now.slot).worn).get_or_init(|| worn.clone());
+        }
+    }
+
     /// Runs `draw` there, whatever is above it now.
     pub(crate) fn within<R>(&self, draw: impl FnOnce() -> R) -> R {
         if let Some(above) = &self.above {
@@ -7253,6 +7262,35 @@ mod tests {
             });
             let wide = |cx: &mut _, role| bounds_of(cx, role).size.width;
             assert_eq!(wide(cx, Role::Article), wide(cx, Role::Group), "{around}");
+        }
+    }
+
+    /// Two parts of a conversation, each a component's own, stand as far apart as the first's `data-rhythm` says.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_component_is_spaced_by_the_one_before_it() {
+        static TURN: Module = Module::new("thread/Turn/Turn.module.css");
+        #[derive(gpui_kit::IntoElement)]
+        struct Part(&'static str);
+        impl gpui_kit::RenderOnce for Part {
+            fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+                El::new()
+                    .attr("data-rhythm", self.0)
+                    .style("height", "20px")
+            }
+        }
+        for (first, apart) in [("fold", 12.), ("words", 14.)] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                el(&TURN, "turn")
+                    .on(div().id("turn").role(Role::Article))
+                    .observed()
+                    .element(Part(first))
+                    .element(Part("words"))
+                    .into_any_element()
+            });
+            let tall = f32::from(bounds_of(cx, Role::Article).size.height);
+            assert_eq!(tall, 40. + apart, "{first}");
         }
     }
 

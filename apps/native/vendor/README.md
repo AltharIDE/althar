@@ -527,6 +527,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     with the first frame that didn't make them: a round opened in a thread was closed again once it had been scrolled past,
     where the web keeps what it draws near the view. The list has the window keep the states a row used for as long as the
     row is in the overdraw; past it they go, as a page's do.
+119. **A Mac's files copied by their addresses are pasted** (`gpui_platform_macos`). Only the list of names a program gave
+    before each file was an item was read, which one that writes files by today's pasteboard doesn't give: they pasted as
+    nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
+124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
+    worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
 
 ### What the patches don't do yet
 
