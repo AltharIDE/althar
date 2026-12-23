@@ -515,7 +515,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     // Where each page showed is kept past the app: those it no longer has are forgotten.
     let beside = core.beside.clone();
     (view.read(cx).pages())
-        .keep_only(|owner| (beside.as_ref()).is_some_and(|beside| beside.page_of(owner).is_some()));
+        .keep_only(|owner| (beside.as_ref()).is_some_and(|beside| beside.has(owner)));
     cx.set_global(PageTabs {
         view: view.downgrade(),
         panes: HashMap::new(),
@@ -771,7 +771,10 @@ impl PageTabs {
             return Some(pane.clone());
         }
         let beside = CORE.get()?.beside.clone()?;
-        beside.page_of(owner)?;
+        // One asleep wakes as its tab is gone to.
+        if !beside.has(owner) {
+            return None;
+        }
         let kind = owner_of_str(owner)?.kind;
         let pages = tabs.pages(cx);
         let (closes, docks) = (pages.clone(), pages);
@@ -981,14 +984,28 @@ impl PageHost for Opening {
         let Some(view) = self.view.upgrade() else {
             return false;
         };
-        match beside.page_of(owner) {
-            Some(page) => {
-                view.read(cx).pages().place(owner, Where::Beside, None);
-                attach(&view, owner, Some(page), cx);
-                true
-            }
-            None => false,
+        if !beside.has(owner) {
+            return false;
         }
+        view.read(cx).pages().place(owner, Where::Beside, None);
+        match beside.page_of(owner) {
+            Some(page) => attach(&view, owner, Some(page), cx),
+            // Asleep, it wakes first, off the window's thread, as that may start the helper.
+            None => {
+                let (woken, owner) = (owner.to_owned(), owner.to_owned());
+                let waking = cx.background_executor().spawn(async move {
+                    beside.shown(&woken, true);
+                    beside.page_of(&woken)
+                });
+                cx.spawn(async move |cx: &mut AsyncApp| {
+                    if let Some(page) = waking.await {
+                        cx.update(|cx| attach(&view, &owner, Some(page), cx));
+                    }
+                })
+                .detach();
+            }
+        }
+        true
     }
 
     fn hide(&self, owner: &str, cx: &mut App) {
@@ -1422,6 +1439,34 @@ pub(crate) fn picked_as(picked: althar_web::picked::Picked) -> Picked {
         background: picked.background,
         page: (picked.page.width, picked.page.height),
     }
+}
+
+/// [`picked_as`] back: an element a comment kept, as the page's driver has one.
+pub(crate) fn picked_of(picked: Picked) -> althar_web::picked::Picked {
+    let (width, height) = picked.page;
+    althar_web::picked::Picked {
+        selector: picked.selector,
+        label: picked.label,
+        text: picked.text,
+        rect: althar_web::picked::BoxRect {
+            x: picked.rect.x,
+            y: picked.rect.y,
+            width: picked.rect.width,
+            height: picked.rect.height,
+        },
+        font: picked.font,
+        colour: picked.colour,
+        background: picked.background,
+        page: althar_web::picked::PageSize { width, height },
+    }
+}
+
+/// The size a page is laid out at, by its name; the panel's own for one it doesn't know.
+pub(crate) fn page_viewport(name: &str) -> althar_web::devices::Viewport {
+    use althar_web::devices::{VIEWPORTS, Viewport};
+    (VIEWPORTS.iter().copied())
+        .find(|one| one.as_str() == name)
+        .unwrap_or(Viewport::Fit)
 }
 
 fn rect(at: althar_web::picked::BoxRect) -> Rect {

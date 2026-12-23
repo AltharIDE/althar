@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use althar_web::commenting::{PagePin, Pinned, Pointed};
+use althar_web::picked::BoxRect;
 use althar_web_view::{PageComment, PageComments};
 use althar_window::shared::composer::comments::{CommentOn, Comments, GatheredComment, PageSpot};
 use althar_window::shared::composer::picked::Viewport;
 use gpui_kit::App;
 
-use crate::pages::{crop_of, picked_as};
+use crate::pages::{crop_of, page_viewport, picked_as, picked_of};
 
 /// Those of one conversation's draft.
 struct OfDraft {
@@ -46,6 +47,13 @@ impl PageComments for OfDraft {
                     n: at as u32 + 1,
                     selector: spot.picked.selector.clone(),
                     address: spot.address.clone(),
+                },
+                on: Pointed {
+                    picked: picked_of(spot.picked.clone()),
+                    at: BoxRect::default(),
+                    crop: None,
+                    address: spot.address.clone(),
+                    viewport: page_viewport(spot.viewport.as_str()),
                 },
             })
         });

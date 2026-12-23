@@ -301,6 +301,7 @@ impl Canvases {
         };
         let by = Instant::now() + Duration::from_millis(DRAW_TIME_MS);
         let (tell, heard) = mpsc::channel();
+        let web = self.web().clone();
         let page = self
             .open_at(
                 target,
@@ -308,7 +309,9 @@ impl Canvases {
                 (PAGE_WIDTH, PAGE_HEIGHT),
                 1.0,
                 move |event| {
-                    let _ = tell.send(event);
+                    if !web.dismisses(&event) {
+                        let _ = tell.send(event);
+                    }
                 },
                 |_| {},
             )
@@ -515,7 +518,11 @@ impl Drawing<'_> {
         while self.evaluate("[innerWidth, innerHeight, devicePixelRatio]".to_owned())? != resized {
             std::thread::sleep(Duration::from_millis(20));
         }
-        // And drawn so.
+        self.drawn()
+    }
+
+    /// Waits for the page to be drawn as it is now.
+    fn drawn(&self) -> Result<(), String> {
         self.evaluate(
             "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
                 .to_owned(),
@@ -575,7 +582,16 @@ impl Drawing<'_> {
                 let sizes = self.call("Page.getLayoutMetrics", json!({}))?;
                 let height = sizes["cssContentSize"]["height"].as_f64().unwrap_or(0.);
                 let height = page_shot_height(height);
-                self.viewport(PAGE_WIDTH, height, 1)?;
+                // Drawn whole, its view grows to hold it; what it is laid out in stays the window's height, or one as tall as
+                // the window would grow with it.
+                self.call(
+                    "Emulation.setDeviceMetricsOverride",
+                    json!({
+                        "width": PAGE_WIDTH, "height": PAGE_HEIGHT, "deviceScaleFactor": 1, "mobile": false,
+                    }),
+                )?;
+                (self.web).resize(self.devtools.page(), PAGE_WIDTH, height, 1.0);
+                self.drawn()?;
                 self.ready(0)?;
                 self.shot(PAGE_WIDTH, height, false)
             }

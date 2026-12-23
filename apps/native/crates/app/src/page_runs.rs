@@ -34,6 +34,7 @@ fn shows(state: Option<&PageState>) -> Shows<'_> {
             Some(Line::Failed { host }) => Some(host.as_str()),
             _ => None,
         }),
+        tunnelled: state.is_some_and(|state| state.preview_files.is_some()),
     }
 }
 
@@ -149,6 +150,7 @@ impl PageRuns {
     /// The pane, saying how its run stands, and going on to the run started again as the conversation hears of it.
     pub fn on(&self, pane: PagePane, cx: &mut Context<PagePane>) -> PagePane {
         let (over, offers, asks, hears) = (self.clone(), self.clone(), self.clone(), self.clone());
+        let again = self.again.clone();
         let hear = move |pane: &mut PagePane, cx: &mut Context<PagePane>| {
             let Some(shown) = hears.conversation.upgrade() else {
                 return;
@@ -174,6 +176,7 @@ impl PageRuns {
             None => {}
         }
         pane.overs(Rc::new(move |state, cx| over.over(state, cx)))
+            .says_address(Rc::new(move |state| again.at_worker(shows(Some(state)))))
             .on_ask_lead(AskLead {
                 offers: Rc::new(move |state, cx| offers.is_no_runs(state, cx)),
                 asks: Rc::new(move |host, _, cx| asks.asks_lead(host, cx)),
