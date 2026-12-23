@@ -13,9 +13,11 @@ use gpui_kit::{
 
 /// What a double-click on a bar does here, where the desktop says otherwise than maximizing the window. A Mac's own
 /// setting is asked as it happens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct BarDoubleClick {
     pub maximizes: bool,
+    /// Maximizes the window, or restores it, as the bar's own button does.
+    pub toggle: fn(&mut Window),
 }
 
 impl Global for BarDoubleClick {}
@@ -44,11 +46,12 @@ pub fn drags(
             } else if event.click_count == 2 {
                 if cfg!(target_os = "macos") {
                     window.titlebar_double_click();
-                } else if cx
-                    .try_global::<BarDoubleClick>()
-                    .is_none_or(|on| on.maximizes)
-                {
-                    window.zoom_window();
+                } else {
+                    match cx.try_global::<BarDoubleClick>().copied() {
+                        Some(on) if on.maximizes => (on.toggle)(window),
+                        Some(_) => {}
+                        None => window.zoom_window(),
+                    }
                 }
             } else {
                 pressed.set(true);

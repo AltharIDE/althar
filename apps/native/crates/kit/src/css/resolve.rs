@@ -787,6 +787,23 @@ mod tests {
         }
     }
 
+    /// One made on its own is the first or the last of its siblings where it says it stands among them, as a board's
+    /// lane is, whose last alone has a line at its end too; said nothing, it is an only child.
+    #[test]
+    fn one_made_alone_is_first_or_last_where_it_says_it_stands() {
+        static BOARD: Module = Module::new("board/Board/Board.module.css");
+        let lines = |unseen: (u16, u16)| {
+            let mut lane = node("section", &BOARD, &["column"]);
+            lane.unseen = unseen;
+            style_of(lane, &light())
+                .shadows
+                .as_ref()
+                .map_or(0, Vec::len)
+        };
+        assert_eq!([lines((0, 3)), lines((1, 2)), lines((3, 0))], [1, 1, 2]);
+        assert_eq!(lines((0, 0)), 2);
+    }
+
     #[test]
     fn resolves_a_module_through_the_tokens() {
         let media = light();
