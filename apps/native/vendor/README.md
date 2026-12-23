@@ -617,6 +617,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     Chromium puts its edges and its borders on whole pixels there; it was drawn between them, as what a transform scales
     is, its edges blurred. `PaintScale::zoomed` says which a scale is; what a transform draws in a zoom, or round one,
     is as it was.
+135. **A word that breaks where its line ends counts whole in its min-content width** (`gpui`). CSS's `overflow-wrap:
+    break-word` breaks a word too wide for its line as `anywhere` does, but what holds it is never narrower than its
+    longest word: only `anywhere` counts a letter there. `OverflowWrap` gains `BreakWord`.
 136. **What Tab reaches keeps clear of its scroller's `scroll-padding`** (`gpui`). What Tab reached was scrolled to the
     scroller's own edge, or its middle, so in a thread it stood under the fade at the top, and 15 px from where Chromium
     puts it. `Style` gains `scroll_padding`, and the box a stop is brought into view in is what that leaves, for one taller
@@ -629,6 +632,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+140. **Words that start from the right are set from there on Windows** (`gpui_platform_windows`). DirectWrite set every
+    line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
+    and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
+    from the right is set from there.
 
 ### What the patches don't do yet
 
