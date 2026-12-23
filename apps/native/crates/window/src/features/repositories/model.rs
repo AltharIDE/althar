@@ -16,6 +16,7 @@ use althar_contract::{
     CloneRepositoryPayloadFromUrl, Lane, LeaveOutRepositoryPayload, PrepareFolderPayload,
     ProjectList, ProjectRepository, ReadFolderPayload, SetRepositoryPayload, calls,
 };
+use althar_kit_setup::repository_clone::under;
 use althar_words::words;
 
 use crate::data::in_turn::InTurn;
@@ -378,7 +379,7 @@ impl RepositoriesModel {
             name: name.to_owned(),
             place: match &to {
                 CloneTo::Checkout { place, .. } => place.clone(),
-                CloneTo::Place(into) => format!("{}/{name}", into.place),
+                CloneTo::Place(into) => under(&into.place, name),
             },
         };
         // Shown in the frame it is pressed: the queue shows it again as its turn comes.

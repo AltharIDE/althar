@@ -144,13 +144,17 @@ fn sub(id: &ElementId, part: &'static str) -> ElementId {
     ElementId::from((id.clone(), part))
 }
 
+/// `name` in `place`, with what that computer puts between folders: `~\code\api` on Windows.
+pub fn under(place: &str, name: &str) -> String {
+    let between = if place.contains('\\') { '\\' } else { '/' };
+    format!("{place}{between}{name}")
+}
+
 /// Where the one chosen lands: in the place shown, under its name; nowhere said where it is here already, or there
 /// is nowhere usual.
 pub fn landing(picked: Option<&HostedRepository>, place: Option<&str>) -> Option<String> {
     match (picked, place) {
-        (Some(picked), Some(place)) if picked.here.is_none() => {
-            Some(format!("{place}/{}", picked.name))
-        }
+        (Some(picked), Some(place)) if picked.here.is_none() => Some(under(place, &picked.name)),
         _ => None,
     }
 }
@@ -269,5 +273,16 @@ impl RenderOnce for RepositoryClone {
                     .child(Heading::new(sub(&id, "title"), self.level, t.title)),
             )
             .element(repositories)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::under;
+
+    #[test]
+    fn a_clone_lands_under_its_place_as_that_computer_writes_it() {
+        assert_eq!(under("~/code", "api"), "~/code/api");
+        assert_eq!(under(r"~\code", "api"), r"~\code\api");
     }
 }
