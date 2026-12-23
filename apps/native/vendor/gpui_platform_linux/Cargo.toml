@@ -136,6 +136,10 @@ package = "gpui_util"
 version = "=0.3.0"
 package = "gpui_http_client"
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.image]
+version = "0.25.1"
+default-features = false
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.libc]
 version = "0.2"
 

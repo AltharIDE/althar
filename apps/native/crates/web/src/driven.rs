@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::acting::{Acting, Around, DIALOG_OPEN, Now, lines, named_in, settled};
 use crate::addresses::{self, FrameKind, refusal_of, sign_in_of, typed_address};
 use crate::agent::{Agent, Answer, Cdp};
-use crate::beside::{BLANK, Beside, LOAD, Line, PageMove, Standing, arrived, locked};
+use crate::beside::{Asleep, BLANK, Beside, LOAD, Line, PageMove, Standing, arrived, locked};
 use crate::bridge::{LogKind as AskedLogs, PageCall, PageMoveWord, PageTarget, PageViewport};
 use crate::cookies::{Owner, OwnerKind};
 use crate::devices::Viewport;
@@ -27,7 +27,7 @@ use crate::drive::PACE;
 use crate::drive::logs::{Logs, MOST_READ, Which, log_words, read_logs, trouble_since};
 use crate::drive::words::{
     self, Cause, GAVE_UP, LEFT_UNSAVED, NO_DIALOG, NO_TUNNEL, NOT_AN_ADDRESS, POINTING, PageFacts,
-    PageLine, Place, STILL_LOADING, Whose, YIELDED_QUEUED, answered_words, dialog_words,
+    PageLine, Place, QUITTING, STILL_LOADING, Whose, YIELDED_QUEUED, answered_words, dialog_words,
     line_words, no_window, nothing_open, place_words, refusal_words, shown, sign_in_words,
     stale_ref, state_words, viewport_words,
 };
@@ -56,6 +56,11 @@ pub(crate) struct Desk {
 }
 
 impl Desk {
+    /// Its page slept: the refs an agent holds are of the page as it was before.
+    pub(crate) fn sleeps(&self) {
+        *locked(&self.refs) = Some(None);
+    }
+
     /// The desk of a page whose profile is in `folder`.
     pub(crate) fn of(folder: Option<String>) -> Desk {
         let kept_in = folder.map(|folder| PathBuf::from(folder).join(SITES));
@@ -167,6 +172,10 @@ impl Around for Desked<'_> {
 
     fn trouble(&self, since: u64) -> String {
         trouble_since(&locked(&self.logs), since)
+    }
+
+    fn gone(&self) -> bool {
+        self.beside.page_of(self.owner) != Some(self.page)
     }
 
     fn gave_up(&self) -> bool {
@@ -366,6 +375,8 @@ impl Desked<'_> {
                     break;
                 }
             }
+            // What the page loads after its document is waited for as long as a load is.
+            settled(self);
             self.beside.offer(self.owner, self.page);
             let now = self.now();
             match &now.line {
@@ -519,6 +530,20 @@ impl Beside {
         })
     }
 
+    /// Lays a page that woke out at the viewport it slept at, and waits where a phone's has it load again.
+    fn laid_out(&self, page: PageId, standing: &Arc<Mutex<Standing>>) {
+        let (viewport, loads) = {
+            let standing = locked(standing);
+            (standing.viewport, standing.loads)
+        };
+        if viewport != Viewport::Fit
+            && self.emulate(page, standing).is_ok()
+            && locked(standing).mobile
+        {
+            arrived(standing, loads);
+        }
+    }
+
     /// Where an owner's page is, for an agent.
     fn place(&self, owner: &str) -> Place {
         self.shows(owner).unwrap_or(Place::Waiting)
@@ -605,14 +630,33 @@ impl Beside {
             ));
         }
         if let Some(service) = sign_in_of(&typed) {
-            // It goes to the person's browser, as it does from the page's own bar.
+            // It goes to the person's browser, as it does from the page's own bar; one asleep wakes to say so.
+            let asleep = locked(&self.asleep).get(&owner.id).cloned();
+            if let (Some(asleep), None) = (asleep, self.page_of(&owner.id)) {
+                let (page, standing) = self.wake(owner, &asleep)?;
+                self.laid_out(page, &standing);
+            }
             self.say(&owner.id, Some(Line::SignIn(service)));
             self.goes_outside(&typed);
             return Err(sign_in_words(service_said(service), Cause::Open));
         }
         let opened = self.page_of(&owner.id).is_none();
         if opened {
-            self.open(owner, &typed)?;
+            // One asleep keeps its viewport and its log where it is sent.
+            let asleep = locked(&self.asleep).get(&owner.id).cloned();
+            match asleep {
+                Some(asleep) => self.wake(
+                    owner,
+                    &Asleep {
+                        url: typed.clone(),
+                        ..asleep
+                    },
+                )?,
+                None => self.open(owner, &typed)?,
+            };
+            if let Some((page, standing)) = self.held(&owner.id) {
+                self.laid_out(page, &standing);
+            }
         }
         let desked = self
             .desked(&owner.id, gave_up)
@@ -622,6 +666,9 @@ impl Beside {
 
     /// Carries out a call on its owner's page, one asleep woken first where it was.
     pub(crate) fn driven(&self, owner: &Owner, call: &PageCall, gave_up: &AtomicBool) -> Done {
+        if self.is_quitting() {
+            return Err(QUITTING.to_owned());
+        }
         if matches!(call, PageCall::State) {
             return said(state_words(&self.facts(owner)));
         }
@@ -636,6 +683,7 @@ impl Beside {
             // Its profile as it was, before the call is carried out.
             let (page, standing) = self.wake(owner, &asleep)?;
             arrived(&standing, 0);
+            self.laid_out(page, &standing);
             self.offer(&owner.id, page);
         }
         let desked = self

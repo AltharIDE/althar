@@ -839,7 +839,9 @@ impl RenderOnce for SearchTrigger {
             })
             .aria_expanded(open)
             .when(!disabled, |button| {
-                button.track_focus(&focus).cursor_pointer()
+                button
+                    .track_focus(&focus.clone().tab_stop(true))
+                    .cursor_pointer()
             });
         let host = Pointer::track(&self.id, host, window, cx);
         let (shown, placeholder) = match self.shown {
@@ -965,7 +967,11 @@ fn field(
                     field.aria_value(value)
                 })
         })
-        .when(!disabled, |field| field.track_focus(focus).cursor_pointer());
+        .when(!disabled, |field| {
+            field
+                .track_focus(&focus.clone().tab_stop(true))
+                .cursor_pointer()
+        });
     let host = Pointer::track(&field_id, host, window, cx);
     trigger_el(props, open)
         .id(field_id.clone())
@@ -1265,5 +1271,22 @@ mod tests {
         after(Duration::ZERO, cx);
         let first = named(accesskit::Role::ListBoxOption, "Choice 1", cx).bounds;
         assert!(first.top() >= list.top(), "{first:?} in {list:?}");
+    }
+
+    /// Tab goes to it, plain or searchable, as to any field.
+    #[test]
+    fn tab_goes_to_it() {
+        for searched in [false, true] {
+            let app = Box::leak(Box::new(app()));
+            let cx = open(app, move |_, _| {
+                let mut select =
+                    Select::new("choice", options(5), Some("2".into())).label("Choice");
+                select.props.searchable = searched;
+                select.into_any_element()
+            });
+            assert!(cx.update(|window, cx| window.focused(cx)).is_none());
+            cx.update(|window, cx| window.focus_next(cx));
+            assert!(cx.update(|window, cx| window.focused(cx)).is_some());
+        }
     }
 }

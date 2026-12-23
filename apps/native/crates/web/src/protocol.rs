@@ -214,6 +214,10 @@ pub enum ToHelper {
         page: PageId,
         shown: bool,
     },
+    /// A page nobody looks at makes no sound.
+    Muted {
+        page: PageId,
+    },
     /// A DevTools protocol message for the page (`{"id":…,"method":…,"params":…}`), as Electron's
     /// `webContents.debugger.sendCommand` sends one.
     Devtools {
