@@ -1457,7 +1457,7 @@ mod on_the_edge {
                         ..MergingPillProps::default()
                     },
                 ))
-                .notice([MergingBack::new(merging())])
+                .notice(MergingBack::new(merging()))
             },
         );
         let cx = open(&mut app, move |window, cx| wide(draw(window, cx)));
