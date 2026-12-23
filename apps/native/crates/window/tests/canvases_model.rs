@@ -6,8 +6,8 @@ use althar_client::Failed;
 use althar_contract::{ApiError, CanvasDetail, ErrorCode, ErrorCodeNotFound};
 use althar_window::features::canvases::draft_versions::DraftVersions;
 use althar_window::features::canvases::model::{
-    BoardPart, CanvasModel, Drawn, OpenCanvas, comments_shown, keep_shown, number_of, pins_of,
-    shown_before, shown_version,
+    BoardPart, BoardsKey, CanvasModel, Drawn, OpenCanvas, comments_shown, keep_shown, number_of,
+    pins_of, shown_before, shown_version,
 };
 use althar_window::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment};
 use althar_window::shared::composer::picked::{Picked, Rect};
@@ -376,4 +376,20 @@ fn a_canvas_of_boards_is_shown_again_as_it_last_was_but_for_its_zoom() {
         json!({ "view": "one", "page": 1, "board": { "page": 1, "board": 2 }, "tool": "hand" })
     );
     assert!(shown_before("cnv_other").is_empty());
+}
+
+#[test]
+fn the_keys_of_boards_are_their_tools_and_their_zoom_as_their_ground_takes_them() {
+    let asked = |key, shift| BoardsKey::of(key, shift);
+    assert_eq!(asked("v", false), Some(BoardsKey::Point));
+    assert_eq!(asked("H", true), Some(BoardsKey::Hand));
+    assert_eq!(asked("u", false), Some(BoardsKey::Use));
+    assert_eq!(asked("!", false), Some(BoardsKey::Fit));
+    assert_eq!(asked("1", true), Some(BoardsKey::Fit));
+    assert_eq!(asked(")", false), Some(BoardsKey::Actual));
+    assert_eq!(asked("0", true), Some(BoardsKey::Actual));
+    assert_eq!(asked("=", false), Some(BoardsKey::In));
+    assert_eq!(asked("+", true), Some(BoardsKey::In));
+    assert_eq!(asked("-", false), Some(BoardsKey::Out));
+    assert_eq!((asked("1", false), asked("[", false)), (None, None));
 }

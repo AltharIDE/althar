@@ -27,7 +27,9 @@ use althar_shell::services::{Services, packaged};
 use althar_tokens::Rgba;
 use althar_web::addresses::shown_address;
 use althar_web::beside::Beside;
-use althar_web::canvases::boards::{GroundDownload, GroundPart, GroundPin, boards_at};
+use althar_web::canvases::boards::{
+    GroundChange, GroundDownload, GroundPart, GroundPin, GroundTool, GroundZoom, boards_at,
+};
 use althar_web::canvases::drawn::{Download, DownloadFormat, Saves};
 use althar_web::canvases::ground::{self, Laid};
 use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
@@ -51,7 +53,7 @@ use althar_window::features::browser::host::{
 use althar_window::features::browser::opener::{Links, PageRun};
 use althar_window::features::browser::pages::{Origin, Pages as ShownPages, Where};
 use althar_window::features::canvases::actions::DownloadFormat as Format;
-use althar_window::features::canvases::model::{BoardPart, Pin};
+use althar_window::features::canvases::model::{BoardPart, BoardsKey, Pin};
 use althar_window::navigation::{At, Place};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
@@ -1521,6 +1523,29 @@ impl CanvasHand for Hand {
         if let Some(ground) = self.0.read(cx).ground() {
             ground.clear();
         }
+    }
+
+    fn asked(&self, asked: BoardsKey, cx: &mut App) {
+        let Some(ground) = self.0.read(cx).ground() else {
+            return;
+        };
+        let tool = |tool| GroundChange {
+            tool: Some(tool),
+            ..GroundChange::default()
+        };
+        let zoom = |zoom| GroundChange {
+            zoom: Some(zoom),
+            ..GroundChange::default()
+        };
+        ground.change(&match asked {
+            BoardsKey::Point => tool(GroundTool::Point),
+            BoardsKey::Hand => tool(GroundTool::Hand),
+            BoardsKey::Use => tool(GroundTool::Use),
+            BoardsKey::Fit => zoom(GroundZoom::Fit),
+            BoardsKey::Actual => zoom(GroundZoom::Scale(1.0)),
+            BoardsKey::In => zoom(GroundZoom::In),
+            BoardsKey::Out => zoom(GroundZoom::Out),
+        });
     }
 }
 

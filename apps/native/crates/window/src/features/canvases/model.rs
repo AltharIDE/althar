@@ -199,6 +199,36 @@ pub fn shown_before(canvas_id: &str) -> Map<String, Value> {
     SHOWN.with_borrow(|shown| shown.get(canvas_id).cloned().unwrap_or_default())
 }
 
+/// What a key asks of a canvas of boards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardsKey {
+    Point,
+    Hand,
+    Use,
+    /// Every board in sight.
+    Fit,
+    /// At its own size.
+    Actual,
+    In,
+    Out,
+}
+
+impl BoardsKey {
+    /// What `key` asks with `shift` held, as its ground takes it too; nothing for any other.
+    pub fn of(key: &str, shift: bool) -> Option<BoardsKey> {
+        Some(match (key.to_ascii_lowercase().as_str(), shift) {
+            ("v", _) => BoardsKey::Point,
+            ("h", _) => BoardsKey::Hand,
+            ("u", _) => BoardsKey::Use,
+            ("!", _) | ("1", true) => BoardsKey::Fit,
+            (")", _) | ("0", true) => BoardsKey::Actual,
+            ("=" | "+", _) => BoardsKey::In,
+            ("-", _) => BoardsKey::Out,
+            _ => return None,
+        })
+    }
+}
+
 /// How what is on a version is drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Drawn {
