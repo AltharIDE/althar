@@ -8002,6 +8002,7 @@ impl Window {
             return;
         }
 
+        let focus = self.focus_generation;
         if event.is::<crate::MouseDownEvent>() {
             self.scrolls_by_key.press_starts();
         }
@@ -8030,6 +8031,18 @@ impl Window {
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
         if event.is::<crate::MouseDownEvent>() {
+            // Pressed where nothing takes the focus, what had it lets go of it, as in a browser. What takes it, or means
+            // to leave it where it is, prevents the default; and a window is moved by its bar with the focus kept.
+            let moves_the_window = (self.rendered_frame.window_control_hitboxes.iter())
+                .any(|(_, hitbox)| self.mouse_hit_test.ids.contains(&hitbox.id));
+            if cx.propagate_event
+                && !self.default_prevented
+                && self.focus.is_some()
+                && self.focus_generation == focus
+                && !moves_the_window
+            {
+                self.blur(cx);
+            }
             self.scrolls_by_key.pressed(self.focus_generation);
         }
 
