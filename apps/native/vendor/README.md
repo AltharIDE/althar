@@ -638,6 +638,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     line from the left, so brackets round English in an Arabic or Hebrew sentence kept the shape they have among English,
     and stood the wrong way round once the line was put in the order it is seen (129). A line whose first letter reads
     from the right is set from there.
+141. **A field shows its start again once it is left** (`gpui-base`). What was typed past a one-line field's end left it
+    scrolled there after focus moved on, where Chromium puts it back at its start.
 142. **A field's placeholder wraps by its words as drawn** (`gpui-base`), as the text typed over it does. It was wrapped by
     what its letters add up to, so a kerned one that fits its row broke a word early.
 143. **A character no font of the words' has is drawn in Chromium's** (`cosmic-text`, `gpui_renderer_wgpu`). On Linux it was
