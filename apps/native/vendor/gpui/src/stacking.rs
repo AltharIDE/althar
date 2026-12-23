@@ -87,6 +87,11 @@ pub(crate) fn stacked_operations(operations: &[PaintOperation]) -> Option<Vec<Ra
             }
             // What stacks in a layer or a loop stays as it is painted there.
             PaintOperation::Stack(mark) if whole == 0 => return Some((at, *mark)),
+            // What fades as one is a stacking context: what is in it stacks between where it starts and ends.
+            PaintOperation::StartGroup(_) if whole == 0 => {
+                return Some((at + 1, StackMark::Start(0)));
+            }
+            PaintOperation::EndGroup if whole == 0 => return Some((at, StackMark::End)),
             _ => {}
         }
         None

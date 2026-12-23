@@ -335,6 +335,7 @@ impl RenderOnce for Popover {
                     kept.update(cx, |kept, _| {
                         kept.giving_back = true;
                         kept.left = left;
+                        kept.moved_on = false;
                     });
                 }
             }
@@ -372,15 +373,20 @@ impl RenderOnce for Popover {
             if shown && kept.read(cx).giving_back {
                 kept.update(cx, |kept, _| kept.giving_back = false);
             }
+            let now = window.focused(cx);
+            if kept.read(cx).giving_back && now.is_some() && now != kept.read(cx).left {
+                kept.update(cx, |kept, _| kept.moved_on = true);
+            }
         } else if kept.read(cx).giving_back {
             let left = kept.update(cx, |kept, _| {
                 kept.giving_back = false;
                 kept.left.take()
             });
             // Unless a press put it elsewhere as the panel went, as Radix's still hears a press outside then.
-            let moved = window
-                .focused(cx)
-                .is_some_and(|now| Some(&now) != left.as_ref());
+            let moved = match window.focused(cx) {
+                Some(now) => Some(&now) != left.as_ref(),
+                None => kept.read(cx).moved_on,
+            };
             // Left for a dialog that is still to open, which has the focus then, it is the dialog that gives it back.
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
             if wanted {
@@ -795,6 +801,19 @@ mod tests {
         };
         assert_ne!(shut(false), on_again);
         assert_eq!(shut(true), on_again);
+        // Put down since, it still isn't given back: it went on from here.
+        click(at, cx);
+        after(SETTLE, cx);
+        cx.simulate_keystrokes("escape");
+        click(again, cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.blur(cx);
+        });
+        after(SETTLE, cx);
+        after(SETTLE, cx);
+        assert_eq!(focused(cx), None);
     }
 
     /// Shut by Escape, its button shows its focus, and goes on as the pointer moves: a press hides it.
