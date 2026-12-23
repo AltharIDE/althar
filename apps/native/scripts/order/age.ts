@@ -22,7 +22,7 @@ export const agedWords = (): string | undefined => {
     const behind = Number(git('rev-list', '--count', '--no-merges', `${recorded}..HEAD`, '--', 'crates', 'vendor'))
     return behind <= MOST
       ? undefined
-      : `scripts/order/functions.txt is ${behind} changes to the app old, ${MOST} at most: the app holds more memory than it need. Before a release, run \`bun run order\` in apps/native, on Linux.`
+      : `scripts/order/functions.txt is ${behind} changes to the app old, ${MOST} at most: the app holds more memory than it needs. Before a release, run \`bun run order\` in apps/native, on Linux.`
   } catch (error) {
     return `How old scripts/order/functions.txt is can’t be told: ${String(error)}`
   }
