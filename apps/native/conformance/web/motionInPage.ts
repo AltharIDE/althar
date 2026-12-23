@@ -383,8 +383,25 @@ export const virtualClock = (plan: MotionPlan) => {
   // What a script moves these by is read of itself (drawnOf): a row dragged by its transform has no size of its own moved
   // by it, though the layout gives it another margin where it lands.
   const drawnBy = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'visibility', 'z-index'])
+  // What Storybook's addons put on the page once a play is done isn't the story's changing: the accessibility addon's
+  // filters for how a page is seen, on the body and in it, and the classes the pseudo-states addon stands states in with.
+  const plainClasses = (classes: string | null) =>
+    (classes ?? '')
+      .split(/\s+/)
+      .filter((name) => name && !name.startsWith('pseudo-'))
+      .join(' ')
+  const plainStyle = (style: string | null) => [...declared(style)].filter(([property]) => property !== 'filter').join(';')
+  const addons = (node: Node) => node instanceof Element && node.id.startsWith('storybook-') && node.id !== 'storybook-root'
+  const ofTheStory = ({ type, target, attributeName, oldValue, addedNodes, removedNodes }: MutationRecord) => {
+    if (type === 'attributes' && attributeName === 'class' && target instanceof Element) {
+      return plainClasses(oldValue) !== plainClasses(target.getAttribute('class'))
+    }
+    if (target !== document.body) return true
+    if (type === 'attributes' && attributeName === 'style') return plainStyle(oldValue) !== plainStyle(document.body.getAttribute('style'))
+    return type !== 'childList' || ![...addedNodes, ...removedNodes].every(addons)
+  }
   const changing = new MutationObserver((records) => {
-    changes += records.length
+    changes += records.filter(ofTheStory).length
     for (const record of records) {
       if (record.attributeName !== 'style' || !(record.target instanceof Element)) continue
       const [before, after] = [declared(record.oldValue), declared(record.target.getAttribute('style'))]

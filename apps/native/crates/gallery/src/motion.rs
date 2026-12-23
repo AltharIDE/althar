@@ -652,7 +652,8 @@ impl Sampled<'_, '_> {
     }
 }
 
-/// The story's motion, as `motion.json` has it, where anything moved: from its first frame, through its play.
+/// The story's motion, as `motion.json` has it, where anything moved: from its first frame, through its play, or, of a
+/// play that `stopped` at a step, through those before it, as the web's.
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     cx: &TestAppContext,
@@ -663,6 +664,7 @@ pub fn capture(
     scale: f32,
     nodes: &[case::Node],
     root: Bounds<Pixels>,
+    stopped: Option<usize>,
 ) -> Result<Option<Value>> {
     // Loops run while it samples, as the web's run, without asking for frames: it draws one every 1/60 s itself. A
     // play presses as the web's motion capture presses, through user-event: no part shows the pointer.
@@ -720,19 +722,23 @@ pub fn capture(
             ticked: false,
             held,
         };
-        plays::play_in(story, &drawing, story_root, host, viewport)?;
+        plays::play_in(story, &drawing, story_root, host, viewport, stopped)?;
     }
     if recorder.samples.is_empty() {
         recorder.sample(&mut tree)?;
     }
-    // Then a frame every 1/60 s, and the samples due, until nothing moves.
+    // Then a frame every 1/60 s, and the samples due, until nothing moves: as a sample since the play ended shows it, or
+    // what its last step brought would never be sampled.
+    let ended = recorder.now;
     let mut frames = frames_by(recorder.now);
     let settled = loop {
         // Read where its clock stops, and no further (held.json).
         if held.is_some_and(|at| recorder.now >= at) {
             break false;
         }
-        if recorder.samples.len() >= TIMES.len() && recorder.still() {
+        let since = (recorder.samples.last())
+            .is_some_and(|(at, _)| Duration::from_millis(*at) + Duration::from_millis(1) > ended);
+        if since && recorder.samples.len() >= TIMES.len() && recorder.still() {
             break true;
         }
         if recorder.next_sample() > CAP {
@@ -1530,6 +1536,8 @@ mod tests {
     use althar_kit::{Appearance, observe};
     use gpui_kit::{AppContext as _, Bounds, TestAppContext, TestDispatcher, px, size};
 
+    use serde_json::Value;
+
     use super::{Key, Recorder, Row, capture, moves_itself};
     use crate::{
         capture::open_in_tree, case, data::Data, frame::frame_width, plays, stories, tree::Frame,
@@ -1655,11 +1663,8 @@ mod tests {
         assert!(!moves_itself(&put, &slid));
     }
 
-    /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
-    /// `motion.json`: the samples after the play read the tree as the play left it, not one that has published
-    /// nothing, which would write none of them and say the tree differs.
-    #[test]
-    fn a_play_that_ends_settled_after_a_second_still_writes_its_nodes() {
+    /// A story's `motion.json`, as the capture writes it, its play taken up to the step it `stopped` at.
+    fn moved(id: &str, stopped: Option<usize>) -> Value {
         let data = Data::new();
         let text_system = gpui_kit::platform::current_platform(true).text_system();
         let tree =
@@ -1667,9 +1672,7 @@ mod tests {
         tree.update(althar_kit::init);
         tree.update(gpui_kit::base::init);
         let viewport = size(px(900.), px(900.));
-        let story = stories::select(&data, &["primitives-branchselect--finding".into()])
-            .unwrap()
-            .remove(0);
+        let story = stories::select(&data, &[id.into()]).unwrap().remove(0);
         let frame = Frame {
             width: frame_width(story.layout, viewport.width),
             viewport,
@@ -1712,11 +1715,20 @@ mod tests {
             1.,
             &nodes,
             root,
+            stopped,
         )
         .unwrap()
         .expect("the play moves something");
         tree.quit();
+        motion
+    }
 
+    /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
+    /// `motion.json`: the samples after the play read the tree as the play left it, not one that has published
+    /// nothing, which would write none of them and say the tree differs.
+    #[test]
+    fn a_play_that_ends_settled_after_a_second_still_writes_its_nodes() {
+        let motion = moved("primitives-branchselect--finding", None);
         assert_eq!(motion["settled"], true);
         // The play ran past the 13 samples the first second takes.
         assert!(motion["samples"].as_array().unwrap().len() >= 13);
@@ -1729,5 +1741,30 @@ mod tests {
             "no panel among {items:?}"
         );
         assert!(motion.get("treeDiffers").is_none());
+    }
+    fn last_sample(motion: &Value) -> u64 {
+        motion["samples"].as_array().unwrap().last().unwrap()["t"]
+            .as_u64()
+            .unwrap()
+    }
+
+    /// The window ends where a sample since the play ended shows it still: a turn that starts working 2.2 s in, which
+    /// the play waits for, is sampled after it, though the two samples before it were the same.
+    #[test]
+    fn what_the_last_step_of_a_play_brings_is_sampled() {
+        assert_eq!(
+            last_sample(&moved("thread-task-thread--live-turn", None)),
+            3000
+        );
+    }
+
+    /// A play that stopped at a step is played up to it, as the web's is, and not on into the second it would wait
+    /// there.
+    #[test]
+    fn a_play_that_stopped_is_played_up_to_the_step_it_stopped_at() {
+        assert_eq!(
+            last_sample(&moved("setup-controlcenter--at-rest", Some(3))),
+            1000
+        );
     }
 }

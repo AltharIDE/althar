@@ -251,6 +251,7 @@ fn capture(
     };
     write(dir, &case, shot)?;
     // What moves, from the story's first frame through its play, on the clock the capture steps.
+    let stopped = (case.play.as_ref()).and_then(|played| played.failed.as_ref().map(|at| at.step));
     let moved = motion::capture(
         tree,
         drawing()?,
@@ -260,6 +261,7 @@ fn capture(
         scale,
         &case.nodes,
         root,
+        stopped,
     )?;
     let file = dir.join("motion.json");
     match moved {
