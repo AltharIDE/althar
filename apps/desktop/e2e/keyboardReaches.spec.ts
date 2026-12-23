@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { openFirstProject, startTask } from './driver/flows'
+import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 
 // A question's choice has the keys as it opens, and keeps them: a letter there isn't the task's.
 test('a letter pressed on a question’s choice leaves the task as it shows', async () => {
@@ -43,6 +43,37 @@ test('the Run list opens a terminal', async () => {
     await page.getByRole('button', { name: 'Run', exact: true }).click()
     await page.getByRole('dialog', { name: 'What it runs' }).getByRole('button', { name: 'Open a terminal' }).click()
     await expect(page.getByRole('button', { name: 'Lower' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('Tab reaches a review’s line in the conversation, and goes round inside the changes', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repository(home))
+    await say(page, 'Add a retry to the checkout call. [coordinator:plan] [lead:finish] [lead:edit] [review:findings]')
+    await page.getByRole('button', { name: 'Start now' }).click()
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    // Its line comes after the Copy of what the lead said before it.
+    await page.getByRole('button', { name: 'Copy', exact: true }).first().focus()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: /^Review.*1 finding/ }).first()).toBeFocused()
+    await page.blur()
+
+    await page.keyboard.press('ControlOrMeta+d')
+    const changes = page.getByRole('dialog', { name: 'Changes' })
+    await expect(changes).toBeVisible()
+    // Round more than once, and still in it: its own keys are heard.
+    for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
+    await page.keyboard.press('j')
+    await expect(changes.getByRole('button', { name: /^settled\.txt/ })).toHaveAttribute('aria-current', 'true')
+    await page.keyboard.press('Escape')
+    await expect(changes).toHaveCount(0)
   } finally {
     await app.close()
   }

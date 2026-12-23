@@ -101,8 +101,9 @@ impl RenderOnce for SettingDrill {
             opened.update(cx, |opened, _| *opened = true);
             // Opened from low on a long page: back to its top, so what opened is where the eye is.
             super::in_settings_page::to_the_top();
-            if self.takes_focus || window.focused(cx).is_none() {
-                title_focus.focus(window, cx);
+            match self.takes_focus {
+                true => title_focus.focus(window, cx),
+                false => crate::control_center::focus_where_lost(&title_focus, window, cx),
             }
         }
         let mut back = IconButton::new((id.clone(), "back"), IconName::ChevronL, self.back)

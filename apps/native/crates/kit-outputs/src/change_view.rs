@@ -37,8 +37,8 @@ use althar_kit::{
     observe::{self, Observe as _, Said},
     primitives::{
         ActionButton, Button, ButtonSize, ButtonVariant, InLayer, Layer, OptionTip, Path,
-        Pressable, Problem, Segmented, SegmentedOption, Spinner, SpinnerSize, WithOverlay,
-        after_frame, current_layer, loop_tab, spoken_path,
+        Pressable, Problem, Segmented, SegmentedOption, Spinner, SpinnerSize, Tabbing as _,
+        WithOverlay, after_frame, current_layer, loop_tab, spoken_path,
     },
     text::{Selection, selectable},
 };
@@ -756,17 +756,11 @@ impl ChangeView {
                 on_select.clone(),
                 on_finding.clone(),
             );
-            let (content, box_focus) = (content.clone(), box_focus.clone());
+            let box_focus = box_focus.clone();
             let show_key = text.show_key;
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = &event.keystroke;
                 let held = &key.modifiers;
-                if key.key == "tab" {
-                    loop_tab(&content, held.shift, window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
                 if !box_focus.contains_focused(window, cx)
                     && Selection::copied(&selection, event, cx)
                 {
@@ -943,6 +937,16 @@ impl ChangeView {
             .role(Role::Dialog)
             .aria_label(t.title)
             .track_focus(&content)
+            // Tab goes round inside it: heard before the window's own.
+            .on_tab(
+                {
+                    let content = content.clone();
+                    move |back, window, cx| {
+                        loop_tab(&content, back, window, cx);
+                    }
+                },
+                cx,
+            )
             .on_key_down(keys))
         .finish({
             let content = content.clone();

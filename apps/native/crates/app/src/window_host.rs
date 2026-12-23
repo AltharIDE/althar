@@ -324,7 +324,7 @@ fn portrait_at(path: &Path) -> Option<Portrait> {
 }
 
 /// Opens an address read already in the person's browser.
-fn browse(address: Option<String>) {
+pub(crate) fn browse(address: Option<String>) {
     if let Some(address) = address
         && let Err(error) = open_external(&address)
     {
