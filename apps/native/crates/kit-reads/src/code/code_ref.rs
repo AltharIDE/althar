@@ -81,6 +81,7 @@ pub fn code_ref(
         )
     };
     let popup = opening.as_ref().and_then(|opening| opening.popup);
+    let peeked = opening.as_ref().and_then(|opening| opening.expanded) == Some(true);
     let (host, pointer) = Pressable {
         on_click: Some(on_press),
         expanded: opening.as_ref().and_then(|opening| opening.expanded),
@@ -109,6 +110,10 @@ pub fn code_ref(
     .attr("data-code-ref", key.to_string());
     if open {
         chip = chip.attr("data-open", "true");
+    }
+    // Its peek open, it is drawn as pointed at, wherever in the peek the pointer has gone.
+    if peeked {
+        chip = chip.attr("data-state", "open");
     }
     chip = chip.id(id).pointer(pointer).on(host).finish(move |host| {
         host.aria(Aria {
@@ -234,6 +239,55 @@ mod tests {
         hover(on, cx);
         after(Duration::from_millis(400), cx);
         assert!(!peeks(cx), "open beside, it shows none");
+        // Left while it was open beside, it shows none once another is open there.
+        hover(off, cx);
+        after(Duration::from_millis(400), cx);
+        *opened.borrow_mut() = None;
+        cx.update(|window, _| window.refresh());
+        after(Duration::from_millis(400), cx);
+        assert!(!peeks(cx), "left, it isn't wanted any more");
+    }
+
+    /// Pressed open and shut again before the pointer has rested there: the peek the pointer asked for still comes, as
+    /// neither press is the peek's.
+    #[test]
+    fn two_quick_presses_leave_the_peek_to_the_pointer() {
+        let mut app = app();
+        let opened = Rc::new(RefCell::new(None::<gpui_kit::SharedString>));
+        let cx = open(&mut app, {
+            let opened = opened.clone();
+            move |_, _| {
+                let (opens, closes) = (opened.clone(), opened.clone());
+                let code = CodeShell {
+                    found: Rc::new(|_, _, _| None),
+                    peek: Rc::new(|_, _, _, _| div().child("its lines").into_any_element()),
+                    open: Rc::new(move |found, _, _, _| {
+                        *opens.borrow_mut() = Some(code_key(found));
+                    }),
+                    open_by_name: None,
+                    open_in_editor: None,
+                    opened: opened.borrow().clone(),
+                    close: Some(Rc::new(move |_, _| *closes.borrow_mut() = None)),
+                };
+                CodeRef {
+                    id: "ref".into(),
+                    found: serde_json::from_str(FILE).unwrap(),
+                    plain: false,
+                    code: Some(Rc::new(code)),
+                }
+                .into_any_element()
+            }
+        });
+        let on = inside(10., 8.);
+        cx.simulate_mouse_move(on, None, Modifiers::none());
+        frame(cx);
+        click(on, cx);
+        assert!(opened.borrow().is_some());
+        click(on, cx);
+        assert!(opened.borrow().is_none());
+        after(Duration::from_millis(300), cx);
+        let peeks = (nodes(cx).iter()).any(|node| node.node.role() == Role::Dialog);
+        assert!(peeks);
     }
 
     const FILE: &str = r#"{ "kind": "file", "name": "src/a.ts:22-33", "path": "src/a.ts", "byName": false,
@@ -283,6 +337,10 @@ impl gpui_kit::RenderOnce for CodeRef {
             |_, _| false,
         );
         let open = shell.opened.as_ref() == Some(&code_key(&found));
+        // A press can open it before the pointer has rested long enough for its peek: that isn't wanted any more.
+        if open && *peek.read(cx) {
+            peek.update(cx, |peek, _| *peek = false);
+        }
         let peeking = *peek.read(cx) && !open;
         let place = where_of(&found);
         let chip = {

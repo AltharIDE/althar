@@ -343,6 +343,8 @@ pub type Pressed = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct Editor {
     pub name: SharedString,
+    /// What its button says, where that isn't "Open in" its name: a file manager shows a file.
+    pub label: Option<SharedString>,
     pub on_open: Pressed,
 }
 
@@ -516,10 +518,13 @@ impl RenderOnce for CodePeek {
         }
         if let (Some(_), Some(editor)) = (&file, editor) {
             let open = editor.on_open.clone();
-            let button: AnyElement = Button::new(child("editor"), t.in_editor(&editor.name))
-                .size(ButtonSize::Small)
-                .on_click(move |_, window, cx| open(window, cx))
-                .into_any_element();
+            let button: AnyElement = Button::new(
+                child("editor"),
+                (editor.label).unwrap_or_else(|| t.in_editor(&editor.name).into()),
+            )
+            .size(ButtonSize::Small)
+            .on_click(move |_, window, cx| open(window, cx))
+            .into_any_element();
             actions = actions.element(Tooltip::new(child("editor-tip"), button, t.or_click));
         }
         peek.push(el(&STYLES, "peekFoot").child(from).child(actions));

@@ -937,6 +937,19 @@ fn file(
                     );
                 }
             }
+            // With no move of its own, what moves it by less than a pixel is what it is in, painted that much on from where
+            // it is laid out.
+            let own =
+                |moves: Moves| moves.shift != [0.; 4] || moves.scale != 1. || moves.turns != 0.;
+            if !rest.moves.is_some_and(own)
+                && let Some(last) = drawn.last()
+                && last.bounds.size == last.laid.size
+            {
+                let by = last.bounds.origin - last.laid.origin;
+                if by.x.abs() < px(1.) && by.y.abs() < px(1.) {
+                    rest.bounds = last.bounds;
+                }
+            }
             // A pseudo-element's own transform is all the web reads of it: gone, it rests at none.
             if rest.looped.is_some_and(|looped| looped.pseudo) {
                 rest.bounds = drawn.last()?.bounds;
@@ -1377,20 +1390,22 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
         return Some(true);
     }
     let ran = said.iter().any(|(moves, _)| moves.ran);
-    // What a press or a first measure moves at once is moved by the web's first sample, as the page lays itself out
-    // before it is read; here it is by the frame after. A move that runs is under way in the samples that follow.
+    let (first, row) = said.first()?;
+    // A press fades a thing at once from the first sample on. Where it is drawn, and how large, is read from the frame
+    // after: a first measure puts it there at once, as the web's page lays itself out before it is read. A move that runs
+    // is under way in the samples that follow.
     let settled = match said.len() {
         0..=2 => &said[..],
         _ => &said[1..],
     };
-    let (first, placed) = settled.first()?;
-    let moved = settled.iter().any(|(moves, _)| {
-        !near(moves.opacity, first.opacity)
-            || !near(moves.scale, first.scale)
-            || !near(moves.turns, first.turns)
-            || (moves.shift.iter().zip(first.shift)).any(|(one, two)| !near(*one, two))
+    let (from, placed) = settled.first()?;
+    let faded = (said.iter()).any(|(moves, _)| !near(moves.opacity, first.opacity));
+    let put = settled.iter().any(|(moves, _)| {
+        !near(moves.scale, from.scale)
+            || !near(moves.turns, from.turns)
+            || !near(moves.left, from.left)
+            || (moves.shift.iter().zip(from.shift)).any(|(one, two)| !near(*one, two))
     });
-    let (_, row) = said.first()?;
     let colours = |row: &Row| row.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))));
     let ink = colours(row);
     let size = |row: &Row| {
@@ -1398,14 +1413,18 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
         (f32::from(size.width), f32::from(size.height))
     };
     // A node's size only from there too: words a press changes give it another at once, whatever of its colours eases
-    // meanwhile. A part is named for what its own CSS moves (a fold that opens at once).
-    let (width, height) = size(if node { placed } else { row });
-    let sized = settled.iter().any(|(_, other)| {
-        let (wide, tall) = size(other);
-        !near(wide, width) || !near(tall, height)
-    });
+    // meanwhile. A field its component sizes to its words, and a part, named for what its own CSS moves (a fold that
+    // opens at once), have it from the first.
+    let whole = !node || first.sized;
+    let (width, height) = size(if whole { row } else { placed });
+    let sized = (if whole { &said[..] } else { settled })
+        .iter()
+        .any(|(_, other)| {
+            let (wide, tall) = size(other);
+            !near(wide, width) || !near(tall, height)
+        });
     let inked = (said.iter()).any(|(moves, other)| !moves.sized && colours(other) != ink);
-    Some(moved || (ran && (sized || inked)))
+    Some(faded || put || (ran && (sized || inked)))
 }
 
 /// Whether a thing was only put elsewhere by the layout: it kept its size, it is painted where it is laid out as
@@ -1596,6 +1615,36 @@ mod tests {
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
+    }
+
+    /// An element whose `left` eases is moving of itself, as its offset is: the web lists a switch's thumb.
+    #[test]
+    fn an_eased_left_is_a_move() {
+        use althar_kit::observe::Moves;
+
+        let row = |left: f32| Row {
+            bounds: Bounds::default(),
+            opacity: 1.,
+            looped: None,
+            colours: None,
+            alias: None,
+            laid: Bounds::default(),
+            moves: Some(Moves {
+                left,
+                ran: true,
+                ..Default::default()
+            }),
+            styled: false,
+        };
+        let (still, gone, same) = (row(0.), row(8.), row(0.));
+        assert_eq!(
+            super::moves_as_styled(&[(&still, None), (&gone, None)], false),
+            Some(true)
+        );
+        assert_eq!(
+            super::moves_as_styled(&[(&still, None), (&same, None)], false),
+            Some(false)
+        );
     }
 
     /// What a growing box pushes down is carried by layout, and isn't listed as moving, as the web lists only what

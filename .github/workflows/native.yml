@@ -47,10 +47,15 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
+      # Its binary too, whose own `Intl` the dates are read from below, and what it is linked to.
       - uses: ./.github/actions/electron
-        with:
-          binary: 'false'
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libgtk-3-0t64 libnss3 libasound2t64 libgbm1
       - run: bun run check
+        working-directory: apps/native
+      # The conformance suite's own helpers.
+      - run: bun test conformance/web
         working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native
@@ -61,6 +66,10 @@ jobs:
       - run: bun run contract:check
         working-directory: apps/native
       - run: bun run store-vectors --check
+        working-directory: apps/native
+      - run: bun run news:check
+        working-directory: apps/native
+      - run: bun run dates:check
         working-directory: apps/native
       - run: rustup show
       - run: cargo fmt --all -- --check
@@ -199,8 +208,9 @@ jobs:
       - uses: actions/checkout@v5
       - run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
-          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev mesa-vulkan-drivers
       - run: rustup show
+      # Its renderer's tests draw, with Mesa's software driver: the machine has no graphics card.
       - run: python3 vendor/tests/run.py
 
   window:
@@ -281,6 +291,9 @@ jobs:
       # weight, and by how much (a passing test's words are kept back where the kit's whole suite runs).
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support --test directwrite -- --nocapture
+      # And GPUI's own tests of it, which no other job runs: where the glyphs of words from the right stand, and tabs among them.
+      - if: ${{ !cancelled() }}
+        run: python vendor/tests/run.py gpui_platform_windows direct_write
 
   # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
@@ -385,12 +398,20 @@ jobs:
         threadNavigator stillThread stillThreadSeen foundInConversation boards boardPlace upNext lanes
         dividerCards settingsSections runningSettings rules floating keyboardReaches scrollKeys escapeBack
         home homeChat homeLayout homeReturn homeTab homeWork code rounds
-        systemReads abandon abandonMerged abandonUpNext about account accounts afterMergeQuiet afterMergeReview agents
+        systemReads lessMotion otherWords abandon abandonMerged abandonUpNext about account accounts afterMergeQuiet afterMergeReview agents
         allowAlways allowEverything artifactThreads asideCard asideLeaves asides asidesInPlace automations barShadow behind
         blockers boardDownload bringIn canvasArrives canvases changeTeam clearChat cloneInto compaction conflicts connection
         crashes diffColours effort externalWait featureFlags finder folders forkOffer goals graph
+        heldBack keptHeld kinds leadDrivesPage leadPicker leadSwitch limits line local looseDictation mergeQueue merging
+        modelBrowser newRepository news nothingBuilt opening opens optionalChecks outputs pageLink pagePrompt pageSettled
+        parts phoneApprovals places planUsage presetTuning project projectKept push pushFails questions relay rename
+        reviewOffer runOutput run search setupProject
+        canvasProxy clickup computerUse course engineAhead firstRun runtimeStops setups shipRoute shownPictures signedOut
+        smallChangeTeam startup stopped suspended switching tables taskFolderPlace taskMerge tools trello unplanned unread
+        usage waiting waitingForPerson webReach welcome workspaceSetup workspaceTerminal workspaceTools workspaceWork
+        workspaces
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
-      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]' || '[1, 2, 3, 4, 5, 6, 7, 8]' }}
+      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
       web: true
       electron: true
 

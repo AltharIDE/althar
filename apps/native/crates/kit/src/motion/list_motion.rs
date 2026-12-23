@@ -39,10 +39,13 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Size,
-    Styled, Window, div, point, px,
+    AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
+    MouseUpEvent, Notes, ParentElement, Pixels, Point, SharedString, Size, Styled, Window, div,
+    point, px,
 };
+
+use crate::primitives::Provide;
 
 use super::{ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop};
 
@@ -134,6 +137,8 @@ struct State {
     update: Option<Update>,
     room: Option<Bounds<Pixels>>,
     stood: HashMap<SharedString, Stood>,
+    /// Where the item under a press now held stood as it went down, and what the press opens.
+    pressed: Option<(Bounds<Pixels>, Opens)>,
     journeys: HashMap<SharedString, Journey>,
     furthest: Option<(SharedString, f32)>,
     entering: HashMap<SharedString, (Instant, u64)>,
@@ -145,6 +150,8 @@ struct State {
     held: HashSet<SharedString>,
     /// The items drawn this frame: a list folded away holds what it did, and draws none of it.
     placed: HashSet<SharedString>,
+    /// Emptied with `placed`, for the items of what is copied to be placed again.
+    notes: Notes,
 }
 
 /// A line within, whose order is its own ([`Lists::line`]): as it last was, and whether a drag had it.
@@ -219,6 +226,7 @@ impl State {
         self.reduced = reduced;
         self.held.clear();
         self.placed.clear();
+        self.notes.empty();
         let Some(was) = self.version.replace(lists) else {
             return;
         };
@@ -521,7 +529,36 @@ pub fn list_motion(
     }
 }
 
+fn area(bounds: Bounds<Pixels>) -> f32 {
+    f32::from(bounds.size.width) * f32::from(bounds.size.height)
+}
+
+/// The lists a part is drawn in, for a press on it that outlasts its place ([`Lists::press`]): what [`Lists::root`]
+/// provides to all it holds, whoever keyed it.
+pub struct HeldPress(pub Lists);
+
+/// What a press opens.
+type Opens = Rc<dyn Fn(&mut Window, &mut App)>;
+
 impl Lists {
+    /// The pointer went down at `at`, on an item that `opens`: where it stands is where the button may come up, though by then the
+    /// item has gone to another list and is drawn there by another part, or slid from under it. Without it a card that set
+    /// off between the two answered nothing.
+    pub fn press(&self, at: Point<Pixels>, opens: Opens, cx: &mut App) {
+        self.state.update(cx, |state, _| {
+            let under = state.stood.values().map(|stood| stood.shown);
+            // The smallest, where one passes over another or holds it.
+            let under = (under.filter(|shown| shown.contains(&at)))
+                .min_by(|one, two| area(*one).total_cmp(&area(*two)));
+            state.pressed = under.map(|stood| (stood, opens));
+        });
+    }
+
+    /// The item heard its own press, or a control of its own did.
+    pub fn heard(&self, cx: &mut App) {
+        self.state.update(cx, |state, _| state.pressed = None);
+    }
+
     /// A line within that keeps an order of its own (a row moved by a key, or dragged), said as it is drawn: its items slide
     /// as that changes, though these lists were told nothing, and are a drag's while `still`, as is the update that ends it.
     pub fn line(
@@ -536,9 +573,10 @@ impl Lists {
 
     /// What holds every item of the lists: the room they move in, and where what goes is drawn from.
     pub fn root(&self, child: impl IntoElement) -> Root {
+        let held = Rc::new(HeldPress(self.clone()));
         Root {
             state: self.state.clone(),
-            child: child.into_any_element(),
+            child: Provide::new(held, child).into_any_element(),
         }
     }
 
@@ -698,6 +736,16 @@ impl Element for ItemElement {
                 state.journeys.remove(&key);
             }
             state.place(&key, bounds, seen, copy, viewport, now)
+        });
+        let notes = self.state.read(cx).notes.clone();
+        window.note(&notes, {
+            // Copied, it stands where it stood.
+            let state = self.state.clone();
+            move |cx| {
+                state.update(cx, |state, _| {
+                    state.placed.insert(key.clone());
+                })
+            }
         });
         let by = journey.and_then(|it| it.by_at(now)).unwrap_or_default();
         if journey.is_some() || !self.enter.is_none() {
@@ -865,6 +913,27 @@ impl Element for Root {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Before what the items hear, so that they hear a press going up first.
+        let state = self.state.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                return;
+            }
+            let pressed = state.update(cx, |state, _| state.pressed.take());
+            if let Some((at, opens)) = pressed
+                && at.contains(&event.position)
+                && !cx.has_active_drag()
+            {
+                opens(window, cx);
+            }
+        });
+        // A press that begins anywhere is not the last one's, wherever that ended.
+        let state = self.state.clone();
+        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture {
+                state.update(cx, |state, _| state.pressed = None);
+            }
+        });
         self.child.paint(window, cx);
     }
 }
@@ -1243,5 +1312,55 @@ mod tests {
             it.lanes = lanes(&[&["b", "a"]]);
         });
         assert_eq!(drawn.at("a"), (0., 20.));
+    }
+
+    /// An item in a part that is copied stands where it stood: it isn't taken for one that went.
+    #[test]
+    fn an_item_in_a_part_copied_is_there_still() {
+        struct Lane {
+            keys: Vec<&'static str>,
+            state: Option<Entity<State>>,
+        }
+        impl Render for Lane {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let keys = self
+                    .keys
+                    .iter()
+                    .map(|key| SharedString::from(*key))
+                    .collect();
+                let version = vec![("lane".into(), keys)];
+                let lists = list_motion("lists", version, Options::default(), window, cx);
+                self.state = Some(lists.state.clone());
+                let item = lists.clone();
+                let part = gpui_kit::kept("part", (), move |_, _| {
+                    let copy = |_: &mut Window, _: &mut App| div().into_any_element();
+                    let row = item.item("a", div().h(px(20.)).w(px(100.)));
+                    div().child(row.copy(copy))
+                });
+                lists.root(div().child(part))
+            }
+        }
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::Theme::set(crate::Appearance::Light, cx);
+        });
+        let (lane, cx) = app.add_window_view(|_, _| Lane {
+            keys: vec!["a"],
+            state: None,
+        });
+        // "b" comes, and goes: an update each, in frames "a" is copied into.
+        for keys in [vec!["a"], vec!["a", "b"], vec!["a"]] {
+            lane.update(cx, |lane, cx| {
+                lane.keys = keys;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let state = lane.read_with(cx, |lane, _| lane.state.clone().expect("drawn"));
+            let stands = state.read_with(cx, |state, _| {
+                (state.stood.contains_key("a"), state.gone.len())
+            });
+            assert_eq!(stands, (true, 0));
+        }
     }
 }

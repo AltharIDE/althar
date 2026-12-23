@@ -935,7 +935,7 @@ fn shown(id: &str, card: &TaskCard, cards: &Cards) -> Held {
         });
         shown = shown.foot_note(foot);
     }
-    Held::any(shown)
+    Held::any(crate::views::opens(&card.thread_id, shown))
 }
 
 fn kit_aside(state: AsideState) -> KitAside {

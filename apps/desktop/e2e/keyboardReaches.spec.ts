@@ -91,8 +91,8 @@ test('the settings keep the keys where they are as a page opens in place of anot
     const settings = page.getByRole('navigation', { name: 'Settings', exact: true })
     await settings.getByRole('button', { name: 'Computers', exact: true }).press('Enter')
     // A computer opens in place of all of them: its name has the focus, and Tab goes on from there.
-    await page.getByRole('button', { name: /^This computer Keeps your projects/ }).press('Enter')
-    await expect(page.getByRole('heading', { name: 'This computer', level: 2 })).toBeFocused()
+    await page.getByRole('button', { name: /^This (computer|Mac|PC) Keeps your projects/ }).press('Enter')
+    await expect(page.getByRole('heading', { name: /^This (computer|Mac|PC)$/, level: 2 })).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(page.getByRole('slider', { name: 'Agents at once' }).first()).toBeFocused()
     // What opens a page from beside it keeps the focus.

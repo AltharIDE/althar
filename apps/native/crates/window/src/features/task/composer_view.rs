@@ -254,6 +254,8 @@ impl ComposerPane {
     fn comments(&self) -> Vec<CommentChip> {
         let comments = self.model.composing().comments.clone();
         let draft = self.model.draft().to_owned();
+        // A draft kept from before has its crops read as it shows, or it could never be sent.
+        comments.load_crops(&draft);
         let gathered = comments.comments_of(&draft);
         gathered
             .iter()

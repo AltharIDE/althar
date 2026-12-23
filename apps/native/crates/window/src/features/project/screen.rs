@@ -47,7 +47,9 @@ use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
 use crate::model::Scope;
 use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
+use crate::shared::cards::run_of::RanAt;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
+use crate::shared::code::view::steps;
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::models::browser::Browsing;
 use crate::shared::thread::workbench_view::Over;
@@ -58,7 +60,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Live, scope};
 use crate::views::parts;
-use crate::views::{Goes, host, taken};
+use crate::views::{Goes, host, taken, typed};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
@@ -149,14 +151,15 @@ impl ProjectScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let model = ProjectModel::new(workspace.clone(), &project_id, &scope);
+        let room = ProjectRoom::new(
+            workspace.clone(),
+            &project_id,
+            model.conversation().clone(),
+            &scope,
+        );
+        let runs = (room.clone(), scope.clone());
         let board = {
             let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
-            let room = ProjectRoom::new(
-                workspace.clone(),
-                &project_id,
-                model.conversation().clone(),
-                &scope,
-            );
             let preferences = rooms.preferences.clone();
             cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, &preferences, cx))
         };
@@ -168,8 +171,19 @@ impl ProjectScreen {
                     FootAt::default(),
                     &saved,
                     None,
-                    // Its card in the coordinator's thread comes with the thread's own Run again.
-                    Rc::new(|_, _| false),
+                    // Its card in the coordinator's thread, as a card's Run again has it.
+                    Rc::new(move |launch, _| {
+                        let (room, scope) = &runs;
+                        let again = room.run_again(&RanAt {
+                            task_id: launch.task_id.clone(),
+                            runnable_id: launch.runnable_id.clone(),
+                            at: None,
+                        });
+                        scope.detach(async move {
+                            again.await;
+                        });
+                        true
+                    }),
                     cx,
                 )
             })
@@ -347,7 +361,7 @@ impl ProjectScreen {
             let helped = talk.read(cx).composer().downgrade();
             self.foot.update(cx, |foot, _| {
                 foot.set_on_help(Rc::new(move |fix, printed, cx| {
-                    let _ = helped.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+                    let _ = helped.update(cx, |composer, _| composer.help(&fix, printed));
                 }));
             });
             let ways = {
@@ -634,6 +648,14 @@ impl ProjectScreen {
                 return false;
             };
             talk.update(cx, |talk, cx| talk.toggle_search(cx));
+            return true;
+        }
+        // ⌥↓ and ⌥↑: the next and the last of the code the conversation names.
+        if let Some(forward) = steps(keystroke)
+            && let Some(talk) = self.talk.clone().filter(|_| shown_of(self.room).talk)
+            && !typed(window)
+        {
+            talk.update(cx, |talk, cx| talk.step(forward, cx));
             return true;
         }
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {

@@ -435,9 +435,7 @@ impl RenderOnce for Item {
                     .tag("span")
                     .when_some(
                         words_of(*phase, url.as_deref(), on.as_deref(), *code),
-                        // Its words as a block of their own, so GPUI's ellipsis reaches them: it clips one run, not
-                        // the inline spans of a line.
-                        |state, words| state.child(words.style("display", "block")),
+                        |state, words| state.child(words),
                     ),
             ),
             StatusItem::Terminal {

@@ -7,6 +7,7 @@
 //! A project's store and its terminals are one for every screen of it ([`Foot`]); each screen draws them in a [`FootView`]
 //! of its own. A run's address opens in the browser: the page beside a conversation comes with its screens.
 
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use althar_client::Workspace;
@@ -33,13 +34,14 @@ use jiff::Timestamp;
 use super::shown::FootShown;
 use super::store::{Choice, ChoiceKind, FootState, FootStore, FootTerminal, terminal_names};
 use super::terminals::Terminals;
+use crate::features::browser::host::open_run;
+use crate::features::browser::opener::run_opened_of;
 use crate::features::project::worker_placement::worker_name_of;
 use crate::model::Scope;
-use crate::shared::cards::run_of::{RunOutput, RunOutputModel};
+use crate::shared::cards::run_of::{RunOutput, RunOutputModel, printed_by};
 use crate::shared::composer::help_me_fix::{Ended, Fix};
 use crate::shared::ticks::{Pace, Ticks};
 use crate::state::Saved;
-use crate::views::host;
 
 static STYLES: Module = Module::new("renderer/features/foot/Foot.module.css");
 
@@ -55,6 +57,8 @@ pub struct Foot {
     workspace: Rc<Workspace>,
     scope: Scope,
     terminals: Terminals,
+    /// Whose conversation the screen on show is, by its id.
+    owner: Rc<RefCell<String>>,
     shown: FootShown,
     _live: Hearing,
     _telling: Task<()>,
@@ -124,9 +128,13 @@ impl Foot {
             }
         });
         let store = FootStore::through(&scope, workspace.calls().clone(), saved, project_id);
-        let host = host(cx);
-        let terminals =
-            Terminals::new(store.clone(), Rc::new(move |url, _, _| host.open_page(url)));
+        // A link pressed in a terminal opens where the screen on show opens a run's.
+        let owner = Rc::new(RefCell::new(project_id.to_owned()));
+        let opens = owner.clone();
+        let terminals = Terminals::new(
+            store.clone(),
+            Rc::new(move |url, _, cx| open_run(Some(&opens.borrow()), url, None, None, cx)),
+        );
         let hears = store.clone();
         let _live = workspace.live().listen(move |event| match event {
             HeardLiveLaneEvent::Launches(said) => hears.heard(&HeardEvent::Launches(said.clone())),
@@ -144,6 +152,7 @@ impl Foot {
             workspace,
             scope,
             terminals,
+            owner,
             shown,
             _live,
             _telling,
@@ -171,7 +180,7 @@ pub struct FootAt {
 }
 
 /// Puts a prompt about a failed run in the screen's composer, unsent.
-pub type OnHelp = Rc<dyn Fn(Fix, String, &mut App)>;
+pub type OnHelp = Rc<dyn Fn(Fix, Option<String>, &mut App)>;
 /// Runs it again where the screen keeps its card: whether it did.
 pub type OnRunAgain = Rc<dyn Fn(&Launch, &mut App) -> bool>;
 
@@ -291,12 +300,17 @@ impl FootView {
         }
     }
 
-    /// Where a new terminal opens, as the screen learns it.
+    /// Whose conversation the screen is: a run's address opens on the page beside it.
+    fn owner(&self) -> String {
+        (self.at.task_id.clone()).unwrap_or_else(|| self.project_id.clone())
+    }
+
     /// Where a failed run's help goes, once its screen has a composer.
     pub fn set_on_help(&mut self, help: OnHelp) {
         self.on_help = Some(help);
     }
 
+    /// Where a new terminal opens, as the screen learns it.
     pub fn set_at(&mut self, at: FootAt) {
         self.at = at;
     }
@@ -450,10 +464,10 @@ impl FootView {
             } else {
                 t.open_preview.to_owned()
             };
-            actions = actions.element(
-                small("foot-open", IconName::External, label)
-                    .on_click(move |_, _, cx| host(cx).open_page(&url)),
-            );
+            let (owner, opened) = (self.owner(), run_opened_of(launch));
+            actions = actions.element(small("foot-open", IconName::External, label).on_click(
+                move |_, _, cx| open_run(Some(&owner), &url, Some(opened.clone()), None, cx),
+            ));
         }
         if launch.worker_id.is_none() {
             let there = launch.clone();
@@ -479,11 +493,13 @@ impl FootView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The drawer covers the composer: down first, then the prompt there.
                         this.foot.read(cx).store.lower();
-                        let output = match this.output.as_ref().map(|(_, model)| model.output()) {
-                            Some(RunOutput::Text(text)) => text,
-                            _ => String::new(),
-                        };
-                        help(fix_of(&failed), output, cx);
+                        let printed = printed_by(&this.foot.read(cx).workspace, &failed.id);
+                        let (help, fix) = (help.clone(), fix_of(&failed));
+                        cx.spawn(async move |_, cx| {
+                            let printed = printed.await;
+                            cx.update(|cx| help(fix, printed, cx));
+                        })
+                        .detach();
                     })),
             );
         }
@@ -576,6 +592,7 @@ impl Render for FootView {
             return div().into_any_element();
         }
         let t = &words().app.projects.foot;
+        self.foot.read(cx).owner.replace(self.owner());
         let store = self.foot.read(cx).store.clone();
         let state = store.get();
         let now = Timestamp::now().as_millisecond();

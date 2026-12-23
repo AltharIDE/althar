@@ -675,6 +675,7 @@ impl DirectWriteState {
             self.layout_line_scratch.clear();
             self.layout_line_scratch.extend(text.encode_utf16());
             let text_wide = &*self.layout_line_scratch;
+            let from_right = starts_at_right(text);
 
             let mut utf8_offset = 0usize;
             let mut utf16_offset = 0u32;
@@ -701,12 +702,18 @@ impl DirectWriteState {
                     format.SetIncrementalTabStop(tab_interval.as_f32())?;
                 }
 
-                let layout = components.factory.CreateTextLayout(
-                    text_wide,
-                    &format,
-                    f32::INFINITY,
-                    f32::INFINITY,
-                )?;
+                // Set from the right, a line's brackets turn to face what they hold. It goes
+                // left from the layout's right edge, which is put at zero, as one that has no
+                // end to start from has no places.
+                let room = if from_right { 0.0 } else { f32::INFINITY };
+                let layout =
+                    components
+                        .factory
+                        .CreateTextLayout(text_wide, &format, room, f32::INFINITY)?;
+                if from_right {
+                    layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
+                    layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                }
                 let current_text = &text[utf8_offset..(utf8_offset + first_run.len)];
                 utf8_offset += first_run.len;
                 let current_text_utf16_length = current_text.encode_utf16().count() as u32;
@@ -766,6 +773,7 @@ impl DirectWriteState {
                 runs: Vec::new(),
                 runs_in_visual_order: true,
                 layout: &text_layout,
+                left: 0.0,
                 width: 0.0,
             };
             text_layout.Draw(
@@ -774,8 +782,14 @@ impl DirectWriteState {
                 0.0,
                 0.0,
             )?;
-            let mut width = px(renderer_context.width);
+            let left = px(renderer_context.left);
+            let mut width = px(renderer_context.width) - left;
             let mut runs = renderer_context.finish_runs();
+            if !left.is_zero() {
+                for run in &mut runs {
+                    run.glyphs.translate(0, -left);
+                }
+            }
             width += self.apply_letter_spacing(&mut runs, font_runs);
 
             Ok(LineLayout {
@@ -785,6 +799,7 @@ impl DirectWriteState {
                 descent,
                 runs,
                 len: text.len(),
+                bidi: None,
             })
         }
     }
@@ -1428,11 +1443,14 @@ struct RendererContext<'t, 'a, 'b> {
     runs: Vec<ShapedRun>,
     runs_in_visual_order: bool,
     layout: &'b IDWriteTextLayout,
+    /// Where the leftmost run starts, before zero in a line set from the right.
+    left: f32,
     width: f32,
 }
 
 impl RendererContext<'_, '_, '_> {
     fn push_run(&mut self, left: f32, run: ShapedRun) {
+        self.left = self.left.min(left);
         let order = &mut self.text_system.run_order_scratch;
         if order
             .last()
@@ -2762,12 +2780,16 @@ mod tests {
             .layout_line("    ", font_size, &[FontRun { font_id, len: 4 }])
             .width;
         // Each case lists the logical character positions in left-to-right visual
-        // order. Lines have a left-to-right base direction.
+        // order. A line has the base direction of its first letter.
         for (text, visual_char_order) in [
             ("abc", vec![0, 1, 2]),
             ("שלום", vec![3, 2, 1, 0]),
             ("ab שלום cd", vec![0, 1, 2, 6, 5, 4, 3, 7, 8, 9]),
-            ("שלום abc", vec![3, 2, 1, 0, 4, 5, 6, 7]),
+            ("שלום abc", vec![5, 6, 7, 4, 3, 2, 1, 0]),
+            (
+                "שלום (abc) שלום",
+                vec![14, 13, 12, 11, 10, 9, 6, 7, 8, 5, 4, 3, 2, 1, 0],
+            ),
             ("aאבb", vec![0, 2, 1, 3]),
             ("a\tאב\tb", vec![0, 1, 3, 2, 4, 5]),
         ] {

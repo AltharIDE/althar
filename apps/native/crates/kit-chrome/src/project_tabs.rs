@@ -17,7 +17,7 @@
 //! one fades and the rest close up (`ListMotion`). The fading of
 //! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
@@ -508,11 +508,11 @@ fn close_button(
     // and `.tab:has(.close:focus-visible)` turns the tab's dot into it.
     let focus = althar_kit::control::focus_handle(&(tip.clone(), "button").into(), window, cx);
     let reached = focus.is_focused(window) && althar_kit::control::focus_shows(window);
+    // The × shown by its own CSS (`.tab:hover .close`), which a story's forced hover reaches the engine by.
+    let lit = Rc::new(Cell::new(false));
     if let Some(pointed) = turns {
-        button = button.glyph(Cross::new(
-            (id.clone(), "glyph"),
-            pointed || reached || forced_focus,
-        ));
+        let cross = Cross::new((id.clone(), "glyph"), pointed || reached || forced_focus);
+        button = button.glyph(cross.lit(lit.clone()));
     }
     // `.close:focus-visible { outline-offset: -2px }`: its ring inside it, clear of the tab's edge.
     let button = button
@@ -527,12 +527,13 @@ fn close_button(
         .styling(Classed {
             class: StyleRefinement::default(),
             part: button,
-            declared: |class, style| {
+            declared: move |class: &StyleRefinement, style: &mut StyleRefinement| {
                 style.position = class.position;
                 style.inset = class.inset.clone();
                 style.margin = class.margin.clone();
                 style.size = class.size.clone();
                 style.opacity = class.opacity;
+                lit.set(class.opacity.is_some_and(|opacity| opacity > 0.));
             },
             hold: IntoElement::into_any_element,
         })
@@ -1504,7 +1505,7 @@ fn plus(button: ChromeButton, hold: impl FnOnce(ChromeButton) -> AnyElement + 's
     el(&STYLES, "plus").tag("button").styling(Classed {
         class: StyleRefinement::default(),
         part: button,
-        declared: |class, style| {
+        declared: |class: &StyleRefinement, style: &mut StyleRefinement| {
             style.flex_basis = class.flex_basis;
             style.flex_grow = class.flex_grow;
             style.flex_shrink = class.flex_shrink;
@@ -1520,23 +1521,26 @@ fn plus(button: ChromeButton, hold: impl FnOnce(ChromeButton) -> AnyElement + 's
 /// with that one class says everything a `<button>` has (a block with no padding and no wash), which over the
 /// button's own module would undo it: its glyph off its middle, its wash under the pointer gone. So only what the
 /// class declares (`declared`, which names it) is handed on to the button.
-struct Classed<Part, Hold> {
+struct Classed<Part, Declared, Hold> {
     /// The class's box, as the engine dresses it.
     class: StyleRefinement,
     part: Part,
     /// Copies what the class declares from its box to the button's style.
-    declared: fn(&StyleRefinement, &mut StyleRefinement),
+    declared: Declared,
     hold: Hold,
 }
 
-impl<Part, Hold> Styled for Classed<Part, Hold> {
+impl<Part, Declared, Hold> Styled for Classed<Part, Declared, Hold> {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.class
     }
 }
 
-impl<Part: Styled + 'static, Hold: FnOnce(Part) -> AnyElement + 'static> IntoElement
-    for Classed<Part, Hold>
+impl<
+    Part: Styled + 'static,
+    Declared: Fn(&StyleRefinement, &mut StyleRefinement) + 'static,
+    Hold: FnOnce(Part) -> AnyElement + 'static,
+> IntoElement for Classed<Part, Declared, Hold>
 {
     type Element = AnyElement;
 

@@ -270,8 +270,8 @@ impl CodePanel {
         self
     }
 
-    pub fn nav(mut self, nav: Nav) -> CodePanel {
-        self.nav = Some(nav);
+    pub fn nav(mut self, nav: impl Into<Option<Nav>>) -> CodePanel {
+        self.nav = nav.into();
         self
     }
 
