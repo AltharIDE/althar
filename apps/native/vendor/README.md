@@ -512,6 +512,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 110. **No pipeline is built for a video no one draws** (`gpui_renderer_wgpu`). Only a Mac's renderer draws surfaces: this
     one built their pipeline with the others as it started and drew nothing with it, and a software driver kept what it
     compiled of it for good.
+111. **An inline-size container has no width of its own** (`taffy`, `gpui`). `container-type: inline-size` contains a box's
+    inline size: what holds it is sized as if the box held nothing, and it takes its width from what holds it or from its
+    own style. Taffy sized it by what it held, so a card with such a foot asked for more room in a row than the web's.
+    `Contain` gains `INLINE_SIZE`, and GPUI's style `contain_inline_size`.
+112. **Hover stays through typing** (`gpui`). A key ended every hover until the mouse next moved, so what the pointer
+    rested on went plain as the person typed. As a browser's `:hover`, it goes by the pointer and what is under it alone,
+    and `HoverListenerMode`, which chose between the two, is gone. A tooltip still goes at a key.
 113. **Words and icons lean** (`gpui`), as CSS's `skewX()` leans them (`Window::with_paint_skew`); a box stays upright.
     And a glyph or an icon that leans or turns (`gpui_renderer_wgpu`, `gpui_platform_apple`, `gpui_renderer_d3d11`) is
     read no further than its outer texels' middles, as patch 104 has it for pictures, where it showed specks of its
@@ -577,7 +584,7 @@ python3 apps/native/vendor/vendor.py --check               # fails where the tre
 Moving the pin is the same, with the new versions and checksums in `vendor.py`. The first build after a change to
 GPUI rebuilds everything that uses it, several minutes.
 
-GPUI's own tests run on the vendored crate from a scratch workspace that has it as a member, with Zed's
-`assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf` and `assets/fonts/lilex/Lilex-Regular.ttf` three folders above
-its `src` (its svg renderer's tests include them):
-`cargo test --release -p gpui --features test-support --lib`.
+GPUI's own tests, and Taffy's, run on the vendored crates by `python3 apps/native/vendor/tests/run.py`, which puts them
+in a workspace of their own with the two fonts of Zed's that they read (`tests/fonts`, under the SIL Open Font License,
+in nothing that ships); `run.py gpui kept::` runs some of one's. CI runs both on Linux. A patch that changes what one of
+them asserts changes the test with it.

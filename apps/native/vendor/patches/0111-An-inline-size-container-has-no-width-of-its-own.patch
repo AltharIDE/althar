@@ -1,0 +1,191 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 08:37:23 +0000
+Subject: [PATCH] An inline-size container has no width of its own
+
+`container-type: inline-size` contains a box's inline size: what holds it is sized as if the box held nothing, and it takes
+its width from what holds it or from its own style. Taffy's `Contain` gains INLINE_SIZE, which its tree reads as it lays a
+node out with no width given, and GPUI's style `contain_inline_size`.
+---
+ gpui/src/style.rs            |  4 ++++
+ gpui/src/taffy.rs            | 42 ++++++++++++++++++++++++++++++++++++
+ taffy/src/style/mod.rs       |  7 ++++--
+ taffy/src/tree/taffy_tree.rs | 33 +++++++++++++++++++++++++---
+ 4 files changed, 81 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index c235ade..e033d6c 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -340,6 +340,9 @@ pub struct Style {
+     pub scrollbar_color: Option<crate::ScrollbarColor>,
+     /// When its vertical scrollbar has its room (`scrollbar-gutter`): once the content overflows, where it says none.
+     pub scrollbar_gutter: Option<crate::ScrollbarGutter>,
++    /// Whether its own width is worked out as if it held nothing (`container-type: inline-size`): what holds it says
++    /// how wide it is, or its own style does.
++    pub contain_inline_size: bool,
+     /// Whether both x and y axis should be scrollable at the same time.
+     pub allow_concurrent_scroll: bool,
+     /// Whether scrolling should be restricted to the input gesture's axis.
+@@ -1080,6 +1083,7 @@ impl Default for Style {
+                 x: Overflow::Visible,
+                 y: Overflow::Visible,
+             },
++            contain_inline_size: false,
+             allow_concurrent_scroll: false,
+             restrict_scroll_to_axis: false,
+             scrollbar_width: AbsoluteLength::default(),
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index f4070a6..8b31435 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -919,6 +919,7 @@ layout_style! {
+     overflow: Point<crate::Overflow>,
+     scrollbar_width: AbsoluteLength,
+     scrollbar_gutter: Option<crate::ScrollbarGutter>,
++    contain_inline_size: bool,
+     position: crate::Position,
+     box_sizing: crate::BoxSizing,
+     inset: Edges<Length>,
+@@ -1081,6 +1082,10 @@ impl LayoutStyle {
+                         && gutter == crate::ScrollbarGutter::Auto,
+                 },
+             },
++            contain: match self.contain_inline_size {
++                true => taffy::style::Contain::INLINE_SIZE,
++                false => taffy::style::Contain::NONE,
++            },
+             position: self.position.into(),
+             box_sizing: self.box_sizing.into(),
+             inset: self.inset.to_taffy(rem_size, scale_factor),
+@@ -2236,6 +2241,43 @@ mod tests {
+         assert_eq!(at["stretched"], (0., 20., 300., 10.));
+     }
+ 
++    /// `container-type: inline-size`: a box takes no width from what it holds, only from what holds it or its own style.
++    #[crate::test]
++    fn a_size_container_has_no_width_of_its_own(cx: &mut TestAppContext) {
++        let at = laid_out(cx, |_| {
++            let container = |name: &'static str| {
++                let mut container = div().px(px(3.)).debug_selector(move || name.into());
++                container.style().contain_inline_size = Some(true);
++                container.child(div().w(px(40.)).h(px(10.)))
++            };
++            div()
++                .w(px(300.))
++                .children([
++                    // Across a block, it is as wide as the block; in a row, only as wide as its edges.
++                    div().child(container("block")),
++                    div().flex().child(container("row")),
++                    div().flex().child(container("grows").flex_1()),
++                    div().flex().child(container("least").min_w(px(20.))),
++                    div().flex().child(container("said").w(px(50.))),
++                    // What it is in, sized by what it holds, isn't widened by it.
++                    div().flex().child(
++                        div()
++                            .debug_selector(|| "around".into())
++                            .child(div().w(px(15.)).h(px(10.)))
++                            .child(container("in it")),
++                    ),
++                ])
++                .into_any_element()
++        });
++        assert_eq!(at["block"], (0., 0., 300., 10.));
++        assert_eq!(at["row"], (0., 10., 6., 10.));
++        assert_eq!(at["grows"], (0., 20., 300., 10.));
++        assert_eq!(at["least"], (0., 30., 20., 10.));
++        assert_eq!(at["said"], (0., 40., 50., 10.));
++        assert_eq!(at["around"], (0., 50., 15., 20.));
++        assert_eq!(at["in it"], (0., 60., 15., 10.));
++    }
++
+     #[test]
+     fn border_widths_to_taffy_are_whole_device_pixels_rounded_down() {
+         let border_widths = Edges {
+diff --git a/taffy/src/style/mod.rs b/taffy/src/style/mod.rs
+index cbed08e..5f95c77 100644
+--- a/taffy/src/style/mod.rs
++++ b/taffy/src/style/mod.rs
+@@ -531,8 +531,7 @@ crate::util::parse::impl_parse_for_keyword_enum!(Overflow,
+ ///     stacking context) are outside of Taffy's scope.
+ ///
+ /// The `style` containment type has no effect on layout and is therefore not represented
+-/// (it is accepted and ignored when parsing). Size and inline-size containment are not
+-/// currently implemented.
++/// (it is accepted and ignored when parsing). Size containment is not currently implemented.
+ ///
+ /// <https://developer.mozilla.org/en-US/docs/Web/CSS/contain>
+ #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+@@ -550,6 +549,10 @@ impl Contain {
+     /// effects don't affect layout.
+     /// <https://drafts.csswg.org/css-contain-2/#containment-paint>
+     pub const PAINT: Contain = Contain(1 << 1);
++    /// Inline-size containment: the box's own width is worked out as if it held nothing, as a
++    /// `container-type: inline-size` has it. What holds it says how wide it is, or its own style does.
++    /// <https://drafts.csswg.org/css-contain-3/#containment-inline-size>
++    pub const INLINE_SIZE: Contain = Contain(1 << 2);
+     /// The containment implied by `contain: content` (`layout paint`, ignoring style containment)
+     pub const CONTENT: Contain = Contain(Contain::LAYOUT.0 | Contain::PAINT.0);
+ 
+diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
+index d037452..f89250c 100644
+--- a/taffy/src/tree/taffy_tree.rs
++++ b/taffy/src/tree/taffy_tree.rs
+@@ -10,13 +10,13 @@ use slotmap::{DefaultKey, SlotMap};
+ #[cfg(feature = "block_layout")]
+ use crate::block::BlockContext;
+ use crate::geometry::{Point, Rect, Size};
+-use crate::style::{AvailableSpace, Display, Overflow, Style};
++use crate::style::{AvailableSpace, BoxSizing, Contain, Display, LengthPercentageAuto, Overflow, Style};
+ use crate::sys::DefaultCheapStr;
+ use crate::tree::traits::LayoutPartialTreeExt as _;
+-use crate::util::ResolveOrZero;
++use crate::util::{MaybeMath, MaybeResolve, ResolveOrZero};
+ use crate::tree::{
+     Cache, ClearState, Layout, LayoutContainingBlock, LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, PrintTree,
+-    RoundTree, RunMode, TraversePartialTree, TraverseTree,
++    RoundTree, RunMode, SizingMode, TraversePartialTree, TraverseTree,
+ };
+ use crate::util::debug::{debug_log, debug_log_node};
+ use crate::util::sys::{Box, ChildrenVec, Vec, new_const_children_vec, new_vec_with_capacity};
+@@ -311,6 +311,7 @@ where
+         //
+         // If there was no cache match and a new result needs to be computed then that result will be added to the cache
+         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
++            let inputs = tree.contained(node_id, inputs);
+             let style = &tree.taffy.nodes[node_id.into()].style;
+             let waits = style.auto_scrollbars;
+             if (waits.x || waits.y) && style.scrollbar_width > 0.0 && tree.child_count(node_id) > 0 {
+@@ -336,6 +337,32 @@ where
+         })
+     }
+ 
++    /// What a node is laid out by, its width with it where nothing says it and the node says nothing of what it holds
++    /// (`Contain::INLINE_SIZE`): its edges', within its least and its most.
++    fn contained(&self, node_id: NodeId, mut inputs: LayoutInput) -> LayoutInput {
++        let style = &self.taffy.nodes[node_id.into()].style;
++        if !style.contain.contains(Contain::INLINE_SIZE) || inputs.known_dimensions.width.is_some() {
++            return inputs;
++        }
++        let calc = |value: CalcHandle, basis: f32| self.calc(value, basis);
++        let within = inputs.parent_size.width;
++        let edges = style.padding.resolve_or_zero(within, calc) + style.border.resolve_or_zero(within, calc);
++        let edges = edges.left + edges.right;
++        let mut width = edges;
++        if inputs.sizing_mode == SizingMode::InherentSize {
++            // One its style says is worked out as ever.
++            if style.size.width.maybe_resolve(within, calc).is_some() {
++                return inputs;
++            }
++            let added = if style.box_sizing == BoxSizing::ContentBox { edges } else { 0.0 };
++            let bound = |size: LengthPercentageAuto| size.maybe_resolve(within, calc).map(|size: f32| size + added);
++            width = width.maybe_min(bound(style.max_size.width)).maybe_max(bound(style.min_size.width));
++        }
++        inputs.known_dimensions.width = Some(width);
++        inputs.known_dimensions_are_definite.width = false;
++        inputs
++    }
++
+     /// Lays a node out by its display style, whatever the cache holds.
+     fn compute_uncached_layout(
+         &mut self,

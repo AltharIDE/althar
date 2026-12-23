@@ -153,9 +153,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
-    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, Keystroke,
-    PaintedText, ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window,
-    div, px,
+    Context, Entity, ExternalPaths, FileDropEvent, IntoElement, Keystroke, PaintedText,
+    ParentElement as _, Pixels, PlatformInput, Render, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -1189,13 +1188,12 @@ fn window_facts(window: &Window, cx: &App) -> Value {
 }
 
 /// The picture a part draws by its address, once it is read: where from, and how wide it is in itself.
-fn drawn_picture(part: &Value, cx: &mut App) -> Option<Value> {
+fn drawn_picture(part: &Value, cx: &App) -> Option<Value> {
     let address = part["attrs"]["src"].as_str()?;
     if !address.starts_with("althar-picture://") {
         return None;
     }
-    let read = Resource::Uri(address.to_owned().into());
-    let read = cx.fetch_asset::<ImgResourceLoader>(&read)?.ok()?;
+    let read = althar_kit::foundations::picture::read(address, cx)?;
     Some(json!({ "address": address, "width": i32::from(read.size(0).width) }))
 }
 

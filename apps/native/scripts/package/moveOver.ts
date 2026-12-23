@@ -41,6 +41,8 @@ if (process.env.CI !== 'true') throw new Error("This uses the person's own folde
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
+/** A feed with nobody there: the real one's last release would else be installed over the native app as it quits. */
+const NOWHERE = 'http://127.0.0.1:9/'
 /** A version newer than any. */
 const NEWER = '99.0.0'
 const DRAFT = 'Written before the move'
@@ -123,7 +125,7 @@ const install = async () => {
 }
 
 const start = (env: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) => {
-  const given: NodeJS.ProcessEnv = { ...process.env, DO_NOT_TRACK: '1', APPIMAGE_EXTRACT_AND_RUN: '1', ...env }
+  const given: NodeJS.ProcessEnv = { ...process.env, DO_NOT_TRACK: '1', APPIMAGE_EXTRACT_AND_RUN: '1', ALTHAR_UPDATE_FEED: NOWHERE, ...env }
   for (const name of ['ALTHAR_PROFILE', 'ALTHAR_NODE', 'ALTHAR_RUNTIME', 'NODE_OPTIONS']) delete given[name]
   // An AppImage that unpacks itself names every file it has.
   return spawn(program, args, { env: given, stdio: ['ignore', 'ignore', process.platform === 'linux' ? 'ignore' : 'inherit'] })
@@ -367,7 +369,10 @@ check(
   read(join(profile, 'desktop.json')).includes('"appearance": "dark"'),
   read(join(profile, 'desktop.json')),
 )
-check('its first screen is drawn from the store the release made', await until(() => log().includes('stage=first-screen-drawn'), 150))
+check(
+  'its first screen is drawn from the store the release made',
+  (await until(() => log().includes('stage=first-screen-drawn'), 150)) && log().includes('native=true'),
+)
 if (windows) onceOnWindows('after')
 process.stdout.write(
   `      left of Electron's in the window folder: ${readdirSync(windowFolder, { withFileTypes: true })

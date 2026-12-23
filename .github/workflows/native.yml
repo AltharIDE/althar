@@ -181,6 +181,25 @@ jobs:
           -p althar-kit-home -p althar-kit-outputs -p althar-kit-reads -p althar-kit-screens -p althar-kit-setup
           -p althar-kit-thread
 
+  # GPUI's and Taffy's own tests, on the crates as our patches leave them: neither is a member of the app's workspace, so
+  # nothing above runs them. None is left out for want of a font (vendor/tests/fonts).
+  vendored:
+    name: The vendored GPUI's own tests
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+      - run: rustup show
+      - run: python3 vendor/tests/run.py
+
   window:
     name: Native window's tests (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
