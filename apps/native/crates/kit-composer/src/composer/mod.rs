@@ -1544,24 +1544,23 @@ impl RenderOnce for Composer {
                     .child(shown)
                     .when_some(on.on_remove_image.clone(), |li, remove| {
                         let image_id = image.id.clone();
-                        li.child(
-                            el(&STYLES, "imageRemove").styling(
-                                IconButton::new(
-                                    (item.clone(), "remove"),
-                                    IconName::Close,
-                                    t.remove_image(&image.name),
-                                )
-                                .size(IconButtonSize::Small)
-                                .on_click({
-                                    let form_focus = form_focus.clone();
-                                    move |_, window, cx| {
-                                        remove(image_id.clone(), window, cx);
-                                        if let Some(form) = &form_focus {
-                                            form.focus(window, cx);
-                                        }
+                        li.element(
+                            IconButton::new(
+                                (item.clone(), "remove"),
+                                IconName::Close,
+                                t.remove_image(&image.name),
+                            )
+                            .dressed(|button| button.class(&STYLES, "imageRemove"))
+                            .size(IconButtonSize::Small)
+                            .on_click({
+                                let form_focus = form_focus.clone();
+                                move |_, window, cx| {
+                                    remove(image_id.clone(), window, cx);
+                                    if let Some(form) = &form_focus {
+                                        form.focus(window, cx);
                                     }
-                                }),
-                            ),
+                                }
+                            }),
                         )
                     })
             }));

@@ -4729,6 +4729,13 @@ mod tests {
             cx.update(|window, cx| titled::said(window, cx)).as_deref(),
             Some("The whole name")
         );
+        // On one line, whatever room GPUI lays a tooltip out in.
+        let tall = cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .map(|quad| quad.bounds.size.height.as_f32() / window.scale_factor())
+                .fold(0., f32::max)
+        });
+        assert!(tall < 30., "{tall}");
         // From the name to the row around it.
         rest(cx, 40., 600);
         assert!(shown(cx));

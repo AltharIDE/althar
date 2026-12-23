@@ -584,14 +584,11 @@ impl IntoEl for AsidePill {
             .child(tabs);
         if let (Some(open), Some(on_clear)) = (&open, self.on_clear.clone()) {
             let which = open.id.clone();
-            strip = strip.child(
-                el(&STYLES, "float")
-                    .style("display", "inline-grid")
-                    .styling(
-                        IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
-                            .size(IconButtonSize::Small)
-                            .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
-                    ),
+            strip = strip.element(
+                IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
+                    .dressed(|button| button.class(&STYLES, "float"))
+                    .size(IconButtonSize::Small)
+                    .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
             );
         }
         let on_new = self.on_new.clone();
