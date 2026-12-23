@@ -76,7 +76,7 @@ const shoot = async (page: Win, name: string) => {
       [WIDE, 'wide'],
       [NARROW, 'narrow'],
     ] as const) {
-      await page.setSize(width, 900)
+      await page.setSize(width, 900, { below: true })
       await page.mouse.move(width - 10, 890)
       await page.still()
       const shot = `${prefix}-${name}-${size}${scheme === 'dark' ? '-dark' : ''}.png`
