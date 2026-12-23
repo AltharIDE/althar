@@ -256,20 +256,14 @@ impl Drawing<'_> {
                 }
             });
         let in_link = std::mem::replace(&mut self.in_link, true);
-<<<<<<< HEAD
-        let link = fill(self, link.on(host).observed());
-=======
         let link = fill(
             self,
-            El::new()
-                .tag("a")
-                .when_some(title.map(str::to_owned), |link, title| {
-                    link.attr("title", title)
-                })
-                .on(host)
-                .observed(),
+            link.when_some(title.map(str::to_owned), |link, title| {
+                link.attr("title", title)
+            })
+            .on(host)
+            .observed(),
         );
->>>>>>> fb956935d6c232b75f7177b80abfdf73c45c65ce
         self.in_link = in_link;
         // The note is in its name alone: an element of its own among the words would make the link a box that never
         // breaks.
