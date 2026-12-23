@@ -1722,6 +1722,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    /// Whether the last press was a key's: the pointer only moving over the window changes nothing of it.
+    last_press_was_keyboard: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -3131,6 +3133,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            last_press_was_keyboard: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -4759,6 +4762,12 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Whether the last press was a key's, whatever the pointer has moved over since: whether focus shows where it is, as
+    /// `:focus-visible` has it.
+    pub fn last_press_was_keyboard(&self) -> bool {
+        self.last_press_was_keyboard
     }
 
     /// Returns whether the last input event came from a touch screen.
@@ -7837,7 +7846,13 @@ impl Window {
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
-        if self.last_input_modality != old_modality {
+        let old_press = self.last_press_was_keyboard;
+        self.last_press_was_keyboard = match &event {
+            PlatformInput::KeyDown(_) => true,
+            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => false,
+            _ => old_press,
+        };
+        if self.last_input_modality != old_modality || self.last_press_was_keyboard != old_press {
             self.refresh();
         }
 
