@@ -8,7 +8,7 @@ import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
 import { agedWords } from '../order/age.ts'
-import { layOut, signApp } from './mac.ts'
+import { layOut, signApp, signDmg, signer } from './mac.ts'
 import { buildProgram, PROFILE } from './program.ts'
 import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
@@ -28,8 +28,8 @@ import { windowsHelper } from './windowsHelper.ts'
  * The app's folder is laid out here (stage.ts, mac.ts) and handed to electron-builder prepackaged, which makes the installers and the
  * feeds and puts no Electron in them. CEF is in none: the app fetches it the first time a page opens.
  *
- * Signing on macOS: ALTHAR_MAC_IDENTITY, a Developer ID Application's name or hash in the keychain (CSC_KEYCHAIN names another than the
- * login one); without it the app is signed ad hoc, still hardened, and opens only on the Mac that built it. Notarizing: notarytool's
+ * Signing on macOS: ALTHAR_MAC_IDENTITY, a Developer ID Application's name or hash in the keychain, or the one in the keychain that
+ * CSC_KEYCHAIN names; without either the app is signed ad hoc, still hardened, and opens only on the Mac that built it. Notarizing: notarytool's
  * credentials, as Electron's package reads them (notarize.ts). In CI a release needs both, unless `--unsigned` says it is a check. On
  * Windows the installer is unsigned, as Electron's is for now: WINDOWS_SIGNING there says what fills it in, and `windowsSigning` below
  * is the same slot.
@@ -47,11 +47,10 @@ const arches = (args.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.l
 if (!mac && (arches.length > 1 || arches[0] !== process.arch)) throw new Error("Only a Mac's build can be for another processor.")
 const ci = process.env.CI === 'true'
 
-const given = process.env.ALTHAR_MAC_IDENTITY?.trim()
-const identity = given === undefined || given === '' ? '-' : given
+const identity = signer()
 const auth = mac && identity !== '-' ? notaryAuth(process.env) : null
 if (mac && ci && !unsigned && identity === '-')
-  throw new Error('A release from CI is signed: give the Developer ID in ALTHAR_MAC_IDENTITY.')
+  throw new Error('A release from CI is signed: give the Developer ID in ALTHAR_MAC_IDENTITY, or its keychain in CSC_KEYCHAIN.')
 if (mac && ci && !unsigned && auth === null) throw new Error(NOT_NOTARIZING)
 
 // Before the hour a release takes: a person must be able to go back to the Electron app.
@@ -230,7 +229,7 @@ for (const arch of arches) {
     await installers(app, arch)
     const dmg = join(dist, made.dmg)
     const feed = join(dist, 'latest-mac.yml')
-    if (identity !== '-') execFileSync('codesign', ['--force', '--sign', identity, '--timestamp', dmg], { stdio: 'inherit' })
+    if (identity !== '-') signDmg(dmg, identity)
     if (auth !== null) notarize(dmg, auth, join(out, 'notary'))
     refresh(feed, dmg)
     // The next processor's feed is written over this one.
