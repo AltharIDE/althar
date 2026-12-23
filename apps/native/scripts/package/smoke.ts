@@ -44,6 +44,8 @@ const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', '
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 const updating = !process.argv.includes('--no-update')
+/** A feed with nobody there: a launch left open long enough would else bring down the last release, and install it as it quits. */
+const NOWHERE = 'http://127.0.0.1:9/'
 /** A version newer than any. */
 const NEWER = '99.0.0'
 
@@ -141,7 +143,7 @@ const installLinux = (): Installed => {
 }
 
 /** Starts Althar on a profile of its own, as from the desktop: no Node on its PATH, and none of this shell's choices. */
-const start = (program: string, profile: string, feed?: string) => {
+const start = (program: string, profile: string, feed?: string, args: ReadonlyArray<string> = []) => {
   mkdirSync(profile, { recursive: true })
   // Closing the window quits it, as a person may choose: with no tray to keep it in, or one.
   writeFileSync(join(profile, 'desktop.json'), JSON.stringify({ keepWorkingOnClose: false, openAtLogin: false }))
@@ -154,11 +156,11 @@ const start = (program: string, profile: string, feed?: string) => {
     DO_NOT_TRACK: '1',
     // A runner has no FUSE: the AppImage unpacks itself to run.
     APPIMAGE_EXTRACT_AND_RUN: '1',
-    ...(feed === undefined ? {} : { ALTHAR_UPDATE_FEED: feed }),
+    ALTHAR_UPDATE_FEED: feed ?? NOWHERE,
   }
   for (const name of ['ALTHAR_NODE', 'ALTHAR_RUNTIME', 'NODE_OPTIONS']) delete env[name]
   // Only what goes wrong is said here: an AppImage that unpacks itself names every file it writes.
-  const child = spawn(program, [], { env, stdio: ['ignore', 'ignore', 'inherit'] })
+  const child = spawn(program, args, { env, stdio: ['ignore', 'ignore', 'inherit'] })
   return { child, main: join(profile, 'logs', 'main.log'), runtime: join(profile, 'logs', 'runtime.log') }
 }
 
@@ -318,6 +320,20 @@ check(
 check('it quits when asked, its runtime stopped', await quit(first))
 if (failed > 0) logs(first)
 
+if (windows && opened) {
+  // As Windows opens it at login: Althar works, and nobody sees a window until they ask for one.
+  const profile = join(home, 'profile-login')
+  const atLogin = start(installed.program, profile, undefined, ['--hidden'])
+  check('opened at login, its runtime works', await until(() => read(atLogin.runtime).includes('Runtime ready'), 120))
+  await sleep(10_000)
+  check('and it shows no window', !read(atLogin.main).includes('stage=first-screen-drawn'))
+  const asked = start(installed.program, profile)
+  check('opened by the person, its window comes', await drawn(atLogin))
+  check('in the Althar that was running', await until(() => asked.child.exitCode === 0, 30))
+  check('and it quits', await quit(atLogin))
+  if (failed > 0) logs(atLogin)
+}
+
 if (updating && opened) {
   const feed = await serve()
   // What the update replaces, told from what replaces it: by when the file took its place, and on a Mac by its version.
@@ -353,7 +369,7 @@ if (updating && opened) {
   if (failed > 0) logs(second)
   feed.close()
   const third = start(installed.program, join(home, 'profile-after'))
-  check('the version it installed opens', await drawn(third))
+  check('the version it installed opens, the native app', (await drawn(third)) && read(third.main).includes('native=true'))
   check('and quits', await quit(third))
 }
 

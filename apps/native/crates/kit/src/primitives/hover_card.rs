@@ -186,6 +186,8 @@ pub struct HoverCardProps {
     pub placement: Placement,
     pub align: Align,
     pub width: Option<f32>,
+    /// The most it is wide, where its card's own module says another than 280px.
+    pub max_width: Option<f32>,
     pub open: Option<bool>,
     pub default_open: bool,
 }
@@ -196,6 +198,7 @@ impl Default for HoverCardProps {
             placement: Placement::Above,
             align: Align::Start,
             width: None,
+            max_width: None,
             open: None,
             default_open: false,
         }
@@ -271,8 +274,14 @@ impl HoverCard {
         self
     }
 
+    /// As wide as this, held to 280px as the web's is, or to [`Self::max_width`].
     pub fn width(mut self, width: f32) -> HoverCard {
         self.props.width = Some(width);
+        self
+    }
+
+    pub fn max_width(mut self, width: f32) -> HoverCard {
+        self.props.max_width = Some(width);
         self
     }
 
@@ -563,8 +572,8 @@ impl RenderOnce for HoverCard {
         let card = pop.shown.then(|| {
             let theme = super::retheme::page(cx);
             let viewport = window.viewport_size();
-            // A card given a width of its own has its own limit too (`.preview`'s `max-width`), over `.card`'s.
-            let widest = props.width.map_or(280., |width| width.max(280.));
+            // `.card`'s `max-width` holds one given a width too, but where its own module says another (`.preview`'s).
+            let widest = props.max_width.unwrap_or(280.);
             let max_width = px(widest).min(viewport.width - px(16.));
             let card_id: ElementId = (id.clone(), "card").into();
             let mut card = div()

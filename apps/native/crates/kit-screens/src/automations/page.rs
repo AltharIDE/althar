@@ -830,6 +830,7 @@ impl RenderOnce for AutomationPage {
         let dialog = deleting.then(|| self.deleting(&kept)).flatten();
         let lacks = kept.read(cx).lacks.clone();
         let view = el(&STYLES, "view")
+            .attr("id", self.id.to_string())
             .style("display", "flex")
             .style("flex-direction", "column")
             .style("overflow", "hidden")
