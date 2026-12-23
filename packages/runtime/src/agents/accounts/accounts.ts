@@ -63,8 +63,13 @@ export class AccountRefused extends Schema.TaggedError<AccountRefused>()('Accoun
   reason: Schema.Literals(['no_room', 'not_a_folder', 'usual', 'taken', 'no_name', 'one', 'no_terminal', 'host', 'no_sign_out']),
 }) {}
 
-/** A word quoted for a POSIX shell. */
-const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
+/** A word quoted for the shell a person has on `platform`: PowerShell on Windows, else a POSIX one. */
+const quoted = (word: string, platform: NodeJS.Platform = process.platform) =>
+  `'${word.replaceAll("'", platform === 'win32' ? "''" : `'\\''`)}'`
+
+/** `line` with `variable` set to `folder` for it, as the shell a person has on `platform` takes it: PowerShell on Windows. */
+export const lineWith = (variable: string, folder: string, line: string, platform: NodeJS.Platform = process.platform) =>
+  platform === 'win32' ? `$env:${variable}=${quoted(folder, platform)}; ${line}` : `${variable}=${quoted(folder, platform)} ${line}`
 
 const hostKey = (accountId: string) => `copilot.cli.host:${accountId}`
 
@@ -299,7 +304,7 @@ export class Accounts extends Context.Service<
           const logout = definition?.signIn.logout
           if (definition !== undefined && logout !== undefined && !(yield* signOut(definition, adapterNode(), env(account))))
             return yield* new SignOutFailed({
-              line: `${definition.home.variable}=${quoted(folder)} ${logout.line}`,
+              line: lineWith(definition.home.variable, folder, logout.line),
             })
           yield* deleted(folder)
         })
@@ -508,7 +513,7 @@ export class Accounts extends Context.Service<
               if (yield* signOut(definition, adapterNode(), home)) return
               const folder = home[definition.home.variable]
               return yield* new SignOutFailed({
-                line: folder === undefined ? logout.line : `${definition.home.variable}=${quoted(folder)} ${logout.line}`,
+                line: folder === undefined ? logout.line : lineWith(definition.home.variable, folder, logout.line),
                 staying: true,
               })
             }),
@@ -563,7 +568,7 @@ export class Accounts extends Context.Service<
               const major = version === null ? null : majorOf(version)
               const base = before !== undefined && major !== null && major < before.major ? before.line : definition.signIn.login
               const line = host === undefined || hosted === undefined ? base : `${base} ${hosted.flag} ${quoted(`https://${host}`)}`
-              return home === undefined ? line : `${definition.home.variable}=${quoted(home)} ${line}`
+              return home === undefined ? line : lineWith(definition.home.variable, home, line)
             }),
           ),
       })

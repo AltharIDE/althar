@@ -695,7 +695,7 @@ pub fn selected(selection: &Selection) -> Option<String> {
                     let element = dom.element(parent, element);
                     walk(children, element, dom, ends);
                 }
-                Said::Words { text, selected } => {
+                Said::Words { text, selected, .. } => {
                     let words = dom.text(parent, text);
                     let Some(selected) = selected else {
                         continue;
