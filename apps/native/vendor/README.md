@@ -413,6 +413,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 80. **What fades as one over one colour keeps no copy** (`gpui`). Patch 73 kept a copy of what is under a faded group.
     Under a view that fades in is its window's ground, one colour: that colour laid over it, as opaque as it isn't, gives
     the same pixels. The ten tasks' screen holds 8 MB less for it than with the copy, on Linux.
+81. **What scrolls scrolls by the keys too** (`gpui`). The arrows, Page Up and Page Down, Home, End and Space did nothing
+    outside what handles them itself. They scroll the innermost box around the focus that can go that way, or the one
+    pressed last, as in Chromium, once nothing else has taken the key: a component that handles one stops it. A field
+    keeps all but Page Up and Page Down.
+82. **What is out of the flow adds no padding to what a box scrolls** (`gpui`). A box's content was all its children
+    together, with its padding added: an absolute one over the whole box made it scroll by its padding. That one adds what
+    of it reaches past the box, as in CSS.
 
 ### What the patches don't do yet
 

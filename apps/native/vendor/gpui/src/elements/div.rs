@@ -15,6 +15,7 @@
 //! and Tailwind-like styling that you can use to build your own custom elements. Div is
 //! constructed by combining these two systems into an all-in-one element.
 
+use super::scrollbars::{self, Scrolling};
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
     ContentMask, DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
@@ -26,7 +27,6 @@ use crate::{
     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
 };
-use super::scrollbars::{self, Scrolling};
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
 use smallvec::SmallVec;
@@ -2109,6 +2109,16 @@ impl Element for Div {
 
         let mut child_min = point(Pixels::MAX, Pixels::MAX);
         let mut child_max = Point::default();
+        // How far what is out of the flow reaches.
+        let mut out = Size::<Pixels>::default();
+        let mut spread = |id: LayoutId, bounds: &Bounds<Pixels>, window: &Window| {
+            if let Some(reach) = window.reach_out_of_flow(id) {
+                out = out.max(&reach);
+                return;
+            }
+            child_min = child_min.min(&bounds.origin);
+            child_max = child_max.max(&bounds.bottom_right());
+        };
         if let Some(handle) = self.interactivity.scroll_anchor.as_ref() {
             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
         }
@@ -2119,22 +2129,20 @@ impl Element for Div {
             state.child_bounds = Vec::with_capacity(request_layout.child_layout_ids.len());
             for child_layout_id in &request_layout.child_layout_ids {
                 let child_bounds = window.layout_bounds(*child_layout_id);
-                child_min = child_min.min(&child_bounds.origin);
-                child_max = child_max.max(&child_bounds.bottom_right());
+                spread(*child_layout_id, &child_bounds, window);
                 state.child_bounds.push(child_bounds);
             }
-            (child_max - child_min).into()
+            Size::from((child_max - child_min).max(&Point::default())).max(&out)
         } else {
             for child_layout_id in &request_layout.child_layout_ids {
                 let child_bounds = window.layout_bounds(*child_layout_id);
-                child_min = child_min.min(&child_bounds.origin);
-                child_max = child_max.max(&child_bounds.bottom_right());
+                spread(*child_layout_id, &child_bounds, window);
 
                 if has_prepaint_listener {
                     children_bounds.push(child_bounds);
                 }
             }
-            (child_max - child_min).into()
+            Size::from((child_max - child_min).max(&Point::default())).max(&out)
         };
 
         self.interactivity.prepaint(
@@ -2440,7 +2448,13 @@ impl Interactivity {
     }
 
     /// Where what it scrolls is, inside its borders and beside its scrollbars.
-    fn scrolling(&self, bounds: Bounds<Pixels>, style: &Style, window: &Window, cx: &App) -> Scrolling {
+    fn scrolling(
+        &self,
+        bounds: Bounds<Pixels>,
+        style: &Style,
+        window: &Window,
+        cx: &App,
+    ) -> Scrolling {
         let border = style.border_widths.to_pixels(window.rem_size());
         // An app that shows no scrollbars has asked the layout for no room for any.
         let room = (self.layout_id)
@@ -2587,11 +2601,12 @@ impl Interactivity {
                             );
                             self.beside_scrollbars =
                                 scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
-                            let result = window.with_content_mask(self.beside_scrollbars, |window| {
-                                window.with_element_opacity(style.opacity, |window| {
-                                    f(&style, scroll_offset, hitbox, window, cx)
-                                })
-                            });
+                            let result =
+                                window.with_content_mask(self.beside_scrollbars, |window| {
+                                    window.with_element_opacity(style.opacity, |window| {
+                                        f(&style, scroll_offset, hitbox, window, cx)
+                                    })
+                                });
                             self.scrollbars = scrolling.and_then(|scrolling| {
                                 scrollbars::prepaint(
                                     &style,
@@ -2839,10 +2854,18 @@ impl Interactivity {
                                             }
                                         }
 
+                                        if let Some(drawn) = &self.scrollbars
+                                            && let Some(offset) = self.scroll_offset.clone()
+                                        {
+                                            let scrolls = Rc::new(ScrolledBox(offset));
+                                            drawn.hear_keys(scrolls, hitbox, window);
+                                        }
+
                                         window.stack_content();
-                                        window.with_content_mask(self.beside_scrollbars, |window| {
-                                            f(&style, window, cx)
-                                        });
+                                        window
+                                            .with_content_mask(self.beside_scrollbars, |window| {
+                                                f(&style, window, cx)
+                                            });
                                         if let Some(drawn) = self.scrollbars.take()
                                             && let Some(offset) = self.scroll_offset.clone()
                                         {
@@ -3275,6 +3298,9 @@ impl Interactivity {
                                     && !stroke.modifiers.modified();
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
+                                if is_activation_key {
+                                    window.scrolls_by_key.presses();
+                                }
                             }
                         }
                     });
