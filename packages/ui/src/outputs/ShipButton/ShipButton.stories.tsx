@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { ShipFar, ShipStop } from '../../foundations/vocabulary'
-import { States, statesParameters } from '../../storybook/States'
+import { States, statesOn } from '../../storybook/States'
 import { ChecksWait } from '../ChecksWait/ChecksWait'
 import { type ShipAbout, ShipButton, type ShipButtonProps, ShipGuide, type ShipRoute } from './ShipButton'
 
@@ -193,7 +193,8 @@ export const GuideReadOnly: StoryObj<typeof ShipGuide> = {
 }
 
 export const AllStates: Story = {
-  parameters: statesParameters,
+  // Ship itself, in the width it is held at.
+  parameters: statesOn({ hover: 'button:first-child', focus: 'button:first-child', pressed: 'button:first-child' }),
   render: (args) => (
     <States
       size="wide"
