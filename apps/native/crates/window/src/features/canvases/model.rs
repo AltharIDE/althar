@@ -3,12 +3,14 @@
 //! work beside it). A comment waits in the conversation's draft, with the version and the part it is on, until the
 //! person sends their message; the sent ones on a board's parts are numbered pins on them.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::{Read, ReadKey, Workspace};
+use serde_json::{Map, Value};
+
 use althar_contract::{
     CanvasAnchor, CanvasAnchorElement, CanvasAnchorPassage, CanvasAnchorWhole, CanvasDetail,
     CanvasKind, CanvasSummary, CanvasText, CanvasVersionFacts, GetCanvasPayload,
@@ -174,6 +176,27 @@ pub fn pins_of(
         });
     }
     (pins, numbers)
+}
+
+/// What of how a canvas of boards shows is kept: its view, its page, its board and its tool, never its zoom.
+const KEPT: [&str; 4] = ["view", "page", "board", "tool"];
+
+thread_local! {
+    /// How each canvas of boards last showed, by its id (`boards.ts`'s `kept`).
+    static SHOWN: RefCell<HashMap<String, Map<String, Value>>> = RefCell::default();
+}
+
+/// Keeps how a canvas of boards shows, as its ground says it.
+pub fn keep_shown(canvas_id: &str, state: &Value) {
+    let parts = (KEPT.iter())
+        .filter_map(|part| Some(((*part).to_owned(), state.get(part)?.clone())))
+        .collect();
+    SHOWN.with_borrow_mut(|shown| shown.insert(canvas_id.to_owned(), parts));
+}
+
+/// How a canvas of boards last showed, for its ground to show it the same; nothing where it never showed.
+pub fn shown_before(canvas_id: &str) -> Map<String, Value> {
+    SHOWN.with_borrow(|shown| shown.get(canvas_id).cloned().unwrap_or_default())
 }
 
 /// How what is on a version is drawn.

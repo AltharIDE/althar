@@ -6,7 +6,8 @@ use althar_client::Failed;
 use althar_contract::{ApiError, CanvasDetail, ErrorCode, ErrorCodeNotFound};
 use althar_window::features::canvases::draft_versions::DraftVersions;
 use althar_window::features::canvases::model::{
-    BoardPart, CanvasModel, Drawn, OpenCanvas, comments_shown, number_of, pins_of, shown_version,
+    BoardPart, CanvasModel, Drawn, OpenCanvas, comments_shown, keep_shown, number_of, pins_of,
+    shown_before, shown_version,
 };
 use althar_window::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment};
 use althar_window::shared::composer::picked::{Picked, Rect};
@@ -361,4 +362,18 @@ fn a_draft_comment_whose_version_or_canvas_is_gone_is_marked_as_on_an_earlier_on
             ("lost".to_owned(), true)
         ]
     );
+}
+
+#[test]
+fn a_canvas_of_boards_is_shown_again_as_it_last_was_but_for_its_zoom() {
+    assert!(shown_before("cnv_boards").is_empty());
+    keep_shown(
+        "cnv_boards",
+        &json!({ "view": "one", "page": 1, "board": { "page": 1, "board": 2 }, "zoom": 0.4, "tool": "hand" }),
+    );
+    assert_eq!(
+        Value::Object(shown_before("cnv_boards")),
+        json!({ "view": "one", "page": 1, "board": { "page": 1, "board": 2 }, "tool": "hand" })
+    );
+    assert!(shown_before("cnv_other").is_empty());
 }

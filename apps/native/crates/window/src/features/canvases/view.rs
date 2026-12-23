@@ -29,7 +29,9 @@ use gpui_kit::{
 
 use super::actions::{self, DownloadFormat, Downloading};
 use super::artifacts::Then;
-use super::model::{CanvasModel, Drawn, OpenCanvas, Passage, number_of, on_board, pins_of};
+use super::model::{
+    CanvasModel, Drawn, OpenCanvas, Passage, keep_shown, number_of, on_board, pins_of, shown_before,
+};
 use super::passage::passage_in;
 use super::save::SaveModel;
 use crate::features::browser::host::{
@@ -375,6 +377,8 @@ impl CanvasScreen {
         }
         match news {
             CanvasNews::Drawn => self.drawn = Some(at.version),
+            // Kept for the next time it shows; nothing here draws by it.
+            CanvasNews::Shown(state) => return keep_shown(&at.canvas_id, &state),
             // Its comment opens, where there is a draft to keep it in.
             CanvasNews::Pointed(pointed) => match self.model.title_of(at.version) {
                 Some(title) if self.draft.is_some() => {
@@ -557,7 +561,9 @@ impl CanvasScreen {
             let hears = Rc::new(move |news: CanvasNews, cx: &mut App| {
                 let _ = me.update(cx, |this, cx| this.heard(&of, news, cx));
             });
-            let place = host::host(cx).and_then(|host| host.canvas(at.clone(), hears, cx));
+            // Boards show as they last did, at this version as at the one before it.
+            let before = shown_before(&at.canvas_id);
+            let place = host::host(cx).and_then(|host| host.canvas(at.clone(), before, hears, cx));
             // What was being written was on the view that goes.
             self.writing = None;
             self.placed = Some(Placed { at, place });
