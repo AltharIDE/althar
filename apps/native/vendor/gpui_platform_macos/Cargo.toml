@@ -49,6 +49,12 @@ name = "gpui_platform_macos"
 path = "src/gpui_platform_macos.rs"
 doctest = false
 
+[[test]]
+name = "question"
+path = "tests/question.rs"
+harness = false
+required-features = ["test-support"]
+
 [dependencies.gpui]
 version = "=0.3.0"
 default-features = false

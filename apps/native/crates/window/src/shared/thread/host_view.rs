@@ -22,7 +22,7 @@ use super::view::PartReads;
 use crate::model::Scope;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::files::address::FileAsked;
-use crate::shared::files::own_app::OwnApp;
+use crate::shared::files::own_app::{OwnApp, viewed_in};
 use crate::shared::files::shown::shows_file;
 use crate::shared::files::viewing::{Versions, file_viewer};
 use crate::shared::items::handed::is_table;
@@ -339,8 +339,8 @@ impl ThreadHost {
         let closes = self.clone();
         let id = SharedString::from(format!("file:{path}"));
         // One sent with a message is Althar's own copy, with no app to open it in.
-        let own_app = (self.own_app()).filter(|app| !file.sent && app.opens(&path));
-        let opened = path.clone();
+        let own_app = self.own_app().filter(|_| !file.sent);
+        let in_app = viewed_in(own_app.as_ref(), &path);
         let versions = Versions {
             file: Some(FileAsked {
                 thread_id: self.0.thread_id.clone(),
@@ -351,12 +351,13 @@ impl ThreadHost {
                 jpeg: false,
             }),
             before: None,
-            unopened: own_app.as_ref().is_some_and(|app| app.unopened(&opened)),
+            unopened: in_app.as_ref().is_some_and(|app| app.unopened),
         };
         let viewer = file_viewer(
             SharedString::from(format!("{id}:viewer")),
             &self.0.workspace,
             versions,
+            in_app.as_ref().map(|app| app.opens.clone()),
             window,
             cx,
         );
@@ -368,8 +369,8 @@ impl ThreadHost {
             closes.shut();
         })
         .viewer(viewer);
-        if let Some(app) = own_app {
-            panel = panel.on_open(move |_, _| app.open(&opened));
+        if let Some(app) = in_app {
+            panel = panel.on_open(move |_, _| (app.opens)());
         }
         panel.into_any_element()
     }

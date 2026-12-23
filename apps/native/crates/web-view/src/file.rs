@@ -4,14 +4,15 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use althar_kit::foundations::keys::primary_down;
 use althar_kit::{ActiveTheme as _, Appearance};
 use althar_web::protocol::PageId;
 use althar_web::viewer::{self, Look, Viewed};
 use althar_web::web::{PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
-    App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
-    Task, Window, div,
+    App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render, SharedString,
+    Styled, Subscription, Task, Window, div,
 };
 
 use crate::PageView;
@@ -29,10 +30,19 @@ pub struct FilePage {
     dark: bool,
     /// Why it couldn't be opened, where it couldn't.
     failed: Option<SharedString>,
+    /// Opens the file in its own app, where its kind has one here.
+    opens_app: Option<OpensApp>,
+    /// Hears the page ask for that.
+    _hears: Task<()>,
     /// Opens it, asked for again by Try again.
     opens: Opens<Self>,
     _opening: Task<()>,
+    /// Hears the find key where the focus is in what holds the page: a panel takes it as it opens.
+    _finds: Subscription,
 }
+
+/// Opens a file in the app its kind has.
+pub type OpensApp = Rc<dyn Fn(&mut App)>;
 
 fn is_dark(cx: &App) -> bool {
     cx.theme().appearance == Appearance::Dark
@@ -46,6 +56,7 @@ impl FilePage {
         web: Web,
         bundle: PathBuf,
         asks: impl Fn(&mut App) -> (Task<Option<Viewed>>, Task<Result<(), String>>) + 'static,
+        opens_app: Option<OpensApp>,
         drawn: Rc<dyn Fn(&mut App)>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -78,9 +89,40 @@ impl FilePage {
             page: None,
             dark: is_dark(cx),
             failed: None,
+            opens_app,
+            _hears: Task::ready(()),
             opens,
             _opening: opening,
+            _finds: cx.observe_keystrokes(|this, event, window, cx| {
+                let stroke = &event.keystroke;
+                let finds = stroke.key.eq_ignore_ascii_case("f")
+                    && primary_down(&stroke.modifiers)
+                    && !stroke.modifiers.shift
+                    && !stroke.modifiers.alt;
+                if finds {
+                    this.find(window, cx);
+                }
+            }),
         }
+    }
+
+    /// Opens Find on the page, which takes the focus, where that is on what the page is in. On the page itself, the key is
+    /// the page's own.
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((view, page)) = &self.page else {
+            return;
+        };
+        let focus = view.focus_handle(cx);
+        if focus.is_focused(window) || !focus.within_focused(window, cx) {
+            return;
+        }
+        let Some(devtools) = self.web.devtools(*page) else {
+            return;
+        };
+        window.focus(&focus, cx);
+        cx.background_executor()
+            .spawn(async move { viewer::find(&devtools) })
+            .detach();
     }
 
     fn open(
@@ -96,7 +138,19 @@ impl FilePage {
             dark: self.dark,
             locale: althar_words::locale().tag(),
         };
+        let (ask, asked) = async_channel::unbounded::<()>();
+        if let Some(opens) = self.opens_app.clone() {
+            self._hears = cx.spawn(async move |_, cx| {
+                while asked.recv().await.is_ok() {
+                    cx.update(|cx| opens(cx));
+                }
+            });
+        }
         let opened = viewer::open(&self.web, bundle, viewed, look, UNSHOWN, move |event| {
+            if viewer::asks_for_its_app(&event) {
+                let _ = ask.try_send(());
+                return;
+            }
             if matches!(event, PageEvent::Frame { .. }) {
                 let _ = say.try_send(());
             }
@@ -186,7 +240,7 @@ mod tests {
         };
         let nowhere = std::env::temp_dir().join("althar-no-engine");
         let web = Web::new(nowhere.join("helper"), nowhere.clone(), "test");
-        let page = cx.new(|cx| FilePage::new(web, nowhere, asks, Rc::new(|_| ()), cx));
+        let page = cx.new(|cx| FilePage::new(web, nowhere, asks, None, Rc::new(|_| ()), cx));
         cx.run_until_parked();
         page.read_with(cx, |page, _| {
             assert_eq!(page.failed.as_deref(), Some("No network."));

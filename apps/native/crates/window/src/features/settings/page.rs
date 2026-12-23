@@ -548,6 +548,9 @@ impl SettingsScreen {
             folders.set_shown(shown);
         }
         self.changed.set_shown(shown);
+        if let Some(dictation) = &self.dictation {
+            dictation.set_shown(shown);
+        }
         if let Some(places) = &self.places {
             places.set_shown(shown);
         }
