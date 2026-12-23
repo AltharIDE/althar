@@ -469,6 +469,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
     as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
     panel, which nobody has seen.
+100. **Focus shows by the last press, not the last move** (`gpui`). `Window::last_press_was_keyboard` says whether the
+     last press was a key's, which the pointer only moving over the window doesn't change, as `:focus-visible` has it:
+     a focus ring went as the mouse was touched. `last_input_was_keyboard` goes on saying whether hover is held back.
 
 ### What the patches don't do yet
 

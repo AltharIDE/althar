@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 06:00:00 +0000
+Subject: [PATCH] Focus shows by the last press, not the last move
+
+Window::last_press_was_keyboard: whether the last press was a key's, which the pointer moving over the window doesn't
+change, as :focus-visible has it. last_input_was_keyboard goes on saying whether hover is held back.
+---
+ gpui/src/window.rs | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index ecd437d94..dbd500186 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1722,6 +1722,8 @@ pub struct Window {
+     #[cfg(feature = "profiler")]
+     pub(crate) window_profiler: profiler::WindowProfiler,
+     last_input_modality: InputModality,
++    /// Whether the last press was a key's: the pointer only moving over the window changes nothing of it.
++    last_press_was_keyboard: bool,
+     touch_gestures: TouchGestureRecognizer,
+     touch_prediction_enabled: bool,
+     long_press_timer: Option<Task<()>>,
+@@ -3131,6 +3133,7 @@ impl Window {
+             #[cfg(feature = "profiler")]
+             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
+             last_input_modality: InputModality::Mouse,
++            last_press_was_keyboard: false,
+             touch_gestures: TouchGestureRecognizer::new(
+                 cx.platform
+                     .gestures()
+@@ -4761,6 +4764,12 @@ impl Window {
+         self.last_input_modality == InputModality::Keyboard
+     }
+ 
++    /// Whether the last press was a key's, whatever the pointer has moved over since: whether focus shows where it is, as
++    /// `:focus-visible` has it.
++    pub fn last_press_was_keyboard(&self) -> bool {
++        self.last_press_was_keyboard
++    }
++
+     /// Returns whether the last input event came from a touch screen.
+     pub fn last_input_was_touch(&self) -> bool {
+         self.last_input_modality == InputModality::Touch
+@@ -7837,7 +7846,13 @@ impl Window {
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };
+-        if self.last_input_modality != old_modality {
++        let old_press = self.last_press_was_keyboard;
++        self.last_press_was_keyboard = match &event {
++            PlatformInput::KeyDown(_) => true,
++            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => false,
++            _ => old_press,
++        };
++        if self.last_input_modality != old_modality || self.last_press_was_keyboard != old_press {
+             self.refresh();
+         }
+ 
