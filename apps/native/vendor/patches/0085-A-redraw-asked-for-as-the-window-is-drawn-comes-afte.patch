@@ -8,11 +8,11 @@ Subject: [PATCH 85/85] A redraw asked for as the window is drawn comes after
 container query or a line cut to its room kept the size the window had before until something else drew. It is kept
 until the frame is done, and the next draws it.
 ---
- gpui/src/window.rs | 49 +++++++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 48 insertions(+), 1 deletion(-)
+ gpui/src/window.rs | 53 ++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 51 insertions(+), 2 deletions(-)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c306c97..feaf467 100644
+index c306c97..386011b 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1660,6 +1660,8 @@ pub struct Window {
@@ -42,6 +42,16 @@ index c306c97..feaf467 100644
          }
      }
  
+@@ -4151,8 +4157,8 @@ impl Window {
+             if let Some(layout_engine) = self.layout_engine.as_mut() {
+                 layout_engine.clear_layout_cache();
+             }
++            self.refresh();
+         }
+-        self.refresh();
+     }
+ 
+     /// The size of an em for the base font of the application. Adjusting this value allows the
 @@ -4740,7 +4746,7 @@ impl Window {
          // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
          // schedule another frame here to render the new focus state and dispatch the
@@ -51,7 +61,7 @@ index c306c97..feaf467 100644
              self.refresh();
          }
          self.needs_present.set(true);
-@@ -9922,6 +9928,47 @@ mod tests {
+@@ -9922,6 +9928,49 @@ mod tests {
          prelude::FluentBuilder as _, px, size,
      };
  
@@ -92,6 +102,8 @@ index c306c97..feaf467 100644
 +        for width in [px(900.), px(400.)] {
 +            cx.simulate_resize(size(width, px(300.)));
 +            cx.run_until_parked();
++            // The next frame, which a platform draws of a window that asks for one.
++            cx.update(|_, _| {});
 +            assert_eq!(drawn.get(), width);
 +        }
 +    }
