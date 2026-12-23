@@ -532,6 +532,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     nothing. The addresses are read first. `tests/finder.sh` tries it with Finder's own Copy, on a runner.
 124. **A window keeps the textures of fewer pictures it shows no more** (`gpui`). It kept 64 MB of them, a few screens'
     worth of what had gone by, and an hour's use held them all; it keeps 16 MB.
+125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
+    container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
+    with the others where the web's keeps the most a tab may take.
 
 ### What the patches don't do yet
 

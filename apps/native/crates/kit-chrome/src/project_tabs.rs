@@ -486,11 +486,14 @@ fn close_button(
     label: SharedString,
     on_click: Option<OnPress>,
     turns: Option<bool>,
+    dragging: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let mut button =
-        IconButton::new(id.clone(), IconName::Close, label).size(IconButtonSize::Small);
+    // A tab being dragged has the pointer (the web's `setPointerCapture`): no × it passes over says its name.
+    let mut button = IconButton::new(id.clone(), IconName::Close, label)
+        .size(IconButtonSize::Small)
+        .tooltip_shut(dragging);
     // A `States` cell's forced focus is the keyboard's: `.close:focus-visible` and `.tab:has(.close:focus-visible)`.
     let forced_focus = button.forced().focus_visible;
     if let Some(on_click) = on_click {
@@ -594,6 +597,7 @@ impl RenderOnce for ProjectTabs {
         let on_reorder = self.on_reorder.clone();
         // A drag's state: the tab pressed keeps the focus, so Escape reaches it there and puts it back.
         let drag = window.use_keyed_state((id.clone(), "reorder"), cx, |_, _| Reorder::default());
+        let dragged = drag.read(cx).dragging().is_some();
         let moved_by_key = |tab: &SharedString| -> Option<OnKey> {
             let (on, reorder, tab) = (on_reorder.clone()?, reorder.clone(), tab.clone());
             let drag = drag.clone();
@@ -753,6 +757,7 @@ impl RenderOnce for ProjectTabs {
                     t.close(t.home).into(),
                     Some(on),
                     (props.yours > 0).then_some(over || forced_li.hover),
+                    dragged,
                     window,
                     cx,
                 ));
@@ -794,6 +799,7 @@ impl RenderOnce for ProjectTabs {
                 t.close_settings.into(),
                 self.on_close_settings.clone(),
                 None,
+                dragged,
                 window,
                 cx,
             ));
@@ -847,6 +853,7 @@ impl RenderOnce for ProjectTabs {
                     t.close_althar.into(),
                     self.on_close_althar.clone(),
                     althar.news.then_some(over || forced_li.hover),
+                    dragged,
                     window,
                     cx,
                 ));
@@ -1059,6 +1066,7 @@ impl RenderOnce for ProjectTabs {
                 t.close(&tab.name).into(),
                 close,
                 (tab.yours > 0).then_some(over || tab_forces[at].hover),
+                dragged,
                 window,
                 cx,
             ));
@@ -1172,6 +1180,7 @@ impl RenderOnce for ProjectTabs {
                     t.close(&page.title).into(),
                     close_page,
                     None,
+                    dragged,
                     window,
                     cx,
                 ));
@@ -1909,6 +1918,40 @@ mod tests {
         assert_eq!(at("Halyard", cx).left(), kestrel.left());
     }
 
+    /// Says no ×'s name while a tab is dragged, though the pointer rests on one.
+    #[test]
+    fn a_dragged_tab_opens_no_tooltip_of_the_close_buttons_it_is_over() {
+        let mut app = harness::app();
+        let (_, _, cx) = sorting(Vec::new(), true, &mut app);
+        let tips = |cx: &mut VisualTestContext| {
+            (harness::nodes(cx).iter())
+                .filter(|node| node.node.role() == Role::Tooltip)
+                .count()
+        };
+        let long = std::time::Duration::from_millis(1500);
+        let (kestrel, close) = (at("Kestrel", cx), at("Close Halyard", cx).center());
+        // Pointed at with nothing held, it says it.
+        moved(close.x, close.y, false, cx);
+        harness::after(long, cx);
+        assert_eq!(tips(cx), 1);
+        // Left, it waits for the pointer's next move, which says it isn't on its way to the tip.
+        moved(px(5.), px(300.), false, cx);
+        moved(px(6.), px(300.), false, cx);
+        harness::after(long, cx);
+        harness::after(long, cx);
+        assert_eq!(tips(cx), 0);
+        // Kestrel dragged a little: the pointer over its own ×, which goes with it.
+        let y = kestrel.center().y;
+        down(kestrel.center().x, y, cx);
+        moved(kestrel.center().x + px(20.), y, true, cx);
+        let close = at("Close Kestrel", cx).center();
+        moved(close.x, close.y, true, cx);
+        harness::after(long, cx);
+        moved(close.x + px(1.), close.y, true, cx);
+        harness::after(long, cx);
+        assert_eq!(tips(cx), 0);
+    }
+
     /// Moves a tab back towards the start, the ones it passes giving way the other way.
     #[test]
     fn a_tab_dragged_back_lands_before_what_it_passed() {
@@ -2156,6 +2199,21 @@ mod tests {
         let shown = list(cx);
         let kestrel = at("Kestrel", cx);
         assert!(kestrel.left() >= shown.left() && kestrel.right() <= shown.right());
+    }
+
+    /// Tabs give way by how wide their names are, not by how wide they may be: one whose name is cut at the most a tab
+    /// takes keeps that while the others shrink, as CSS shrinks a flex item from its unclamped base size.
+    #[test]
+    fn a_tab_with_a_long_name_keeps_the_most_it_may_take_as_the_others_give_way() {
+        let mut app = harness::app();
+        let mut many = four();
+        let long = "A project with a name far longer than any tab would ever show of it";
+        many.push(tab("long", long, false, 0));
+        let cx = harness::open(&mut app, narrow(many, 560.));
+        harness::frame(cx);
+        let width = |name: &str, cx: &mut VisualTestContext| f32::from(at(name, cx).size.width);
+        let halyard = width("Halyard", cx);
+        assert_eq!(width(long, cx), 200., "Halyard is {halyard} wide");
     }
 
     /// Tabs that all fit offer no menu of them.
