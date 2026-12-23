@@ -833,8 +833,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         // A page's wheel moves what it shows down by a positive `y`; GPUI's moves the content, so the other way.
         wheel: async (x, y) => void (await ask(`scroll ${pointer.x} ${pointer.y} ${-x} ${-y} pixels`)),
       },
-      setSize: async (width, height) => {
-        await ask(`resize ${width} ${height}`)
+      setSize: async (width, height, { below = false } = {}) => {
+        await ask(`${below ? 'below' : 'resize'} ${width} ${height}`)
         // macOS keeps a window no taller than its screen has room for, which a runner's small one may not: there, as Electron's
         // driver does, the height it was given once it holds still.
         let last = 0

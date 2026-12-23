@@ -175,6 +175,7 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         }
     })
     .detach();
+    hear_engine(cx);
     crate::stills::set_up(profile, cx);
     if core.diagrams.is_some() {
         draw_diagrams(cx);
@@ -447,12 +448,64 @@ fn ensure_cef(core: &Core) -> Result<(), String> {
     fetch_cef(core, &mut |_| ())
 }
 
-/// Fetches CEF (blocking), saying how it stands as it comes.
+/// Fetches CEF (blocking), saying how it stands as it comes: to `told`, and in words to whatever on show waits on it.
 fn fetch_cef(core: &Core, told: &mut dyn FnMut(State)) -> Result<(), String> {
     let installer = installer(&core.data).ok_or_else(|| Why::Unsupported.words())?;
-    let dir = installer.install(told).map_err(|why| why.words())?;
-    core.web.set_cef(dir);
+    let fetched = installer.install(&mut |state| {
+        say_engine(Some(&state));
+        told(state);
+    });
+    say_engine(None);
+    core.web.set_cef(fetched.map_err(|why| why.words())?);
     Ok(())
+}
+
+/// Tells the window's thread how the engine's download stands; with none, that it is over.
+static SAYS_ENGINE: OnceLock<async_channel::Sender<Option<SharedString>>> = OnceLock::new();
+
+fn say_engine(state: Option<&State>) {
+    let said = &althar_words::words().app.projects.page_view.engine;
+    let words = match state {
+        Some(State::Unpacking | State::Checking) => Some(said.unpacking.into()),
+        Some(state) => state
+            .fraction()
+            .map(|came| said.downloading(f64::from((came * 100.).floor())).into()),
+        None => None,
+    };
+    if let Some(says) = SAYS_ENGINE.get() {
+        let _ = says.try_send(words);
+    }
+}
+
+/// Hears [`say_engine`] on the window's thread, for the app's life.
+fn hear_engine(cx: &mut App) {
+    let (says, said) = async_channel::unbounded();
+    if SAYS_ENGINE.set(says).is_err() {
+        return;
+    }
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Ok(mut words) = said.recv().await {
+            // Only how it stands now matters: the megabytes said meanwhile are past.
+            while let Ok(later) = said.try_recv() {
+                words = later;
+            }
+            cx.update(|cx| althar_kit::engine::says(words, cx));
+        }
+    })
+    .detach();
+}
+
+/// Whether the engine is there, or none is made for this computer: nothing to fetch ahead.
+pub fn needs_no_engine() -> bool {
+    CORE.get()
+        .is_none_or(|core| core.web.has_cef() || this_pin().is_none())
+}
+
+/// Fetches the engine before anything needs it. Blocking. One that fails says so to whoever first needs it, not now.
+pub fn fetch_ahead() {
+    if let Some(core) = CORE.get() {
+        let _ = ensure_cef(core);
+    }
 }
 
 /// Shows an agent's page beside its conversation whenever that conversation is on show, for the window's life.

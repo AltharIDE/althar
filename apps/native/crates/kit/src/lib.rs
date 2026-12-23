@@ -22,6 +22,7 @@ pub mod code;
 pub mod control;
 pub mod css;
 pub mod dom;
+pub mod engine;
 pub mod files;
 pub mod fonts;
 pub mod forced;
