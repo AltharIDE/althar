@@ -951,7 +951,10 @@ impl Card {
         }
         // Named by what it holds, as the web's button is: its label, its state, its number, its corner, who, its outcome.
         let who_name = match &self.who {
-            StepGraphWho::Model { model } => model.short.clone(),
+            StepGraphWho::Model { model } => match &model.via {
+                Some(via) => format!("{} , {via}", model.short).into(),
+                None => model.short.clone(),
+            },
             StepGraphWho::Althar { name } => name.clone(),
         };
         let mut parts = vec![
@@ -1216,6 +1219,7 @@ mod window_tests {
             id: "codex".into(),
             name: "Codex".into(),
             short: "Codex".into(),
+            via: Some("via Codex CLI".into()),
             ..Default::default()
         }
     }
@@ -1396,6 +1400,11 @@ mod window_tests {
             assert!(says(words, cx), "{words}");
         }
         assert!(says("Opus 5", cx));
+        // A step says how its agent is reached, as the agent's own name does.
+        let through = buttons.iter().any(|name| {
+            name.starts_with("Review 1") && name.contains("Codex , via Codex CLI")
+        });
+        assert!(through, "{buttons:?}");
     }
 
     #[test]
