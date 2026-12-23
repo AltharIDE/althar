@@ -153,7 +153,8 @@ impl Render for StoryView {
         let mut line: Option<Inline> = None;
         for node in story {
             // A story's bare button too.
-            let inline = (node.element()).is_some_and(|one| inline_root(one) || &*one.name == "button");
+            let inline =
+                (node.element()).is_some_and(|one| inline_root(one) || &*one.name == "button");
             let node = Measured {
                 inner: node.into_any_element(),
                 union: self.root.clone(),
