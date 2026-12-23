@@ -103,6 +103,7 @@ use crate::shared::thread::r#virtual::{said_in, stop_in};
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
+use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{MINUTE, SECOND, ago};
 use crate::state::Saved;
 use crate::styles;
@@ -1236,7 +1237,11 @@ impl Render for TalkScreen {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
                     ThreadSkeleton::new("talk-reading", words().app.shared.pending.thread),
                 )),
-                Some(error) => el(&STYLES, "loading").element(Problem::new("talk-failed", error)),
+                Some(error) => el(&STYLES, "loading").element(read_failed(
+                    "talk-failed",
+                    error,
+                    self.model.workspace().reads(),
+                )),
             }
             .into_any_element();
         };

@@ -356,9 +356,11 @@ impl<S: Head> Conversation<S> {
         self.head().and_then(|head| head.session().cloned())
     }
 
-    /// What went wrong, as the line over the composer says it.
+    /// What went wrong, as the line over the composer says it: what was pressed, else why its head couldn't be read.
     pub fn error(&self) -> Option<String> {
-        self.inner.talking.read(|talking| talking.error.clone())
+        (self.inner.talking)
+            .read(|talking| talking.error.clone())
+            .or_else(|| self.inner.head.failed().map(|failed| failed.words()))
     }
 
     /// What failed, while the line still says it: what puts it right may be offered beside it.
