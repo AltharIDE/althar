@@ -363,7 +363,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const tree = async () => (await ask('tree')) as unknown as Tree
 
     /** The one part `steps` find, once it is there (and showing, where `showing`); several fail at once, as Playwright's strict locators do. */
-    const one = async (steps: ReadonlyArray<Step>, showing: boolean, timeout = budget.medium): Promise<{ found: Found; tree: Tree }> => {
+    const one = async (
+      steps: ReadonlyArray<Step>,
+      showing: boolean | 'laid out',
+      timeout = budget.medium,
+    ): Promise<{ found: Found; tree: Tree }> => {
       const by = performance.now() + timeout
       for (;;) {
         const now = await tree()
@@ -371,7 +375,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         if (found.length > 1)
           throw new Error(`${described(steps)} finds ${found.length} parts: ${found.map((each) => textOf(now, each)).join(', ')}`)
         const [only] = found
-        if (only !== undefined && (!showing || visibleOf(only))) return { found: only, tree: now }
+        if (only !== undefined && (!showing || visibleOf(only) || (showing === 'laid out' && scrolledOut(now, only))))
+          return { found: only, tree: now }
         if (performance.now() > by)
           throw new Error(`${described(steps)} wasn’t ${showing ? 'showing' : 'there'} in ${timeout / 1000} s; ${shows(now)}`)
         await sleep(LOOK)
@@ -727,7 +732,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           await hooks.ask(`up ${pointer.x} ${pointer.y}`)
         },
         dropFiles: async (paths) => (await made.dragFiles(paths))(),
-        waitFor: async (options) => void (await one(steps, true, options?.timeout)),
+        // Scrolled out of view, it shows all the same, as Playwright has it.
+        waitFor: async (options) => void (await one(steps, 'laid out', options?.timeout)),
         scrollIntoViewIfNeeded: () => toView(steps),
         pickFiles: async (paths) => {
           await ask(`pick files ${JSON.stringify(paths)}`)

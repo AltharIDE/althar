@@ -47,7 +47,7 @@ test('makes the first project of a repository it found, starts a task, and talks
     await expect(app.window.getByText('Claude Code').first()).toBeVisible()
     await app.window.getByRole('button', { name: /^Continue/ }).click()
     const found = app.window.getByRole('list', { name: 'Repositories for the project' })
-    await expect(found.getByRole('listitem')).toHaveText([/kestrel.*~\/Projects\/kestrel/, /halyard/])
+    await expect(found.getByRole('listitem')).toHaveText([/kestrel.*~[\\/]Projects[\\/]kestrel/, /halyard/])
     await app.window.still()
     await app.window.screenshot({ path: 'test-results/start.png' })
     await found.getByRole('checkbox', { name: /kestrel/ }).click()
@@ -343,6 +343,8 @@ const catchWhatReachesThem = async (app: App) => {
 
 /** Where the system carries an app's count, as Settings names it: the Dock, Linux's launcher. */
 const COUNT = process.platform === 'darwin' ? 'Count them on the Dock icon' : 'Count them on the launcher icon'
+/** Windows counts nothing on an icon, so Settings offers no count there. */
+const COUNTS = process.platform !== 'win32'
 
 test('notifies the person of a finished task in its card’s words, counts it on the Dock, and opens it on a click', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -399,9 +401,10 @@ test('tells only what the person keeps on, keeps the Mac awake while work runs, 
     const settings = app.window.getByRole('main')
     await app.window.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Notifications' }).click()
     await settings.getByRole('switch', { name: 'A task is ready for you' }).click()
-    await settings.getByRole('switch', { name: COUNT }).click()
+    if (COUNTS) await settings.getByRole('switch', { name: COUNT }).click()
+    else await expect(settings.getByRole('switch', { name: /^Count them/ })).toHaveCount(0)
     await expect.poll(kept).toContain('"notifyReady": false')
-    await expect.poll(kept).toContain('"badge": false')
+    if (COUNTS) await expect.poll(kept).toContain('"badge": false')
     await app.window.screenshot({ path: 'test-results/settings-notifications.png', animations: 'disabled' })
   } finally {
     await first.close()
@@ -420,7 +423,7 @@ test('tells only what the person keeps on, keeps the Mac awake while work runs, 
     await quick.getByRole('button', { name: /^Notifications/ }).click()
     const settings = app.window.getByRole('main')
     await expect(settings.getByRole('switch', { name: 'A task is ready for you' })).toHaveAttribute('aria-checked', 'false')
-    await expect(settings.getByRole('switch', { name: COUNT })).toHaveAttribute('aria-checked', 'false')
+    if (COUNTS) await expect(settings.getByRole('switch', { name: COUNT })).toHaveAttribute('aria-checked', 'false')
     await expect(settings.getByRole('switch', { name: 'A call waits on you' })).toHaveAttribute('aria-checked', 'true')
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
     await expect(tabs.getByRole('button', { name: /^Settings/ })).toHaveCount(0)
