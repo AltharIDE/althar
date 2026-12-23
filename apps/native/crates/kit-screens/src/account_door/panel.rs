@@ -78,7 +78,7 @@ fn row_words(name: String, note: String) -> El {
 }
 
 impl RenderOnce for CloudAccountPanel {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (t, id) = (
             words().kit.screens.cloud_account_panel(device().this),
             self.id,
