@@ -69,7 +69,9 @@ impl Pressable {
             .focus
             .or(self.focus)
             .unwrap_or_else(|| focus_handle(&id, window, cx));
-        let pointer = Pointer::read(&id, &focus, self.forced, window, cx);
+        let mut pointer = Pointer::read(&id, &focus, self.forced, window, cx);
+        // Chromium takes focus from a button as it's disabled: it shows no ring, though Tab goes on from it.
+        pointer.focus_visible &= !disabled || self.forced.focus_visible;
         let mut root = div()
             .id(id.clone())
             // A button with `aria-pressed` is a toggle button: AccessKit's button with its toggled state.

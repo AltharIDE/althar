@@ -48,13 +48,12 @@ struct Heard(#[expect(dead_code, reason = "kept for as long as the app is")] Sub
 
 impl Global for Heard {}
 
-/// Hears Tab wherever the focus is, or was: kept in a modal dialog where what had it is gone, and known to what it lands
-/// on ([`tabbed`]).
+/// Hears Tab wherever the focus is, so what it lands on knows it came by it ([`tabbed`]).
 pub(super) fn hear(cx: &mut App) {
     if cx.has_global::<Heard>() {
         return;
     }
-    let heard = cx.intercept_keystrokes(|event, window, cx| {
+    let heard = cx.intercept_keystrokes(|event, window, _| {
         let modifiers = event.keystroke.modifiers;
         if event.keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform
         {
@@ -63,9 +62,6 @@ pub(super) fn hear(cx: &mut App) {
         TABBED.set(true);
         // Through the frame that draws where it landed.
         window.on_next_frame(|window, _| window.on_next_frame(|_, _| TABBED.set(false)));
-        if super::overlay::keep_tab(modifiers.shift, window, cx) {
-            cx.stop_propagation();
-        }
     });
     cx.set_global(Heard(heard));
 }
