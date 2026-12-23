@@ -1756,6 +1756,8 @@ pub struct Window {
     mouse_hit_test: HitTest,
     pub(crate) modifiers: Modifiers,
     capslock: Capslock,
+    /// How far all of it is zoomed ([`Window::set_page_zoom`]); in `scale_factor` already.
+    page_zoom: f32,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
@@ -2999,7 +3001,10 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = event.in_page(window.page_zoom);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -3036,7 +3041,7 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(position / window.page_zoom)
                     })
                     .ok()
                     .flatten()
@@ -3201,6 +3206,7 @@ impl Window {
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
+            page_zoom: 1.,
             scale_factor,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
@@ -3680,8 +3686,22 @@ impl Window {
     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
     pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
-        if !self.focus_enabled {
+        let Some(handle) = self.next_tab_stop_in(container, backward) else {
             return false;
+        };
+        self.focus(&handle, cx);
+        self.reveal(handle.id, cx);
+        true
+    }
+
+    /// The tab stop [`Self::focus_next_in`] would move to, for what gives it the focus where it is.
+    pub fn next_tab_stop_in(
+        &mut self,
+        container: &FocusHandle,
+        backward: bool,
+    ) -> Option<FocusHandle> {
+        if !self.focus_enabled {
+            return None;
         }
         let from = match backward {
             true => self.tabs_from(|place| &place.after),
@@ -3690,20 +3710,16 @@ impl Window {
         let (mut at, mut first) = (from, None);
         loop {
             let stops = &mut self.rendered_frame.tab_stops;
-            let Some(handle) = (match backward {
+            let handle = match backward {
                 true => stops.prev(at.as_ref()),
                 false => stops.next(at.as_ref()),
-            }) else {
-                return false;
-            };
+            }?;
             if first == Some(handle.id) {
-                return false;
+                return None;
             }
             first = first.or(Some(handle.id));
             if handle.id != container.id && container.contains(&handle, self) {
-                self.focus(&handle, cx);
-                self.reveal(handle.id, cx);
-                return true;
+                return Some(handle);
             }
             at = Some(handle.id);
         }
@@ -3767,7 +3783,10 @@ impl Window {
     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
     /// - `None` resets the region to the default, so the whole window receives input again.
     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.platform_window.set_input_region(region);
+        let zoom = self.page_zoom;
+        let region = region
+            .map(|rects| -> Vec<_> { rects.iter().map(|rect| rect.map(|at| at * zoom)).collect() });
+        self.platform_window.set_input_region(region.as_deref());
     }
 
     /// Return the `WindowBounds` to indicate that how a window should be opened
@@ -4147,16 +4166,17 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        let zoom = self.page_zoom;
+        let scale_factor = self.platform_window.scale_factor() * zoom;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = self.platform_window.content_size() / zoom;
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.platform_window.mouse_position() / zoom;
 
         self.refresh_whole();
 
@@ -4355,7 +4375,8 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        let shows = self.platform_window.visual_viewport_bounds();
+        shows.map(|at| at / self.page_zoom)
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -4363,7 +4384,7 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        let insets = (self.platform_window.insets().effective()).map(|inset| *inset / self.page_zoom);
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -4416,7 +4437,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window
+            .show_window_menu(position * self.page_zoom)
     }
 
     /// Handle window movement for Linux and macOS.
@@ -4547,6 +4569,22 @@ impl Window {
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// How far the window is zoomed, 1 being 100%.
+    pub fn page_zoom(&self) -> f32 {
+        self.page_zoom
+    }
+
+    /// Zooms all the window shows, as a browser zooms a page: a pixel is as much larger, so the window is laid out in as
+    /// many fewer of them, which its [`Self::viewport_size`], where the pointer is and what it says of its elements are in.
+    /// Its [`Self::scale_factor`] has the zoom in it: text is shaped, and boxes stand on whole pixels, at the size drawn.
+    /// What is said of the window on the screen ([`Self::bounds`], [`Self::resize`]) isn't zoomed.
+    pub fn set_page_zoom(&mut self, zoom: f32, cx: &mut App) {
+        if zoom > 0. && self.page_zoom != zoom {
+            self.page_zoom = zoom;
+            self.bounds_changed(cx);
+        }
     }
 
     /// Overrides the display scale factor for tests.
@@ -4914,7 +4952,7 @@ impl Window {
     /// Where the pointer is now, relative to the window, as the system says when asked: [`Self::mouse_position`] is where
     /// the window last heard it, and one that lets the pointer through hears none. Nothing is drawn for it.
     pub fn pointer_now(&self) -> Point<Pixels> {
-        self.platform_window.mouse_position()
+        self.platform_window.mouse_position() / self.page_zoom
     }
 
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
@@ -7841,7 +7879,7 @@ impl Window {
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
-        crate::elements::reserve_scrollbars(&mut style, cx);
+        crate::elements::reserve_scrollbars(&mut style, self.page_zoom, cx);
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -9577,6 +9615,8 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
+                    let zoom = window.page_zoom;
+                    let bounds = bounds.map(|at| at * zoom);
                     window.platform_window.update_ime_position(bounds);
                 }
                 window.platform_window.set_input_handler(input_handler);
@@ -13035,6 +13075,55 @@ mod tests {
             });
             assert_eq!(has(cx), page);
         }
+    }
+
+    /// A box twenty from the window's top left, and all that is pressed in it.
+    struct Pressed(Rc<RefCell<Vec<Point<Pixels>>>>);
+
+    impl Render for Pressed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pressed = self.0.clone();
+            div().size_full().p(px(20.)).child(
+                div()
+                    .size(px(10.))
+                    .on_mouse_down(MouseButton::Left, move |event, _, _| {
+                        pressed.borrow_mut().push(event.position)
+                    }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_zoomed_window_is_laid_out_and_pressed_in_its_own_pixels(cx: &mut TestAppContext) {
+        let pressed = Rc::default();
+        let window = cx.add_window(|_, _| Pressed(Rc::clone(&pressed)));
+        let shown = cx.test_window(window.into());
+        let (whole, scale) = cx
+            .update_window(window.into(), |_, window, _| {
+                (window.viewport_size(), window.scale_factor())
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.set_page_zoom(2., cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, _| {
+            assert_eq!(window.viewport_size(), whole.map(|side| side / 2.));
+            assert_eq!(window.scale_factor(), scale * 2.);
+        })
+        .unwrap();
+        let press = |x: f32, y: f32| {
+            let event = MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(x), px(y)),
+                click_count: 1,
+                ..Default::default()
+            };
+            shown.clone().simulate_input(PlatformInput::MouseDown(event));
+        };
+        // Where it would be unzoomed, and where it is.
+        press(25., 25.);
+        press(50., 50.);
+        assert_eq!(*pressed.borrow(), [point(px(25.), px(25.))]);
     }
 
     #[gpui::test]

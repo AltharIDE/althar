@@ -33,16 +33,34 @@ pub fn scheme_in(value: &zbus::Variant<'_>) -> Option<Scheme> {
 /// `changed` hears the first reading too (none where there is no portal).
 #[cfg(target_os = "linux")]
 pub fn follow_scheme(changed: impl Fn(Option<Scheme>) + Send + 'static) {
+    follow_settings("althar-color-scheme", &[(NAMESPACE, KEY)], move |_, value| {
+        changed(value.and_then(scheme_in));
+    });
+}
+
+/// A setting of the portal's, by its namespace and key.
+pub type Setting = (&'static str, &'static str);
+
+/// Reads `settings` now, then hears each change of them, on a thread of its own named `name` for as long as the app runs:
+/// `changed` is told which it is, and what it is now; nothing where the portal hasn't it, or there is no portal.
+#[cfg(target_os = "linux")]
+pub fn follow_settings(
+    name: &str,
+    settings: &'static [Setting],
+    changed: impl Fn(Setting, Option<&zbus::Variant<'_>>) + Send + 'static,
+) {
     let _ = std::thread::Builder::new()
-        .name("althar-color-scheme".into())
+        .name(name.into())
         .spawn(move || {
             let mut failures = 0;
             // The bus, or the portal's, may go and come back: followed again, each wait longer than the last, as
             // Electron starts its monitor again.
             loop {
                 let started = std::time::Instant::now();
-                if zbus::block_on(follow(&changed)).is_err() && failures == 0 {
-                    changed(None);
+                if zbus::block_on(follow(settings, &changed)).is_err() && failures == 0 {
+                    for setting in settings {
+                        changed(*setting, None);
+                    }
                 }
                 if started.elapsed() > std::time::Duration::from_secs(30) {
                     failures = 0;
@@ -62,7 +80,8 @@ pub fn first_scheme(within: std::time::Duration) -> Option<Scheme> {
         .spawn(move || {
             let read = async {
                 let bus = zbus::Connection::session().await?;
-                read_scheme(&bus).await
+                let scheme = read_setting(&bus, (NAMESPACE, KEY)).await?;
+                zbus::Result::Ok(scheme_in(&scheme))
             };
             let _ = say.send(zbus::block_on(read).ok().flatten());
         });
@@ -70,9 +89,12 @@ pub fn first_scheme(within: std::time::Duration) -> Option<Scheme> {
     said.recv_timeout(within).ok().flatten()
 }
 
-/// The scheme as the portal says it: `ReadOne`, else the older `Read`.
+/// A setting as the portal says it: `ReadOne`, else the older `Read`.
 #[cfg(target_os = "linux")]
-async fn read_scheme(bus: &zbus::Connection) -> zbus::Result<Option<Scheme>> {
+async fn read_setting(
+    bus: &zbus::Connection,
+    setting: Setting,
+) -> zbus::Result<zbus::OwnedVariant> {
     let read = |method: &'static str| async move {
         let answer = bus
             .call_method(
@@ -80,20 +102,22 @@ async fn read_scheme(bus: &zbus::Connection) -> zbus::Result<Option<Scheme>> {
                 PORTAL_PATH,
                 Some(SETTINGS),
                 method,
-                &(NAMESPACE, KEY),
+                &setting,
             )
             .await?;
-        let value = answer.body().deserialize::<zbus::OwnedVariant>()?;
-        zbus::Result::Ok(scheme_in(&value))
+        answer.body().deserialize::<zbus::OwnedVariant>()
     };
     match read("ReadOne").await {
-        Ok(scheme) => Ok(scheme),
+        Ok(value) => Ok(value),
         Err(_) => read("Read").await,
     }
 }
 
 #[cfg(target_os = "linux")]
-async fn follow(changed: &(impl Fn(Option<Scheme>) + Send)) -> zbus::Result<()> {
+async fn follow(
+    settings: &'static [Setting],
+    changed: &(impl Fn(Setting, Option<&zbus::Variant<'_>>) + Send),
+) -> zbus::Result<()> {
     use futures_lite::StreamExt;
     use zbus::OwnedVariant as OwnedValue;
     use zbus::message::Type;
@@ -108,16 +132,19 @@ async fn follow(changed: &(impl Fn(Option<Scheme>) + Send)) -> zbus::Result<()> 
         .build()?;
     // Listening before the first reading, so a switch between the two isn't lost.
     let mut signals = MessageStream::for_match_rule(rule, &bus, None).await?;
-    let first = read_scheme(&bus).await.unwrap_or(None);
-    changed(first);
+    for setting in settings {
+        let first = read_setting(&bus, *setting).await.ok();
+        changed(*setting, first.as_deref());
+    }
     while let Some(Ok(signal)) = signals.next().await {
         let Ok((namespace, key, value)) =
             signal.body().deserialize::<(String, String, OwnedValue)>()
         else {
             continue;
         };
-        if namespace == NAMESPACE && key == KEY {
-            changed(scheme_in(&value));
+        let of = (settings.iter()).find(|(space, name)| *space == namespace && *name == key);
+        if let Some(setting) = of {
+            changed(*setting, Some(&value));
         }
     }
     Ok(())

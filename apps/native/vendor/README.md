@@ -580,6 +580,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from before a thread to its first row in view, past those a browser has on the page and scrolls to. While the person
     moves by Tab (`Window::focus_next`, `focus_prev`) they are drawn, as where the page is read whole; the first such move
     waits for the frame that draws them, and a press or another key ends it. `focus_next_in` doesn't ask for them.
+133. **A window is zoomed as a browser zooms a page** (`gpui`, `gpui-base`). Zoomed by its painting alone, a window was still
+    asked for its size unzoomed: a layout for less room was never taken, a popover didn't know the window's edge, and the
+    pointer was said in px its elements weren't laid out in. `Window::set_page_zoom` has the zoom in the window's scale
+    factor, as Chromium's is: its size, the pointer, files dragged in and a scroll are in its own px, larger ones, and an
+    input method's place in the screen's. A scrollbar is as thick on the screen however far it is zoomed, as Chromium's. And
+    `Window::next_tab_stop_in` says where Tab would go in a part, for what gives it the focus without scrolling to it.
 134. **What is zoomed is drawn on whole pixels** (`gpui`). A box under CSS's `zoom` is laid out at the size it is drawn, so
     Chromium puts its edges and its borders on whole pixels there; it was drawn between them, as what a transform scales
     is, its edges blurred. `PaintScale::zoomed` says which a scale is; what a transform draws in a zoom, or round one,

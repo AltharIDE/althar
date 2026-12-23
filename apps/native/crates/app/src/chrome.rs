@@ -24,10 +24,11 @@ use althar_shell::windows::desktop::{
     ButtonsLook, ButtonsTone, ChromeKind, DesktopChrome, WindowButton, decide_chrome,
 };
 use althar_window::shared::window::accent::Rgb;
-use althar_window::views::WindowChrome;
+use althar_window::views::{Frame, WindowChrome};
 use gpui_kit::{
-    App, Bounds, CursorStyle, Div, InteractiveElement, MouseButton, ParentElement, Pixels, Point,
-    ResizeEdge, Size, Styled, TitlebarOptions, Window, WindowDecorations, canvas, div, point, px,
+    App, Bounds, Context, CursorStyle, Div, Entity, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, Render, ResizeEdge, Size, Styled, TitlebarOptions, Window,
+    WindowDecorations, canvas, div, point, px,
 };
 
 /// Where a Mac's traffic lights are, from the window's corner.
@@ -231,9 +232,32 @@ fn cursor_of(edge: ResizeEdge) -> CursorStyle {
     }
 }
 
+/// The OS window's root: its frame, and the edges the window is resized by where the system draws none.
+pub struct Edged {
+    pub frame: Entity<Frame>,
+    /// The system draws the window's frame, and resizes it by that.
+    framed: bool,
+}
+
+impl Edged {
+    pub fn new(frame: Entity<Frame>, framed: bool) -> Edged {
+        Edged { frame, framed }
+    }
+}
+
+impl Render for Edged {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Edged>) -> impl IntoElement {
+        with_edges(
+            div().size_full().child(self.frame.clone()),
+            self.framed,
+            window,
+        )
+    }
+}
+
 /// A window's root with its edges: on Linux, with no frame of the system's, they resize it while it isn't maximized or in
 /// full screen; elsewhere and otherwise, nothing more than the root.
-pub fn with_edges(root: Div, framed: bool, window: &Window) -> Div {
+fn with_edges(root: Div, framed: bool, window: &Window) -> Div {
     let resizes =
         cfg!(target_os = "linux") && !framed && !window.is_maximized() && !window.is_fullscreen();
     if !resizes {

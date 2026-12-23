@@ -92,6 +92,7 @@ use althar_shell::runtime::{
     AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
 };
 use althar_shell::services::{Services, ServicesOptions, packaged};
+use althar_shell::windows::motion::follow_less_motion;
 use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
 use althar_window::features::tabs::link_drafts::{Drafted, Unread};
@@ -329,6 +330,20 @@ fn main() {
             overview_changed,
             cx,
         );
+        // With less motion where the person asked their system for it, now and as they change it.
+        let (asked, asks) = async_channel::unbounded();
+        follow_less_motion(move |less| {
+            let _ = asked.send_blocking(less);
+        });
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(less) = asks.recv().await {
+                cx.update(|cx| {
+                    cx.set_reduce_motion(less);
+                    cx.refresh_windows();
+                });
+            }
+        })
+        .detach();
         // Light or dark from the first frame, as Settings › Appearance says.
         let chosen = match services.preferences().now().appearance {
             Appearance::Light => "light",
@@ -661,7 +676,8 @@ impl MenuDoes for Act {
         shell.zoom.set(zoom::zoomed(shell.zoom.get(), change));
         zoom::keep(&shell.saved, shell.zoom.get());
         for window in shell.os_windows() {
-            let _ = window.handle.update(cx, |_, window, _| window.refresh());
+            let zoom = shell.zoom.get();
+            let _ = (window.handle).update(cx, |_, window, cx| window.set_page_zoom(zoom, cx));
         }
     }
     fn in_front(&self, cx: &App) -> Option<AnyWindowHandle> {
