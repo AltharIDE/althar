@@ -146,6 +146,18 @@ fn glyph(icon: IconName) -> Glyph {
     }
 }
 
+/// Adds `text` to a line said so far, its white space one space, as the page sets a line's words: what was said in
+/// several lines is one here.
+fn in_a_line(said: &mut String, text: &str) {
+    for one in text.chars() {
+        match one {
+            ' ' | '\t' | '\n' | '\r' | '\u{c}' if said.is_empty() || said.ends_with(' ') => {}
+            ' ' | '\t' | '\n' | '\r' | '\u{c}' => said.push(' '),
+            one => said.push(one),
+        }
+    }
+}
+
 /// The words, the matched ones darker: one text, so it is read and wraps as one.
 fn marked(pieces: &[Piece], cx: &App) -> StyledText {
     let theme = cx.theme().tokens;
@@ -165,7 +177,7 @@ fn marked(pieces: &[Piece], cx: &App) -> StyledText {
             ),
             Piece::Quoted(text) => (text, Some(HighlightStyle::color(colour(theme.t_2)))),
         };
-        said.push_str(text);
+        in_a_line(&mut said, text);
         marks.extend(style.map(|style| (start..said.len(), style)));
     }
     StyledText::new(said).with_highlights(marks)
@@ -715,5 +727,20 @@ impl RenderOnce for Finder {
         deferred(anchored().position(point(px(0.), px(0.))).child(layer))
             .with_priority(althar_tokens::Z_DIALOG as usize)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_a_line;
+
+    /// A message of several paragraphs is a line in the results, its matched words where they are.
+    #[test]
+    fn what_was_said_in_lines_is_one_line() {
+        let mut said = String::new();
+        in_a_line(&mut said, "## 改了什么\n\n");
+        in_a_line(&mut said, "支付");
+        in_a_line(&mut said, "  fails \t here");
+        assert_eq!(said, "## 改了什么 支付 fails here");
     }
 }

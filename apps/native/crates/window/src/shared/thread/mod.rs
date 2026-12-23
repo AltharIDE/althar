@@ -15,6 +15,7 @@ pub mod lines;
 pub mod model;
 pub mod parts;
 pub mod rounds;
+pub mod rows;
 #[cfg(feature = "views")]
 pub mod save_pictures;
 #[cfg(feature = "views")]
