@@ -69,7 +69,6 @@ Automations are left out, as they are being moved to main's newer ones.
 - A microphone plugged in while Settings is open (to check).
 - Editing an issue draft, Enter doesn't save.
 - The welcome's scenes are uncovered without the pencil sketch traced under them first.
-- The Dock's icon in Appearance doesn't bounce.
 
 ## Names cut short
 
