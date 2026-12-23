@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { test } from '@playwright/test'
 import sharp from 'sharp'
@@ -260,6 +260,34 @@ test('a picture’s file copied in the file manager goes as a picture, not as a 
   })
 })
 
+/** Sends the file at `path` to the coordinator, and opens it from the message as soon as it can be; the panel it shows in. */
+const openedFromMessage = async (app: App, path: string) => {
+  const page = app.window
+  const name = basename(path)
+  await app.pasteFile(composer(app), path)
+  await expect(page.getByRole('list', { name: '1 attachment to send' })).toBeVisible()
+  // Answered a while after, so that the thread stays where the message is.
+  await say(page, 'What is off here? [answers-after:10s]')
+  await page.getByRole('button', { name: `Open ${name}` }).click()
+  const shown = page.getByRole('complementary', { name })
+  await expect(shown).toBeVisible()
+  return shown
+}
+
+test('a file just sent opens from its message', async () => {
+  const { app, home } = await opened()
+  await closing(app, async () => {
+    await openFirstProject(app, repository(home))
+    const table = join(home, 'refunds.csv')
+    writeFileSync(table, 'day,refunds\nMonday,4\n')
+    const shown = await openedFromMessage(app, table)
+    await app.window.still()
+    // Drawn by the viewer, in the native app a page of its own: what is seen here is that it didn't fail.
+    await expect(shown.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+    await app.window.screenshot({ path: 'test-results/must-work-sent-file.png' })
+  })
+})
+
 test('an iPhone’s photo opens as a picture, from what was sent', async () => {
   test.skip(process.platform !== 'darwin', 'only a Mac’s own sips reads HEIC')
   const { app, home } = await opened()
@@ -269,11 +297,7 @@ test('an iPhone’s photo opens as a picture, from what was sent', async () => {
     const [picture, photo] = [join(home, 'shot.png'), join(home, 'IMG_0001.HEIC')]
     await page.screenshot({ path: picture })
     execFileSync('sips', ['-s', 'format', 'heic', picture, '--out', photo])
-    await app.pasteFile(composer(app), photo)
-    await expect(page.getByRole('list', { name: '1 attachment to send' })).toBeVisible()
-    await say(page, 'What is off here?')
-    await page.getByRole('button', { name: 'Open IMG_0001.HEIC' }).click()
-    const shown = page.getByRole('complementary', { name: 'IMG_0001.HEIC' })
+    const shown = await openedFromMessage(app, photo)
     await expect(shown.getByRole('img', { name: 'IMG_0001.HEIC' })).toBeVisible()
     await expect(shown.getByRole('button', { name: 'Try again' })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/must-work-heic.png' })
