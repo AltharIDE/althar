@@ -1579,13 +1579,8 @@ impl TaskScreen {
             let times = revealed.as_ref().map_or(0, |(_, times)| *times);
             *revealed = Some((verdict.id.clone(), times + 1));
         }
-        let list = self.blocks.list();
-        list.pause_following_tail();
-        // Its first row is what opens the thread.
-        list.scroll_to(ListOffset {
-            item_ix: at + 1,
-            offset_in_item: px(0.),
-        });
+        let id = crate::shared::thread::lines::fold_lines::Foldable::id(&rounds.blocks[at]);
+        self.blocks.bring_to_middle(id);
         true
     }
 
