@@ -220,7 +220,6 @@ impl AccountSignIn {
         AccountSignIn {
             id: id.into(),
             props,
-            checking: None,
             folder: None,
             on_way: None,
             on_enterprise: None,
