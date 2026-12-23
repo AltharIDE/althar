@@ -68,9 +68,9 @@ pub fn message(
     }
 }
 
-/// A message's root: faded as it comes by its own opacity, with no box round it, which would take its place in what
+/// A message's root, or any item's: faded as it comes by its own opacity, with no box round it, which would take its place in what
 /// holds it.
-pub struct Said(Stateful<Div>);
+pub struct Said(pub Stateful<Div>);
 
 impl Styled for Said {
     fn style(&mut self) -> &mut StyleRefinement {

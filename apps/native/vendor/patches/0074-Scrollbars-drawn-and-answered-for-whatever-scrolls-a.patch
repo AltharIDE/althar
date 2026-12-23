@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:09:20 +0000
-Subject: [PATCH 74/75] Scrollbars, drawn and answered for whatever scrolls, as
+Subject: [PATCH 74/79] Scrollbars, drawn and answered for whatever scrolls, as
  Chromium has them
 
 ---
@@ -2285,10 +2285,10 @@ index 03e8979..3eef310 100644
              box_sizing: self.box_sizing.into(),
              inset: self.inset.to_taffy(rem_size, scale_factor),
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index b9a8324..c128e2b 100644
+index 76541c3..4e3dc77 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -4580,6 +4580,14 @@ impl Window {
+@@ -4583,6 +4583,14 @@ impl Window {
          debug_assert!(self.rendered_entity_stack.is_empty());
          self.invalidator.set_dirty(false);
          self.requested_autoscroll = None;
@@ -2303,7 +2303,7 @@ index b9a8324..c128e2b 100644
  
          // Restore the previously-used input handler.
          // Place it back into a None slot (left by a previous .take()) so that
-@@ -6984,11 +6992,12 @@ impl Window {
+@@ -7011,11 +7019,12 @@ impl Window {
      #[must_use]
      pub fn request_layout(
          &mut self,
@@ -2317,7 +2317,7 @@ index b9a8324..c128e2b 100644
  
          cx.layout_id_buffer.clear();
          cx.layout_id_buffer.extend(children);
-@@ -7005,6 +7014,14 @@ impl Window {
+@@ -7032,6 +7041,14 @@ impl Window {
          )
      }
  

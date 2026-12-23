@@ -19,6 +19,7 @@ use std::rc::Rc;
 use althar_kit::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
+    control::focus_as_drawn,
     css::{El, Module, el},
     foundations::{Icon, IconName},
     observe::Observe as _,
@@ -700,7 +701,7 @@ impl RenderOnce for Places {
             self.finding
                 .update(cx, |finding, _| finding.focused = Some(opening));
             let field = input.read(cx).focus_handle(cx);
-            window.on_next_frame(move |window, cx| field.focus(window, cx));
+            focus_as_drawn(&field, window, cx);
         }
         if let Some(query) = &props.query
             && input.read(cx).value().as_ref() != query.as_str()

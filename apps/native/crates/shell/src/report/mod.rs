@@ -11,6 +11,7 @@
 pub mod bundle;
 pub mod deliver;
 pub mod facts;
+pub mod store;
 pub mod zip;
 
 use std::collections::HashMap;
@@ -169,11 +170,14 @@ fn gather(
             .spawn(move || ask(thread_id))
     };
     let install_id = (options.install_id)();
+    // With no runtime to say, as before it is up or where it can't open the store, the store itself is read: its names
+    // are hidden all the same.
     let runtime = asking
         .ok()
         .and_then(|asking| asking.join().ok())
         .flatten()
-        .and_then(|said| facts_in(&said));
+        .and_then(|said| facts_in(&said))
+        .or_else(|| store::store_facts(&options.preferences.profile()));
     let mut mask = options.mask.clone();
     if let Some(runtime) = &runtime {
         mask.names = vec![
@@ -372,6 +376,30 @@ mod tests {
             downloads: Arc::new(move || downloads.clone()),
             sent: Arc::new(|| {}),
         })
+    }
+
+    #[test]
+    fn hides_the_stores_names_where_no_runtime_says_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = reports(dir.path(), None, None);
+        std::fs::create_dir_all(reports.options.preferences.profile()).unwrap();
+        let made = std::process::Command::new(crate::runtime::find_node(None).unwrap())
+            .args(["--no-warnings", "-e"])
+            .arg(
+                "const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+                 db.exec(`CREATE TABLE projects (name TEXT, slug TEXT); INSERT INTO projects VALUES ('Acme', 'acme')`)",
+            )
+            .arg("--")
+            .arg(reports.options.preferences.profile().join("althar.sqlite"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let opened = reports.open(1, &json!({}), None);
+        let gathering = reports.gathering(&opened.report_id).unwrap();
+        let gathered = gathering.wait().unwrap();
+        let log = (gathered.mask)(&gathered.logs[0].text);
+        assert!(log.contains("Broke at"), "{log}");
+        assert!(!log.contains("acme"), "{log}");
     }
 
     #[test]
