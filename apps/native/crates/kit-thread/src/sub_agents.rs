@@ -2,10 +2,10 @@
 //! draws one: a list, each item a row that names the sub-agent, how it stands, the model it runs on and how far along
 //! it is, and under it, opened, its calls.
 //!
-//! What a sub-agent's state glyph says, its row says in words too, for a reader. The arrow keys among the rows, which
-//! Radix's accordion gives, are not here yet: the rows are reached by Tab, and open on Enter or Space.
+//! What a sub-agent's state glyph says, its row says in words too, for a reader. The arrow keys go among the rows, round
+//! from the last to the first, and Home and End to those, as Radix's accordion has them.
 
-use std::rc::Rc;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -19,8 +19,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
 use crate::part::{Held, IntoEl, holding, lazy};
@@ -125,11 +126,34 @@ impl IntoEl for SubAgents {
         let current: Option<SharedString> =
             self.open.clone().unwrap_or_else(|| kept.read(cx).clone());
         let (controlled, on) = (self.open.is_some(), self.on_open_change);
+        // Each row's focus, as it is drawn, for the arrows to go among them.
+        let rows: Rc<RefCell<BTreeMap<usize, FocusHandle>>> = Rc::default();
         let mut subs = el(&STYLES, "subs")
             .tag("ul")
-            .on(div().id(id.clone()).role(Role::List).aria_label(t.label))
+            .on(div()
+                .id(id.clone())
+                .role(Role::List)
+                .aria_label(t.label)
+                .on_key_down({
+                    let rows = rows.clone();
+                    move |event: &KeyDownEvent, window, cx| {
+                        let rows: Vec<FocusHandle> = rows.borrow().values().cloned().collect();
+                        let Some(at) = rows.iter().position(|row| row.is_focused(window)) else {
+                            return;
+                        };
+                        let to = match event.keystroke.key.as_str() {
+                            "down" => (at + 1) % rows.len(),
+                            "up" => (at + rows.len() - 1) % rows.len(),
+                            "home" => 0,
+                            "end" => rows.len() - 1,
+                            _ => return,
+                        };
+                        rows[to].focus(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
             .observed();
-        for agent in self.list {
+        for (at, agent) in self.list.into_iter().enumerate() {
             let SubAgent {
                 id: key,
                 label,
@@ -170,12 +194,13 @@ impl IntoEl for SubAgents {
                 ToolState::Failed => "sub failed",
                 _ => "sub",
             };
-            let (kept, on) = (kept.clone(), on.clone());
+            let (kept, on, rows) = (kept.clone(), on.clone(), rows.clone());
             subs = subs.child(
                 el(&STYLES, class)
                     .tag("li")
                     .attr("data-state", if opened { "open" } else { "closed" })
                     .element(DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
+                        rows.borrow_mut().insert(at, opening.focus.clone());
                         (
                             lazy(move |window, cx| {
                                 let forced = forced::take(Kind::new("button"));
@@ -276,6 +301,38 @@ mod window_tests {
         });
         assert_eq!(names(Role::List, cx), ["Sub-agents"]);
         assert_eq!(names(Role::ListItem, cx).len(), 5);
+    }
+
+    #[test]
+    fn the_arrows_go_among_its_rows_round_the_ends() {
+        let mut app = app();
+        let last: Rc<RefCell<Vec<Option<SharedString>>>> = Rc::default();
+        let cx = open(&mut app, {
+            let last = last.clone();
+            move |window, cx| {
+                let last = last.clone();
+                SubAgents::new("subs", list())
+                    .open(None)
+                    .on_open_change(move |open, _, _| last.borrow_mut().push(open))
+                    .into_el(window, cx)
+                    .into_any_element()
+            }
+        });
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        for (key, lit) in [
+            ("down", "db"),
+            ("up", "api"),
+            ("up", "ops"),
+            ("down", "api"),
+            ("end", "ops"),
+            ("home", "api"),
+        ] {
+            cx.simulate_keystrokes(key);
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+            assert_eq!(last.borrow().last(), Some(&Some(lit.into())), "{key}");
+        }
     }
 
     #[test]

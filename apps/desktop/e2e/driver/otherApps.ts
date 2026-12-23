@@ -1,0 +1,55 @@
+import { spawn, spawnSync } from 'node:child_process'
+
+import type { App, Loc } from './app'
+import { ELECTRON } from './electron'
+import { NATIVE } from './native'
+
+/*
+ * What a person brings from another app without its clipboard: words dragged in, and on Linux the words selected there, which the
+ * middle button pastes.
+ */
+
+/** Where a field's words start, of one line. */
+const startOf = async (field: Loc) => {
+  const box = await field.boundingBox()
+  if (box === null) throw new Error('Nothing is there to point at')
+  return { x: box.x + 1, y: box.y + box.height / 2 }
+}
+
+/** Drags `words` in from another app to where a field's own start, and lets them go there. */
+export const dropWords = async (app: App, field: Loc, words: string): Promise<void> => {
+  const { x, y } = await startOf(field)
+  const ask = NATIVE.get(app)
+  if (ask === undefined) throw new Error('Not a native app of the driver')
+  await ask(`drag text ${x} ${y} ${JSON.stringify(words)}`)
+  await ask(`drop text ${x} ${y}`)
+}
+
+/** Presses the middle button where a field's words start. */
+export const pressMiddle = async (app: App, field: Loc): Promise<void> => {
+  const { x, y } = await startOf(field)
+  const electron = ELECTRON.get(app)
+  if (electron !== undefined) return electron.page.mouse.click(x, y, { button: 'middle' })
+  const ask = NATIVE.get(app)
+  if (ask === undefined) throw new Error('Not an app of the driver')
+  await ask(`hand move ${x} ${y}`)
+  await ask(`hand down ${x} ${y} middle`)
+  await ask(`hand up ${x} ${y} middle`)
+}
+
+/** The words selected in whichever app selected last, as Linux keeps them, asked of the system by `xclip`. */
+export const selectedWords = (): string => {
+  const read = spawnSync('xclip', ['-o', '-selection', 'primary'], { encoding: 'utf8' })
+  if (read.error !== undefined) throw read.error
+  return read.status === 0 ? read.stdout : ''
+}
+
+/** Another app selects `words`; it holds them until the next one does. */
+export const selectElsewhere = (words: string): Promise<void> =>
+  new Promise((done, fail) => {
+    const holds = spawn('xclip', ['-i', '-selection', 'primary'], { stdio: ['pipe', 'ignore', 'ignore'] })
+    holds.once('error', fail)
+    // It goes on in the background once it holds them.
+    holds.once('exit', (code) => (code === 0 ? done() : fail(new Error(`xclip ended with ${code}`))))
+    holds.stdin.end(words)
+  })

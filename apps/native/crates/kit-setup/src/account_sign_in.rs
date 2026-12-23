@@ -169,6 +169,8 @@ struct Kept {
     empty: bool,
     /// The form just opened asks for the focus: its field takes it as it is first drawn, as the web's does.
     asked: Rc<Cell<bool>>,
+    /// What is under the line, and how many have been there: each is an element of its own, as React mounts it.
+    under: (&'static str, usize),
 }
 
 /// Signing an account in, in its line of the list.
@@ -180,6 +182,8 @@ struct Kept {
 pub struct AccountSignIn {
     id: ElementId,
     props: AccountSignInProps,
+    checking: Option<SharedString>,
+    folder: Option<SharedString>,
     on_way: Option<Way>,
     on_enterprise: Option<Say>,
     on_open: Option<Do>,
@@ -191,7 +195,6 @@ pub struct AccountSignIn {
     on_back: Option<Do>,
     on_done: Option<Say>,
     on_cancel: Option<Do>,
-    checking: Option<SharedString>,
 }
 
 macro_rules! handler {
@@ -217,6 +220,8 @@ impl AccountSignIn {
         AccountSignIn {
             id: id.into(),
             props,
+            checking: None,
+            folder: None,
             on_way: None,
             on_enterprise: None,
             on_open: None,
@@ -228,14 +233,18 @@ impl AccountSignIn {
             on_back: None,
             on_done: None,
             on_cancel: None,
-            checking: None,
         }
     }
 
-    /// What it says while it checks a sign-in that isn't a key's, in place of the kit's words (the web's
-    /// `text.checking`): an agent that connects to its host says so.
-    pub fn checking_said(mut self, said: impl Into<SharedString>) -> AccountSignIn {
+    /// What it says while it checks, where that isn't who is signed in.
+    pub fn checking_words(mut self, said: impl Into<SharedString>) -> AccountSignIn {
         self.checking = Some(said.into());
+        self
+    }
+
+    /// The way that adopts a folder, by the name of the computer it is on.
+    pub fn folder_words(mut self, said: impl Into<SharedString>) -> AccountSignIn {
+        self.folder = Some(said.into());
         self
     }
 
@@ -292,6 +301,7 @@ impl RenderOnce for AccountSignIn {
             holds,
             caution,
         } = self.props;
+        let (checking, folder) = (self.checking, self.folder);
         let naming = match &step {
             AccountSignInStep::Named { name, .. } => Some(name.clone()),
             _ => None,
@@ -372,7 +382,7 @@ impl RenderOnce for AccountSignIn {
             }),
             AccountSignInStep::Checking { key } => Some(match key {
                 true => said.checking_key.into(),
-                false => (self.checking.clone()).unwrap_or_else(|| said.checking(&agent).into()),
+                false => (checking.clone()).unwrap_or_else(|| said.checking(&agent).into()),
             }),
             AccountSignInStep::Same { name } => Some(said.same(name).into()),
             AccountSignInStep::Named { who, .. } => who.clone(),
@@ -496,7 +506,14 @@ impl RenderOnce for AccountSignIn {
             }
             _ => "under",
         };
-        let under_id: ElementId = (id.clone(), made).into();
+        if now.under.0 != made {
+            kept.update(cx, |kept, _| kept.under = (made, kept.under.1 + 1));
+        }
+        let under_id: ElementId = (
+            ElementId::from((id.clone(), made)),
+            kept.read(cx).under.1.to_string(),
+        )
+            .into();
         let under = el(&STYLES, "under")
             .id(under_id.clone())
             .on(div().id(under_id));
@@ -663,7 +680,8 @@ impl RenderOnce for AccountSignIn {
                     others.push((SignInWay::Key, said.key(key).into()));
                 }
                 if (!ways.found.is_empty() || ways.choose) && fresh {
-                    others.push((SignInWay::Folder, device_folder().into()));
+                    let folder = folder.unwrap_or_else(|| device_folder().into());
+                    others.push((SignInWay::Folder, folder));
                 }
                 let first = match (&ways.browser, ways.terminal) {
                     (Some(plan), _) => Some(
@@ -1198,7 +1216,7 @@ mod tests {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
             AccountSignIn::new("s", props(json!({ "kind": "checking" }), json!({})))
-                .checking_said("Connecting elsewhere…")
+                .checking_words("Connecting elsewhere…")
                 .into_any_element()
         });
         frame(cx);

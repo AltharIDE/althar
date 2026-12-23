@@ -27,12 +27,14 @@ use althar_kit::{
 use althar_tokens as tokens;
 use althar_words::{types::ControlLineText, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, ParentElement, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, GlobalElementId,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window,
     base::{Transition, transition},
-    div,
+    canvas, div,
     prelude::FluentBuilder as _,
+    px,
 };
 use serde::Deserialize;
 
@@ -229,11 +231,15 @@ impl ParentElement for ControlCenter {
 impl RenderOnce for ControlCenter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let opened = opening(&self.id, window, cx);
-        // `Fit`: the panel is as tall as what is open, to the whole pixel (`offsetHeight`), from the frame after it
-        // is measured.
-        let height = window
+        // `Fit`: the panel is as tall as what is open, to the whole pixel (`offsetHeight`). The first measure is
+        // taken up in the frame after; a change one frame later again, as the web's observer hands it to the next
+        // render.
+        let (height, shown) = window
             .use_keyed_state((self.id.clone(), "fit"), cx, |_, _| {
-                Rc::new(Cell::new(None::<f32>))
+                (
+                    Rc::new(Cell::new(None::<f32>)),
+                    Rc::new(Cell::new(None::<f32>)),
+                )
             })
             .read(cx)
             .clone();
@@ -250,7 +256,15 @@ impl RenderOnce for ControlCenter {
             inner = inner.element(child);
         }
         let width = folded(sub(&self.id, "width"), self.width, window, cx);
-        let height = height.get().map(f32::round);
+        let latest = height.get().map(f32::round);
+        let height = match shown.get() {
+            Some(was) if latest != Some(was) => {
+                window.request_animation_frame();
+                Some(was)
+            }
+            _ => latest,
+        };
+        shown.set(latest);
         // The width of the frame before this one, which its place is still for.
         let frames = window
             .use_keyed_state((self.id.clone(), "placed"), cx, |_, _| {
@@ -570,9 +584,16 @@ pub struct ControlToggle {
     on_open: Option<Press>,
     /// Classes a consumer's module gives it, as a `className` does.
     classes: Vec<(&'static Module, &'static str)>,
+    /// Whether its title, cut short with …, shows whole as the pointer rests on it.
+    titled_when_cut: bool,
 }
 
 impl ControlToggle {
+    pub fn titled_when_cut(mut self) -> ControlToggle {
+        self.titled_when_cut = true;
+        self
+    }
+
     /// Adds a class of the consumer's module, as `className={s.tile}` does.
     pub fn class(mut self, module: &'static Module, class: &'static str) -> ControlToggle {
         self.classes.push((module, class));
@@ -596,6 +617,7 @@ impl ControlToggle {
             on_change: None,
             on_open: None,
             classes: Vec::new(),
+            titled_when_cut: false,
         }
     }
 
@@ -629,6 +651,31 @@ impl ControlToggle {
         self.on_open = Some(Rc::new(on));
         self
     }
+}
+
+/// Says in `cut` whether `words`, set as they are where this stands, are wider than it.
+fn measures_cut(words: SharedString, cut: Entity<bool>) -> AnyElement {
+    canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let line = window.text_system().shape_line(
+                words.clone(),
+                size,
+                &[style.to_run(words.len())],
+                None,
+            );
+            let now = line.width > bounds.size.width + px(1.);
+            if *cut.read(cx) != now {
+                cut.update(cx, |cut, _| *cut = now);
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 impl RenderOnce for ControlToggle {
@@ -665,13 +712,23 @@ impl RenderOnce for ControlToggle {
             }))
             .observed()
             .element(self.glyph);
+        // Cut short as last drawn, its title says it whole.
+        let cut = self
+            .titled_when_cut
+            .then(|| window.use_keyed_state(sub(&id, "cut"), cx, |_, _| false));
+        let mut title = el(&STYLES, "toggleTitle")
+            .tag("span")
+            .text(self.title.clone());
+        if let Some(cut) = cut {
+            if *cut.read(cx) {
+                title = title.attr("title", self.title.clone());
+            }
+            title = title
+                .style("position", "relative")
+                .element(measures_cut(self.title.clone(), cut));
+        }
         let words = |part: El| {
-            part.child(
-                el(&STYLES, "toggleTitle")
-                    .tag("span")
-                    .text(self.title.clone()),
-            )
-            .when_some(self.line, |part, line| {
+            part.child(title).when_some(self.line, |part, line| {
                 part.child(el(&STYLES, "toggleLine").tag("span").element(line))
             })
         };
@@ -1028,27 +1085,22 @@ impl RenderOnce for ControlPicture {
 }
 
 /// A slice of a dock with the app's icon in it, as it shows there. Only a picture.
-/// The icon bounces when its name changes, not as it is first shown.
+/// The icon bounces as it changes, not as it first shows.
 #[derive(IntoElement)]
 pub struct DockPreview {
-    picture: AnyElement,
     name: SharedString,
+    picture: AnyElement,
     size: f32,
 }
 
 impl DockPreview {
-    pub fn new(picture: impl IntoElement) -> DockPreview {
+    /// The icon of that `name`, as the Dock shows it.
+    pub fn new(name: impl Into<SharedString>, picture: impl IntoElement) -> DockPreview {
         DockPreview {
+            name: name.into(),
             picture: picture.into_any_element(),
-            name: SharedString::default(),
             size: 52.,
         }
-    }
-
-    /// What is in the Dock: its name, which bounces it when it changes.
-    pub fn named(mut self, name: impl Into<SharedString>) -> DockPreview {
-        self.name = name.into();
-        self
     }
 
     pub fn size(mut self, size: f32) -> DockPreview {
@@ -1059,18 +1111,13 @@ impl DockPreview {
 
 impl RenderOnce for DockPreview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // The name last shown, and how often it has changed: each change is a bounce of its own.
-        let name = self.name;
-        let shown = window.use_keyed_state("dock-preview", cx, {
-            let name = name.clone();
-            move |_, _| (name, 0_usize)
-        });
-        let bounces = shown.update(cx, |shown, _| {
-            if shown.0 != name {
-                *shown = (name, shown.1 + 1);
-            }
-            shown.1
-        });
+        let first = self.name.clone();
+        let shown = window.use_keyed_state("dock-preview", cx, move |_, _| (first, 0usize));
+        if shown.read(cx).0 != self.name {
+            let name = self.name.clone();
+            shown.update(cx, |shown, _| *shown = (name, shown.1 + 1));
+        }
+        let bounces = shown.read(cx).1;
         let size = format!("{}px", self.size);
         let app = |class: &'static str| {
             el(&STYLES, class)
@@ -1086,17 +1133,11 @@ impl RenderOnce for DockPreview {
                     app("dockApp")
                         .child(
                             // The picture stands as the web's `<img>`, which `.dockIcon > img` sizes.
-                            el(
-                                &STYLES,
-                                if bounces > 0 {
-                                    "dockIcon bounce"
-                                } else {
-                                    "dockIcon"
-                                },
-                            )
-                            .tag("span")
-                            .on(div().id(("dock-icon", bounces)))
-                            .child(El::new().tag("img").styling(div().child(self.picture))),
+                            el(&STYLES, "dockIcon")
+                                .tag("span")
+                                .when(bounces > 0, |icon| icon.class(&STYLES, "bounce"))
+                                .id(("dock-icon", bounces))
+                                .child(El::new().tag("img").styling(div().child(self.picture))),
                         )
                         .child(el(&STYLES, "dockDot").tag("i")),
                 )
@@ -1453,9 +1494,7 @@ mod tests {
             let mut app = app();
             let cx = open(&mut app, move |_, _| {
                 let picture = div().size_full().bg(gpui_kit::rgb(0xff0000));
-                DockPreview::new(picture)
-                    .named(held.get())
-                    .into_any_element()
+                DockPreview::new(held.get(), picture).into_any_element()
             });
             cx.update(|_, cx| cx.set_reduce_motion(reduced));
             after(Duration::from_millis(1000), cx);
