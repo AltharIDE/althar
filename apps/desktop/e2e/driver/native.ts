@@ -116,13 +116,21 @@ interface Wire {
   readonly close: () => void
 }
 
+/** The end of what the app wrote down, for a failure to say why it went: a runner keeps no log of it. */
+const wrote = async (log: string) => {
+  // What it wrote last reaches the log a little after it is seen to have gone.
+  await sleep(200)
+  const said = existsSync(log) ? readFileSync(log, 'utf8').trim() : ''
+  return said === '' ? `it wrote nothing in ${log}` : `the end of ${log}:\n${said.slice(-2_000)}`
+}
+
 /** Connects to the driver on `path` once the app serves it. */
 const socketOn = async (path: string, child: ChildProcess, log: string): Promise<Wire> => {
   const by = performance.now() + budget.medium
   while (!existsSync(path)) {
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`The native app ended as it started; its output is in ${log}`)
-    if (performance.now() > by)
-      throw new Error(`The native app serves no driver: build it with --features test-hooks (its output is in ${log})`)
+    if (child.exitCode !== null || child.signalCode !== null)
+      throw new Error(`The native app ended as it started (${child.signalCode ?? child.exitCode}); ${await wrote(log)}`)
+    if (performance.now() > by) throw new Error(`The native app serves no driver: build it with --features test-hooks; ${await wrote(log)}`)
     await sleep(50)
   }
   const socket: Socket = await new Promise((resolve, reject) => {
@@ -165,7 +173,8 @@ const hooksOn = ({ answers, asks, close }: Wire, log: string): Hooks => {
     const asked = last.then(
       () =>
         new Promise<Record<string, unknown>>((done, fail) => {
-          const gone = () => fail(new Gone('app', `The native app went before it could ${command}; its output is in ${log}`))
+          const gone = () =>
+            void wrote(log).then((said) => fail(new Gone('app', `The native app went before it could ${command}; ${said}`)))
           if (!open) return gone()
           waiting.push({
             heard: (line) => {
@@ -298,8 +307,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       detached: !PIPED,
     })
     const output = createWriteStream(log, { flags: 'a' })
-    child.stdout?.pipe(output)
-    child.stderr?.pipe(output)
+    // Neither ends it for the other: what a panic says comes on stderr, after stdout has gone.
+    child.stdout?.pipe(output, { end: false })
+    child.stderr?.pipe(output, { end: false })
+    child.once('close', () => output.end())
     await new Promise<void>((done, fail) => {
       child.once('spawn', done)
       child.once('error', (error) => fail(new Error(`The native app didn’t start (${program(options.build)}): ${error.message}`)))
@@ -833,8 +844,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         // A page's wheel moves what it shows down by a positive `y`; GPUI's moves the content, so the other way.
         wheel: async (x, y) => void (await ask(`scroll ${pointer.x} ${pointer.y} ${-x} ${-y} pixels`)),
       },
-      setSize: async (width, height) => {
-        await ask(`resize ${width} ${height}`)
+      setSize: async (width, height, { below = false } = {}) => {
+        await ask(`${below ? 'below' : 'resize'} ${width} ${height}`)
         // macOS keeps a window no taller than its screen has room for, which a runner's small one may not: there, as Electron's
         // driver does, the height it was given once it holds still.
         let last = 0

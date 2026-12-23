@@ -419,6 +419,7 @@ impl RenderOnce for Menu {
                 if restore.is_some() {
                     super::overlay::gives_back(Some(&trigger_focus), window);
                 }
+                kept.update(cx, |kept, _| kept.moved_on = false);
                 menu_kept.update(cx, |kept, _| {
                     kept.restore = restore;
                     kept.search.clear();
@@ -428,13 +429,23 @@ impl RenderOnce for Menu {
         }
 
         let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        if pop.shown
+            && let Some(was) = &menu_kept.read(cx).restore
+            && let Some(now) = window.focused(cx)
+            && Some(&now) != was.as_ref()
+        {
+            kept.update(cx, |kept, _| kept.moved_on = true);
+        }
         if !pop.shown
             && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
         {
             super::overlay::gives_back(None, window);
             // Gone: focus goes back to its button, unless it was put somewhere since, as into another menu.
             let now = window.focused(cx);
-            let since = now.is_some() && now != was;
+            let since = match now.is_some() {
+                true => now != was,
+                false => kept.read(cx).moved_on,
+            };
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
             if !since && wanted && kept.read(cx).trigger_tracks {
                 let trigger = trigger_focus.clone();
