@@ -1288,9 +1288,14 @@ impl Render for TalkScreen {
         }
         let every = self.browsing.over("plan-models");
         let under = |face: AnyElement| {
-            let pane = div().relative().size_full().flex().flex_col().child(face);
-            let pane = pane.children(every);
-            pane.children(pill).into_any_element()
+            // First, as the conversation says who it is with, for Tab and a screen reader; over it by its `z-index`.
+            let pane = div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(pill);
+            pane.child(face).children(every).into_any_element()
         };
         match &open {
             AsideOpen::Aside { thread_id, .. } => {
