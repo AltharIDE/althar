@@ -4157,8 +4157,8 @@ impl Window {
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
+            self.refresh();
         }
-        self.refresh();
     }
 
     /// The size of an em for the base font of the application. Adjusting this value allows the
@@ -9965,6 +9965,8 @@ mod tests {
         for width in [px(900.), px(400.)] {
             cx.simulate_resize(size(width, px(300.)));
             cx.run_until_parked();
+            // The next frame, which a platform draws of a window that asks for one.
+            cx.update(|_, _| {});
             assert_eq!(drawn.get(), width);
         }
     }
