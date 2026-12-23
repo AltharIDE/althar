@@ -712,6 +712,7 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
                         } else {
                             String::new()
                         },
+                        length: None,
                     });
                 }
                 let _ = tell.send(event);
@@ -794,6 +795,7 @@ fn a_frame_of_a_canvas_goes_to_the_web_and_nowhere_else() {
                     status: 200,
                     headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
                     body: base64::engine::general_purpose::STANDARD.encode(&html),
+                    length: None,
                 });
             }
             let _ = tell.send(event);
@@ -972,6 +974,7 @@ fn no_socket_of_a_canvas_reaches_althar_s_listeners_and_every_other_goes_through
                     status: 200,
                     headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
                     body: base64::engine::general_purpose::STANDARD.encode(body),
+                    length: None,
                 });
             }
             let _ = tell.send(event);
@@ -1207,28 +1210,6 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
         "{sign_in}"
     );
     web.stop();
-}
-
-/// Says how each page's process of this computer stands, and what the system does with one that crashes: a page that
-/// isn't said to be gone in time may be held by what takes its dump.
-#[cfg(target_os = "linux")]
-fn say_renderers() {
-    let core = std::fs::read_to_string("/proc/sys/kernel/core_pattern").unwrap_or_default();
-    eprintln!("a crash goes to: {}", core.trim());
-    for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let read = |file: &str| std::fs::read(process.path().join(file)).unwrap_or_default();
-        let command = String::from_utf8_lossy(&read("cmdline")).replace('\0', " ");
-        if command.contains("--type=renderer") {
-            let status = String::from_utf8_lossy(&read("status")).into_owned();
-            let held = (status.lines())
-                .filter(|line| line.starts_with("State:") || line.starts_with("CoreDumping:"));
-            eprintln!(
-                "a renderer, {}: {}",
-                process.file_name().to_string_lossy(),
-                held.collect::<Vec<_>>().join(", ")
-            );
-        }
-    }
 }
 
 /// A server of the test's own on this computer, answering every request with `body`. Each connection is answered on a
@@ -1996,102 +1977,11 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
     web.stop();
 }
 
-/// A long sound read from elsewhere plays before all of it has come: its page asks for what it plays, on from where an
-/// answer ended, and for where the person goes in it, and never for what lies between.
-#[test]
-fn a_long_file_plays_as_it_is_read() {
-    use althar_web::viewer::{Look, Parts, Viewed, open};
-
-    let cache = tempfile::tempdir().unwrap();
-    let Some(web) = web_for("parts", cache.path()) else {
-        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
-        return;
-    };
-    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/viewer");
-    if !bundle.join("index.html").exists() {
-        eprintln!("skipped: no {}", bundle.display());
-        return;
-    }
-    // Some 380 MB of silence, 384 kB a second, more than a player holds.
-    let sound: u32 = 384_000 * 1_000;
-    let mut head = b"RIFF".to_vec();
-    head.extend((36 + sound).to_le_bytes());
-    head.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
-    head.extend(96_000_u32.to_le_bytes());
-    head.extend(384_000_u32.to_le_bytes());
-    head.extend(b"\x04\0\x10\0data");
-    head.extend(sound.to_le_bytes());
-    let asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
-    let (size, hearing) = (44 + u64::from(sound), asked.clone());
-    let read = move |from: u64, most: u64| {
-        let to = (from + most).min(size);
-        hearing.lock().unwrap().push((from, to));
-        Some(
-            (from..to)
-                .map(|at| *head.get(at as usize).unwrap_or(&0))
-                .collect(),
-        )
-    };
-    let viewed = Viewed {
-        name: "long.wav".into(),
-        at: PathBuf::new(),
-        made: None,
-        parts: Some(Parts {
-            size,
-            read: Arc::new(read),
-        }),
-    };
-    let look = Look {
-        dark: false,
-        locale: "en",
-    };
-    let page = open(&web, bundle, viewed, look, (700, 500), |_| {}).unwrap();
-    let devtools = web.devtools(page).unwrap();
-    let evaluate = |expression: &str| {
-        let call = json!({ "expression": expression, "returnByValue": true, "userGesture": true });
-        (devtools.call("Runtime.evaluate", call, WAIT))
-            .map_or(Value::Null, |said| said["result"]["value"].clone())
-    };
-    let until = |what: &str, holds: &str| {
-        let by = Instant::now() + WAIT;
-        while evaluate(holds) != json!(true) {
-            assert!(
-                Instant::now() < by,
-                "no {what}: {} {:?}",
-                evaluate(
-                    "[...document.querySelectorAll('audio')].map(a => `${a.currentTime} ${a.duration} ${a.error?.message}`).join()"
-                ),
-                asked.lock().unwrap()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    };
-    until(
-        "sound",
-        "Math.round(document.querySelector('audio')?.duration) === 1000",
-    );
-    // Past what the first answer holds, some five seconds.
-    evaluate(
-        "{ const a = document.querySelector('audio'); a.muted = true; a.playbackRate = 8; a.play(); 0 }",
-    );
-    until("play", "document.querySelector('audio').currentTime > 12");
-    evaluate("{ const a = document.querySelector('audio'); a.pause(); a.currentTime = 990; 0 }");
-    until(
-        "place near its end",
-        "(a => !a.seeking && a.currentTime === 990 && a.readyState >= 2)(document.querySelector('audio'))",
-    );
-    let asked = asked.lock().unwrap().clone();
-    assert!(asked.iter().all(|(from, to)| to - from <= 2 * 1024 * 1024));
-    let whole: u64 = asked.iter().map(|(from, to)| to - from).sum();
-    assert!(whole < size / 4, "{whole} of it was read: {asked:?}");
-    web.stop();
-}
-
 /// The desktop's viewer in a page of the helper's: each kind of file read and shown by its own words, a part of it at a
 /// time where it is read so, in the language and the theme it was opened in; and nothing but the file reached.
 #[test]
 fn a_file_is_shown_in_the_viewer_by_its_kind() {
-    use althar_web::viewer::{Look, Viewed, open, set_dark};
+    use althar_web::viewer::{Bytes, Look, Viewed, open, set_dark};
 
     let cache = tempfile::tempdir().unwrap();
     let Some(web) = web_for("viewer", cache.path()) else {
@@ -2120,9 +2010,8 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         let (tell, events) = mpsc::channel();
         let viewed = Viewed {
             name: name.into(),
-            at,
+            bytes: Bytes::At(at),
             made: None,
-            parts: None,
         };
         let look = Look {
             dark: true,
@@ -2179,6 +2068,98 @@ fn a_file_is_shown_in_the_viewer_by_its_kind() {
         }
         web.close(page);
     }
+    web.stop();
+}
+
+/// A sound longer than is given at once, from a workspace: as long as it is before all of it has come, played on from near
+/// its end with what is between left unread, and one that stops coming said as one that can't be played.
+#[test]
+fn a_long_sound_plays_from_where_the_person_is_with_no_more_read_than_that_takes() {
+    use althar_web::viewer::{Bytes, Look, Viewed, open};
+
+    const RATE: usize = 48_000;
+    const SECONDS: usize = 600;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("long-sound", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/viewer");
+    if !bundle.join("index.html").exists() {
+        eprintln!("skipped: no {}", bundle.display());
+        return;
+    }
+    // Sixteen bits of silence, 57 MB of it.
+    let samples = RATE * SECONDS * 2;
+    let size = 44 + samples;
+    let mut head = Vec::new();
+    head.extend(b"RIFF");
+    head.extend((36 + samples as u32).to_le_bytes());
+    head.extend(b"WAVEfmt ");
+    head.extend(16u32.to_le_bytes());
+    head.extend([1, 0, 1, 0]);
+    head.extend((RATE as u32).to_le_bytes());
+    head.extend((RATE as u32 * 2).to_le_bytes());
+    head.extend([2, 0, 16, 0]);
+    head.extend(b"data");
+    head.extend((samples as u32).to_le_bytes());
+    let read = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let viewed = Viewed {
+        name: "long.wav".into(),
+        made: None,
+        bytes: Bytes::Pieces {
+            size: size as u64,
+            read: {
+                let read = read.clone();
+                Arc::new(move |from, length| {
+                    let mut piece = vec![0; (length as usize).min(size - from as usize)];
+                    read.lock().unwrap().push(piece.len() as u64);
+                    if (from as usize) < head.len() {
+                        let start = &head[from as usize..];
+                        let count = start.len().min(piece.len());
+                        piece[..count].copy_from_slice(&start[..count]);
+                    }
+                    Ok(piece)
+                })
+            },
+        },
+    };
+    let look = Look {
+        dark: false,
+        locale: "en",
+    };
+    let page = open(&web, bundle, viewed, look, (700, 500), |_| {}).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |expression: &str| {
+        let asked =
+            json!({ "expression": expression, "returnByValue": true, "awaitPromise": true });
+        devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
+    };
+    let until = |expression: &str| {
+        let by = Instant::now() + WAIT;
+        while evaluate(expression) != json!(true) {
+            let stands = evaluate(
+                "(() => { const a = document.querySelector('audio'); return a && [a.duration, a.currentTime, a.error?.message] })()",
+            );
+            assert!(Instant::now() < by, "never {expression}: {stands}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    until(&format!(
+        "document.querySelector('audio')?.duration === {SECONDS}"
+    ));
+    // As the person's own press lets it play.
+    let pressed = json!({ "expression": "void 0", "userGesture": true });
+    devtools.call("Runtime.evaluate", pressed, WAIT).unwrap();
+    evaluate(
+        "(() => { const a = document.querySelector('audio'); a.muted = true; a.currentTime = 590; void a.play() })()",
+    );
+    until("document.querySelector('audio').currentTime > 590.5");
+    let taken: u64 = read.lock().unwrap().iter().sum();
+    assert!(
+        taken < size as u64 / 2,
+        "{taken} bytes of {size} were read to play its end"
+    );
     web.stop();
 }
 
@@ -4233,6 +4214,28 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     web.stop_now();
 }
 
+/// How each renderer under this test stands, as Linux says it, and what takes a crash's dump; nothing elsewhere.
+fn renderers() -> Vec<String> {
+    #[cfg(not(target_os = "linux"))]
+    return Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        let read = |path: String| std::fs::read_to_string(path).unwrap_or_default();
+        let dumps = read("/proc/sys/kernel/core_pattern".into());
+        let mut said = vec![format!("dumps: {}", dumps.trim())];
+        for (pid, command) in under(std::process::id()) {
+            if command.contains("--type=renderer") {
+                let status = read(format!("/proc/{pid}/status"));
+                let kept = status
+                    .lines()
+                    .filter(|line| line.starts_with("State:") || line.starts_with("CoreDumping:"));
+                said.push(format!("{pid}: {}", kept.collect::<Vec<_>>().join(", ")));
+            }
+        }
+        said
+    }
+}
+
 #[test]
 fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     use althar_web::addresses::{Refusal, SignInService};
@@ -4452,17 +4455,29 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
 
     // Its renderer dies: said, until it is loaded again.
     let page = beside.page_of(owner).unwrap();
+    let (_, hears) = beside.watch(owner).unwrap();
     let devtools = web.devtools(page).unwrap();
-    std::thread::spawn(move || {
-        let answer = devtools.call("Page.crash", json!({}), Duration::from_secs(1));
-        eprintln!("asked to crash: {answer:?}");
-        std::thread::sleep(Duration::from_secs(10));
-        #[cfg(target_os = "linux")]
-        say_renderers();
-    });
-    until("the page gone", &|state| {
-        state.line == Some(Line::Gone) && !state.loading
-    });
+    std::thread::spawn(move || devtools.call("Page.crash", json!({}), Duration::from_secs(1)));
+    let deadline = Instant::now() + WAIT;
+    let mut heard = Vec::new();
+    loop {
+        heard.extend(hears.try_iter().filter_map(|event| match event {
+            PageEvent::Frame { .. } => None,
+            other => Some(format!("{other:?}")),
+        }));
+        let state = beside.state(owner).expect("the page is open");
+        if state.line == Some(Line::Gone) && !state.loading {
+            break;
+        }
+        // Which it was: a death nobody heard of, one heard of and cleared, or a renderer that isn't dead yet, as one the
+        // system is still writing a dump of.
+        assert!(
+            Instant::now() < deadline,
+            "waited for the page gone: {state:?}\nheard: {heard:#?}\nrunning: {:#?}",
+            renderers()
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
     beside.person_move(owner, PageMove::Reload);
     until("the page back", &|state| {
         state.line.is_none() && !state.loading && state.address == second

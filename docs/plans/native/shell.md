@@ -29,13 +29,8 @@ What a person loses or meets, first; each line has its row below.
 1. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
 2. mp4 with H.264, which the engine lacks.
 3. A report made with no runtime names no agents.
-4. The window's slow frames, the processes that stopped and half the startup marks aren't in `main.log`, and a process
-   other than the runtime that dies isn't reported.
-5. A page's file inputs show the system's picker without the kinds of file they take.
-6. On a Mac: a notch on a screen added later, a season's icon, some of the Edit menu, the sheet on a second screen.
-7. In computer use, a minimized window of Althar's still blocks where it stood; on X11 a change of screens stops nothing.
-8. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
-9. Folder pickers open where the system likes, with no title: GPUI's takes neither.
+4. A page's file inputs show the system's picker without the kinds of file they take.
+5. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
 
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
@@ -45,27 +40,27 @@ none of the cookies the Electron app kept for pages.
 | `src/main/` | ported | partly | not ported | not needed |
 | --- | --- | --- | --- | --- |
 | `boot.ts` | 1 | 0 | 0 | 1 |
-| `main.ts` | 20 | 3 | 2 | 3 |
-| `windows` | 39 | 3 | 0 | 4 |
+| `main.ts` | 21 | 2 | 2 | 3 |
+| `windows` | 40 | 2 | 0 | 4 |
 | `quit` | 8 | 0 | 0 | 0 |
 | `attention` | 16 | 2 | 0 | 0 |
-| `edge` | 13 | 3 | 1 | 2 |
+| `edge` | 16 | 1 | 0 | 2 |
 | `runtimeProcess` | 19 | 0 | 0 | 0 |
 | `ipc` | 2 | 0 | 0 | 3 |
-| `workspaces` | 77 | 1 | 1 | 4 |
+| `workspaces` | 78 | 1 | 0 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
 | `browser` | 118 | 1 | 0 | 6 |
-| `canvases` | 22 | 8 | 0 | 4 |
-| `files` | 6 | 1 | 2 | 1 |
-| `computer` | 21 | 3 | 0 | 1 |
-| `diagnostics` | 15 | 6 | 3 | 2 |
+| `canvases` | 23 | 7 | 0 | 4 |
+| `files` | 8 | 0 | 1 | 1 |
+| `computer` | 24 | 0 | 0 | 1 |
+| `diagnostics` | 21 | 3 | 0 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
-| `places` | 17 | 7 | 1 | 0 |
+| `places` | 25 | 0 | 0 | 0 |
 | `preferences` | 7 | 2 | 0 | 0 |
 | `report` | 10 | 2 | 0 | 0 |
-| `system` | 10 | 3 | 2 | 2 |
+| `system` | 11 | 2 | 2 | 2 |
 | `updates` | 7 | 1 | 0 | 0 |
-| all | 437 | 46 | 12 | 33 |
+| all | 464 | 26 | 5 | 33 |
 
 ## boot.ts
 
@@ -89,7 +84,7 @@ none of the cookies the Electron app kept for pages.
 | Native crashes kept locally, never uploaded, said at the next launch | yes | a marker file, no minidump | shell/src/services.rs:222-223, shell/src/diagnostics/crashes.rs | e2e crashReports (native test) | Linux, in the app |
 | One Althar per profile; a second launch hands over its arguments, brings the first forward and ends; other profiles run beside it | yes | where the lock can't be read (or the first doesn't answer in 5 s) native opens anyway | app/src/instance.rs:36,119; app/src/main.rs:137-147,522-530 | instance.rs a_second_launch_hands_its_arguments_to_the_first; e2e profileInUse | Linux, in the app |
 | Links heard before the app is ready, held for the first window | yes |  | app/src/main.rs:190,281,476-483; shell/src/links.rs:265 | links.rs tests; e2e links | Linux, in the app |
-| main.log and launch marks (process-start, main-entry, runtime-start, runtime-ready, port-handed-over with window id, first-screen-drawn) | partly | `runtime-start` and `port-handed-over` are never marked. The renderer's own stage marks were not checked | shell/src/services.rs:220,467,561; shell/src/diagnostics/launch.rs | launch.rs test; services.rs test; e2e startup | Linux, in the app |
+| main.log and launch marks (process-start, main-entry, runtime-start, runtime-ready, port-handed-over with window id, first-screen-drawn) | yes | as the row under `diagnostics` | shell/diagnostics/launch.rs; shell/services.rs; app/here.rs | launch.rs test; services.rs test; e2e startup | Linux, in the app |
 | Privileged schemes registered (picture, file, viewer, canvas, preview) | not needed | no renderer. Pictures go through GPUI's HttpClient, pages through crates/web (not audited) | app/src/pictures.rs:1-40; crates/web |  |  |
 | Language change: menu at once, runtime told, windows loaded again where they were | yes |  | app/src/windows.rs:414-429 | e2e language | Linux, in the app |
 | Preference change acted on: openAtLogin, keepAwake/battery, showLoad, commandLine, appearance, language, count | yes |  | shell/src/services.rs:608-629; app/src/window_host.rs:633-694 | e2e commandLine, language, appearance, app | Linux, in the app |
@@ -180,7 +175,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | partly | missing from Electron's roles: Edit › Paste and Match Style, Delete, Speech and Substitutions; View › Force Reload. No setHelpMenu, so Help has no search field. menus.rs:8-11's comment that Computers and Report only bring the window forward is out of date (main.rs:642-650 does both) | shell/src/windows/menu.rs:150-227; app/src/menus.rs | holds_check_for_updates…; e2e report, language | its spec has run on Linux alone |
+| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | yes | Speech and Substitutions left out: they act on AppKit's text views, which Althar's fields aren't. Force Reload, in a build from source, has no page | shell/src/windows/menu.rs:150-227; app/src/menus.rs | menu.rs edits_as_a_macs_apps_do…; e2e macMenus (mac) | compiled for a Mac; runs there in native-ci |
 
 ### windows/appearance.ts
 
@@ -289,15 +284,15 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Island 600×640 centred on the notch, no focus, no shadow, over the menu bar, every Space and full screen, click-through but on what it draws (80 ms) (mac) | partly | only a notch on the primary screen. hiddenInMissionControl isn't set (GPUI's collection behaviour has only all-Spaces and full-screen auxiliary). The module says nobody has seen it on a real notch | app/src/island.rs:192-366; gpui patch 21 | shell edge island tests; no e2e uses ALTHAR_FAKE_NOTCH | its spec has run on Linux alone |
-| Notch looked for again 400 ms after a display is added, removed or changed; island moved or redrawn for a new size (mac) | no | looked for once at start (island.rs:17-20 says so) |  | none |  |
+| Island 600×640 centred on the notch, no focus, no shadow, over the menu bar, every Space and full screen, click-through but on what it draws (80 ms) (mac) | yes | made again where Electron moves its own, as GPUI can't move a window; nobody has seen it on a real notch | app/src/island.rs:192-366; gpui patch 21 | shell edge the_island_goes_on_whichever_screen…, displays.rs a_macs_main_display… (mac) | compiled for a Mac; runs there in native-ci |
+| Notch looked for again 400 ms after a display is added, removed or changed; island moved or redrawn for a new size (mac) | yes |  |  | shell edge the_island_goes_on_whichever_screen… | compiled for a Mac; runs there in native-ci |
 | Island hides while an Althar window is in front, comes back at rest; focus settles 120 ms (mac) | yes |  | app/src/island.rs:316-366; shell edge Front | althar_is_in_front_once…, the_island_hides… | its unit tests: Linux, macOS, Windows |
 | Mark in the menu bar/tray: tooltip, dot while something waits, click toggles the sheet, menu off a Mac | yes |  | app/src/tray.rs; app/src/edge.rs:326-340 | tray.rs test; e2e inTray (a stand-in tray) | Linux, in the app |
-| Mac's mark leaves the menu bar while Althar is in front, after the 120 ms settle (mac) | partly | no settle for the mark: moving between two Althar windows takes it out and in (possible flicker), and closes the sheet | app/src/edge.rs:201,214; app/src/windows.rs:467-484 | none | nowhere |
+| Mac's mark leaves the menu bar while Althar is in front, after the 120 ms settle (mac) | yes |  | app/src/edge.rs:201,214; app/src/windows.rs:467-484 | none | compiled for a Mac; runs there in native-ci |
 | Mark's colour follows the taskbar (Windows, SystemUsesLightTheme) as it changes (win) | yes |  | app/src/edge.rs:302-314 | none | nowhere |
 | Mark's colour follows the desktop's scheme (linux) | yes |  | app/src/edge.rs:153-163,290 | scheme.rs has_a_light_mark… | its unit tests: Linux, macOS, Windows |
 | Tray asked afresh each time (Settings, Quit, last window closed); the mark is put there even with no tray, so it shows once a panel comes (linux) | yes | followed on the session bus instead | app/src/edge.rs:164-179,207-223 | edge/mod.rs, on a real bus (asked for by hand); e2e inTray (a stand-in) | Linux, in the app, with a stand-in tray |
-| Sheet 360 wide, fitted to its content, gone on blur (mac, win) | partly | Mac: opens on the primary screen only (top right there, if the click was on another's menu bar). A sheet that grows keeps its top, so over a taskbar at the foot it can be off its place | app/src/edge.rs:351-445,485 | none | nowhere |
+| Sheet 360 wide, fitted to its content, gone on blur (mac, win) | partly | on the mark's own screen now. A sheet that grows keeps its top, so over a taskbar at the foot it can be off its place | app/src/edge.rs:351-445,485 | none | nowhere |
 | Sheet made ready on hover and kept 3 min hidden | not needed | Electron's page process start-up cost; native draws in its first frame |  |  |  |
 | Sheet's paper light/dark | yes |  | app/src/edge.rs:534 | none | nowhere |
 | Edge opens a thread or Althar and puts the sheet away | yes |  | app/src/edge.rs:449-467 | forward.rs test (its module isn't wired); e2e inTray (from the menu) | Linux, in the app |
@@ -894,7 +889,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | source, SVG, PNG, PDF, files, each kind's own; words for each refusal | yes |  | web/src/canvases/drawn.rs:110; app/src/pages.rs:1050 | live:a_canvas_and_a_board_of_it_download…; e2e boards | Linux, in the app; engine alone: Linux, macOS, Windows |
 | save dialog in Downloads, with the kind's file filter | partly | no file-type filter; nothing appends the extension if the person drops it | app/src/pages.rs:1146 | e2e boards, boardDownload (dialog answered by a hook) | Linux, in the app |
-| folder dialog opens at Downloads, can create folders | partly | no starting folder given | app/src/window_host.rs:260 | e2e boards (hook) | Linux, in the app |
+| folder dialog opens at Downloads, can create folders | yes |  | app/src/window_host.rs:260 | e2e boards (hook) | Linux, in the app (the dialog answered by a hook) |
 | staged write, failed one replaces nothing; folder removed on failure | yes |  | drawn.rs:357,374 | live download test (success) | engine alone: Linux, macOS, Windows |
 | page 1440 wide, 20000 tall; SVG at 2× clear background, ≤25 MP; 30 s | yes |  | download.rs; drawn.rs:501-590 | live; cdl | engine alone: Linux, macOS, Windows |
 | one board PNG/JPG at 1–3×, PDF, own SVG, @2x names | yes |  | drawn.rs:206; download.rs:105; app/src/pages.rs:1118 | cdl:*; live; e2e boardDownload | Linux, in the app; engine alone: Linux, macOS, Windows |
@@ -919,10 +914,10 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| thread file shown from its workspace, read in 2 MB pieces | partly | a film or a sound of more than a piece is read as it plays; the rest is read whole to a temp file first, a picture held whole up to 64 MB | window/src/shared/files/viewing.rs parts; web/src/viewer.rs read_parts; web-helper/src/schemes.rs | viewing.rs and viewer.rs units; live:a_long_file_plays…; e2e viewer (a long sound too). From a workspace elsewhere: none | Linux, in the app |
-| ranges, 206/416, nosniff, no-store, strict policy | yes | served from the local copy, or a part at a time | web/src/viewer.rs; web-helper/src/schemes.rs skip | viewer.rs units; live:a_long_file_plays… and e2e viewer (a seek) | its unit tests: Linux, macOS, Windows; the seek in the app on Linux |
+| thread file shown from its workspace, read in 2 MB pieces | yes | A picture is held whole, up to 64 MB; anything else is read as the page reads it | window/shared/files/viewing.rs; web/viewer.rs; web-helper/schemes.rs | ut:viewer.rs; web-helper/live.rs; viewer.spec | Linux, in the app |
+| ranges, 206/416, nosniff, no-store, strict policy | yes | served from the local copy | web/src/viewer.rs:119,135 | viewer.rs units | its unit tests: Linux, macOS, Windows |
 | file changed as read, gone, too large, away: said | yes | too large: 64 MB for pictures natively read (Electron has no such cap) | viewing.rs:131,175,209 | e2e viewer (broken file) | Linux, in the app |
-| .mov served as video/mp4 so Chromium plays it | yes | plays only where the engine has its codec | web/src/viewer.rs | none | nowhere |
+| .mov served as video/mp4 so Chromium plays it | yes | Its H.264 still doesn't play: below | web/viewer.rs | ut:viewer.rs | its unit tests: Linux, macOS, Windows |
 | mp4/H.264, AAC m4a play | no | CEF's standard build has no H.264, HEVC or AAC (web/src/lib.rs:43, docs/research/native-gates.md:142) |  | live and e2e viewer play wav only |  |
 | file before a change, sent file by name, canvas version's entry | yes |  | viewing.rs:249; app/src/pages.rs:1000 | files_viewer.rs; e2e viewer | Linux, in the app |
 
@@ -953,16 +948,16 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Available: mac/win always; Linux with DISPLAY or WAYLAND_DISPLAY; ALTHAR_TEST_COMPUTER=1 stand-in | yes |  | app/computer.rs:58,110 | computerUse.spec | Linux, in the app |
-| canAsk: not quitting and a window on this computer's workspace is open | partly | Counts any GPUI window (tray sheet, mac island, a window on another workspace), so it asks where Electron answers "Open the task in Althar…" (the ask then opens the window); quitting isn't checked | app/computer.rs:101,173 | none | nowhere |
+| canAsk: not quitting and a window on this computer's workspace is open | yes |  | app/computer.rs:101,173 | e2e computerUse | Linux, in the app |
 | Whole display shared on Linux only with one display (linux) | yes |  | app/computer.rs:105 | ut:the_display_stays_shut_where_it_cant_be_shared | its unit tests: Linux, macOS, Windows |
 | mac Screen Recording / Accessibility grants read, named when missing (mac) | yes |  | shell/computer/away.rs:137; sessions.rs:239 | ut:the_systems_grants_it_lacks_are_said_rather_than_asking_the_person | its unit tests: Linux, macOS, Windows |
-| Protected windows = Althar's visible, unminimized windows | partly | Every GPUI window's bounds, with no visible/minimized filter: a minimized window still blocks its old area | app/computer.rs:149-156 | none (ut:display.rs tests only the geometry) | nowhere |
+| Protected windows = Althar's visible, unminimized windows | yes | Wayland never says a window is minimized | app/computer.rs:149-156 | ut:display.rs | nowhere |
 | An ask opens its thread in Althar's window | yes |  | app/computer.rs:209; app/windows.rs:271 | computerUse.spec | Linux, in the app |
 | Runtime gone → all stop; task settled → its session stops | yes |  | app/here.rs:101; app/computer.rs:245 | none | nowhere |
 | Screen locked → all stop | yes | Polled each second while a session exists, not an event; Linux reads logind LockedHint | shell/computer/away.rs; sessions.rs:738 | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Another user's session takes the screen → stop (mac (native: all)) | yes | Also on Linux and Windows (Electron: mac only); polled | shell/computer/away.rs | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Computer sleeps → stop | yes | Windows registration comes with GPUI's own on_system_wake (vendor/gpui/src/app.rs:1258) | app/computer.rs:221 | none | nowhere |
-| Display added/removed/metrics changed → stop (linux X11) | partly | On X11 GPUI never reports it: gpui_platform_linux 0.3.0 calls displays_changed only from its Wayland client and on a connection switch (platform.rs:461). Fires on Wayland, mac, win | app/computer.rs:225 | none | nowhere |
+| Display added/removed/metrics changed → stop (linux X11) | yes |  | app/computer.rs:225 | screens.rs a_monitor_that_comes_is_counted_and_told_of (asked for by hand, on Xvfb) | Linux, on an X server |
 | Cmd/Ctrl+Shift+Esc from anywhere stops all | yes | Pure Wayland has none, warned in main.log | app/hotkey.rs:30; app/main.rs:1156 | ut:hotkey.rs | its unit tests: Linux, macOS, Windows |
 | Last window closed / quitting → stop, saying why | yes |  | app/windows.rs:795; app/main.rs:1187 | none | nowhere |
 
@@ -1002,10 +997,10 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | $exception only: masked, 20 crashes + 10 handled, once each, fatal/error, field allow-list, twice retried, stops with the switch | yes |  | shell/diagnostics/crash_reports.rs:60-645,711 | ut:crash_reports.rs; crashReports.spec; crashes.spec | Linux, in the app |
-| Error's causes (up to 5) and frames sent | partly | App panics carry no frames, only " (at file:line:col)" in the message; one exception, no causes. Runtime stacks are parsed | shell/diagnostics/crash_reports.rs:241; crashes.rs:95 | ut:crashes.rs; crashReports.spec | Linux, in the app |
-| Process gone badly (crashed, oom, abnormal-exit, launch-failed, integrity-failure) reported | no | `gone`, `gone_badly`, `gone_reason` exist but nothing calls them. A single runtime crash reports only the restart loop's end (services.rs:440); speech, computer driver and web helper never do | shell/diagnostics/crash_reports.rs:649 | none |  |
+| Error's causes (up to 5) and frames sent | partly | A panic is sent with its stack where the program carries its symbols; a packaged one is stripped, so it sends the panic's own place alone. A panic has no causes. Runtime stacks are parsed | shell/diagnostics/crash_reports.rs:241; crashes.rs | ut:crashes.rs; crashReports.spec | Linux, in the app |
+| Process gone badly (crashed, oom, abnormal-exit, launch-failed, integrity-failure) reported | yes | By how each process of the app's exited: the runtime, speech, computer use and the pages' helper. No `oom` or `integrity-failure`, which only Chromium tells apart | shell/diagnostics/processes.rs | ut:processes.rs, crash_reports.rs | its unit tests: Linux |
 | "Runtime keeps stopping" report | yes |  | shell/services.rs:440 | ut:services.rs (log line) | its unit tests: Linux, macOS, Windows |
-| Native crash said once next launch; remembered in desktop.json even with the switch off; at most 200 | partly | A marker, not a minidump (no dump on disk); covers the app's own process only, not web helper/speech/driver; an abort on Windows leaves none. Electron's old dumps still read | shell/diagnostics/crash_reports.rs:825; crashes.rs:82,142 | ut:crash_reports.rs, crashes.rs; crashReports.spec | Linux, in the app |
+| Native crash said once next launch; remembered in desktop.json even with the switch off; at most 200 | partly | A marker, not a minidump (no dump on disk), of the app's own process; its helpers' crashes are said at once instead (processes.rs). An abort on Windows leaves none. Electron's old dumps still read | shell/diagnostics/crash_reports.rs:825; crashes.rs | ut:crash_reports.rs, crashes.rs; crashReports.spec | Linux, in the app |
 
 ### diagnostics/crashes.ts
 
@@ -1025,13 +1020,13 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | no | Model and tests exist; nothing feeds or uses `Frames`, nothing logs it | window/shared/window/frames.rs:179 | wt:window_frames (unwired model) |  |
+| Window's slow frames and presses in main.log ("Long frame in the window", "Slow press…", "More…") | partly | The engine says how long each took (GPUI patch 86). A press is said by its event, not what it was on, and a frame without what held it: an element has no name outside a test's build | app/slow_frames.rs; window/shared/window/frames.rs | ut:app/slow_frames.rs; wt:window_frames; GPUI's own | Linux, in the app |
 
 ### diagnostics/launch.ts
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| "Startup" stages with elapsed, duration, window id | partly | Only process-start, main-entry, runtime-ready, first-screen-drawn. Not logged: runtime-start, port-handed-over, renderer-entry, port-received, open-window-start, open-window-resolved, open.ts's per-stage lines, updater-start, updater-done; no window_id or duration. Runtime's stages go to stderr (app/here.rs:120) | shell/diagnostics/launch.rs; services.rs:467,561 | ut:launch.rs; startup.spec | Linux, in the app |
+| "Startup" stages with elapsed, duration, window id | yes | `port-handed-over` and `port-received` are one moment here, said as the second; no `first-projects` or `first-route`, as a window reads its place as it draws | shell/diagnostics/launch.rs; services.rs; app/here.rs; app/windows.rs | ut:launch.rs; startup.spec | Linux, in the app |
 | First screen releases background work and tells the runtime; also at login or with no window | yes |  | app/main.rs:448; app/windows.rs:367,797 | ut:launch.rs; startup.spec | Linux, in the app |
 | Keeps V8 compiled code 5 s after first screen | not needed | No JS in the app; the runtime still gets compile_cache (app/places.rs:125) | none for the app |  |  |
 | Login item from a packaged app only; opened at login → no window (mac, win) | yes | Differences under loginItem.ts | shell/preferences/login.rs:33; app/main.rs:293 | ut:login.rs | its unit tests: Linux, macOS, Windows |
@@ -1042,10 +1037,10 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | main.log: logfmt, 1 MB, 4 kept, a week, lines cut at 4,000 | yes |  | shell/diagnostics/logs.rs | ut:logs.rs; report.spec | Linux, in the app |
 | "Althar started" with version, os, release, arch, packaged, pid (win) | yes | `native=true` for electron’s version | shell/diagnostics/logs.rs:410 | services.rs | its unit tests: Linux, macOS, Windows |
-| Uncaught errors in main.log with stack | partly | Message, place and thread; no stack | shell/diagnostics/crashes.rs:115 | ut:services.rs | its unit tests: Linux, macOS, Windows |
-| "A process of Althar's stopped" (type, name, reason, code) | no | Only "Runtime started"/"Runtime exited" are logged; speech, driver, web helper aren't |  | none |  |
+| Uncaught errors in main.log with stack | yes | In a packaged build, which is stripped, the stack is each place in the program by its offset | shell/diagnostics/crashes.rs | ut:crashes.rs, services.rs | its unit tests: Linux, macOS, Windows |
+| "A process of Althar's stopped" (type, name, reason, code) | yes | The pages' helper stands for Electron's page, GPU and network processes | shell/diagnostics/processes.rs | ut:processes.rs | its unit tests: Linux |
 | "Althar quitting" as quitting begins | yes |  |  | none | nowhere |
-| runtime.log: stamped, stderr tagged, 2 MB, 4 kept | partly | No week's pruning and no turning over of a stale file; lines cut at 16 KB, not 4,000 chars; not passed to the terminal in development | shell/runtime/log.rs | ut:log.rs; report.spec, startup.spec | Linux, in the app |
+| runtime.log: stamped, stderr tagged, 2 MB, 4 kept | yes | In development all of it goes to stderr, as the app's stdout is its test driver's | shell/runtime/log.rs, on diagnostics/logs.rs | ut:log.rs; report.spec, startup.spec | Linux, in the app |
 
 ### diagnostics/usage.ts
 
@@ -1071,7 +1066,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| PostHog/reports/updates go through the system's proxy (mac, win, linux KDE/PAC) | partly | GNOME-family GSettings (manual) or env only; mac, Windows and KDE system proxies and PAC aren't read for these (system/proxies serves only web pages) | shell/net.rs:109; shell/runtime/proxy.rs:182 | ut:proxy.rs | its unit tests: Linux, macOS, Windows |
+| PostHog/reports/updates go through the system's proxy (mac, win, linux KDE/PAC) | yes | The first proxy said that can be used is taken, where Chromium went on to the next if it failed. A Linux desktop's script is run by the engine, so by none until it is downloaded | shell/net.rs; shell/system/proxies | ut:net.rs, proxies | its unit tests: Linux, macOS, Windows |
 
 ## logs
 
@@ -1096,21 +1091,21 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | File/folder measured (50 MB, 2,000 files) and granted; too_large, too_many_files, unreadable | yes |  | shell/places/attachments.rs:32; app/window_host.rs:548 | ut:attachments.rs; wt:composer_adding; files.spec | Linux, in the app |
 | Files copied in the file manager and pasted (linux) | yes | by the kit’s own patch of GPUI, from another session | kit-composer/src/composer/mod.rs:828-862 | files.spec (puts paths on the clipboard itself, so doesn't catch it) | not looked at here |
-| A pasted picture file comes with its bytes, to go as an image (linux) | partly | Read by path as a dropped one on mac/win; Linux as above | app/window_host.rs:487 | wt:composer_adding, items_images | its unit tests: Linux, macOS, Windows |
+| A pasted picture file comes with its bytes, to go as an image (linux) | yes | Read by its path, as a dropped one is | app/window_host.rs | wt:composer_adding, items_images | its unit tests: Linux, macOS, Windows |
 
 ### places/savePicture.ts
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Original saved: safe name, extension by bytes, starts in Downloads, written aside then renamed | partly | Save dialog has no type filter; no 64 MB limit | app/save_picture.rs:77 | ut:save_picture.rs; savePicture.spec | Linux, in the app |
-| A picture the window holds itself (`data:`: latest frame of computer use) saved | yes | saved as its own bytes | app/save_picture.rs:80; window/features/task/computer_view.rs:122-137 | save_picture.rs (its bytes read); not saved in a spec | nowhere |
-| Works in a window on another workspace | no | ElsewhereHost leaves the trait's default: Save does nothing, answered as cancelled (window/host.rs:346) | app/elsewhere_host.rs (no save_picture) | none |  |
+| Original saved: safe name, extension by bytes, starts in Downloads, written aside then renamed | yes |  | app/save_picture.rs | ut:save_picture.rs; savePicture.spec | Linux, in the app |
+| A picture the window holds itself (`data:`: latest frame of computer use) saved | yes |  | app/save_picture.rs | ut:save_picture.rs | its unit tests: Linux, macOS, Windows |
+| Works in a window on another workspace | yes |  | app/elsewhere_host.rs | none | nowhere |
 
 ### places/storage.ts, places.ts
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Profile, logs, task folders shown by path; one opened in the file manager, or why not | partly | A missing folder isn't said: open_external returns Ok once the opener starts (shell/system/open.rs:18) | app/window_host.rs:820,829 | about.spec (draws About) | Linux, in the app |
+| Profile, logs, task folders shown by path; one opened in the file manager, or why not | yes |  | app/window_host.rs; shell/system/open.rs | ut:open.rs; about.spec (draws About) | Linux, in the app |
 
 ### places/taskFolders.ts
 
@@ -1125,7 +1120,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | ALTHAR_WORKTREES > chosen > default; Flatpak beside the profile, no other offered | yes |  | app/places.rs:78-98; app/main.rs:342 | ut:app/places.rs, task_folders.rs | its unit tests: Linux, macOS, Windows |
 | Changes in order, kept, runtime told, logged | yes |  | shell/places/task_folders.rs:490; app/task_folders.rs:65 | ut:task_folders.rs; taskFolderPlace.spec | Linux, in the app |
-| Picker opens at the current place's parent, with title and message | partly | GPUI's picker takes a prompt only: no title, message or starting folder | app/window_host.rs:260; app/task_folders.rs:82 | none | nowhere |
+| Picker opens at the current place's parent, with title and message | yes | GPUI patch 87. The title shows on Linux and Windows, the message on a Mac, as Electron's | app/task_folders.rs | none | nowhere |
 | Shows the folder, failing where it is gone | yes |  | app/task_folders.rs:117 | none | nowhere |
 
 ### places/locations.ts
@@ -1151,9 +1146,9 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Pick a project's or account's folder, granted | partly | Account picker doesn't show hidden folders (Electron: showHiddenFiles) nor start at home; no title | app/window_host.rs:394 | wt:accounts_sign_in, start_first_project | its unit tests: Linux, macOS, Windows |
-| Several folders; where a new repository goes; clone place and another | partly | "Another place" and new-repository pickers don't open at home and lose their button/title words | app/window_host.rs:405,422,434,447 | wt:new_project; newProject, newRepository, cloneInto specs | Linux, in the app |
-| WSL folder known by its grant (win) | partly | Only from pick_folders and drops; pick_folder, pick_place, pick_clone_place grant without it. No window code asks wsl_folder of those today | app/window_host.rs:149,476 | wt:new_project_wsl_folder | its unit tests: Linux, macOS, Windows |
+| Pick a project's or account's folder, granted | yes |  | app/window_host.rs | wt:accounts_sign_in, start_first_project | its unit tests: Linux, macOS, Windows |
+| Several folders; where a new repository goes; clone place and another | yes |  | app/window_host.rs | wt:new_project; newProject, newRepository, cloneInto specs | Linux, in the app |
+| WSL folder known by its grant (win) | yes |  | app/window_host.rs | wt:new_project_wsl_folder | its unit tests: Linux, macOS, Windows |
 | Dropped folder granted, only a folder | yes |  | app/window_host.rs:466 | wt:start_first_project | its unit tests: Linux, macOS, Windows |
 | Repositories found, by stable id, granted only if still the one | yes |  | shell/places/repositories.rs:175,257; app/window_host.rs:577 | ut:repositories.rs; firstRun, newProject specs | Linux, in the app |
 | mac Files & Folders settings opened (mac) | yes |  | app/window_host.rs:456 | none | nowhere |
@@ -1309,7 +1304,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Icon on the Dock at start and as chosen; Cobalt the moment a season ends (mac) | partly | The season timer is set once, for the icon at start: choosing a season's icon later sets none, and choosing another after starting on a season's icon still puts Cobalt on the Dock at the season's end, over the choice | app/main.rs:1139; app/dock.rs:77; app/window_host.rs:755 | ut:dock.rs; christmasIcons.spec (mac) | its spec has run on Linux alone |
+| Icon on the Dock at start and as chosen; Cobalt the moment a season ends (mac) | yes |  | app/main.rs:1139; app/dock.rs:77; app/window_host.rs:755 | dock.rs a_seasons_icon_gives_way…, appkit_reads_every_icon (mac); christmasIcons.spec (mac) | compiled for a Mac; runs there in native-ci |
 | An editor's own icon, by id, in Settings › Editor (mac (where bundles exist)) | no | No Host member; editors listed without icons (Electron: bundleOf + thumbnail/file icon) | window/features/settings/sections_view.rs:292 (`picture: None`) | none |  |
 
 ## updates

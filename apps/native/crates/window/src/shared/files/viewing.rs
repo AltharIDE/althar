@@ -1,14 +1,11 @@
 //! A thread's file shown as what it is, beside its conversation or in what its task changed (the renderer's
 //! `files/FileViewer` on `althar-file:`): a picture drawn here, and a PDF, a workbook, a video on the app's page for them.
 //! Its bytes come from its workspace a piece at a time, as it is now or as it was before the change, so a workspace on
-//! another computer shows its files too. They wait in a folder only this person can read, gone once nothing shows them.
+//! another computer shows its files too: a picture's whole, and the page's as it wants them.
 
-use std::fs::{self, DirBuilder, File};
-use std::io::{self, Write as _};
-use std::path::PathBuf;
+use std::io;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use althar_client::{Failed, Workspace};
 use althar_contract::{ErrorCode, FilePiece, ReadCanvasPiecePayload, ReadFilePiecePayload, calls};
@@ -26,7 +23,7 @@ use gpui_kit::{
 
 use super::address::FileAsked;
 use super::shown::{name_of, shows_file};
-use crate::features::browser::host::{self, FileAt, Parts};
+use crate::features::browser::host::{self, FileAt, FilePieces};
 
 /// How much of a file is read at a time (the contract's `FILE_PIECE`).
 const PIECE: i64 = 2 * 1024 * 1024;
@@ -64,123 +61,6 @@ pub fn shows(path: &str, cx: &App) -> bool {
     picture_format(path).is_some() || (shows_file(path) && host::host(cx).is_some())
 }
 
-/// A file read to be looked at, in a folder of its own that only this person can read; gone as this is dropped.
-pub struct Kept {
-    folder: PathBuf,
-    path: PathBuf,
-}
-
-/// Whether a file is played, and so read as it is.
-fn plays(name: &str) -> bool {
-    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    matches!(
-        &*extension.to_ascii_lowercase(),
-        "mp4" | "m4v" | "mov" | "webm" | "mp3" | "m4a" | "wav" | "ogg" | "flac"
-    )
-}
-
-/// A film or a sound read from its workspace as its page asks, once its first piece said how large it is.
-fn parts(
-    workspace: Rc<Workspace>,
-    asked: Source,
-    first: FilePiece,
-    cx: &mut AsyncApp,
-) -> Result<Parts, Trouble> {
-    type Ask = (u64, async_channel::Sender<Option<Vec<u8>>>);
-    let said = &words().kit.files.file_viewer.trouble;
-    let held = (STANDARD.decode(first.body_base64)).map_err(|_| said.stopped)?;
-    let size = u64::try_from(first.bytes).unwrap_or_default();
-    let version = first.version;
-    let (ask, asks) = async_channel::unbounded::<Ask>();
-    // Ends with the page, which alone asks.
-    cx.spawn(async move |cx| {
-        while let Ok((from, tell)) = asks.recv().await {
-            let from = i64::try_from(from).unwrap_or(i64::MAX);
-            let piece = (asked.piece(&workspace, from, Some(version.clone())).await).ok();
-            // Of the same bytes as the first.
-            let body = piece
-                .filter(|piece| piece.version == version)
-                .map(|piece| piece.body_base64);
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = tell.try_send(body.and_then(|body| STANDARD.decode(body).ok()));
-                })
-                .await;
-        }
-    })
-    .detach();
-    let read = move |from: u64, most: u64| {
-        let most = usize::try_from(most).unwrap_or(usize::MAX);
-        // What the first piece holds is here already.
-        let here = (usize::try_from(from).ok()).and_then(|from| held.get(from..));
-        if let Some(here) = here.filter(|here| !here.is_empty()) {
-            return Some(here[..here.len().min(most)].to_vec());
-        }
-        let (tell, told) = async_channel::bounded(1);
-        ask.send_blocking((from, tell)).ok()?;
-        let mut part = told.recv_blocking().ok()??;
-        part.truncate(most);
-        Some(part)
-    };
-    let read = Arc::new(read);
-    Ok(Parts { size, read })
-}
-
-impl Kept {
-    fn new(name: &str) -> io::Result<(Kept, File)> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        // One left by an app that ended early may have this process's number: the next is tried, and none is ever shared.
-        for _ in 0..1_000 {
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let folder =
-                std::env::temp_dir().join(format!("althar-file-{}-{n}", std::process::id()));
-            match alone().create(&folder) {
-                Ok(()) => {
-                    let path = folder.join(plain(name));
-                    let kept = Kept { folder, path };
-                    let file = File::create_new(&kept.path)?;
-                    return Ok((kept, file));
-                }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(io::ErrorKind::AlreadyExists.into())
-    }
-}
-
-impl Drop for Kept {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_dir(&self.folder);
-    }
-}
-
-/// Makes a folder only this person can read.
-fn alone() -> DirBuilder {
-    #[allow(
-        unused_mut,
-        reason = "Unix alone says who can read it: Windows' own is under the person's profile"
-    )]
-    let mut builder = DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-}
-
-/// A name with nothing in it that is a way to another folder.
-fn plain(name: &str) -> String {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let kept: String = last
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
-        .collect();
-    match kept.trim_matches(['.', ' ']) {
-        "" => "file".to_owned(),
-        _ => kept,
-    }
-}
-
 /// Why a file can't be shown, in words.
 pub type Trouble = &'static str;
 
@@ -193,146 +73,165 @@ fn trouble_of(failed: &Failed) -> Trouble {
     }
 }
 
-pub enum Read {
-    Bytes(Vec<u8>),
-    Kept(Kept),
-    Parts(Parts),
-}
-
-impl Read {
-    /// Where the app's page for a file has it, and what keeps it there meanwhile; none for one read whole.
-    pub fn at(self, name: &str) -> Option<(FileAt, Option<Kept>)> {
-        let name = name.to_owned();
-        match self {
-            Read::Bytes(_) => None,
-            Read::Kept(kept) => {
-                let path = kept.path.clone();
-                Some((FileAt::Path { name, path }, Some(kept)))
-            }
-            Read::Parts(parts) => Some((FileAt::Parts { name, parts }, None)),
-        }
-    }
-}
-
 /// What a workspace gives the bytes of a piece at a time: a thread's file, or a version of a canvas that is one.
+#[derive(Clone)]
 pub enum Source {
     File(FileAsked),
-    Canvas {
-        canvas_id: String,
-        number: u32,
-        /// Its file, as its manifest names it.
-        entry: String,
-    },
+    Canvas { canvas_id: String, number: u32 },
 }
 
 impl Source {
-    fn name(&self) -> String {
-        match self {
-            Source::File(asked) => named(asked),
-            Source::Canvas { entry, .. } => name_of(entry).to_owned(),
-        }
-    }
-
+    /// A piece of it as its workspace has it: of the version read first, where one was.
     async fn piece(
         &self,
         workspace: &Workspace,
         offset: i64,
+        length: i64,
         version: Option<String>,
     ) -> Result<FilePiece, Failed> {
         let calls = workspace.calls();
         match self {
             Source::File(asked) => {
-                calls
-                    .call::<calls::ReadFilePiece>(ReadFilePiecePayload {
-                        thread_id: asked.thread_id.clone(),
-                        path: asked.path.clone(),
-                        side: asked.side,
-                        offset,
-                        length: PIECE,
-                        version,
-                        ..Default::default()
-                    })
-                    .await
+                let wanted = ReadFilePiecePayload {
+                    thread_id: asked.thread_id.clone(),
+                    path: asked.path.clone(),
+                    side: asked.side,
+                    offset,
+                    length,
+                    version,
+                    ..Default::default()
+                };
+                calls.call::<calls::ReadFilePiece>(wanted).await
             }
-            Source::Canvas {
-                canvas_id, number, ..
-            } => {
-                calls
-                    .call::<calls::ReadCanvasPiece>(ReadCanvasPiecePayload {
-                        canvas_id: canvas_id.clone(),
-                        number: i64::from(*number),
-                        offset,
-                        length: PIECE,
-                        version,
-                        ..Default::default()
-                    })
-                    .await
+            Source::Canvas { canvas_id, number } => {
+                let wanted = ReadCanvasPiecePayload {
+                    canvas_id: canvas_id.clone(),
+                    number: i64::from(*number),
+                    offset,
+                    length,
+                    version,
+                    ..Default::default()
+                };
+                calls.call::<calls::ReadCanvasPiece>(wanted).await
             }
         }
     }
 }
 
-/// Reads a file from its workspace: held whole for a picture, as it plays for a long film or sound, else kept on this
-/// computer a piece at a time.
-pub async fn read(
-    workspace: Rc<Workspace>,
-    asked: Source,
-    picture: bool,
+/// Reads a picture whole from its workspace.
+pub async fn read_whole(
+    workspace: &Workspace,
+    asked: &Source,
     cx: &mut AsyncApp,
-) -> Result<Read, Trouble> {
+) -> Result<Vec<u8>, Trouble> {
     let said = &words().kit.files.file_viewer.trouble;
-    let name = asked.name();
     let mut bytes = Vec::new();
-    let mut kept: Option<(Kept, File)> = None;
-    let (mut offset, mut version) = (0_i64, None::<String>);
+    let mut version = None::<String>;
     loop {
-        let piece = (asked.piece(&workspace, offset, version.clone()).await)
+        let piece = asked
+            .piece(workspace, bytes.len() as i64, PIECE, version.clone())
+            .await
             .map_err(|failed| trouble_of(&failed))?;
-        if picture && piece.bytes > PICTURE_BYTES {
+        if piece.bytes > PICTURE_BYTES {
             return Err(said.too_large);
-        }
-        if version.is_none() && !picture && plays(&name) && piece.bytes > PIECE {
-            return parts(workspace, asked, piece, cx).map(Read::Parts);
         }
         // Each of the same bytes as the first.
         if version.as_ref().is_some_and(|was| *was != piece.version) {
             return Err(said.changed);
         }
         version = Some(piece.version);
-        let (total, name, body, held) = (piece.bytes, name.clone(), piece.body_base64, kept.take());
-        // Off the window's thread: a video's pieces are large.
-        let (part, held) = cx
-            .background_executor()
-            .spawn(async move {
-                let part = STANDARD.decode(body).map_err(|_| None)?;
-                if picture {
-                    return Ok((part, None));
-                }
-                let (kept, mut file) = match held {
-                    Some(held) => held,
-                    None => Kept::new(&name).map_err(Some)?,
-                };
-                file.write_all(&part).map_err(Some)?;
-                Ok::<_, Option<io::Error>>((part, Some((kept, file))))
-            })
+        let total = piece.bytes;
+        let part = decoded(piece.body_base64, cx)
             .await
             .map_err(|_| said.stopped)?;
-        kept = held;
-        offset += part.len() as i64;
         let ended = part.is_empty();
-        if picture {
-            bytes.extend(part);
-        }
-        if offset >= total {
-            return Ok(match kept {
-                Some((kept, _)) => Read::Kept(kept),
-                None => Read::Bytes(bytes),
-            });
+        bytes.extend(part);
+        if bytes.len() as i64 >= total {
+            return Ok(bytes);
         }
         if ended {
             return Err(said.changed);
         }
     }
+}
+
+/// A piece's bytes, off the window's thread: a video's pieces are large.
+async fn decoded(body: String, cx: &AsyncApp) -> io::Result<Vec<u8>> {
+    let decoding = cx.background_executor().spawn(async move {
+        STANDARD
+            .decode(body)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+    });
+    decoding.await
+}
+
+/// Why a piece wasn't given, as the page's request is answered.
+fn unread(failed: &Failed) -> io::Error {
+    let kind = match &failed.error().code {
+        Some(ErrorCode::NotFound(_)) => io::ErrorKind::NotFound,
+        Some(ErrorCode::DocumentRefused(_)) => io::ErrorKind::FileTooLarge,
+        _ => io::ErrorKind::Other,
+    };
+    kind.into()
+}
+
+/// What the page wants of a file: from where, how much, and where its bytes go.
+type Wanted = (i64, i64, async_channel::Sender<io::Result<Vec<u8>>>);
+
+/// A file for the app's page, read from its workspace as the page wants its bytes, so a long video plays from where the
+/// person is and a large file is never held whole here (Electron's `serveFile`): its first piece is read now, which says
+/// how large it is. What is wanted is read on the window's thread, for as long as the task given is held.
+pub async fn pieces_of(
+    workspace: Rc<Workspace>,
+    asked: Source,
+    cx: &mut AsyncApp,
+) -> Result<(FilePieces, Task<()>), Trouble> {
+    let said = &words().kit.files.file_viewer.trouble;
+    let first = asked
+        .piece(&workspace, 0, PIECE, None)
+        .await
+        .map_err(|failed| trouble_of(&failed))?;
+    let (size, version) = (first.bytes, first.version);
+    let start = decoded(first.body_base64, cx)
+        .await
+        .map_err(|_| said.stopped)?;
+    let start: Arc<[u8]> = start.into();
+    let (want, wants) = async_channel::unbounded::<Wanted>();
+    let reading = cx.spawn(async move |cx| {
+        while let Ok((offset, length, answer)) = wants.recv().await {
+            let (workspace, asked, version) = (workspace.clone(), asked.clone(), version.clone());
+            cx.spawn(async move |cx| {
+                let read = async {
+                    let next = asked
+                        .piece(&workspace, offset, length, Some(version.clone()))
+                        .await
+                        .map_err(|failed| unread(&failed))?;
+                    if next.version != version {
+                        return Err(io::Error::other("the file changed as it was read"));
+                    }
+                    decoded(next.body_base64, cx).await
+                };
+                let _ = answer.send(read.await).await;
+            })
+            .detach();
+        }
+    });
+    let read = move |from: u64, length: u64| {
+        let (from, length) = (from as usize, length.min(PIECE as u64) as usize);
+        if from < start.len() {
+            return Ok(start[from..start.len().min(from + length)].to_vec());
+        }
+        let (answer, answered) = async_channel::bounded(1);
+        let gone = || io::Error::from(io::ErrorKind::BrokenPipe);
+        want.send_blocking((from as i64, length as i64, answer))
+            .map_err(|_| gone())?;
+        answered.recv_blocking().map_err(|_| gone())?
+    };
+    let pieces = FilePieces {
+        size: size.max(0) as u64,
+        read: Arc::new(read),
+    };
+    Ok((pieces, reading))
 }
 
 fn named(asked: &FileAsked) -> String {
@@ -349,7 +248,7 @@ enum Stage {
     /// On the app's page for it; what it reads goes with it.
     Page(
         AnyView,
-        #[expect(dead_code, reason = "held for as long as its page shows it")] Option<Kept>,
+        #[expect(dead_code, reason = "reads for as long as its page shows it")] Task<()>,
     ),
 }
 
@@ -392,16 +291,26 @@ impl Viewer {
     fn start(&mut self, asked: FileAsked, cx: &mut Context<Viewer>) {
         let (workspace, reads) = (self.workspace.clone(), asked.clone());
         let reading = cx.spawn(async move |this, cx| {
-            let format = picture_format(&named(&reads));
+            let name = named(&reads);
+            let format = picture_format(&name);
             let source = Source::File(reads.clone());
-            let read = read(workspace, source, format.is_some(), cx).await;
+            let shown = match format {
+                Some(format) => read_whole(&workspace, &source, cx)
+                    .await
+                    .map(|bytes| Shown::Picture(format, bytes)),
+                None => pieces_of(workspace, source, cx)
+                    .await
+                    .map(|(pieces, reading)| Shown::Page(pieces, reading)),
+            };
             let _ = this.update(cx, |this, cx| {
-                let stage = match (read, format) {
-                    (Err(trouble), _) => Stage::Trouble(trouble),
-                    (Ok(Read::Bytes(bytes)), format) => Stage::Picture(Arc::new(
-                        Image::from_bytes(format.unwrap_or(ImageFormat::Png), bytes),
-                    )),
-                    (Ok(read), _) => page(read, &named(&reads), cx.weak_entity(), cx),
+                let stage = match shown {
+                    Err(trouble) => Stage::Trouble(trouble),
+                    Ok(Shown::Picture(format, bytes)) => {
+                        Stage::Picture(Arc::new(Image::from_bytes(format, bytes)))
+                    }
+                    Ok(Shown::Page(pieces, reading)) => {
+                        page(pieces, reading, &name, cx.weak_entity(), cx)
+                    }
                 };
                 if let Some(opened) = this.opened.as_mut().filter(|it| it.asked == reads) {
                     opened.stage = stage;
@@ -426,18 +335,30 @@ impl Viewer {
     }
 }
 
+/// What a file read is shown as.
+enum Shown {
+    Picture(ImageFormat, Vec<u8>),
+    Page(FilePieces, Task<()>),
+}
+
 /// The app's page for a file; why there is none, where this computer can draw no page.
-fn page(read: Read, name: &str, viewer: WeakEntity<Viewer>, cx: &mut App) -> Stage {
-    let undrawn = Stage::Trouble(words().kit.files.file_viewer.undrawn);
-    let Some((at, kept)) = read.at(name) else {
-        return undrawn;
+fn page(
+    pieces: FilePieces,
+    reading: Task<()>,
+    name: &str,
+    viewer: WeakEntity<Viewer>,
+    cx: &mut App,
+) -> Stage {
+    let at = FileAt::Pieces {
+        name: name.to_owned(),
+        pieces,
     };
     let drawn = Rc::new(move |cx: &mut App| {
         let _ = viewer.update(cx, |_, cx| cx.notify());
     });
     match host::host(cx).and_then(|host| host.viewer(at, drawn, cx)) {
-        Some(view) => Stage::Page(view, kept),
-        None => undrawn,
+        Some(view) => Stage::Page(view, reading),
+        None => Stage::Trouble(words().kit.files.file_viewer.undrawn),
     }
 }
 
@@ -567,39 +488,4 @@ pub fn file_viewer(
         .relative()
         .child(div().absolute().inset_0().child(viewer))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Kept, plain};
-    use std::io::Write as _;
-
-    #[test]
-    fn a_files_name_leads_to_no_other_folder() {
-        assert_eq!(plain("report.pdf"), "report.pdf");
-        assert_eq!(plain("../../.ssh/id"), "id");
-        assert_eq!(plain("a\\b\\deck.pptx"), "deck.pptx");
-        assert_eq!(plain("c:evil?.pdf"), "cevil.pdf");
-        assert_eq!(plain(".."), "file");
-        assert_eq!(plain(""), "file");
-    }
-
-    #[test]
-    fn a_file_kept_to_be_looked_at_is_the_persons_alone_and_goes_with_what_shows_it() {
-        let (kept, mut file) = Kept::new("report.pdf").expect("a file");
-        file.write_all(b"%PDF").expect("written");
-        drop(file);
-        assert_eq!(std::fs::read(&kept.path).expect("read"), b"%PDF");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(&kept.folder)
-                .expect("a folder")
-                .permissions();
-            assert_eq!(mode.mode() & 0o777, 0o700);
-        }
-        let folder = kept.folder.clone();
-        drop(kept);
-        assert!(!folder.exists());
-    }
 }
