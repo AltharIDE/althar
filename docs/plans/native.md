@@ -512,6 +512,8 @@ Found while porting, and a change to the product apart from the port: each is pr
   `packages/runtime/src/read/queries/worktrees.ts` (`gitOf`, `changedIn`, `forkOf`, `landedIn`) and
   `packages/runtime/src/workspace/worktrees/diffs.ts` (`trackedFiles`); who asks the second time isn't traced. To see it: a
   `git` first on the PATH that sleeps and writes down what it is asked, and `bun run budget ten-tasks`.
+- **The web finder's box never grows, glides or fades**, though `morph.ts` says it does: its refs are empty when the
+  effect runs. The native finder does as the web one shows. Decide whether it should, once there is one app.
 
 ## Where it stands
 

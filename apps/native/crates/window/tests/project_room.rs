@@ -86,6 +86,12 @@ fn head(items: Vec<Value>, version: i64) -> CoordinatorSnapshot {
     .unwrap_or_else(|failed| panic!("a head: {failed}"))
 }
 
+/// What the runtime answers a read of the head with: one it can't read says so over the composer.
+fn answers_head(opened: &Opened, snapshot: &CoordinatorSnapshot) {
+    let answer = serde_json::to_value(snapshot).expect("a head is written");
+    (opened.calls).answer("GetCoordinator", move |_| Ok(answer.clone()));
+}
+
 /// The room of a project with one task on its board, over a coordinator's thread `thc`.
 fn view() -> View {
     let opened = opened();
@@ -100,6 +106,7 @@ fn view() -> View {
         opened.runtime.start(opened.workspace.synced().hold(key));
     }
     idle(&opened);
+    answers_head(&opened, &head(Vec::new(), 0));
     let conversation = Conversation::new(
         opened.workspace.clone(),
         ConversationOf {
@@ -151,6 +158,7 @@ impl View {
     }
 
     fn head_is(&self, snapshot: CoordinatorSnapshot) {
+        answers_head(&self.opened, &snapshot);
         self.opened
             .workspace
             .reads()

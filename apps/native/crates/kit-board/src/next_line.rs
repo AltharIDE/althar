@@ -34,10 +34,12 @@ use std::{
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
-    css::{Module, el},
+    control::unfelt,
+    css::{Module, State as Css, el},
     forced::{self, Kind},
     foundations::IconName,
     motion::{
+        heard,
         list_motion::{Lists, Options as MotionOptions, list_motion},
         now, reduced_motion,
         reorder::{Axis, Landing, Moved, Release, Reorder},
@@ -196,6 +198,8 @@ struct State {
     moves: u64,
     /// A row moved by key, whose grip is given the focus again once it is put where it goes.
     refocus: Option<SharedString>,
+    /// The row pointed at (`.item:hover .grip`), said to its grip, which its menu draws apart from the row.
+    pointed: Option<SharedString>,
     /// The line as last drawn, so a row joining or leaving under a drag drops it.
     measured: String,
     /// The line last drawn, for what an acknowledgement waits to see change.
@@ -424,8 +428,11 @@ impl RenderOnce for Grip {
         if self.fresh {
             pointer.focus_visible = false;
         }
+        let pointed = pointer.hovered;
         el(&STYLES, "grip")
             .id(own)
+            // `.item:hover .grip`: it stands outside its row's box, and pointed at, its row is.
+            .when(pointed, |grip| grip.style("opacity", "1"))
             .tag("button")
             .attr("type", "button")
             .attr("data-grip", "")
@@ -551,6 +558,7 @@ impl RenderOnce for NextLine {
             reorder: Reorder::default().axis(Axis::Y).settle(LAND),
             moves: 0,
             refocus: None,
+            pointed: None,
             measured: String::new(),
             drawn: Vec::new(),
             order: Vec::new(),
@@ -687,6 +695,7 @@ impl RenderOnce for NextLine {
         let layout = state.read(cx).layout.clone();
         let grips = state.read(cx).grips.clone();
         let open_menu = state.read(cx).menu.clone();
+        let pointed = state.read(cx).pointed.clone();
 
         let mut rows = Vec::new();
         for (index, row_id) in shown.iter().enumerate() {
@@ -719,6 +728,17 @@ impl RenderOnce for NextLine {
             let host = div()
                 .id((id.clone(), SharedString::from(format!("row-{row_id}"))))
                 .role(Role::ListItem)
+                .on_hover({
+                    let (state, row_id) = (state.clone(), row_id.clone());
+                    move |on, window, cx| {
+                        let on = *on && !unfelt();
+                        let was = state.read(cx).pointed.as_ref() == Some(&row_id);
+                        if on != was {
+                            state.update(cx, |kept, _| kept.pointed = on.then(|| row_id.clone()));
+                            window.refresh();
+                        }
+                    }
+                })
                 // Ahead of the grip's own: ⌥⇧↓ must not open its menu.
                 .capture_key_down({
                     let (ctx, row_id) = (ctx.clone(), row_id.clone());
@@ -835,6 +855,7 @@ impl RenderOnce for NextLine {
                 .when(lifted, |item| item.class(&STYLES, "lifted"))
                 .when(settling, |item| item.class(&STYLES, "settling"))
                 .tag("li")
+                .state(Css::Hover, pointed.as_ref() == Some(row_id))
                 // The same row as it lifts and lands, whatever its classes say.
                 .id((id.clone(), SharedString::from(format!("item-{row_id}"))))
                 .attr("data-row", row_id.clone())
@@ -877,8 +898,8 @@ impl RenderOnce for NextLine {
         let sorting = dragging.is_some();
         let hearing = {
             let (ctx, state, scroller) = (ctx.clone(), state.clone(), self.scroller.clone());
-            move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-                hear(&ctx, &state, scroller.as_ref(), bounds, window, cx)
+            move |bounds: Bounds<Pixels>, window: &mut Window| {
+                hear(&ctx, &state, scroller.as_ref(), bounds, window)
             }
         };
         let gather = layout.clone();
@@ -895,7 +916,7 @@ impl RenderOnce for NextLine {
                         layout.items.clear();
                         layout.list = bounds;
                     },
-                    move |bounds, (), window, cx| hearing(bounds, window, cx),
+                    move |bounds, (), window, _| hearing(bounds, window),
                 )
                 .absolute()
                 .inset_0(),
@@ -920,7 +941,6 @@ fn hear(
     scroller: Option<&ScrollHandle>,
     list: Bounds<Pixels>,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let scrolled = |scroller: Option<&ScrollHandle>| match scroller {
         Some(handle) => -f32::from(handle.offset().y),
@@ -1056,8 +1076,10 @@ fn scroll_at_edge(
         let by =
             (scroller.as_ref()).map_or(0., |handle| state.read(cx).reorder.edge(handle.bounds()));
         let at = now(cx);
-        let steps =
-            by != 0. && last.is_none_or(|last| at.saturating_duration_since(last) > SAME_FRAME);
+        // Nor for one drawn ahead of when it shows, as a test's may be: that frame is still to come.
+        let ahead = at.saturating_duration_since(heard(cx)) > SAME_FRAME;
+        let taken = last.is_some_and(|last| at.saturating_duration_since(last) <= SAME_FRAME);
+        let steps = by != 0. && !ahead && !taken;
         if let Some(handle) = &scroller
             && steps
         {
@@ -2075,6 +2097,41 @@ mod tests {
         assert_eq!(base(&["a", "b"], cx), tops);
         release(to, cx);
         assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b"]));
+    }
+
+    #[test]
+    fn shows_a_rows_grip_while_it_is_pointed_at() {
+        let rig = Rig::new(&["a", "b"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let grip = |cx: &mut VisualTestContext| {
+            let grips = of(Role::Button, cx).into_iter();
+            let grips = grips.filter(|one| {
+                let label = one.node.label().unwrap_or_default();
+                label.ends_with("in the line")
+            });
+            grips.map(|one| one.opacity).collect::<Vec<_>>()
+        };
+        assert_eq!(grip(cx), [0., 0.]);
+        let row = at("b", cx);
+        cx.simulate_mouse_move(row, None, PLAIN);
+        settle(cx);
+        settle(cx);
+        assert_eq!(grip(cx), [0., 1.]);
+        // On the grip itself, in the margin, it stays.
+        let grips = of(Role::Button, cx).into_iter();
+        let shown = grips.filter(|one| one.opacity > 0.);
+        let on = shown
+            .map(|one| one.bounds)
+            .find(|bounds| bounds.size.width == px(16.));
+        cx.simulate_mouse_move(on.expect("the grip").center(), None, PLAIN);
+        settle(cx);
+        settle(cx);
+        assert_eq!(grip(cx), [0., 1.]);
+        cx.simulate_mouse_move(point(px(290.), px(1.)), None, PLAIN);
+        settle(cx);
+        settle(cx);
+        assert_eq!(grip(cx)[1], 0.);
     }
 
     // ---- scrolling the lane while a row is dragged ----
