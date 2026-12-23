@@ -49,6 +49,20 @@ pub fn local_storage(window_folder: &Path) -> Option<BTreeMap<String, String>> {
     Some(kept)
 }
 
+/// How far the person had zoomed the Electron app's text, 1 being 100%; none where they never did. Chromium keeps it in
+/// the window folder's `Preferences`, by the page it is of, as a level: each a fifth bigger than the one before.
+pub fn zoom(window_folder: &Path) -> Option<f64> {
+    let kept = fs::read(window_folder.join("Preferences")).ok()?;
+    let kept: serde_json::Value = serde_json::from_slice(&kept).ok()?;
+    let levels = kept["partition"]["per_host_zoom_levels"].as_object()?;
+    (levels.values().filter_map(serde_json::Value::as_object))
+        .flatten()
+        .find(|(page, _)| page.starts_with(ORIGIN) && page.ends_with("/renderer/index.html"))
+        // Kept with when it was set in some versions, else alone.
+        .and_then(|(_, level)| level.as_f64().or_else(|| level["zoom_level"].as_f64()))
+        .map(|level| 1.2_f64.powf(level))
+}
+
 /// The renderer's key and value from one of Chromium's rows; none for a row of another origin, or its metadata.
 pub fn entry(key: &[u8], value: &[u8]) -> Option<(String, String)> {
     let prefix = format!("_{ORIGIN}\0");
@@ -140,6 +154,32 @@ mod tests {
         assert_eq!(text(&[2, 65]), None);
         assert_eq!(text(&[0, 65]), None);
         assert_eq!(text(&[]), None);
+    }
+
+    #[test]
+    fn reads_how_far_the_text_was_zoomed() {
+        let folder = std::env::temp_dir().join(format!("althar-zoom-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let zoomed = |kept: &str| {
+            fs::write(folder.join("Preferences"), kept).unwrap();
+            zoom(&folder)
+        };
+        let page =
+            "file:///Applications/Althar.app/Contents/Resources/app.asar/dist/renderer/index.html";
+        let kept = |level: &str| {
+            format!(
+                r#"{{"partition":{{"per_host_zoom_levels":{{"59":{{"file:///other.html":3,"{page}":{level}}}}}}}}}"#
+            )
+        };
+        assert_eq!(zoomed(&kept("1.0")), Some(1.2));
+        assert_eq!(
+            zoomed(&kept(r#"{"last_modified":"1","zoom_level":-1.0}"#)),
+            Some(1.0 / 1.2)
+        );
+        assert_eq!(zoomed(r#"{"partition":{}}"#), None);
+        assert_eq!(zoomed("{"), None);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(zoom(&folder), None);
     }
 
     #[test]
