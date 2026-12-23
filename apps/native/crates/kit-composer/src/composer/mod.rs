@@ -1108,6 +1108,7 @@ impl RenderOnce for Composer {
             Some(
                 IconButton::new((id.clone(), "send"), IconName::Up, t.finishing.clone())
                     .tone(IconButtonTone::Fill)
+                    .submit()
                     .busy(true)
                     .into_any_element(),
             )
@@ -1120,6 +1121,7 @@ impl RenderOnce for Composer {
                     picked.action.clone().unwrap_or(t.send.clone().into()),
                 )
                 .tone(IconButtonTone::Fill)
+                .submit()
                 .kbd(t.send_key.clone())
                 .on_click(move |_, window, cx| deliver(false, window, cx))
                 .into_any_element(),
@@ -1138,6 +1140,7 @@ impl RenderOnce for Composer {
             Some(
                 IconButton::new((id.clone(), "send"), IconName::Up, label)
                     .tone(IconButtonTone::Fill)
+                    .submit()
                     .kbd(t.send_key.clone())
                     .on_click(move |_, window, cx| deliver(steering, window, cx))
                     .into_any_element(),

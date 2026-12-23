@@ -202,6 +202,14 @@ impl IconButton {
         self
     }
 
+    /// `type="submit"`: it sends the form it is in, by its own `on_click`. A story's selector finds it by it.
+    pub fn submit(mut self) -> IconButton {
+        self.forced = self
+            .forced
+            .or(forced::take(Kind::new("button").attr("type", "submit")));
+        self
+    }
+
     /// What the gallery forces on it: a consumer's rule may hang on it (`.tab:has(.close:focus-visible)`).
     pub fn forced(&self) -> Forced {
         self.forced

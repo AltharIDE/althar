@@ -961,6 +961,10 @@ impl PlatformWindow for WindowsWindow {
         }
     }
 
+    fn is_minimized(&self) -> bool {
+        unsafe { IsIconic(self.inner.hwnd) }.as_bool()
+    }
+
     fn minimize(&self) {
         unsafe { ShowWindowAsync(self.inner.hwnd, SW_MINIMIZE).ok().log_err() };
     }
