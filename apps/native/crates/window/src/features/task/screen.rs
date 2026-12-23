@@ -47,7 +47,9 @@ use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
-use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
+use althar_kit_thread::virtual_blocks::{
+    Block as KitBlock, Blocks, DrawnOf, Ending, VirtualBlocks,
+};
 use althar_store::screens::{Board, Thread};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
@@ -89,8 +91,10 @@ use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
-use crate::features::browser::host::{hide, open_run, opens, opens_links, reopen, toggle};
-use crate::features::browser::opener::{ConversationRuns, PageRun, is_local_address, run_cards_of};
+use crate::features::browser::host::{hide, links, open_run, opens, opens_links, reopen, toggle};
+use crate::features::browser::opener::{
+    ConversationRuns, Links, PageRun, is_local_address, run_cards_of,
+};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
@@ -108,7 +112,7 @@ use crate::features::runs::running::{Have, Running, RunsFor};
 use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, can_hold, team_change_of, view::team_dialog};
 use crate::host::{Hosted, WorkerCopies};
-use crate::model::{Scope, State};
+use crate::model::{Scope, State, moved};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::ProjectSearch;
 use crate::navigation::{At as Where, Place};
@@ -134,9 +138,11 @@ use crate::shared::models::view::worker_choice;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::artifact_view::newest_in_rounds;
-use crate::shared::thread::host_view::ThreadHost;
+use crate::shared::thread::blocks::Block;
+use crate::shared::thread::host_view::{KeptShell, ThreadHost};
 use crate::shared::thread::kit;
 use crate::shared::thread::rounds::RoundBlock;
+use crate::shared::thread::rows::RowsOf;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
 };
@@ -200,6 +206,23 @@ struct MadeOf {
     heard: (u64, u64),
     pending: bool,
     tick: i64,
+}
+
+/// What a row of its thread is drawn from.
+struct Row {
+    of: Rc<RowsOf<ThreadSnapshot, Vec<ThreadItem>>>,
+    rounds: Rc<Rounds>,
+    at: usize,
+    /// The review last shown, opened in the thread, and how often one was.
+    revealed: Option<(String, usize)>,
+}
+
+impl PartialEq for Row {
+    fn eq(&self, other: &Row) -> bool {
+        self.of == other.of
+            && self.revealed == other.revealed
+            && self.rounds.draws_as(self.at, &other.rounds, other.at)
+    }
 }
 
 /// Runs in the task's worktree, their cards in its thread.
@@ -317,6 +340,8 @@ pub struct TaskScreen {
     foot: Option<Entity<FootView>>,
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
+    /// What its thread's parts are given, while nothing it is made of moves.
+    shell: KeptShell<(u64, String, Option<String>, Links)>,
     /// Its use of this computer, where the window has one.
     pub(super) computer: Option<ComputerHere>,
     focus: FocusHandle,
@@ -595,6 +620,7 @@ impl TaskScreen {
             beside: None,
             foot: None,
             canvas: None,
+            shell: KeptShell::default(),
             computer: None,
             focus: cx.focus_handle(),
             thread_id,
@@ -1278,6 +1304,15 @@ impl TaskScreen {
         cx.notify();
     }
 
+    /// The time its thread says things relative to, as often as it is said again.
+    fn tick(&self, head: &ThreadSnapshot, now: Timestamp) -> i64 {
+        now.as_millisecond()
+            / match self.model.moves(head) {
+                true => SECOND,
+                false => MINUTE,
+            }
+    }
+
     /// Its thread in rounds as of now: the ones it has, where nothing they are made of moved.
     fn made(
         &mut self,
@@ -1286,17 +1321,12 @@ impl TaskScreen {
         now: Timestamp,
         cx: &mut Context<TaskScreen>,
     ) -> Rc<Rounds> {
-        let pace = if self.model.moves(head) {
-            SECOND
-        } else {
-            MINUTE
-        };
         let made_of = MadeOf {
             head: Rc::as_ptr(head),
             items: Rc::as_ptr(items),
             heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.conversation().pending(),
-            tick: now.as_millisecond() / pace,
+            tick: self.tick(head, now),
         };
         if let Some(rounds) = &self.rounds
             && self.made_of.as_ref() == Some(&made_of)
@@ -1682,6 +1712,15 @@ impl TaskScreen {
     ) -> AnyElement {
         let rounds = self.made(head, items, now, cx);
         let rounds_drawn = rounds.draws.clone();
+        let rows_drawn = rounds.clone();
+        let rows = RowsOf::new(
+            head,
+            items,
+            self.heard,
+            self.conversation().pending(),
+            self.tick(head, now),
+        );
+        let revealed = self.revealed.borrow().clone();
         let count = rounds.blocks.len();
         let moves = messages_of(rounds.blocks.iter().filter_map(|block| match block {
             RoundBlock::Block(block) => Some(block),
@@ -1771,6 +1810,22 @@ impl TaskScreen {
         };
         self.opened.code().set_task(Some(&head.task.id));
         let list = VirtualBlocks::new(&self.blocks, render)
+            // Its rounds; what opens the thread and what closes it are drawn with it.
+            .drawn_from(move |at| {
+                // What the person said moves between the thread and the queue, by the frame.
+                let moves = |at: usize| {
+                    let block = rows_drawn.blocks.get(at);
+                    matches!(block, Some(RoundBlock::Block(Block::You(_))))
+                };
+                ((1..=count).contains(&at) && !moves(at - 1)).then(|| {
+                    DrawnOf::new(Row {
+                        of: rows.clone(),
+                        rounds: rows_drawn.clone(),
+                        at: at - 1,
+                        revealed: revealed.clone(),
+                    })
+                })
+            })
             .ending(ending)
             .roomed(roomed)
             .label(words().app.task.view.thread);
@@ -1818,21 +1873,32 @@ impl TaskScreen {
             None => opened.panel(width, now, &ran, &*versions, window, cx),
         });
         // What the lead names opens beside the thread, from any part of it.
-        let mut shell = self.opened.shell(true);
-        let opened = match &self.room {
+        let canvas = match &self.room {
             Some(room) => room.opened.clone(),
             None => self.canvas.clone(),
         };
-        shell.opened_canvas = opened.map(Into::into);
-        self.links_of(&mut shell, &head.task.id, cx);
-        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
-            let open = OpenCanvas {
-                canvas_id: canvas.canvas_id.to_string(),
-                version: canvas.version,
-                follow: false,
-            };
-            let _ = me_too.update(cx, |this, cx| this.go_to_canvas(open, cx));
-        }));
+        let of = (
+            moved(),
+            self.model.thread_id().to_owned(),
+            canvas.clone().map(|canvas| canvas.to_string()),
+            links(Some(&head.task.id), cx),
+        );
+        let mut kept = std::mem::take(&mut self.shell);
+        let shell = kept.of(of, || {
+            let mut shell = self.opened.shell(true);
+            shell.opened_canvas = canvas.map(Into::into);
+            self.links_of(&mut shell, &head.task.id, cx);
+            shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+                let open = OpenCanvas {
+                    canvas_id: canvas.canvas_id.to_string(),
+                    version: canvas.version,
+                    follow: false,
+                };
+                let _ = me_too.update(cx, |this, cx| this.go_to_canvas(open, cx));
+            }));
+            shell
+        });
+        self.shell = kept;
         el(&STYLES, "face")
             .element(ThreadShellProvider::new(
                 shell,

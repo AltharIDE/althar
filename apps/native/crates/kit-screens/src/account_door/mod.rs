@@ -241,7 +241,7 @@ impl AccountDoor {
             .child(
                 el(&STYLES, "why")
                     .child(el(&STYLES, "whyTitle").tag("p").text(t.why))
-                    .child(benefits(id, Layout::Grid { narrow }, cx)),
+                    .child(benefits(id, Layout::Grid { narrow }, window, cx)),
             )
     }
 

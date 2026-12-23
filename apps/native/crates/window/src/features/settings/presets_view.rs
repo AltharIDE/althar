@@ -11,7 +11,9 @@ use althar_kit::primitives::{
 };
 use althar_kit_setup::{SettingGroup, SettingList, SettingRow};
 use althar_words::words;
-use gpui_kit::{AnyElement, IntoElement, ParentElement, SharedString};
+use gpui_kit::{
+    AnyElement, App, IntoElement, ParentElement, SharedString, Styled as _, Window, canvas,
+};
 
 use super::choices::alike;
 use super::presets::{Editing, Open, Opened, PresetsModel, Tuning};
@@ -44,7 +46,7 @@ impl PresetsShown<'_> {
     pub fn draw(&self) -> Option<AnyElement> {
         let t = &words().app.settings.presets;
         let all = self.model.shown()?;
-        let opened = self.model.opened();
+        let opened = self.model.opened().or_else(|| self.model.kept());
         let mut list = SettingList::new();
         for preset in &all {
             let open = opened.as_ref().filter(|one| one.id == preset.id);
@@ -114,6 +116,17 @@ impl PresetsShown<'_> {
             Open::Edit(editing) => self.editor(preset, editing),
         };
         let (saves, closes) = (self.model.clone(), self.model.clone());
+        // Kept: it goes with the frame after this one.
+        let form = match self.model.kept().is_some() {
+            true => {
+                let leaves = self.model.clone();
+                let drawn = move |_, window: &mut Window, _: &mut App| {
+                    window.on_next_frame(move |_, _| leaves.left());
+                };
+                form.element(canvas(drawn, |_, (), _, _| {}).absolute().size_0())
+            }
+            false => form,
+        };
         {
             match opened.failed.clone() {
                 Some(why) => form.element(Problem::new("preset-unkept", why)),
@@ -204,6 +217,8 @@ impl PresetsShown<'_> {
                 .on_remove(move |_, _| clears.tune(|tuning| put(tuning, None)));
                 let picker =
                     (self.browsing).offer(picker, self.models, self.agents, choice, on_change);
+                // As wide as what it says, as a button in a page is.
+                let picker = El::new().style("display", "flex").element(picker);
                 FormRow::new(id("row"), owner, picker)
             }
         }
