@@ -71,7 +71,8 @@ release on the person's own folders, updated into the native package by its own 
 - With the copy Althar keeps from before the move (`backups/althar-0120-….sqlite` in the profile) put in the store's place, it
   opens as it was left, its drafts too, without what was done since. No one is told of this there.
 - An Electron app with the same migrations opens on all of it, what was done in the native app too. Spec. So going back works
-  whole only to an Electron release that has every migration the native one has.
+  whole only to an Electron release that has every migration the native one has, which a native release is refused without
+  ([Before the first release](../native.md#before-the-first-release)).
 
 **Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
 window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
@@ -1058,7 +1059,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | $exception only: masked, 20 crashes + 10 handled, once each, fatal/error, field allow-list, twice retried, stops with the switch | yes |  | shell/diagnostics/crash_reports.rs:60-645,711 | ut:crash_reports.rs; crashReports.spec; crashes.spec | Linux, in the app |
-| Error's causes (up to 5) and frames sent | yes | A panic has no causes. A development build's frames are by file and line; a packaged one's by how far into the program each is (`althar-native+0x…`), as it carries no symbols: naming them takes that build's own, which no release step keeps yet | shell/diagnostics/crash_reports.rs:241; crashes.rs | ut:crashes.rs, crash_reports.rs sends_a_packaged_panic_s_stack…; crashReports.spec | Linux, in the app; a packaged one's its unit test |
+| Error's causes (up to 5) and frames sent | yes | A panic has no causes. A development build's frames are by file and line; a packaged one's by how far into the program each is (`althar-native+0x…`), as it carries no symbols; `scripts/package/symbols.ts` names them from those packaging keeps beside the build | shell/diagnostics/crash_reports.rs:241; crashes.rs | ut:crashes.rs, crash_reports.rs sends_a_packaged_panic_s_stack…; crashReports.spec | Linux, in the app; a packaged one's its unit test |
 | Process gone badly (crashed, oom, abnormal-exit, launch-failed, integrity-failure) reported | yes | By how each process of the app's exited: the runtime, speech, computer use and the pages' helper. No `oom` or `integrity-failure`, which only Chromium tells apart | shell/diagnostics/processes.rs | ut:processes.rs, crash_reports.rs | its unit tests: Linux |
 | "Runtime keeps stopping" report | yes |  | shell/services.rs:440 | ut:services.rs (log line) | its unit tests: Linux, macOS, Windows |
 | Native crash said once next launch; remembered in desktop.json even with the switch off; at most 200 | yes | Accepted: a marker, not a minidump. Electron's minidump never left the computer and only its being there was said, so the person and the report have the same. Of the app's own process; its helpers' crashes are said at once (processes.rs). An abort on Windows, which no program can hear of itself, leaves none. Electron's old dumps still read | shell/diagnostics/crash_reports.rs:825; crashes.rs | ut:crash_reports.rs, crashes.rs; crashReports.spec | Linux, in the app |
