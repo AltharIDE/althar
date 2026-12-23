@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 12:50:50 +0000
-Subject: [PATCH] What a dialog covered is given again once it closes, and a
- test reads the tree assistive technology is given
+Date: Wed, 23 Dec 2026 13:25:34 +0000
+Subject: [PATCH] What assistive technology is told: all of a control on Linux
+ and a Mac, and the page again once a dialog closes
+
+AccessKit's adapters for Linux and a Mac left out what opens, what is open, where one is and a heading's level, which its
+tree has and its adapter for Windows says. Each is said as Chromium says it there, and a Mac's heading has VoiceOver's role.
 
 A tree drawn in part from the last frame's counts on the platform having what was sent then. It hasn't what a modal
 dialog took out of it, so the page kept behind one named nodes AccessKit had let go of as the dialog closed, which it
@@ -14,20 +17,271 @@ frame with one was drawn whole again wherever assistive technology listened. The
 
 `Window::read_accessibility_tree`, for tests alone, gives the tree as it is now.
 ---
- gpui/src/element.rs           |   4 +
- gpui/src/window.rs            |  76 +++++++++++++++-
- gpui/src/window/a11y.rs       | 157 ++++++++++++++++++++++++++++++----
- gpui/src/window/a11y/debug.rs |   5 ++
- 4 files changed, 221 insertions(+), 21 deletions(-)
+ accesskit_atspi_common/src/node.rs |  57 ++++++++++-
+ accesskit_macos/src/event.rs       |   8 +-
+ accesskit_macos/src/node.rs        |  63 ++++++++++--
+ gpui/src/element.rs                |   4 +
+ gpui/src/window.rs                 |  76 +++++++++++++-
+ gpui/src/window/a11y.rs            | 157 +++++++++++++++++++++++++----
+ gpui/src/window/a11y/debug.rs      |   5 +
+ 7 files changed, 339 insertions(+), 31 deletions(-)
 
+diff --git a/accesskit_atspi_common/src/node.rs b/accesskit_atspi_common/src/node.rs
+index ce197b1..56e19c6 100644
+--- a/accesskit_atspi_common/src/node.rs
++++ b/accesskit_atspi_common/src/node.rs
+@@ -9,8 +9,8 @@
+ // found in the LICENSE.chromium file.
+ 
+ use accesskit::{
+-    Action, ActionData, ActionRequest, Affine, Live, NodeId as LocalNodeId, Orientation, Point,
+-    Rect, Role, Toggled, TreeId,
++    Action, ActionData, ActionRequest, Affine, AriaCurrent, HasPopup, Live, NodeId as LocalNodeId,
++    Orientation, Point, Rect, Role, Toggled, TreeId,
+ };
+ use accesskit_consumer::{FilterResult, Node, NodeId, Tree, TreeState};
+ use atspi_common::{
+@@ -32,6 +32,30 @@ use crate::{
+     util::*,
+ };
+ 
++/// What it opens, as `aria-haspopup` names it, which is what browsers give here.
++fn popup_name(popup: HasPopup) -> &'static str {
++    match popup {
++        HasPopup::Menu => "menu",
++        HasPopup::Listbox => "listbox",
++        HasPopup::Tree => "tree",
++        HasPopup::Grid => "grid",
++        HasPopup::Dialog => "dialog",
++    }
++}
++
++/// Which of its set is the current one, as `aria-current` names it.
++fn current_name(current: AriaCurrent) -> Option<&'static str> {
++    Some(match current {
++        AriaCurrent::False => return None,
++        AriaCurrent::True => "true",
++        AriaCurrent::Page => "page",
++        AriaCurrent::Step => "step",
++        AriaCurrent::Location => "location",
++        AriaCurrent::Date => "date",
++        AriaCurrent::Time => "time",
++    })
++}
++
+ pub(crate) struct NodeWrapper<'a>(pub(crate) &'a Node<'a>);
+ 
+ impl NodeWrapper<'_> {
+@@ -339,6 +363,21 @@ impl NodeWrapper<'_> {
+         if state.is_modal() {
+             atspi_state.insert(State::Modal);
+         }
++        if state.is_busy() {
++            atspi_state.insert(State::Busy);
++        }
++        if state.data().invalid().is_some() {
++            atspi_state.insert(State::InvalidEntry);
++        }
++        if state.has_popup().is_some() {
++            atspi_state.insert(State::HasPopup);
++        }
++        if let Some(expanded) = state.data().is_expanded() {
++            atspi_state.insert(State::Expandable);
++            if expanded {
++                atspi_state.insert(State::Expanded);
++            }
++        }
+         if let Some(selected) = state.is_selected() {
+             if !state.is_disabled() {
+                 atspi_state.insert(State::Selectable);
+@@ -372,7 +411,7 @@ impl NodeWrapper<'_> {
+ 
+         if state.is_read_only_supported() && state.is_read_only_or_disabled() {
+             atspi_state.insert(State::ReadOnly);
+-        } else {
++        } else if !state.is_disabled() {
+             atspi_state.insert(State::Enabled | State::Sensitive);
+         }
+ 
+@@ -416,6 +455,18 @@ impl NodeWrapper<'_> {
+         if let Some(size_of_set) = self.size_of_set() {
+             attributes.insert("setsize", size_of_set);
+         }
++        if let Some(level) = self.0.level() {
++            attributes.insert("level", level.to_string());
++        }
++        if let Some(popup) = self.0.has_popup() {
++            attributes.insert("haspopup", popup_name(popup).to_string());
++        }
++        if let Some(current) = self.0.aria_current().and_then(current_name) {
++            attributes.insert("current", current.to_string());
++        }
++        if let Some(keys) = self.0.data().keyboard_shortcut() {
++            attributes.insert("keyshortcuts", keys.to_string());
++        }
+         if let Some(label) = self.braille_label() {
+             attributes.insert("braillelabel", label.to_string());
+         }
+diff --git a/accesskit_macos/src/event.rs b/accesskit_macos/src/event.rs
+index 5a1cdc4..2437de5 100644
+--- a/accesskit_macos/src/event.rs
++++ b/accesskit_macos/src/event.rs
+@@ -8,7 +8,7 @@ use accesskit_consumer::{FilterResult, Node, NodeId, TreeChangeHandler};
+ use hashbrown::HashSet;
+ use objc2::runtime::{AnyObject, ProtocolObject};
+ use objc2_app_kit::*;
+-use objc2_foundation::{NSMutableDictionary, NSNumber, NSString};
++use objc2_foundation::{NSMutableDictionary, NSNumber, NSString, ns_string};
+ use std::{collections::VecDeque, rc::Rc};
+ 
+ use crate::{
+@@ -286,6 +286,12 @@ impl TreeChangeHandler for EventGenerator {
+                 });
+             }
+         }
++        if old_node.data().is_expanded() != new_node.data().is_expanded() {
++            self.events.push(QueuedEvent::Generic {
++                node_id,
++                notification: ns_string!("AXExpandedChanged"),
++            });
++        }
+         if old_wrapper.supports_text_ranges()
+             && new_wrapper.supports_text_ranges()
+             && old_wrapper.raw_text_selection() != new_wrapper.raw_text_selection()
+diff --git a/accesskit_macos/src/node.rs b/accesskit_macos/src/node.rs
+index 16314b5..763e001 100644
+--- a/accesskit_macos/src/node.rs
++++ b/accesskit_macos/src/node.rs
+@@ -11,7 +11,8 @@
+ #![allow(non_upper_case_globals)]
+ 
+ use accesskit::{
+-    Action, ActionData, ActionRequest, Orientation, Role, TextAlign, TextSelection, Toggled,
++    Action, ActionData, ActionRequest, AriaCurrent, HasPopup, Orientation, Role, TextAlign,
++    TextSelection, Toggled,
+ };
+ use accesskit_consumer::{FilterResult, Node, NodeId, Tree};
+ use objc2::{
+@@ -65,6 +66,9 @@ fn ns_role(node: &Node) -> &'static NSAccessibilityRole {
+             Role::Button => {
+                 if node.toggled().is_some() {
+                     NSAccessibilityCheckBoxRole
++                } else if matches!(node.has_popup(), Some(HasPopup::Menu | HasPopup::Listbox)) {
++                    // As Chromium has it: said to open a menu, and pressed to.
++                    NSAccessibilityPopUpButtonRole
+                 } else {
+                     NSAccessibilityButtonRole
+                 }
+@@ -122,7 +126,7 @@ fn ns_role(node: &Node) -> &'static NSAccessibilityRole {
+             Role::Grid => NSAccessibilityTableRole,
+             Role::Group => NSAccessibilityGroupRole,
+             Role::Header => NSAccessibilityGroupRole,
+-            Role::Heading => ns_string!("Heading"),
++            Role::Heading => ns_string!("AXHeading"),
+             Role::Iframe => NSAccessibilityGroupRole,
+             Role::IframePresentational => NSAccessibilityGroupRole,
+             Role::ImeCandidate => NSAccessibilityUnknownRole,
+@@ -298,6 +302,30 @@ pub(crate) enum Value {
+ 
+ pub(crate) struct NodeWrapper<'a>(pub(crate) &'a Node<'a>);
+ 
++/// What it opens, as `aria-haspopup` names it, which is what browsers give in `AXPopupValue`.
++fn popup_name(popup: HasPopup) -> &'static str {
++    match popup {
++        HasPopup::Menu => "menu",
++        HasPopup::Listbox => "listbox",
++        HasPopup::Tree => "tree",
++        HasPopup::Grid => "grid",
++        HasPopup::Dialog => "dialog",
++    }
++}
++
++/// Which of its set is the current one, as `aria-current` names it, which is what browsers give in `AXARIACurrent`.
++fn current_name(current: AriaCurrent) -> Option<&'static str> {
++    Some(match current {
++        AriaCurrent::False => return None,
++        AriaCurrent::True => "true",
++        AriaCurrent::Page => "page",
++        AriaCurrent::Step => "step",
++        AriaCurrent::Location => "location",
++        AriaCurrent::Date => "date",
++        AriaCurrent::Time => "time",
++    })
++}
++
+ impl NodeWrapper<'_> {
+     fn is_root(&self) -> bool {
+         self.0.is_root()
+@@ -332,6 +360,10 @@ impl NodeWrapper<'_> {
+         if let Some(value) = self.0.value() {
+             return Some(Value::String(value));
+         }
++        if self.0.role() == Role::Heading {
++            // A heading's level is its value, as Safari and Chromium give it.
++            return self.0.level().map(|level| Value::Number(level as f64));
++        }
+         if let Some(value) = self.0.numeric_value() {
+             return Some(Value::Number(value));
+         }
+@@ -1063,12 +1095,19 @@ declare_class!(
+         }
+ 
+         #[method_id(accessibilityAttributeValue:)]
+-        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSString>> {
++        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSObject>> {
++            let string = |value: &str| Some(Id::into_super(NSString::from_str(value)));
+             self.resolve(|node| {
+                 if attr == ns_string!("AXBrailleLabel") && node.has_braille_label() {
+-                    return Some(NSString::from_str(node.braille_label().unwrap()))
++                    return string(node.braille_label().unwrap());
+                 } else if attr == ns_string!("AXBrailleRoleDescription") && node.has_braille_role_description() {
+-                    return Some(NSString::from_str(node.braille_role_description().unwrap()))
++                    return string(node.braille_role_description().unwrap());
++                } else if attr == ns_string!("AXHasPopup") && node.has_popup().is_some() {
++                    return Some(Id::into_super(Id::into_super(NSNumber::new_bool(true))));
++                } else if attr == ns_string!("AXPopupValue") {
++                    return node.has_popup().map(popup_name).and_then(string);
++                } else if attr == ns_string!("AXARIACurrent") {
++                    return node.aria_current().and_then(current_name).and_then(string);
+                 }
+ 
+                 None
+@@ -1164,6 +1203,12 @@ declare_class!(
+             .flatten()
+         }
+ 
++        #[method(isAccessibilityExpanded)]
++        fn is_expanded(&self) -> bool {
++            self.resolve(|node| node.data().is_expanded().unwrap_or(false))
++                .unwrap_or(false)
++        }
++
+         #[method(isAccessibilityModal)]
+         fn is_modal(&self) -> bool {
+             self.resolve(|node| node.is_modal())
+@@ -1263,7 +1308,13 @@ declare_class!(
+                     return node.is_dialog();
+                 }
+                 if selector == sel!(accessibilityAttributeValue:) {
+-                    return node.has_braille_label() || node.has_braille_role_description()
++                    return node.has_braille_label()
++                        || node.has_braille_role_description()
++                        || node.has_popup().is_some()
++                        || node.aria_current().and_then(current_name).is_some();
++                }
++                if selector == sel!(isAccessibilityExpanded) {
++                    return node.data().is_expanded().is_some();
+                 }
+                 if selector == sel!(accessibilityURL) {
+                     return node.supports_url();
 diff --git a/gpui/src/element.rs b/gpui/src/element.rs
-index 1eb624f..12169a3 100644
+index d46042f..be9d45b 100644
 --- a/gpui/src/element.rs
 +++ b/gpui/src/element.rs
-@@ -456,6 +456,10 @@ impl<E: Element> Drawable<E> {
-                             });
+@@ -451,6 +451,10 @@ impl<E: Element> Drawable<E> {
                              self.element.write_a11y_info(&mut node);
-                             pushed_a11y_node = window.a11y.push(node_id, node, bounds);
+                             let shown = window.paint_scale().map_bounds(bounds);
+                             pushed_a11y_node = window.a11y.push(node_id, node, shown);
 +                            if pushed_a11y_node {
 +                                let view = window.rendered_entity_stack.last().copied();
 +                                window.a11y.nodes.opened_by(view);
@@ -36,10 +290,10 @@ index 1eb624f..12169a3 100644
                              if pushed_a11y_node {
                                  let view = window
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 323efe2..3c33969 100644
+index e86e4f1..dc60eaa 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -5374,6 +5374,7 @@ impl Window {
+@@ -5376,6 +5376,7 @@ impl Window {
          self.a11y.sync_active_flag();
          let a11y_active_end_of_frame = self.a11y.is_active();
  
@@ -47,7 +301,7 @@ index 323efe2..3c33969 100644
          let should_send_a11y_update = a11y_active_start_of_frame
              && a11y_active_end_of_frame
              // A tree that isn't true isn't sent: the frame is drawn whole in its place.
-@@ -5396,6 +5397,8 @@ impl Window {
+@@ -5398,6 +5399,8 @@ impl Window {
                      "Sending a11y tree update: {} nodes",
                      tree_update.nodes.len()
                  );
@@ -56,7 +310,7 @@ index 323efe2..3c33969 100644
                  self.platform_window.a11y_tree_update(tree_update);
              }
          }
-@@ -9779,7 +9782,8 @@ impl Window {
+@@ -9801,7 +9804,8 @@ impl Window {
              return;
          }
          let bounds = self.accessible_bounds(bounds);
@@ -66,7 +320,7 @@ index 323efe2..3c33969 100644
      }
  
      /// A line drawn at `bounds` between two groups, for assistive technology, as `role="separator"` is.
-@@ -9787,7 +9791,8 @@ impl Window {
+@@ -9809,7 +9813,8 @@ impl Window {
          if self.a11y.is_active() {
              let mut node = accesskit::Node::new(accesskit::Role::Splitter);
              node.set_bounds(self.accessible_bounds(bounds));
@@ -76,7 +330,7 @@ index 323efe2..3c33969 100644
          }
      }
  
-@@ -9843,6 +9848,16 @@ impl Window {
+@@ -9868,6 +9873,16 @@ impl Window {
          self.a11y.debug_tree_json()
      }
  
@@ -93,7 +347,7 @@ index 323efe2..3c33969 100644
      /// Register a listener for an accessibility action on a specific node.
      /// The listener will be called when a screen reader requests the given
      /// action on the node identified by `node_id`.
-@@ -12744,6 +12759,63 @@ mod tests {
+@@ -12778,6 +12793,63 @@ mod tests {
          );
      }
  

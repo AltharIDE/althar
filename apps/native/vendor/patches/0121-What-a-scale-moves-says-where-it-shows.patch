@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:15:06 +0000
+Subject: [PATCH] What a scale moves says where it shows
+
+A node's bounds, and those of the words and the lines beside it, were the laid out ones. Painted at a scale it shows
+somewhere else and smaller, so assistive technology was given the wrong box, and an action it asks for was pressed in the
+middle of that one.
+---
+ gpui-base/src/test_support.rs |  8 ++++++--
+ gpui/src/element.rs           | 11 +++--------
+ gpui/src/window.rs            | 30 +++++++++++++++++++++++++++++-
+ 3 files changed, 38 insertions(+), 11 deletions(-)
+
+diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
+index d0892d2..e630032 100644
+--- a/gpui-base/src/test_support.rs
++++ b/gpui-base/src/test_support.rs
+@@ -295,6 +295,8 @@ pub(crate) fn record_text(
+     let path = window.with_global_id(ElementId::Name("text".into()), |id, _| {
+         id[..id.len() - 1].to_vec()
+     });
++    // Where a scale it is painted at puts it.
++    let bounds = window.paint_scale().map_bounds(bounds);
+     let clipped = bounds
+         .intersect(&window.content_mask().bounds)
+         .intersect(&Bounds::new(Default::default(), window.viewport_size()));
+@@ -548,7 +550,8 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+             expanded: node.is_expanded(),
+             value: node.value().map(|value| value.to_owned().into()),
+             numeric_value: node.numeric_value(),
+-            bounds,
++            // Where a scale it is painted at puts it.
++            bounds: window.paint_scale().map_bounds(bounds),
+             visible: false,
+             transparent: false,
+             // Read focus here as well as in `paint`: a hidden ancestor (for
+@@ -614,7 +617,8 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+             .inner
+             .interactivity()
+             .compute_style(id, paint.0.as_ref(), window, cx);
+-        let clipped = bounds
++        let shown = window.paint_scale().map_bounds(bounds);
++        let clipped = shown
+             .intersect(&window.content_mask().bounds)
+             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
+         let focused = self.focused(window, cx);
+diff --git a/gpui/src/element.rs b/gpui/src/element.rs
+index 1eb624f..d46042f 100644
+--- a/gpui/src/element.rs
++++ b/gpui/src/element.rs
+@@ -447,15 +447,10 @@ impl<E: Element> Drawable<E> {
+                         {
+                             let node_id = global_id.accesskit_node_id();
+                             let mut node = accesskit::Node::new(role);
+-                            let scale = window.scale_factor();
+-                            node.set_bounds(accesskit::Rect {
+-                                x0: (bounds.origin.x.0 * scale) as f64,
+-                                y0: (bounds.origin.y.0 * scale) as f64,
+-                                x1: ((bounds.origin.x.0 + bounds.size.width.0) * scale) as f64,
+-                                y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
+-                            });
++                            node.set_bounds(window.accessible_bounds(bounds));
+                             self.element.write_a11y_info(&mut node);
+-                            pushed_a11y_node = window.a11y.push(node_id, node, bounds);
++                            let shown = window.paint_scale().map_bounds(bounds);
++                            pushed_a11y_node = window.a11y.push(node_id, node, shown);
+                             #[cfg(debug_assertions)]
+                             if pushed_a11y_node {
+                                 let view = window
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 24f18b9..fee8ff4 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -9811,7 +9811,10 @@ impl Window {
+         }
+     }
+ 
+-    fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
++    /// Where what is laid out at `bounds` is, for assistive technology: in the window's device pixels, where the scale it is
++    /// painted at ([`Self::with_paint_scale`]) puts it.
++    pub(crate) fn accessible_bounds(&self, bounds: Bounds<Pixels>) -> accesskit::Rect {
++        let bounds = self.paint_scale.map_bounds(bounds);
+         let scale = self.scale_factor();
+         accesskit::Rect {
+             x0: f64::from(bounds.left().0 * scale),
+@@ -13989,6 +13992,31 @@ mod tests {
+             .unwrap();
+     }
+ 
++    /// What is in a scaled box is where it shows for assistive technology too, and is pressed there.
++    #[gpui::test]
++    fn test_a_scaled_node_says_where_it_shows(cx: &mut TestAppContext) {
++        struct Scaled;
++        impl Render for Scaled {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let button = div()
++                    .id("button")
++                    .role(crate::Role::Button)
++                    .w(px(100.))
++                    .h(px(40.));
++                div().child(crate::scaled(div().w(px(100.)).child(button), 0.5))
++            }
++        }
++        let (_, cx) = cx.add_window_view(|_, _| Scaled);
++        cx.simulate_accessibility_activation();
++        cx.update(|window, cx| {
++            window.refresh();
++            window.draw(cx).clear(cx);
++            let shown = Bounds::new(point(px(25.), px(10.)), size(px(50.), px(20.)));
++            let bounds: Vec<_> = window.a11y.node_bounds.values().copied().collect();
++            assert!(bounds.contains(&shown), "{bounds:?}");
++        });
++    }
++
+     /// An icon in a scaled box is as large as the scale makes it and where it puts it, not put on whole pixels again.
+     #[gpui::test]
+     fn test_a_scaled_icon_is_where_the_scale_puts_it(cx: &mut TestAppContext) {
