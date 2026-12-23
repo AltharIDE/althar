@@ -33,7 +33,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::IconName,
     motion::{
-        list_motion::{Options as MotionOptions, list_motion},
+        list_motion::{Lists, Options as MotionOptions, list_motion},
         reduced_motion,
         reorder::{Axis, Landing, Moved, Release, Reorder},
     },
@@ -429,6 +429,7 @@ pub struct NextLine {
     heads: HashMap<SharedString, NextLineHead>,
     more: Option<NextLineMore>,
     scroller: Option<ScrollHandle>,
+    lists: Option<Lists>,
     #[cfg(test)]
     sink: Option<Grips>,
 }
@@ -450,9 +451,16 @@ impl NextLine {
             heads: HashMap::new(),
             more: None,
             scroller: None,
+            lists: None,
             #[cfg(test)]
             sink: None,
         }
+    }
+
+    /// The lists it is in, as the board's, which hold its rows' keys among theirs: they move its rows, to another lane too.
+    pub fn lists(mut self, lists: Lists) -> NextLine {
+        self.lists = Some(lists);
+        self
     }
 
     /// The person moved a row to a place, from 0, the rest keeping their order: the line shows it so at once, and goes
@@ -508,7 +516,7 @@ impl NextLine {
 }
 
 impl RenderOnce for NextLine {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let text = &words().kit.board.next_line;
         let id = self.id;
         let props = self.props;
@@ -610,16 +618,24 @@ impl RenderOnce for NextLine {
         if dragging.is_none() && state.read(cx).escape.is_some() {
             state.update(cx, |kept, _| kept.escape = None);
         }
-        let lists = list_motion(
-            (id.clone(), "motion"),
-            vec![(SharedString::from("line"), shown.clone())],
-            MotionOptions {
-                still: dragging.is_some(),
-                ..MotionOptions::default()
-            },
-            window,
-            cx,
-        );
+        let outer = self.lists.take();
+        let lists = match &outer {
+            // The board's, which moves a row to another lane too.
+            Some(lists) => {
+                lists.line("line", &shown, dragging.is_some(), cx);
+                lists.clone()
+            }
+            None => list_motion(
+                (id.clone(), "motion"),
+                vec![(SharedString::from("line"), shown.clone())],
+                MotionOptions {
+                    still: dragging.is_some(),
+                    ..MotionOptions::default()
+                },
+                window,
+                cx,
+            ),
+        };
         let layout = state.read(cx).layout.clone();
         let grips = state.read(cx).grips.clone();
         let open_menu = state.read(cx).menu.clone();
@@ -827,7 +843,10 @@ impl RenderOnce for NextLine {
                 .inset_0(),
             )
             .children(rows);
-        lists.root(list)
+        match outer {
+            Some(_) => list.into_any_element(),
+            None => lists.root(list).into_any_element(),
+        }
     }
 }
 
