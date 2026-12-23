@@ -88,3 +88,70 @@ test('opens on what the Electron app left: its project, tabs, draft, sign-in, se
     await page.screenshot({ path: 'test-results/moves-native-code.png' })
   })
 })
+
+test('listens at once with the speech model the Electron app downloaded', async () => {
+  test.skip(appKind() === 'electron', 'the native app takes over from it')
+  const home = mkdtempSync(join(tmpdir(), 'althar-moves-'))
+  // A stand-in for the model, kept where the real one is (dictation.spec.ts).
+  const env = { ALTHAR_FAKE_SPEECH: '1' }
+  const stopIn = (app: App) => app.window.getByRole('button', { name: /^Stop dictating/ })
+  const dictate = (app: App) => app.window.getByRole('button', { name: 'Dictate', exact: true }).click()
+  const before = await launchElectron(home, env, {})
+  await closing(before, async () => {
+    await openFirstProject(before, repository(home))
+    await dictate(before)
+    await before.window.getByRole('group', { name: 'Dictation' }).getByRole('button', { name: 'Download' }).click()
+    await expect(stopIn(before)).toBeVisible()
+    await stopIn(before).click()
+  })
+  const after = await launchNative(home, env, {})
+  await closing(after, async () => {
+    const page = after.window
+    await page.still()
+    const tabs = page.getByRole('navigation', { name: 'Projects' })
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await dictate(after)
+    await expect(stopIn(after)).toBeVisible()
+    await expect(page.getByRole('group', { name: 'Dictation' }).getByRole('button', { name: 'Download' })).toHaveCount(0)
+  })
+})
+
+test('goes back: the Electron app opens again on what was done in the native one', async () => {
+  test.skip(appKind() === 'electron', 'the native app takes over from it')
+  const home = mkdtempSync(join(tmpdir(), 'althar-moves-'))
+  const draft = 'Written in Electron first'
+  const written = () => {
+    const kept = join(home, 'profile', 'window', 'Local Storage', 'leveldb')
+    return readdirSync(kept).some((name) => readFileSync(join(kept, name)).includes(draft))
+  }
+  const box = (app: App) => app.window.getByRole('textbox', { name: /^Tell .* something/ })
+  const toKestrel = async (app: App) => {
+    await app.window.still()
+    await app.window
+      .getByRole('navigation', { name: 'Projects' })
+      .getByRole('button', { name: /^kestrel/ })
+      .click()
+  }
+  const first = await launchElectron(home, {}, {})
+  await closing(first, async () => {
+    await openFirstProject(first, repository(home))
+    await box(first).fill(draft)
+    await expect.poll(written).toBe(true)
+  })
+  const native = await launchNative(home, {}, {})
+  await closing(native, async () => {
+    await toKestrel(native)
+    await expect(box(native)).toHaveValue(draft)
+    await box(native).fill('')
+    await startTask(native.window, 'Read my planner')
+    await expect(shown(native.window, 'Ready', { exact: true }).first()).toBeVisible()
+  })
+  const back = await launchElectron(home, {}, {})
+  await closing(back, async () => {
+    await toKestrel(back)
+    await expect(shown(back.window, 'Read my planner').first()).toBeVisible()
+    await expect(shown(back.window, 'Ready', { exact: true }).first()).toBeVisible()
+    // Its window kept what it had: the draft as it was left there.
+    await expect(box(back)).toHaveValue(draft)
+  })
+})

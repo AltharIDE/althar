@@ -3309,6 +3309,96 @@ mod tests {
         Ok(())
     }
 
+    /// What leans is drawn past its own picture's edges as far as it leans, each row about where that puts it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_leans_is_whole_past_its_own_edges() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(8, 8);
+        let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
+            path: "full".into(),
+            size: small,
+        });
+        let full = PlatformHeadlessRenderer::sprite_atlas(&renderer)
+            .get_or_insert_with(key, &mut || Ok(Some((small, vec![255; 64].into()))))?
+            .context("the tile")?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+        let lean = 0.1f32;
+        scene.insert_primitive(gpui::MonochromeSprite {
+            order: 0,
+            animation: gpui::SpriteAnimationId::NONE,
+            tile: full,
+            bounds: solid_quad(8., 8., 8., 8., gpui::black()).bounds,
+            content_mask: solid_quad(0., 0., 24., 24., gpui::black()).content_mask,
+            color: gpui::white(),
+            transformation: gpui::TransformationMatrix::unit()
+                .translate(gpui::point(12.0.into(), 12.0.into()))
+                .skew_x(gpui::radians(-lean))
+                .translate(gpui::point((-12.0).into(), (-12.0).into())),
+            rounding: Rounding::default(),
+        });
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+        for y in 9..15 {
+            let ink = (0..24).map(|x| f32::from(image.get_pixel(x, y).0[0]) / 255.);
+            let (sum, about) = ink.enumerate().fold((0., 0.), |(sum, about), (x, ink)| {
+                (sum + ink, about + ink * (x as f32 + 0.5))
+            });
+            let leaning = 12. - (y as f32 + 0.5 - 12.) * lean.tan();
+            let middle = about / sum;
+            assert!((sum - 8.).abs() < 0.2, "{sum} pixels at {y}");
+            assert!(
+                (middle - leaning).abs() < 0.06,
+                "{middle} at {y}, not {leaning}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A glyph that leans shows nothing of those round it in the atlas, which it is read between the texels beside.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_leaning_glyph_shows_none_of_its_neighbours() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let small = device_size(8, 8);
+        let tile = |name: &str, coverage: u8| -> anyhow::Result<gpui::AtlasTile> {
+            let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
+                path: name.to_owned().into(),
+                size: small,
+            });
+            PlatformHeadlessRenderer::sprite_atlas(&renderer)
+                .get_or_insert_with(key, &mut || Ok(Some((small, vec![coverage; 64].into()))))?
+                .context("the tile")
+        };
+        tile("before", 255)?;
+        let empty = tile("empty", 0)?;
+        tile("after", 255)?;
+        let quad = solid_quad(8., 8., 8., 8., gpui::black());
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 24., 24., gpui::black()));
+        let about = gpui::point(12.0.into(), 12.0.into());
+        scene.insert_primitive(gpui::MonochromeSprite {
+            order: 0,
+            animation: gpui::SpriteAnimationId::NONE,
+            tile: empty,
+            bounds: quad.bounds,
+            content_mask: solid_quad(0., 0., 24., 24., gpui::black()).content_mask,
+            color: gpui::white(),
+            transformation: gpui::TransformationMatrix::unit()
+                .translate(about)
+                .skew_x(gpui::radians(-0.3))
+                .translate(gpui::point((-12.0).into(), (-12.0).into())),
+            rounding: Rounding::default(),
+        });
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(24, 24))?;
+        for (x, y, pixel) in image.enumerate_pixels() {
+            assert_eq!(pixel.0, [0, 0, 0, 255], "at {x}, {y}");
+        }
+        Ok(())
+    }
+
     /// A picture drawn larger than it is has its own colour at its edges, not some of what is round it in the atlas.
     #[cfg(target_os = "linux")]
     #[test]

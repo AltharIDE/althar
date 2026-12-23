@@ -3155,6 +3155,10 @@ mod tests {
             );
             css.extra.transform
         };
+        assert_eq!(
+            fanned("skewX(-9deg)").map(|leaning| leaning.lean),
+            Some(-0.1)
+        );
         let turned = fanned("rotate(calc(var(--i) * 45deg)) translateX(4px)").unwrap();
         assert_eq!(turned.turns, 1.);
         let Len::Px(down) = turned.y else {

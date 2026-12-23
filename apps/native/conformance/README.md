@@ -59,7 +59,10 @@ Storybook does it: 100 ms after the play's last step (after the story's first
 frame where it has none), then once no finite animation still runs
 (Storybook's `waitForAnimations`, before `afterEach`), focus is put down. What
 a play leaves open that closes without focus (a composer's picks) so shows for
-those 100 ms on both sides. States forced on a story (`parameters.pseudo`, a
+those 100 ms on both sides. A dialog
+whose focus was put down doesn't take it back (a web dialog's focus scope
+would, as code took its colours or a diagram was drawn, or not, by which came
+first): the story rests unfocused, as natively. States forced on a story (`parameters.pseudo`, a
 `States` cell) land at the same moment, since storybook-addon-pseudo-states
 rewrites the stylesheets when Storybook says the story is rendered: at the
 frame after 100 ms, or after the animations running then (an open popover's
