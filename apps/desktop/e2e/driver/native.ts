@@ -267,6 +267,9 @@ export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<strin
 /** Each app's window on the X display, by its process, as xdotool names it (frame.ts). */
 export const X_WINDOW = new WeakMap<App, () => string>()
 
+/** Each app's process, for what asks the system about it (systemReads.ts). */
+export const PROCESS = new WeakMap<App, () => number>()
+
 /** Each app's environment besides the specs' own, which its next start is given (hooks.ts, `setClock`). */
 export const ENV = new WeakMap<App, Record<string, string>>()
 
@@ -1128,6 +1131,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   X_WINDOW.set(made, () => {
     if (child.pid === undefined) throw new Error('The native app doesn’t run')
     return xWindow(child.pid)
+  })
+  PROCESS.set(made, () => {
+    if (child.pid === undefined) throw new Error('The native app doesn’t run')
+    return child.pid
   })
   ENV.set(made, kept)
   return made
