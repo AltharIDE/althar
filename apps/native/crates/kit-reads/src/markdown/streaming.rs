@@ -192,8 +192,14 @@ pub fn streamable(text: &str) -> String {
     let linked = without_open_link(paragraph);
     let (marks, dangling) = open_marks(&linked);
     let mut shown = sure[..start].to_owned();
-    shown.push_str(&linked[..linked.len() - dangling]);
+    // A mark closes after a word, never after the space that follows one, where it would be a star (the web's shows it as
+    // one until the next word).
+    let said = &linked[..linked.len() - dangling];
+    let word = said.trim_end_matches(' ');
+    let word = if marks.is_empty() { said } else { word };
+    shown.push_str(word);
     shown.extend(marks.iter().rev().copied());
+    shown.push_str(&said[word.len()..]);
     shown
 }
 
@@ -223,6 +229,9 @@ mod tests {
         shows(&[
             ("A **bold wo", "A **bold wo**"),
             ("A *soft wo", "A *soft wo*"),
+            // Cut after a space, it closes on the word before it.
+            ("A **bold ", "A **bold** "),
+            ("A *soft and **bold ", "A *soft and **bold*** "),
             ("A ~~gone", "A ~~gone~~"),
             ("Run `bun te", "Run `bun te`"),
             ("A **", "A "),
