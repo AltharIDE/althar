@@ -656,6 +656,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+149. **The Dock is heard whatever is open, and a window comes forward by a token given for it** (`gpui`,
+    `gpui_platform_macos`, `gpui_platform_linux`). A press on the Dock's icon was passed on only with no window open, and
+    AppKit counts a panel round the notch as one, so it opened nothing. And a notification's daemon or a launcher on Wayland
+    gives a token with the click, by which alone another program's window may come forward: `Window::activate_window_with`
+    takes it.
 150. **Rich text is laid out as plain text is** (`gpui-base`). Its flow of text, code and pictures (`InlineFlow`) kept its own
     copy of a line's height and of where the letters stand in it, and counted the space at a line's end. It asks the text
     system for the height, stands its letters on whole device pixels, and lets that space hang past the width.
