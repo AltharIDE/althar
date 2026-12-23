@@ -976,6 +976,10 @@ impl TaskScreen {
 
     fn set_face(&mut self, face: Face, cx: &mut Context<TaskScreen>) {
         if let Some(head) = self.model.head() {
+            // The conversation left for another face is back at its end when it shows again.
+            if face != Face::Talk && self.shown_face(&head) == Face::Talk {
+                self.blocks.to_bottom();
+            }
             choose_face(&head.task.id, face);
         }
         self.face = Some(face);
