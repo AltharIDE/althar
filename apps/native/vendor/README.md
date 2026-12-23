@@ -546,6 +546,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 125. **A flex item's base size isn't clamped, whatever lays it out** (`taffy`). Patch 57 did it for a block; a flex
     container and a grid were still cut to their own `min-width` and `max-width` first, so a tab with a long name shrank
     with the others where the web's keeps the most a tab may take.
+127. **Tab reaches the rows a list only measured** (`gpui`). The rows of a list's overdraw left no tab stop, so Tab went
+    from before a thread to its first row in view, past those a browser has on the page and scrolls to. While the person
+    moves by Tab (`Window::focus_next`, `focus_prev`) they are drawn, as where the page is read whole; the first such move
+    waits for the frame that draws them, and a press or another key ends it. `focus_next_in` doesn't ask for them.
 
 ### What the patches don't do yet
 
