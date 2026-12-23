@@ -822,6 +822,7 @@ wrap_dialog_handler! {
                 mode: mode.into(),
                 title: string(title),
                 suggested: string(default_file_path),
+                accept: String::new(),
             });
             1
         }

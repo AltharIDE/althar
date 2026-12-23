@@ -606,6 +606,9 @@ impl Web {
                         mode: mode.into(),
                         title: String::new(),
                         suggested: String::new(),
+                        accept: attribute(&answer["result"]["node"], "accept")
+                            .unwrap_or_default()
+                            .to_owned(),
                     }));
                 }
                 devtools.heard(&message)
@@ -849,17 +852,23 @@ const UNHEARD: u64 = i32::MAX as u64;
 /// The id of the call that asks what a pressed file input takes.
 const CHOOSER: u64 = UNHEARD - 1;
 
+/// What an element says for an attribute, none where it hasn't it.
+fn attribute<'a>(element: &'a Value, named: &str) -> Option<&'a str> {
+    // Each attribute's name, then its value.
+    let all = element["attributes"].as_array()?;
+    let (names, values) = (all.iter().step_by(2), all.iter().skip(1).step_by(2));
+    let found = names
+        .zip(values)
+        .find(|(name, _)| name.as_str() == Some(named));
+    found?.1.as_str()
+}
+
 /// What a file input takes, by its element and whether it takes several: a folder where it says `webkitdirectory`.
 fn chooses(input: &Value, many: bool) -> &'static str {
-    // Each attribute's name, then its value.
-    let named = (input["attributes"].as_array().into_iter().flatten()).step_by(2);
-    match named
-        .into_iter()
-        .any(|name| name.as_str() == Some("webkitdirectory"))
-    {
-        true => "folder",
-        false if many => "openMultiple",
-        false => "open",
+    match attribute(input, "webkitdirectory") {
+        Some(_) => "folder",
+        None if many => "openMultiple",
+        None => "open",
     }
 }
 

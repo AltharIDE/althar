@@ -362,6 +362,9 @@ pub enum FromHelper {
         title: String,
         #[serde(default)]
         suggested: String,
+        /// The kinds of file it takes, as a file input's `accept` says them (`accepts::accepted`).
+        #[serde(default)]
+        accept: String,
     },
     /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`].
     Request {

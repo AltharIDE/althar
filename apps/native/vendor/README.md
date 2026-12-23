@@ -446,6 +446,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 90. **A save dialog offers one kind of file** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
     `gpui_platform_windows`). `App::prompt_for_new_file` asks where a file of one kind goes, by its name and extension,
     as Electron's `showSaveDialog` does.
+99. **A picker shows the kinds of file it is for** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
+    `gpui_platform_windows`). `PathPromptOptions::kinds` are shown first, all as one, and every file can be chosen after,
+    as Chromium's picker has it for a file input's `accept`: a filter on Linux and Windows, a pop-up button under a Mac's
+    panel, which nobody has seen.
 
 ### What the patches don't do yet
 
