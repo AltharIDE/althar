@@ -535,6 +535,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     put on whole pixels under a scale too, up to half a pixel off and grown to a whole size, so its strokes were dimmer
     than Chromium's (`Window::drawn_bounds` and `without_paint_scale` let the kit's own drawings do the same). And what a
     faded box holds at a `z-index` was painted after the box's fade had ended, whole.
+121. **What a scale moves says where it shows** (`gpui`, `gpui-base`). A node's box, that of its words and what the tests
+    read of both were where it is laid out: a card drawn at nine tenths told a screen reader of a box it isn't in, and
+    was pressed for it there.
 
 ### What the patches don't do yet
 

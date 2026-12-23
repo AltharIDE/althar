@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 11:43:48 +0000
+Date: Wed, 23 Dec 2026 12:15:05 +0000
 Subject: [PATCH] An icon in a scaled box is where the scale puts it, and what
  fades holds what stacks in it
 
