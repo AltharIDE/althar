@@ -37,33 +37,60 @@ pub fn start_at_login(on: bool, packaged: bool) -> std::io::Result<()> {
     platform::start_at_login(on)
 }
 
+/// Whether the system has Althar to open at login, as it says now: what `scripts/moves/login.ts` reads back.
+pub fn starts_at_login() -> bool {
+    platform::starts_at_login()
+}
+
 #[cfg(not(any(target_os = "macos", windows)))]
 mod platform {
     pub fn start_at_login(_on: bool) -> std::io::Result<()> {
         Ok(())
     }
+
+    pub fn starts_at_login() -> bool {
+        false
+    }
 }
 
 /// Windows: the value Electron's `setLoginItemSettings` writes under the person's Run key, by the name Electron gives
 /// it (its default AppUserModelID, `electron.app.Althar`, as Althar sets none), so a person moving from the Electron app
-/// keeps theirs, now opening this one. Electron also marks the value
-/// enabled under `Explorer\StartupApproved\Run`; that isn't written here.
+/// keeps theirs, now opening this one; and marked enabled beside it, as Electron
+/// marks it, since Windows opens none its Startup settings turned off, whatever the Run key says.
 #[cfg(windows)]
 mod platform {
     const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const APPROVED: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
     const NAME: &str = "electron.app.Althar";
+    /// What Windows' own settings write for one that is on; an odd first byte is one turned off.
+    const ENABLED: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     pub fn start_at_login(on: bool) -> std::io::Result<()> {
-        let key = windows_registry::CURRENT_USER
-            .create(RUN)
-            .map_err(std::io::Error::other)?;
+        let open = |path: &str| {
+            windows_registry::CURRENT_USER
+                .create(path)
+                .map_err(std::io::Error::other)
+        };
+        let (key, approved) = (open(RUN)?, open(APPROVED)?);
         if !on {
             let _ = key.remove_value(NAME);
+            let _ = approved.remove_value(NAME);
             return Ok(());
         }
         let program = std::env::current_exe()?;
         key.set_string(NAME, format!("\"{}\" {}", program.display(), super::HIDDEN))
+            .and_then(|()| approved.set_bytes(NAME, windows_registry::Type::Bytes, &ENABLED))
             .map_err(std::io::Error::other)
+    }
+
+    pub fn starts_at_login() -> bool {
+        let read = |path: &str| windows_registry::CURRENT_USER.open(path);
+        let run = read(RUN).and_then(|key| key.get_string(NAME));
+        let approved = read(APPROVED).and_then(|key| key.get_value(NAME));
+        // Nothing said of it is on, as Windows takes it.
+        let off = approved.is_ok_and(|mark| mark.first().is_some_and(|first| first % 2 == 1));
+        run.is_ok() && !off
     }
 }
 
@@ -82,6 +109,17 @@ mod platform {
     /// `SMAppServiceStatus`'s `notRegistered`, and `notFound`: what there is nothing to take away from.
     const NOT_REGISTERED: isize = 0;
     const NOT_FOUND: isize = 3;
+    /// And `enabled`; between them `requiresApproval`, for one the person turned off in System Settings.
+    const ENABLED: isize = 1;
+
+    pub fn starts_at_login() -> bool {
+        // SAFETY: as below: `status` is an NSInteger of an object of the class's own.
+        AnyClass::get(c"SMAppService").is_some_and(|services| unsafe {
+            let app: Retained<AnyObject> = msg_send![services, mainAppService];
+            let status: isize = msg_send![&*app, status];
+            status == ENABLED
+        })
+    }
 
     pub fn start_at_login(on: bool) -> std::io::Result<()> {
         let Some(services) = AnyClass::get(c"SMAppService") else {

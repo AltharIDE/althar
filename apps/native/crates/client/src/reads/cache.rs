@@ -547,6 +547,29 @@ impl Reads {
         }
     }
 
+    /// The reads on show whose last read failed (`refetchQueries`' active ones whose status is an error).
+    fn failed_shown(&self) -> Vec<(ReadKey, bool)> {
+        let entries = self.inner.entries.borrow();
+        let mut failed: Vec<_> = (entries.iter())
+            .filter(|(_, entry)| entry.failed.is_some() && entry.shown())
+            .map(|(key, entry)| (key.clone(), entry.reading))
+            .collect();
+        failed.sort();
+        failed
+    }
+
+    /// Reads again now whatever on show failed.
+    pub fn refetch_failed(&self, lane: Lane) {
+        for (key, _) in self.failed_shown() {
+            self.refetch(&key, lane);
+        }
+    }
+
+    /// Whether anything on show that failed is being read again.
+    pub fn reading_failed(&self) -> bool {
+        self.failed_shown().iter().any(|(_, reading)| *reading)
+    }
+
     /// Lets go of a read (`removeQueries`).
     pub fn remove(&self, key: &ReadKey) {
         let removed = self.inner.entries.borrow_mut().remove(key).is_some();

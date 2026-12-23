@@ -8,13 +8,13 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use althar_web::canvases::ground::{Ground, Laid, News};
-use althar_web::canvases::shown::Canvases;
+use althar_web::canvases::shown::{Canvases, Seen};
 use althar_web::canvases::views::CanvasTarget;
-use althar_web::protocol::{FromHelper, PageId, ToHelper};
-use althar_web::web::{PageEvent, Web};
+use althar_web::protocol::{PageId, ToHelper};
+use althar_web::web::Web;
 use althar_words::words;
 use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
@@ -103,15 +103,11 @@ impl CanvasPage {
         let (tell, events) = std::sync::mpsc::channel();
         // A page is there to be looked at once it is painted, each time it loads; boards once their ground says so.
         let drawn = laid.is_none().then(|| say.clone());
-        // Loaded, and not said to be drawn since: a load answered with an error shows nothing to be seen.
-        let fresh = Arc::new(AtomicBool::new(false));
-        let (loads, loaded) = (self.loads.clone(), fresh.clone());
+        let seen = Seen::default();
+        let (loads, loaded) = (self.loads.clone(), seen.clone());
         let hear = move |event| {
-            if matches!(event, PageEvent::Said(FromHelper::Failed { .. })) {
-                fresh.store(false, Ordering::SeqCst);
-            }
-            if let (Some(drawn), PageEvent::Frame { .. }) = (&drawn, &event)
-                && fresh.swap(false, Ordering::SeqCst)
+            if seen.by(&event)
+                && let Some(drawn) = &drawn
             {
                 let _ = drawn.send_blocking(News::Drawn);
             }
@@ -119,7 +115,7 @@ impl CanvasPage {
         };
         let opened = canvases.open(target, UNSHOWN.0, UNSHOWN.1, 1.0, hear, move |status| {
             loads.fetch_add(1, Ordering::SeqCst);
-            loaded.store(status < 400, Ordering::SeqCst);
+            loaded.loaded(status);
         });
         match opened {
             Ok(page) => {

@@ -23,11 +23,11 @@ use crate::{
     Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
     ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point,
+    SystemWindowTabController, TabPlace, TabStopMap, Task, TextInputConfiguration,
+    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+    WindowTextSystem, WindowVisibility, point,
     prelude::*,
     px, rems,
     scene::{Fade, Ink},
@@ -877,6 +877,17 @@ pub struct Hitbox {
     pub paint_scale: PaintScale,
 }
 
+/// Where a hitbox stands in its frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HitboxPlace {
+    /// The hitbox it stands in, by where that is among the frame's.
+    within: Option<usize>,
+    /// Whether the pointer goes through it, as CSS's `pointer-events: none` has it: hit only as what holds the one that is.
+    passes: bool,
+    /// Whether it scrolls what is in it.
+    scrolls: bool,
+}
+
 impl Hitbox {
     /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
     /// so that keyboard navigation suppresses hover highlights. Except when handling
@@ -977,6 +988,13 @@ pub enum HitboxBehavior {
     /// inconsistent UI where clicks and moves interact with elements that are not considered to
     /// be hovered.
     BlockMouseExceptScroll,
+
+    /// As a box of CSS is hit: where it is the topmost under the pointer, of those with a behavior, the hitboxes behind it
+    /// are ignored but for those it stands in ([`Window::within_hitbox`]), which are hovered with it, even where it lies
+    /// outside of them. Those over it that are [`Self::Normal`] are hovered besides. The wheel is for those too; and where
+    /// none of them scrolls, for what scrolls behind, as in Chromium: a thread scrolls under what floats over it.
+    /// Set by [`InteractiveElement::pointer_box`](crate::InteractiveElement::pointer_box).
+    Box,
 }
 
 /// An identifier for a tooltip.
@@ -1078,6 +1096,8 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
+    /// Where each of `hitboxes` stands.
+    pub(crate) hitbox_places: Vec<HitboxPlace>,
     pub(crate) stacked_hitboxes: crate::stacking::StackedHitboxes,
     /// Whether a stack was started whose own box hasn't been drawn yet ([`Window::stack_content`]).
     stack_opened: bool,
@@ -1140,6 +1160,7 @@ impl Frame {
             dispatch_tree,
             scene: Scene::default(),
             hitboxes: Vec::new(),
+            hitbox_places: Vec::new(),
             stacked_hitboxes: Default::default(),
             stack_opened: false,
             window_control_hitboxes: Vec::new(),
@@ -1174,6 +1195,7 @@ impl Frame {
         self.cursor_styles.clear();
         self.painted_images.clear();
         self.hitboxes.clear();
+        self.hitbox_places.clear();
         self.stacked_hitboxes.clear();
         self.stack_opened = false;
         self.window_control_hitboxes.clear();
@@ -1210,33 +1232,66 @@ impl Frame {
     }
 
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-        let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
+        // How many are hovered, once something keeps the pointer from what is behind it.
+        let mut hovered = None;
+        // Whether a box keeps all but the wheel from what is behind it, which is then for what scrolls there alone.
+        let mut wheel_alone = false;
         let order = self.stacked_hitboxes.order.as_deref();
         for at in (0..self.hitboxes.len()).rev() {
-            let hitbox = &self.hitboxes[order.map_or(at, |order| order[at])];
+            let at = order.map_or(at, |order| order[at]);
+            let (hitbox, place) = (&self.hitboxes[at], self.hitbox_places[at]);
+            if place.passes {
+                continue;
+            }
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             let position = if hitbox.paint_scale.is_identity() {
                 position
             } else {
                 hitbox.paint_scale.unmap_point(position)
             };
-            if bounds.contains(&position) {
-                hit_test.ids.push(hitbox.id);
-                if !set_hover_hitbox_count
-                    && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
-                {
-                    hit_test.hover_hitbox_count = hit_test.ids.len();
-                    set_hover_hitbox_count = true;
-                }
+            if !bounds.contains(&position) {
+                continue;
+            }
+            if wheel_alone && !place.scrolls {
                 if hitbox.behavior == HitboxBehavior::BlockMouse {
                     break;
                 }
+                continue;
+            }
+            hit_test.ids.push(hitbox.id);
+            let boxed = wheel_alone || hitbox.behavior == HitboxBehavior::Box;
+            // What it stands in, from the nearest.
+            let (mut scrolls, mut last) = (place.scrolls, hitbox);
+            let mut within = place.within.filter(|_| boxed);
+            loop {
+                match last.behavior {
+                    HitboxBehavior::BlockMouse => break,
+                    HitboxBehavior::BlockMouseExceptScroll => {
+                        hovered.get_or_insert(hit_test.ids.len());
+                    }
+                    HitboxBehavior::Normal | HitboxBehavior::Box => {}
+                }
+                let Some(at) = within else {
+                    break;
+                };
+                let place = self.hitbox_places[at];
+                last = &self.hitboxes[at];
+                if (!wheel_alone || place.scrolls) && !hit_test.ids.contains(&last.id) {
+                    hit_test.ids.push(last.id);
+                }
+                scrolls |= place.scrolls;
+                within = place.within;
+            }
+            if boxed {
+                hovered.get_or_insert(hit_test.ids.len());
+                wheel_alone = true;
+            }
+            if last.behavior == HitboxBehavior::BlockMouse || (boxed && scrolls) {
+                break;
             }
         }
-        if !set_hover_hitbox_count {
-            hit_test.hover_hitbox_count = hit_test.ids.len();
-        }
+        hit_test.hover_hitbox_count = hovered.unwrap_or(hit_test.ids.len());
         hit_test
     }
 
@@ -1588,9 +1643,16 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// The hitbox what is prepainted now stands in, by where it is among the next frame's ([`Self::within_hitbox`]).
+    hitbox_within: Option<usize>,
+    /// Whether what is prepainted now hears the pointer ([`Self::with_pointer_events`]).
+    pub(crate) pointer_events: bool,
     /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
     painted_opacity: f32,
     pub(crate) paint_scale: PaintScale,
+    /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
+    /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
+    paint_shift: Option<Point<Pixels>>,
     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
     sprite_rotation: TransformationMatrix,
     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
@@ -1655,6 +1717,8 @@ pub struct Window {
     took: Option<Rc<dyn Fn(Took)>>,
     /// The presses whose frame hasn't shown yet: when each came, by which event, and which press it was part of.
     presses: SmallVec<[(Instant, &'static str, u32); 4]>,
+    /// What the last press was on, by its role.
+    pressed_on: Option<accesskit::Role>,
     /// How many presses began.
     pressed: u32,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
@@ -1672,6 +1736,9 @@ pub struct Window {
     refresh_once_drawn: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
+    /// What was focused last and is still in the window, and, once it has gone, what was around it.
+    tabbed_at: Option<FocusId>,
+    tab_place: Option<TabPlace>,
     focus_enabled: bool,
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
@@ -1703,6 +1770,9 @@ pub enum Took {
         event: &'static str,
         /// Which press it is part of: a button's going down and coming up are one.
         press: u32,
+        /// The role of what it was on, the innermost that hears clicks there: never its name, which a person may have
+        /// written.
+        on: Option<accesskit::Role>,
         /// How long it took.
         lasted: Duration,
     },
@@ -2864,7 +2934,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, _cx| {
                         for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
+                            if hitbox.id.hit_test(window) {
                                 return Some(*area);
                             }
                         }
@@ -3017,8 +3087,11 @@ impl Window {
             content_mask_stack: Vec::new(),
             rounded_mask: None,
             element_opacity: 1.0,
+            hitbox_within: None,
+            pointer_events: true,
             painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
+            paint_shift: None,
             sprite_rotation: TransformationMatrix::unit(),
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -3062,6 +3135,7 @@ impl Window {
             presented: 0,
             took: None,
             presses: SmallVec::new(),
+            pressed_on: None,
             pressed: 0,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -3079,6 +3153,8 @@ impl Window {
             refresh_once_drawn: false,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
+            tabbed_at: None,
+            tab_place: None,
             focus_enabled: true,
             focus_generation: 0,
             pending_input: None,
@@ -3333,6 +3409,17 @@ impl Window {
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
 
+    /// Whether what is focused was in the frame drawn last. What was focused as it went stays so until something else is:
+    /// a part drawn in its place takes the focus where this says none has it.
+    pub fn focus_stands(&self) -> bool {
+        self.focus.is_some_and(|id| {
+            self.rendered_frame
+                .dispatch_tree
+                .focusable_node_id(id)
+                .is_some()
+        })
+    }
+
     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
     /// previously focused element that can still receive focus, making it a suitable target
     /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
@@ -3387,8 +3474,42 @@ impl Window {
             return;
         }
 
-        if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
-            self.focus(&handle, cx)
+        let from = self.tabs_from(|place| &place.before);
+        if let Some(handle) = self.rendered_frame.tab_stops.next(from.as_ref()) {
+            self.focus(&handle, cx);
+            self.reveal(handle.id, cx);
+        }
+    }
+
+    /// What Tab goes on from: what is focused, or was until it was blurred; or, where that has gone, the nearest of what
+    /// was on that side of it, as a browser goes on from where it was.
+    fn tabs_from(&self, side: impl Fn(&TabPlace) -> &Vec<FocusId>) -> Option<FocusId> {
+        let here = |id: &FocusId| self.rendered_frame.tab_stops.contains(*id);
+        let gone = self.tab_place.as_ref().map(|place| side(place));
+        (self.focus.filter(here))
+            .or_else(|| self.tabbed_at.filter(here))
+            .or_else(|| gone?.iter().copied().find(here))
+    }
+
+    /// Scrolls what is around the element of a focus handle until it shows.
+    fn reveal(&mut self, id: FocusId, cx: &mut App) {
+        let Some((mut bounds, areas)) = self.rendered_frame.tab_stops.place_of(id) else {
+            return;
+        };
+        for area in areas {
+            bounds.origin += area.reveal(bounds, self, cx);
+        }
+    }
+
+    /// Keeps the place Tab goes on from as the element there leaves the frame just drawn, before it takes the last one's
+    /// place.
+    fn keep_tab_place(&mut self) {
+        let stands = |id: &FocusId| self.next_frame.tab_stops.contains(*id);
+        if let Some(focused) = self.focus.filter(stands) {
+            (self.tabbed_at, self.tab_place) = (Some(focused), None);
+        } else if let Some(gone) = self.tabbed_at.filter(|at| !stands(at)) {
+            self.tabbed_at = None;
+            self.tab_place = self.rendered_frame.tab_stops.around(gone);
         }
     }
 
@@ -3398,8 +3519,10 @@ impl Window {
             return;
         }
 
-        if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
-            self.focus(&handle, cx)
+        let from = self.tabs_from(|place| &place.after);
+        if let Some(handle) = self.rendered_frame.tab_stops.prev(from.as_ref()) {
+            self.focus(&handle, cx);
+            self.reveal(handle.id, cx);
         }
     }
 
@@ -3700,6 +3823,7 @@ impl Window {
             took(Took::Press {
                 event,
                 press,
+                on: self.pressed_on,
                 lasted: at.elapsed(),
             });
         }
@@ -3718,6 +3842,7 @@ impl Window {
         };
         if event != "pointerup" {
             self.pressed = self.pressed.wrapping_add(1).max(1);
+            self.pressed_on = None;
         }
         self.presses.push((Instant::now(), event, self.pressed));
         // Once it is handled and what it changed has said so: a press that leaves nothing to draw took that long.
@@ -3726,6 +3851,11 @@ impl Window {
                 window.presses_took();
             }
         });
+    }
+
+    /// The press being handled is on what has this role, unless something in it said so first.
+    pub(crate) fn press_is_on(&mut self, role: Option<accesskit::Role>) {
+        self.pressed_on = self.pressed_on.or(role);
     }
 
     /// How many frames it has shown since it was opened, whether its views were drawn for them or the scene alone moved.
@@ -3749,11 +3879,11 @@ impl Window {
         let painted = PaintedLoop {
             motion: motion.clone(),
             bounds: Bounds::from_corners(
-                self.paint_scale.map_point(bounds.origin),
-                self.paint_scale.map_point(bounds.bottom_right()),
+                self.drawn_scale().map_point(bounds.origin),
+                self.drawn_scale().map_point(bounds.bottom_right()),
             )
             .scale(scale_factor),
-            origin: self.paint_scale.map_point(origin).scale(scale_factor),
+            origin: self.drawn_scale().map_point(origin).scale(scale_factor),
             scale: scale_factor * zoom,
             mask: self.snapped_content_mask().bounds,
         };
@@ -4772,6 +4902,7 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.keep_tab_place();
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -5009,7 +5140,10 @@ impl Window {
         } else if let Some(active_drag) = cx.active_drag.take() {
             let mut element = active_drag.view.clone().into_any_element();
             let offset = self.mouse_position() - active_drag.cursor_offset;
-            element.prepaint_as_root(offset, AvailableSpace::min_size(), self, cx);
+            // A picture of what is dragged: what is dropped is dropped on what it is over.
+            self.with_pointer_events(Some(false), |window| {
+                element.prepaint_as_root(offset, AvailableSpace::min_size(), window, cx);
+            });
             active_drag_element = Some(element);
             cx.active_drag = Some(active_drag);
         } else {
@@ -5309,6 +5443,16 @@ impl Window {
                 .iter()
                 .cloned(),
         );
+        self.next_frame.hitbox_places.extend(
+            self.rendered_frame.hitbox_places[range.start.hitboxes_index..range.end.hitboxes_index]
+                .iter()
+                .map(|place| HitboxPlace {
+                    // What isn't in one of those kept with it is in what these stand in now.
+                    within: (place.within.and_then(|at| at.checked_sub(was)))
+                        .map_or(self.hitbox_within, |at| Some(at + now)),
+                    ..*place
+                }),
+        );
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -5496,7 +5640,7 @@ impl Window {
             // element shrinks with it. Prepaint keeps them in element space, where elements
             // cull their children and hitboxes are tested.
             if !self.paint_scale.is_identity() && self.invalidator.is_painting() {
-                mask.bounds = self.paint_scale.map_bounds(mask.bounds);
+                mask.bounds = self.drawn_scale().map_bounds(mask.bounds);
             }
             let mask = mask.intersect(&self.content_mask());
             self.content_mask_stack.push(mask);
@@ -5550,7 +5694,7 @@ impl Window {
         let rounding = Rounding {
             bounds: match self.paint_scale.is_identity() {
                 true => self.snap_bounds(bounds),
-                false => (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor()),
+                false => self.painted_bounds(bounds),
             },
             corner_radii: radii.map(|radius| ScaledPixels(f32::from(*radius) * scale)),
         };
@@ -5583,6 +5727,44 @@ impl Window {
         result
     }
 
+    /// Draws what `f` scales or moves as it is painted ([`Self::with_paint_scale`]) from the whole device pixel
+    /// nearest `corner`, the top left of the box that is, as Chromium puts an element with a `transform` on one
+    /// before it transforms it (`PaintPropertyTreeBuilder`'s paint offset translation). Where the box is, and
+    /// where it is pressed, stay as [`Self::paint_scale`] says; within one already scaled nothing changes.
+    pub fn with_paint_corner<R>(
+        &mut self,
+        corner: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.paint_shift;
+        if self.paint_scale.is_identity() {
+            let scale_factor = self.scale_factor();
+            let whole = corner.map(|c| {
+                px(snap_to_pixel(round_to_layout_unit(c.0 * scale_factor)) / scale_factor)
+            });
+            self.paint_shift = Some(whole - corner);
+        }
+        let result = f(self);
+        self.paint_shift = previous;
+        result
+    }
+
+    /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
+    /// on a whole pixel before it is scaled, whatever is transformed round it.
+    pub fn with_paint_zoom<R>(
+        &mut self,
+        zoom: f32,
+        origin: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let shift = self.painted_shift();
+        let (previous, scale) = (self.paint_shift.take(), self.paint_scale);
+        self.paint_scale.offset += shift;
+        let result = self.with_paint_scale(zoom, origin, f);
+        (self.paint_shift, self.paint_scale) = (previous, scale);
+        result
+    }
+
     /// Turns what `f` paints a quarter turn clockwise about `pivot` (in the current element
     /// space), so what would read rightwards reads downwards, as a line of CSS's
     /// `writing-mode: vertical-rl` is its horizontal line turned: boxes with their corners,
@@ -5600,7 +5782,7 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint();
         // Under a scale set outside it, the turn is about where the scale draws the pivot.
-        let pivot = self.paint_scale.map_point(pivot);
+        let pivot = self.drawn_scale().map_point(pivot);
         let turn = TransformationMatrix::quarter_turn(pivot.scale(self.scale_factor()));
         let outer = self.next_frame.scene.turn;
         self.next_frame.scene.turn = Some(outer.map_or(turn, |outer| outer.compose(turn)));
@@ -5661,7 +5843,7 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint();
         let drawn = self
-            .paint_scale
+            .drawn_scale()
             .map_bounds(bounds)
             .scale(self.scale_factor());
         let (start, length) = match down {
@@ -5703,7 +5885,7 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint();
         let drawn = self
-            .paint_scale
+            .drawn_scale()
             .map_bounds(bounds)
             .scale(self.scale_factor());
         let stops = stops
@@ -5739,7 +5921,10 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        let pivot = self.paint_scale.map_point(pivot).scale(self.scale_factor());
+        let pivot = self
+            .drawn_scale()
+            .map_point(pivot)
+            .scale(self.scale_factor());
         let about = TransformationMatrix::unit()
             .translate(pivot)
             .rotate(angle)
@@ -5752,16 +5937,45 @@ impl Window {
     }
 
     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
-    /// paints ([`Self::snap_bounds`]), unless they're scaled, when they're drawn where the
-    /// scale puts them, edges antialiased, as Chromium draws a transformed layer.
+    /// paints ([`Self::snap_bounds`]), and, where they're scaled, then drawn where the scale
+    /// puts them, edges antialiased, as Chromium draws a transformed layer.
     #[inline]
     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         if self.paint_scale.is_identity() {
             self.snap_bounds(bounds)
         } else {
-            self.paint_scale
-                .map_bounds(bounds)
+            let whole = 1. / self.scale_factor();
+            let Some(shift) = self.paint_shift else {
+                return (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor());
+            };
+            let shifted = Bounds::new(bounds.origin + shift, bounds.size);
+            let snapped = self.snap_bounds(shifted).map(|length| px(length.0 * whole));
+            let snapped = Bounds::new(snapped.origin - shift, snapped.size);
+            self.drawn_scale()
+                .map_bounds(snapped)
                 .scale(self.scale_factor())
+        }
+    }
+
+    /// How far what is painted now is put from where it is laid out, for the corner of what is scaled round it to be on
+    /// a whole pixel ([`Self::with_paint_corner`]): what is rounded to a pixel is rounded from there.
+    pub(crate) fn painted_shift(&self) -> Point<Pixels> {
+        match self.paint_scale.is_identity() {
+            true => Point::default(),
+            false => self.paint_shift.unwrap_or_default(),
+        }
+    }
+
+    /// The scale as what is painted is drawn by it: its [`Self::paint_scale`], from the whole
+    /// pixel its corner is put on.
+    #[inline]
+    fn drawn_scale(&self) -> PaintScale {
+        match self.paint_scale.is_identity() {
+            true => self.paint_scale,
+            false => PaintScale {
+                offset: self.paint_scale.offset + self.painted_shift(),
+                ..self.paint_scale
+            },
         }
     }
 
@@ -5903,6 +6117,7 @@ impl Window {
         let result = f(self);
         if result.is_err() {
             self.next_frame.hitboxes.truncate(index.hitboxes_index);
+            self.next_frame.hitbox_places.truncate(index.hitboxes_index);
             self.next_frame
                 .stacked_hitboxes
                 .marks
@@ -6303,8 +6518,9 @@ impl Window {
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
-                // Leave room for the tail of the blur.
-                bounds: shape_bounds.dilate(blur_radius * 3.),
+                // Room for the tail of the blur, and every pixel it covers part of: one whose middle is past the
+                // edge isn't drawn by what ends there, so a ring half a pixel wider had it on two sides only.
+                bounds: every_pixel_of(shape_bounds.dilate(blur_radius * 3.)),
                 content_mask,
                 corner_radii: element_corner_radii,
                 color: shadow.color.opacity(opacity),
@@ -6472,7 +6688,41 @@ impl Window {
             border_style: quad.border_style,
             rounding: Rounding::default(),
         };
+        let quad = match self.cut_to_a_fraction(&quad) {
+            Some(cut) => cut,
+            None => quad,
+        };
         self.insert_quad(quad);
+    }
+
+    /// A box of one colour and no border whose edges are between pixels, as a scale leaves them, drawn over every
+    /// pixel it touches and cut to itself: a pixel it covers part of is that much of its colour, as Skia fills a
+    /// box a transform draws. Drawn itself, a pixel it covers half of is its colour whole, and one it covers less
+    /// of has none.
+    fn cut_to_a_fraction(&self, quad: &Quad) -> Option<Quad> {
+        let bounds = quad.bounds;
+        let between = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
+            .into_iter()
+            .any(|edge| (edge.0 - edge.0.round()).abs() > 1. / 256.);
+        if self.paint_scale.is_identity()
+            || !between
+            || quad.border_widths != Edges::default()
+            || quad.background.as_solid().is_none()
+            || self.next_frame.scene.moves_or_turns()
+        {
+            return None;
+        }
+        // One with no round corner cuts nothing.
+        let least = ScaledPixels(1. / 256.);
+        Some(Quad {
+            bounds: every_pixel_of(bounds),
+            corner_radii: Corners::default(),
+            rounding: Rounding {
+                bounds,
+                corner_radii: quad.corner_radii.map(|radius| (*radius).max(least)),
+            },
+            ..quad.clone()
+        })
     }
 
     fn insert_quad(&mut self, quad: Quad) {
@@ -6593,7 +6843,7 @@ impl Window {
         style: &UnderlineStyle,
     ) {
         self.invalidator.debug_assert_paint();
-        let scale = self.paint_scale;
+        let scale = self.drawn_scale();
         let style = &UnderlineStyle {
             thickness: style.thickness * scale.scale,
             ..*style
@@ -6614,7 +6864,7 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let origin = self.paint_scale.map_point(origin);
+        let origin = self.drawn_scale().map_point(origin);
         let width = width * self.paint_scale.scale;
         let style = &StrikethroughStyle {
             thickness: style.thickness * self.paint_scale.scale,
@@ -6661,7 +6911,7 @@ impl Window {
         let scale_factor = self.scale_factor();
         // A scaled glyph is rasterized at the size the scale makes it, at the point it moves
         // to: its layout stays the unscaled line's, as Chromium keeps a transformed line's.
-        let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
+        let glyph_origin = self.drawn_scale().map_point(origin).scale(scale_factor);
         let font_size = self.painted_font_size(font_size);
 
         // Where Skia puts a glyph Chromium draws: to the nearest of its subpixel positions,
@@ -6766,7 +7016,7 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
+        let glyph_origin = self.drawn_scale().map_point(origin).scale(scale_factor);
         let font_size = self.painted_font_size(font_size);
         let integer_origin = glyph_origin.map(|c| ScaledPixels((c.0 + 0.5).floor()));
         let params = RenderGlyphParams {
@@ -7327,7 +7577,52 @@ impl Window {
             paint_scale: self.paint_scale,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
+        self.next_frame.hitbox_places.push(HitboxPlace {
+            within: self.hitbox_within,
+            passes: !self.pointer_events,
+            scrolls: false,
+        });
         hitbox
+    }
+
+    /// `hitbox`, just inserted, is that of what scrolls: the wheel over it is for nothing behind it.
+    pub(crate) fn hitbox_scrolls(&mut self, hitbox: &Hitbox) {
+        let at = (self.next_frame.hitboxes.iter()).rposition(|inserted| inserted.id == hitbox.id);
+        if let Some(at) = at {
+            self.next_frame.hitbox_places[at].scrolls = true;
+        }
+    }
+
+    /// What `f` prepaints stands in `hitbox`, which is hit wherever one of those in it is that is hit as a box of CSS
+    /// ([`HitboxBehavior::Box`]). An element does so of its own children; one made by hand that keeps a hitbox of its own
+    /// around a child does it itself.
+    pub fn within_hitbox<R>(
+        &mut self,
+        hitbox: Option<&Hitbox>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let at = hitbox.and_then(|hitbox| {
+            (self.next_frame.hitboxes.iter()).rposition(|inserted| inserted.id == hitbox.id)
+        });
+        let previous = self.hitbox_within;
+        self.hitbox_within = at.or(previous);
+        let result = f(self);
+        self.hitbox_within = previous;
+        result
+    }
+
+    /// Whether what `f` prepaints hears the pointer, as CSS's `pointer-events` says it: what doesn't lets it through to
+    /// what is behind, unless what is in it says it does. `None` leaves it as it is around `f`.
+    pub fn with_pointer_events<R>(
+        &mut self,
+        hears: Option<bool>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.pointer_events;
+        self.pointer_events = hears.unwrap_or(previous);
+        let result = f(self);
+        self.pointer_events = previous;
+        result
     }
 
     /// Set a hitbox which will act as a control area of the platform window.
@@ -10035,6 +10330,15 @@ fn spread_radius(radius: Pixels, spread: Pixels) -> Pixels {
     radius + spread * (1. + short.powi(3))
 }
 
+/// The whole pixels `bounds` covers any of.
+fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+    let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
+    Bounds::from_corners(
+        bounds.origin.map(|edge| whole(edge, f32::floor)),
+        bounds.bottom_right().map(|edge| whole(edge, f32::ceil)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -10048,8 +10352,10 @@ mod tests {
 
     use smallvec::SmallVec;
 
-    use super::Took;
+    use super::{FocusId, Took};
+    use crate::elements::ScrollHandle;
     use crate::executor::TaskExt as _;
+    use crate::window::WindowHandle;
     use crate::{
         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
@@ -10063,6 +10369,227 @@ mod tests {
         WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
         prelude::FluentBuilder as _, px, size,
     };
+
+    /// What was pressed, hovered or scrolled, by name.
+    type Heard = Rc<RefCell<Vec<&'static str>>>;
+
+    /// A box that says it is pressed and scrolled at.
+    fn hears(name: &'static str, heard: &Heard) -> crate::Stateful<crate::Div> {
+        let (pressed, scrolled) = (heard.clone(), heard.clone());
+        div()
+            .id(name)
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                pressed.borrow_mut().push(name)
+            })
+            .on_scroll_wheel(move |_, _, _| scrolled.borrow_mut().push(name))
+    }
+
+    struct Drawn(Rc<dyn Fn(&mut Window, &mut crate::App) -> crate::AnyElement>);
+
+    impl Render for Drawn {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            (self.0)(window, cx)
+        }
+    }
+
+    fn drawn<E: IntoElement>(
+        cx: &mut TestAppContext,
+        draw: impl Fn(&mut Window, &mut crate::App) -> E + 'static,
+    ) -> &mut crate::VisualTestContext {
+        let (_, cx) = cx.add_window_view(|_, _| {
+            Drawn(Rc::new(move |window, cx| {
+                draw(window, cx).into_any_element()
+            }))
+        });
+        cx.simulate_resize(size(px(200.), px(200.)));
+        cx
+    }
+
+    /// What hears a press at `at`, and then the wheel there.
+    fn heard_at(
+        at: Point<Pixels>,
+        heard: &Heard,
+        cx: &mut crate::VisualTestContext,
+    ) -> [Vec<&'static str>; 2] {
+        cx.simulate_mouse_move(at, None, crate::Modifiers::none());
+        cx.simulate_click(at, crate::Modifiers::none());
+        let pressed = heard.take();
+        cx.simulate_event(crate::ScrollEvent {
+            position: at,
+            delta: crate::ScrollDelta::Pixels(point(px(0.), px(-1.))),
+            ..Default::default()
+        });
+        [pressed, heard.take()]
+    }
+
+    #[gpui::test]
+    fn a_box_over_another_hears_the_pointer_and_what_it_stands_in_does(cx: &mut TestAppContext) {
+        let heard = Heard::default();
+        let cx = drawn(cx, {
+            let heard = heard.clone();
+            move |_, _| {
+                hears("page", &heard)
+                    .pointer_box(false)
+                    .size_full()
+                    .child(
+                        hears("card", &heard)
+                            .pointer_box(false)
+                            .absolute()
+                            .size(px(100.)),
+                    )
+                    // It does nothing of its own, and what is in it lies past its edge.
+                    .child(
+                        hears("strip", &heard)
+                            .pointer_box(false)
+                            .absolute()
+                            .size(px(20.))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .pointer_box(true)
+                                    .left(px(40.))
+                                    .size(px(20.)),
+                            ),
+                    )
+            }
+        });
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        let both = |names: &[&'static str]| [names.to_vec(), names.to_vec()];
+        assert_eq!(heard_at(at(50., 50.), &heard, cx), both(&["card", "page"]));
+        assert_eq!(heard_at(at(10., 10.), &heard, cx), both(&["strip", "page"]));
+        assert_eq!(heard_at(at(50., 10.), &heard, cx), both(&["strip", "page"]));
+        assert_eq!(heard_at(at(150., 150.), &heard, cx), both(&["page"]));
+    }
+
+    #[gpui::test]
+    fn the_wheel_over_a_box_is_for_what_scrolls_around_it_or_behind(cx: &mut TestAppContext) {
+        let heard = Heard::default();
+        let (page, thread) = (crate::ScrollHandle::new(), crate::ScrollHandle::new());
+        let cx = drawn(cx, {
+            let (heard, page, thread) = (heard.clone(), page.clone(), thread.clone());
+            move |_, _| {
+                let scroller = |handle: &crate::ScrollHandle, name: &'static str| {
+                    (hears(name, &heard)
+                        .pointer_box(false)
+                        .absolute()
+                        .size_full())
+                    .overflow_y_scroll()
+                    .track_scroll(handle)
+                    .child(div().h(px(1000.)))
+                };
+                div()
+                    .size_full()
+                    .child(scroller(&page, "page"))
+                    .child(scroller(&thread, "thread"))
+                    .child(
+                        hears("pill", &heard)
+                            .pointer_box(true)
+                            .absolute()
+                            .size(px(50.)),
+                    )
+            }
+        });
+        let at = point(px(10.), px(10.));
+        // Pressed, it is pressed alone; the wheel over it is the thread's, and not that of the page behind the thread.
+        assert_eq!(
+            heard_at(at, &heard, cx),
+            [vec!["pill"], vec!["pill", "thread"]]
+        );
+        assert_eq!((thread.offset().y, page.offset().y), (px(-1.), px(0.)));
+        // Scrolled to its end, the thread keeps it all the same.
+        cx.simulate_event(crate::ScrollEvent {
+            position: at,
+            delta: crate::ScrollDelta::Pixels(point(px(0.), px(-9000.))),
+            ..Default::default()
+        });
+        heard.take();
+        assert_eq!(heard_at(at, &heard, cx)[1], ["pill", "thread"]);
+        assert_eq!(page.offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    fn a_box_the_pointer_goes_through_lets_it_to_what_is_behind(cx: &mut TestAppContext) {
+        let heard = Heard::default();
+        let cx = drawn(cx, {
+            let heard = heard.clone();
+            move |_, _| {
+                div()
+                    .size_full()
+                    .child(
+                        hears("card", &heard)
+                            .pointer_box(false)
+                            .absolute()
+                            .size_full(),
+                    )
+                    .child(
+                        hears("veil", &heard)
+                            .pointer_box(true)
+                            .pointer_events(false)
+                            .absolute()
+                            .size_full()
+                            // An element that isn't hit as a box goes the same way.
+                            .child(hears("in", &heard).size(px(50.)))
+                            .child(
+                                hears("button", &heard)
+                                    .pointer_box(false)
+                                    .pointer_events(true)
+                                    .size(px(50.)),
+                            ),
+                    )
+                    .child(
+                        hears("unseen", &heard)
+                            .pointer_box(true)
+                            .invisible()
+                            .absolute()
+                            .size_full(),
+                    )
+            }
+        });
+        let at = |y: f32| point(px(10.), px(y));
+        assert_eq!(heard_at(at(10.), &heard, cx)[0], ["card"]);
+        assert_eq!(heard_at(at(60.), &heard, cx)[0], ["button", "veil"]);
+        assert_eq!(heard_at(at(150.), &heard, cx)[0], ["card"]);
+    }
+
+    #[gpui::test]
+    fn a_view_drawn_again_as_it_was_stands_in_what_it_is_in_now(cx: &mut TestAppContext) {
+        let (heard, before) = (Heard::default(), Rc::new(Cell::new(0)));
+        let view = cx.new({
+            let heard = heard.clone();
+            |_| {
+                Drawn(Rc::new(move |_, _| {
+                    (hears("row", &heard).pointer_box(false).size_full())
+                        .child(hears("button", &heard).pointer_box(false).size_full())
+                        .into_any_element()
+                }))
+            }
+        });
+        let cx = drawn(cx, {
+            let (heard, before) = (heard.clone(), before.clone());
+            move |_, _| {
+                div()
+                    .size_full()
+                    .children((0..before.get()).map(|_| div().absolute().pointer_box(true)))
+                    .child(
+                        hears("page", &heard).pointer_box(false).size_full().child(
+                            crate::AnyView::from(view.clone())
+                                .cached(crate::StyleRefinement::default().size_full()),
+                        ),
+                    )
+            }
+        });
+        for count in [0, 3, 1] {
+            before.set(count);
+            cx.update(|window, cx| {
+                cx.notify(window.root::<Drawn>().flatten().unwrap().entity_id())
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                heard_at(point(px(10.), px(10.)), &heard, cx)[0],
+                ["button", "row", "page"]
+            );
+        }
+    }
 
     /// What is as wide as its room was measured to be the frame before, as a container query is.
     struct Measured {
@@ -11435,6 +11962,123 @@ mod tests {
         );
     }
 
+    /// Rows to tab through, in a box that shows a few of them.
+    struct Rows {
+        rows: Vec<(usize, FocusHandle)>,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("rows")
+                .h(px(100.))
+                .w(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(
+                    self.rows
+                        .iter()
+                        .map(|(at, focus)| div().id(*at).h(px(40.)).flex_none().track_focus(focus)),
+                )
+        }
+    }
+
+    fn rows(cx: &mut TestAppContext) -> (WindowHandle<Rows>, Vec<FocusHandle>, ScrollHandle) {
+        let scroll = ScrollHandle::new();
+        let window = cx.add_window({
+            let scroll = scroll.clone();
+            |_, cx| Rows {
+                rows: (0..10)
+                    .map(|at| (at, cx.focus_handle().tab_stop(true)))
+                    .collect(),
+                scroll,
+            }
+        });
+        let handles = cx
+            .update_window(window.into(), |rows, _, cx| {
+                let rows = rows.downcast::<Rows>().unwrap();
+                rows.read(cx)
+                    .rows
+                    .iter()
+                    .map(|(_, one)| one.clone())
+                    .collect()
+            })
+            .unwrap();
+        cx.run_until_parked();
+        (window, handles, scroll)
+    }
+
+    fn tab(window: WindowHandle<Rows>, back: bool, cx: &mut TestAppContext) -> Option<FocusId> {
+        cx.update_window(window.into(), |_, window, cx| {
+            match back {
+                false => window.focus_next(cx),
+                true => window.focus_prev(cx),
+            }
+            window.focused(cx).map(|focus| focus.id)
+        })
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn tab_goes_on_from_where_what_was_focused_went(cx: &mut TestAppContext) {
+        let (window, handles, _) = rows(cx);
+        let take_out = |at: &[usize], cx: &mut TestAppContext| {
+            window
+                .update(cx, |rows, _, cx| {
+                    rows.rows.retain(|(row, _)| !at.contains(row));
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        for _ in 0..4 {
+            tab(window, false, cx);
+        }
+        take_out(&[3], cx);
+        // Those around it go too before the key: it is still between those left.
+        take_out(&[2, 4], cx);
+        assert_eq!(tab(window, false, cx), Some(handles[5].id));
+        take_out(&[5], cx);
+        assert_eq!(tab(window, true, cx), Some(handles[1].id));
+        // Blurred, it goes on from there too; and with nothing to go on from, from the start.
+        cx.update_window(window.into(), |_, window, cx| window.blur(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(tab(window, false, cx), Some(handles[6].id));
+    }
+
+    #[gpui::test]
+    fn tab_scrolls_what_it_reaches_into_view(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_scrollbars(Some(crate::Scrollbars {
+                look: Some(crate::ScrollbarLook::Hidden),
+                size: crate::ScrollbarSize::Thin,
+                color: crate::ScrollbarColor {
+                    thumb: crate::black(),
+                    track: crate::transparent_black(),
+                },
+            }));
+        });
+        let (window, _, scroll) = rows(cx);
+        let mut reach = |times: usize, back: bool| {
+            for _ in 0..times {
+                tab(window, back, cx);
+                cx.run_until_parked();
+            }
+            -f32::from(scroll.offset().y)
+        };
+        // Two show whole, and a part of the third: it comes to the nearest edge.
+        assert_eq!(reach(2, false), 0.);
+        assert_eq!(reach(1, false), 20.);
+        // One out of view comes to the middle, and nothing goes past the end.
+        assert_eq!(reach(1, false), 90.);
+        assert_eq!(reach(6, false), 300.);
+        // From the last to the first.
+        assert_eq!(reach(1, false), 0.);
+        assert_eq!(reach(1, true), 300.);
+    }
+
     /// A view that takes a while over each press on it, and changes for those that say so.
     struct Slow {
         changes: Rc<Cell<bool>>,
@@ -11451,6 +12095,59 @@ mod tests {
                     }
                 }),
             )
+        }
+    }
+
+    /// A button in an item, each heard for its clicks.
+    struct InItem;
+
+    impl Render for InItem {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let item = div().id("item").role(accesskit::Role::ListItem);
+            let button = div().id("button").role(accesskit::Role::Button);
+            item.size_full()
+                .on_click(|_, _, _| {})
+                .child(button.size(px(20.)).on_click(|_, _, _| {}))
+        }
+    }
+
+    #[gpui::test]
+    fn says_what_a_press_was_on_by_the_role_of_the_innermost_that_hears_it(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| InItem);
+        let test_window = cx.test_window(window.into());
+        let heard: Rc<RefCell<Vec<Option<accesskit::Role>>>> = Rc::default();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.active.set(true);
+            window.draw(cx).clear(cx);
+            window.present();
+            let heard = heard.clone();
+            window.on_took(move |took| {
+                if let Took::Press { on, .. } = took {
+                    heard.borrow_mut().push(on);
+                }
+            });
+        })
+        .unwrap();
+        for (at, on) in [
+            (5., accesskit::Role::Button),
+            (60., accesskit::Role::ListItem),
+        ] {
+            let down = PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(at), px(at)),
+                click_count: 1,
+                ..Default::default()
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(down, cx)
+            })
+            .unwrap();
+            while heard.borrow().is_empty() {
+                assert!(test_window.simulate_scheduled_frame());
+            }
+            assert_eq!(std::mem::take(&mut *heard.borrow_mut()), [Some(on)]);
         }
     }
 
@@ -11494,6 +12191,7 @@ mod tests {
             event: "pointerdown",
             press: 1,
             lasted,
+            ..
         } = frames[0]
         else {
             panic!("{frames:?}");
@@ -12652,6 +13350,70 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// A ring of a fraction of a pixel (`box-shadow: 0 0 0 3.5px`) is drawn over the half pixels at all its sides.
+    #[gpui::test]
+    fn test_a_shadow_is_drawn_over_every_pixel_it_touches(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            let bounds = Bounds::new(point(px(10.), px(20.)), size(px(18.), px(18.)));
+            let shadow = crate::BoxShadow::new(px(0.), px(0.), crate::red()).spread_radius(px(3.5));
+            window.next_frame.scene.clear();
+            window.paint_drop_shadows(bounds, Default::default(), &[shadow]);
+            let shadow = &window.next_frame.scene.shadows[0];
+            let (drawn, shape) = (shadow.bounds, shadow.shape_bounds);
+            assert_eq!(drawn.right().0, shape.right().0.ceil());
+            assert_eq!(drawn.bottom().0, shape.bottom().0.ceil());
+            assert_eq!(drawn.left().0, shape.left().0.floor());
+            assert_eq!(drawn.top().0, shape.top().0.floor());
+        });
+    }
+
+    /// A box with a `transform: scale()` is put on the whole pixel nearest its corner, snapped there, and scaled from
+    /// there. The edges are Chromium's, read off how much of its edge pixels it covers.
+    #[gpui::test]
+    fn test_a_scaled_box_is_scaled_from_a_whole_pixel(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                if window.scale_factor() != 1. {
+                    return;
+                }
+                for (at, wide, scale, edges) in [
+                    ((10.6, 20.5), (28.3, 28.), 0.5, (18.075, 28., 32.075, 42.)),
+                    ((10.4, 20.4), (28.5, 28.), 0.5, (17.125, 27., 31.625, 41.)),
+                    ((10.6, 20.6), (40., 40.), 0.97, (11.6, 21.6, 50.4, 60.4)),
+                ] {
+                    let bounds =
+                        Bounds::new(point(px(at.0), px(at.1)), size(px(wide.0), px(wide.1)));
+                    window.next_frame.scene.clear();
+                    window.with_paint_corner(bounds.origin, |window| {
+                        window.with_paint_scale(scale, bounds.center(), |window| {
+                            window.paint_quad(crate::fill(bounds, crate::black()));
+                        })
+                    });
+                    // Drawn over every pixel it touches, and cut to where it is.
+                    let quad = &window.next_frame.scene.quads[0];
+                    let drawn = quad.rounding.bounds;
+                    assert_eq!(quad.bounds.left().0, drawn.left().0.floor());
+                    assert_eq!(quad.bounds.bottom().0, drawn.bottom().0.ceil());
+                    let (left, top, right, bottom) = edges;
+                    for (drawn, chromium) in [
+                        (drawn.left(), left),
+                        (drawn.top(), top),
+                        (drawn.right(), right),
+                        (drawn.bottom(), bottom),
+                    ] {
+                        assert!(
+                            (drawn.0 - chromium).abs() < 0.02,
+                            "{drawn:?}, not {chromium}"
+                        );
+                    }
+                }
+            }))
+        });
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
     }
 
     #[gpui::test]
