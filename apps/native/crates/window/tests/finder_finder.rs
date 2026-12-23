@@ -18,6 +18,7 @@ use althar_window::features::finder::finder::{
     FinderFrom, FinderModel, FinderOpen, Opens, Row, Shown,
 };
 use althar_window::features::finder::reveal_search::{reveal_search, take_for};
+use althar_window::features::finder::worker::Ranker;
 use althar_window::navigation::{At, Place};
 use althar_window::shared::composer::drafts::{Drafts, draft_key};
 use althar_window::state::Saved;
@@ -140,6 +141,7 @@ fn open_with(
             dictation: false,
             borrowed: Borrowed::default(),
             now: Rc::new(|| 1_790_000_000_000.0),
+            ranker: Ranker::Here,
             drafts: drafts.clone(),
         },
         &opened.scope,

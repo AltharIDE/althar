@@ -10,9 +10,8 @@
 //! its files. From them it makes the entries ([`entries_for`], [`with_task_actions`]), ranks them for the words, and lists
 //! what it ranked.
 //!
-//! **Ranking** is a task spawned on the model's scope, one query at a time, the latest winning ([`ranked`]): the renderer
-//! ranks in a worker, off the thread that answers the person; here it runs on the scope's executor, and moves off the
-//! drawing thread once the scope can run work there. The last results stay while the next are ranked, but not the empty
+//! **Ranking** is a task spawned on the model's scope, one query at a time, the latest winning ([`ranked`]), and done off
+//! the thread that answers the person, as the renderer's worker does it ([`worker`](super::worker)). The last results stay while the next are ranked, but not the empty
 //! box's, and `pending` says the shown results are not yet for what is asked, so Enter, or →, waits for them.
 //!
 //! **What Enter opens** is plain data ([`Opens`]): where the window goes, or what it does of its own (copy, open a file in
@@ -30,6 +29,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use althar_client::reads::keys;
 use althar_client::reads::{Again, Heard, Watch};
@@ -48,9 +48,10 @@ use super::matching::{Part, fold, words_of};
 use super::model::{
     Act, Ask, Command, Context, ContextProject, Entry, Go, IconName, Kind, Scope as EntryScope,
     Stand, Use, actions_here, asks_something, kind_named, needs_you, question_words, recent,
-    search, title_parts,
+    title_parts,
 };
 use super::ranked::{Answer, Given, Requested, given, key_of, pending, query_of, shown};
+use super::worker::{Job, Ranker};
 use crate::model::{Scope, Task};
 use crate::navigation::{At, Place, ProjectSearch};
 use crate::shared::composer::drafts::{Drafts, draft_key};
@@ -317,6 +318,8 @@ pub struct FinderOpen {
     pub borrowed: Borrowed,
     /// The clock the entries say how long ago by, in milliseconds since the epoch.
     pub now: Rc<dyn Fn() -> f64>,
+    /// Where it ranks.
+    pub ranker: Ranker,
     pub drafts: Drafts,
 }
 
@@ -525,7 +528,7 @@ struct Core {
     files: Option<Watch<GetSearchFilesSuccess>>,
     /// What the entries were last made of, by the reads' own pointers.
     made_of: Vec<usize>,
-    entries: Rc<Vec<Entry>>,
+    entries: Arc<Vec<Entry>>,
     context: Context,
     given: Given,
     requested: Requested,
@@ -689,7 +692,7 @@ fn is_page(go: &Go) -> bool {
     )
 }
 
-fn hit_of(found: super::model::Found<'_>) -> Hit {
+pub(super) fn hit_of(found: super::model::Found<'_>) -> Hit {
     Hit {
         entry: found.entry.clone(),
         score: found.score,
@@ -758,7 +761,7 @@ impl FinderModel {
             files_thread: None,
             files: None,
             made_of: Vec::new(),
-            entries: Rc::new(Vec::new()),
+            entries: Arc::new(Vec::new()),
             context: Context::default(),
             given: Given::nothing(),
             requested: Requested::default(),
@@ -1334,7 +1337,7 @@ impl Inner {
             );
             let entries = self.hydrated(with_task_actions(entries, drilled.as_deref()));
             core.given = given(&core.given, &entries);
-            core.entries = Rc::new(entries);
+            core.entries = Arc::new(entries);
         }
         // What is ranked, for the words and where they are narrowed.
         let ask = Self::ask_of(&core);
@@ -1343,16 +1346,16 @@ impl Inner {
             let query = Self::query(&core);
             core.requested = core.requested.next(&key, &query, core.given.version);
             let id = core.requested.id;
-            let entries = core.entries.clone();
-            let context = core.context.clone();
-            let now = (self.open.now)();
+            let ranked = self.open.ranker.rank(Job {
+                entries: core.entries.clone(),
+                query,
+                context: core.context.clone(),
+                ask,
+                now: (self.open.now)(),
+            });
             let weak = Rc::downgrade(self);
             core.rank = Some(self.scope.spawn(async move {
-                futures_lite::future::yield_now().await;
-                let results: Vec<Hit> = search(&entries, &query, &context, &ask, now)
-                    .into_iter()
-                    .map(hit_of)
-                    .collect();
+                let results = ranked.await;
                 let Some(inner) = weak.upgrade() else {
                     return;
                 };

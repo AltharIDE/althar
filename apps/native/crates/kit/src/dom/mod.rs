@@ -53,7 +53,7 @@ pub mod unsaid;
 pub mod virtual_thread;
 
 pub use controlled::Controlled;
-pub use focus_quietly::{Block, focus_quietly, reveal_in_scroller};
+pub use focus_quietly::{Block, Scroller, focus_quietly, reveal_in_scroller};
 pub use in_front::InFront;
 pub use on_screen::{OnScreen, on_screen, shows};
 pub use refocus::refocus;
