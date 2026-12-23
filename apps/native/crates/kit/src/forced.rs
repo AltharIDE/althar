@@ -23,7 +23,11 @@
 //! or, for a control of the kit, `Pointer::read(id, focus, forced, …)` ([`crate::control`]), whose `hovered`, `held`
 //! and `focus_visible` are the pointer's and the keyboard's or the forced ones.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    rc::Rc,
+};
 
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -171,6 +175,21 @@ pub(crate) fn any() -> bool {
 pub(crate) fn on(kept: u64) -> Forced {
     let forcers = FORCERS.with(|forcers| forcers.borrow().clone());
     (forcers.iter()).fold(Forced::NONE, |forced, forcer| forced.or(forcer.on(kept)))
+}
+
+/// What `id` is from one frame to the next, as [`on`] knows an element by it.
+pub(crate) fn kept(id: &ElementId) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// What is forced on the control `id` as the element it is drawn as, for what of its look its component works out.
+pub(crate) fn on_control(id: &ElementId) -> Forced {
+    match any() {
+        true => on(kept(id)),
+        false => Forced::NONE,
+    }
 }
 
 /// What is forced on the part being made, as what forces states around it picks it: nothing, outside the gallery.

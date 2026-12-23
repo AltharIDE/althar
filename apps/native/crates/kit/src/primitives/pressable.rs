@@ -63,15 +63,16 @@ impl Pressable {
     /// The button's root, and where the pointer and the keyboard have it.
     pub fn build(self, window: &mut Window, cx: &mut App) -> (Stateful<Div>, Pointer) {
         let id = self.id;
+        let forced = self.forced.or(crate::forced::on_control(&id));
         let disabled = self.disabled;
         let slot = self.slot;
         let focus = slot
             .focus
             .or(self.focus)
             .unwrap_or_else(|| focus_handle(&id, window, cx));
-        let mut pointer = Pointer::read(&id, &focus, self.forced, window, cx);
+        let mut pointer = Pointer::read(&id, &focus, forced, window, cx);
         // Chromium takes focus from a button as it's disabled: it shows no ring, though Tab goes on from it.
-        pointer.focus_visible &= !disabled || self.forced.focus_visible;
+        pointer.focus_visible &= !disabled || forced.focus_visible;
         let mut root = div()
             .id(id.clone())
             // A button with `aria-pressed` is a toggle button: AccessKit's button with its toggled state.
