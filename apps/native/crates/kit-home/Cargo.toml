@@ -23,7 +23,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 # Each porting group's modules while they are first written (crates/kit/PORTING.md, "Rules"): its switch comes off
 # once its modules compile and pass clippy.
 [features]
-# What the app's test driver fixes: the idea drawn at random (`ideas::always_draw`). Never in a release.
+# What the app's test driver fixes: the idea drawn at random (`ALTHAR_FAKE_DRAW`). Never in a release.
 test-hooks = []
 wip-need = []
 wip-lists = []

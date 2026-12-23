@@ -445,7 +445,10 @@ export const ThreadSnapshot = Schema.Struct({
   earlier: Schema.Boolean,
   /** Its steps' reports, on this page or not, newest two hundred: its finished view is read from the lead's, its graph from all. */
   reports: ThreadItems,
-  /** Where the time went of each turn its page's items came in, that kept it; absent from a runtime before it. */
+  /**
+   * Where the time went of each turn its page's items came in, that kept it, or, read with no items (`limit: 0`), of its
+   * newest turns; absent from a runtime before it.
+   */
   turns: Schema.optional(Schema.Array(TurnTime)),
   /** Every task its lead started, oldest first, whatever page of its thread says so and however long ago they settled. */
   started: Schema.optional(
