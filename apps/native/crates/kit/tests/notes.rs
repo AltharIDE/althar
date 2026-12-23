@@ -156,6 +156,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/theme.rs", "Shown", Event),
     ("kit/src/theme.rs", "Theme", Event),
     ("window/src/features/browser/host.rs", "Host", Event),
+    ("window/src/features/canvases/model.rs", "SHOWN", Event),
     ("window/src/features/foot/view.rs", "Feet", Stays),
     (
         "window/src/features/workspaces/behind_view.rs",
