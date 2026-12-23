@@ -89,6 +89,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
         "LEFT",
         Event,
     ),
+    ("window/src/features/canvases/model.rs", "SHOWN", Event),
     ("window/src/features/canvases/opening.rs", "ASKED", Event),
     (
         "window/src/features/canvases/opening.rs",
