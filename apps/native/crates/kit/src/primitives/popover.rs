@@ -26,8 +26,8 @@ use crate::{
     primitives::overlay::{
         Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnEscapeKeyDown,
         OnInteractOutside, OnOpenChange, Opener, Opening, Outside, Placement, Placing, Trigger,
-        WithOverlay, after_frame, close_layer, current_layer, focus_first, follow, loop_tab,
-        opener,
+        WithOverlay, after_frame, close_layer, current_layer, focus_first, follow, give_focus_back,
+        loop_tab, opener,
     },
     text::Typed,
     theme::colour,
@@ -383,7 +383,9 @@ impl RenderOnce for Popover {
             }
             if !moved && wanted {
                 let trigger = trigger_focus.clone();
-                after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+                after_frame(window, cx, move |window, cx| {
+                    give_focus_back(&trigger, window, cx);
+                });
             }
         }
         let (anchor, placed, hovered, pressed) = {

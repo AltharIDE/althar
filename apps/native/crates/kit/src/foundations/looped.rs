@@ -173,6 +173,11 @@ impl Element for Flipped {
                 ..LoopPose::default()
             });
             let motion = motion.every(self.every);
+            // Before the scene moves it, or where it can't, the first alone shows.
+            let motion = match at {
+                0 => motion,
+                _ => motion.hidden_at_rest(),
+            };
             window.paint_looped(&motion, bounds, bounds.center(), |window| {
                 picture.draw(bounds, window, cx)
             });

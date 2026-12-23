@@ -74,9 +74,12 @@ pub(crate) fn after(by: Duration, cx: &mut VisualTestContext) {
     frame(cx);
 }
 
-/// A press at `at`, down and up, and the frame after it.
+/// The pointer to `at`, as it always comes to what it presses, with what shows as it is there; then a press, down and up,
+/// and the frame after it.
 #[allow(dead_code)]
 pub(crate) fn click(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    frame(cx);
     cx.simulate_click(at, Modifiers::none());
     frame(cx);
 }

@@ -166,7 +166,7 @@ impl RenderOnce for ConnectCard {
         let walk = window.use_keyed_state((self.id.clone(), "walk"), cx, |_, _| Walk::default());
         let step = Some((self.title.clone(), self.pager.map(|pager| pager.at)));
         if walk.read(cx).step != step {
-            let lost = window.focused(cx).is_none();
+            let lost = !window.focus_stands();
             let heading = title_focus.clone();
             walk.update(cx, |walk, cx| {
                 walk.step = step;

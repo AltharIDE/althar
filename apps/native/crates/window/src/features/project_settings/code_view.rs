@@ -285,6 +285,7 @@ pub fn artifacts(
         Select::new("artifacts-place-choice", places, value.map(Into::into))
             .label(t.saved_in)
             .placeholder(t.unset)
+            .searchable(true)
             .width(240.)
             .on_change(move |value, _, _| placing.set(&Change::Place(value.to_string()), &all))
             .into_any_element()

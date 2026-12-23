@@ -617,13 +617,15 @@ impl Element for Anchored {
         within(self.layer.as_ref(), || {
             window.with_paint_scale(scale, origin, |window| {
                 // What the overlay covers is its own: the page under it takes no pointer.
-                if !self.inert {
-                    window.insert_hitbox(placed.rect.bounds(), HitboxBehavior::BlockMouse);
-                }
+                let covered = (!self.inert).then(|| {
+                    window.insert_hitbox(placed.rect.bounds(), HitboxBehavior::BlockMouse)
+                });
                 // Nor does what is in it, shutting: masked away as it says where it is pressed, it is still painted whole.
                 let mask = self.inert.then(ContentMask::default);
-                window.with_content_mask(mask, |window| {
-                    window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                window.within_hitbox(covered.as_ref(), |window| {
+                    window.with_content_mask(mask, |window| {
+                        window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                    })
                 })
             })
         });
@@ -840,7 +842,7 @@ impl Element for Trigger {
         if let Some(around) = &self.around {
             window.set_focus_handle(around, cx);
         }
-        self.child.prepaint(window, cx);
+        window.within_hitbox(Some(&hitbox), |window| self.child.prepaint(window, cx));
         hitbox
     }
 
@@ -1400,6 +1402,8 @@ struct Open {
     close: Rc<RefCell<Option<OnClose>>>,
     /// It only says more of what is under it, as a tooltip does.
     tip: bool,
+    /// It keeps focus in it while it is open, as a modal dialog does: its content.
+    trap: Option<WeakFocusHandle>,
 }
 
 /// What shuts a layer's overlay, for a part inside it that shuts it (`PopoverClose`).
@@ -1539,6 +1543,7 @@ impl Layer {
             on_escape: Rc::new(RefCell::new(on_escape)),
             close: Rc::new(RefCell::new(None)),
             tip: false,
+            trap: None,
         });
         Layer {
             id: layers.next,
@@ -1559,6 +1564,16 @@ impl Layer {
                 .find(|open| open.id == self.id)
         {
             open.tip = true;
+        }
+    }
+
+    /// It keeps focus in `content` while it is open, as a modal dialog does ([`give_focus_back`]).
+    pub fn traps_focus(&self, content: &FocusHandle, cx: &mut App) {
+        if cx.has_global::<Layers>()
+            && let Some(open) =
+                (cx.global_mut::<Layers>().open.iter_mut()).find(|open| open.id == self.id)
+        {
+            open.trap = Some(content.downgrade());
         }
     }
 
@@ -1624,6 +1639,20 @@ impl Layer {
     /// Its box as last drawn, for a layer drawn without [`Anchored`] to say where it is.
     pub fn set_bounds(&self, bounds: Bounds<Pixels>) {
         self.bounds.set(Some(bounds));
+    }
+}
+
+/// Gives focus back to `to` as what it opened has gone, unless a modal dialog opened meanwhile and `to` is outside it: a
+/// menu whose item opened the dialog leaves after the dialog took focus, and Radix's own dialog takes it back.
+pub fn give_focus_back(to: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let trap = cx.try_global::<Layers>().and_then(|layers| {
+        (layers.open.iter().rev())
+            .filter(|open| open.window == id && open.alive.strong_count() > 0)
+            .find_map(|open| open.trap.as_ref()?.upgrade())
+    });
+    if trap.is_none_or(|content| content.contains(to, window)) {
+        to.focus(window, cx);
     }
 }
 
@@ -1725,40 +1754,8 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
 }
 
 thread_local! {
-    /// The content of each modal dialog that opened, in order, in its window.
-    static MODALS: RefCell<Vec<(WindowId, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
     /// The content of each popover and menu drawn, and what opens it.
     static OPENERS: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// A modal dialog opened: focus stays in `content` while it shows ([`keep_tab`]).
-pub(super) fn modal_opened(content: &FocusHandle, window: &Window, cx: &mut App) {
-    super::tabbing::hear(cx);
-    let id = window.window_handle().window_id();
-    MODALS.with_borrow_mut(|modals| {
-        modals.retain(|(_, modal)| modal.upgrade().is_some_and(|modal| modal != *content));
-        modals.push((id, content.downgrade()));
-    });
-}
-
-/// Tab where what had the focus is gone, as a button is that made way for what it asked for: with a modal dialog
-/// open it goes to the dialog's first stop, where Radix's `FocusScope` puts the focus back, never to the page behind.
-/// Whether it took the key.
-pub(super) fn keep_tab(back: bool, window: &mut Window, cx: &mut App) -> bool {
-    let id = window.window_handle().window_id();
-    let modal = MODALS.with_borrow(|modals| {
-        (modals.iter().rev())
-            .filter(|(on, _)| *on == id)
-            .filter_map(|(_, modal)| modal.upgrade())
-            .find(|modal| modal.is_rendered(window))
-    });
-    let lost = !window
-        .focused(cx)
-        .is_some_and(|focus| focus.is_rendered(window));
-    match modal {
-        Some(modal) if lost => loop_tab(&modal, back, window, cx),
-        _ => false,
-    }
 }
 
 /// `opener` opens the popover or the menu `content` is of.

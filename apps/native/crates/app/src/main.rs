@@ -48,6 +48,7 @@ mod pictures;
 mod places;
 mod previews;
 mod prompts;
+mod quiet;
 mod quitting;
 mod save_picture;
 #[cfg(target_os = "linux")]
@@ -309,6 +310,7 @@ fn main() {
         // Asked before anything else, as a Mac says it in the event being heard now.
         let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
         watch_lag(services.log().clone(), cx);
+        quiet::start(cx);
         gpui_kit::base::init(cx);
         // A field's caret rests, showing, once nothing was typed for ten seconds, as GTK's does: each blink draws the window.
         let blink = gpui_kit::base::input::CursorBlink::default();
