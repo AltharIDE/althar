@@ -3500,8 +3500,27 @@ impl ClipboardItem {
             entries: vec![ClipboardEntry::String(ClipboardString {
                 text,
                 metadata: Some(metadata),
+                html: None,
             })],
         }
+    }
+
+    /// Create a new ClipboardItem::String with the given text, and the same as HTML beside it, for
+    /// what is pasted into to keep its bold, links, lists and tables.
+    pub fn new_string_with_html(text: String, html: String) -> Self {
+        let mut string = ClipboardString::new(text);
+        string.html = Some(html).filter(|html| !html.is_empty());
+        Self {
+            entries: vec![ClipboardEntry::String(string)],
+        }
+    }
+
+    /// The HTML beside the text of its first string that has any.
+    pub fn html(&self) -> Option<&str> {
+        self.entries.iter().find_map(|entry| match entry {
+            ClipboardEntry::String(string) => string.html.as_deref(),
+            _ => None,
+        })
     }
 
     /// Create a new ClipboardItem::String with the given text and associated metadata
@@ -3526,7 +3545,7 @@ impl ClipboardItem {
         let mut answer = String::new();
 
         for entry in self.entries.iter() {
-            if let ClipboardEntry::String(ClipboardString { text, metadata: _ }) = entry {
+            if let ClipboardEntry::String(ClipboardString { text, .. }) = entry {
                 answer.push_str(text);
             }
         }
@@ -3872,6 +3891,9 @@ pub struct ClipboardString {
     pub text: String,
     /// Optional metadata associated with this clipboard string.
     pub metadata: Option<String>,
+    /// The same as HTML, a fragment in UTF-8, written beside the text. It is only written: what
+    /// another program copied is read as text.
+    pub html: Option<String>,
 }
 
 impl ClipboardString {
@@ -3880,6 +3902,7 @@ impl ClipboardString {
         Self {
             text,
             metadata: None,
+            html: None,
         }
     }
 
@@ -3924,6 +3947,7 @@ impl From<String> for ClipboardString {
         Self {
             text: value,
             metadata: None,
+            html: None,
         }
     }
 }
