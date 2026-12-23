@@ -3645,12 +3645,7 @@ impl Window {
 
     /// Moves focus to the next tab stop inside `container`, or, `backward`, the one before, going round from its last to its
     /// first. What is passed over on the way takes no focus, and isn't scrolled into view. Returns whether there was one.
-    pub fn focus_next_in(
-        &mut self,
-        container: &FocusHandle,
-        backward: bool,
-        cx: &mut App,
-    ) -> bool {
+    pub fn focus_next_in(&mut self, container: &FocusHandle, backward: bool, cx: &mut App) -> bool {
         if !self.focus_enabled {
             return false;
         }
@@ -7012,11 +7007,7 @@ impl Window {
             true => quad.bounds,
             false => Self::largest_border_interior(&quad),
         };
-        let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
-        let inside = Bounds::from_corners(
-            inside.origin.map(|edge| whole(edge, f32::ceil)),
-            inside.bottom_right().map(|edge| whole(edge, f32::floor)),
-        );
+        let inside = whole_pixels_in(inside);
         let (wide, tall) = (inside.size.width.0, inside.size.height.0);
         if wide <= 0. || tall <= 0. || wide * tall < WORTH_IT {
             self.next_frame.scene.insert_primitive(cut);
@@ -7096,17 +7087,23 @@ impl Window {
             return;
         }
 
-        let plain_border = quad.corner_radii == Corners::default()
+        // Edges a scale leaves between pixels cover part of those they fall in, which the quad's own shading works out.
+        let between = !self.paint_scale.is_identity() && every_pixel_of(quad.bounds) != quad.bounds;
+        let plain_border = !between
+            && quad.corner_radii == Corners::default()
             && quad.border_style == BorderStyle::Solid
             && (!has_background || quad.border_color.is_opaque());
 
         // Splitting off the interior leaves only the strips around it for the
         // border and corner shading.
-        let outer_bounds = quad.bounds;
-        let inner_bounds = if plain_border {
-            quad.bounds.extend(quad.border_widths.map(|width| -*width))
+        let (outer_bounds, inner_bounds) = if plain_border {
+            let inner = quad.bounds.extend(quad.border_widths.map(|width| -*width));
+            (quad.bounds, inner)
+        } else if between {
+            let inner = Self::largest_border_interior(&quad);
+            (every_pixel_of(quad.bounds), whole_pixels_in(inner))
         } else {
-            Self::largest_border_interior(&quad)
+            (quad.bounds, Self::largest_border_interior(&quad))
         };
 
         // A plain border's strips can be plain rectangles of the border color.
@@ -10682,6 +10679,15 @@ fn every_pixel_of(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
     )
 }
 
+/// `bounds` less the pixels it covers only part of.
+fn whole_pixels_in(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+    let whole = |edge: ScaledPixels, to: fn(f32) -> f32| ScaledPixels(to(edge.0));
+    Bounds::from_corners(
+        bounds.origin.map(|edge| whole(edge, f32::ceil)),
+        bounds.bottom_right().map(|edge| whole(edge, f32::floor)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -13777,6 +13783,42 @@ mod tests {
                             "{drawn:?}, not {chromium}"
                         );
                     }
+                }
+            }))
+        });
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+    }
+
+    /// Its parts, each cut to its own pixels, are together every pixel it touches, and none is drawn twice.
+    #[gpui::test]
+    fn test_a_scaled_border_is_drawn_on_every_pixel_it_touches(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                if window.scale_factor() != 1. {
+                    return;
+                }
+                for radius in [0., 6.] {
+                    let bounds = Bounds::new(point(px(10.), px(20.)), size(px(60.), px(50.)));
+                    window.next_frame.scene.clear();
+                    window.with_paint_scale(0.93, bounds.center(), |window| {
+                        let quad =
+                            crate::outline(bounds, crate::black(), crate::BorderStyle::Solid);
+                        window.paint_quad(quad.background(crate::white()).corner_radii(px(radius)));
+                    });
+                    let quads = &window.next_frame.scene.quads;
+                    let whole = super::every_pixel_of(quads[0].bounds);
+                    let mut drawn = 0;
+                    for (x, y) in (0..80).flat_map(|x| (0..80).map(move |y| (x, y))) {
+                        let middle = point(x as f32 + 0.5, y as f32 + 0.5).map(ScaledPixels);
+                        let parts = (quads.iter())
+                            .filter(|quad| quad.content_mask.bounds.contains(&middle))
+                            .count();
+                        assert_eq!(parts, usize::from(whole.contains(&middle)), "{x}, {y}");
+                        drawn += parts;
+                    }
+                    assert!(drawn > 0);
                 }
             }))
         });
