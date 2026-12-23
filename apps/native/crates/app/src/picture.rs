@@ -1,13 +1,12 @@
 //! What a window shows, as a picture: what a report of a problem goes with (`reports.ts`, `capturePage`). A Mac's renderer
-//! draws the frame again and reads it back; Windows and X11 are asked for the window's own pixels. None where the system
-//! gives none: Wayland gives an app no picture of its window without asking the person, and X11 with nothing compositing
-//! the screen would give what lies over the window with it, another app's words among it.
+//! and Linux's draw the frame again and read it back, whatever lies over the window and with or without a compositor;
+//! Windows is asked for the window's own pixels.
 
 use gpui_kit::{AnyWindowHandle, AsyncApp};
 use image::RgbaImage;
 
 /// What `window` shows now.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub async fn of(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage> {
     let taken = window.update(cx, |_, window, _| window.render_to_image());
     match taken.ok()? {
@@ -20,7 +19,7 @@ pub async fn of(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage>
 }
 
 /// What `window` shows now, asked of the system off the window's thread: it answers what the system asks it for this.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(windows)]
 pub async fn of(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage> {
     let handle = window.update(cx, |_, window, _| system::handle(window));
     let handle = handle.ok()??;
@@ -44,7 +43,7 @@ pub async fn on_screen(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<Rgb
     let handle = handle.ok()??;
     let taken = cx
         .background_executor()
-        .spawn(async move { system::pixels(handle, false) });
+        .spawn(async move { system::pixels(handle) });
     taken.await.ok().flatten()
 }
 
@@ -52,7 +51,7 @@ pub async fn on_screen(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<Rgb
 pub use of as on_screen;
 
 /// The system's pixels, blue first and a byte unused, as a picture's.
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(all(feature = "test-hooks", target_os = "linux"), windows, test))]
 fn picture(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<RgbaImage> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
@@ -61,7 +60,7 @@ fn picture(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<RgbaImage> {
     RgbaImage::from_raw(width, height, pixels)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "test-hooks", target_os = "linux"))]
 mod system {
     use gpui_kit::Window;
     use image::RgbaImage;
@@ -76,27 +75,12 @@ mod system {
         }
     }
 
-    pub fn picture(
-        window: u32,
-    ) -> Result<Option<RgbaImage>, Box<dyn std::error::Error + Send + Sync>> {
-        pixels(window, true)
-    }
-
-    /// The window's pixels; none where `composited_only` and nothing composites the screen.
+    /// The window's pixels, as the display has them.
     pub fn pixels(
         window: u32,
-        composited_only: bool,
     ) -> Result<Option<RgbaImage>, Box<dyn std::error::Error + Send + Sync>> {
-        let (connection, screen) = x11rb::connect(None)?;
-        let compositor = connection
-            .intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes())?
-            .reply()?
-            .atom;
-        let owner = connection.get_selection_owner(compositor)?.reply()?.owner;
-        // Each window has pixels of its own only where a compositor keeps them.
-        if (composited_only && owner == x11rb::NONE)
-            || connection.setup().image_byte_order != ImageOrder::LSB_FIRST
-        {
+        let (connection, _) = x11rb::connect(None)?;
+        if connection.setup().image_byte_order != ImageOrder::LSB_FIRST {
             return Ok(None);
         }
         let size = connection.get_geometry(window)?.reply()?;

@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use althar_kit::ActiveTheme as _;
 use althar_kit::theme::{Appearance, Theme};
 use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
+use althar_shell::places::heic;
 use althar_shell::preferences::{CookieKeep as KeptFor, LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
@@ -38,7 +39,7 @@ use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::tunnels::Way;
-use althar_web::viewer::Viewed;
+use althar_web::viewer::{Made, Viewed};
 use althar_web::web::Web;
 use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
@@ -1040,17 +1041,25 @@ impl PageHost for Opening {
         }
         let store = core.data.join("artifacts");
         let found = cx.background_executor().spawn(async move {
-            Some(match at {
-                FileAt::Path { name, path } => Viewed { name, at: path },
+            let (name, at) = match at {
+                FileAt::Path { name, path } => (name, path),
                 FileAt::Artifact { manifest, path } => {
                     let manifest = manifest_at(&store, &manifest)?;
                     let file = file_in(&manifest, &path)?;
-                    Viewed {
-                        name: name_of(&file.path).to_owned(),
-                        at: artifact_path(&store, &file.sha256),
-                    }
+                    (
+                        name_of(&file.path).to_owned(),
+                        artifact_path(&store, &file.sha256),
+                    )
                 }
-            })
+            };
+            let made = heic::is_photo(&name)
+                .then(|| heic::to_jpeg(&at))
+                .flatten()
+                .map(|jpeg| Made {
+                    at: jpeg.path(),
+                    kept: Arc::new(jpeg),
+                });
+            Some(Viewed { name, at, made })
         });
         let ready = cx
             .background_executor()

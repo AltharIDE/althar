@@ -35,7 +35,30 @@ pub struct Viewed {
     pub name: String,
     /// Where it is on this computer.
     pub at: PathBuf,
+    /// For a phone's photo, which Chromium draws none of: the JPEG made of it, kept while it is shown.
+    pub made: Option<Made>,
 }
+
+/// A JPEG made of a photo: where it is, held by whatever keeps it there.
+#[derive(Clone)]
+pub struct Made {
+    pub at: PathBuf,
+    pub kept: Arc<dyn std::any::Any + Send + Sync>,
+}
+
+impl std::fmt::Debug for Made {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Made").field("at", &self.at).finish()
+    }
+}
+
+impl PartialEq for Made {
+    fn eq(&self, other: &Made) -> bool {
+        self.at == other.at
+    }
+}
+
+impl Eq for Made {}
 
 /// How the app looks and reads now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,7 +219,10 @@ pub fn serve_viewer(bundle: &Path, viewed: &Viewed, url: &str, range: Option<&st
         .and_then(|path| path.split(['?', '#']).next())
         .and_then(decode_component);
     match path.as_deref() {
-        Some(FILE) => read(&viewed.at, range, &viewed.name, false),
+        Some(FILE) => match &viewed.made {
+            Some(made) => read(&made.at, range, "photo.jpg", false),
+            None => read(&viewed.at, range, &viewed.name, false),
+        },
         // A name in the bundle, never a way out of it.
         Some(path)
             if !path.is_empty()
@@ -276,7 +302,14 @@ mod tests {
         let at = folder.path().join("0a1b");
         std::fs::write(&at, "0123456789").unwrap();
         let name = "Q3 report.pdf".to_owned();
-        (folder, Viewed { name, at })
+        (
+            folder,
+            Viewed {
+                name,
+                at,
+                made: None,
+            },
+        )
     }
 
     fn header(answer: &Answered, name: &str) -> Option<String> {

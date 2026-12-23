@@ -411,6 +411,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     copied from. Patch 73 drew a frame that has a faded group into a texture as large as the window, and that to the
     window: 10 MB of the ten tasks' screen on Linux for good, as the allocator keeps what a view's fade took. A frame
     with a blur is still drawn so, since a blur samples what is under it; and a pipeline is made as it is first taken.
+80. **A window's picture on Linux** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_linux`). `Window::render_to_image`
+   was a Mac's and the tests' alone. On X11 and Wayland it draws the frame into a texture of its own and reads it
+   back (`WgpuRenderer::draw_to_pixels`), so a report's picture is of the window, never of what lies over it, and
+   needs no compositor.
 
 ### What the patches don't do yet
 
