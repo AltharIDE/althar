@@ -86,6 +86,9 @@ const STILL_LOOKS = 20
 /** How often a part that comes to rest out of sight is scrolled to again before it is pressed where it is. */
 const TRIES = 3
 
+/** How far inside what cuts it a part's middle is, in px, for a press there to be the part's. */
+const CLEAR = 2
+
 /** How many Tab stops `focus` walks before it gives up on reaching a part. */
 const STOPS = 80
 
@@ -419,12 +422,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return (past({ y: 0, height: now.height }) || (clip !== undefined && past(clip))) && box.width > 0 && box.height > 0
     }
 
-    /** Wheels over what the part is seen through, a part of its height at a time, until it shows whole. */
     const inView = (now: Tree, found: Found) => {
       const [box, view] = [boundsOf(found), seenThrough(now, found)]
-      const middle = view.y + view.height / 2
-      // One taller than what it is seen through is in view across its middle.
-      if (box.height > view.height) return box.y <= middle && box.y + box.height >= middle
+      // One cut, being taller than its list or only partly scrolled in, is in view once its middle is, clear of the cut.
+      const middle = box.y + box.height / 2
+      if (box.height > view.height) return middle >= view.y + CLEAR && middle <= view.y + view.height - CLEAR
       return box.y >= 0 && box.y + box.height <= now.height && middleShows(now, found)
     }
     /** Whether a part's middle, where it is pressed, is inside what it is seen through. */
@@ -433,6 +435,14 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const middle = box.y + box.height / 2
       return middle >= view.y && middle <= view.y + view.height
     }
+    /** How far a part is from being in view: what is cut off of it at one end, or its middle from its list's. */
+    const awayFrom = (box: Box, view: Box) => {
+      const [above, below] = [view.y - box.y, box.y + box.height - (view.y + view.height)]
+      if (below > 0 && above <= 0) return below
+      if (above > 0 && below <= 0) return -above
+      return box.y + box.height / 2 - (view.y + view.height / 2)
+    }
+    /** Wheels over what the part is seen through, a part of its height at a time, until it shows whole, or its middle does. */
     const toView = async (steps: ReadonlyArray<Step>) => {
       const by = performance.now() + budget.medium
       for (;;) {
@@ -441,9 +451,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         const view = seenThrough(now, found)
         if (visibleOf(found) && inView(now, found)) return
         if (performance.now() > by) throw new Error(`${described(steps)} didn’t scroll into view; ${shows(now)}`)
+        const cut = visibleOf(found) && box.height > view.height
         const middle = view.y + view.height / 2
-        const away = box.y + box.height / 2 - middle
-        await ask(`scroll ${box.x + box.width / 2} ${middle} 0 ${-Math.sign(away) * Math.min(Math.abs(away), view.height / 2)} pixels`)
+        const away = cut ? awayFrom(box, view) : box.y + box.height / 2 - middle
+        // A sliver of it in sight is no measure of its list: by its own height then.
+        const most = Math.max(view.height, cut ? box.height : 0) / 2
+        await ask(`scroll ${box.x + box.width / 2} ${middle} 0 ${-Math.sign(away) * Math.min(Math.abs(away), most)} pixels`)
       }
     }
 
