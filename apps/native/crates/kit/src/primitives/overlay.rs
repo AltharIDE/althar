@@ -1360,6 +1360,12 @@ impl Changer {
                 if pointed {
                     this.kept.update(cx, |kept, _| kept.pointed = true);
                 }
+                // Its owner may hold it shut and still want it open: told all the same, as the web's is.
+                if this.open == Some(next)
+                    && let Some(on) = &this.on_open_change
+                {
+                    on(next, window, cx);
+                }
                 this.change(next, window, cx);
             })
             .ok();
@@ -1917,7 +1923,12 @@ impl Element for Layered {
         window.set_focus_handle(&within, cx);
         let overlays = &mut cx.default_global::<Overlays>().0;
         let past = overlays.len().saturating_sub(OVERLAYS_KEPT);
-        overlays.drain(..past);
+        let mut at = 0;
+        // One open for long may be copied from frame to frame, and stands in each all the same.
+        overlays.retain(|overlay| {
+            at += 1;
+            at > past || overlay.is_rendered(window)
+        });
         overlays.push(within);
         crate::observe::in_layer(|| self.0.prepaint(window, cx));
     }

@@ -1073,7 +1073,7 @@ function CommandWords({
   const rest = value.slice(head + said)
   const ahead = state.words.trim() === '' ? state.command.takes : undefined
   return (
-    <div ref={ref} className={s.commandWords} aria-hidden="true">
+    <div ref={ref} dir="auto" className={s.commandWords} aria-hidden="true">
       <span className={s.commandName}>{command}</span>
       {rest}
       {ahead !== undefined && <span className={s.ahead}>{ahead}</span>}
