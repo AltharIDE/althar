@@ -3,6 +3,7 @@ import { app, autoUpdater as squirrel, BrowserWindow, dialog } from 'electron'
 import updater from 'electron-updater'
 
 import { answer } from '../ipc/ipc'
+import { runsHere } from './runsHere'
 import { checkFor, SETTLE, type UpdateGlance, type Updates, updating } from './updates'
 
 /*
@@ -46,6 +47,8 @@ export const startUpdates = (
   // Squirrel puts a downloaded update in place at once, and it installs as Althar quits.
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
+  const { isUpdateSupported } = autoUpdater
+  autoUpdater.isUpdateSupported = async (info) => runsHere(info) && (await isUpdateSupported(info))
   const feed = testFeed(process.env.ALTHAR_UPDATE_FEED)
   if (feed !== null) autoUpdater.setFeedURL({ provider: 'generic', url: feed })
 
