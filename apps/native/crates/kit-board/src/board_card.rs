@@ -31,7 +31,11 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::{BOARD, Open, Shape, card, card_title};
+use crate::{
+    BOARD, Open, Shape,
+    card::{Moves, moving_card},
+    card_title,
+};
 
 static STYLES: Module = Module::new("board/BoardCard/BoardCard.module.css");
 
@@ -324,7 +328,16 @@ impl RenderOnce for BoardCard {
             true => text.local(&own).into(),
             false => own,
         };
-        let shell = card(&id, Shape::Card, props.current, self.on_open.clone())
+        let moves = self.moves.clone().map(|key| {
+            let (gone, card) = (ElementId::from((id.clone(), "gone")), props.clone());
+            Moves {
+                key,
+                copy: Some(Rc::new(move |_, _| {
+                    BoardCard::new(gone.clone(), card.clone()).into_any_element()
+                })),
+            }
+        });
+        let shell = moving_card(&id, Shape::Card, props.current, self.on_open.clone(), moves)
             .class(&STYLES, "card")
             .maybe_class(&STYLES, status_class(status))
             .when_some(self.moves, |card, key| card.attr("data-move", key))

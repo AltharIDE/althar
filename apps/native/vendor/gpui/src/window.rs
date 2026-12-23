@@ -1651,6 +1651,12 @@ pub struct Window {
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
     /// How many frames it has shown.
     presented: usize,
+    /// Who hears how long each frame and each press took ([`Window::on_took`]).
+    took: Option<Rc<dyn Fn(Took)>>,
+    /// The presses whose frame hasn't shown yet: when each came, by which event, and which press it was part of.
+    presses: SmallVec<[(Instant, &'static str, u32); 4]>,
+    /// How many presses began.
+    pressed: u32,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -1681,6 +1687,23 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
     pub(crate) a11y: A11y,
+}
+
+/// How long a frame or a press took, as [`Window::on_took`] hears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// A frame, from when it was asked for until it was handed to the system.
+    Frame(Duration),
+    /// A press, from when it came until the frame it changed was handed to the system, or until it was handled where it
+    /// changed nothing.
+    Press {
+        /// The event: `pointerdown`, `pointerup` or `keydown`.
+        event: &'static str,
+        /// Which press it is part of: a button's going down and coming up are one.
+        press: u32,
+        /// How long it took.
+        lasted: Duration,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2574,6 +2597,7 @@ impl Window {
                     return;
                 }
 
+                let frame_began = Instant::now();
                 let pending_next_frame_callbacks = next_frame_callbacks.take();
                 if !pending_next_frame_callbacks.is_empty() {
                     handle
@@ -2613,6 +2637,7 @@ impl Window {
                                 window.advance_scene_animations(cx);
                                 window.present();
                                 arena_clear_needed.clear(cx);
+                                window.frame_took(frame_began);
                             })
                             .with_context(|| {
                                 format!(
@@ -3033,6 +3058,9 @@ impl Window {
             needs_present,
             scene_animation_interval,
             presented: 0,
+            took: None,
+            presses: SmallVec::new(),
+            pressed: 0,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3644,6 +3672,56 @@ impl Window {
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
 
+    /// Hears how long each frame drawn and each press takes from now on, in place of who heard before: on the thread that
+    /// draws, so what hears it only keeps it.
+    pub fn on_took(&mut self, hears: impl Fn(Took) + 'static) {
+        self.took = Some(Rc::new(hears));
+    }
+
+    /// A frame was drawn and handed to the system.
+    fn frame_took(&self, began: Instant) {
+        if let Some(took) = &self.took {
+            took(Took::Frame(began.elapsed()));
+        }
+    }
+
+    /// Each press that waited to show has: what it changed was handed to the system, or it changed nothing.
+    fn presses_took(&mut self) {
+        let Some(took) = self.took.clone() else {
+            return;
+        };
+        for (at, event, press) in self.presses.drain(..) {
+            took(Took::Press {
+                event,
+                press,
+                lasted: at.elapsed(),
+            });
+        }
+    }
+
+    /// A press came, where who hears of it is there.
+    fn press_came(&mut self, event: &PlatformInput, cx: &mut App) {
+        if self.took.is_none() {
+            return;
+        }
+        let event = match event {
+            PlatformInput::MouseDown(_) => "pointerdown",
+            PlatformInput::MouseUp(_) => "pointerup",
+            PlatformInput::KeyDown(_) => "keydown",
+            _ => return,
+        };
+        if event != "pointerup" {
+            self.pressed = self.pressed.wrapping_add(1).max(1);
+        }
+        self.presses.push((Instant::now(), event, self.pressed));
+        // Once it is handled and what it changed has said so: a press that leaves nothing to draw took that long.
+        self.defer(cx, |window, _| {
+            if !window.invalidator.is_dirty() && !window.needs_present.get() {
+                window.presses_took();
+            }
+        });
+    }
+
     /// How many frames it has shown since it was opened, whether its views were drawn for them or the scene alone moved.
     pub fn frames_presented(&self) -> usize {
         self.presented
@@ -3908,6 +3986,12 @@ impl Window {
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);
+    }
+
+    /// Whether the window is put away, on the Dock, the taskbar or in the window manager's list, and so covers nothing.
+    /// Always `false` on Wayland, which never says.
+    pub fn is_minimized(&self) -> bool {
+        self.platform_window.is_minimized()
     }
 
     /// Returns whether or not the window is currently fullscreen
@@ -4790,6 +4874,7 @@ impl Window {
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
+        self.presses_took();
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -7558,6 +7643,7 @@ impl Window {
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
+        self.press_came(&event, cx);
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
@@ -9943,6 +10029,7 @@ mod tests {
 
     use smallvec::SmallVec;
 
+    use super::Took;
     use crate::executor::TaskExt as _;
     use crate::{
         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
@@ -11283,6 +11370,85 @@ mod tests {
         assert!(
             test_window.frame_scheduled(),
             "a rendered scene awaiting presentation must wake the render loop"
+        );
+    }
+
+    /// A view that takes a while over each press on it, and changes for those that say so.
+    struct Slow {
+        changes: Rc<Cell<bool>>,
+    }
+
+    impl Render for Slow {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|slow, _, _, cx| {
+                    std::thread::sleep(Duration::from_millis(20));
+                    if slow.changes.get() {
+                        cx.notify();
+                    }
+                }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn says_how_long_a_press_took_with_the_frame_it_changed_and_at_once_where_it_changed_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let changes = Rc::new(Cell::new(true));
+        let window = cx.add_window({
+            let changes = changes.clone();
+            |_, _| Slow { changes }
+        });
+        let test_window = cx.test_window(window.into());
+        let heard: Rc<RefCell<Vec<Took>>> = Rc::default();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.active.set(true);
+            window.draw(cx).clear(cx);
+            window.present();
+            let heard = heard.clone();
+            window.on_took(move |took| heard.borrow_mut().push(took));
+        })
+        .unwrap();
+        let press = |cx: &mut TestAppContext| {
+            let down = PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(5.), px(5.)),
+                click_count: 1,
+                ..Default::default()
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(down, cx);
+            })
+            .unwrap();
+        };
+        press(cx);
+        assert!(heard.borrow().is_empty(), "its frame hasn't shown");
+        // Drawn already, as a test's windows are at the end of each update, and shown with this frame.
+        assert!(test_window.simulate_scheduled_frame());
+        let frames = std::mem::take(&mut *heard.borrow_mut());
+        let Took::Press {
+            event: "pointerdown",
+            press: 1,
+            lasted,
+        } = frames[0]
+        else {
+            panic!("{frames:?}");
+        };
+        assert!(lasted >= Duration::from_millis(20));
+        test_window.simulate_frame_request(RequestFrameOptions {
+            force_render: true,
+            ..Default::default()
+        });
+        let frames = std::mem::take(&mut *heard.borrow_mut());
+        assert!(matches!(frames[..], [Took::Frame(_)]), "{frames:?}");
+        changes.set(false);
+        press(cx);
+        let said = std::mem::take(&mut *heard.borrow_mut());
+        assert!(
+            matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted >= Duration::from_millis(20)),
+            "{said:?}"
         );
     }
 
