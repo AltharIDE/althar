@@ -4,8 +4,8 @@ use sum_tree::Bias;
 
 use crate::input::{
     InputBaseState, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight,
-    MoveToEnd, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveUp, RopeExt as _,
-    cursor::CursorSelection,
+    MoveToEnd, MoveToEndOfLine, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveToStartOfLine,
+    MoveUp, RopeExt as _, cursor::CursorSelection,
 };
 
 /// Whether plain Up on the first visual row and Down on the last go to the start
@@ -321,13 +321,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// The paragraph direction comes from the first strongly directional
     /// character on the caret's line (Unicode bidi rules P2 and P3), so a line
     /// of numbers, dates or Latin words keeps the logical meaning even in a
-    /// right-to-left layout. Deciding per line rather than per run keeps a
+    /// right-to-left layout, and one in Arabic is mirrored in any, as an editor
+    /// with `dir="auto"` is in a browser. Deciding per line rather than per run keeps a
     /// repeated arrow moving across a run boundary instead of bouncing back.
     /// Source code stays left to right in any layout direction.
-    pub(super) fn arrows_mirrored(&self, cx: &App) -> bool {
-        crate::LayoutDirection::global(cx).is_rtl()
-            && !self.is_code_editor()
-            && self.line_is_rtl_at(self.active_selection().cursor_offset())
+    pub(super) fn arrows_mirrored(&self, _: &App) -> bool {
+        !self.is_code_editor() && self.line_is_rtl_at(self.active_selection().cursor_offset())
     }
 
     /// Whether the line containing `offset` is a right-to-left paragraph.
@@ -484,6 +483,50 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let offset = s.end_of_line_at(sel.cursor_offset(), s.line_end_affinity_for(sel));
                 // The caret belongs at the end of the visual row it is on.
                 (offset, s.preferred_column_for(offset), true)
+            },
+            Some(MoveDirection::Down),
+            window,
+            cx,
+        );
+    }
+
+    /// macOS's `moveToBeginningOfParagraph:`, past the rows a line is wrapped to.
+    pub(super) fn start_of_paragraph(
+        &mut self,
+        _: &MoveToStartOfLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_code_editor() || self.is_single_line() {
+            return self.home(&MoveHome, window, cx);
+        }
+        self.move_all_cursors(
+            |s, sel| {
+                let row = s.text.offset_to_point(sel.cursor_offset()).row;
+                let offset = s.text.line_start_offset(row);
+                (offset, s.preferred_column_for(offset), false)
+            },
+            Some(MoveDirection::Up),
+            window,
+            cx,
+        );
+    }
+
+    /// macOS's `moveToEndOfParagraph:`.
+    pub(super) fn end_of_paragraph(
+        &mut self,
+        _: &MoveToEndOfLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_code_editor() || self.is_single_line() {
+            return self.end(&MoveEnd, window, cx);
+        }
+        self.move_all_cursors(
+            |s, sel| {
+                let row = s.text.offset_to_point(sel.cursor_offset()).row;
+                let offset = s.text.line_end_offset(row);
+                (offset, s.preferred_column_for(offset), false)
             },
             Some(MoveDirection::Down),
             window,

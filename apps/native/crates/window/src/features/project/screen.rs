@@ -48,6 +48,7 @@ use crate::model::Scope;
 use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
+use crate::shared::code::view::steps;
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::models::browser::Browsing;
 use crate::shared::thread::workbench_view::Over;
@@ -634,6 +635,14 @@ impl ProjectScreen {
                 return false;
             };
             talk.update(cx, |talk, cx| talk.toggle_search(cx));
+            return true;
+        }
+        // ⌥↓ and ⌥↑: the next and the last of the code the conversation names.
+        if let Some(forward) = steps(keystroke)
+            && let Some(talk) = self.talk.clone().filter(|_| shown_of(self.room).talk)
+            && !taken(window, cx)
+        {
+            talk.update(cx, |talk, cx| talk.step(forward, cx));
             return true;
         }
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
