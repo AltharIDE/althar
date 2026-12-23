@@ -72,11 +72,13 @@ use crate::features::team::ChangesTeam;
 use crate::model::moved;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
+use crate::shared::cards::run_of::RanAt;
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::EditorKept;
 use crate::shared::code::view::{CodeBeside, Steps, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
-use crate::shared::composer::chips_view::comment_chips;
+use crate::shared::composer::chips_view::{Reopens, comment_chips};
+use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, aside_command_of, commands_of, compact_command_of, coordinator_goal_of,
     interrupt_command_of, model_command_of, press_of,
@@ -315,6 +317,12 @@ impl TalkScreen {
                     repositories,
                     compacting: Rc::new(Compacting::new(&own)),
                     browsing: Browsing::new(&workspace, &saved, &own),
+                    shows: {
+                        let me = me.clone();
+                        Rc::new(move |open, cx| {
+                            let _ = me.update(cx, |this, cx| this.open_canvas(open, cx));
+                        })
+                    },
                     opens: {
                         let me = me.clone();
                         Rc::new(move |url, cx| {
@@ -971,7 +979,11 @@ impl TalkScreen {
     fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
         let model = self.model.clone();
         let again = Box::new(move |run: PageRun, _: &mut App| {
-            model.run_project(run.opened.runnable_id.as_deref());
+            model.run_again(&RanAt {
+                task_id: run.opened.task_id.clone(),
+                runnable_id: run.opened.runnable_id.clone(),
+                ..RanAt::default()
+            });
         });
         self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, again, cx));
     }
@@ -1060,7 +1072,7 @@ impl TalkScreen {
                 })
                 .detach();
             }
-            ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
+            ThreadAct::RunAgain(ran) => model.run_again(&ran),
             ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
             ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             // A review's findings and comments on lines are a task's.
@@ -1703,12 +1715,32 @@ pub struct TalkComposer {
     browsing: Browsing,
     /// Opens a run's address beside the conversation.
     opens: OnAddress,
+    /// Shows a canvas beside the conversation.
+    shows: Rc<dyn Fn(OpenCanvas, &mut App)>,
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
     _hears: Hears,
 }
 
 impl TalkComposer {
+    /// What a comment's chip opens: the canvas it is on, on its version, or the page, where it was pointed at.
+    fn reopens(&self) -> Reopens {
+        let head = self.model.head();
+        let page = reopens(head.map(|head| head.project.id.clone()).unwrap_or_default());
+        let shows = self.shows.clone();
+        Rc::new(move |comment, window, cx| {
+            let CommentOn::Canvas(spot) = &comment.on else {
+                return page(comment, window, cx);
+            };
+            let open = OpenCanvas {
+                canvas_id: spot.canvas_id.clone(),
+                version: Some(spot.version as u32),
+                follow: false,
+            };
+            shows(open, cx);
+        })
+    }
+
     /// Puts a prompt about a failed run in it, unsent, with the end of what it printed.
     pub fn help(&self, run: &Fix, output: Option<String>) {
         let busy = (self.model.head())
@@ -2175,12 +2207,7 @@ impl Render for TalkComposer {
             .comments(comment_chips(
                 &model.composing().comments,
                 &draft,
-                &reopens(
-                    model
-                        .head()
-                        .map(|head| head.project.id.clone())
-                        .unwrap_or_default(),
-                ),
+                &self.reopens(),
             ))
             .commands(match new {
                 true => Vec::new(),

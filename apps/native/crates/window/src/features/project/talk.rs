@@ -19,9 +19,10 @@ use serde_json::{Value, json};
 
 use super::drafting_card::Drafting;
 use super::plan_card::Plans;
-use super::room::{ProjectRoom, RunRef};
+use super::room::ProjectRoom;
 use crate::data::models::{Models, Watching};
 use crate::model::{Scope, State};
+use crate::shared::cards::run_of::RanAt;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
 use crate::shared::composer::drafts::draft_key;
 use crate::shared::composer::steers::Steers;
@@ -561,11 +562,8 @@ impl TalkModel {
     }
 
     /// Runs one of the project's runnables, its card in this thread.
-    pub fn run_project(&self, runnable_id: Option<&str>) {
-        self.conversation.go(self
-            .plans
-            .room()
-            .run_project(None, runnable_id, &RunRef::default()));
+    pub fn run_again(&self, ran: &RanAt) {
+        self.conversation.go(self.plans.room().run_again(ran));
     }
 
     /// The tasks the coordinator is drafting in it now.

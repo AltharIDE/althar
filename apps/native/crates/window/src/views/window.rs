@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
+use althar_client::{HERE, NotMoved, Standing, Stop, Workspace, Workspaces};
 use althar_contract::ProjectSummary;
 use althar_kit::css::El;
 use althar_kit::foundations::keys::{command_down, primary_down};
@@ -64,6 +64,7 @@ use crate::features::start::workspace_view::WorkspaceStart;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::features::tabs::link_drafts::Links;
 use crate::features::tabs::looks::Looks;
+use crate::features::tabs::warm::Warm;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
@@ -124,6 +125,17 @@ pub enum Screen {
     Page(Entity<PageTabScreen>),
     /// Althar's own page: what's new, and what's coming next.
     News(Entity<NewsScreen>),
+}
+
+/// Reads a thread's items ahead: held until read, then let go, the store keeping them.
+fn items_ahead(workspace: Rc<Workspace>, thread_id: &str) -> BoxedLocal<()> {
+    let key = CollectionKey::items(thread_id.to_owned());
+    let hold = workspace.synced().hold(key.clone());
+    async move {
+        hold.await;
+        workspace.synced().release(&key);
+    }
+    .boxed_local()
 }
 
 impl Screen {
@@ -278,6 +290,8 @@ pub struct WindowView {
     started: Instant,
     /// Once the first screen shows as itself: what the window says then, once.
     first_screen: Option<Then>,
+    /// The open tabs of its own workspace, kept warm.
+    warm: Option<Warm>,
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
@@ -369,6 +383,7 @@ impl WindowView {
             workspaces_problem: None,
             started: cx.background_executor().now(),
             first_screen: None,
+            warm: None,
             looking: None,
             hearing,
             parked: false,
@@ -722,8 +737,13 @@ impl WindowView {
                 }
             }
             Going::Rests(place) => self.rests(Reach::Pointer, place, cx),
+            Going::Left(place) => {
+                if let Some(key) = key_of(&place) {
+                    self.pointer.leave(&key);
+                }
+            }
             Going::Pressed(place) => self.pressed(place, cx),
-            Going::Focused(place) => self.rests(Reach::Focus, Some(place), cx),
+            Going::Focused(place) => self.rests(Reach::Focus, place, cx),
             Going::FocusLeft(place) => {
                 if let Some(key) = key_of(&place) {
                     self.focus.leave(&key);
@@ -851,15 +871,26 @@ impl WindowView {
         }
     }
 
+    /// The key of the screen a task's thread opens. None of a project's own conversation, which opens as its project, nor
+    /// before the projects are read, when which it is can't be told.
+    fn task_key(&self, place: &Place, cx: &App) -> Option<String> {
+        let At::Thread { thread_id } = &place.at else {
+            return None;
+        };
+        let projects = self.projects_of(&place.workspace, cx)?;
+        let conversation = (projects.iter())
+            .any(|one| one.coordinator_thread_id.as_deref() == Some(thread_id.as_str()));
+        (!conversation).then(|| key_of(place)).flatten()
+    }
+
     /// The pointer or the focus rests on a place: once it stays there for `REST`, its task is read; once read, if it
     /// still rests there, its screen is made ahead, hidden, so the click shows it as a kept one shows again. A screen
     /// kept already is read all the same: it may be out of date.
-    fn rests(&mut self, reach: Reach, place: Option<Place>, cx: &mut Context<WindowView>) {
-        let key = place.as_ref().and_then(key_of);
-        let Some(rest) = self.resting(reach).settle(key.as_deref()) else {
+    fn rests(&mut self, reach: Reach, place: Place, cx: &mut Context<WindowView>) {
+        let Some(key) = self.task_key(&place, cx) else {
             return;
         };
-        let (Some(place), Some(key)) = (place, key) else {
+        let Some(rest) = self.resting(reach).settle(Some(&key)) else {
             return;
         };
         let timer = cx.background_executor().timer(Duration::from_millis(REST));
@@ -890,7 +921,7 @@ impl WindowView {
     /// The pointer presses on a place: its task is read at once, its click on its way, and not again as the pointer
     /// goes on resting there. Its screen isn't made ahead: the click follows too soon for that.
     fn pressed(&mut self, place: Place, cx: &mut Context<WindowView>) {
-        let Some(key) = key_of(&place) else {
+        let Some(key) = self.task_key(&place, cx) else {
             return;
         };
         self.pointer.press(&key);
@@ -906,15 +937,30 @@ impl WindowView {
             return None;
         };
         let workspace = self.live_of(&place.workspace)?.read(cx).workspace().clone();
-        let key = CollectionKey::items(thread_id.clone());
-        let hold = workspace.synced().hold(key.clone());
-        Some(
-            async move {
-                hold.await;
-                workspace.synced().release(&key);
-            }
-            .boxed_local(),
-        )
+        Some(items_ahead(workspace, thread_id))
+    }
+
+    /// Keeps the open tabs warm, from once the first screen shows: not before, so the launch waits on none of them.
+    fn keep_warm(&mut self, cx: &mut Context<WindowView>) {
+        if self.first_screen.is_some() || self.navigator.opening() {
+            return;
+        }
+        let (Some(live), Some(projects)) = (
+            self.live_of(&self.on).cloned(),
+            self.projects_of(&self.on, cx),
+        ) else {
+            return;
+        };
+        let workspace = live.read(cx).workspace().clone();
+        let kept = self.tabs.kept();
+        let warm = match &mut self.warm {
+            Some(warm) if warm.of(&workspace) => warm,
+            gone => gone.insert(Warm::new(workspace.clone())),
+        };
+        for thread_id in warm.keep(kept.as_ref(), &projects) {
+            let read = items_ahead(workspace.clone(), &thread_id);
+            cx.spawn(async move |_, _| read.await).detach();
+        }
     }
 
     /// Parks the window behind another in its OS window, or shows it again: parked, its screens are told they are
@@ -1054,6 +1100,7 @@ impl WindowView {
             self.look(cx);
         }
         self.first_screen(cx);
+        self.keep_warm(cx);
     }
 
     /// The first screen, made once this computer's projects are read and there is none, and let go once it is over.
@@ -1422,6 +1469,7 @@ impl WindowView {
         }
         self.says_where(cx);
         self.first_screen(cx);
+        self.keep_warm(cx);
     }
 
     /// Says where the person looks to the workspace on show; to none while the window is parked, or on none open.
@@ -2020,6 +2068,8 @@ impl WindowView {
         DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.drawn_in = Some(window.window_handle().window_id());
         self.keep_host(cx);
+        let workspace = self.navigator.asked().workspace.clone();
+        super::opens::draws(self.goes.clone(), workspace, cx);
         let theme = theme();
         // What is pressed or dropped anywhere in it asks its own host, whatever is open over it.
         let presses = {
