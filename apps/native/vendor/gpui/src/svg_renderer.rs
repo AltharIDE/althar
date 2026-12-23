@@ -398,23 +398,24 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
     width *= scale;
     height *= scale;
 
-    // Render the SVG to a pixmap with the specified width and height: a small one with strokes several times larger, for
-    // how much of each pixel their edges cover. Not where one is a pixel wide or less, which both Skia and tiny-skia draw
-    // as a hairline; nor fills alone: Chromium draws a mark's small dots a little lighter than they are, as tiny-skia does.
+    // Render the SVG to a pixmap with the specified width and height: a small one with strokes several times wider, for how
+    // much of each pixel their edges cover. Not where one is a pixel wide or less, which both Skia and tiny-skia draw as a
+    // hairline.
     let (wide, tall) = (width as u32, height as u32);
     let larger = (width / svg_size.width()).min(height / svg_size.height());
     let wider = || thinnest_stroke(tree.root()).is_some_and(|thinnest| thinnest * larger > 1.);
-    let finer = match wide.saturating_mul(tall) <= SMALL_AREA && wider() {
-        true => FINER,
-        false => 1,
+    let (finer, down) = match wide.saturating_mul(tall) <= SMALL_AREA && wider() {
+        true => (FINER, HALVES_DOWN),
+        false => (1, 0.),
     };
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(wide * finer, tall * finer)
-        .ok_or(usvg::Error::InvalidSize)?;
+    let mut pixmap =
+        resvg::tiny_skia::Pixmap::new(wide * finer, tall).ok_or(usvg::Error::InvalidSize)?;
 
     let transform = resvg::tiny_skia::Transform::from_scale(
         width * finer as f32 / svg_size.width(),
-        height * finer as f32 / svg_size.height(),
-    );
+        height / svg_size.height(),
+    )
+    .post_translate(0., down);
 
     resvg::render(tree, transform, &mut pixmap.as_mut());
 
@@ -438,30 +439,29 @@ fn thinnest_stroke(group: &usvg::Group) -> Option<f32> {
     group.children().iter().filter_map(width).reduce(f32::min)
 }
 
-/// How many times larger each way a stroked SVG no larger than [`SMALL_AREA`] is drawn, then averaged. tiny-skia places an edge
-/// to a quarter of a pixel, where Skia works out how much of the pixel it covers: an icon's stroke 1.25 pixels wide, its
-/// edges at eighths, was drawn as 1.
+/// How many times wider a stroked SVG no larger than [`SMALL_AREA`] is drawn, then averaged. tiny-skia puts an edge to a
+/// quarter of a pixel each way, where Skia's analytic rasterizer does so down alone (`SkAnalyticEdge::SnapY`) and works
+/// out what an edge covers across: an icon's stroke 1.25 pixels wide, its edges at eighths, was drawn as 1.
 const FINER: u32 = 4;
+/// How far down, in pixels, such a drawing is moved: an edge halfway between two quarters goes to the lower, as Skia's
+/// does.
+const HALVES_DOWN: f32 = 1. / 64.;
 /// In pixels: an icon's, not a picture's, whose drawing it would make dear.
 const SMALL_AREA: u32 = 96 * 96;
 
-/// `pixmap` a `by`th of its size, each pixel the average of those it is made of.
+/// `pixmap` a `by`th as wide, each pixel the average of those it is made of.
 fn averaged(pixmap: &Pixmap, by: u32) -> Option<Pixmap> {
-    let mut small = Pixmap::new(pixmap.width() / by, pixmap.height() / by)?;
-    let (row, side) = (pixmap.width() as usize * 4, by as usize);
-    let (wide, count) = (small.width() as usize, by * by);
-    let from = pixmap.data();
-    for (at, pixel) in small.data_mut().chunks_exact_mut(4).enumerate() {
-        let start = at / wide * side * row + at % wide * side * 4;
+    let mut narrow = Pixmap::new(pixmap.width() / by, pixmap.height())?;
+    let wide = pixmap.data().chunks_exact(by as usize * 4);
+    for (pixel, from) in narrow.data_mut().chunks_exact_mut(4).zip(wide) {
         for (channel, value) in pixel.iter_mut().enumerate() {
-            let sum: u32 = (0..side)
-                .flat_map(|down| (0..side).map(move |across| start + down * row + across * 4))
-                .map(|place| u32::from(from[place + channel]))
+            let sum: u32 = (from.iter().skip(channel).step_by(4))
+                .map(|&one| u32::from(one))
                 .sum();
-            *value = ((sum + count / 2) / count) as u8;
+            *value = ((sum + by / 2) / by) as u8;
         }
     }
-    Some(small)
+    Some(narrow)
 }
 
 const MAX_OWNED_FONT_BYTES: u64 = 64 * 1024 * 1024;
@@ -911,6 +911,29 @@ mod tests {
                 (ink - wide).abs() < 0.07,
                 "{ink} pixels of {wide} at {left}"
             );
+        }
+        Ok(())
+    }
+
+    /// Down, a stroke's edges are at quarters of a pixel, one halfway between two at the lower: a stop button's sides, 1.25
+    /// pixels thick, as Chromium draws them.
+    #[test]
+    fn a_stroke_across_is_at_quarters() -> Result<()> {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        for (top, rows) in [(1.125, [0., 0.75, 0.5]), (0.625, [0.25, 1., 0.])] {
+            let svg = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14'>\
+                 <path d='M0 {}H14' stroke='black' stroke-width='1.25'/></svg>",
+                top + 0.625
+            );
+            let pixmap = renderer.render_pixmap(svg.as_bytes(), SvgSize::ScaleFactor(1.))?;
+            for (row, share) in rows.into_iter().enumerate() {
+                let shown = f32::from(pixmap.pixels()[row * 14 + 7].alpha()) / 255.;
+                assert!(
+                    (shown - share).abs() < 0.02,
+                    "{shown} of row {row}, not {share}"
+                );
+            }
         }
         Ok(())
     }
