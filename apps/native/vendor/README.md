@@ -446,10 +446,19 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 90. **A save dialog offers one kind of file** (`gpui`, `gpui_platform_linux`, `gpui_platform_macos`,
     `gpui_platform_windows`). `App::prompt_for_new_file` asks where a file of one kind goes, by its name and extension,
     as Electron's `showSaveDialog` does.
-91. **Tab goes on from where focus was, and shows what it reaches** (`gpui`). Where the element focused went from the
+91. **A redraw asked for as the window is drawn comes after it** (`gpui`). `Window::refresh` was lost while a frame was laid
+    out or painted, which is where what goes by a measured size asks for it: after the window changed size, a container
+    query or a line cut to its room kept the last size's until something else drew. The next frame draws it now.
+94. **Text on Linux is smoothed by the screen's colours only where the system says so** (`gpui_platform_linux`). It always
+    was, with coloured fringes; most systems ask for grey. As in Chromium, `Xft.rgba` says, else fontconfig.
+95. **A press on nothing that takes the focus lets go of it** (`gpui`), as in a browser: a key after a click on empty page
+    went to the field or the button left behind. What takes the focus, or prevents a press's default, is as it was.
+96. **A picture larger than an icon is drawn from a copy as small as it is** (`gpui`). Patch 70 did so past a megapixel; a
+    smaller one, drawn at a sixth of its size, passed most of its pixels over. It starts at 256 by 256.
+97. **Tab goes on from where focus was, and shows what it reaches** (`gpui`). Where the element focused went from the
     window, or was blurred, Tab started again at the window's first; it goes on from its place among those left now. What
     it reaches is scrolled into view, to the nearest edge where a part of it shows and else to the middle, as Chromium's.
-92. **What shows in turn doesn't show all at once** (`gpui`). Pictures shown one after another by a loop each all showed
+98. **What shows in turn doesn't show all at once** (`gpui`). Pictures shown one after another by a loop each all showed
     where the scene had yet to move them, as in a picture taken of the window, or couldn't: a spinner was a closed ring.
     `LoopMotion::hidden_at_rest` keeps all but the first from showing there.
 
