@@ -537,12 +537,44 @@ What must be true before a native release is cut, apart from its specs and budge
   `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
   the end of going back: the owner's to decide then.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
-  Packaging keeps that build's own symbols in `out/symbols`, in no package; the release's job keeps them as files beside the
-  release, since a workflow's artifacts go after 90 days. `node scripts/package/symbols.ts <symbols> < report.txt` names a
-  report's stack from them.
-- **release.yml packages it.** No job there does yet. Its `check` job runs `storeKnown.ts` too, so nobody is asked to approve
-  a release that would be refused.
+  Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
+  `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
+  `node scripts/package/symbols.ts <symbols> < report.txt` names a report's stack from them.
 - **A Mac's update from Electron to it is tried once with the real signature**, which Squirrel wants and no check's package has.
+
+### How the release is turned on
+
+`release.yml` packages either app, by one switch: `firstNative` in [`apps/native/release.json`](../../apps/native/release.json).
+It is `null`, so every release is Electron's, as before. Named a version, such as `"0.14.0"`, that version and every later one
+go out as the native app on all three systems at once. An older line's patch, such as 0.13.1, stays Electron's. The change is an
+ordinary pull request, and taking it back is another.
+
+A native release then, on a tag or by hand as any release is:
+
+1. **Is refused before anyone is asked to approve it** unless the last Electron release has every migration of its store
+   (`storeKnown.ts`; today it names nine that 0.12.1 lacks, so an Electron 0.13 comes first), the web engine's archives it pins
+   are on CEF's CDN with the pinned length and SHA-256 (`webEngine.ts`: they are fetched on first use, and are in no package),
+   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`. Nothing starts those two on main: run
+   them by hand on the commit (`gh workflow run native.yml`, and `native-package.yml`) before its tag.
+2. **Is built in the jobs Electron's is built in**, in the same `release` environment, with the same secrets and variables and
+   no other. A Mac's two builds are signed by the Developer ID in the job's keychain, notarized, stapled and held to Gatekeeper
+   by the script that holds Electron's (`apps/desktop/scripts/release.ts --native`). Windows' is unsigned, as Electron's is. The
+   Mac job runs on macOS 15, where the native package is checked, and Electron's on macOS 26.
+3. **Is tried in each job**: installed, opened, updated from a feed there, and moved to from the last Electron release; a Mac's
+   Intel build opens under Rosetta.
+4. **Carries the files an Electron release does, by the same names**, and the symbols: `releaseFiles.ts` gathers them, wants
+   each and no other, compares each feed's digests with what is beside it, and has electron-updater's own code pick its package
+   out of the feed. The draft is made only once every system's are together.
+
+`native-package.yml` runs all of that without secrets, a Mac's two builds and their one feed included, less the signing.
+
+What only the owner can settle, none of it needing a new secret:
+
+- **The version** `firstNative` names.
+- **Where the web engine comes from in years to come.** An installed app fetches it from CEF's CDN, which Althar doesn't run: a
+  build taken down there leaves whoever hasn't opened a page yet without pages, until an update pins another. A copy of Althar's
+  own would end that, and is some 800 MB a version to host.
+- **Approving the first draft only after an Electron app updated itself to it** on a Mac, by the item above.
 
 ## What comes after
 
