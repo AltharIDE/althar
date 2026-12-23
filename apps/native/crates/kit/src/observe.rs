@@ -63,6 +63,8 @@ pub struct Moves {
     pub shift: [f32; 4],
     /// In quarter turns.
     pub turns: f32,
+    /// Its `left` while a transition eases it, and nothing while none does: a move made by where it is placed.
+    pub left: f32,
     /// Whether an animation or a transition of its own runs, or has just ended: its size and its colours moved only
     /// where one did.
     pub ran: bool,
@@ -79,6 +81,7 @@ impl Default for Moves {
             scale: 1.,
             shift: [0.; 4],
             turns: 0.,
+            left: 0.,
             ran: false,
             sized: false,
             plays: false,
