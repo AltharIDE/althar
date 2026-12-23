@@ -2069,7 +2069,7 @@ impl WindowView {
         self.drawn_in = Some(window.window_handle().window_id());
         self.keep_host(cx);
         let workspace = self.navigator.asked().workspace.clone();
-        super::opens::draws(self.goes.clone(), workspace, cx);
+        super::opens::shows(window, self.goes.clone(), workspace, cx);
         let theme = theme();
         // What is pressed or dropped anywhere in it asks its own host, whatever is open over it.
         let presses = {

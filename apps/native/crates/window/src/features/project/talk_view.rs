@@ -1688,6 +1688,7 @@ fn over(opened: impl IntoElement) -> impl IntoElement {
 
 /// What opens a run's address.
 type OnAddress = Rc<dyn Fn(&str, &mut App)>;
+type OnCanvas = Rc<dyn Fn(OpenCanvas, &mut App)>;
 
 /// What is done with a message or an attachment of the composer's, by its id.
 type OnMessage = Rc<dyn Fn(&TalkModel, &str)>;
@@ -1716,7 +1717,7 @@ pub struct TalkComposer {
     /// Opens a run's address beside the conversation.
     opens: OnAddress,
     /// Shows a canvas beside the conversation.
-    shows: Rc<dyn Fn(OpenCanvas, &mut App)>,
+    shows: OnCanvas,
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
     _hears: Hears,
