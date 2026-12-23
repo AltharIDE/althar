@@ -28,9 +28,9 @@ What a person loses or meets, first; each line has its row below.
 
 1. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
 2. mp4 with H.264, which the engine lacks.
-3. ✓ A report made with no runtime names no agents.
-4. A page's file inputs show the system's picker without the kinds of file they take.
-5. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
+3. A site that asks for a name and password (HTTP authentication) shows as one that couldn't load, where Electron shows its
+   own refusal.
+4. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
 
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
@@ -701,7 +701,7 @@ none of the cookies the Electron app kept for pages.
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | single-page app routing itself to a sign-in (did-navigate-in-page): goes back, previous address opens outside | yes |  |  | none: no page of a sign-in to try it on | nowhere |
 | address, back and forward in the bar follow in-page (pushState/hash) navigations | yes |  | web-helper/src/cef_page.rs:409 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
-| failed load said with its host; aborted loads ignored | yes |  | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
+| failed load said with its host; aborted loads ignored | partly | a 401 that asks for a name and password is said as failed: Chrome's own code in CEF ends that load for a prompt no windowless page has, before any handler. Electron shows the site's answer | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
 | "The page stopped" when its renderer dies, with Reload | yes |  | beside.rs:1060 handles it; nothing sends it | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | (native only) the whole helper dies | yes |  | beside.rs state, person_move | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
 | download refused, named, "Download in your browser" | yes |  | cef_page.rs on_before_download | live:a_page_is_left_pictured_and_logged… | engine alone on Linux: not run on macOS or Windows since |
@@ -713,7 +713,7 @@ none of the cookies the Electron app kept for pages.
 | keys in the page: ⌘/Ctrl+R, F5, ⌘[ ], Alt+arrows, ⌘L | yes |  | web-view/src/pane.rs:107,588 | pane.rs unit; e2e browser | Linux, in the app |
 | ⇧⌘C (comment) and ⇧⌘D (dictate) from inside the page | yes | left to the window's own shortcuts | web-view/src/lib.rs:882 | pane.rs unit | its unit tests: Linux, macOS, Windows |
 | pointing keys: Escape, arrows, Enter | yes |  | pane.rs:107; web/src/commenting.rs:122 | pane.rs unit | its unit tests: Linux, macOS, Windows |
-| point at an element: crop, position, viewport, address; touch off meanwhile | yes |  | web/src/commenting.rs; beside.rs emulate | live:a_page_is_pointed_at… (a press made as they ask to point too); e2e browser. A phone's touch: none | Linux, in the app; engine alone: Linux, macOS, Windows |
+| point at an element: crop, position, viewport, address; touch off meanwhile | yes |  | web/src/commenting.rs; beside.rs emulate | live:a_page_is_pointed_at… (a press made as they ask to point too); e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | still picture of the page behind the comment box / window menus (still, cover) | not needed | page is painted in the window, so menus and boxes draw over it |  |  |  |
 | comments' pins drawn on their page, again after each load; which are gone | yes | redrawn on load only; same as Electron's dom-ready | commenting.rs:160; pane.rs:413 | live:a_page_is_pointed_at…; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | comment reopened on its element, going back to its page first | yes |  | commenting.rs:139; pane.rs:387 | live:a_page_is_pointed_at… | engine alone: Linux, macOS, Windows |
@@ -725,17 +725,17 @@ none of the cookies the Electron app kept for pages.
 | page's own address / download opened in the browser | yes |  | beside.rs:800; pane.rs:634 | live:the_person_s_bar…; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | line dismissed; cleared by a new page | yes |  | beside.rs:794,951 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
 | close: cookies go where kept "until the page closes" | yes | folder removed 2 s later unless reopened | beside.rs:818 | live:a_page_s_cookies_go_as_it_closes… | engine alone: Linux, macOS, Windows |
-| clear one owner's cookies and storage, then reload | yes | storage goes by the sites its pages showed (althar-sites.json); the names and passwords given to sites go too, which nothing tests | beside.rs clear, forgets | live:clearing_a_page_clears… | engine alone on Linux: not run on macOS or Windows since |
+| clear one owner's cookies and storage, then reload | yes | storage goes by the sites its pages showed (althar-sites.json) | beside.rs clear, forgets | live:clearing_a_page_clears…, clearing_a_page_forgets… (HTTP sign-ins) | engine alone on Linux: not run on macOS or Windows since |
 | Settings › Browser: clear every page's cookies (clearAll) | yes |  | window/src/host.rs:371 default `None` | live:clearing_a_page… | engine alone on Linux: not run on macOS or Windows since |
 | quit: clears where kept until quit | yes |  | beside.rs:234; app/src/main.rs:1198 | live:a_page_s_cookies_go… | engine alone: Linux, macOS, Windows |
 | start: clears what a quit cut short left | yes |  | beside.rs:218 | none | nowhere |
 | task settled: page closes and data goes | yes |  | beside.rs:382; app/src/pages.rs:292 | live:the_runtime_s_page_calls… | engine alone on Linux: not run on macOS or Windows since |
-| settled page's tab goes from the window (onClosed → forget) | yes |  | app/src/pages.rs attach | none | nowhere |
+| settled page's tab goes from the window (onClosed → forget) | yes |  | app/src/pages.rs attach | e2e pageSettled | Linux, in the app |
 | window closed: its pages hidden, shown again in the next | yes |  | app/src/pages.rs:454-480,530 | e2e browser (windowAgain) | Linux, in the app |
 | states of open pages for a window opened later | yes | window reads the keeper directly | app/src/pages.rs:417 | e2e browser | Linux, in the app |
 | preview progress: files counted, told every 10 | yes |  | beside.rs:1037; pane.rs:254 | pane.rs unit; live:a_page_reaches_a_run… | engine alone: Linux, macOS, Windows |
 | failed script or stylesheet of a worker run said | yes |  | beside.rs:1030 | live:a_page_reaches_a_run… | engine alone: Linux, macOS, Windows |
-| file inputs show the system picker (Chromium's own in Electron) | partly | the picker isn't told the kinds of file (`accept`): GPUI's takes none | web/src/web.rs chooses, gives_folder; web-view/src/lib.rs | live:a_file_input_pressed… (a file, several, a folder) | engine alone on Linux: not run on macOS or Windows since |
+| file inputs show the system picker (Chromium's own in Electron) | yes | its kinds (`accept`) come first and every file after, by Althar's words and list of types (web/src/accepts.rs) | web/src/web.rs chooses, gives_folder; web-view/src/lib.rs kinds_of; GPUI patch 99 | accepts.rs units; live:a_file_input_pressed… The picker itself: none | engine alone on Linux: not run on macOS or Windows since; the picker nowhere |
 | page_state | yes | but see asleep row | driven.rs:528 | live:the_runtime_s_page_calls… | engine alone: Linux, macOS, Windows |
 | page_open: guards, waits for load, offered to the window, words | yes |  | driven.rs opening | live:an_agent_drives…; e2e leadDrivesPage. The second wait and a sign-in that wakes: none | Linux, in the app; engine alone: Linux, macOS, Windows |
 | page_move, with no earlier/later page said | yes |  | driven.rs:389 | live:an_agent_drives…; e2e leadDrivesPage | Linux, in the app; engine alone: Linux, macOS, Windows |
