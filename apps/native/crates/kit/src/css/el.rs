@@ -5066,12 +5066,12 @@ mod tests {
         // From the first line's start to past the last's end.
         assert_eq!(
             drag(cx, at(0., 8.), at(300., 50.), 1),
-            "Run npm test before.\nThen push it."
+            "Run npm test before.\n\nThen push it."
         );
         // Up as down.
         assert_eq!(
             drag(cx, at(300., 50.), at(0., 8.), 1),
-            "Run npm test before.\nThen push it."
+            "Run npm test before.\n\nThen push it."
         );
         // A button's words go with those around them, but a drag that starts on it selects nothing.
         assert_eq!(
@@ -6497,6 +6497,52 @@ mod tests {
         let words: Vec<&str> = lines.iter().map(|line| line.text.as_ref()).collect();
         assert_eq!(words.len(), 1, "{words:?}");
         assert!(words[0].ends_with('…'), "{words:?}");
+    }
+
+    /// `overflow-wrap: break-word` breaks a word too wide for its line, as `anywhere` does, but a flex item of it is
+    /// never narrower than its longest word: only `anywhere` counts a letter in the least width it has.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_word_that_breaks_counts_whole_in_the_least_width_of_what_holds_it() {
+        // The least width of what holds the words, in a row too narrow for them; and how many lines they take in a
+        // block as narrow. With a span among them they are the kit's own lines, and without one GPUI's.
+        let drawn = |wrap: &'static str, span: bool| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let words = |id: &'static str, role: Role| {
+                    let words = El::new()
+                        .style("overflow-wrap", wrap)
+                        .style("line-height", "20px")
+                        .on(div().id(id).role(role))
+                        .observed();
+                    match span {
+                        true => words.child(El::new().tag("b").text("idempotencykey")),
+                        false => words.text("idempotencykey"),
+                    }
+                };
+                div()
+                    .w(px(40.))
+                    .child(
+                        El::new()
+                            .style("display", "flex")
+                            .child(words("item", Role::Button)),
+                    )
+                    .child(words("block", Role::Link))
+                    .into_any_element()
+            });
+            let item = f32::from(bounds_of(cx, Role::Button).size.width);
+            let block = f32::from(bounds_of(cx, Role::Link).size.height);
+            (item, (block / 20.).round())
+        };
+        for span in [false, true] {
+            let (normal, one) = drawn("normal", span);
+            let (whole, lines) = drawn("break-word", span);
+            let (shrunk, same) = drawn("anywhere", span);
+            assert!(normal > 60. && one == 1., "{normal} {one}");
+            assert_eq!(whole, normal, "as wide as its word");
+            assert_eq!(shrunk, 40., "as narrow as its row");
+            assert!(lines > 1. && lines == same, "{lines} {same}");
+        }
     }
 
     /// A link among words that was given a name of its own keeps it: its words name it only where nothing else has,
