@@ -133,9 +133,18 @@ impl<H: Host> Driver<'_, H> {
                 }
                 Ok(())
             }
-            Action::Upload => fails(
-                "native can't give a file input its files: a person picks them in the system's dialog",
-            ),
+            // What the system's dialog answers once files are picked in it: the input is on the page, not drawn.
+            Action::Upload {
+                target,
+                files: given,
+            } => {
+                self.one(target)?;
+                let paths = files(given).map_err(|error| Stop::Play(format!("{error:#}")))?;
+                if !self.op(Op::GiveFiles(paths))?.propagated {
+                    return fails("the page has no file input that takes them");
+                }
+                self.after_action()
+            }
             Action::Focus(target) => {
                 let element = self.one(target)?;
                 self.focus(&element)

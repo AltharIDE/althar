@@ -428,6 +428,20 @@ describe('ListMotion', () => {
     expect(of(a).at(-1)!.keyframes.at(-1)).toEqual({ opacity: 0, scale: '0.48 0.48' })
   })
 
+  it('slides an item still growing in from where it stood, and no further: its own scale is no part of the page’s', () => {
+    // Laid out 280 × 40, and shown at nine tenths of it as it grows in.
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(280)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40)
+    rects.mockImplementation(function rect(this: Element) {
+      const { left, top, width, height } = placed(this)
+      return new DOMRect(left + width * 0.05, top + height * 0.05, width * 0.9, height * 0.9)
+    })
+    const { rerender } = render(<Lists lists={[['a', 'b']]} />)
+    for (const key of ['a', 'b']) item(key).style.scale = '0.9'
+    rerender(<Lists lists={[['b', 'a']]} />)
+    expect(of(item('b')).at(-1)!.keyframes[0]).toEqual({ translate: '0px 50px' })
+  })
+
   it('fades an item gone mid-slide where it showed, its slide put away first', async () => {
     const { rerender } = render(<Lists lists={[['a', 'b', 'c']]} />)
     rerender(<Lists lists={[['c', 'a', 'b']]} />)
