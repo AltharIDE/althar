@@ -49,7 +49,10 @@ pub enum Reach {
 
 /// Hears the pointer reach for the card drawn in it ([`Provide`](althar_kit::primitives::Provide)), whose task is read
 /// before the click.
-pub struct Reaching(pub Box<dyn Fn(Reach, &mut Window, &mut App)>);
+pub struct Reaching(pub Reached);
+
+/// What hears it.
+pub type Reached = Box<dyn Fn(Reach, &mut Window, &mut App)>;
 
 /// Which of the two shells a card has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
