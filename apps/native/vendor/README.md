@@ -640,6 +640,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from the right is set from there.
 142. **A field's placeholder wraps by its words as drawn** (`gpui-base`), as the text typed over it does. It was wrapped by
     what its letters add up to, so a kerned one that fits its row broke a word early.
+150. **Rich text is laid out as plain text is** (`gpui-base`). Its flow of text, code and pictures (`InlineFlow`) kept its own
+    copy of a line's height and of where the letters stand in it, and counted the space at a line's end. It asks the text
+    system for the height, stands its letters on whole device pixels, and lets that space hang past the width.
 
 ### What the patches don't do yet
 
@@ -665,9 +668,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 - Under a paint turn, hitboxes aren't turned, so what is turned should hear no pointer (the kit prepaints it under
   an empty content mask); canvas paths and surfaces aren't turned, and an emoji or an image keeps its own way up
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
-- gpui-base's rich text (`TextView`, its `InlineFlow`), which the app draws none of, still places and wraps a line that
-  holds inline code or a picture as before patches 1 and 3 set plain text as Chromium does: three of its tests hold the
-  two equal, and `tests/run.py` names them.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
 
