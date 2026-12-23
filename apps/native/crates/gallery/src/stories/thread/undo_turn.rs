@@ -147,26 +147,28 @@ mod conversation {
             );
             if undone {
                 // `<output>`, a span in the notice's line.
-                composer = composer.notice([El::new().child(
-                    El::new()
-                        .tag("span")
-                        .id((id.clone(), "restored"))
-                        .on(div().id((id.clone(), "restored")).role(Role::Status))
-                        .finish(|status| {
-                            status
-                                .aria(Aria {
-                                    live: Some(Live::Polite),
-                                    ..Aria::default()
-                                })
-                                .observe()
-                                .into_any_element()
-                        })
-                        .child(
-                            El::new()
-                                .tag("span")
-                                .text("Files and conversation restored."),
-                        ),
-                )]);
+                composer = composer.notice(
+                    El::new().child(
+                        El::new()
+                            .tag("span")
+                            .id((id.clone(), "restored"))
+                            .on(div().id((id.clone(), "restored")).role(Role::Status))
+                            .finish(|status| {
+                                status
+                                    .aria(Aria {
+                                        live: Some(Live::Polite),
+                                        ..Aria::default()
+                                    })
+                                    .observe()
+                                    .into_any_element()
+                            })
+                            .child(
+                                El::new()
+                                    .tag("span")
+                                    .text("Files and conversation restored."),
+                            ),
+                    ),
+                );
             }
             let mut page = div().child(thread).child(div().pt(px(48.)).child(composer));
             if open {
