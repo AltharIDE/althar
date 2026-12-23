@@ -380,6 +380,9 @@ impl RenderOnce for Button {
             .when(self.aria_disabled && !busy, |button| {
                 button.attr("aria-disabled", "true")
             })
+            .when_some(self.title.clone(), |button, title| {
+                button.attr("title", title)
+            })
             .id(id.clone())
             .pointer(pointer)
             .disabled(disabled)

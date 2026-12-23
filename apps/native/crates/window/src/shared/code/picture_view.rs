@@ -212,7 +212,7 @@ pub fn pictures(
         thread_id: thread_id.to_owned(),
         kept: RefCell::default(),
     };
-    let kept = window.use_keyed_state(id, cx, |_, cx| {
+    let kept = window.use_passing_state(id, cx, |_, cx| {
         // Gone, what the window holds of them goes too.
         cx.on_release(|pictures: &mut Rc<Pictures>, cx| {
             for kept in pictures.kept.borrow().values() {

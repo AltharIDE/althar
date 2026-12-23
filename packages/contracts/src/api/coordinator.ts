@@ -52,7 +52,10 @@ export const CoordinatorSnapshot = Schema.Struct({
   ),
   items: ThreadItems,
   earlier: Schema.Boolean,
-  /** Where the time went of each turn its page's items came in, that kept it; absent from a runtime before it. */
+  /**
+   * Where the time went of each turn its page's items came in, that kept it, or, read with no items (`limit: 0`), of its
+   * newest turns; absent from a runtime before it.
+   */
   turns: Schema.optional(Schema.Array(TurnTime)),
   view: ConversationView,
   /** Where the project's repository is hosted, when its remote says, and whether Althar is connected to it there. */

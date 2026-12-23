@@ -121,9 +121,14 @@ test('merged from its card in Needs you, it goes up into its merge queue on the 
             height: 300,
           },
     )
+    // Its project's tab says something waits, and no longer does from the press.
+    const tab = (name: RegExp) => page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name })
+    await expect(tab(/^kestrel.*1 call waits on you/)).toBeVisible()
     await merge.click()
     // At work in its queue, GitHub still holding the merge.
     await expect(lane('Running').getByText('In the merge queue')).toBeVisible()
+    await expect(tab(/^kestrel/)).toBeVisible()
+    await expect(tab(/waits on you/)).toHaveCount(0)
     await stop()
     writeFileSync(answers, '')
   } finally {

@@ -192,7 +192,12 @@ impl RenderOnce for AsideCard {
                 .aria_label(self.props.title.clone()))
             .observed()
             .child(top)
-            .child(el(&STYLES, "title").tag("p").text(self.props.title.clone()))
+            .child(
+                el(&STYLES, "title")
+                    .tag("p")
+                    .attr("title", self.props.title.clone())
+                    .text(self.props.title.clone()),
+            )
             .when_some(said, |card, said| {
                 card.child(el(&STYLES, "result").tag("p").text(said))
             })

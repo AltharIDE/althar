@@ -28,10 +28,11 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent,
-    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Task, TestSupportExt, Window, WindowId, div, px,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FontWeight, HeldStates,
+    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent,
+    ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
+    px,
 };
 
 use althar_kit_screens::Launch;
@@ -48,6 +49,7 @@ use super::{
     TaskScreen,
 };
 use super::{parts, settling};
+use crate::data::merges::Merges;
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::browser::host as browser;
 use crate::features::browser::pages::Pages;
@@ -66,6 +68,7 @@ use crate::features::tabs::bar_end::BarEnd;
 use crate::features::tabs::link_drafts::Links;
 use crate::features::tabs::looks::Looks;
 use crate::features::tabs::warm::Warm;
+use crate::features::tabs::yours::Yours;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
@@ -178,16 +181,16 @@ impl Screen {
         }
     }
 
-    /// It drawn, again only as it changes (`views::parts`).
-    fn drawn(&self) -> AnyElement {
+    /// It drawn, again only as it changes (`views::parts`). What its elements hold is in `states` while it is hidden.
+    fn drawn(&self, states: &HeldStates) -> AnyElement {
         match self {
-            Screen::Home(home) => parts::view(home).into_any_element(),
-            Screen::Board(board) => parts::view(board).into_any_element(),
-            Screen::Thread(thread) => parts::view(thread).into_any_element(),
-            Screen::Settings(settings) => parts::view(settings).into_any_element(),
-            Screen::New(new) => parts::view(new).into_any_element(),
-            Screen::Page(page) => parts::view(page).into_any_element(),
-            Screen::News(news) => parts::view(news).into_any_element(),
+            Screen::Home(home) => parts::view(home).holding(states).into_any_element(),
+            Screen::Board(board) => parts::view(board).holding(states).into_any_element(),
+            Screen::Thread(thread) => parts::view(thread).holding(states).into_any_element(),
+            Screen::Settings(settings) => parts::view(settings).holding(states).into_any_element(),
+            Screen::New(new) => parts::view(new).holding(states).into_any_element(),
+            Screen::Page(page) => parts::view(page).holding(states).into_any_element(),
+            Screen::News(news) => parts::view(news).holding(states).into_any_element(),
         }
     }
 }
@@ -270,6 +273,8 @@ pub struct WindowView {
     dictation: Option<Entity<DictationOver>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
+    /// What each made screen's elements hold (what is picked, open or scrolled in them) while it is hidden.
+    held: HashMap<String, HeldStates>,
     /// Which made screens are told they show, so each is told once as that changes.
     shown: HashMap<String, bool>,
     /// Each made screen, heard as it changes: the one opening may show now, and the first may be drawn.
@@ -293,6 +298,9 @@ pub struct WindowView {
     first_screen: Option<Then>,
     /// The open tabs of its own workspace, kept warm.
     warm: Option<Warm>,
+    /// What waits in each project while a merge in it is under way, and what draws the bar again as one moves.
+    yours: Option<(Yours, Task<()>)>,
+    waiting: HashMap<String, usize>,
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
@@ -370,6 +378,7 @@ impl WindowView {
             placing: None,
             dictation: None,
             screens: HashMap::new(),
+            held: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
             pointer: Resting::default(),
@@ -385,6 +394,8 @@ impl WindowView {
             started: cx.background_executor().now(),
             first_screen: None,
             warm: None,
+            yours: None,
+            waiting: HashMap::new(),
             looking: None,
             hearing,
             parked: false,
@@ -965,6 +976,24 @@ impl WindowView {
         }
     }
 
+    /// Counts what waits in the projects of the workspace on show whose merges are under way, for the bar.
+    fn count_yours(&mut self, cx: &mut Context<WindowView>) {
+        let on = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&on).cloned() else {
+            self.waiting.clear();
+            return;
+        };
+        let workspace = live.read(cx).workspace().clone();
+        if !matches!(&self.yours, Some((yours, _)) if yours.of(&workspace)) {
+            let (scope, hearing) = super::live::scope(&workspace, cx);
+            let merges = Merges::of(&workspace, &scope);
+            self.yours = Some((Yours::new(workspace, merges), hearing));
+        }
+        if let Some((yours, _)) = &mut self.yours {
+            self.waiting = yours.counts();
+        }
+    }
+
     /// Parks the window behind another in its OS window, or shows it again: parked, its screens are told they are
     /// hidden, and read nothing as their stores move; shown, the one on show is told again.
     pub fn set_parked(&mut self, parked: bool, cx: &mut Context<WindowView>) {
@@ -1391,6 +1420,7 @@ impl WindowView {
             Screen::News(news) => cx.observe(news, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
+        self.held.insert(key.to_owned(), HeldStates::default());
         self.shown.insert(key.to_owned(), false);
         self.observing.insert(key.to_owned(), observing);
         Some(screen)
@@ -1436,6 +1466,8 @@ impl WindowView {
             }
         }
         self.screens
+            .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        self.held
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
         self.shown
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
@@ -2176,8 +2208,7 @@ impl WindowView {
             _ => self
                 .navigator
                 .shown()
-                .and_then(|key| self.screens.get(key))
-                .map(Screen::drawn)
+                .and_then(|key| Some(self.screens.get(key)?.drawn(self.held.get(key)?)))
                 .unwrap_or_else(|| div().into_any_element()),
         };
         if let Some(over) = &self.dictation {
@@ -2185,7 +2216,10 @@ impl WindowView {
             let at = project.and_then(|id| Some((self.workspaces.workspace(&workspace)?, id)));
             (over.read(cx)).about(at.as_ref().map(|(workspace, id)| (workspace, id.as_str())));
         }
-        let bar = parts::part("bar", cx, |this, window, cx| this.tabs(window, cx));
+        let bar = parts::part("bar", cx, |this, window, cx| {
+            this.count_yours(cx);
+            this.tabs(window, cx)
+        });
         root.child(bar)
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.

@@ -14,14 +14,14 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::focus_as_drawn,
     css::{El, Module, State, el},
-    dom::drag_over::takes_files,
+    dom::{Scroller, drag_over::takes_files},
     foundations::{
         BrandMark, CodeHost, Icon, IconName, ProjectInk, ProjectMark, device::device, keys, mod_key,
     },
     observe::{Observe as _, say_focus},
     primitives::{
         Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, InkSwatches, LinkButton, Problem,
-        ProblemSize, VisuallyHidden, overlaid,
+        ProblemSize, Provide, VisuallyHidden, overlaid,
     },
     theme::colour,
 };
@@ -32,7 +32,7 @@ use althar_words::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, ExternalPaths, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    IntoElement, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     div,
@@ -272,6 +272,11 @@ impl RenderOnce for NewProject {
         let (id, p) = (self.id.clone(), self.props);
         let kept = window.use_keyed_state(sub(&id, "kept"), cx, |_, _| Kept::default());
         let theme = cx.theme().tokens;
+        // The folders' side scrolls; a part of it that grows may bring itself into view.
+        let scroll = window
+            .use_keyed_state(sub(&id, "scroll"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
 
         // The name's line, kept across frames; what the consumer names it goes in it.
         let line = window.use_keyed_state(sub(&id, "line"), cx, |window, cx| {
@@ -526,13 +531,16 @@ impl RenderOnce for NewProject {
                     .observed()
                     .child(
                         el(&STYLES, "sideInner")
-                            .on(div().id(sub(&id, "side-inner")).overflow_y_scroll())
+                            .on(div()
+                                .id(sub(&id, "side-inner"))
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll))
                             .element(hidden_heading(
                                 sub(&id, "folders"),
                                 HeadingLevel::H2,
                                 t.folders.clone(),
                             ))
-                            .child(self.side)
+                            .element(Provide::new(Rc::new(Scroller(scroll)), self.side))
                             .when_some(below, El::child),
                     )
                     .child(foot),
@@ -572,7 +580,8 @@ fn name_field(
     let host = div()
         .id(sub(id, "name"))
         .role(Role::TextInput)
-        .aria_label(t.name.clone())
+        // Its label is set in capitals (`.label`), and named as it is set.
+        .aria_label(althar_kit::text::Case::Upper.of(&t.name))
         .aria_placeholder(t.name_placeholder.clone())
         .aria_description(described)
         .when(!typed.is_empty(), |host| host.aria_value(typed))
