@@ -333,7 +333,9 @@ impl FontSystem {
     }
 
     pub fn is_monospace(&self, id: fontdb::ID) -> bool {
+        // The list is of the fonts there were as it was made: one added since says it of itself.
         self.monospace_font_ids.binary_search(&id).is_ok()
+            || self.db.face(id).is_some_and(|face| face.monospaced)
     }
 
     pub fn get_monospace_ids_for_scripts(

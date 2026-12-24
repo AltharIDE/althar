@@ -846,8 +846,9 @@ mod tests {
             ..serde_json::from_value(json!({"_tag": "Working", "working": false})).unwrap()
         }));
         assert_eq!(*hooks.working.lock().unwrap(), vec![true]);
+        // It says so of itself just before it tells the windows, on a thread of its own: heard once both are done.
         for _ in 0..100 {
-            if attention.awake_refused() {
+            if !hooks.refused.lock().unwrap().is_empty() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));

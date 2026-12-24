@@ -747,7 +747,6 @@ pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
     Held::any(launch)
 }
 
-/// The card, as its phase has it.
 /// A task's card, with, while it waits for a free agent and is the newest to, the servers that keep a place.
 pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
     let face = shown(id, card, cards);
@@ -782,6 +781,7 @@ pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
     )
 }
 
+/// The card itself, as its phase has it.
 fn shown(id: &str, card: &TaskCard, cards: &Cards) -> Held {
     // Still being drafted: the live draft fills its card's place, until its plan is in.
     if let Some(draft) = cards.placed.in_place(card) {

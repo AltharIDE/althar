@@ -48,6 +48,10 @@ and the update feed without a server of Althar's own.
 - **Windows (x64):** an NSIS installer, `Althar-<version>-x64-setup.exe`. It
   installs for the person alone, with no administrator's prompt, and comes with
   `latest.yml` for the updater.
+- **Each feed goes out by two names**, `latest*.yml` and `althar*.yml`. 0.12 and
+  older read the first, and every app that has `src/main/updates/channel.ts`
+  the second, so that a release of the native app can tell
+  an old one of the last Electron version, and it goes on from there.
 - ARM Linux and ARM Windows have no build of their own. ARM Windows runs the
   x64 build emulated.
 - **Each says it opens `althar://` links**

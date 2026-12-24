@@ -25,7 +25,7 @@ use althar_kit::{
     observe::Observe as _,
     primitives::{
         AskAnswered, AskCard, AskFoot, Button, ButtonVariant, Field, FieldError, FieldProps, Form,
-        Problem, ProblemSize, Provide, VisuallyHidden,
+        LineInput, Problem, ProblemSize, Provide, VisuallyHidden,
     },
     theme::colour,
 };
@@ -34,7 +34,7 @@ use gpui_kit::{
     App, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -859,7 +859,7 @@ impl RenderOnce for Question {
                                         ),
                                         false => shown.text(draft.words.clone()),
                                     },
-                                    false => shown.element(Input::new(&field)),
+                                    false => shown.element(LineInput::new(&field)),
                                 }),
                         );
                     if pointer.focus_visible {

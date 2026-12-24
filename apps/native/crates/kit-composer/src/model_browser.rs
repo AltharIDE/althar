@@ -33,8 +33,8 @@ use althar_kit::{
     foundations::{Brand, BrandMark, Icon, IconName, keys},
     observe::{Observe as _, ObservePart as _},
     primitives::{
-        Align, InLayer, Kbd, Layer, Model, ModelInfo, OnEscape, Pressable, Select, SelectOption,
-        Tabbing as _, Tooltip, VisuallyHidden, WithOverlay, current_layer, loop_tab,
+        Align, InLayer, Kbd, Layer, LineInput, Model, ModelInfo, OnEscape, Pressable, Select,
+        SelectOption, Tabbing as _, Tooltip, VisuallyHidden, WithOverlay, current_layer, loop_tab,
         roving::{Orientation, Roving},
     },
     theme::colour,
@@ -44,7 +44,7 @@ use gpui_kit::{
     App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakFocusHandle, Window, accesskit,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     canvas, div,
     prelude::FluentBuilder as _,
     px,
@@ -803,7 +803,7 @@ impl RenderOnce for ModelBrowser {
                                 .into_any_element()
                         }
                     })
-                    .element(Input::new(&search)),
+                    .element(LineInput::new(&search)),
             )
             .element(Kbd::new(base.keys.escape.clone()));
 
@@ -1016,11 +1016,17 @@ impl Row {
                     .observe()
                     .into_any_element()
             })
-            .element(
-                Model::new((use_id.clone(), "model"), shown)
+            .element({
+                // Quieter than its row where it is switched off, so a part of its own.
+                let part: ElementId = (use_id.clone(), "model").into();
+                Model::new(part.clone(), shown)
                     .min_w(px(0.))
-                    .when(off, |model| model.opacity(0.5)),
-            );
+                    .when(off, |model| model.opacity(0.5))
+                    .el()
+                    .id(part.clone())
+                    .on(div().id(part))
+                    .finish(|host| host.part("model").into_any_element())
+            });
 
         // The full name where the row has had to cut it short.
         let room: Room = window

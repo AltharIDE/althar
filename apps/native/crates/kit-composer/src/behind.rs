@@ -297,7 +297,8 @@ impl RenderOnce for Behind {
             if let (Some(true), Some(on)) = (p.open, self.on_open_change.clone()) {
                 window.defer(cx, move |window, cx| on(false, window, cx));
             }
-            return div().into_any_element();
+            // Out of the row it stands in, whose gap it would take, as nothing is there on the web.
+            return gpui_kit::Styled::absolute(div()).into_any_element();
         }
 
         let one = (live.len() == 1).then(|| live[0]);

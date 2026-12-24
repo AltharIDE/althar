@@ -13,9 +13,10 @@ const MOST = 50
 
 const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: native, encoding: 'utf8' }).trim()
 
-/** What a package says of the list's age: nothing where it is new enough. */
+/** What a package says of the list's age: nothing where it is new enough, or was recorded for this very build and isn't committed. */
 export const agedWords = (): string | undefined => {
   try {
+    if (git('status', '--porcelain', '--', 'scripts/order/functions.txt') !== '') return undefined
     if (git('rev-parse', '--is-shallow-repository') === 'true')
       return 'How old scripts/order/functions.txt is can’t be told: this clone is shallow. Before a release, run `bun run order` in apps/native.'
     const recorded = git('log', '-1', '--format=%H', '--', 'scripts/order/functions.txt')

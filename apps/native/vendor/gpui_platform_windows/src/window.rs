@@ -652,6 +652,43 @@ impl Drop for WindowsWindow {
 }
 
 impl PlatformWindow for WindowsWindow {
+    fn can_start_external_drag(&self) -> bool {
+        true
+    }
+
+    fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
+        let formats = match crate::clipboard::dragged_out(payload) {
+            Ok(formats) if !formats.is_empty() => formats,
+            Ok(_) => return false,
+            Err(error) => {
+                log::error!("What is dragged out couldn't be given: {error:#}");
+                return false;
+            }
+        };
+        let inner = self.inner.clone();
+        // Once the event that started it was heard, whose handler it would hold up.
+        self.inner
+            .executor
+            .spawn(async move {
+                // The button is the drag's to hear from here on.
+                unsafe { ReleaseCapture().log_err() };
+                // It turns the thread's messages itself until it is let go.
+                let dragged = data_of(formats).and_then(|data| unsafe {
+                    Ok(SHDoDragDrop(
+                        Some(inner.hwnd),
+                        &data,
+                        None,
+                        DROPEFFECT_COPY,
+                    )?)
+                });
+                dragged.log_err();
+                WindowsDragDropHandler(inner)
+                    .handle_drag_drop(PlatformInput::FileDrop(FileDropEvent::Ended));
+            })
+            .detach();
+        true
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.state.bounds()
     }
@@ -752,35 +789,34 @@ impl PlatformWindow for WindowsWindow {
         let dialog = crate::dialog::show_dialog(
             Some(self.inner.dialog_owner.clone()),
             &self.inner.executor,
-            move |handle| {
-                unsafe {
-                    let mut config = TASKDIALOGCONFIG::default();
-                    config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as _;
-                    config.hwndParent = handle;
-                    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-                    let said = Question::of(level, &msg, detail_string.as_deref(), &answers);
-                    config.pszWindowTitle = PCWSTR::from_raw(said.title.as_ptr());
-                    config.Anonymous1.pszMainIcon = said.icon;
-                    config.pszMainInstruction = PCWSTR::from_raw(said.instruction.as_ptr());
-                    if let Some(content) = &said.content {
-                        config.pszContent = PCWSTR::from_raw(content.as_ptr());
-                    }
-                    let buttons: Vec<_> = (said.buttons.iter())
-                        .map(|(id, label)| TASKDIALOG_BUTTON {
-                            nButtonID: *id,
-                            pszButtonText: PCWSTR::from_raw(label.as_ptr()),
-                        })
-                        .collect();
-                    config.cButtons = buttons.len() as _;
-                    config.pButtons = buttons.as_ptr();
-
-                    config.pfCallback = Some(crate::dialog::task_dialog_callback);
-                    config.lpCallbackData = said.buttons.iter().any(|(id, _)| *id == IDCANCEL.0) as isize;
-                    let mut res = std::mem::zeroed();
-                    TaskDialogIndirect(&config, Some(&mut res), None, None)
-                        .context("unable to create task dialog")?;
-                    Ok(said.buttons.iter().position(|(id, _)| *id == res))
+            move |handle| unsafe {
+                let mut config = TASKDIALOGCONFIG::default();
+                config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as _;
+                config.hwndParent = handle;
+                config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+                let said = Question::of(level, &msg, detail_string.as_deref(), &answers);
+                config.pszWindowTitle = PCWSTR::from_raw(said.title.as_ptr());
+                config.Anonymous1.pszMainIcon = said.icon;
+                config.pszMainInstruction = PCWSTR::from_raw(said.instruction.as_ptr());
+                if let Some(content) = &said.content {
+                    config.pszContent = PCWSTR::from_raw(content.as_ptr());
                 }
+                let buttons: Vec<_> = (said.buttons.iter())
+                    .map(|(id, label)| TASKDIALOG_BUTTON {
+                        nButtonID: *id,
+                        pszButtonText: PCWSTR::from_raw(label.as_ptr()),
+                    })
+                    .collect();
+                config.cButtons = buttons.len() as _;
+                config.pButtons = buttons.as_ptr();
+
+                config.pfCallback = Some(crate::dialog::task_dialog_callback);
+                config.lpCallbackData =
+                    said.buttons.iter().any(|(id, _)| *id == IDCANCEL.0) as isize;
+                let mut res = std::mem::zeroed();
+                TaskDialogIndirect(&config, Some(&mut res), None, None)
+                    .context("unable to create task dialog")?;
+                Ok(said.buttons.iter().position(|(id, _)| *id == res))
             },
         );
         self.inner
@@ -1215,6 +1251,34 @@ impl WindowsDragDropHandler {
             func(input);
             self.0.state.callbacks.input.set(Some(func));
         }
+    }
+}
+
+/// What other apps are given of a drag out: the system's own object, with each of its formats.
+fn data_of(formats: Vec<(u16, HGLOBAL)>) -> Result<IDataObject> {
+    // SAFETY: on a thread where OLE was initialized. What is set is the data object's to free, as it is told, but where it
+    // wasn't taken.
+    unsafe {
+        let data: IDataObject = SHCreateDataObject(None, None, None)?;
+        for (format, global) in formats {
+            let config = FORMATETC {
+                cfFormat: format,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as _,
+            };
+            let mut medium = STGMEDIUM {
+                tymed: TYMED_HGLOBAL.0 as _,
+                ..Default::default()
+            };
+            medium.u.hGlobal = global;
+            if let Err(error) = data.SetData(&config, &medium, true) {
+                ReleaseStgMedium(&mut medium);
+                return Err(error.into());
+            }
+        }
+        Ok(data)
     }
 }
 
@@ -1865,9 +1929,17 @@ mod tests {
             PromptButton::new("Restart now"),
             PromptButton::cancel("Not now"),
         ];
-        let said = Question::of(PromptLevel::Critical, "Althar stopped", Some(detail), &answers);
+        let said = Question::of(
+            PromptLevel::Critical,
+            "Althar stopped",
+            Some(detail),
+            &answers,
+        );
         assert_eq!(said.instruction.to_string(), "Althar stopped");
-        assert_eq!(said.content.map(|content| content.to_string()).as_deref(), Some(detail));
+        assert_eq!(
+            said.content.map(|content| content.to_string()).as_deref(),
+            Some(detail)
+        );
         assert_eq!(said.icon.0, TD_ERROR_ICON.0);
         let buttons: Vec<_> = (said.buttons.iter())
             .map(|(id, label)| (*id, label.to_string()))
@@ -1880,7 +1952,11 @@ mod tests {
                 (IDCANCEL.0, "Not now".to_owned()),
             ]
         );
-        assert!(Question::of(PromptLevel::Info, "Add it?", None, &[]).content.is_none());
+        assert!(
+            Question::of(PromptLevel::Info, "Add it?", None, &[])
+                .content
+                .is_none()
+        );
     }
 
     /// The clipboard's own data object is one another app could drag in: its words come in.
@@ -1902,6 +1978,45 @@ mod tests {
             panic!("no words were dragged in");
         };
         assert_eq!(text.0.as_ref(), "https://example.com/\nGröße");
+    }
+
+    /// What is dragged out is what another app, here this one's own ear, takes of it: a file before anything else.
+    #[test]
+    fn what_is_dragged_out_is_dragged_in_by_another() {
+        use super::{data_of, dragged_in};
+        use gpui::{
+            ClipboardEntry, ClipboardItem, ExternalDragPayload, ExternalPaths, FileDropEvent,
+        };
+        use windows::Win32::System::Ole::OleInitialize;
+
+        // SAFETY: once on this thread, before anything of OLE's is asked for.
+        unsafe { OleInitialize(None).unwrap() };
+        let taken = |item: ClipboardItem| {
+            let formats = crate::clipboard::dragged_out(&ExternalDragPayload::Item(item)).unwrap();
+            let count = formats.len();
+            (
+                dragged_in(&data_of(formats).unwrap(), Default::default()),
+                count,
+            )
+        };
+        let link = "https://example.com/refunds";
+        let html = format!("<a href=\"{link}\">Refunds</a>");
+        let (Some(FileDropEvent::TextEntered { text, .. }), 3) =
+            taken(ClipboardItem::new_string_with_html(link.into(), html))
+        else {
+            panic!("no link in three formats");
+        };
+        assert_eq!(text.0.as_ref(), link);
+
+        let picture = std::path::PathBuf::from(r"C:\Größe\one picture.png");
+        let (Some(FileDropEvent::Entered { paths, .. }), 1) = taken(ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                [picture.clone()].into_iter().collect(),
+            ))],
+        }) else {
+            panic!("no file");
+        };
+        assert_eq!(paths.paths(), [picture]);
     }
 
     #[test]

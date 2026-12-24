@@ -209,6 +209,25 @@ fn dom_at(page: &Page, at: usize) -> DomAt {
     }
 }
 
+/// The link or the button set in a line of words that a node is: known by its words, with which its name begins, in
+/// an element drawn round it.
+fn span_of(page: &Page, node: &super::page::Node) -> Option<usize> {
+    let tag = match node.role? {
+        "link" => "a",
+        "button" => "button",
+        _ => return None,
+    };
+    (0..page.dom.len()).find(|&at| {
+        let dom = &page.dom[at];
+        page.is_span(at)
+            && dom.tag.as_ref() == tag
+            && dom.layer == node.layer
+            && dom.bounds.contains(&node.bounds.center())
+            && !dom.text.trim().is_empty()
+            && node.name.starts_with(dom.text.trim())
+    })
+}
+
 /// The element of the CSS engine's an element found is, or is drawn as: itself where a selector or a walk found it;
 /// for a node, the innermost of the engine's elements in the same box, which a node of its draws as the web's
 /// element does.
@@ -225,6 +244,7 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
                 })
                 .map(|(at, _)| at)
                 .next_back()
+                .or_else(|| span_of(page, node))
         }),
         // Words found by what they say: the innermost of the engine's elements whose painted lines hold them, or
         // the span of its line whose words they are, as `getByText` finds the element whose own text matches.
@@ -252,6 +272,34 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
             Some(span.unwrap_or(holder))
         }
         Element::Root | Element::Body => None,
+    }
+}
+
+/// Whether an element, or anything it stands in, is wholly transparent (`opacity: 0`): as the CSS engine has it, and
+/// where what fades is no element of its (a dialog coming in), as it was painted, itself or the words in it.
+pub fn transparent(page: &Page, element: &Element) -> bool {
+    let first = dom_of(page, element);
+    let mut node = match element {
+        Element::Node(id) => Some(*id),
+        _ => None,
+    };
+    let mut at = first;
+    while let Some(index) = at {
+        let dom = &page.dom[index];
+        if computed(dom, "opacity") == Some("0") {
+            return true;
+        }
+        node = node.or(dom.node);
+        at = dom.parent;
+    }
+    match (node.and_then(|id| page.node(id)), first) {
+        (Some(node), _) => node.transparent,
+        (None, Some(index)) => {
+            let lines = page.lines.get(page.dom[index].lines.clone());
+            let lines = lines.unwrap_or_default();
+            !lines.is_empty() && lines.iter().all(|line| line.opacity == 0.)
+        }
+        (None, None) => false,
     }
 }
 
@@ -1151,7 +1199,7 @@ pub fn order(page: &Page, element: &Element) -> Option<(usize, usize, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use althar_kit::observe::Dom;
     use gpui_kit::{Bounds, SharedString, point, px, size};
 
@@ -1183,7 +1231,11 @@ mod tests {
         assert!(!says(&cut(" …"), " …", &want));
     }
 
-    fn element(tag: &str, bounds: Bounds<gpui_kit::Pixels>, parent: Option<usize>) -> Dom {
+    pub(in crate::plays) fn element(
+        tag: &str,
+        bounds: Bounds<gpui_kit::Pixels>,
+        parent: Option<usize>,
+    ) -> Dom {
         Dom {
             tag: SharedString::from(tag.to_owned()),
             classes: Vec::new(),
@@ -1228,6 +1280,25 @@ mod tests {
         assert_eq!(pressed(50., 30.), Some(super::element_at(&page, 2)));
         assert_eq!(pressed(15., 85.), Some(super::element_at(&page, 3)));
         assert_eq!(pressed(150., 30.), None);
+    }
+
+    /// What is in an element at `opacity: 0` doesn't show, however it is drawn itself; in one part faded, it does.
+    #[test]
+    fn what_a_transparent_element_holds_is_transparent() {
+        let mut page = Page::default();
+        let at = |opacity: &str, parent| {
+            let mut element = element("div", Bounds::default(), parent);
+            element.computed = vec![("opacity".into(), opacity.to_owned().into())];
+            element
+        };
+        page.dom = vec![
+            at("0", None),
+            at("1", Some(0)),
+            at("0.5", None),
+            at("1", Some(2)),
+        ];
+        let transparent = |index| super::transparent(&page, &super::element_at(&page, index));
+        assert_eq!([0, 1, 2, 3].map(transparent), [true, true, false, false]);
     }
 
     /// A scroller goes as far as its padding and what it holds are longer than it, as `scrollHeight` counts them.

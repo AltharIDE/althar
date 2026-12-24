@@ -609,6 +609,12 @@ impl ProjectScreen {
         read && self.board.read(cx).ready()
     }
 
+    /// Whether a launch may open on it: its board is read. Its head waits on each agent's sign-in, which the workspace
+    /// checks only once the first screen is up, and which can take seconds.
+    pub fn opens(&self, cx: &App) -> bool {
+        self.board.read(cx).ready()
+    }
+
     /// Does what a key of the screen's does, wherever the focus is but where something is typed: whether it was one.
     pub fn pressed(
         &mut self,
@@ -805,12 +811,10 @@ impl Render for ProjectScreen {
             .map(|lanes| needs_of(lanes, &|id| id.unwrap_or_default().to_owned(), None, &now))
             .unwrap_or_default();
         let first_need = lanes.as_ref().and_then(|lanes| first_need_of(lanes, None));
-        // What failed in the conversation is said over its composer, while that shows: not here too.
-        let said_there = shown_of(self.room).talk && self.model.conversation().error().is_some();
-        // Nor that the conversation can't be read, which is said where it would be.
+        // Not that the conversation can't be read, which is said where it would be.
         let read = self.model.conversation().head().is_some();
-        let error = (self.model.error())
-            .filter(|_| read && !said_there)
+        let error = (self.model.said_over(self.room))
+            .filter(|_| read)
             .filter(|error| self.dismissed.as_ref() != Some(error));
         let me = cx.entity().downgrade();
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {

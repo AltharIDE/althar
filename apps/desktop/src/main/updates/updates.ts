@@ -119,6 +119,10 @@ export const updating = (port: UpdaterPort, changed: (glance: UpdateGlance) => v
     staged: () => {
       if (update.kind === 'downloading') set({ kind: 'ready', version: update.version })
     },
+    /** What came down can't be used here, or wasn't shown to be: it is as if there were nothing newer. */
+    left: () => {
+      if (update.kind === 'downloading') set({ kind: 'none' })
+    },
     failed,
     /** The runtime says whether any work runs. */
     working: (now: boolean) => {

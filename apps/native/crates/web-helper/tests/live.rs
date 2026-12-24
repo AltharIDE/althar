@@ -370,24 +370,23 @@ fn a_page_takes_no_process_it_has_no_use_for() {
     wait_for(&events, "frame", |event| {
         matches!(event, PageEvent::Frame { .. })
     });
-    // Those Chromium starts for later come a moment after the page, and stay. One it only starts something with, as a zygote
-    // its first child, is gone by the next moment and isn't kept.
-    let settled = Instant::now() + Duration::from_secs(5);
+    // Those Chromium starts for later come a moment after the page, and stay: what is kept is what is there at the end and
+    // has been for a while. One it only starts something with, or that drew the empty page before this one, goes by itself,
+    // later where other tests run beside this one.
+    let settled = Instant::now() + Duration::from_secs(10);
     let mut seen = std::collections::HashMap::new();
-    let mut most = Vec::new();
+    let mut kept = Vec::new();
     while Instant::now() < settled {
-        let mut now = under(web.helper_id().expect("the helper"));
+        let now = under(web.helper_id().expect("the helper"));
         seen.retain(|id, _| now.iter().any(|(there, _)| there == id));
-        now.retain(|(id, _)| {
-            let since = seen.entry(*id).or_insert_with(Instant::now);
-            since.elapsed() > Duration::from_millis(500)
-        });
-        if now.len() > most.len() {
-            most = now;
-        }
+        kept = (now.into_iter())
+            .map(|(id, command)| (id, *seen.entry(id).or_insert_with(Instant::now), command))
+            .filter(|(_, since, _)| since.elapsed() > Duration::from_secs(3))
+            .map(|(id, since, command)| (id, since.elapsed(), command))
+            .collect();
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(most.len() <= 6, "{most:#?}");
+    assert!(kept.len() <= 6, "{kept:#?}");
     web.close(page);
     web.stop();
 }
@@ -2643,6 +2642,41 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
     }
     until("given up", "log.join(', ')", "left, end none");
     mouse(MouseKind::Up, 240.0, 60.0);
+
+    // Taken out of the window: what another app could take of it was said, and for the page it is over.
+    evaluate("log=[]");
+    let _ = events.try_iter().count();
+    pull((60.0, 40.0), (240.0, 60.0));
+    let said = wait_for(&events, "what is dragged", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Dragging { .. }))
+    });
+    let PageEvent::Said(FromHelper::Dragging {
+        text, link, file, ..
+    }) = said
+    else {
+        unreachable!()
+    };
+    assert_eq!((&*text, &*link, file), ("the card", "", None));
+    web.send(ToHelper::Drag {
+        page,
+        kind: DragKind::Out,
+        x: 400.0,
+        y: 60.0,
+        files: vec![],
+        text: String::new(),
+        modifiers: 0,
+    });
+    until("over for the page", "log.join(', ')", "left, end none");
+    // A link is its address.
+    pull((60.0, 95.0), (150.0, 180.0));
+    let said = wait_for(&events, "the link dragged", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Dragging { .. }))
+    });
+    let PageEvent::Said(FromHelper::Dragging { link, .. }) = said else {
+        unreachable!()
+    };
+    assert_eq!(link, "https://example.com/");
+    mouse(MouseKind::Up, 150.0, 180.0);
 
     // Files from the person's desktop: out again, then let go on the tray.
     evaluate("log=[]");

@@ -661,6 +661,7 @@ impl Lightbox {
                         .aria_level(2)
                         .aria_label(name.clone()))
                     .observed()
+                    .attr("title", name.clone())
                     .text(name.clone()),
             )
             .child(facts);
