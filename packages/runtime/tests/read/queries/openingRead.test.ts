@@ -165,7 +165,11 @@ describe('the read a window opens on', () => {
         // two at a time.
         const looked = Effect.sync(() => new Set(git.asked))
         yield* until(looked, (now) => now.size > 0, 'the watcher to look')
-        for (let read = 0; read < 5; read += 1) assert.strictEqual((yield* opened(projectId)).size, 6)
+        for (let read = 0; read < 5; read += 1) {
+          assert.strictEqual((yield* opened(projectId)).size, 6)
+          const { items } = yield* (yield* Queries).coordinator(projectId)
+          assert.isTrue(items.some((item) => item.kind === 'task'))
+        }
         assert.isAtMost((yield* looked).size, 2, 'the read asks git nothing')
         // Git answers: what was committed meanwhile is said on the feed, and read.
         git.release()
