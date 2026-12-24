@@ -15,8 +15,10 @@ import {
   heldAwake,
   inFrontNow,
   keys,
+  launching,
   mark,
   noticed,
+  onWayland,
   picker,
   picks,
   plays,
@@ -38,7 +40,7 @@ import { openFirstProject, openMadeProject, say, startTask, toConversation, toFi
  * desktop of its own, which scripts/onADesktop.sh makes; CI runs it apart for that (native-specs.yml).
  */
 
-test.skip(process.env.ALTHAR_E2E_DESKTOP !== '1' || appKind() !== 'native', 'needs a desktop of its own (scripts/onADesktop.sh)')
+test.skip(process.env.ALTHAR_E2E_DESKTOP === undefined || appKind() !== 'native', 'needs a desktop of its own (scripts/onADesktop.sh)')
 
 const composer = (window: Win) => window.getByRole('textbox', { name: /^Tell .* something/ })
 
@@ -213,6 +215,7 @@ for (const [how, stops, said] of [
   ['The computer going to sleep', sleeps, 'The computer went to sleep.'],
 ] as const)
   test(`${how} stops an agent using the computer`, async () => {
+    test.skip(onWayland && how.startsWith('Ctrl'), 'Wayland gives an app no key pressed in another, but by a portal Althar doesn’t ask')
     const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
     const app = await launch(home, { ALTHAR_TEST_COMPUTER: '1' })
     const { window } = app
@@ -301,7 +304,7 @@ test('a link to Althar, opened as the system does while it is open, comes to the
     execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/kestrel.git'], { cwd: path })
     await openFirstProject(app, path)
     other.comesForward()
-    expect(await app.launchAgain('althar://new?project=acme/kestrel&text=Retry%20the%20payment')).toBe(0)
+    expect(await app.launchAgain('althar://new?project=acme/kestrel&text=Retry%20the%20payment', launching())).toBe(0)
     await expect.poll(() => inFrontNow(app)).toBe(true)
     await expect(composer(window)).toHaveValue('Retry the payment')
   } finally {

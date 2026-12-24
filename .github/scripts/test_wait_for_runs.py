@@ -111,6 +111,49 @@ class Tests(unittest.TestCase):
                          (module.FAILED_READS - 1) * module.EVERY)
 
 
+class Whole(unittest.TestCase):
+    """A run of a workflow asked for with a job, `native.yml#whole`: it counts only where that job passed in it."""
+
+    def runs(self, found, pages):
+        """What a workflow's runs are read as; `pages` by a run's id, each page of its jobs as names and conclusions."""
+        self.read = []
+
+        def gh(args, **_):
+            if args[1] == 'run':
+                self.assertEqual(args[args.index('--workflow') + 1], 'native.yml')
+                return subprocess.CompletedProcess(args, 0, json.dumps(found), '')
+            path = args[2]
+            self.read.append(path)
+            run, page = int(path.split('/runs/')[1].split('/')[0]), int(path.rsplit('=', 1)[1])
+            jobs = [dict(name=name, conclusion=conclusion) for name, conclusion in pages[run][page - 1]]
+            return subprocess.CompletedProcess(args, 0, json.dumps({'jobs': jobs}), '')
+
+        with patch.object(subprocess, 'run', gh): return [run['conclusion'] for run in module.runs('native.yml#whole', SHA)]
+
+    def test_a_run_whose_job_passed_counts(self):
+        self.assertEqual(self.runs([{**PASSED, 'databaseId': 1}], {1: [[('verify', 'success'), ('whole', 'success')]]}), ['success'])
+
+    def test_a_run_in_part_passes_nothing(self):
+        for jobs in ([('specs', 'success')], [('specs', 'success'), ('whole', 'skipped')]):
+            with self.subTest(jobs=jobs):
+                [conclusion] = self.runs([{**PASSED, 'databaseId': 1}], {1: [jobs]})
+                self.assertIn('only a part', conclusion)
+
+    def test_the_job_is_looked_for_on_every_page(self):
+        first = [('specs', 'success')] * 100
+        self.assertEqual(self.runs([{**PASSED, 'databaseId': 1}], {1: [first, [('whole', 'success')]]}), ['success'])
+        self.assertEqual(len(self.read), 2)
+
+    def test_only_a_passed_runs_jobs_are_read(self):
+        found = [{**RUNNING, 'databaseId': 1}, {**FAILED, 'databaseId': 2}]
+        self.assertEqual(self.runs(found, {}), ['', 'failure'])
+        self.assertEqual(self.read, [])
+
+    def test_the_error_names_the_workflow_alone(self):
+        with self.assertRaisesRegex(module.Failed, '^native.yml has not passed$'):
+            module.wait(['native.yml#whole'], SHA, '{workflow} has not passed', lambda *_: [], lambda: 0, lambda _: None)
+
+
 class Run(unittest.TestCase):
     """The script as a release's guard runs it, on gh's answers."""
 

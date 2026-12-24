@@ -298,7 +298,11 @@ impl RenderOnce for SandboxList {
         let none = groups.is_empty();
         for group in groups {
             let name = group_name(&group.name);
-            let mut tokens = el(&STYLES, "list").tag("ul");
+            let mut tokens = (el(&STYLES, "list").tag("ul"))
+                .on(div()
+                    .id(SharedString::from(format!("sandbox-list-{}", group.name)))
+                    .role(Role::List))
+                .observed();
             for one in &group.items {
                 let id = SharedString::from(format!("sandbox-remove-{one}"));
                 let label = SharedString::from(t.remove(one));
@@ -321,6 +325,10 @@ impl RenderOnce for SandboxList {
                         .when(value.as_ref() == Some(one), |token| {
                             token.attr("data-match", "true")
                         })
+                        .on(div()
+                            .id(SharedString::from(format!("sandbox-token-{one}")))
+                            .role(Role::ListItem))
+                        .observed()
                         .child(entry(list, one))
                         .child(
                             el(&STYLES, "remove")

@@ -5,6 +5,9 @@
 A tag may be pushed while a workflow is still running on its commit (GITHUB_SHA): this reads them all every 30 s until
 each has passed. It fails with MESSAGE, `{workflow}` naming the one, as soon as one has no run on the commit or only
 runs that didn't pass, and for one still running after two hours.
+
+A WORKFLOW written `native.yml#JOB` counts only a run whose job of that name passed too: one that can be run in part, by
+its inputs, passes in part, and has a job that runs only where all of it did.
 """
 import argparse
 import json
@@ -26,12 +29,31 @@ class Failed(Exception):
     pass
 
 
-def runs(workflow, sha):
-    result = subprocess.run(['gh', 'run', 'list', '--workflow', workflow, '--commit', sha, '--limit', '100',
-                             '--json', 'status,conclusion,url'], capture_output=True, text=True, timeout=60)
+def asked(*command):
+    result = subprocess.run(['gh', *command], capture_output=True, text=True, timeout=60)
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
     return json.loads(result.stdout)
+
+
+def passed_in(run, job):
+    """Whether the job of that name passed in a run, by the run's latest attempt."""
+    page = 1
+    while True:
+        jobs = asked('api', f"repos/{{owner}}/{{repo}}/actions/runs/{run['databaseId']}/jobs?per_page=100&page={page}")['jobs']
+        if any(one['name'] == job and one['conclusion'] == 'success' for one in jobs): return True
+        if len(jobs) < 100: return False
+        page += 1
+
+
+def runs(workflow, sha):
+    file, _, job = workflow.partition('#')
+    found = asked('run', 'list', '--workflow', file, '--commit', sha, '--limit', '100',
+                  '--json', 'status,conclusion,url,databaseId')
+    for run in found if job else []:
+        if run['conclusion'] == 'success' and not passed_in(run, job):
+            run['conclusion'] = f'having run only a part (no `{job}`)'
+    return found
 
 
 def wait(workflows, sha, error, read=runs, clock=time.monotonic, sleep=time.sleep):
@@ -62,7 +84,7 @@ def wait(workflows, sha, error, read=runs, clock=time.monotonic, sleep=time.slee
                     print(f"{workflow} ended {run['conclusion']}: {run['url']}", flush=True)
                 if not found:
                     print(f'{workflow} has no run on {sha[:8]}', flush=True)
-                raise Failed(error.format(workflow=workflow))
+                raise Failed(error.format(workflow=workflow.partition('#')[0]))
             for run in running:
                 if run['url'] not in said:
                     said.add(run['url'])
@@ -73,7 +95,7 @@ def wait(workflows, sha, error, read=runs, clock=time.monotonic, sleep=time.slee
         # read a run that passed since.
         if started >= deadline:
             waited = ' and '.join(pending)
-            raise Failed(f'Gave up on {waited} after {LIMIT // 60} minutes. ' + error.format(workflow=pending[0]))
+            raise Failed(f'Gave up on {waited} after {LIMIT // 60} minutes. ' + error.format(workflow=pending[0].partition('#')[0]))
         sleep(max(0, min(EVERY, deadline - clock())))
 
 

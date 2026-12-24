@@ -316,7 +316,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (/^cef-.*(?<!\.lock)$/.test(name) && !existsSync(join(web, name)))
         symlinkSync(join(engines, name), join(web, name), PIPED ? 'junction' : undefined)
   }
-  const kept = { ...env }
+  const kept = { ...env, ...(options.scale === undefined ? {} : { GPUI_X11_SCALE_FACTOR: String(options.scale) }) }
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })
@@ -1083,7 +1083,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return windowOn({ name: name as string })
     },
     putAway: () => say('put away'),
-    launchAgain: (link) => endOf(spawn(program(), link === undefined ? [] : [link], { env: appEnv(home, env), stdio: 'ignore' })),
+    launchAgain: (link, more) =>
+      endOf(spawn(program(), link === undefined ? [] : [link], { env: { ...appEnv(home, env), ...more }, stdio: 'ignore' })),
     windows: async () => (await windows()).map((one) => one.id).toSorted(),
     showing,
     chooseFolder: (path) => say(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`),

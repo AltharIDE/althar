@@ -7,11 +7,12 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { type App, appKind, expect, launch } from './driver/driver'
 import { callOffBox, chooseInBox, pictureScreen, systemBox } from './driver/fileManager'
-import { openFirstProject, openMadeProject, toFirstProject, workingLead } from './driver/flows'
+import { openMadeProject, toFirstProject } from './driver/flows'
+import { NATIVE } from './driver/native'
 
 /*
  * The system's own boxes over the app, opened by what a person presses and answered by the keys of the screen: its picker for a
- * folder and for files, and its question before Althar quits. Every other spec has the driver answer in their place, so an app that
+ * folder and for files, and a question. Every other spec has the driver answer in their place, so an app that
  * ended as it asked for one went unseen. Linux's picker is the desktop portal's (filePortal.spec.ts).
  */
 
@@ -74,18 +75,19 @@ test('the system’s picker opens for a folder and for files, does nothing when 
   }
 })
 
-test('the system’s own box asks before Althar quits with a lead at work, and called off leaves it at work', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const app = await launch(home, { ALTHAR_QUIT_WITHOUT_ASKING: '0', ALTHAR_SYSTEM_BOXES: '1' })
+test('a question the app asks is the system’s own box, answered by Cancel as it is called off', async () => {
+  const app = await launch(mkdtempSync(join(tmpdir(), 'althar-e2e-')), { ALTHAR_SYSTEM_BOXES: '1' })
   try {
-    await openFirstProject(app, repository(home))
-    await workingLead(app.window, home)
-    const gone = await opens(app, () => app.quit(), 'quit')
+    await toFirstProject(app.window)
+    const ask = NATIVE.get(app)
+    if (ask === undefined) throw new Error('Not a native app of the driver')
+    const gone = await opens(app, async () => void (await ask('question')), 'question')
     callOffBox(app)
     await gone()
-    await expect(app.window.getByText('Running', { exact: true }).first()).toBeVisible()
+    await expect.poll(async () => (await ask('question answered')).answered).toBe(1)
+    // It goes on as before.
+    await expect(app.window.getByRole('button', { name: /Choose a folder/ })).toBeVisible()
   } finally {
-    // It would ask again: ended without its say.
-    await app.close().catch(() => undefined)
+    await app.close()
   }
 })
