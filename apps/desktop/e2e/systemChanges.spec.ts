@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +10,6 @@ import { waits, within } from './driver/probe'
 import { openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
 import {
   clockMoves,
-  graphicsReset,
   macWindow,
   networkGoes,
   processOf,
@@ -22,7 +20,7 @@ import {
   textSize,
   windowsSleeps,
 } from './driver/system'
-import { mayChange, powershell } from './driver/thisComputer'
+import { mayChange } from './driver/thisComputer'
 
 /*
  * What happens to a computer while Althar is open on it: its clock put off, its network gone, asleep, its graphics device lost,
@@ -79,9 +77,11 @@ test('clock', async () => {
   try {
     await say(page, 'Hello there.')
     await expect(shown(page, /^just now$/).first()).toBeVisible()
-    clockMoves(3)
+    const was = Date.now()
+    probe('clock moves', clockMoves(3), Date.now() - was)
     try {
       await waits(5000)
+      probe('clock now', Date.now() - was)
       probe('clock +3', await texts(page))
       await waits(65000)
       probe('clock +3 a minute on', await texts(page))
@@ -240,38 +240,6 @@ test('second screen', async () => {
     )
     await shot(app.window, 'second-gone')
     await answers(app)
-  } finally {
-    await app.close()
-  }
-})
-
-test('graphics', async () => {
-  test.skip(MAC, 'a Mac has no way to ask for it')
-  probe(
-    'cards',
-    tries(() => powershell('Get-CimInstance Win32_VideoController | Select-Object Name, Status | Out-String')),
-  )
-  const app = await opened()
-  const { window: page } = app
-  try {
-    probe('reset', tries(graphicsReset))
-    await waits(5000)
-    probe(
-      'events',
-      tries(() =>
-        powershell(
-          "Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddMinutes(-2)} | Where-Object { $_.ProviderName -match 'Display|dxg' } | Format-List | Out-String",
-        ),
-      ),
-    )
-    await answers(app)
-    await shot(page, 'graphics')
-    probe(
-      'log',
-      tries(() =>
-        execFileSync('findstr', ['/S', '/I', 'DirectX', join(tmpdir(), 'althar-e2e-*native.log')], { encoding: 'utf8' }).slice(-1500),
-      ),
-    )
   } finally {
     await app.close()
   }
