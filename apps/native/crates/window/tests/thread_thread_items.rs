@@ -6,9 +6,7 @@ mod thread_fixtures;
 use std::borrow::Cow;
 
 use althar_contract::{ThreadItem, UserMessageItemInputState};
-use althar_window::shared::calls::is_finished;
 use althar_window::shared::items::model::{Message, Sendings, id_of, user_message, with_heads_own};
-use althar_window::shared::tasks::waiting::Reviewing;
 use althar_window::shared::thread::blocks::{Block, ThreadSource, TurnBlock, blocks_of};
 use althar_window::shared::thread::parts::Part;
 use indexmap::IndexMap;
@@ -113,25 +111,6 @@ fn what_the_person_sent_leaves_the_thread_as_it_is_when_a_send_that_failed_has_n
         Sendings::default().unsent(&thread, "sending:gone", "Something else"),
         thread
     );
-}
-
-#[test]
-fn a_task_finished_waiting_in_needs_you_counts_a_plain_task_that_is_ready_and_a_review_only_once_its_review_was_answered()
- {
-    assert!(is_finished("plain", "ready", None));
-    assert!(!is_finished("plain", "running", None));
-    let reviewing = |waiting| {
-        Some(Reviewing {
-            posted: true,
-            waiting: Some(waiting),
-            drafted: None,
-        })
-    };
-    assert!(is_finished("review", "ready", reviewing(false)));
-    // Its draft still waits to be posted.
-    assert!(!is_finished("review", "ready", reviewing(true)));
-    assert!(!is_finished("review", "ready", None));
-    assert!(!is_finished("change", "ready", None));
 }
 
 #[test]

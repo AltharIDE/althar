@@ -8827,6 +8827,8 @@ pub struct AppProjectsFoot {
     pub again: &'static str,
     pub new_terminal: &'static str,
     pub new_terminal_here: &'static str,
+    /// Puts away the line saying why a run or a terminal couldn't be closed.
+    pub dismiss_problem: &'static str,
     /// The key that opens a terminal, as the window draws it.
     pub terminal_key: &'static str,
     /// The key that lowers the drawer, as its cap says it.

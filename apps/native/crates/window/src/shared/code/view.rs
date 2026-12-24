@@ -60,7 +60,6 @@ pub fn steps(keystroke: &Keystroke) -> Option<bool> {
 const KEPT: usize = 200;
 
 /// The editor files open in: the first found here, until one is picked in this window.
-// host: `preferences.editor`, once the window's screens have the shell's port.
 #[derive(Default)]
 pub struct PickedEditor(RefCell<Option<String>>);
 

@@ -4,11 +4,13 @@
 //! what is done with words selected in it ([`quote_selected`]).
 
 pub mod composer;
+pub mod earlier;
 pub mod lead;
 pub mod live_thread;
 pub mod model;
 #[cfg(feature = "views")]
 pub mod moving;
+mod on_its_way;
 pub mod picks;
 #[cfg(feature = "views")]
 pub mod quote_selected;

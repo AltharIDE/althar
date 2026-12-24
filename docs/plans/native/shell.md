@@ -86,8 +86,8 @@ release on the person's own folders, updated into the native package by its own 
   whole only to an Electron release that has every migration the native one has, which a native release is refused without
   ([Before the first release](../native.md#before-the-first-release)).
 
-**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: electron-updater deletes the
-AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel keeps the old bundle only
+**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: on Linux the old
+AppImage is gone once the new one has its place (in one step, `updates/appImage.ts`, where electron-updater removed it first), Windows' installer removes the old program files, and Squirrel keeps the old bundle only
 until the new one is in its place. So it is tried first, by what the last Electron version updates with
 (`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
@@ -103,10 +103,18 @@ until the new one is in its place. So it is tried first, by what the last Electr
   nothing is reported.
 - **The box where no window can be drawn** names the last Electron version and the address it is downloaded from.
 
+From the native app on, an update can't leave a computer with no Althar: a new AppImage takes the old one's place in one step,
+brought beside it first where it comes from another disk, and a Mac's two bundles change names at once (`updates/install.rs`).
+Tried on Linux with the package itself: its disk full, its folder read-only, the network lost and Althar quit as it came down, and
+Althar ended as it was put in place, each opened again after. Windows' installer still removes the old files first.
+
 Native putting Electron back by itself was weighed and left out.
 
 **What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
 needs nothing of the native app, so it can go to main as one pull request; until it has, `storeKnown.ts` refuses a native release.
+It is asked of the last Electron release's own tag and files, so every Electron release from here on carries all of it, one whose
+draft is put together by hand too: `althar.yml`, `althar-mac.yml` and `althar-linux.yml` beside the three `latest*.yml`, each a copy
+of its own. One published without them leaves its people on Electron, told of nothing newer.
 
 | What | Files | Commits |
 | --- | --- | --- |

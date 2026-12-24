@@ -5,8 +5,7 @@
 //! opening its workspace); one already running is kept as Althar starts.
 //!
 //! Starting a keeper is a function given in ([`StartKeeper`]) so a test fakes it; [`native_keeper`] is wsl.exe sleeping in
-//! the distro, its tree stopped with `run::stop`. Not ported from the TS: its `child.on('error')` is the spawn's own
-//! failure here, which is a start that fails and is kept as no keeper.
+//! the distro, its tree stopped with `run::stop`.
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};

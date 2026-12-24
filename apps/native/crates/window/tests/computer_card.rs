@@ -1,6 +1,6 @@
 //! A task's card for its use of this computer (the renderer's `computerUse.test.tsx`): it shows its own session alone,
 //! asks once and folds to the answer at once, says where the session refused a press, and names its last picture. What
-//! it can't reach isn't ported: the session is in the app itself.
+//! it can't reach has no counterpart: the session is in the app itself.
 
 use std::cell::RefCell;
 
