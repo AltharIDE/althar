@@ -754,6 +754,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     its pixels over its whole-number scale, which 1.25 is rounded up from: they are asked of the compositor (xdg-output).
 175. **A keyboard with no keymap ends nothing on Wayland** (`gpui_platform_linux`). Its modifiers were read by a keymap
     there may be none of, as after a virtual keyboard's that has said none, and the app ended there.
+185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as
+    Ubuntu 22.04 and Debian 12 have it, opens a window and shows nothing in it, while the same Mesa's OpenGL draws it whole.
 
 ### What the patches don't do yet
 
