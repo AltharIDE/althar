@@ -1198,6 +1198,72 @@ mod tests {
     }
 
     #[test]
+    fn its_navigator_is_as_it_would_be_drawn_anew_as_the_thread_scrolls_and_it_is_pointed_at() {
+        let mut app = app();
+        // A tick going from one look to another starts from the one it has, stale or not.
+        app.update(|cx| cx.set_reduce_motion(true));
+        let (thread, _) = long_thread(60);
+        let asks = app.update(|cx| cx.new(|_| ()));
+        let (shown, asked) = (thread.clone(), asks.clone());
+        let cx = open(&mut app, move |_, cx| {
+            asked.read(cx);
+            let list = VirtualBlocks::new(&shown, draw_block).ending(ending);
+            div()
+                .w(px(900.))
+                .h(px(800.))
+                .child(TaskFace::new("face").blocks(&shown, list))
+                .into_any_element()
+        });
+        let read = |cx: &mut gpui_kit::VisualTestContext| {
+            // As one frame drew it.
+            frame(cx);
+            let stops = nodes(cx).into_iter().filter(|node| {
+                node.node.role() == Role::Button && node.node.aria_current().is_some()
+            });
+            stops
+                .map(|node| {
+                    (
+                        node.node.label().unwrap_or_default().to_owned(),
+                        node.bounds,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let settled = |cx: &mut gpui_kit::VisualTestContext| {
+            // Frames that keep what is the same, as the app's do: `frame` draws the whole window.
+            for _ in 0..12 {
+                asks.update(cx, |_, cx| cx.notify());
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.draw(cx).clear(cx);
+                });
+                cx.executor().advance_clock(Duration::from_millis(100));
+                cx.run_until_parked();
+            }
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        };
+        settled(cx);
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            thread.scroll_by(-900.);
+            settled(cx);
+            let current = read(cx);
+            assert_eq!(current.len(), 1, "one is being read: {current:?}");
+            seen.push(current[0].0.clone());
+        }
+        seen.dedup();
+        assert!(seen.len() > 3, "it moves with the thread: {seen:?}");
+        // Pointed at, a tick and those about it widen, and its preview opens.
+        let at = read(cx)[0].1.center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        settled(cx);
+        cx.simulate_mouse_move(at - point(px(0.), px(24.)), None, Modifiers::none());
+        settled(cx);
+        cx.simulate_mouse_move(point(px(200.), px(300.)), None, Modifiers::none());
+        settled(cx);
+    }
+
+    #[test]
     fn all_of_it_is_selected_and_copied_what_isnt_drawn_too() {
         let mut app = app();
         let (thread, _) = long_thread(200);
