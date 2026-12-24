@@ -676,7 +676,7 @@ impl AccountSignIn {
                             return true;
                         }
                         let Some(flow) = &inner.flow else { return true };
-                        inner.flow = moved(flow, answer, Timestamp::now());
+                        inner.flow = moved(flow, answer, althar_words::clock::now());
                         inner
                             .flow
                             .as_ref()

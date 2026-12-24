@@ -1467,9 +1467,32 @@ impl FontMetrics {
 /// this in the pixels it lays out in: the device's where it zooms by the device scale, as on a
 /// real display (`paint_line` gives it device pixels), CSS pixels where it emulates one.
 pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
-    let ascent = ascent.round();
-    let descent = descent.round();
+    let (ascent, descent) = rounded_heights(ascent, descent);
     ((line_height - ascent - descent) / 2.).floor() + ascent
+}
+
+/// Whether a font's descent rounded down takes a pixel of its ascent ([`keep_descenders`]).
+static KEEPS_DESCENDERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Has a line keep the foot of its letters where their descent is rounded down: a pixel of the ascent goes to it, so the
+/// line stands a pixel higher. Chromium does on Linux where the display's scale is over 1, as it places glyphs between
+/// pixels there (`SimpleFontData::PlatformInit`, `use_subpixel_positioning`), and nowhere else.
+pub fn keep_descenders(keeps: bool) {
+    KEEPS_DESCENDERS.store(keeps, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A font's ascent and descent in the whole pixels Chromium sets a line by.
+pub fn rounded_heights(ascent: Pixels, descent: Pixels) -> (Pixels, Pixels) {
+    let keeps = KEEPS_DESCENDERS.load(std::sync::atomic::Ordering::Relaxed);
+    heights_in_pixels(ascent, descent, keeps)
+}
+
+fn heights_in_pixels(ascent: Pixels, descent: Pixels, keeps: bool) -> (Pixels, Pixels) {
+    let (above, below) = (ascent.round(), descent.round());
+    match keeps && below < descent && above >= px(1.) {
+        true => (above - px(1.), below + px(1.)),
+        false => (above, below),
+    }
 }
 
 /// A line height as CSS keeps it: in 64ths of a pixel (Blink's `LayoutUnit`), never rounded
@@ -1513,6 +1536,22 @@ pub fn font_name_with_fallbacks_shared<'a>(
 pub(crate) mod font_resolution_tests {
     use super::*;
     use crate::{NoopTextSystem, point, size};
+
+    /// Inter's at the sizes the app sets, as Electron's window measures them on Linux at 1, 1.1, 1.25 and 2.
+    #[test]
+    fn a_descent_rounded_down_takes_a_pixel_of_the_ascent() {
+        let inter = |size: f32, keeps| {
+            let (above, below) = heights_in_pixels(px(size * 0.96875), px(size * 0.2412), keeps);
+            (above.0, below.0)
+        };
+        assert_eq!(inter(13., false), (13., 3.));
+        assert_eq!(inter(12. * 1.1, true), (12., 4.));
+        assert_eq!(inter(10. * 1.25, true), (11., 4.));
+        assert_eq!(inter(12. * 1.25, true), (15., 4.));
+        assert_eq!(inter(12. * 2., true), (23., 6.));
+        assert_eq!(inter(12.5 * 2., true), (23., 7.));
+        assert_eq!(inter(13. * 2., true), (24., 7.));
+    }
 
     #[test]
     fn caches_resolved_font_fallbacks() {

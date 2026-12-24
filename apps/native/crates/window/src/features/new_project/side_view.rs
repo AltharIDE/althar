@@ -46,6 +46,12 @@ static STYLES: Module = Module::new("renderer/features/newProject/NewProject.mod
 /// The room what a way holds has, whichever it is.
 pub const HEIGHT: f32 = 196.;
 
+/// What holds a way's own part. A way's body is a grid, whose child fills its room, so what is in it takes the room it is
+/// given: the web's is the grid's child itself, and this wrapper passes the room on.
+fn filling() -> El {
+    El::new().style("display", "grid")
+}
+
 /// Opens a project, by its id.
 pub type OnProject = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
@@ -181,9 +187,7 @@ impl Side<'_> {
                 .child(match setup.way {
                     Way::Clone => self.clones(),
                     Way::Folder => match first {
-                        // The body is a grid, whose child fills its room, so what is in it takes the room it is given: the
-                        // web's is the grid's child itself, and this wrapper passes the room on.
-                        Some(own) => El::new().style("display", "grid").element(own),
+                        Some(own) => filling().element(own),
                         None if self.model.place().remote => self.there(),
                         None => match self.model.offer() {
                             Some(offer) => folder_offer(
@@ -269,7 +273,7 @@ impl Side<'_> {
                     ),
                 )
             });
-            return El::new()
+            return filling()
                 .element(SetupZone::new().child(el(&STYLES, "folders").children(each)));
         }
         let (query, choosing, connecting, retrying, widening) = (
@@ -333,7 +337,7 @@ impl Side<'_> {
                 connecting.connect(service);
             }
         });
-        let drawn = El::new().element(list);
+        let drawn = filling().element(list);
         // Where those cloned go, said once under the list; not for one here already.
         if !draft.clones.iter().any(|clone| clone.here.is_none()) {
             return drawn;
@@ -380,7 +384,7 @@ impl Side<'_> {
                 false => t.choose_fresh.to_owned(),
             };
             let start = self.press(|model| model.start_fresh());
-            return El::new().element(
+            return filling().element(
                 SetupZone::new().empty(true).child(create).child(
                     Button::new(
                         "start-fresh",
@@ -402,14 +406,14 @@ impl Side<'_> {
         if made.is_none() && !draft.creating && !self.model.place().remote {
             source = source.on_change(self.press(|model| model.start_fresh()));
         }
-        El::new().element(SetupZone::new().child(source))
+        filling().element(SetupZone::new().child(source))
     }
 
     /// The repositories another computer's workspace found on its disk, to pick from: there is no picker there.
     fn there(&self) -> El {
         let t = &words().app.projects.new_project_view;
         let (there, name) = (self.model.there(), &self.model.place().name);
-        let now = jiff::Timestamp::now();
+        let now = althar_words::clock::now();
         let said = t.on_home(name);
         let none = match there.failed {
             true => t.look_failed(name),
@@ -437,7 +441,7 @@ impl Side<'_> {
                 },
             })
             .on_pick(move |id, _, _| picking.pick(id));
-        let drawn = El::new().element(list);
+        let drawn = filling().element(list);
         match there.failed {
             true => {
                 let again = self.press(|model| model.look_again());
@@ -457,7 +461,7 @@ impl Side<'_> {
         let choose = self.press(|model| model.choose_folders());
         let folders: Vec<_> = draft.brought(Way::Folder).collect();
         if folders.is_empty() && draft.reading.is_empty() {
-            return El::new().element(SetupDrop::new("drop").over(self.over).on_choose(choose));
+            return filling().element(SetupDrop::new("drop").over(self.over).on_choose(choose));
         }
         let several = folders.len() > 1;
         let each = folders
@@ -485,7 +489,7 @@ impl Side<'_> {
                     .on_click(move |_, window, cx| choose(window, cx)),
             );
         }
-        El::new().element(SetupZone::new().child(list))
+        filling().element(SetupZone::new().child(list))
     }
 
     /// A folder chosen, with what git it has, or what stops it, and what puts that right.

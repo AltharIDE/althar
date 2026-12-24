@@ -1719,6 +1719,37 @@ mod tests {
         assert_eq!(whole("then"), Some("then much more of it"));
     }
 
+    /// A line's baseline is kept where the line is drawn: a whole number of the display's pixels down, not of CSS's.
+    #[crate::test]
+    fn painted_lines_are_kept_by_the_pixels_they_are_drawn_on(cx: &mut crate::TestAppContext) {
+        use crate::{ParentElement as _, Styled as _, div, point, px, size};
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        let sizes = [11., 12., 12.5, 13., 14.];
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(300.), px(300.)).map(crate::AvailableSpace::Definite),
+            |_, _| {
+                div().children(
+                    sizes.map(|size| div().text_size(px(size)).line_height(px(18.5)).child("Hg")),
+                )
+            },
+        );
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let lines = window.take_painted_text();
+            assert_eq!(lines.len(), sizes.len());
+            for line in lines {
+                let drawn = crate::baseline_in_line(
+                    px(18.5) * scale,
+                    line.ascent * scale,
+                    line.descent * scale,
+                );
+                assert_eq!(line.baseline * scale, drawn);
+            }
+        });
+    }
+
     #[crate::test]
     fn painted_lines_are_kept_where_layout_puts_them(cx: &mut crate::TestAppContext) {
         use crate::{OverflowWrap, ParentElement as _, Styled as _, div, point, px, size};

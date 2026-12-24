@@ -23,6 +23,8 @@ import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
 import { localTimeWords, timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
 import { givesInstructions, instructionsChanged, instructionsInBrief } from '../../policy/instructions'
+import { outOfRoom } from '../../kit/errors/diskFull'
+import { FULL_WORDS, type Reserve } from '../../store/instance/reserve'
 import { change, fact, timestamp } from '../../store/records/records'
 import { filesForTurn } from '../input/sentFiles'
 import {
@@ -144,6 +146,7 @@ export interface SessionTurnsDependencies {
     readonly sessionId: string
     readonly deliveryId: string
   }) => Effect.Effect<void>
+  readonly reserve: Reserve['Service']
   readonly run: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
   readonly sentWithRequest: (
     thread: TaskThread,
@@ -198,6 +201,9 @@ export interface SessionTurnsDependencies {
   readonly zoneOf: () => string
 }
 
+/** Why a turn failed whose answer the store had no room for. */
+const DISK_FULL = 'disk_full'
+
 export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const {
     applyLead,
@@ -216,6 +222,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     live,
     loadThread,
     notingListening,
+    reserve,
     run,
     sentWithRequest,
     sessionsScope,
@@ -660,61 +667,66 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         model: string | null
         effort: string | null
       }>`SELECT model, effort FROM provider_sessions WHERE id = ${running.sessionId}`
-      const claimed = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            // A message may have been withdrawn, or another arrived while the prompt was prepared.
-            // Read the whole burst again, including attachments still being prepared, before claiming it.
-            const waiting = yield* sql<{ id: string }>`SELECT id FROM user_inputs
+      // With no room for it, it waits here until there is: nothing of it is lost, and it goes by itself.
+      const claimed = yield* reserve
+        .kept(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              // A message may have been withdrawn, or another arrived while the prompt was prepared.
+              // Read the whole burst again, including attachments still being prepared, before claiming it.
+              const waiting = yield* sql<{ id: string }>`SELECT id FROM user_inputs
                   WHERE thread_id = ${thread.threadId} AND state IN ('queued', 'noted') ORDER BY sequence`
-            const still = waiting.filter((input) => !running.blockedInputs?.has(input.id))
-            if (
-              inputBatches.pending(thread.threadId) ||
-              (autoCompact && !(yield* idleCanStart)) ||
-              still.length !== queued.length ||
-              still.some((input, index) => input.id !== queued[index]?.id)
-            )
-              return yield* new TakenBack()
-            // What became of its plans since it last spoke, which only the cards show the person: read with the turn's record, so none falls between two turns.
-            if (thread.role === 'coordinator' && named !== null && !compacting) {
-              const news = yield* coordinatorNews(thread.threadId, thread.projectId, named).pipe(
-                Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not read what changed for the coordinator', cause), null)),
+              const still = waiting.filter((input) => !running.blockedInputs?.has(input.id))
+              if (
+                inputBatches.pending(thread.threadId) ||
+                (autoCompact && !(yield* idleCanStart)) ||
+                still.length !== queued.length ||
+                still.some((input, index) => input.id !== queued[index]?.id)
               )
-              prompt = asTold(running.entry.definition, promptFor(inputs, briefed, withRecords(news)))
-            }
-            if (activeGoal !== null && (yield* runnableGoal(thread.threadId))?.revision !== activeGoal.revision)
-              return yield* new TakenBack()
-            const at = yield* timestamp
-            yield* sql`INSERT INTO turn_deliveries ${sql.insert({
-              id: turnId,
-              projectId: thread.projectId,
-              threadId: thread.threadId,
-              providerSessionId: running.sessionId,
-              controllerGeneration: 1,
-              model: session?.model ?? null,
-              effort: session?.effort ?? null,
-              // What the agent is told, kept so it can always be read back (docs/architecture/03).
-              prompt,
-              goalRevision: activeGoal?.revision ?? null,
-              goalRound: goalRound ? 1 : 0,
-              state: 'pending',
-              origin: inputs.some(personsWord) ? 'person' : inputs.some((i) => i.inputOrigin === 'news') ? 'news' : 'system',
-              requestedAt: at,
-            })}`
-            for (const [index, input] of inputs.entries()) {
-              yield* sql`INSERT INTO turn_delivery_inputs ${sql.insert({ projectId: thread.projectId, deliveryId: turnId, userInputId: input.id, position: index + 1 })}`
-            }
-            yield* fact({
-              projectId: thread.projectId,
-              aggregateType: 'turn_delivery',
-              aggregateId: turnId,
-              revision: 1,
-              type: 'turn_delivery.requested',
-              payload: { inputs: inputs.map((input) => input.id), briefed: brief !== undefined },
-              actorId: instance.systemId,
-            })
-            return true
-          }),
+                return yield* new TakenBack()
+              // What became of its plans since it last spoke, which only the cards show the person: read with the turn's record, so none falls between two turns.
+              if (thread.role === 'coordinator' && named !== null && !compacting) {
+                const news = yield* coordinatorNews(thread.threadId, thread.projectId, named).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.as(Effect.logWarning('Could not read what changed for the coordinator', cause), null),
+                  ),
+                )
+                prompt = asTold(running.entry.definition, promptFor(inputs, briefed, withRecords(news)))
+              }
+              if (activeGoal !== null && (yield* runnableGoal(thread.threadId))?.revision !== activeGoal.revision)
+                return yield* new TakenBack()
+              const at = yield* timestamp
+              yield* sql`INSERT INTO turn_deliveries ${sql.insert({
+                id: turnId,
+                projectId: thread.projectId,
+                threadId: thread.threadId,
+                providerSessionId: running.sessionId,
+                controllerGeneration: 1,
+                model: session?.model ?? null,
+                effort: session?.effort ?? null,
+                // What the agent is told, kept so it can always be read back (docs/architecture/03).
+                prompt,
+                goalRevision: activeGoal?.revision ?? null,
+                goalRound: goalRound ? 1 : 0,
+                state: 'pending',
+                origin: inputs.some(personsWord) ? 'person' : inputs.some((i) => i.inputOrigin === 'news') ? 'news' : 'system',
+                requestedAt: at,
+              })}`
+              for (const [index, input] of inputs.entries()) {
+                yield* sql`INSERT INTO turn_delivery_inputs ${sql.insert({ projectId: thread.projectId, deliveryId: turnId, userInputId: input.id, position: index + 1 })}`
+              }
+              yield* fact({
+                projectId: thread.projectId,
+                aggregateType: 'turn_delivery',
+                aggregateId: turnId,
+                revision: 1,
+                type: 'turn_delivery.requested',
+                payload: { inputs: inputs.map((input) => input.id), briefed: brief !== undefined },
+                actorId: instance.systemId,
+              })
+              return true
+            }),
+          ),
         )
         .pipe(Effect.catchTag('TakenBack', () => Effect.succeed(false)))
       if (!claimed) {
@@ -773,10 +785,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // Images the agent doesn't get are said in the thread as well as to the agent, so none goes missing unsaid.
       const withheld = inputs.reduce((sum, input) => sum + (input.withheld ?? 0), asked?.withheld ?? 0)
       if (withheld > 0)
-        yield* addItem(
-          { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
-          'notice',
-          {
+        yield* reserve.kept(
+          addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId }, 'notice', {
             source: 'runtime',
             severity: 'warning',
             title: running.connection.info.images
@@ -784,11 +794,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                 ? `An image you sent isn't kept any more. ${running.entry.definition.name} didn't get it.`
                 : `${withheld} images you sent aren't kept any more. ${running.entry.definition.name} didn't get them.`
               : `${running.entry.definition.name} doesn't take images. ${withheld === 1 ? 'The image' : `The ${withheld} images`} you sent ${withheld === 1 ? "wasn't" : "weren't"} passed on.`,
-          },
+          }),
         )
       // A task's card says when its lead or reviewer is at work, and so does its thread, open: what was read of it while a round
       // opened for the person's words (ADR-034), before this, says it isn't.
-      if (thread.role !== 'coordinator') yield* touchTask(thread.taskId)
+      if (thread.role !== 'coordinator') yield* reserve.kept(touchTask(thread.taskId))
       // Said once the agent has the prompt and its turn can be stopped: what hears it may stop it at once, as a spent budget of turns does.
       const promptSent = yield* Deferred.make<void>()
       running.promptSent = promptSent
@@ -886,9 +896,15 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const spent = running.before
       running.before = { session: 0, starting: null, place: 0 }
       const tools = toolClock()
+      // Something of the turn that the store had no room for: its answer isn't whole, so it ends as one that failed.
+      let unsaved = false
+      const notRecorded = (what: string) => (cause: Cause.Cause<unknown>) => {
+        if (!outOfRoom(cause)) return Effect.logWarning(what, cause)
+        unsaved = true
+        return Effect.andThen(Effect.logWarning(what, cause), reserve.letGo)
+      }
       // A failure to record one event doesn't stop the runtime reading the rest of the turn.
-      const record = (event: SessionEvent) =>
-        items.record(event).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record an agent event', cause)))
+      const record = (event: SessionEvent) => items.record(event).pipe(Effect.catchCause(notRecorded('Could not record an agent event')))
       /*
        * The text being written goes to watching clients whole, at most every
        * STREAM_EVERY, and once more after the last piece, so a long message
@@ -965,37 +981,39 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         }
         return Effect.gen(function* () {
           // Recorded as delivered before the prompt goes out: after a crash, a delivered turn may have acted.
-          const admitted = yield* sql.withTransaction(
-            Effect.gen(function* () {
-              if (autoCompact && !(yield* idleCanStart)) return false
-              if (goalRound && (inputBatches.pending(thread.threadId) || (yield* inputWaiting(thread.threadId)))) return false
-              if (activeGoal !== null && !(yield* startGoalRound(thread.threadId, activeGoal, goalRound))) return false
-              const revision = yield* change('turn_deliveries', turnId, { state: 'delivered', deliveredAt: yield* timestamp })
-              yield* fact({
-                projectId: thread.projectId,
-                aggregateType: 'turn_delivery',
-                aggregateId: turnId,
-                revision,
-                type: 'turn_delivery.delivered',
-                actorId: instance.systemId,
-              })
-              for (const input of inputs) {
-                const inputRevision = yield* change('user_inputs', input.id, { state: 'delivered' })
+          const admitted = yield* reserve.kept(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                if (autoCompact && !(yield* idleCanStart)) return false
+                if (goalRound && (inputBatches.pending(thread.threadId) || (yield* inputWaiting(thread.threadId)))) return false
+                if (activeGoal !== null && !(yield* startGoalRound(thread.threadId, activeGoal, goalRound))) return false
+                const revision = yield* change('turn_deliveries', turnId, { state: 'delivered', deliveredAt: yield* timestamp })
                 yield* fact({
                   projectId: thread.projectId,
-                  aggregateType: 'user_input',
-                  aggregateId: input.id,
-                  revision: inputRevision,
-                  type: 'user_input.delivered',
+                  aggregateType: 'turn_delivery',
+                  aggregateId: turnId,
+                  revision,
+                  type: 'turn_delivery.delivered',
                   actorId: instance.systemId,
                 })
-              }
-              // How the thread shows it never stops the turn: each change to it is its own savepoint, undone where it fails.
-              yield* shownWhereRead(running, turnId, inputs).pipe(
-                Effect.catchCause((cause) => Effect.logWarning('Could not show what a turn gives the agent where it reads it', cause)),
-              )
-              return true
-            }),
+                for (const input of inputs) {
+                  const inputRevision = yield* change('user_inputs', input.id, { state: 'delivered' })
+                  yield* fact({
+                    projectId: thread.projectId,
+                    aggregateType: 'user_input',
+                    aggregateId: input.id,
+                    revision: inputRevision,
+                    type: 'user_input.delivered',
+                    actorId: instance.systemId,
+                  })
+                }
+                // How the thread shows it never stops the turn: each change to it is its own savepoint, undone where it fails.
+                yield* shownWhereRead(running, turnId, inputs).pipe(
+                  Effect.catchCause((cause) => Effect.logWarning('Could not show what a turn gives the agent where it reads it', cause)),
+                )
+                return true
+              }),
+            ),
           )
           if (!admitted) {
             prevented = true
@@ -1028,7 +1046,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               // What it says after something said in it as it went starts after that, where the thread shows it read.
               if (running.steered?.split === true) {
                 running.steered.split = false
-                yield* items.flush.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record an agent message', cause)))
+                yield* items.flush.pipe(Effect.catchCause(notRecorded('Could not record an agent message')))
               }
               // An agent may say its compaction failed in a call of its own, and end its turn as usual (Claude Code).
               // One that reports its compaction as such (ACP's `compaction_update`) says so there.
@@ -1049,7 +1067,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         })
       }).pipe(Effect.ensuring(Deferred.succeed(promptSent, undefined)), Effect.exit)
       // What the turn left open is kept as far as it came: the message being written, and any command's output.
-      yield* items.end.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record the end of a message', cause)))
+      yield* items.end.pipe(Effect.catchCause(notRecorded('Could not record the end of a message')))
       if (thread.role === 'task')
         yield* checkpointAfterTurn(turnId).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not finish a chat checkpoint', cause)),
@@ -1099,7 +1117,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }
 
       const failure = Exit.isFailure(streamed) ? Cause.findErrorOption(streamed.cause) : Option.none()
-      const errorClass = errorClassOf(failure, Exit.isFailure(streamed)) ?? ended?.failure?.failure
+      if (Exit.isFailure(streamed) && outOfRoom(streamed.cause)) unsaved = true
+      const errorClass = unsaved && !prevented ? DISK_FULL : (errorClassOf(failure, Exit.isFailure(streamed)) ?? ended?.failure?.failure)
       // The agent refused the prompt: nothing was delivered, so the input goes back in the queue.
       const refused = errorClass === 'turn_in_progress'
       // The agent no longer has the session, as Claude Code's adapter drops one whose process died: nothing was delivered,
@@ -1171,72 +1190,75 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             ? { source: 'runtime', severity: 'warning', title: `${running.entry.definition.name} couldn't compact its context.` }
             : { source: 'runtime', severity: 'info', title: compactedWords(running.entry.definition.name, before, running.context) },
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say how a compaction went', cause)))
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const revision = yield* change('turn_deliveries', turnId, {
-            state,
-            stopReason: ended?.stopReason ?? null,
-            usage: ended?.usage === undefined ? null : JSON.stringify(ended.usage),
-            errorClass: errorClass ?? null,
-            ...(prevented ? { deliveredAt: null } : {}),
-            endedAt: yield* timestamp,
-            timings: JSON.stringify(timings),
-          })
-          yield* fact({
-            projectId: thread.projectId,
-            aggregateType: 'turn_delivery',
-            aggregateId: turnId,
-            revision,
-            type: `turn_delivery.${state}`,
-            payload: { stopReason: ended?.stopReason, errorClass },
-            actorId: instance.systemId,
-          })
-          // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.
-          running.owed = yield* followUps.owe(thread.projectId, turnEnd)
-          if (activeGoal !== null && !prevented) {
-            const endedEarly =
-              state === 'interrupted' && !running.stopping && running.handover === 'none' && !(yield* inputWaiting(thread.threadId))
-            const stopped =
-              ended?.stopReason === 'refusal' || endedEarly
-                ? 'The agent stopped without working on the goal.'
-                : state === 'failed' && !lost && (!held || (goalRound && errorClass === 'transient'))
-                  ? 'The agent could not continue. Resume the goal to try again.'
-                  : null
-            yield* endGoalRound(thread.threadId, activeGoal.revision, stopped)
-          }
-          // Refused, nothing was delivered. Out of usage, or its service out of reach, what the person said waits for the
-          // agent that carries on; Althar's own prompts are given again by what carries the work on.
-          heldTheirs =
-            !compacting && errorClass === 'transient'
-              ? given()
-                  .filter(personsWord)
-                  .map((input) => input.id)
-              : []
-          const back =
-            prevented || refused
-              ? given()
-              : lost
-                ? given().filter((input) => !('body' in input) || input.body !== COMPACT)
-                : held
-                  ? given()
-                  : []
-          for (const input of back) {
-            // A note goes back to being one: it still starts no turn of its own. What the person said, out of reach, is held for
-            // them, on the input: only their own word lets it go, whatever else starts or resumes the thread meanwhile.
-            const inputRevision = yield* change('user_inputs', input.id, {
-              state: input.state === 'noted' ? 'noted' : 'queued',
-              ...(heldTheirs.includes(input.id) ? { heldForPerson: 1 } : {}),
+      // Until it is written the turn reads as running, and no other can begin on the thread: written as soon as it can be.
+      yield* reserve.kept(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const revision = yield* change('turn_deliveries', turnId, {
+              state,
+              stopReason: ended?.stopReason ?? null,
+              usage: ended?.usage === undefined ? null : JSON.stringify(ended.usage),
+              errorClass: errorClass ?? null,
+              ...(prevented ? { deliveredAt: null } : {}),
+              endedAt: yield* timestamp,
+              timings: JSON.stringify(timings),
             })
             yield* fact({
               projectId: thread.projectId,
-              aggregateType: 'user_input',
-              aggregateId: input.id,
-              revision: inputRevision,
-              type: 'user_input.requeued',
+              aggregateType: 'turn_delivery',
+              aggregateId: turnId,
+              revision,
+              type: `turn_delivery.${state}`,
+              payload: { stopReason: ended?.stopReason, errorClass },
               actorId: instance.systemId,
             })
-          }
-        }),
+            // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.
+            running.owed = yield* followUps.owe(thread.projectId, turnEnd)
+            if (activeGoal !== null && !prevented) {
+              const endedEarly =
+                state === 'interrupted' && !running.stopping && running.handover === 'none' && !(yield* inputWaiting(thread.threadId))
+              const stopped =
+                ended?.stopReason === 'refusal' || endedEarly
+                  ? 'The agent stopped without working on the goal.'
+                  : state === 'failed' && !lost && (!held || (goalRound && errorClass === 'transient'))
+                    ? 'The agent could not continue. Resume the goal to try again.'
+                    : null
+              yield* endGoalRound(thread.threadId, activeGoal.revision, stopped)
+            }
+            // Refused, nothing was delivered. Out of usage, or its service out of reach, what the person said waits for the
+            // agent that carries on; Althar's own prompts are given again by what carries the work on.
+            heldTheirs =
+              !compacting && errorClass === 'transient'
+                ? given()
+                    .filter(personsWord)
+                    .map((input) => input.id)
+                : []
+            const back =
+              prevented || refused
+                ? given()
+                : lost
+                  ? given().filter((input) => !('body' in input) || input.body !== COMPACT)
+                  : held
+                    ? given()
+                    : []
+            for (const input of back) {
+              // A note goes back to being one: it still starts no turn of its own. What the person said, out of reach, is held for
+              // them, on the input: only their own word lets it go, whatever else starts or resumes the thread meanwhile.
+              const inputRevision = yield* change('user_inputs', input.id, {
+                state: input.state === 'noted' ? 'noted' : 'queued',
+                ...(heldTheirs.includes(input.id) ? { heldForPerson: 1 } : {}),
+              })
+              yield* fact({
+                projectId: thread.projectId,
+                aggregateType: 'user_input',
+                aggregateId: input.id,
+                revision: inputRevision,
+                type: 'user_input.requeued',
+                actorId: instance.systemId,
+              })
+            }
+          }),
+        ),
       )
       // What the person said waits aside from here, as it does for any session the thread starts later.
       if (heldTheirs.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...heldTheirs])
@@ -1273,7 +1295,17 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               WHERE a.provider_session_id = ${running.sessionId} AND r.state = 'running'
                 AND (a.state IN ('admitted', 'running') OR (a.state = 'held' AND a.hold_reason = 'agent_unavailable')) LIMIT 1`).length > 0
       const saidElsewhere = errorClass === 'usage_limit' || workflowOwnsFailure || lost
-      if (failed && !saidElsewhere && !refused)
+      if (errorClass === DISK_FULL)
+        yield* reserve.kept(
+          addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId }, 'notice', {
+            source: 'runtime',
+            severity: 'error',
+            title: FULL_WORDS.title,
+            description: FULL_WORDS.turn,
+            failure: DISK_FULL,
+          }),
+        )
+      else if (failed && !saidElsewhere && !refused)
         yield* addItem(
           { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
           'notice',
@@ -1292,7 +1324,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // A step can report mid-turn, so its task is ready only once the turn is over: its card is read again.
       // Its commits go up a moment after (ADR-072), under way meanwhile: once that moment is over, it is read again (DEV-173).
       if (thread.role !== 'coordinator') {
-        yield* touchCard(thread.taskId)
+        yield* reserve.kept(touchCard(thread.taskId))
         yield* Effect.forkIn(run(Effect.ignore(Effect.delay(touchCard(thread.taskId), betweenAgents))), sessionsScope)
       }
       const resetsAt =
