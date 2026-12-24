@@ -39,7 +39,6 @@ use gpui_kit::{
     IntoElement, KeyDownEvent, Keystroke, ListOffset, ListScrollEvent, ListState, ParentElement,
     Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
-use jiff::Timestamp;
 
 use self::dialogs::undo_dialog;
 use super::calls_view::Take;
@@ -1344,7 +1343,7 @@ impl TaskScreen {
             &head,
             &self.model,
             &refused,
-            Timestamp::now(),
+            althar_kit::clock::now(),
             opens_in,
             Some(image),
         )
@@ -1356,7 +1355,7 @@ impl Render for TaskScreen {
         if let Some(thread) = self.thread.clone() {
             self.model.read(&thread);
         }
-        let now = Timestamp::now();
+        let now = althar_kit::clock::now();
         let Some(head) = self.model.head() else {
             // Its thread's shape while it is read, where it will be; or why it couldn't be.
             let reading = match self.model.error() {
@@ -1432,7 +1431,7 @@ impl Render for TaskScreen {
                     return div().into_any_element();
                 };
                 let items = this.model.items();
-                this.conversation_face(&head, &items, Timestamp::now(), window, cx)
+                this.conversation_face(&head, &items, althar_kit::clock::now(), window, cx)
             })
             .into_any_element(),
             Face::Out => {

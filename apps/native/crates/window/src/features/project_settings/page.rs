@@ -24,7 +24,6 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
 };
-use jiff::Timestamp;
 
 use super::artifacts::ArtifactsModel;
 use super::code_view::{Trackers, artifacts, fork_offer};
@@ -529,7 +528,7 @@ impl ProjectSettingsScreen {
             return vec![part_pending("notes-reading", reading).into_any_element()];
         };
         let kept = &words().app.settings.notes.kept;
-        let now = Timestamp::now();
+        let now = althar_kit::clock::now();
         let (editing, dropping) = (self.model.clone(), self.model.clone());
         let notes = notes
             .iter()

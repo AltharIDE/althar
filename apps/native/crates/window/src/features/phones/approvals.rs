@@ -262,7 +262,7 @@ impl Approvals {
                 approvers,
                 &state.held,
                 now,
-                Timestamp::now(),
+                althar_kit::clock::now(),
                 &TimeZone::system(),
             ))
         })
