@@ -59,6 +59,9 @@ PARTS = '''
     return saying as text
   end run'''
 if ask['does'] == 'notice':
+    # A runner's Mac is made with its notification centre off, which every person's has on.
+    if 'com.apple.notificationcenterui' not in subprocess.run(['launchctl', 'list'], capture_output=True, text=True).stdout:
+        subprocess.run(['launchctl', 'load', '-w', '/System/Library/LaunchAgents/com.apple.notificationcenterui.plist'], check=True)
     seen, until = '', time.time() + ask['seconds']
     while time.time() < until:
         now = script('AppleScript', PARTS, '')
@@ -115,6 +118,8 @@ $user = Add-Type -PassThru -Name Beside -Namespace Althar -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr more);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint how, UIntPtr more);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
@@ -146,10 +151,12 @@ switch ($ask.does) {
     $found = $null
     $taken = $null
     while (-not $found -and (Get-Date) -lt $until) {
-      foreach ($top in Tops) {
-        if ($top.Current.ClassName -notin 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow') { continue }
-        $found = $top.FindFirst($scope::Descendants, (Is $element::NameProperty $ask.title))
-        if ($found) { break }
+      # The shell's own, a banner or the notification centre: left out of the screen's parts, and found by their kind.
+      $one = [IntPtr]::Zero
+      while (-not $found -and ($one = $user::FindWindowEx([IntPtr]::Zero, $one, 'Windows.UI.Core.CoreWindow', [NullString]::Value)) -ne [IntPtr]::Zero) {
+        if (-not $user::IsWindowVisible($one)) { continue }
+        $found = try { $element::FromHandle($one).FindFirst($scope::Descendants, (Is $element::NameProperty $ask.title)) } catch { $null }
+        if ($found -and $found.Current.IsOffscreen) { $found = $null }
       }
       # Taken with no banner over the screen, as one is not disturbed: it waits in the notification centre, which a person opens.
       if (-not $taken -and @($asks::History.GetHistory($ask.app)).Count) {
