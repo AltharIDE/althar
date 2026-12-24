@@ -86,11 +86,14 @@ pub fn event(
 const RETRIES: u32 = 2;
 const RETRY_DELAY: Duration = Duration::from_secs(3);
 
+/// What is done once an event went, or was refused as it was.
+pub type Done = Box<dyn FnOnce() + Send>;
+
 /// Whether events may still go: asked before every attempt.
 pub type Allowed = Arc<dyn Fn() -> bool + Send + Sync>;
 
 enum Queued {
-    Send(Value, Allowed),
+    Send(Value, Allowed, Option<Done>),
     Drained(Sender<()>),
 }
 
@@ -113,8 +116,13 @@ impl PostHog {
 
     /// Sends an event while `allowed` says it may; one that can't go is dropped.
     pub fn send(&self, event: Value, allowed: Allowed) {
+        self.send_and(event, allowed, None);
+    }
+
+    /// The same, `done` once it went.
+    pub fn send_and(&self, event: Value, allowed: Allowed, done: Option<Done>) {
         if let Ok(queue) = self.queue.lock() {
-            let _ = queue.send(Queued::Send(event, allowed));
+            let _ = queue.send(Queued::Send(event, allowed, done));
         }
     }
 
@@ -132,8 +140,8 @@ impl PostHog {
 fn send_all(target: &Target, queued: Receiver<Queued>, delay: Duration) {
     let url = format!("{}/batch/", target.host.trim_end_matches('/'));
     while let Ok(next) = queued.recv() {
-        let (event, allowed) = match next {
-            Queued::Send(event, allowed) => (event, allowed),
+        let (event, allowed, mut done) = match next {
+            Queued::Send(event, allowed, done) => (event, allowed, done),
             Queued::Drained(done) => {
                 let _ = done.send(());
                 continue;
@@ -149,11 +157,19 @@ fn send_all(target: &Target, queued: Receiver<Queued>, delay: Duration) {
                 .header("Content-Type", "application/json")
                 .send(body.to_string());
             match sent {
-                Ok(_) => break,
+                Ok(_) => {
+                    if let Some(done) = done.take() {
+                        done();
+                    }
+                    break;
+                }
                 // A request PostHog refused as it was is never tried again; one that didn't arrive may be.
                 Err(ureq::Error::StatusCode(status))
                     if (400..500).contains(&status) && status != 429 =>
                 {
+                    if let Some(done) = done.take() {
+                        done();
+                    }
                     break;
                 }
                 Err(_) if attempt < RETRIES => thread::sleep(delay),

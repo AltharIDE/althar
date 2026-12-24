@@ -56,6 +56,9 @@ if (mac && ci && !unsigned && auth === null) throw new Error(NOT_NOTARIZING)
 
 if (ci && !unsigned && process.env.ALTHAR_TRIAL_FAILS !== undefined) throw new Error('ALTHAR_TRIAL_FAILS builds an app nobody can move to.')
 
+if (ci && !unsigned && process.env.ALTHAR_MAC_NO_TEAM !== undefined)
+  throw new Error('ALTHAR_MAC_NO_TEAM signs an app for the Mac that built it.')
+
 // Before the hour a release takes: a person must be able to go back to the Electron app.
 const lastElectron = ci && !unsigned ? assertStoreKnown() : undefined
 

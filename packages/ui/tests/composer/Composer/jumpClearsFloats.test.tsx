@@ -20,6 +20,26 @@ const host = (above?: React.ReactNode) =>
 
 afterEach(() => vi.restoreAllMocks())
 
+describe('the composer’s field, measured as its words change', () => {
+  it('holds its room meanwhile, so the thread over it is no taller for that moment and stays at its end', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(150)
+    const measured: string[] = []
+    vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(function read(this: HTMLTextAreaElement) {
+      if (this.style.height === 'auto') measured.push(this.parentElement!.style.minHeight)
+      return 140
+    })
+    const { container, rerender } = render(
+      <Composer value="> Quoted" onChange={() => {}} onSubmit={() => {}} placeholder="Tell the lead" />,
+    )
+    rerender(<Composer value="> Quoted, and more" onChange={() => {}} onSubmit={() => {}} placeholder="Tell the lead" />)
+    expect(measured.length).toBeGreaterThan(1)
+    expect(new Set(measured)).toEqual(new Set(['150px']))
+    const field = container.querySelector('textarea')!
+    expect(field.style.height).toBe('140px')
+    expect(field.parentElement!.style.minHeight).toBe('')
+  })
+})
+
 describe('the Latest pill and the composer’s pill row', () => {
   it('publishes the height of what floats on the edge, and withdraws it with the row', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(26)

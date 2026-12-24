@@ -4,8 +4,9 @@ import { virtualThreadIn } from './virtual'
 
 /**
  * Keeps a scroller at its bottom while what is inside it grows, as a thread
- * does while an answer streams in, unless the reader has scrolled away from
- * the bottom. `slack` is how far from the bottom still counts as at it.
+ * does while an answer streams in, or its own room shrinks, as under it a
+ * quote grows the composer, unless the reader has scrolled away from the
+ * bottom. `slack` is how far from the bottom still counts as at it.
  * Only a move up leaves the bottom: the browser moves it down on its own,
  * keeping its place as content above changes, and a scroll it reports may
  * come after more has arrived.
@@ -33,9 +34,10 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, slack = 90)
       last = el.scrollTop
     }
     const ro = new ResizeObserver(follow)
-    /* whatever is inside, even when the host swaps it */
+    /* whatever is inside, even when the host swaps it, and its own room, which a composer grown under it takes from */
     const watch = () => {
       ro.disconnect()
+      ro.observe(el)
       for (const child of Array.from(el.children)) ro.observe(child)
     }
     const mo = new MutationObserver(watch)

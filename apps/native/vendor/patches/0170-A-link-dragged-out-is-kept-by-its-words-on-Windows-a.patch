@@ -1,0 +1,231 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 05:28:09 +0000
+Subject: [PATCH] A link dragged out is kept by its words, on Windows as a
+ shortcut
+
+Explorer makes a file of a dragged link only where the drag offers one itself, named and with its contents
+(`FileGroupDescriptorW` and `FileContents`), as Chromium's do: let go on the desktop or in a folder, one of ours made nothing.
+Finder keeps one either way, by its address where the drag doesn't say its words (`public.url-name`).
+---
+ gpui/src/interactive.rs                | 24 +++++++
+ gpui_platform_macos/src/window.rs      |  6 ++
+ gpui_platform_windows/src/clipboard.rs | 93 +++++++++++++++++++++++++-
+ gpui_platform_windows/src/window.rs    | 11 ++-
+ 4 files changed, 130 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/interactive.rs b/gpui/src/interactive.rs
+index b3b8939..5dd9c86 100644
+--- a/gpui/src/interactive.rs
++++ b/gpui/src/interactive.rs
+@@ -774,6 +774,30 @@ impl ExternalDragPayload {
+         let web = text.starts_with("https://") || text.starts_with("http://");
+         (web && !text.contains(char::is_whitespace)).then(|| text.into())
+     }
++
++    /// The words its link was shown with, which name it where it is kept: its HTML's, on one line. `None` where it has none.
++    pub fn link_words(&self) -> Option<String> {
++        self.link()?;
++        let item = self.item();
++        let mut words = String::new();
++        let mut in_tag = false;
++        for letter in item.html()?.chars() {
++            match letter {
++                '<' => in_tag = true,
++                '>' => in_tag = false,
++                _ if !in_tag => words.push(letter),
++                _ => {}
++            }
++        }
++        let marks = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " ")];
++        for (written, mark) in marks {
++            words = words.replace(written, mark);
++        }
++        // Last, or what it writes of another mark would be read as one.
++        let words = words.replace("&amp;", "&");
++        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
++        (!words.is_empty()).then_some(words)
++    }
+ }
+ 
+ /// Paths handed to the platform for a native file drag. Directory metadata is
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 63e346b..0919496 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -4243,6 +4243,11 @@ fn dragged_words(payload: &ExternalDragPayload) -> Option<Retained<NSPasteboardI
+     };
+     if let Some(link) = payload.link() {
+         words.setString_forType(&NSString::from_str(&link), url);
++        // What Finder names it by, which AppKit has no name of its own for.
++        if let Some(name) = payload.link_words() {
++            let named = NSString::from_str("public.url-name");
++            words.setString_forType(&NSString::from_str(&name), &named);
++        }
+     }
+     if let Some(copied) = item.html() {
+         let copied = format!("<meta charset='utf-8'>{copied}");
+@@ -4661,6 +4666,7 @@ mod tests {
+                 pasteboard.stringForType(&kind).map(|text| text.to_string())
+             };
+             assert_eq!(read("public.url").as_deref(), Some(link));
++            assert_eq!(read("public.url-name").as_deref(), Some("Refunds"));
+             assert_eq!(read("public.utf8-plain-text").as_deref(), Some(link));
+             assert!(read("public.html").unwrap().contains(">Refunds</a>"));
+             let plain = gpui::ClipboardItem::new_string("two words".into());
+diff --git a/gpui_platform_windows/src/clipboard.rs b/gpui_platform_windows/src/clipboard.rs
+index 0da15b8..0eaba86 100644
+--- a/gpui_platform_windows/src/clipboard.rs
++++ b/gpui_platform_windows/src/clipboard.rs
+@@ -33,6 +33,11 @@ static CLIPBOARD_HTML_FORMAT: LazyLock<u32> =
+     LazyLock::new(|| register_clipboard_format(windows::core::w!("HTML Format")));
+ static LINK_FORMAT: LazyLock<u32> =
+     LazyLock::new(|| register_clipboard_format(windows::core::w!("UniformResourceLocatorW")));
++static FILES_FORMAT: LazyLock<u32> =
++    LazyLock::new(|| register_clipboard_format(windows::core::w!("FileGroupDescriptorW")));
++/// What a file named in [`FILES_FORMAT`] holds, asked for by its place there.
++pub(crate) static CONTENTS_FORMAT: LazyLock<u32> =
++    LazyLock::new(|| register_clipboard_format(windows::core::w!("FileContents")));
+ static CLIPBOARD_SVG_FORMAT: LazyLock<u32> =
+     LazyLock::new(|| register_clipboard_format(windows::core::w!("image/svg+xml")));
+ static CLIPBOARD_GIF_FORMAT: LazyLock<u32> =
+@@ -172,7 +177,56 @@ fn set_clipboard_bytes<T>(data: &[T], format: u32) -> Result<()> {
+     Ok(())
+ }
+ 
+-/// What a drag out offers other apps, each by its format: its files, its link's address, its HTML and its words.
++/// The name a link's shortcut is given: the words it was shown with, or its address, less what no file's name may hold.
++fn shortcut_name(words: Option<&str>, link: &str) -> String {
++    let clean = |words: &str| -> String {
++        let kept: String = (words.chars())
++            .map(|letter| match letter {
++                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
++                letter if letter.is_control() => ' ',
++                letter => letter,
++            })
++            .collect();
++        let kept = kept.split_whitespace().join(" ");
++        let short: String = kept.chars().take(80).collect();
++        short.trim_matches([' ', '.']).to_owned()
++    };
++    let (_, address) = link.split_once("://").unwrap_or(("", link));
++    [clean(words.unwrap_or_default()), clean(address)]
++        .into_iter()
++        .find(|name| !name.is_empty())
++        .unwrap_or_else(|| "Link".into())
++}
++
++/// A link as a file a folder keeps, which Explorer makes of nothing else: its shortcut's name and size
++/// (`FILEGROUPDESCRIPTORW`, of one), and what is in it. `None` for an address that would write more lines there than its own.
++fn shortcut_of(name: &str, link: &str) -> Option<(Vec<u8>, Vec<u8>)> {
++    const HAS_SIZE: u32 = 0x40;
++    const NAME_UNITS: usize = 260;
++    if !link.is_ascii() || link.chars().any(char::is_control) {
++        return None;
++    }
++    let contents = format!("[InternetShortcut]\r\nURL={link}\r\n").into_bytes();
++    // Named so no device is (`CON`): a file's name before its ending is what Windows reads as one.
++    let mut units: Vec<u16> = format!("{name}.url").encode_utf16().collect();
++    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
++    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
++        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")))
++    {
++        units.insert(0, u16::from(b'_'));
++    }
++    units.resize(NAME_UNITS, 0);
++    let mut files = Vec::new();
++    files.extend(1u32.to_le_bytes());
++    files.extend(HAS_SIZE.to_le_bytes());
++    // Its class, icon, place, attributes and dates, none of them said, and the upper half of its size.
++    files.extend([0u8; 16 + 8 + 8 + 4 + 24 + 4]);
++    files.extend((contents.len() as u32).to_le_bytes());
++    files.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
++    Some((files, contents))
++}
++
++/// What a drag out offers other apps, each by its format: its files, its link's address and shortcut, its HTML and its words.
+ pub(crate) fn dragged_out(payload: &ExternalDragPayload) -> Result<Vec<(u16, HGLOBAL)>> {
+     let item = payload.item();
+     let mut formats = Vec::new();
+@@ -200,6 +254,11 @@ pub(crate) fn dragged_out(payload: &ExternalDragPayload) -> Result<Vec<(u16, HGL
+     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+     if let Some(link) = payload.link() {
+         offer(*LINK_FORMAT, global_of(&wide(&link))?);
++        let name = shortcut_name(payload.link_words().as_deref(), &link);
++        if let Some((files, contents)) = shortcut_of(&name, &link) {
++            offer(*FILES_FORMAT, global_of(&files)?);
++            offer(*CONTENTS_FORMAT, global_of(&contents)?);
++        }
+     }
+     if let Some(html) = item.html() {
+         offer(
+@@ -502,6 +561,38 @@ pub(crate) fn read_raw_clipboard_text() -> Option<String> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_link_dragged_to_a_folder_is_a_shortcut_named_by_its_words() {
++        use super::{shortcut_name, shortcut_of};
++        let link = "https://example.com/refunds?of=1";
++        let html = format!("<a href=\"{link}\"><b>Refunds &amp; returns</b>: how?</a>");
++        let shown = ExternalDragPayload::Item(ClipboardItem::new_string_with_html(link.into(), html));
++        assert_eq!(shown.link_words().as_deref(), Some("Refunds & returns: how?"));
++        let name = shortcut_name(shown.link_words().as_deref(), link);
++        assert_eq!(name, "Refunds & returns how");
++        assert_eq!(shortcut_name(None, link), "example.com refunds of=1");
++        let (files, contents) = shortcut_of(&name, link).unwrap();
++        // As the system lays it out: how many, then what is said of the one, its name last.
++        use windows::Win32::UI::Shell::{FILEDESCRIPTORW, FILEGROUPDESCRIPTORW};
++        assert_eq!(files.len(), size_of::<FILEGROUPDESCRIPTORW>());
++        assert_eq!(size_of::<FILEDESCRIPTORW>(), files.len() - 4);
++        // SAFETY: as long as what is read, and read without asking that it be aligned.
++        let read = unsafe { std::ptr::read_unaligned(files.as_ptr().cast::<FILEGROUPDESCRIPTORW>()) };
++        let (count, one) = (read.cItems, read.fgd[0]);
++        let (size, units) = (one.nFileSizeLow, one.cFileName);
++        assert_eq!((count, size as usize), (1, contents.len()));
++        let ends = units.iter().position(|unit| *unit == 0).unwrap();
++        assert_eq!(String::from_utf16_lossy(&units[..ends]), "Refunds & returns how.url");
++        assert_eq!(
++            String::from_utf8(contents).unwrap(),
++            "[InternetShortcut]\r\nURL=https://example.com/refunds?of=1\r\n"
++        );
++        // No page writes lines of its own there, nor names a device.
++        assert!(shortcut_of("Refunds", "https://example.com/\r\nIconFile=x").is_none());
++        let (files, _) = shortcut_of("con", link).unwrap();
++        assert_eq!(files[76..80], [b'_', 0, b'c', 0]);
++    }
++
+     #[test]
+     fn html_says_where_what_was_copied_starts_and_ends() {
+         let html = html_format("Größe <strong>once</strong>");
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+index 8e6e4e0..d4d9d8a 100644
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -1265,7 +1265,12 @@ fn data_of(formats: Vec<(u16, HGLOBAL)>) -> Result<IDataObject> {
+                 cfFormat: format,
+                 ptd: std::ptr::null_mut(),
+                 dwAspect: DVASPECT_CONTENT.0,
+-                lindex: -1,
++                // The first of the files named beside it.
++                lindex: if u32::from(format) == *crate::clipboard::CONTENTS_FORMAT {
++                    0
++                } else {
++                    -1
++                },
+                 tymed: TYMED_HGLOBAL.0 as _,
+             };
+             let mut medium = STGMEDIUM {
+@@ -2001,10 +2006,10 @@ mod tests {
+         };
+         let link = "https://example.com/refunds";
+         let html = format!("<a href=\"{link}\">Refunds</a>");
+-        let (Some(FileDropEvent::TextEntered { text, .. }), 3) =
++        let (Some(FileDropEvent::TextEntered { text, .. }), 5) =
+             taken(ClipboardItem::new_string_with_html(link.into(), html))
+         else {
+-            panic!("no link in three formats");
++            panic!("no link in five formats");
+         };
+         assert_eq!(text.0.as_ref(), link);
+ 

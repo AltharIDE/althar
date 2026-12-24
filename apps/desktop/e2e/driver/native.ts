@@ -1083,7 +1083,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return windowOn({ name: name as string })
     },
     putAway: () => say('put away'),
-    launchAgain: () => endOf(spawn(program(), [], { env: appEnv(home, env), stdio: 'ignore' })),
+    launchAgain: (link) => endOf(spawn(program(), link === undefined ? [] : [link], { env: appEnv(home, env), stdio: 'ignore' })),
     windows: async () => (await windows()).map((one) => one.id).toSorted(),
     showing,
     chooseFolder: (path) => say(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`),

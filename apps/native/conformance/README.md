@@ -12,6 +12,7 @@ conformance/
   budget/     C4's memory budget: each app's window side on the same seeded scenarios
   held.json   stories that never settle, and when each is read
   accepted.json   differences accepted, each with its reason; it may only shrink
+  elsewhere.json  stories the gallery doesn't draw, each with the window of the app compared in its place
   out/        captures, reports and budget results (not kept in git)
 ```
 
@@ -367,7 +368,9 @@ A case passes when:
    same colours; and where the web passes the value a thing settles at (a
    spring's half-percent overshoot), native passes it too, on the same side.
    Where a thing is wholly transparent on both sides, its place then (`dx`,
-   `dy`) isn't compared, as nobody sees it.
+   `dy`) isn't compared, as nobody sees it; nor, but at rest, a part one side
+   alone draws so. Parts of one name are paired by where they come to rest,
+   not by their numbers, and as many must rest on each side.
 7. **The play ran through**, where the story has one: `case.json`'s `play`
    says how it went (its steps, how many ran, the step it stopped at and why).
    A play Storybook's user-event can't play in Chromium (it threw) is played
@@ -381,6 +384,11 @@ who accepted it and the component it belongs to. A component's entries are
 frozen when it is marked done, and from then on may only shrink. The report
 lists every case with what failed, and a side-by-side picture: web, native and
 their difference.
+
+No story goes uncounted. The comparison says how many of the web's it skipped,
+which the gallery doesn't draw, and fails on one `elsewhere.json` doesn't name:
+its window (`bun run windows`), which holds what the story shows in the app
+itself, and why it is no story here.
 
 ```jsonc
 [

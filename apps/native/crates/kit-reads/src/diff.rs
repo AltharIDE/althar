@@ -17,6 +17,7 @@ use althar_kit::{
         chunks::{CHUNK, Near, chunk_of, width_of},
         syntax::{TokenLines, tokens},
     },
+    control::focus_handle,
     css::{El, Module, el},
     dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
@@ -594,6 +595,16 @@ impl Drawing<'_> {
                 let on_pick = on_pick.clone();
                 let (focus_at, tab_focus) = (self.focus_at.clone(), self.tab_focus.clone());
                 let tabbed = self.tab_at == Some(at);
+                // Given the focus with no press or key of its own (a screen reader's, a script's), it is the one in the
+                // tab order from then on, where the arrows go on from.
+                if !tabbed && focus_handle(&id, window, cx).is_focused(window) {
+                    let (focus_at, tab_focus) = (focus_at.clone(), tab_focus.clone());
+                    window.defer(cx, move |window, cx| {
+                        focus_at.update(cx, |focus_at, _| *focus_at = Some(at));
+                        tab_focus.focus(window, cx);
+                        window.refresh();
+                    });
+                }
                 let (host, pointer) = Pressable {
                     pressed: Some(picked),
                     focus: tabbed.then(|| tab_focus.clone()),
@@ -812,7 +823,7 @@ impl RenderOnce for Diff {
         let child = |what: &str| {
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
         };
-        let tab_focus = althar_kit::control::focus_handle(&child("tabbed"), window, cx);
+        let tab_focus = focus_handle(&child("tabbed"), window, cx);
         let went = window
             .use_keyed_state(child("went"), cx, |_, _| Rc::new(Cell::new(false)))
             .read(cx)
@@ -1556,6 +1567,27 @@ mod key_tests {
         assert_eq!(picks.borrow().len(), 4);
         keys("up up up up up up up enter", cx);
         assert_eq!(picks.borrow()[4..], [(0, false)]);
+    }
+
+    /// A number given the focus with no press or key (a screen reader's, a script's) is where the arrows go on from.
+    #[test]
+    fn the_arrows_go_on_from_a_number_that_was_given_the_focus() {
+        let mut app = app();
+        let (cx, picks, _) = lines(&mut app, 6);
+        // What takes focus is kept with the words painted.
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, cx| {
+            let third = (althar_kit::observe::dom(window).into_iter())
+                .find(|one| (one.attrs.iter()).any(|(name, at)| name == "data-at" && at == "2"))
+                .and_then(|one| one.interactive.as_ref()?.focus.clone())
+                .expect("a number takes focus");
+            window.focus(&third, cx);
+        });
+        frame(cx);
+        frame(cx);
+        keys("down enter", cx);
+        assert_eq!(*picks.borrow(), [(3, false)]);
     }
 
     /// With nothing picked, Shift starts from the line it leaves; and the line gone to is brought into view, one in a chunk
