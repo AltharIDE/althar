@@ -11,8 +11,7 @@
 //!
 //! The web's `<progress>` is a bar the CSS engine doesn't draw (`::-webkit-progress-value`): its value is a child
 //! here, 1.5 px high along the tray's bottom edge in the module's colours (`--live`, or `--t-3` once stopped), and
-//! its role, name and value are the element's. The `text` prop (a partial set of the tray's words) is not ported:
-//! a consumer that words it differently does so in the words.
+//! its role, name and value are the element's.
 
 use std::rc::Rc;
 

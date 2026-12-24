@@ -1,4 +1,4 @@
-import { deepEqual, equal } from 'node:assert/strict'
+import { deepEqual, equal, match } from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { Sample } from './memory'
@@ -35,4 +35,12 @@ test('a run that measured nothing, or not all the scenario has, passes no budget
   equal(compare('thread-282', ...alike).problems.length, 2)
   equal(compare('ten-tasks', ...alike).passed, true)
   equal(compare('ten-tasks', result('electron'), result('native')).passed, false)
+})
+
+test('the comparison says how the functions’ order has aged, and holds it to nothing', () => {
+  const [electron, native] = [result('electron', phase('settled', 400)), result('native', phase('settled', 170))]
+  equal(compare('ten-tasks', electron, native).beside.length, 0)
+  const { passed, beside } = compare('ten-tasks', electron, { ...native, order: { listed: 1000, gone: 60, goneFirst: 10 } })
+  equal(passed, true)
+  match(beside.join('\n'), /60 of 1,000 functions are gone \(6\.0%\).*WARNING/)
 })
