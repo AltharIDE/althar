@@ -57,7 +57,10 @@ const HELD: &str = "held";
 pub fn hold(folder: &Path) -> io::Result<File> {
     // Another run may be clearing what it found of an earlier one of this name.
     for _ in 0..5 {
-        private(folder)?;
+        if let Some(all) = folder.parent() {
+            std::fs::create_dir_all(all)?;
+        }
+        own_folder(folder)?;
         let held = OpenOptions::new()
             .write(true)
             .create(true)
@@ -72,20 +75,6 @@ pub fn hold(folder: &Path) -> io::Result<File> {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     Err(io::Error::other("another run holds the folder"))
-}
-
-/// Makes a folder only the person may open, or makes one there already so.
-fn private(folder: &Path) -> io::Result<()> {
-    let mut makes = std::fs::DirBuilder::new();
-    makes.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        makes.mode(0o700).create(folder)?;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
-    }
-    #[cfg(not(unix))]
-    makes.create(folder)
 }
 
 /// Removes the folders of runs that ended without doing it, as one that crashed or was killed: what their pages showed
@@ -108,6 +97,38 @@ pub fn sweep(beside: &Path) {
     }
 }
 
+/// Makes a folder only the person's own programs may look in, `/dev/shm` and `/tmp` being every user's; one that is there
+/// already must be theirs, as another user could have made it first to read what is put in it.
+pub fn own_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
+        match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let there = std::fs::symlink_metadata(folder)?;
+        // Elsewhere the temporary folder is the person's own.
+        let own = match cfg!(target_os = "linux") {
+            true => std::fs::metadata("/proc/self")?.uid(),
+            false => there.uid(),
+        };
+        if !there.is_dir() || there.uid() != own {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the folder is another user's",
+            ));
+        }
+        if there.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(folder)
+}
+
 /// A page's mapping, as either end holds it.
 pub struct Frames {
     map: MmapMut,
@@ -121,13 +142,14 @@ impl Frames {
     /// Makes a mapping for frames of up to `capacity` bytes, at `path` (the window does this).
     pub fn create(path: &Path, capacity: usize) -> io::Result<Self> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            own_folder(parent)?;
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
+        let _ = std::fs::remove_file(path);
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = (options.read(true).write(true))
+            .create_new(true)
             .open(path)?;
         file.set_len((HEADER + capacity * SLOTS as usize) as u64)?;
         // SAFETY: the file is ours and sized; the other end only ever reads and writes through this same layout.
@@ -455,5 +477,26 @@ mod tests {
         counter.store(at + 2, Ordering::Relaxed);
         assert_eq!(window.read(0).map(|(_, _, p)| p), Some(vec![1, 2, 3, 4]));
         window.remove();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_page_shows_is_the_persons_own_to_read() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("althar-frames-own-{}", std::process::id()));
+        // One made with the usual permissions, as by a version before, is closed to others.
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("page-1-0");
+        std::fs::write(&path, "what another left").unwrap();
+        let made = Frames::create(&path, 64).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&folder), mode(&path)), (0o700, 0o600));
+        drop(made);
+        // Another's folder, or a link to one, is never written in.
+        let link = folder.with_extension("link");
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        assert!(own_folder(&link).is_err());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }
