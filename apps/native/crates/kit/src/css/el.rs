@@ -195,8 +195,8 @@ impl El {
         self
     }
 
-    /// `className={styles[name]}` where `name` is made of data: what of `class` the module has, and no class where it
-    /// has none, as the web's `styles.name` is `undefined` there.
+    /// `className={styles[name]}` where `name` is made of data, or is one the web names and no rule of the module does:
+    /// what of `class` the module has, and no class where it has none, as the web's `styles.name` is `undefined` there.
     pub fn maybe_class(mut self, module: &'static Module, class: &'static str) -> El {
         let sheet = module.sheet();
         for name in class.split_ascii_whitespace() {

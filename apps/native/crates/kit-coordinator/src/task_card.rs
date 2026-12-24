@@ -278,7 +278,7 @@ impl RenderOnce for TaskCard {
         #[cfg(feature = "test-hooks")]
         let card = hooked(card, &props.task, status, cx);
         card.tag("article")
-            .class(&STYLES, status_class(status))
+            .maybe_class(&STYLES, status_class(status))
             .when(props.fresh, |card| card.class(&STYLES, "fresh"))
             .when(props.found, |card| card.class(&STYLES, "found"))
             .attr("data-task", props.task.clone())
@@ -386,7 +386,7 @@ impl IntoEl for TaskMark {
         let pips = el(&STYLES, "pips").tag("span").children(
             track
                 .iter()
-                .map(|item| El::new().tag("i").class(&STYLES, item.state.as_str())),
+                .map(|item| El::new().tag("i").maybe_class(&STYLES, item.state.as_str())),
         );
         let go = self.on_jump.map(|jump| {
             let button = ActionButton::new((id.clone(), "go"), text.now(&props.now))

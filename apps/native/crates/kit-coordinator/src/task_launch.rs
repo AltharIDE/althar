@@ -1927,9 +1927,9 @@ impl RenderOnce for TaskLaunch {
         kept.update(cx, |kept, _| kept.mounted = Some(here));
 
         let card = el(&STYLES, "launch")
-            .when(held, |launch| launch.class(&STYLES, "held"))
+            .when(held, |launch| launch.maybe_class(&STYLES, "held"))
             .when(drafting.is_some(), |launch| {
-                launch.class(&STYLES, "drafting")
+                launch.maybe_class(&STYLES, "drafting")
             })
             .when(ended == Some(LaunchEnded::Discarded), |launch| {
                 launch.class(&STYLES, "discarded")

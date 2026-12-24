@@ -271,7 +271,7 @@ impl RenderOnce for OpensLine {
         .build(window, cx);
         let button = self.classes.into_iter().fold(
             el(&SET, "line opens").tag("button").attr("type", "button"),
-            |button, (module, class)| button.class(module, class),
+            |button, (module, class)| button.maybe_class(module, class),
         );
         button
             .pointer(pointer)
@@ -426,7 +426,7 @@ impl RenderOnce for MergeNeeds {
                 let (tone_module, tone_class) = tone(need);
                 let line = el(&SET, "line")
                     .class(&STYLES, "line")
-                    .class(tone_module, tone_class)
+                    .maybe_class(tone_module, tone_class)
                     .tag("p")
                     .children(words_of(
                         &line_id,
@@ -460,7 +460,7 @@ impl RenderOnce for MergeNeeds {
                         format!("met-{}-{at}", need.kind),
                         el(&SET, "line")
                             .class(&STYLES, "line")
-                            .class(tone_module, tone_class)
+                            .maybe_class(tone_module, tone_class)
                             .tag("p")
                             .children(words_of(&line_id, need, &host, &target, None, None)),
                     )

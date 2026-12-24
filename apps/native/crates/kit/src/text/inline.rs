@@ -4298,12 +4298,11 @@ mod tests {
             .text("the runbook")
             .close()
             .text(" first");
-        let read = cx.update(|window, cx| {
-            let layout = inline.layout().clone();
-            let mut element = inline.into_any_element();
-            element.layout_as_root(AvailableSpace::min_size(), window, cx);
-            layout.0.borrow().as_ref().map(|core| core.reading(&[0]))
+        let layout = inline.layout().clone();
+        cx.draw(Default::default(), AvailableSpace::min_size(), |_, _| {
+            inline.into_any_element()
         });
+        let read = layout.0.borrow().as_ref().map(|core| core.reading(&[0]));
         let words = |words: &str| Read::Words(words.to_owned());
         let wanted = vec![words("Read "), Read::Host(0), words(" first")];
         assert_eq!(read, Some(wanted));
@@ -4320,12 +4319,12 @@ mod tests {
                 .open(Span::new().ml(px(margin)))
                 .text("kestrel/api")
                 .close();
-            cx.update(|window, cx| {
-                let layout = inline.layout().clone();
-                let mut element = inline.into_any_element();
-                element.layout_as_root(AvailableSpace::min_size(), window, cx);
-                layout.0.borrow().as_ref().map(|core| core.reading(&[]))
-            })
+            let layout = inline.layout().clone();
+            cx.draw(Default::default(), AvailableSpace::min_size(), |_, _| {
+                inline.into_any_element()
+            });
+            let core = layout.0.borrow();
+            core.as_ref().map(|core| core.reading(&[]))
         };
         let words = |words: &str| Some(vec![Read::Words(words.to_owned())]);
         assert_eq!(read(6., cx), words("PR 12 kestrel/api"));
