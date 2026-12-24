@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { holdsOf, keep } from './holds.ts'
 import { keyOf } from './names.ts'
 
 const mac = process.platform === 'darwin'
@@ -37,7 +38,8 @@ const found = [...new Set(stdout.split('\n'))].flatMap((symbol) => {
   const place = places.get(keyOf(mac ? symbol.replace(/^_/, '') : symbol))
   return place === undefined ? [] : [{ symbol, place }]
 })
-const met = new Set(found.map(({ place }) => place)).size
+const there = new Set(found.map(({ place }) => place))
+const met = there.size
 // Cargo shows it as a warning of the build, so each says how much of the list still holds.
 console.error(`Side by side: ${found.length} functions, for ${met} of the ${places.size} listed.`)
 if (met < places.size / 2) throw new Error('Less than half of functions.txt is in what is linked: record it anew, `bun run order`.')
@@ -59,4 +61,6 @@ const asked = mac
       '-Wl,--no-warn-symbol-ordering',
     ]
 const { status } = spawnSync('cc', [...args, ...asked], { stdio: 'inherit' })
+const program = said[said.lastIndexOf('-o') + 1]
+if (status === 0 && program !== undefined && said.includes('-o')) keep(program, holdsOf(places.size, there))
 process.exit(status ?? 1)

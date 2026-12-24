@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { type Holds, saidOf } from '../../scripts/order/holds'
 import { type Once, type Sample, UNCOUNTED } from './memory'
 import { scenarioNamed, SHARE } from './scenarios'
 
@@ -80,6 +81,8 @@ export interface Result {
   readonly startedAt: string
   /** Whether every step of the scenario was taken: a run without its driver measures only the window as it opened. */
   readonly driven: boolean
+  /** What of the functions' order the native program still has, where it was linked with it here (scripts/order/holds.ts). */
+  readonly order?: Holds
   /** What the run couldn't do as the scenario says, and anything else a reader of the numbers needs. */
   readonly notes: ReadonlyArray<string>
 }
@@ -257,6 +260,7 @@ export const table = (result: Result): string => {
     ...(result.first === undefined
       ? []
       : [`first launch, its caches cold (held to nothing): ${mb(held(result.first, result.first.alone !== undefined).median)}`]),
+    ...(result.order === undefined ? [] : [saidOf(result.order)]),
     ...result.notes.map((note) => `note: ${note}`),
   ].join('\n')
 }
@@ -265,7 +269,7 @@ export interface Verdict {
   readonly passed: boolean
   /** A row a phase: scenario, phase, Electron's median, the native app's, pass or FAIL, why, and both in full, then with their runtimes. */
   readonly rows: ReadonlyArray<ReadonlyArray<string>>
-  /** What is said beside the rows and held to nothing: the first launch's memory. */
+  /** What is said beside the rows and held to nothing: the first launch's memory, and how the functions' order has aged. */
   readonly beside: ReadonlyArray<string>
   /** Why the two couldn't be compared, where they couldn't. */
   readonly problems: ReadonlyArray<string>
@@ -357,11 +361,13 @@ export const compare = (scenario: string, electron: Result | undefined, native: 
       ],
     }
   })
-  const beside =
-    electron.first === undefined || native.first === undefined
+  const beside = [
+    ...(electron.first === undefined || native.first === undefined
       ? []
       : [
           `${scenario}, a version’s first launch, its caches cold (held to nothing): electron ${mb(held(electron.first, fair).median)}, native ${mb(held(native.first, fair).median)}, ${Math.round((held(native.first, fair).median / held(electron.first, fair).median) * 100)}%`,
-        ]
+        ]),
+    ...(native.order === undefined ? [] : [`${scenario}: ${saidOf(native.order)}`]),
+  ]
   return { passed: rows.every((one) => one.passed), rows: rows.map((one) => one.cells), beside, problems: [] }
 }
