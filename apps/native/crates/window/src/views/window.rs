@@ -573,6 +573,7 @@ impl WindowView {
                 let (saved, goes) = (self.saved.clone(), self.goes.clone());
                 self.dictation = Some(DictationOver::new(host, &workspace, &saved, goes, cx));
             }
+            workspace.name(self.name_of(id));
             let live = Live::new(workspace, cx);
             let observing = cx.observe(&live, |this: &mut WindowView, _, cx| this.moved(cx));
             let (host, goes) = (self.host.clone(), self.goes.clone());
@@ -589,6 +590,10 @@ impl WindowView {
                 }
             }
         } else if let Some((end, _)) = self.bar_ends.get(id) {
+            // Renamed, it is called so from here on.
+            if let (Some((live, _)), name) = (self.lives.get(id), self.name_of(id)) {
+                live.read(cx).workspace().name(name);
+            }
             // Connected again, it may run another release: an update of it is over.
             end.update(cx, |end, cx| end.connected_again(cx));
         }

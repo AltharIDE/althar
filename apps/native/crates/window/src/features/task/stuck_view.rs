@@ -10,7 +10,7 @@ use althar_contract::{
 };
 use althar_kit::primitives::Code;
 use althar_kit_thread::rate_limit::{RateLimit, RateLimitOption};
-use althar_kit_thread::stuck::{Stuck, StuckAttempt, StuckHandOn, StuckWay, StuckWords};
+use althar_kit_thread::stuck::{Retried, Stuck, StuckAttempt, StuckHandOn, StuckWay, StuckWords};
 use althar_words::{Part, words};
 use gpui_kit::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div};
 use jiff::Timestamp;
@@ -197,6 +197,9 @@ fn words_of(stuck: &StuckStep, agent: &str) -> StuckWords {
             trying_again: Some(review.trying_again.into()),
             retry: Some(review.retry.into()),
             retry_label: Some(review.retry_label.into()),
+            retried: Some(Retried(|agent| {
+                words().app.task.stuck.review.retried(agent)
+            })),
             abandon: Some(if last { review.accept } else { review.skip }.into()),
             abandoned: Some(
                 if last {

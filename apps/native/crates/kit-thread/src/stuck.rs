@@ -75,8 +75,12 @@ impl StuckResult {
     }
 }
 
+/// How a step handed to an agent says so, by the agent's short name.
+#[derive(Clone, Copy, Debug)]
+pub struct Retried(pub fn(&str) -> String);
+
 /// The words a stuck step says, where the consumer's differ from the kit's.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StuckWords {
     pub kicker: Option<SharedString>,
@@ -90,6 +94,9 @@ pub struct StuckWords {
     pub tell: Option<SharedString>,
     pub abandoned: Option<SharedString>,
     pub told: Option<SharedString>,
+    /// Handed to an agent, by its short name.
+    #[serde(skip)]
+    pub retried: Option<Retried>,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -337,7 +344,10 @@ impl RenderOnce for Stuck {
         if let Some(result) = result {
             let said: SharedString = match &result {
                 StuckResult::Told { .. } => say(&text.told, kit.told),
-                StuckResult::Retried { agent } => kit.retried(&agent.short).into(),
+                StuckResult::Retried { agent } => match text.retried {
+                    Some(Retried(own)) => own(&agent.short).into(),
+                    None => kit.retried(&agent.short).into(),
+                },
                 StuckResult::Again => say(&text.trying_again, kit.trying_again),
                 StuckResult::Abandoned => say(&text.abandoned, kit.abandoned),
             };
@@ -790,5 +800,35 @@ mod window_tests {
             crate::flow_test::frame(cx);
             assert_eq!(noting(cx), open, "{key}");
         }
+    }
+
+    /// `StuckCall.tsx`: a review handed to another agent is reviewed with it, not continued.
+    #[test]
+    fn a_step_handed_on_says_so_in_the_consumers_words() {
+        use althar_kit::primitives::ModelInfo;
+        use gpui_kit::IntoElement as _;
+
+        use super::{Retried, Stuck, StuckResult, StuckWords};
+        let said = |words: StuckWords| {
+            let mut app = crate::harness::app();
+            let cx = crate::harness::open(&mut app, move |_, _| {
+                Stuck::new("stuck", "Review", "It stopped.")
+                    .result(Some(StuckResult::Retried {
+                        agent: ModelInfo {
+                            short: "Codex".into(),
+                            ..ModelInfo::default()
+                        },
+                    }))
+                    .text(words.clone())
+                    .into_any_element()
+            });
+            crate::harness::page(cx)
+        };
+        let own = said(StuckWords {
+            retried: Some(Retried(|agent| format!("Reviewing with {agent}"))),
+            ..StuckWords::default()
+        });
+        assert!(own.contains("Reviewing with Codex"), "{own}");
+        assert!(said(StuckWords::default()).contains("Continuing with Codex"));
     }
 }
