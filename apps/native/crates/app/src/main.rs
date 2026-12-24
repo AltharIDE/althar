@@ -40,6 +40,8 @@ mod instance;
 mod island;
 mod keys;
 mod menus;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod older_glibc;
 mod page_comments;
 #[cfg(feature = "test-hooks")]
 mod page_hooks;
@@ -63,6 +65,7 @@ mod task_folders;
 mod tools_here;
 mod tray;
 mod tunnels;
+mod unopened;
 mod unstarted;
 mod updating;
 mod window_host;
