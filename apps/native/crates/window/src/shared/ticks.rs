@@ -61,7 +61,7 @@ impl Ticks {
                     scope.sleep(every).await;
                     passed += every;
                     match passed % MINUTE {
-                        0 => scope.changed(),
+                        0 => scope.ticked(),
                         _ => alone.changed(),
                     }
                 }
@@ -85,7 +85,7 @@ mod tests {
     use althar_store::testing::TestRuntime;
 
     use super::*;
-    use crate::model::moved;
+    use crate::model::{moved, moved_but_the_clock};
 
     #[test]
     fn each_second_is_its_screens_alone_and_each_minute_every_ones() {
@@ -94,7 +94,7 @@ mod tests {
         let ticks = Ticks::new(&scope);
         ticks.at(Pace::Seconds);
         time.run();
-        let before = moved();
+        let (before, itself) = (moved(), moved_but_the_clock());
         for _ in 0..59 {
             time.adjust(1_000);
         }
@@ -105,6 +105,7 @@ mod tests {
         time.run();
         time.adjust(60_000);
         assert_eq!((told.get(), moved() - before), (61, 2));
+        assert_eq!(moved_but_the_clock(), itself);
         ticks.at(Pace::Never);
         time.adjust(600_000);
         assert_eq!(told.get(), 61, "hidden, it isn't told");

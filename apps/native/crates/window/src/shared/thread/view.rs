@@ -75,6 +75,7 @@ use super::lines::fold_lines::{Line, LineMore, LinesBlock, Link, summary_of, wor
 use super::model::{ToolKind, ToolState};
 use super::parts::{MessagePart, NoticePart, Part, SetupStanding, ToolPart, setup_standing};
 use super::pasted::{Pasted, key_of, pasted_in, product_of};
+use super::rows::Times;
 use super::turn_time::{Spent, duration, line_of, spent_words};
 use crate::data::boards::task_of;
 use crate::model::Scope;
@@ -1698,6 +1699,18 @@ impl Draws {
             }
         };
         move |within| within.child(drawn)
+    }
+
+    /// What `block` says of the time as it is drawn at `tick`, for its row to be drawn again as that is another.
+    pub fn times(&self, block: &Block, tick: i64) -> Times {
+        Times::of(block, tick, self.now, |artifact| {
+            self.artifact_when(artifact)
+        })
+    }
+
+    /// The same of an agent's parts.
+    pub fn times_of<'a>(&self, parts: impl IntoIterator<Item = &'a Part>) -> Times {
+        Times::of_parts(parts, |artifact| self.artifact_when(artifact))
     }
 
     fn line_row(&self, line: &Line) -> SystemLineRow {

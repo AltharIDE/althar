@@ -54,10 +54,3 @@ windows-sys = { version = "=0.61.2", features = [
 # What the conformance gallery reads of a frame: each part's accessibility node, and GPUI's record of the lines of text
 # it painted.
 test-support = ["gpui-kit/test-support"]
-# A module still being written, behind its porter's own switch, so the kit everyone else builds keeps compiling:
-# `#[cfg(feature = "wip-overlays")] mod select;`, built with `--features althar-kit/wip-overlays`, and the switch
-# taken off the module once it compiles. Nothing is ever left behind one.
-wip-foundations = []
-wip-lib = []
-wip-overlays = []
-wip-controls = []

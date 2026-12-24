@@ -26,12 +26,20 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 thread_local! {
     /// How many times a model on this thread, the window's, said it changed.
     static MOVED: Cell<u64> = const { Cell::new(0) };
+    /// How many of those were the clock's alone ([`Scope::ticked`]).
+    static TICKED: Cell<u64> = const { Cell::new(0) };
 }
 
 /// How many times any model said it changed ([`Scope::changed`]), but for what its own view alone draws: a part of a view drawn at one count is as its models
 /// have it for as long as the count stands (`views::parts`).
 pub fn moved() -> u64 {
     MOVED.get()
+}
+
+/// The same but for the clock's: a part drawn at one count is as its models have it, and tells for itself what it says of
+/// the time.
+pub fn moved_but_the_clock() -> u64 {
+    MOVED.get() - TICKED.get()
 }
 
 /// What a view model runs on: the app's executor and clock (a test's in a test), and how it tells its view it changed.
@@ -118,6 +126,13 @@ impl Scope {
         if !self.apart {
             MOVED.set(MOVED.get() + 1);
         }
+        (self.changed)();
+    }
+
+    /// Tells every view that only the time moved: what says how long ago something was says it again.
+    pub fn ticked(&self) {
+        MOVED.set(MOVED.get() + 1);
+        TICKED.set(TICKED.get() + 1);
         (self.changed)();
     }
 
