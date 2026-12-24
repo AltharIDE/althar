@@ -12,6 +12,7 @@
 
 mod colour;
 mod easing;
+pub mod oklab;
 #[rustfmt::skip]
 mod generated;
 pub mod motion;
