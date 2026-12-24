@@ -11,25 +11,7 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 
-use althar_client::Failed;
-
 use crate::navigation::tabs::{Kept, TabPlace};
-
-/// Why the window didn't open.
-pub enum OpenFailure {
-    /// A refusal by its code, in the window's words.
-    Refused(Failed),
-    /// Anything else, as it was said.
-    Said(String),
-}
-
-/// Why the window didn't open, in words: a refusal by its code in the window's words, else as it was said.
-pub fn failed_open_words(failure: &OpenFailure) -> String {
-    match failure {
-        OpenFailure::Refused(failed) => failed.words(),
-        OpenFailure::Said(said) => said.clone(),
-    }
-}
 
 /// What a tab opened on is read ahead as the window has opened.
 #[derive(Clone, Debug, PartialEq, Eq)]

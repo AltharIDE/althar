@@ -3,33 +3,12 @@
 //! own card stands for it, said to be an artifact; once there is a version, a tile that is mostly the artifact, still. A
 //! question with choices is answered on the tile: the card goes to Running at once, its chat on the answer, and comes back
 //! with a line where the answer couldn't go. Pressed, it opens the artifact in its room, never its chat as a task.
-//!
-//! Not yet: a picture of its latest version, which the desktop's main process draws and the native app doesn't.
 
 use althar_contract::{BoardCall, BoardTask, CanvasSummary, QuestionFieldType};
 use althar_store::store::Shown;
 use althar_words::words;
 use serde_json::Value;
 use std::sync::Arc;
-
-/// Its canvas among the project's: the one its chat is about, or that its chat last published.
-pub fn canvas_of<'a>(
-    canvases: &'a [CanvasSummary],
-    task_id: &str,
-    chat: Option<&BoardTask>,
-) -> Option<&'a CanvasSummary> {
-    let about = chat
-        .and_then(|chat| chat.artifact.as_ref())
-        .and_then(|artifact| artifact.canvas_id.as_deref());
-    canvases.iter().find(|one| {
-        one.chat
-            .as_ref()
-            .is_some_and(|chat| chat.task_id == task_id)
-            || about == Some(one.id.as_str())
-            || (one.latest.by.role.as_str() == "chat"
-                && one.latest.by.task_id.as_deref() == Some(task_id))
-    })
-}
 
 /// The choices of a question its chat asks, where its first field is one: what the tile offers to answer it with.
 #[derive(Clone, Debug, PartialEq, Eq)]

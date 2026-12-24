@@ -17,18 +17,15 @@ use althar_contract::{
 use althar_words::{types::AppProjectsFirstConnections, words};
 use indexmap::IndexMap;
 
-use crate::features::connections::ways::{
-    SERVICES, connections_in, hosts_code, places_in, products_of, service_brand, service_name,
-    service_of,
-};
+use crate::features::connections::ways::{connections_in, places_in, products_of, service_of};
 use crate::shared::words::Brand;
+use crate::shared::words::{SERVICES, hosts_code, service_brand, service_name};
 
 pub(super) fn text() -> &'static AppProjectsFirstConnections {
     &words().app.projects.first_connections
 }
 
 /// A service the card offers to connect.
-// kit: setup/FirstConnectionsService once the kit is the model's to name
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FirstConnectionsService {
     pub id: Service,

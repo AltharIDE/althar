@@ -9,6 +9,8 @@ pub mod arrivals;
 pub mod artifacts;
 #[cfg(feature = "views")]
 pub mod artifacts_view;
+#[cfg(feature = "views")]
+pub mod beside;
 pub mod draft_versions;
 #[cfg(feature = "views")]
 pub mod first_words;

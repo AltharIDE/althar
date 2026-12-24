@@ -1,9 +1,4 @@
 //! What made the page slow: a long frame, a slow press, and what goes to main's log, a few at a time.
-//!
-//! Not ported: what names a DOM element a press was on (`targetOf`), and the watching of the page's own
-//! `PerformanceObserver` (the cases "names what a press was on by its test id", "watches long tasks where Chromium has no
-//! long animation frames…" and "watches the page's own observer and timer by default"): Chromium's, which the native
-//! window has none of. The press's `on` is given by the entry.
 
 use althar_window::shared::window::frames::{
     Entry, EntryType, Frames, MOST, SENT_EVERY, SLOW_MS, Script, SlowFrame, SlowFrames, SlowKind,

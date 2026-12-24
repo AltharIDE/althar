@@ -1,15 +1,9 @@
 //! The repositories main found where people keep code (the renderer's `shared/repositories/found.ts`): the first screen
 //! offers them, and so does a new project. Each is known by main's id and where it is, never by its path.
-//!
-//! Not ported: `useFound`, the one read of `host.findRepositories()` a window makes (`staleTime: Infinity`): the host
-//! port's call, kept once by whoever shows the list; `foundKey` is that read's key.
 
 use jiff::Timestamp;
 
 use crate::shared::words::ago;
-
-/// The repositories found, read once a window.
-pub const FOUND_KEY: &str = "found-repositories";
 
 /// What else says which one it is: its branch, and when it was last worked on (in milliseconds since the epoch; none or
 /// 0 for never).

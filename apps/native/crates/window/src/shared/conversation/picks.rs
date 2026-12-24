@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use althar_client::live::Hearing;
 use althar_client::reads::{Again, Read, ReadKey, Watch};
@@ -25,7 +26,6 @@ use crate::model::Scope;
 pub const SIGN: &str = "/";
 
 /// What a `/` lists: a skill or a command of the agent.
-// kit: composer/ComposerPick once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComposerPick {
     pub name: String,
@@ -35,7 +35,6 @@ pub struct ComposerPick {
 }
 
 /// A list the composer picks from, after a sign.
-// kit: composer/PickSource once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PickSource {
     pub sign: &'static str,
@@ -69,9 +68,9 @@ pub fn status() -> Read<Status> {
 
 /// Each word that is `/` and the name of a pick, whole, as its agent names it.
 pub fn said_in(words: &str, said_as: &BTreeMap<String, String>) -> String {
-    let pattern =
-        Regex::new(r"(^|\s)/(\S+)").unwrap_or_else(|failed| panic!("a pattern: {failed}"));
-    pattern
+    static NAMED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(^|\s)/(\S+)").expect("a pattern"));
+    NAMED
         .replace_all(words, |found: &regex::Captures<'_>| {
             let (before, name) = (&found[1], &found[2]);
             match said_as.get(name) {

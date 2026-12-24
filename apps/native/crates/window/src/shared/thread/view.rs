@@ -96,7 +96,7 @@ use crate::shared::items::images::Previews;
 use crate::shared::items::model::is_sending;
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::model_names::ModelNames;
-use crate::shared::tasks::running::address_of;
+use crate::shared::tasks::run_address::address_of;
 use crate::shared::words::clock;
 use crate::shared::words::product_brand;
 use crate::styles;
@@ -175,6 +175,25 @@ pub struct Answering {
     pub sent: Option<QuestionAnswer>,
     pub answering: bool,
     pub error: Option<String>,
+}
+
+impl Answering {
+    pub fn on_its_way(picked: QuestionAnswer) -> Answering {
+        Answering {
+            sent: Some(picked),
+            answering: true,
+            error: None,
+        }
+    }
+
+    /// It went, and stays as it was said; or it didn't, and why.
+    pub fn came(&mut self, failed: Option<String>) {
+        self.answering = false;
+        if failed.is_some() {
+            self.sent = None;
+        }
+        self.error = failed;
+    }
 }
 
 /// What became of trusting a bot from where it spoke.

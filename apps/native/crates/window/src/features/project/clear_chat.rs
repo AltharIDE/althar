@@ -14,7 +14,6 @@
 pub const CLEAR_COMMAND: &str = "/clear";
 
 /// What the dialog is opened on.
-// kit: thread/ClearKind once the kit is the model's to name
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClearKind {
     /// Only the view.

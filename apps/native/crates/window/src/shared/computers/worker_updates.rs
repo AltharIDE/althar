@@ -43,7 +43,6 @@ pub struct Wait {
 }
 
 /// Where a worker's update stands, as the window shows it.
-// kit: setup/WorkerUpdateView once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateView {
     Offer {
@@ -78,7 +77,6 @@ pub enum UpdateView {
 }
 
 /// A worker, as its update needs it.
-// kit: setup/UpdatingWorker once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdatingWorker {
     pub id: String,

@@ -412,7 +412,7 @@ DirectComposition to be confirmed; nothing yet on Linux. What the patch had to d
    Althar's own window is in front and shows when it isn't (`placeIsland`, after `FOCUS_SETTLE`, 120 ms); the menu bar's
    sheet is kept hidden three minutes between clicks so it opens again at once (`SHEET_KEPT`). Windows: `ShowWindow`
    `SW_HIDE` / `SW_SHOWNOACTIVATE`; X11: unmap and map. This is the "GPUI can't hide an open window" limit that
-   `crates/window/PORTING.md` works round with `views::Frame`; the edge has no such way round.
+   `ARCHITECTURE.md` works round with `views::Frame`; the edge has no such way round.
 5. **Over the menu bar:** the island's frame starts at the notch's top (y 0, in the menu bar). A borderless window isn't
    constrained, so this should need nothing; if AppKit moves it under the menu bar, `GPUIPanel` overrides
    `constrainFrameRect:toScreen:` to return the frame as it is for a `PopUp` (Electron's `enableLargerThanScreen`).

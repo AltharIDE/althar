@@ -59,7 +59,16 @@ fn options_of(target: &SshTarget, port_option: &str) -> Vec<String> {
 
 /// The arguments of `ssh` to the target, ending where the remote command goes.
 pub fn ssh_args(target: &SshTarget, verbose: bool) -> Step<Vec<String>> {
-    ssh_arguments(target, None, None).map_err(|error| Fail::Other(error.message))?;
+    remote_args(target, verbose).map_err(Fail::Other)
+}
+
+/// The arguments of `ssh` to a computer, ending where the remote command goes: it asks nothing, trusts no new key and
+/// forwards nothing. A target OpenSSH wouldn't be given is refused, in the contract's words.
+pub(in crate::workspaces) fn remote_args(
+    target: &SshTarget,
+    verbose: bool,
+) -> Result<Vec<String>, String> {
+    ssh_arguments(target, None, None).map_err(|error| error.message)?;
     let mut args: Vec<String> = ["-T"].map(str::to_owned).into();
     if verbose {
         args.push("-v".to_owned());
