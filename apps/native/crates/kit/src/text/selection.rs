@@ -979,12 +979,16 @@ impl Element for Selectable {
         let selection = self.selection.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
             if phase.bubble() && event.pressed_button == Some(MouseButton::Left) {
-                selection.update(cx, |selection, cx| {
+                // Held down on something else, a card or the window's edge, the pointer selects nothing here.
+                let selects = selection.update(cx, |selection, cx| {
                     if selection.dragging {
                         selection.drag(event.position, cx);
                     }
+                    selection.dragging
                 });
-                cx.notify(view);
+                if selects {
+                    cx.notify(view);
+                }
             }
         });
         let selection = self.selection.clone();
@@ -1015,4 +1019,67 @@ impl Element for Selectable {
 /// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
 pub(crate) fn forget() {
     WITHIN.take();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::{Modifiers, ParentElement as _, Render, Styled as _, div};
+
+    use super::*;
+    use crate::{css::El, primitives::harness::app};
+
+    /// Words that are selected, over something else that takes the pointer.
+    struct Page {
+        selection: Entity<Selection>,
+        drawn: Rc<Cell<usize>>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Page>) -> impl IntoElement {
+            let (selection, drawn) = (self.selection.clone(), self.drawn.clone());
+            let words = gpui_kit::kept("words", (), move |_, _| {
+                drawn.set(drawn.get() + 1);
+                selectable(&selection, El::new().text("The words of a conversation"))
+            });
+            div()
+                .size_full()
+                .child(div().h(px(40.)).child(words))
+                .child(div().h(px(40.)))
+        }
+    }
+
+    #[test]
+    fn a_pointer_held_down_on_something_else_draws_none_of_the_words() {
+        let mut app = app();
+        let drawn = Rc::<Cell<usize>>::default();
+        let (_, cx) = app.add_window_view(|_, cx| Page {
+            selection: cx.new(|_| Selection::new()),
+            drawn: drawn.clone(),
+        });
+        let mut dragged = |from: f32| {
+            cx.simulate_mouse_down(
+                point(px(4.), px(from)),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            cx.run_until_parked();
+            drawn.set(0);
+            for x in [20., 40., 60.] {
+                let to = point(px(x), px(from));
+                cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            }
+            let moved = drawn.get();
+            cx.simulate_mouse_up(
+                point(px(60.), px(from)),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            cx.run_until_parked();
+            moved
+        };
+        assert_eq!(dragged(60.), 0, "pressed under them");
+        assert!(dragged(8.) > 0, "pressed on them, they are selected");
+    }
 }
