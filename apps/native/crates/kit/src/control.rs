@@ -297,7 +297,7 @@ fn is_space(keystroke: &gpui_kit::Keystroke) -> bool {
 }
 
 fn held(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Held> {
-    window.use_keyed_state((id.clone(), "pointer"), cx, |_, _| Held::default())
+    window.use_passing_state((id.clone(), "pointer"), cx, |_, _| Held::default())
 }
 
 /// base.css's focus ring round a part whose corners are `radius`, `offset` outside its edge (`outline-offset`):
@@ -476,10 +476,11 @@ pub fn focus_as_drawn(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.defer(cx, |window, _| window.refresh());
 }
 
-/// A control's own `FocusHandle`, kept with it across frames.
+/// A control's own `FocusHandle`, kept with it across frames, for as long as it is drawn: hidden with its screen, it has no
+/// focus to come back to, as a page's has none.
 pub fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
-        .use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+        .use_passing_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
         .read(cx)
         .clone()
 }

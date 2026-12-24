@@ -665,6 +665,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+    What a pointer does to an element that hasn't scrolled isn't held, nor where a transition was (`gpui-base`): most of a
+    screen's states are those, and nothing of them is there once it is hidden.
 149. **The Dock is heard whatever is open, and a window comes forward by a token given for it** (`gpui`,
     `gpui_platform_macos`, `gpui_platform_linux`). A press on the Dock's icon was passed on only with no window open, and
     AppKit counts a panel round the notch as one, so it opened nothing. And a notification's daemon or a launcher on Wayland
