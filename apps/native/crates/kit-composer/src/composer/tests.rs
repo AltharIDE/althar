@@ -1488,6 +1488,53 @@ mod send_now {
     }
 }
 
+mod narrowest {
+    use gpui_kit::{ParentElement as _, Styled as _, div, px};
+
+    use super::*;
+    use crate::model_pick::{ModelPick, ModelPickProps};
+
+    /// Narrowest, the picker is its mark and effort: its model's name goes, and how it is reached with it.
+    #[test]
+    fn the_picker_says_how_its_model_is_reached_only_beside_its_name() {
+        for (width, said) in [(700., true), (300., false)] {
+            let log = log();
+            let draw = host(
+                &log,
+                |_, _| {},
+                |composer, _| {
+                    let model = serde_json::json!({
+                        "id": "small", "name": "Small", "short": "Small", "via": "via the kestrel runtime",
+                    });
+                    composer.picker(ModelPick::new(
+                        "pick",
+                        ModelPickProps {
+                            model: serde_json::from_value(model).unwrap(),
+                            owner: "Lead".into(),
+                            ..ModelPickProps::default()
+                        },
+                    ))
+                },
+            );
+            let mut app = app();
+            let cx = open(&mut app, move |window, cx| {
+                div()
+                    .w(px(width))
+                    .child(draw(window, cx))
+                    .into_any_element()
+            });
+            cx.simulate_accessibility_activation();
+            // The container's size holds from the frame after it was measured.
+            frame(cx);
+            frame(cx);
+            let tree = cx
+                .update(|window, _| window.debug_a11y_tree_json())
+                .unwrap_or_default();
+            assert_eq!(tree.contains("via the kestrel runtime"), said, "{width} px");
+        }
+    }
+}
+
 mod on_the_edge {
     use gpui_kit::{ParentElement as _, Styled as _, div, px};
 

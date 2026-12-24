@@ -120,7 +120,12 @@ impl Model {
                 |label, route| label.child(el(&STYLES, "route").tag("span").text(route)),
             )
             .when_some(model.via.clone(), |label, via| {
-                label.element(VisuallyHidden::new(format!(", {via}")))
+                // A `<span>` as its name is, which a rule that hides those hides too (the composer's picker, narrow).
+                label.child(
+                    El::new()
+                        .tag("span")
+                        .styling(VisuallyHidden::new(format!(", {via}"))),
+                )
             });
         match model.via.clone() {
             None => label,
