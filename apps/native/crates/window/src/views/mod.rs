@@ -5,6 +5,8 @@
 
 pub mod around;
 pub mod brands;
+#[cfg(feature = "test-hooks")]
+pub mod breaking;
 pub mod chrome;
 pub mod frame;
 pub mod live;

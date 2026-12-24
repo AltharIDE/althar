@@ -1125,7 +1125,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Hides project/repository names, asked of the runtime (2 s), learned names kept | yes |  | shell/services.rs:250-261; crash_reports.rs:458 | report/store.rs; e2e crashReports (runtime up) | Linux, in the app, with the runtime up |
-| The window's own uncaught errors/rejections reported | not needed | No page; a window panic is the app's panic, process "main" | shell/diagnostics/crashes.rs:115 |  |  |
+| The window's own uncaught errors/rejections reported | yes | A panic of the window's, process "main". It ends the press, the task or the frame it was in and Althar goes on (GPUI patch 167); a window that can't be drawn opens again where it was, and says so where it can't be then either. A report that couldn't go is said by the next launch | shell/diagnostics/crashes.rs; app/windows.rs `panicked` | ut:gpui panics.rs, crashes.rs keeps_a_panic…; broken.spec | Linux, in the app |
 | Waits for prefs+install; release key; DO_NOT_TRACK; ALTHAR_FAKE_POSTHOG | yes |  | shell/diagnostics/posthog.rs:41; preferences/mod.rs:488 | crashReports.spec | Linux, in the app |
 
 ### diagnostics/lag.ts
