@@ -23,9 +23,9 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, DefiniteLength, Div, FlexDirection, InteractiveElement as _, IntoElement,
-    ParentElement, Refineable as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, StyledText, TextRun, TextStyle, Window, div, line_height_normal, point, px, relative,
-    scaled,
+    ParentElement, Position, Refineable as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, StyledText, TextRun, TextStyle, Window, deferred, div,
+    line_height_normal, point, px, relative, scaled,
 };
 
 use super::{
@@ -294,6 +294,13 @@ pub fn draw(
         (Some(zoom), _) => zoomed(part, &css, zoom, em),
         (None, Some(scale)) => scaled(part, scale).into_any_element(),
         (None, None) => part,
+    };
+    // `z-index` over what follows it on the page: drawn once that is.
+    let part = match css.extra.z_index.flatten() {
+        Some(level) if level > 0 && css.position == Some(Position::Absolute) => {
+            deferred(part).into_any_element()
+        }
+        _ => part,
     };
     althar_kit::observe::dom_element(part, said(element))
 }
