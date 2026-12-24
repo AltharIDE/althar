@@ -4,7 +4,7 @@ use gpui::{
     AtlasBackend, AtlasInvalidationFlag, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind,
     AtlasTextureList, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size, TileId,
 };
-use gpui_util::collections::FxHashMap;
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use parking_lot::Mutex;
 use std::{borrow::Cow, ops, sync::Arc};
 #[cfg(not(target_family = "wasm"))]
@@ -118,8 +118,9 @@ impl WgpuAtlas {
         )
     }
 
-    pub fn before_frame(&self) {
-        self.state.lock().backend.flush_uploads();
+    /// Uploads what came since the last frame, and says into which tiles, in `uploaded`.
+    pub fn before_frame(&self, uploaded: &mut FxHashSet<(AtlasTextureId, u32)>) {
+        self.state.lock().backend.flush_uploads(uploaded);
     }
 
     pub fn take_dropped_textures(&self) -> bool {
@@ -521,8 +522,9 @@ impl WgpuAtlasTextures {
             .insert((id, tile_id.0), PendingUpload { bounds, data });
     }
 
-    fn flush_uploads(&mut self) {
-        for ((id, _), upload) in self.pending_uploads.drain() {
+    fn flush_uploads(&mut self, uploaded: &mut FxHashSet<(AtlasTextureId, u32)>) {
+        for ((id, tile), upload) in self.pending_uploads.drain() {
+            uploaded.insert((id, tile));
             let Some(texture) = self.storage.get(id) else {
                 continue;
             };
@@ -730,7 +732,7 @@ mod tests {
             .get_or_insert_with(key.clone(), &mut build)?
             .expect("tile should be created");
         atlas.remove(&key);
-        atlas.before_frame();
+        atlas.before_frame(&mut FxHashSet::default());
         Ok(())
     }
 

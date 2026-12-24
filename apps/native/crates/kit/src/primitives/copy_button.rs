@@ -264,7 +264,7 @@ mod tests {
     use gpui_kit::accesskit;
 
     use super::*;
-    use crate::primitives::harness::{app, click, frame, inside, nodes, open};
+    use crate::harness::{app, click, frame, inside, nodes, open};
 
     /// What the live region says, where there is one: what a screen reader reads out as it changes.
     fn said(cx: &mut gpui_kit::VisualTestContext) -> Vec<Option<String>> {

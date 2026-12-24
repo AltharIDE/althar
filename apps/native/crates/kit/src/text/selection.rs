@@ -1256,6 +1256,9 @@ impl Element for Selectable {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if !self.selection.read(cx).is_empty() {
+            crate::editing::selected(&self.selection, cx);
+        }
         // Drawn again as what is selected changes.
         let view = window.current_view();
         let selection = self.selection.clone();

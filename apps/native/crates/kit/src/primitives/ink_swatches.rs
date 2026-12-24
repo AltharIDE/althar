@@ -288,7 +288,7 @@ mod plays {
     use super::InkSwatches;
     use crate::{
         foundations::ProjectInk,
-        primitives::harness::{app, click, keys, nodes, open},
+        harness::{app, click, keys, nodes, open},
     };
 
     /// The inks the other projects have, as the stories' window with four of them says.
@@ -366,7 +366,7 @@ mod plays {
         let (_, cx) = drawn(ProjectInk::Umber, &mut app);
         click(radio("Umber", cx).0, cx);
         keys("right", cx);
-        crate::primitives::harness::after(std::time::Duration::from_millis(400), cx);
+        crate::harness::after(std::time::Duration::from_millis(400), cx);
         assert!(
             !nodes(cx)
                 .iter()
@@ -381,10 +381,10 @@ mod plays {
         let (_, cx) = drawn(ProjectInk::Umber, &mut app);
         click(radio("Umber", cx).0, cx);
         keys("right", cx);
-        crate::primitives::harness::after(std::time::Duration::from_millis(400), cx);
+        crate::harness::after(std::time::Duration::from_millis(400), cx);
         cx.update(|window, cx| window.blur(cx));
         for _ in 0..3 {
-            crate::primitives::harness::after(std::time::Duration::from_millis(16), cx);
+            crate::harness::after(std::time::Duration::from_millis(16), cx);
             let tips = nodes(cx)
                 .iter()
                 .filter(|node| node.node.role() == accesskit::Role::Tooltip)

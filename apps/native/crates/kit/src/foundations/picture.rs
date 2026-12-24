@@ -831,7 +831,7 @@ mod tests {
     #[test]
     fn a_picture_not_drawn_for_a_while_is_let_go_among_many() {
         use super::{READ, READ_FOR, Read};
-        use crate::primitives::harness::app;
+        use crate::harness::app;
         use gpui_kit::{ImageCacheItem, Resource, SharedUri};
         let mut read = Read::default();
         app().update(|cx| {

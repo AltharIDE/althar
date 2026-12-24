@@ -28,6 +28,7 @@ mod harness;
 mod instructions;
 mod model_switches;
 pub mod new_project_defaults;
+mod oklab;
 mod other_tools;
 mod own_setup;
 pub mod phones;
