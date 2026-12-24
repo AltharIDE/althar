@@ -64,6 +64,7 @@ export const structure = {
       purpose:
         "What started the runtime and keeps it: Electron's main over the parent port, or the native app over one pipe carrying its windows' connections too",
     },
+    { path: 'runtime/profile', purpose: 'A profile the runtime can’t serve: open in another Althar, or a newer Althar’s' },
     { path: 'speech', purpose: "Dictation's speech process" },
     {
       path: 'connection',
