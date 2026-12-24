@@ -32,7 +32,6 @@ use althar_store::store::{Edit, ListenerId, Press as StorePress, Shown};
 use althar_store::wire::ObjectKind;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use jiff::Timestamp;
 use serde_json::Value;
 
 use super::lanes::Task;
@@ -154,7 +153,7 @@ fn moved_to(to: Moved, at: &str, card: &Shown) -> Option<Shown> {
 /// Now, as JavaScript's `toISOString` says it: the time of day, which the scope's clock, counting from when the app
 /// started, doesn't keep.
 fn now_iso() -> String {
-    Timestamp::now()
+    althar_words::clock::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }

@@ -63,8 +63,12 @@ pub fn open(
     cx
 }
 
-/// Draws the window's next frame, as the gallery does, after what its last asked for.
+/// Draws the window's next frame, as the gallery does, after what its last asked for: once that is done, and what it told of
+/// is heard, so the frame drawn has it.
 pub fn frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
     cx.update(|window, cx| {
         // The lines a window keeps are this frame's alone.
         if window.keeps_painted_text() {
@@ -72,7 +76,6 @@ pub fn frame(cx: &mut VisualTestContext) {
         }
         #[cfg(feature = "test-support")]
         crate::observe::begin_frame(window);
-        window.simulate_next_frame(cx);
         window.refresh();
         window.draw(cx).clear(cx);
     });
