@@ -122,6 +122,17 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     let _ = focus;
 }
 
+/// Says that the part observed next covers the page, beside whatever else is said of it: what is under it is hidden from
+/// assistive technology, and so from the tree the suite reads (`Aria::covers`).
+pub(crate) fn say_modal() {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        said.modal = true;
+        recording::SAID.set(Some(said));
+    }
+}
+
 /// Says the colours the part observed next is painted in, of one that eases them itself, outside the CSS engine: the
 /// web's motion capture lists what a transition recolours.
 pub fn say_colours(background: Option<gpui_kit::Hsla>, ink: gpui_kit::Hsla) {

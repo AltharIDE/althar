@@ -30288,6 +30288,7 @@ D text-align right
 D color var(--t-3)
 D user-select none
 R - .sign
+D position relative
 D font-weight 700
 D color var(--t-3)
 D user-select none

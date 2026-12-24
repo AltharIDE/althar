@@ -1758,6 +1758,7 @@ pub struct Window {
     default_prevented: bool,
     /// What the keys nothing takes scroll.
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
+    pub(crate) middle_scroll: Option<crate::elements::MiddleScroll>,
     pub(crate) mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
     pub(crate) modifiers: Modifiers,
@@ -2952,6 +2953,9 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        if !active {
+                            window.end_middle_scroll(cx);
+                        }
                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                             SystemWindowTabController::sync_tab_group(cx, tabs);
                         }
@@ -3214,6 +3218,7 @@ impl Window {
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
             scrolls_by_key: Default::default(),
+            middle_scroll: None,
             mouse_position,
             mouse_hit_test: HitTest::default(),
             modifiers,
@@ -5078,6 +5083,10 @@ impl Window {
                 self.invalidator.dirty_view(view);
             }
             drawn = self.draw_frame(cx);
+        }
+        // Asked for still where no part is open: the next frame is drawn whole, as this one would be.
+        if mem::take(&mut self.keeping.unsound) {
+            self.refresh_whole();
         }
         // Said still, it moves by itself: the next frame has it.
         for view in self.take_drawn_again() {
@@ -8496,12 +8505,13 @@ impl Window {
         subscription
     }
 
-    fn reset_cursor_style(&self, cx: &mut App) {
+    pub(crate) fn reset_cursor_style(&self, cx: &mut App) {
         // Set the cursor only if we're the active window.
         if self.is_window_hovered() {
             // A drag can start before the next paint records its cursor in the frame.
             let style = cx
                 .active_drag_cursor_style()
+                .or_else(|| self.middle_scroll.as_ref().map(|scroll| scroll.cursor()))
                 .or_else(|| self.rendered_frame.cursor_style(self))
                 .unwrap_or(CursorStyle::Arrow);
             cx.platform.set_cursor_style(style);
@@ -8556,6 +8566,14 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         self.press_came(&event, cx);
+        if self.middle_scroll_hears(&event, cx) {
+            #[cfg(feature = "profiler")]
+            self.window_profiler.end_input(false);
+            return DispatchEventResult {
+                propagate: false,
+                default_prevented: true,
+            };
+        }
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling. Hover doesn't go by it: it stays through typing.
         let old_modality = self.last_input_modality;
@@ -8634,9 +8652,7 @@ impl Window {
             // Translate dragging and dropping of external files from the operating system
             // to internal drag and drop events.
             PlatformInput::FileDrop(file_drop) => match file_drop {
-                FileDropEvent::Entered { position, paths } => {
-                    self.dragged_in(position, paths, cx)
-                }
+                FileDropEvent::Entered { position, paths } => self.dragged_in(position, paths, cx),
                 FileDropEvent::TextEntered { position, text } => {
                     self.dragged_in(position, text, cx)
                 }
@@ -8983,6 +8999,13 @@ impl Window {
                 self.blur(cx);
             }
             self.scrolls_by_key.pressed(self.focus_generation);
+            if let Some(down) = event.downcast_ref::<crate::MouseDownEvent>()
+                && down.button == MouseButton::Middle
+                && cx.propagate_event
+            {
+                // What takes the focus prevents the default, so only one kept to itself starts none.
+                self.middle_scroll_starts(down.position, cx);
+            }
         }
 
         if cx.has_active_drag() {
@@ -11132,14 +11155,14 @@ mod tests {
     use crate::{
         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
-        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths, FileDropEvent,
-        FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
-        KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
-        RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
-        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
-        TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
-        WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
+        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths,
+        FileDropEvent, FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _,
+        IntoElement, KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput,
+        Point, Render, RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions,
+        ScaledPixels, SharedString, StatefulInteractiveElement as _, Styled, TestAppContext,
+        ThermalState, TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle,
+        Window, WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
         prelude::FluentBuilder as _, px, size,
     };
 
@@ -11475,6 +11498,45 @@ mod tests {
             assert_eq!(shown, [px(200.)], "kept: {kept}");
             drop(view);
         }
+    }
+
+    /// Asks for another frame before each is shown, for as long as it is drawn by a size that isn't `settles` yet.
+    struct Unsettled {
+        size: Rc<Cell<usize>>,
+        settles: usize,
+    }
+
+    impl Render for Unsettled {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl crate::IntoElement {
+            let (size, settles) = (self.size.clone(), self.settles);
+            canvas(
+                move |_, window, _| {
+                    if size.get() < settles {
+                        size.set(size.get() + 1);
+                        window.refresh_before_shown();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .size_full()
+        }
+    }
+
+    #[gpui::test]
+    fn a_size_that_does_not_settle_waits_for_the_next_frame(cx: &mut TestAppContext) {
+        let size = Rc::new(Cell::new(20));
+        let of = size.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Unsettled {
+            size: of,
+            settles: 20,
+        });
+        size.set(0);
+        cx.update(|window, cx| {
+            window.refresh_whole();
+            window.draw(cx).clear(cx);
+            assert_eq!(size.get(), 5, "a frame is drawn a few times at most");
+            assert!(window.invalidator.is_dirty(), "and the next goes on");
+        });
     }
 
     #[gpui::test]

@@ -1068,7 +1068,7 @@ impl RenderOnce for Composer {
                     if follows && next != was {
                         arriving.set_offset(point(px(0.), px(-next)));
                         newest.update(cx, |newest, _| *newest = next);
-                        window.refresh();
+                        window.refresh_before_shown();
                     }
                 },
                 |_, _, _, _| {},
