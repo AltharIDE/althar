@@ -402,7 +402,8 @@ impl SavedWorkspaces {
         let written =
             write_new(&temporary, &contents).and_then(|()| fs::rename(&temporary, self.path()));
         let _ = fs::remove_file(&temporary);
-        written.map_err(|_| unsafe_())?;
+        // As the system says it, a full disk among it: what was kept is as it was.
+        written.map_err(|error| error.to_string())?;
         Ok(result)
     }
 

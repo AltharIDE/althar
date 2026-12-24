@@ -26,9 +26,14 @@ on:
         description: Whether a spec starts the Electron app too, before the native one, which takes all of it built and its binary.
         type: boolean
         default: false
+      built:
+        description: The run whose build to take instead of making one, by its id.
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -37,6 +42,7 @@ defaults:
 jobs:
   build:
     name: Built (${{ inputs.os }})
+    if: ${{ !inputs.built }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 60
     env:
@@ -114,6 +120,7 @@ jobs:
   specs:
     name: Specs (${{ inputs.os }}, ${{ matrix.part }})
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built) }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 30
     strategy:
@@ -174,6 +181,8 @@ jobs:
       - uses: actions/download-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}
+          run-id: ${{ inputs.built || github.run_id }}
+          github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz
       - name: The specs
         working-directory: apps/desktop
@@ -238,6 +247,21 @@ jobs:
           esac
       - if: ${{ always() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
+      # The system's own file picker, by a real desktop portal: apart from the rest, whose bus must have none, as it would say
+      # the desktop's colours to each app that asks.
+      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends xdg-desktop-portal xdg-desktop-portal-gtk
+      - name: The file picker, by the desktop's portal
+        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        working-directory: apps/desktop
+        timeout-minutes: 6
+        env:
+          ALTHAR_E2E_PORTAL: 1
+          XDG_CURRENT_DESKTOP: GNOME
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c \
+            'dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP && exec "$@"' portal \
+            bunx playwright test e2e/filePortal.spec.ts --trace off --reporter=list,github --output test-results/portal
       # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6

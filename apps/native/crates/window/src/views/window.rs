@@ -1452,6 +1452,13 @@ impl WindowView {
     /// Makes the screens kept, opening and read ahead whose workspace is open, lets go of the others, and tells each
     /// whether it shows: the one on show, and the one opening, which reads what it shows meanwhile.
     fn sync(&mut self, cx: &mut Context<WindowView>) {
+        if let TabsState {
+            kept: Some(kept), ..
+        } = self.tabs.get()
+        {
+            let of = |thread: &str| self.tabs.get().project_of(thread).map(str::to_owned);
+            self.navigator.keep_tabbed(&self.on, &kept.open, of);
+        }
         let asked = self.navigator.asked();
         let gone: Vec<String> = (self.leaving_new.iter())
             .filter(|on| {
