@@ -143,7 +143,7 @@ impl IntoEl for StepRow {
         let id = self.id.clone();
         let running = self.state == StepState::Running;
         let mut row = el(&STYLES, "step")
-            .class(&STYLES, self.state.as_str())
+            .maybe_class(&STYLES, self.state.as_str())
             .on(div().id((id.clone(), "row")))
             .finish(move |row| {
                 row.aria(Aria {

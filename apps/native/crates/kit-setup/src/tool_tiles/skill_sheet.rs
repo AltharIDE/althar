@@ -351,9 +351,7 @@ impl RenderOnce for SkillSheet {
                     .child(el(&STYLES, "frontRule").tag("span").text("---")),
             );
 
-        let mut body = el(&STYLES, "skillBody")
-            .style("display", "grid")
-            .style("gap", "24px");
+        let mut body = El::new().style("display", "grid").style("gap", "24px");
         body = body.element(list).child(file);
         if skill.from.is_some() && skill.repository.is_none() && self.on_remove.is_some() {
             let asking = asking.clone();

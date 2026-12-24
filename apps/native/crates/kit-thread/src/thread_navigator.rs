@@ -283,6 +283,8 @@ fn stop_of(
         .thread_navigator
         .jump((at + 1) as f64, &stop.prompt)
         .into();
+    #[cfg(test)]
+    window_tests::drawn(&name, *ready);
     let focus = handles[at].clone();
     let on_key: OnKey = {
         let handles = handles.clone();
@@ -558,6 +560,7 @@ mod window_tests {
 
     use std::{
         cell::{Cell, RefCell},
+        collections::HashMap,
         rc::Rc,
     };
 
@@ -647,13 +650,23 @@ mod window_tests {
             .collect()
     }
 
-    /// Whether a stop's preview is ready: its trigger says whether it is open.
+    thread_local! {
+        static READY: RefCell<HashMap<String, bool>> = RefCell::default();
+    }
+
+    /// What a stop was last drawn as: with its preview ready, or its tick alone. Nothing it shows or says tells them
+    /// apart, as nothing of the web's does but Radix's `data-state` on its trigger.
+    pub(super) fn drawn(name: &str, ready: bool) {
+        READY.with_borrow_mut(|stops| stops.insert(name.to_owned(), ready));
+    }
+
+    /// Whether a stop's preview was ready as the navigator was last drawn.
     fn ready(name: &str, cx: &mut VisualTestContext) -> bool {
-        named(Role::Button, name, cx)
-            .unwrap_or_else(|| panic!("a stop named {name:?}"))
-            .node
-            .is_expanded()
-            .is_some()
+        assert!(
+            named(Role::Button, name, cx).is_some(),
+            "a stop named {name:?}"
+        );
+        READY.with_borrow(|stops| stops[name])
     }
 
     #[test]
@@ -746,7 +759,6 @@ mod window_tests {
     }
 
     #[test]
-    #[ignore = "a stop whose preview is ready doesn't say whether it is open: its trigger has no aria-expanded (the web's data-state), so ready and not ready can't be told apart"]
     fn it_readies_the_previews_of_the_messages_its_view_can_reach_and_of_one_the_keys_come_to_from_afar()
      {
         let mut app = app();
@@ -755,13 +767,19 @@ mod window_tests {
         let cx = navigator(&mut app, &stops, &Rc::default(), &reach, &Count::default());
         let all = stops_of(cx);
         assert_eq!(all.len(), 100);
-        // A preview's trigger says whether it is open; a stop with none ready says nothing.
         assert!(ready(&all[10], cx));
         assert!(!ready(&all[60], cx));
         assert!(ready(&all[99], cx));
         // The keys come to a stop out of reach: it keeps the focus, and shows its preview as any stop does.
-        focus(80, cx);
-        assert!(says("Answer 81", cx));
+        focus(10, cx);
+        keys("end", cx);
+        for _ in 0..4 {
+            keys("up", cx);
+        }
+        frame(cx);
+        after(std::time::Duration::from_millis(400), cx);
+        assert!(ready(&all[95], cx));
+        assert!(says("Answer 96", cx));
         // Scrolled to, the stops in view are ready.
         reach.set(Some(Reach::of(900., 400., 1500., 100)));
         frame(cx);
@@ -769,7 +787,6 @@ mod window_tests {
     }
 
     #[test]
-    #[ignore = "a stop whose preview is ready doesn't say whether it is open: its trigger has no aria-expanded (the web's data-state), so ready and not ready can't be told apart"]
     fn it_takes_the_person_to_a_message_whose_stop_they_pressed_out_of_reach_drawing_the_stop_as_it_was_until_the_press_is_over()
      {
         let mut app = app();
