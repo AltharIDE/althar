@@ -1,0 +1,404 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 18:20:41 +0000
+Subject: [PATCH] Letters are set apart by clusters, and not where they join
+
+---
+ cosmic-text/src/shape.rs                     | 58 +++++++++++++--
+ gpui/src/text_system.rs                      |  2 +
+ gpui/src/text_system/letter_spacing.rs       | 76 ++++++++++++++++++++
+ gpui_platform_apple/src/text_system.rs       | 40 +++++++++--
+ gpui_platform_windows/src/direct_write.rs    | 42 ++++++++++-
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 30 ++++++++
+ 6 files changed, 235 insertions(+), 13 deletions(-)
+ create mode 100644 gpui/src/text_system/letter_spacing.rs
+
+diff --git a/cosmic-text/src/shape.rs b/cosmic-text/src/shape.rs
+index e10fb31..1581eac 100644
+--- a/cosmic-text/src/shape.rs
++++ b/cosmic-text/src/shape.rs
+@@ -126,6 +126,48 @@ fn script_shaped_as(cluster: &str) -> Option<Script> {
+     }
+ }
+ 
++/// Whether the letters of `script` join, so that no space is set between them (CSS Text, "cursive scripts").
++fn joins(script: Script) -> bool {
++    matches!(
++        script,
++        Script::Adlam
++            | Script::Arabic
++            | Script::Hanifi_Rohingya
++            | Script::Mandaic
++            | Script::Manichaean
++            | Script::Mongolian
++            | Script::Nko
++            | Script::Phags_Pa
++            | Script::Psalter_Pahlavi
++            | Script::Sogdian
++            | Script::Syriac
++    )
++}
++
++/// The letter-spacing after the cluster at `at` in `line`, as a browser sets it: none where its letters join. A figure or a
++/// point is of the script before it, or after it where none is, and a space of none.
++fn spacing_after(line: &str, at: usize, attrs: &Attrs) -> f32 {
++    let Some(spacing) = attrs.letter_spacing_opt.map(|spacing| spacing.0) else {
++        return 0.0;
++    };
++    let script_of = |c: char| match c.script() {
++        Script::Common | Script::Inherited | Script::Unknown => None,
++        script => Some(script),
++    };
++    let here = line[at..].chars().next();
++    if spacing == 0.0 || here.is_none_or(char::is_whitespace) {
++        return spacing;
++    }
++    let script = (here.and_then(script_of))
++        .or_else(|| line[..at].chars().rev().find_map(script_of))
++        .or_else(|| line[at..].chars().find_map(script_of));
++    if script.is_some_and(joins) {
++        0.0
++    } else {
++        spacing
++    }
++}
++
+ fn shape_fallback(
+     scratch: &mut ShapeBuffer,
+     glyphs: &mut Vec<ShapeGlyph>,
+@@ -215,7 +257,7 @@ fn shape_fallback(
+     let mut missing = Vec::new();
+     glyphs.reserve(glyph_infos.len());
+     let glyph_start = glyphs.len();
+-    for (info, pos) in glyph_infos.iter().zip(glyph_positions.iter()) {
++    for (index, (info, pos)) in glyph_infos.iter().zip(glyph_positions).enumerate() {
+         let start_glyph = start_run + info.cluster as usize;
+ 
+         if info.glyph_id == 0 {
+@@ -223,8 +265,16 @@ fn shape_fallback(
+         }
+ 
+         let attrs = attrs_list.get_span(start_glyph);
++        // Once a cluster, after the last of its glyphs: a mark stays on its letter.
++        let ends = glyph_infos
++            .get(index + 1)
++            .is_none_or(|next| next.cluster != info.cluster);
+         let x_advance = pos.x_advance as f32 / font_scale
+-            + attrs.letter_spacing_opt.map_or(0.0, |spacing| spacing.0);
++            + if ends {
++                spacing_after(line, start_glyph, &attrs)
++            } else {
++                0.0
++            };
+         let y_advance = pos.y_advance as f32 / font_scale;
+         let x_offset = pos.x_offset as f32 / font_scale;
+         let y_offset = pos.y_offset as f32 / font_scale;
+@@ -555,9 +605,7 @@ fn shape_skip(
+                     glyph.ascent = fb_metrics.ascent / fb_scale;
+                     glyph.descent = fb_metrics.descent / fb_scale;
+                     glyph.x_advance = fb_glyph_metrics.advance_width(glyph_id)
+-                        + span_attrs
+-                            .letter_spacing_opt
+-                            .map_or(0.0, |spacing| spacing.0);
++                        + spacing_after(line, glyph.start, &span_attrs);
+                     glyph.cache_key_flags = override_fake_italic(
+                         span_attrs.cache_key_flags,
+                         fb_font.as_ref(),
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+index 611f8e2..7a2539b 100644
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -1,6 +1,7 @@
+ mod bidi;
+ mod font_fallbacks;
+ mod font_features;
++mod letter_spacing;
+ mod line;
+ mod line_layout;
+ mod line_wrapper;
+@@ -8,6 +9,7 @@ mod line_wrapper;
+ pub use bidi::{Bidi, has_right_to_left, reading_levels, starts_at_right};
+ pub use font_fallbacks::*;
+ pub use font_features::*;
++pub use letter_spacing::{letter_start, letters_join};
+ pub use line::*;
+ pub use line_layout::*;
+ pub use line_wrapper::*;
+diff --git a/gpui/src/text_system/letter_spacing.rs b/gpui/src/text_system/letter_spacing.rs
+new file mode 100644
+index 0000000..03ef896
+--- /dev/null
++++ b/gpui/src/text_system/letter_spacing.rs
+@@ -0,0 +1,76 @@
++use unicode_segmentation::GraphemeCursor;
++
++/// Whether the letter at `at` in `text` is of a script whose letters join, so that a browser sets no space after it (CSS
++/// Text, "cursive scripts"). A figure or a point is of the script before it, or after it where none is, and a space of none.
++///
++/// The text system on Linux asks it of the script itself, as its shaper knows it.
++pub fn letters_join(text: &str, at: usize) -> bool {
++    let Some(here) = text[at..].chars().next() else {
++        return false;
++    };
++    if here.is_whitespace() {
++        return false;
++    }
++    let of_a_script = |letter: &char| letter.is_alphabetic();
++    let letter = Some(here)
++        .filter(of_a_script)
++        .or_else(|| text[..at].chars().rev().find(of_a_script))
++        .or_else(|| text[at..].chars().find(of_a_script));
++    letter.is_some_and(is_of_joined_letters)
++}
++
++/// Where the letter starts that what stands at `at` in `text` is of: an accent's own is before it.
++pub fn letter_start(text: &str, at: usize) -> usize {
++    let mut cursor = GraphemeCursor::new(at, text.len(), true);
++    if cursor.is_boundary(text, 0).unwrap_or(true) {
++        return at;
++    }
++    cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(at)
++}
++
++/// The blocks of Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Manichaean, Psalter Pahlavi, Hanifi Rohingya, Sogdian
++/// and Adlam.
++fn is_of_joined_letters(letter: char) -> bool {
++    matches!(letter as u32,
++        0x0600..=0x077f
++        | 0x07c0..=0x07ff
++        | 0x0840..=0x08ff
++        | 0x1800..=0x18af
++        | 0xa840..=0xa87f
++        | 0xfb50..=0xfdff
++        | 0xfe70..=0xfefe
++        | 0x10ac0..=0x10aff
++        | 0x10b80..=0x10baf
++        | 0x10d00..=0x10d3f
++        | 0x10f30..=0x10f6f
++        | 0x1e900..=0x1e95f
++        | 0x1ee00..=0x1eeff
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn letters_that_join_are_told_with_what_stands_among_them() {
++        let joined = |text: &str| -> String {
++            let letters = text.char_indices();
++            letters
++                .map(|(at, _)| if letters_join(text, at) { 'j' } else { '.' })
++                .collect()
++        };
++        assert_eq!(joined("abc, 1"), "......");
++        assert_eq!(joined("تحد 10."), "jjj.jjj");
++        assert_eq!(joined("10 تح a1"), "jj.jj...");
++        // Hebrew's don't, nor Thai's.
++        assert_eq!(joined("מכי ทั่"), ".......");
++        assert_eq!(joined("12 !"), "....");
++    }
++
++    #[test]
++    fn an_accent_is_of_its_letter() {
++        let text = "e\u{301}\u{302}e";
++        assert_eq!([0, 1, 3, 5].map(|at| letter_start(text, at)), [0, 0, 0, 5]);
++    }
++}
+diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
+index 64a7a7e..21d8cad 100644
+--- a/gpui_platform_apple/src/text_system.rs
++++ b/gpui_platform_apple/src/text_system.rs
+@@ -36,7 +36,7 @@ use gpui::{
+     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
+     FontStyle, FontWeight, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
+     Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, Size,
+-    TextRenderingMode, point, px, size, swap_rgba_pa_to_bgra,
++    TextRenderingMode, letter_start, letters_join, point, px, size, swap_rgba_pa_to_bgra,
+ };
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
+@@ -754,7 +754,8 @@ impl AppleTextSystemState {
+         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
+         let mut ix_converter = StringIndexConverter::new(text);
+         // Letter spacing follows every cluster, the last one's too: a glyph whose string index
+-        // is the previous glyph's is of the same cluster.
++        // is the previous glyph's is of the same cluster, and so is an accent. Letters that join are
++        // left together.
+         let has_spacing = spacings.iter().any(|&(_, spacing)| spacing != 0.0);
+         let spacing_at = |utf16_ix: usize| {
+             let run_ix = spacings.partition_point(|&(end, _)| end <= utf16_ix);
+@@ -826,18 +827,20 @@ impl AppleTextSystemState {
+                     .next()
+                     .is_some_and(is_direction_mark);
+                 if has_spacing {
++                    // An accent may be named by its own place, and then is of its letter's cluster.
++                    let cluster = letter_start(text, ix_converter.utf8_ix);
+                     match previous_cluster {
+-                        Some((ix, _)) if ix == glyph_utf16_ix => {}
++                        Some((ix, _)) if ix == cluster => {}
+                         _ => {
+                             if let Some((_, spacing)) = previous_cluster {
+                                 spacing_offset += spacing;
+                             }
+-                            let spacing = if is_mark {
++                            let spacing = if is_mark || letters_join(text, ix_converter.utf8_ix) {
+                                 0.0
+                             } else {
+                                 spacing_at(glyph_utf16_ix)
+                             };
+-                            previous_cluster = Some((glyph_utf16_ix, spacing));
++                            previous_cluster = Some((cluster, spacing));
+                         }
+                     }
+                 }
+@@ -1402,6 +1405,33 @@ mod tests {
+         assert_eq!(layout.runs[0].glyphs[1].id, GlyphId(69u32)); // b
+     }
+ 
++    /// Once a cluster, an accent staying on its letter, and not among letters that join.
++    #[test]
++    fn test_layout_line_spaces_clusters_and_not_joined_letters() {
++        let fonts = AppleTextSystem::new();
++        let width = |words: &str, spacing: f32| {
++            let mut helvetica = font("Helvetica");
++            helvetica.letter_spacing = px(spacing);
++            let font_id = fonts.font_id(&helvetica).unwrap();
++            let len = words.len();
++            f32::from(
++                fonts
++                    .layout_line(words, px(10.), &[FontRun { font_id, len }])
++                    .width,
++            )
++        };
++        for (words, times) in [
++            ("abcde", 5.),
++            ("e\u{301}\u{302}e", 2.),
++            ("\u{62a}\u{62d}\u{62f}\u{64a}\u{62f}", 0.),
++            ("\u{62a}\u{62d} 10", 1.),
++            ("\u{5de}\u{5db}\u{5d9}", 3.),
++        ] {
++            let wider = width(words, 1.) - width(words, 0.);
++            assert!((wider - times).abs() < 0.01, "{words:?}: {wider}");
++        }
++    }
++
+     /// A mark for the direction takes no room, wherever it stands and however the letters are spaced.
+     #[test]
+     fn test_layout_line_direction_marks_take_no_room() {
+diff --git a/gpui_platform_windows/src/direct_write.rs b/gpui_platform_windows/src/direct_write.rs
+index 3343437..9414285 100644
+--- a/gpui_platform_windows/src/direct_write.rs
++++ b/gpui_platform_windows/src/direct_write.rs
+@@ -790,7 +790,7 @@ impl DirectWriteState {
+                     run.glyphs.translate(0, -left);
+                 }
+             }
+-            width += self.apply_letter_spacing(&mut runs, font_runs);
++            width += self.apply_letter_spacing(text, &mut runs, font_runs);
+ 
+             Ok(LineLayout {
+                 font_size,
+@@ -806,8 +806,14 @@ impl DirectWriteState {
+ 
+     /// Adds each font run's letter-spacing after every cluster of its text, the last too: each
+     /// glyph moves right by the spacing of the clusters before it. A cluster is the glyphs
+-    /// sharing one source index, in paint order. Returns how much wider the line gets.
+-    fn apply_letter_spacing(&self, runs: &mut [ShapedRun], font_runs: &[FontRun]) -> Pixels {
++    /// sharing one source index, in paint order. Letters that join are left together. Returns how
++    /// much wider the line gets.
++    fn apply_letter_spacing(
++        &self,
++        text: &str,
++        runs: &mut [ShapedRun],
++        font_runs: &[FontRun],
++    ) -> Pixels {
+         if font_runs
+             .iter()
+             .all(|run| self.fonts[run.font_id.0].letter_spacing.is_zero())
+@@ -815,6 +821,9 @@ impl DirectWriteState {
+             return Pixels::ZERO;
+         }
+         let spacing_at = |index: usize| {
++            if letters_join(text, index) {
++                return Pixels::ZERO;
++            }
+             let mut end = 0;
+             for run in font_runs {
+                 end += run.len;
+@@ -2720,6 +2729,33 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// Once a cluster, an accent staying on its letter, and not among letters that join.
++    #[test]
++    fn letters_are_set_apart_by_clusters_and_not_where_they_join() -> Result<()> {
++        let system = DirectWriteTextSystem::new()?;
++        let width = |words: &str, spacing: f32| -> Result<f32> {
++            let font_id = system.font_id(&Font {
++                family: "Segoe UI".into(),
++                letter_spacing: px(spacing),
++                ..Default::default()
++            })?;
++            let len = words.len();
++            let line = system.layout_line(words, px(10.), &[FontRun { len, font_id }]);
++            Ok(line.width.as_f32())
++        };
++        for (words, times) in [
++            ("abcde", 5.),
++            ("e\u{301}\u{302}e", 2.),
++            ("\u{62a}\u{62d}\u{62f}\u{64a}\u{62f}", 0.),
++            ("\u{62a}\u{62d} 10", 1.),
++            ("\u{5de}\u{5db}\u{5d9}", 3.),
++        ] {
++            let wider = width(words, 1.)? - width(words, 0.)?;
++            assert!((wider - times).abs() < 0.01, "{words:?}: {wider}");
++        }
++        Ok(())
++    }
++
+     #[test]
+     fn current_arabic_combining_mark_offset() -> Result<()> {
+         let system = DirectWriteTextSystem::new()?;
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index e02007f..d09c83a 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -1867,6 +1867,36 @@ mod tests {
+         Ok(text_system.layout_line(text, gpui::px(14.0), &runs))
+     }
+ 
++    /// Letters are set apart once a cluster, and not at all where they join, as Chromium sets them.
++    #[test]
++    fn letters_are_set_apart_by_clusters_and_not_where_they_join() -> Result<()> {
++        let platform_text_system = text_system()?;
++        let width = |words: &str, spacing: f32| -> Result<f32> {
++            let mut font = gpui::font("IBM Plex Sans");
++            font.letter_spacing = gpui::px(spacing);
++            let run = FontRun {
++                len: words.len(),
++                font_id: platform_text_system.font_id(&font)?,
++            };
++            let line = platform_text_system.layout_line(words, gpui::px(10.), &[run]);
++            Ok(f32::from(line.width))
++        };
++        for (words, times) in [
++            ("abcde", 5.),
++            // An accent of its own, and a Thai tone and vowel, stay on their letter.
++            ("e\u{301}\u{302}e", 2.),
++            ("\u{e17}\u{e31}\u{e48}\u{e27}", 2.),
++            // Arabic, its figures and its marks; the space after it is one.
++            ("\u{62a}\u{62d}\u{62f}\u{64a}\u{62f}", 0.),
++            ("\u{62a}\u{62d} 10", 1.),
++            ("\u{5de}\u{5db}\u{5d9}", 3.),
++        ] {
++            let wider = width(words, 1.)? - width(words, 0.)?;
++            assert!((wider - times).abs() < 0.01, "{words:?}: {wider}");
++        }
++        Ok(())
++    }
++
+     #[test]
+     fn a_fallback_is_drawn_as_the_words_it_is_among() -> Result<()> {
+         let text_system = text_system()?;
