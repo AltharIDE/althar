@@ -931,10 +931,19 @@ impl<H: Host> Driver<'_, H> {
                     None => self.spot(&element)?,
                 };
                 // Moved with no button down, though its release never came.
-                if init["buttons"].as_u64() == Some(0) {
+                let released = init["buttons"].as_u64() == Some(0);
+                if released {
                     self.pressing = false;
                 }
-                self.pointer_to(at)
+                self.pointer_to(at)?;
+                // Told to the element wherever it is said to be, the web's own pointer never went there: what it is
+                // over there takes no hover, nor opens its tip.
+                let elsewhere = targets::bounds(self.page()?, &element)
+                    .is_some_and(|bounds| !bounds.contains(&at));
+                if released && elsewhere {
+                    self.pointer_to(point(px(-1.), px(-1.)))?;
+                }
+                Ok(())
             }
             "mouseLeave" | "mouseOut" | "pointerLeave" | "pointerOut" => {
                 self.pointer_to(point(px(-1.), px(-1.)))

@@ -610,7 +610,7 @@ impl ProjectScreen {
     }
 
     /// Whether a launch may open on it: its board is read. Its head waits on each agent's sign-in, which the workspace
-    /// checks only once the first screen is up, so a launch that waited on the head would never open.
+    /// checks only once the first screen is up, and which can take seconds.
     pub fn opens(&self, cx: &App) -> bool {
         self.board.read(cx).ready()
     }

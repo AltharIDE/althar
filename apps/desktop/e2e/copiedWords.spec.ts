@@ -38,6 +38,9 @@ test('a table copied from what an agent said is a table where it is pasted', asy
     await expect(page.getByText(/Checkout retries once when the payment call fails/).first()).toBeVisible()
     await say(page, 'hands-back')
     const table = page.getByRole('table').filter({ hasText: 'Endpoint' }).first()
+    // Its turn over: what it says after the table scrolls the thread on, and the table from under the pointer.
+    await expect(table).toBeAttached()
+    await expect(page.getByRole('button', { name: 'Interrupt the lead', exact: true })).toHaveCount(0)
     // What it says above the table, so the whole of the table shows under it.
     await page.getByText('Here is what I found.').first().scrollIntoViewIfNeeded()
     await expect(table).toBeVisible()

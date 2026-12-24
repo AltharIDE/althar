@@ -8,14 +8,14 @@ use anyhow::Result;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use gpui::{
-    AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
-    ExternalPaths, ExternalText, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
-    KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
-    WindowVisibility, point, px, size,
+    AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, ClipboardEntry, CursorStyle,
+    ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths, FileDropEvent,
+    ForegroundExecutor, FrameRequestSource, KeyDownEvent, KeybindingKeystroke, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    SharedString, Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
 };
 use image::RgbaImage;
 
@@ -42,7 +42,8 @@ use objc2_app_kit::{
     NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
     NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
     NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
-    NSPasteboard, NSPasteboardTypeString, NSPasteboardTypeURL, NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
+    NSPasteboard, NSPasteboardItem, NSPasteboardTypeHTML, NSPasteboardTypeString,
+    NSPasteboardTypeURL, NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
     NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
@@ -53,7 +54,9 @@ use objc2_foundation::{
     NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
     NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSUInteger, NSURL,
 };
-use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder};
+use objc2_uniform_type_identifiers::{
+    UTType, UTTypeData, UTTypeFolder, UTTypePlainText, UTTypeURL,
+};
 use parking_lot::Mutex;
 use raw_window_handle as rwh;
 use smallvec::SmallVec;
@@ -950,7 +953,8 @@ impl MacWindowState {
             self.foreground_executor
                 .spawn(async move {
                     if_window_not_closed(closed, || unsafe {
-                        let _: () = msg_send![window, toggleFullScreen: ptr::null_mut::<AnyObject>()];
+                        let _: () =
+                            msg_send![window, toggleFullScreen: ptr::null_mut::<AnyObject>()];
                     })
                 })
                 .detach();
@@ -2517,9 +2521,27 @@ impl PlatformWindow for MacWindow {
     }
 
     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
-        let ExternalDragPayload::Files(paths) = payload;
-        if paths.entries().is_empty() {
-            log::warn!("start_external_drag declined: no paths");
+        let made;
+        let paths = match payload {
+            ExternalDragPayload::Files(paths) => paths,
+            ExternalDragPayload::Item(item) => {
+                // A file made for it is one it hands over as any other.
+                made = FileDragPaths::new(item.entries().iter().flat_map(|entry| {
+                    match entry {
+                        ClipboardEntry::ExternalPaths(paths) => paths
+                            .paths()
+                            .iter()
+                            .map(|path| (path.clone(), false))
+                            .collect(),
+                        _ => Vec::new(),
+                    }
+                }));
+                &made
+            }
+        };
+        let words = dragged_words(payload);
+        if paths.entries().is_empty() && words.is_none() {
+            log::warn!("start_external_drag declined: nothing to drag");
             return false;
         }
 
@@ -2606,6 +2628,21 @@ impl PlatformWindow for MacWindow {
                 });
                 item.setDraggingFrame(frame);
                 item.setImageComponentsProvider(Some(&provider));
+                let _: () = msg_send![dragging_items, addObject: Retained::as_ptr(&item)];
+            }
+
+            if paths.entries().is_empty()
+                && let Some(words) = &words
+            {
+                let writer = ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&**words);
+                let item =
+                    NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), writer);
+                let kind = match payload.link() {
+                    Some(_) => UTTypeURL.retain(),
+                    None => UTTypePlainText.retain(),
+                };
+                let icon = NSWorkspace::sharedWorkspace().iconForContentType(&kind);
+                item.setDraggingFrame_contents(frame, Some(&icon));
                 let _: () = msg_send![dragging_items, addObject: Retained::as_ptr(&item)];
             }
 
@@ -4191,6 +4228,30 @@ fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPa
     Some(ExternalPaths(paths))
 }
 
+/// What a drag out has of words, each as its type: its link's address, its HTML and its text.
+fn dragged_words(payload: &ExternalDragPayload) -> Option<Retained<NSPasteboardItem>> {
+    let item = payload.item();
+    let text = payload.words()?;
+    let words = NSPasteboardItem::new();
+    // SAFETY: AppKit's own names for its types, which are never null.
+    let (string, html, url) = unsafe {
+        (
+            NSPasteboardTypeString,
+            NSPasteboardTypeHTML,
+            NSPasteboardTypeURL,
+        )
+    };
+    if let Some(link) = payload.link() {
+        words.setString_forType(&NSString::from_str(&link), url);
+    }
+    if let Some(copied) = item.html() {
+        let copied = format!("<meta charset='utf-8'>{copied}");
+        words.setString_forType(&NSString::from_str(&copied), html);
+    }
+    words.setString_forType(&NSString::from_str(&text), string);
+    Some(words)
+}
+
 /// The words a drag carries, or its link's address where it has no words, as a browser takes them.
 fn dragged_text(pasteboard: &NSPasteboard) -> Option<ExternalText> {
     // SAFETY: AppKit's own names for its types, which are never null.
@@ -4582,6 +4643,30 @@ pub fn alert_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_dragged_out_is_on_a_pasteboard_as_one() {
+        autoreleasepool(|_| {
+            let link = "https://example.com/refunds";
+            let item = gpui::ClipboardItem::new_string_with_html(
+                link.into(),
+                format!("<a href=\"{link}\">Refunds</a>"),
+            );
+            let words = dragged_words(&ExternalDragPayload::Item(item)).unwrap();
+            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+            let writer = ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&*words);
+            assert!(pasteboard.writeObjects(&NSArray::from_slice(&[writer])));
+            let read = |kind: &str| {
+                let kind = NSString::from_str(kind);
+                pasteboard.stringForType(&kind).map(|text| text.to_string())
+            };
+            assert_eq!(read("public.url").as_deref(), Some(link));
+            assert_eq!(read("public.utf8-plain-text").as_deref(), Some(link));
+            assert!(read("public.html").unwrap().contains(">Refunds</a>"));
+            let plain = gpui::ClipboardItem::new_string("two words".into());
+            assert!(ExternalDragPayload::Item(plain).link().is_none());
+        });
+    }
 
     #[test]
     fn words_dragged_in_on_a_pasteboard_are_taken_or_its_links_address() {
