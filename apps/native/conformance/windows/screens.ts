@@ -7,6 +7,7 @@ import type { App, Win } from '../../../desktop/e2e/driver/app'
 import { expect } from '../../../desktop/e2e/driver/driver'
 import { pastTheTour, showPanes } from '../../../desktop/e2e/driver/flows'
 import { ASKED, AUTOMATED, BROKEN, CHANGED, DRAWN, PROJECT, REVIEWED, threadOf, UNUSED } from './seed'
+import { named, says, WORDS } from './words'
 
 export interface Screen {
   /** Its case's name: `<area>--<screen>`, as a story's. */
@@ -29,11 +30,16 @@ const escape =
 const project = async (window: Win, called = PROJECT) => {
   await window
     .getByRole('navigation', { name: 'Projects' })
-    .getByRole('button', { name: new RegExp(`^${called}`) })
+    .getByRole('button', { name: named(called) })
     .first()
     .click()
-  const back = window.getByRole('button', { name: `Back to ${called}` })
-  await expect(window.getByRole('heading', { name: called, level: 1 }).or(back).first()).toBeVisible()
+  const back = window.getByRole('button', { name: named(`Back to ${called}`, 'is') })
+  await expect(
+    window
+      .getByRole('heading', { name: named(called, 'is'), level: 1 })
+      .or(back)
+      .first(),
+  ).toBeVisible()
   if (await back.isVisible()) await back.click()
   const tasks = window.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' })
   if ((await tasks.getAttribute('aria-checked')) !== 'true') await tasks.click()
@@ -53,7 +59,7 @@ const face =
     await project(window)
     await window.go(`#/threads/${threadOf(title)}`)
     // A task looked at before is kept, hidden, with a switch of its own.
-    await expect(window.getByRole('heading', { name: title, level: 1 }).filter({ visible: true })).toBeVisible()
+    await expect(window.getByRole('heading', { name: named(title, 'has'), level: 1 }).filter({ visible: true })).toBeVisible()
     const radio = window.getByRole('radiogroup', { name: 'Face' }).filter({ visible: true }).getByRole('radio', { name })
     await radio.click()
     await expect(radio).toHaveAttribute('aria-checked', 'true')
@@ -143,7 +149,7 @@ const automations = async (app: App) => {
 
 const automation = async (app: App) => {
   await automations(app)
-  await app.window.getByRole('button', { name: AUTOMATED, exact: true }).click()
+  await app.window.getByRole('button', { name: named(AUTOMATED, 'is') }).click()
   await expect(app.window.getByRole('heading', { name: 'Limits' })).toBeVisible()
 }
 
@@ -196,7 +202,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
     open: async (app) => {
       await view('Artifacts')(app)
       await app.window
-        .getByRole('button', { name: /Store screens/ })
+        .getByRole('button', { name: named(says('artifact'), 'has') })
         .filter({ visible: true })
         .first()
         .click()
@@ -253,8 +259,8 @@ export const SCREENS: ReadonlyArray<Screen> = [
       await panes(true, true)(app)
       await app.window.keyboard.press('ControlOrMeta+k')
       const finder = app.window.getByRole('dialog', { name: 'Search' })
-      await finder.getByRole('combobox').fill('refund')
-      await expect(finder.getByRole('option', { name: /Rate-limit refunds/ }).first()).toBeVisible()
+      await finder.getByRole('combobox').fill(WORDS?.finds ?? 'refund')
+      await expect(finder.getByRole('option', { name: named(CHANGED, 'has') }).first()).toBeVisible()
     },
     close: escape(),
   },
@@ -357,7 +363,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
     on: 'waiting',
     open: async ({ window }) => {
       await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
-      await expect(window.getByRole('region', { name: 'Needs you' }).getByText(BROKEN).first()).toBeVisible()
+      await expect(window.getByRole('region', { name: 'Needs you' }).getByText(named(BROKEN)).first()).toBeVisible()
     },
   },
   { name: 'waiting--project', what: 'A project with both waiting on its board', on: 'waiting', open: panes(true, true) },

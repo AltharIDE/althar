@@ -802,18 +802,34 @@ impl CosmicTextSystemState {
         };
 
         let mut renderer = Render::new(sources);
-        if loaded_font.slanted && !params.is_emoji {
-            // A quarter across for each unit up, as Skia slants a face for Chromium.
-            renderer.transform(Some(swash::zeno::Transform::new(
-                1.0, 0.0, 0.25, 1.0, 0.0, 0.0,
-            )));
-        }
-        if loaded_font.bolder && !params.is_emoji {
-            // As much as Skia thickens a face for Chromium: a 24th of its size up to 9px, a 32nd from 36px, and
-            // between them in between (`SkScalerContext::Make`, "fake bold").
+        // Skia thickens a face for Chromium by a stroke round its outline, half of it on either side: a 24th of its size
+        // up to 9px, a 32nd from 36px, and between them in between (`SkScalerContext::MakeRecAndEffects`, "fake bold").
+        // Swash moves each side out by what it is given, and the whole right and up by as much again, which is taken back.
+        let half = if loaded_font.bolder && !params.is_emoji {
             let size = pixel_size * params.scale_factor;
             let along = ((size - 9.) / (36. - 9.)).clamp(0., 1.);
-            renderer.embolden(size * (1. / 24. + along * (1. / 32. - 1. / 24.)));
+            size * (1. / 24. + along * (1. / 32. - 1. / 24.)) / 2.
+        } else {
+            0.
+        };
+        // A quarter across for each unit up, as Skia slants a face for Chromium.
+        let slant = if loaded_font.slanted && !params.is_emoji {
+            0.25
+        } else {
+            0.
+        };
+        if half > 0. {
+            renderer.embolden(half);
+        }
+        if half > 0. || slant > 0. {
+            renderer.transform(Some(swash::zeno::Transform::new(
+                1.0,
+                0.0,
+                slant,
+                1.0,
+                -half * (1. + slant),
+                -half,
+            )));
         }
         if params.subpixel_rendering {
             // There seems to be a bug in Swash where the B and R values are swapped.
@@ -1865,6 +1881,66 @@ mod tests {
             font_id,
         }];
         Ok(text_system.layout_line(text, gpui::px(14.0), &runs))
+    }
+
+    /// Letters are set apart once a cluster, and not at all where they join, as Chromium sets them.
+    #[test]
+    fn letters_are_set_apart_by_clusters_and_not_where_they_join() -> Result<()> {
+        let platform_text_system = text_system()?;
+        let width = |words: &str, spacing: f32| -> Result<f32> {
+            let mut font = gpui::font("IBM Plex Sans");
+            font.letter_spacing = gpui::px(spacing);
+            let run = FontRun {
+                len: words.len(),
+                font_id: platform_text_system.font_id(&font)?,
+            };
+            let line = platform_text_system.layout_line(words, gpui::px(10.), &[run]);
+            Ok(f32::from(line.width))
+        };
+        for (words, times) in [
+            ("abcde", 5.),
+            // An accent of its own, and a Thai tone and vowel, stay on their letter.
+            ("e\u{301}\u{302}e", 2.),
+            ("\u{e17}\u{e31}\u{e48}\u{e27}", 2.),
+            // Arabic, its figures and its marks; the space after it is one.
+            ("\u{62a}\u{62d}\u{62f}\u{64a}\u{62f}", 0.),
+            ("\u{62a}\u{62d} 10", 1.),
+            ("\u{5de}\u{5db}\u{5d9}", 3.),
+        ] {
+            let wider = width(words, 1.)? - width(words, 0.)?;
+            assert!((wider - times).abs() < 0.01, "{words:?}: {wider}");
+        }
+        Ok(())
+    }
+
+    /// A face with no bold is thickened by a 24th to a 32nd of its size in all, as much on either side.
+    #[test]
+    fn a_face_drawn_bolder_grows_as_much_on_either_side() -> Result<()> {
+        let platform_text_system = text_system()?;
+        let font_id = platform_text_system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let bolder = platform_text_system.0.write().bolder(font_id);
+        let glyph_id = platform_text_system
+            .glyph_for_char(font_id, 'l')
+            .context("an l")?;
+        let bounds = |font_id| {
+            platform_text_system.glyph_raster_bounds(&RenderGlyphParams {
+                font_id,
+                glyph_id,
+                font_size: gpui::px(640.),
+                subpixel_variant: gpui::Point::default(),
+                scale_factor: 1.,
+                is_emoji: false,
+                subpixel_rendering: false,
+                dilation: 0,
+            })
+        };
+        let (plain, bold) = (bounds(font_id)?, bounds(bolder)?);
+        // 640 / 32 is 20, half of it each way.
+        assert!((plain.left().0 - bold.left().0 - 10).abs() <= 1, "{plain:?} {bold:?}");
+        assert!((bold.right().0 - plain.right().0 - 10).abs() <= 1, "{plain:?} {bold:?}");
+        assert!((plain.top().0 - bold.top().0 - 10).abs() <= 1, "{plain:?} {bold:?}");
+        assert!((bold.bottom().0 - plain.bottom().0 - 10).abs() <= 1, "{plain:?} {bold:?}");
+        Ok(())
     }
 
     #[test]

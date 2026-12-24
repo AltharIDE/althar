@@ -22793,6 +22793,10 @@ D overflow hidden
 D font-size 12.5px
 D color var(--t-3)
 D white-space nowrap
+R - .names
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
 R - .end
 D flex none
 D margin-left auto

@@ -2709,10 +2709,15 @@ impl Core {
         let levels: Vec<Level> = items.iter().map(|item| item.level).collect();
         let order = BidiInfo::reorder_visual(&levels);
 
-        // Where each stands: from the "…" at the left of a line from the right that is cut short, or with the spaces that
-        // hang past its left before its start.
+        // Where each stands: against the line's right, after its "…", where one from the right is cut short, as the line is
+        // still as wide as it was whole; or with the spaces that hang past its left before its start.
+        let kept = (items.iter()).fold(px(0.), |all, item| all + item.width);
+        let mut dots = px(0.);
         let mut x = match (&line.ellipsis, base.is_rtl()) {
-            (Some((_, _, shaped)), true) => shaped.width,
+            (Some((_, _, shaped)), true) => {
+                dots = (line.width - kept - self.snapped(shaped.width)).max(px(0.));
+                dots + self.snapped(shaped.width)
+            }
             (None, true) if !self.forced_at(to.at) => -hangs,
             _ => px(0.),
         };
@@ -2767,7 +2772,7 @@ impl Core {
             .collect();
         if let Some((at, ..)) = line.ellipsis.as_mut() {
             *at = match base.is_rtl() {
-                true => px(0.),
+                true => dots,
                 false => x,
             };
         }
@@ -4116,16 +4121,21 @@ mod tests {
         let core = core.as_ref().unwrap();
         let line = &core.drawn().unwrap().lines[0];
         let (at, _, dots) = line.ellipsis.as_ref().unwrap();
-        assert_eq!(*at, px(0.));
         let left = (line.frags.iter())
             .map(|frag| frag.x)
             .fold(px(900.), Pixels::min);
+        let right = (line.frags.iter())
+            .map(|frag| frag.x + frag.width)
+            .fold(px(0.), Pixels::max);
         assert!(
-            (left - dots.width).abs() < px(0.1),
-            "{left} after {}",
+            (left - *at - dots.width).abs() < px(0.1),
+            "{left} after {at} and {}",
             dots.width
         );
-        assert!((core.start_of(line) + line.width - px(100.)).abs() < px(0.1));
+        // All of it in the block, its first word against the right.
+        let start = core.start_of(line);
+        assert!(start + *at >= px(-0.1), "{start} {at}");
+        assert!((start + right - px(100.)).abs() < px(0.1), "{start} {right}");
 
         let mixed = draw(Inline::new().text("ab \u{202e}cdef\u{202c} gh"), 300.);
         let text = mixed.text();
