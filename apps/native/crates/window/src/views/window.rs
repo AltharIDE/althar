@@ -155,6 +155,14 @@ impl Screen {
         }
     }
 
+    /// Whether the window may show it: ready, or, as the launch's `first` screen, what is read before the agents are asked about.
+    fn opens(&self, first: bool, cx: &App) -> bool {
+        match self {
+            Screen::Board(board) if first => board.read(cx).opens(cx),
+            _ => self.ready(cx),
+        }
+    }
+
     fn set_shown(&self, shown: bool, cx: &mut App) {
         match self {
             Screen::Home(home) => home.update(cx, |home, cx| home.set_shown(shown, cx)),
@@ -552,6 +560,7 @@ impl WindowView {
         };
         let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
+        let first = self.navigator.opening();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
@@ -560,7 +569,7 @@ impl WindowView {
                 }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
-                screen.ready(cx)
+                screen.opens(first, cx)
             }
             None => false,
         };
@@ -1251,7 +1260,8 @@ impl WindowView {
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
-        let ready = self.asked_screen().is_some_and(|screen| screen.ready(cx));
+        let first = self.navigator.opening();
+        let ready = (self.asked_screen()).is_some_and(|screen| screen.opens(first, cx));
         let now = self.now(cx);
         let shows = self.navigator.look(now, ready);
         if shows != self.shows {
@@ -1282,7 +1292,7 @@ impl WindowView {
             true => self.asked_screen(),
             false => (self.navigator.shown()).and_then(|key| self.screens.get(key)),
         };
-        let up = screen.is_some_and(|screen| self.shows.is_up(screen.ready(cx)))
+        let up = screen.is_some_and(|screen| self.shows.is_up(screen.opens(true, cx)))
             || !self.navigator.opening() && self.starting().is_some();
         if up && let Some(then) = self.first_screen.take() {
             cx.defer(then);
