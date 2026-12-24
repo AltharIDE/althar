@@ -45,6 +45,7 @@ too, with the native app alone. Not tried there: sleep, a second monitor, the gr
 
 | What happens | How it was tried | What a person sees |
 | --- | --- | --- |
+| Three windows: this computer's, one on the same workspace over SSH, one on another | A task started, answered and renamed, the theme and settings changed, one window closed, Althar quit and opened again; nothing typed was compared pixel by pixel | The same in both: what one window does shows in the other on its workspace within half a second, and never in the third; words not sent stay in their window; one window comes back, on its Home, with its tabs. A workspace has one window in each app, never two |
 | Sleep and wake | Every process of the app stopped for 100 s with a lead at work, not a computer's own sleep | The same in both: the lead goes on, times catch up, a new message is queued |
 | A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale |
 | The same on X11 | Two outputs of an Xorg server, under openbox | The same in both: unplugged under it, a window is left with an edge on the screen, by the window manager, and stays there when the monitor is back; a smaller screen leaves it its size; one scale for all monitors, which is X11's. Native opens 13 px higher there, first shown with a title bar and then without: left so |
