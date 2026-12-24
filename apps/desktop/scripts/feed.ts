@@ -23,6 +23,18 @@ export const refresh = (feed: string, file: string) => {
   writeFileSync(feed, withFile(readFileSync(feed, 'utf8'), basename(file), sha512, statSync(file).size))
 }
 
+/** What a version needs of a computer, as the updater asks before it brings it down (apps/desktop/src/main/updates/runsHere.ts). */
+export interface Needs {
+  /** A Mac's system, by its kernel's version. */
+  readonly minimumSystemVersion?: string
+  /** Linux' C library. */
+  readonly minimumGlibc?: string
+}
+
+/** The feed with what its version needs said after everything else in it; quoted, as 2.40 is no number. */
+export const withNeeds = (feed: string, needs: Needs): string =>
+  Object.entries(needs).reduce((said, [name, version]) => `${said.trimEnd()}\n${name}: '${version}'\n`, feed)
+
 /**
  * One feed for the Mac's two builds, each packaged on its own: the first's,
  * with the others' packages added to its list. The updater picks its own

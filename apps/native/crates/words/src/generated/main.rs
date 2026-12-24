@@ -23,6 +23,7 @@ pub struct MainApp {
     pub quit: MainAppQuit,
     pub updates: MainAppUpdates,
     pub runtime: MainAppRuntime,
+    pub unopened: MainAppUnopened,
     pub windows: MainAppWindows,
     pub folders: MainAppFolders,
     pub task_folders: MainAppTaskFolders,
@@ -140,6 +141,16 @@ impl MainAppRuntime {
     pub fn stopped(&self, code: f64) -> String {
         crate::js::Whole::whole((self.stopped)(code))
     }
+}
+
+/// Said by the system itself, as Althar goes, where no window of its opens: the computer has nothing to draw one with.
+///
+/// `main.app.unopened`
+#[derive(Clone, Copy)]
+pub struct MainAppUnopened {
+    pub title: &'static str,
+    pub body: &'static str,
+    pub body_on_linux: &'static str,
 }
 
 /// What a window on another computer's workspace is told where it asks for something of this computer's.

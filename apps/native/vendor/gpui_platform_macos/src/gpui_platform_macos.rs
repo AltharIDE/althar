@@ -49,6 +49,10 @@ pub use platform::MacPlatform;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use window::alert_of;
+/// How a picker is put over a window, for a test of it.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use platform::show_panel;
 
 trait BoolExt {
     fn to_objc(self) -> Bool;
