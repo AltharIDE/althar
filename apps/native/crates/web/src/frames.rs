@@ -41,10 +41,92 @@ pub fn folder(run: &str) -> PathBuf {
     {
         let shm = Path::new("/dev/shm");
         if shm.is_dir() {
-            return shm.join(format!("althar-web-{run}"));
+            return shm.join(format!("{FOLDER}{run}"));
         }
     }
-    std::env::temp_dir().join(format!("althar-web-{run}"))
+    std::env::temp_dir().join(format!("{FOLDER}{run}"))
+}
+
+/// What each run's folder starts with.
+const FOLDER: &str = "althar-web-";
+/// In a run's folder, the file it holds locked for as long as it runs: the system lets go of it however the run ends.
+const HELD: &str = "held";
+
+/// Makes a run's folder, the person's alone, and holds it for as long as what is given back is kept. A page's pictures are
+/// what the page shows, so no one else on the computer may read them.
+pub fn hold(folder: &Path) -> io::Result<File> {
+    // Another run may be clearing what it found of an earlier one of this name.
+    for _ in 0..5 {
+        if let Some(all) = folder.parent() {
+            std::fs::create_dir_all(all)?;
+        }
+        own_folder(folder)?;
+        let held = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(folder.join(HELD));
+        if let Ok(held) = held
+            && held.try_lock().is_ok()
+            && folder.join(HELD).exists()
+        {
+            return Ok(held);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Err(io::Error::other("another run holds the folder"))
+}
+
+/// Removes the folders of runs that ended without doing it, as one that crashed or was killed: what their pages showed
+/// would stay, in memory on Linux, until the computer starts again. One still held is left.
+pub fn sweep(beside: &Path) {
+    let folders = beside.parent().and_then(|all| std::fs::read_dir(all).ok());
+    for folder in folders.into_iter().flatten().flatten() {
+        let (name, path) = (folder.file_name(), folder.path());
+        if !name.to_string_lossy().starts_with(FOLDER) || path == beside {
+            continue;
+        }
+        let Ok(held) = OpenOptions::new().write(true).open(path.join(HELD)) else {
+            continue;
+        };
+        if held.try_lock().is_ok() {
+            // Let go first: Windows removes no file that is open.
+            drop(held);
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Makes a folder only the person's own programs may look in, `/dev/shm` and `/tmp` being every user's; one that is there
+/// already must be theirs, as another user could have made it first to read what is put in it.
+pub fn own_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
+        match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let there = std::fs::symlink_metadata(folder)?;
+        // Elsewhere the temporary folder is the person's own.
+        let own = match cfg!(target_os = "linux") {
+            true => std::fs::metadata("/proc/self")?.uid(),
+            false => there.uid(),
+        };
+        if !there.is_dir() || there.uid() != own {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the folder is another user's",
+            ));
+        }
+        if there.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(folder)
 }
 
 /// A page's mapping, as either end holds it.
@@ -60,13 +142,14 @@ impl Frames {
     /// Makes a mapping for frames of up to `capacity` bytes, at `path` (the window does this).
     pub fn create(path: &Path, capacity: usize) -> io::Result<Self> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            own_folder(parent)?;
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
+        let _ = std::fs::remove_file(path);
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = (options.read(true).write(true))
+            .create_new(true)
             .open(path)?;
         file.set_len((HEADER + capacity * SLOTS as usize) as u64)?;
         // SAFETY: the file is ours and sized; the other end only ever reads and writes through this same layout.
@@ -296,6 +379,34 @@ mod tests {
     }
 
     #[test]
+    fn a_run_clears_what_those_that_ended_left_and_nothing_of_one_that_runs() {
+        let all = std::env::temp_dir().join(format!("althar-runs-{}", std::process::id()));
+        let named = |name: &str| all.join(name);
+        let mine = named("althar-web-1");
+        let _mine = hold(&mine).unwrap();
+        assert!(hold(&mine).is_err(), "held twice");
+        let runs = hold(&named("althar-web-2")).unwrap();
+        // One that crashed, its page's pictures still there, and a folder that is no run's.
+        drop(hold(&named("althar-web-3")).unwrap());
+        std::fs::write(named("althar-web-3").join("page-1-0"), "what it showed").unwrap();
+        std::fs::create_dir_all(named("althar-web-other")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&mine).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "the person's alone");
+        }
+        sweep(&mine);
+        let left = |name: &str| named(name).exists();
+        assert!(left("althar-web-1") && left("althar-web-2") && left("althar-web-other"));
+        assert!(!left("althar-web-3"));
+        // Taken up again by a run of the same name.
+        drop(runs);
+        assert!(hold(&named("althar-web-2")).is_ok());
+        let _ = std::fs::remove_dir_all(all);
+    }
+
+    #[test]
     fn a_frame_painted_at_one_end_is_read_at_the_other() {
         let path = temp("one");
         let window = Frames::create(&path, bytes_for(4, 3)).unwrap();
@@ -366,5 +477,26 @@ mod tests {
         counter.store(at + 2, Ordering::Relaxed);
         assert_eq!(window.read(0).map(|(_, _, p)| p), Some(vec![1, 2, 3, 4]));
         window.remove();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_page_shows_is_the_persons_own_to_read() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("althar-frames-own-{}", std::process::id()));
+        // One made with the usual permissions, as by a version before, is closed to others.
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("page-1-0");
+        std::fs::write(&path, "what another left").unwrap();
+        let made = Frames::create(&path, 64).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&folder), mode(&path)), (0o700, 0o600));
+        drop(made);
+        // Another's folder, or a link to one, is never written in.
+        let link = folder.with_extension("link");
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        assert!(own_folder(&link).is_err());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -351,6 +351,15 @@ const drawn = (started: Started) => until(() => read(started.main).includes('sta
 const first = start(installed.program, join(home, 'profile'))
 const opened = await drawn(first)
 check('Althar opens, its first screen drawn from its runtime', opened)
+{
+  // As the Electron app and Windows' installer try it before they put it in place, with another Althar open.
+  const { status, stderr } = spawnSync(installed.program, ['--althar-trial'], {
+    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' },
+    encoding: 'utf8',
+    timeout: 150_000,
+  })
+  check('tried, it says it opens here', status === 0, `${status} ${stderr}`)
+}
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
 /** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */
 const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(home, 'profile')], {

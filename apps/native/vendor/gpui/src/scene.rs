@@ -2916,7 +2916,7 @@ pub struct PaintedPath {
     order: DrawOrder,
     bounds: Bounds<ScaledPixels>,
     tiles: Rc<PathTiles>,
-    paint: PathPaint,
+    pub(crate) paint: PathPaint,
 }
 
 #[expect(missing_docs)]

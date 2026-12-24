@@ -11,7 +11,7 @@ import { appKind, expect, launch } from './driver/driver'
 import { openFirstProject, startTask } from './driver/flows'
 import { drawsWithLessMotion, movesByItself } from './driver/moving'
 import { settingsPortal } from './driver/settingsPortal'
-import { askForLessMotion, asksForLessMotion } from './driver/systemMotion'
+import { askForLessMotion, leaveMotionAs, asksForLessMotion } from './driver/systemMotion'
 
 const homeOf = () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -26,7 +26,8 @@ test('with less motion nothing loops while an agent works, on any screen, and it
   try {
     await openFirstProject(app, repository(home))
     await startTask(page, 'Cache the rates', '[lead:wait]')
-    // At work, its card says so by moving.
+    // At work, its card says so by moving. Asked for here: a Mac's runner has less motion turned on in its own settings.
+    await page.emulate({ reducedMotion: 'no-preference' })
     await expect.poll(() => movesByItself(app), { timeout: budget.medium }).toBe(true)
     await page.emulate({ reducedMotion: 'reduce' })
     await expect.poll(() => movesByItself(app)).toBe(false)
@@ -122,6 +123,6 @@ test('takes less motion from a Mac’s or Windows’ own setting, and gives it b
       await again.close()
     }
   } finally {
-    askForLessMotion(before)
+    leaveMotionAs(before)
   }
 })

@@ -92,6 +92,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await expect(panel).toBeVisible()
     await panel.getByRole('button', { name: 'The next reference' }).click()
     await expect(missing).toBeVisible()
+    // The name of the one shown stays in view in the conversation, however long the message it is in.
+    await expect(page.getByRole('button', { name: 'Open docs/plan.md' }).last()).toBeInViewport()
     await page.keyboard.press('Alt+ArrowUp')
     await expect(panel).toBeVisible()
     await page.keyboard.press('Alt+ArrowDown')
@@ -159,13 +161,13 @@ test('a name whose lines were rewritten since opens them as they were when it wa
   await say(app.window, 'The title is in `README.md:1`.')
   await expect(app.window.getByRole('button', { name: 'Open README.md:1' }).last()).toBeVisible()
   await app.close()
-  // The title rewritten, on the branch it is read from: a minute on, as git tells what was there by the second alone, and one
-  // made in the second it was said reads as there already.
+  // The title rewritten, on the branch it is read from, a minute after it was said: git keeps whole seconds, and one made in the second
+  // the words came in would be what they were said of.
   const later = new Date(Date.now() + 60_000).toISOString()
   const git = (...args: Array<string>) =>
     execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@althar.test', ...args], {
       cwd: checkout,
-      env: { ...process.env, GIT_COMMITTER_DATE: later },
+      env: { ...process.env, GIT_AUTHOR_DATE: later, GIT_COMMITTER_DATE: later },
     })
   writeFileSync(join(checkout, 'README.md'), '# Another name\n')
   git('commit', '-q', '-am', 'Rename it')

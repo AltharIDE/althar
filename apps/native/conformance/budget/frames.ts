@@ -41,9 +41,11 @@ const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
 const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
 /**
  * Home's light drifts while its window is the active one, and rests otherwise, as the runners' mostly is: the scene moves it,
- * at 30 frames a second at most, and its views stay as drawn.
+ * and its views stay as drawn. The light asks for 30 frames a second, and an idea that turns there, a second and a half of
+ * every 24, moves at the display's own rate: 34.5 a second over the ten where one does, at 60 a second. The owner wants both
+ * as they look.
  */
-const DRIFTING: Allowed = { drawn: 1, shown: 32, cpu: process.platform === 'darwin' ? 100 : 500 }
+const DRIFTING: Allowed = { drawn: 1, shown: 36, cpu: process.platform === 'darwin' ? 100 : 500 }
 /** The same where a run's window has to be made the active one, on Linux, whose runner draws every pixel itself. */
 const IN_FRONT: Allowed = { ...DRIFTING, cpu: 1000 }
 /** A field's caret blinks, from three seconds after a word is typed until it comes to rest: twice a second, and nothing else. */

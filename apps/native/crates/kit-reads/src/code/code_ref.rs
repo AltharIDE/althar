@@ -16,7 +16,10 @@ use althar_kit::{
     primitives::{InitialFocus, OpenWith, Opening, Placement, Popover, Pressable},
 };
 use althar_words::words;
-use gpui_kit::{App, ElementId, IntoElement as _, ParentElement as _, Window};
+use gpui_kit::{
+    App, ElementId, IntoElement as _, ParentElement as _, Styled as _, Window, canvas,
+    prelude::FluentBuilder as _,
+};
 
 use super::{FoundCode, code_key, lines_of, name_of, without_lines};
 use crate::shell::CodeShell;
@@ -81,6 +84,9 @@ pub fn code_ref(
         )
     };
     let popup = opening.as_ref().and_then(|opening| opening.popup);
+    let sought = code.sought.clone().filter(|sought| {
+        sought.key == key && id.to_string().contains(&*sought.said_in) && sought.at.get().is_none()
+    });
     let peeked = opening.as_ref().and_then(|opening| opening.expanded) == Some(true);
     let (host, pointer) = Pressable {
         on_click: Some(on_press),
@@ -119,6 +125,18 @@ pub fn code_ref(
         host.aria(Aria {
             has_popup: popup,
             ..Aria::default()
+        })
+        .when_some(sought, |host, sought| {
+            let measure = canvas(
+                move |bounds, _, _| {
+                    // The first of those naming it in the item.
+                    if sought.at.get().is_none() {
+                        sought.at.set(Some(bounds));
+                    }
+                },
+                |_, (), _, _| {},
+            );
+            host.child(measure.absolute().inset_0())
         })
         .observe()
         .into_any_element()
@@ -164,7 +182,7 @@ pub fn code_ref(
 mod tests {
     use std::{cell::RefCell, time::Duration};
 
-    use gpui_kit::{Modifiers, Styled as _, accesskit::Role, div, point, px};
+    use gpui_kit::{Modifiers, accesskit::Role, div, point, px};
 
     use super::*;
     use crate::harness::{Count, after, app, click, frame, inside, nodes, open};
@@ -203,6 +221,7 @@ mod tests {
                     open_by_name: None,
                     open_in_editor: None,
                     opened: opened.borrow().clone(),
+                    sought: None,
                     close: None,
                 };
                 CodeRef {
@@ -267,6 +286,7 @@ mod tests {
                     open_by_name: None,
                     open_in_editor: None,
                     opened: opened.borrow().clone(),
+                    sought: None,
                     close: Some(Rc::new(move |_, _| *closes.borrow_mut() = None)),
                 };
                 CodeRef {

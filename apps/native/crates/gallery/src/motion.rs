@@ -222,9 +222,15 @@ impl Recorder {
                 self.names.insert(key.clone(), part.name);
             }
         }
+        // One of a list that has come to its place since: the web's list puts back what it set of its style as it ends.
+        let away = |row: &Row| row.moves.is_some_and(|moves| moves.slides);
+        let landed = self.samples.last().is_some_and(|(_, last)| {
+            read.iter()
+                .any(|(key, row)| last.get(key).is_some_and(away) && !away(row))
+        });
         self.samples.push((at, read));
         let page = said(published);
-        self.altered = self.page.replace(page) != Some(page);
+        self.altered = self.page.replace(page) != Some(page) || landed;
         Ok(())
     }
 
@@ -241,10 +247,10 @@ impl Recorder {
                 return;
             };
             let was = last.iter().find(|(node, row)| {
-                matches!(node, Key::Node(_))
-                    && !here.contains(node)
+                // Its own node's, or one that went as another of its name came: only a node's row has an alias.
+                !here.contains(node)
                     && row.alias == Some(part.name)
-                    && !boxes_differ(row.laid, part.laid)
+                    && stands_there(row.laid, part.laid)
             });
             let Some(was) = was.map(|(node, _)| node.clone()) else {
                 continue;
@@ -1216,6 +1222,11 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // Drawn in one sample alone, and gone since: nothing says it moved.
+    let stays = (recorder.samples.last()).is_some_and(|(_, read)| read.contains_key(key));
+    if pairs.len() == 1 && !stays {
+        return false;
+    }
     // One still easing its size when the samples ended (a countdown's bar) rests at another than it was sampled at.
     if let (Some((row, _)), Some(rest)) = (pairs.last(), recorder.rest.get(key))
         && recorder.ran_on
@@ -1528,6 +1539,16 @@ fn carried(recorder: &Recorder, key: &Key) -> bool {
         }
     }
     moved
+}
+
+/// Whether what was laid out at `one` is what stands at `two`, less than a pixel off: a copy is put where it was drawn, its
+/// slide rounded.
+fn stands_there(one: Bounds<Pixels>, two: Bounds<Pixels>) -> bool {
+    let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+    near(one.origin.x, two.origin.x)
+        && near(one.origin.y, two.origin.y)
+        && near(one.size.width, two.size.width)
+        && near(one.size.height, two.size.height)
 }
 
 /// Whether two boxes differ by more than their rounding.

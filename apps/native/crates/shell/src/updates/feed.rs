@@ -24,6 +24,9 @@ pub struct Feed {
     pub path: Option<String>,
     pub sha512: Option<String>,
     pub release_date: Option<String>,
+    /// What it needs of a computer: on a Mac the oldest kernel, on Linux the oldest C library.
+    pub minimum_system_version: Option<String>,
+    pub minimum_glibc: Option<String>,
 }
 
 /// A scalar as YAML writes one: bare, or in quotes.
@@ -63,6 +66,8 @@ pub fn parse(text: &str) -> Result<Feed, String> {
                 "path" => feed.path = Some(scalar(value)),
                 "sha512" => feed.sha512 = Some(scalar(value)),
                 "releaseDate" => feed.release_date = Some(scalar(value)),
+                "minimumSystemVersion" => feed.minimum_system_version = Some(scalar(value)),
+                "minimumGlibc" => feed.minimum_glibc = Some(scalar(value)),
                 "files" => in_files = true,
                 _ => {}
             }
@@ -104,6 +109,68 @@ pub fn parse(text: &str) -> Result<Feed, String> {
         });
     }
     Ok(feed)
+}
+
+/// What a version may need of this computer: its kernel's release, and its C library's where it is glibc.
+#[derive(Clone, Debug, Default)]
+pub struct Has {
+    pub kernel: Option<String>,
+    pub glibc: Option<String>,
+}
+
+impl Has {
+    pub fn here() -> Has {
+        Has {
+            #[cfg(target_os = "macos")]
+            kernel: {
+                // SAFETY: uname(2) fills what it is given with strings that end.
+                unsafe {
+                    let mut said = std::mem::zeroed::<libc::utsname>();
+                    (libc::uname(&mut said) == 0).then(|| {
+                        std::ffi::CStr::from_ptr(said.release.as_ptr())
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                }
+            },
+            #[cfg(not(target_os = "macos"))]
+            kernel: None,
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            // SAFETY: a string of the library's own, which ends and stays.
+            glibc: Some(
+                unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) }
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+            glibc: None,
+        }
+    }
+}
+
+/// Whether `has` is `needs` or newer, part by part. One that doesn't read as a version is new enough: nothing is held
+/// back on a guess.
+fn is_at_least(has: &str, needs: &str) -> bool {
+    let parts = |said: &str| -> Option<Vec<u64>> {
+        said.split('.').map(|part| part.parse().ok()).collect()
+    };
+    let (Some(ours), Some(theirs)) = (parts(has), parts(needs)) else {
+        return true;
+    };
+    (0..theirs.len())
+        .map(|at| ours.get(at).copied().unwrap_or(0).cmp(&theirs[at]))
+        .find(|by| by.is_ne())
+        .is_none_or(|by| by.is_gt())
+}
+
+/// Whether this computer can run the version the feed has (apps/desktop's runsHere.ts): one that needs a newer system is as
+/// if there were none, since put in place it could neither start nor bring the old one back.
+pub fn runs_here(feed: &Feed, has: &Has) -> bool {
+    let meets = |has: &Option<String>, needs: &Option<String>| match (has, needs) {
+        (Some(has), Some(needs)) => is_at_least(has, needs),
+        _ => true,
+    };
+    meets(&has.kernel, &feed.minimum_system_version) && meets(&has.glibc, &feed.minimum_glibc)
 }
 
 /// The feed's file name, as electron-updater names it: one for a Mac's two processors and one for Windows, and on Linux
@@ -237,5 +304,24 @@ releaseDate: '2026-12-01T10:00:00.000Z'
             resolve("http://127.0.0.1/feed/", "https://cdn.example/a"),
             "https://cdn.example/a"
         );
+    }
+
+    #[test]
+    fn a_version_this_computer_cant_run_is_as_if_there_were_none() {
+        let said = "version: 2.0.0\npath: a\nsha512: b\nminimumGlibc: '2.36'\nminimumSystemVersion: 22.6.0\n";
+        let feed = parse(said).unwrap();
+        let runs = |kernel: Option<&str>, glibc: Option<&str>| {
+            let has = Has {
+                kernel: kernel.map(str::to_owned),
+                glibc: glibc.map(str::to_owned),
+            };
+            runs_here(&feed, &has)
+        };
+        assert!(runs(None, Some("2.36")) && runs(None, Some("2.39")) && runs(None, Some("3")));
+        assert!(!runs(None, Some("2.4")) && !runs(None, Some("2.35")));
+        assert!(runs(Some("22.6.0"), None) && runs(Some("23.0"), None));
+        assert!(!runs(Some("22.5.9"), None));
+        // Not known, or not read as a version, holds nothing back.
+        assert!(runs(None, None) && runs(None, Some("musl")));
     }
 }
