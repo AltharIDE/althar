@@ -13,6 +13,8 @@ use althar_contract::{
 use althar_window::features::task::model::TaskModel;
 use althar_window::shared::conversation::Composing;
 use althar_window::shared::conversation::picks::Picks;
+use althar_window::shared::thread::blocks::Block;
+use althar_window::shared::thread::rounds::RoundBlock;
 use althar_window::state::Saved;
 use serde_json::{Value, json};
 use support::{Opened, opened};
@@ -271,4 +273,22 @@ fn a_refusal_for_work_not_in_the_workspace_is_left_to_its_card() {
     view.opened.runtime.run();
     assert!(view.model.conversation().error().is_some());
     assert_eq!(view.model.error(), None);
+}
+
+#[test]
+fn a_task_nothing_was_said_in_yet_is_thinking_only_while_an_agent_is_on_its_way() {
+    let thinks = |phase: &str| {
+        let mut head = snapshot(json!({
+            "phase": phase, "request": "Keep a session alive", "startedAt": "2026-09-29T12:00:00.000Z",
+        }));
+        head["accepting"] = json!("now");
+        let head: ThreadSnapshot = serde_json::from_value(head).unwrap();
+        let now = "2026-09-29T12:01:00Z".parse().unwrap();
+        let (rounds, _) = view(json!({})).model.rounds(&head, &[], now);
+        (rounds.iter()).any(|block| matches!(block, RoundBlock::Block(Block::Waiting(_))))
+    };
+    assert!(thinks("running"));
+    // Its agent stopped twice, and its step waits on the person.
+    assert!(!thinks("waiting"));
+    assert!(!thinks("stopped"));
 }

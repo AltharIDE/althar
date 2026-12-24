@@ -77,6 +77,10 @@ release on the person's own folders, updated into the native package by its own 
 - Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
   `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
   in the native app as the same device, on Linux and Windows with their own keyrings, on CI.
+- A task with its pull request, a schedule, a paired phone, a sign-in and a draft, from a folder elsewhere (`ALTHAR_PROFILE`) with a
+  space and letters that aren't Latin in its path; and all of it again in an Electron app with the same migrations, with a task made
+  in the native one. Spec, and by hand from 0.13.0's own source. Electron writes no draft at such a path in a session whose
+  locale isn't UTF-8.
 - Dictation's model, which isn't downloaded again. Spec, with a stand-in for the model.
 
 **Noticed**
@@ -101,7 +105,7 @@ release on the person's own folders, updated into the native package by its own 
 
 **Going back**, tried with the last release, 0.12.1, installed over the native app:
 
-- It opens no window. The native app's runtime moves the store on (from migration 120 to 129 today), and an older release refuses
+- It opens no window; nor does 0.13.0, for one migration alone (0130, which main hasn't). The native app's runtime moves the store on (from migration 120 to 130 today), and an older release refuses
   a store newer than it knows (`DatabaseSchemaTooNew`), saying only that its runtime keeps stopping. The same happens between two
   Electron releases with a migration between them.
 - With the copy Althar keeps from before the move (`backups/althar-0120-….sqlite` in the profile) put in the store's place, it
