@@ -3,6 +3,10 @@
 //! "Two themes, one set of names"); switching the theme sets it for every window at once and draws them again, as the
 //! root's `data-theme` does for the web kit (`lib/dom/theme.ts`).
 
+mod contrast;
+
+pub use contrast::Contrast;
+
 use althar_tokens as tokens;
 use gpui_kit::{
     App, Global, Hsla, Rgba, ScrollbarColor, ScrollbarLook, ScrollbarSize, Scrollbars,
@@ -66,6 +70,10 @@ pub struct Laid {
 struct Over {
     made: Vec<(Laid, [&'static tokens::Theme; 2])>,
     now: Option<usize>,
+    /// The person's contrast theme, over everything else, and each it was; and what shows once it is gone.
+    contrasts: Vec<(Contrast, [&'static tokens::Theme; 2])>,
+    contrast: Option<usize>,
+    asked: Option<Appearance>,
 }
 
 impl Global for Over {}
@@ -85,6 +93,15 @@ impl Theme {
     /// Shows `appearance` in every window, from their next frame.
     pub fn set(appearance: Appearance, cx: &mut App) {
         let over = cx.default_global::<Over>();
+        over.asked = Some(appearance);
+        if let Some(at) = over.contrast {
+            let (contrast, themes) = &over.contrasts[at];
+            let (appearance, tokens) = match contrast.dark() {
+                true => (Appearance::Dark, themes[1]),
+                false => (Appearance::Light, themes[0]),
+            };
+            return Theme::show(Theme { appearance, tokens }, cx);
+        }
         let tokens = match over.now {
             Some(at) => match appearance {
                 Appearance::Light => over.made[at].1[0],
@@ -92,7 +109,11 @@ impl Theme {
             },
             None => appearance.tokens(),
         };
-        cx.set_global(Theme { appearance, tokens });
+        Theme::show(Theme { appearance, tokens }, cx);
+    }
+
+    fn show(theme: Theme, cx: &mut App) {
+        cx.set_global(theme);
         dress_scrollbars(cx);
         // What a part kept from frame to frame is drawn in, the theme among it.
         crate::css::kept::init(cx);
@@ -118,8 +139,31 @@ impl Theme {
             return;
         }
         over.now = now;
-        if let Some(theme) = cx.try_global::<Theme>().copied() {
-            Theme::set(theme.appearance, cx);
+        Theme::set_again(cx);
+    }
+
+    /// Shows everything in the colours of the person's contrast theme, light or dark as it is, over what they chose here;
+    /// or as they chose once it is gone.
+    pub fn contrast(contrast: Option<Contrast>, cx: &mut App) {
+        let over = cx.default_global::<Over>();
+        let now = contrast.map(|contrast| {
+            if let Some(at) = (over.contrasts.iter()).position(|(made, _)| *made == contrast) {
+                return at;
+            }
+            let made = [&tokens::Theme::LIGHT, &tokens::Theme::DARK]
+                .map(|theme| &*Box::leak(Box::new(contrast.over(theme))));
+            over.contrasts.push((contrast, made));
+            over.contrasts.len() - 1
+        });
+        if over.contrast != now {
+            over.contrast = now;
+            Theme::set_again(cx);
+        }
+    }
+
+    fn set_again(cx: &mut App) {
+        if let Some(asked) = cx.default_global::<Over>().asked {
+            Theme::set(asked, cx);
         }
     }
 }
@@ -218,6 +262,25 @@ mod tests {
             );
             Theme::lay(None, cx);
             assert_eq!(cx.theme().tokens.signal, tokens::Theme::DARK.signal);
+            // A contrast theme is over all of it, light or dark as it is, and what was chosen meanwhile shows after.
+            let white = tokens::Rgba::new(1., 1., 1., 1.);
+            let black = tokens::Rgba::new(0., 0., 0., 1.);
+            let contrast = Contrast {
+                canvas: white,
+                text: black,
+                link: black,
+                gray: black,
+                highlight: black,
+                highlight_text: white,
+            };
+            Theme::contrast(Some(contrast), cx);
+            assert_eq!(cx.theme().appearance, Appearance::Light);
+            assert_eq!(cx.theme().tokens.n_1, white);
+            Theme::set(Appearance::Dark, cx);
+            assert_eq!(cx.theme().tokens.t_1, black);
+            Theme::contrast(None, cx);
+            assert_eq!(cx.theme().appearance, Appearance::Dark);
+            assert_eq!(cx.theme().tokens.t_1, tokens::Theme::DARK.t_1);
         });
     }
 }
