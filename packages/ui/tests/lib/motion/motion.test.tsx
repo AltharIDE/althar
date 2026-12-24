@@ -166,6 +166,37 @@ describe('useStickToBottom', () => {
     expect(el.scrollTop).toBe(1800)
   })
 
+  it('stays at the bottom as its own room shrinks, as a composer under it grows', () => {
+    const watched = new Map<Element, () => void>()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly heard: () => void) {}
+        observe(el: Element) {
+          watched.set(el, this.heard)
+        }
+        disconnect() {
+          watched.clear()
+        }
+      },
+    )
+    render(<Scroller />)
+    const el = screen.getByTestId('scroller')
+    metrics(el, 1000, 400)
+    el.scrollTop = 600
+    fireEvent.scroll(el)
+    // Nothing in it changed size: only the scroller did.
+    metrics(el, 1000, 250)
+    watched.get(el)?.()
+    expect(el.scrollTop).toBe(1000)
+    // Read further up, it stays where it is.
+    el.scrollTop = 200
+    fireEvent.scroll(el)
+    metrics(el, 1000, 100)
+    watched.get(el)?.()
+    expect(el.scrollTop).toBe(200)
+  })
+
   it('does nothing without a ResizeObserver', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     render(<Scroller />)

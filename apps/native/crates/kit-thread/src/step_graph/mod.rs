@@ -42,7 +42,7 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, px,
+    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -546,7 +546,11 @@ impl IntoEl for StepGraph {
                             id.clone(),
                             SharedString::from(format!("marker-at-{}", round.id)),
                         ))
-                        .role(Role::ListItem))
+                        .role(Role::ListItem)
+                        // Pressed, a marker is no press on the canvas; its card hears it first, and stays shut.
+                        .when(self.on_round.is_some(), |at| {
+                            at.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        }))
                     .observed()
                     .style("left", px_of(slot.left))
                     .style("width", px_of(MARKER_PAD + slot.width + 1.))
@@ -1119,9 +1123,7 @@ impl Marker {
                                 .attr("title", title)
                                 .id(id.clone())
                                 .pointer(pointer)
-                                .on(root.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation()
-                                }))
+                                .on(root)
                                 .finish(|marker| marker.observe().into_any_element()),
                         )
                         .into_any_element()
@@ -1566,6 +1568,29 @@ mod window_tests {
         keys("enter", cx);
         after(std::time::Duration::from_millis(600), cx);
         assert_eq!(names(Role::Dialog, cx), ["Review 1"]);
+    }
+
+    /// Pressed where it shows in part, a card is brought into view whole, out from under the pointer as in a browser;
+    /// pressed there it opens, and stays there as its report closes.
+    #[test]
+    fn a_card_pressed_where_it_is_cut_off_is_brought_into_view() {
+        let mut app = app();
+        let cx = fresh(&mut app);
+        let (left, top) = card("Review 1", cx);
+        let edge = super::GUTTER as f32;
+        // Its left half under the lanes' names.
+        wheel(edge - 70. - left, 0., Modifiers::none(), cx);
+        assert_eq!(card("Review 1", cx), (edge - 70., top));
+        crate::flow_test::click(point(px(edge + 20.), px(top + 20.)), cx);
+        after(std::time::Duration::from_millis(600), cx);
+        let whole = (edge + 40., top);
+        assert_eq!(card("Review 1", cx), whole);
+        crate::flow_test::click(point(px(edge + 60.), px(top + 20.)), cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert_eq!(names(Role::Dialog, cx), ["Review 1"]);
+        keys("escape", cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert_eq!(card("Review 1", cx), whole);
     }
 
     #[test]
