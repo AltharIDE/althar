@@ -2164,6 +2164,7 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "whole": thread.whole(),
             "ready": thread.ready(),
             "made": thread.views_made(),
+            "roundsMade": thread.rounds_made(),
             "composer": thread.model().composing().drafts.text(thread.model().draft()),
             "unsent": thread.conversation().error(),
         })
