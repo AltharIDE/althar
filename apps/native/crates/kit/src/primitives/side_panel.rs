@@ -335,7 +335,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::primitives::harness::{app, frame, open};
+    use crate::harness::{app, frame, open};
 
     /// A panel gone, the focus is back where it was; gone as another takes its place, that one has it.
     #[test]

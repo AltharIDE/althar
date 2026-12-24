@@ -7,6 +7,6 @@ pub mod glyphs;
 mod seal;
 
 pub use seal::{
-    MODEL_MAX, PASSES_MAX, SEAL_ORIGIN, SEAL_STYLES, SealFacts, SealInk, SealStyle, Unsealable,
-    passes_of, seal_line, seal_of, seal_svg, seal_url, sealable,
+    MODEL_MAX, PASSES_MAX, SEAL_STYLES, SealFacts, SealInk, SealStyle, Unsealable, passes_of,
+    seal_line, seal_svg, sealable,
 };

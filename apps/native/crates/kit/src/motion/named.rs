@@ -80,7 +80,7 @@ mod tests {
     use gpui_kit::{Context, InteractiveElement as _, ParentElement as _, Render, div, px};
 
     use super::*;
-    use crate::{css::kept, primitives::harness::app};
+    use crate::{css::kept, harness::app};
 
     struct Page(usize);
 

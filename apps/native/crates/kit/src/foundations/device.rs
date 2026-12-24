@@ -75,11 +75,6 @@ pub fn platform() -> Platform {
     }
 }
 
-/// The words for a system's computer, by Node's name for it.
-pub fn device_words(platform: &str) -> &'static DeviceWords {
-    Platform::of(platform).words()
-}
-
 /// The words for this computer.
 pub fn device() -> &'static DeviceWords {
     platform().words()
@@ -87,14 +82,14 @@ pub fn device() -> &'static DeviceWords {
 
 #[cfg(test)]
 mod tests {
-    use super::{Platform, device_words};
+    use super::Platform;
 
     /// keys.test.ts' "this computer": named by the system the window runs on.
     #[test]
     fn this_computer_is_named_by_its_system() {
-        assert_eq!(device_words("linux").this, "this computer");
-        assert_eq!(device_words("win32").this, "this PC");
-        assert_eq!(device_words("darwin").this, "this Mac");
+        assert_eq!(Platform::of("linux").words().this, "this computer");
+        assert_eq!(Platform::of("win32").words().this, "this PC");
+        assert_eq!(Platform::of("darwin").words().this, "this Mac");
         assert_eq!(Platform::Mac.words().this, "this Mac");
         assert_eq!(Platform::of("darwin").node_name(), "darwin");
     }

@@ -25,6 +25,7 @@ import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { withNeeds } from '../../../desktop/scripts/feed.ts'
 import { signer } from './mac.ts'
 import { needsOn } from './needs.ts'
+import { endSession } from './session.ts'
 import { desktop, productName, version } from './stage.ts'
 import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
 
@@ -35,6 +36,7 @@ import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
  * - Windows and Linux: Electron's own updater finds, downloads and installs the native package from a feed on this computer. On a Mac
  *   Squirrel takes only an app of the same Developer ID, which a check's package hasn't, so there the app is put in place by hand.
  * - The native app then opens on the profile and window folder the Electron one left: its drafts and settings are read.
+ * - It then updates itself back into the Electron one, as it would were the switch taken back, which opens on the same profile.
  * - Nothing is there twice: one app, one entry in Windows' Apps, one switch at login, one program for althar:// links, one deb.
  *
  * With ALTHAR_ELECTRON_PACKAGES, a folder of Electron's packages made here takes the last release's place.
@@ -159,17 +161,16 @@ const start = (env: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) => {
 type Started = ReturnType<typeof start>
 const ended = ({ exitCode, signalCode }: Started) => exitCode !== null || signalCode !== null
 
-/** Serves the native package as a release's feed does, on this computer. */
-const serve = async () => {
-  const file = native(windows ? '-setup.exe' : '.AppImage')
+/** Serves a package as a release's feed does, on this computer: the native one, which can be tried first, or an Electron one. */
+const serve = async (file: string, needs: ReturnType<typeof needsOn> | undefined) => {
   // By both names: 0.12.1 reads the one, every later version the other.
-  const feed = windows ? /(latest|althar)\.yml$/ : /(latest|althar)-linux\.yml$/
-  const name = `${productName}-${NEWER}${windows ? '-x64-setup.exe' : '.AppImage'}`
+  const feed = windows ? /(latest|althar)\.yml$/ : mac ? /(latest|althar)-mac\.yml$/ : /(latest|althar)-linux\.yml$/
+  const name = `${productName}-${NEWER}${windows ? '-x64-setup.exe' : mac ? `-${process.arch}-mac.zip` : '.AppImage'}`
   const sha512 = createHash('sha512').update(readFileSync(file)).digest('base64')
   const { size } = statSync(file)
   const feedSaid = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${sha512}\n    size: ${size}\npath: ${name}\nsha512: ${sha512}\nreleaseDate: '2026-12-23T00:00:00.000Z'\n`
   // As a native release says it, so that an Electron app that can tries it first.
-  const said = withNeeds(feedSaid, needsOn(process.platform))
+  const said = needs === undefined ? feedSaid : withNeeds(feedSaid, needs)
   const server = createServer((asked, answer) => {
     const path = new URL(asked.url ?? '/', 'http://localhost').pathname
     if (feed.test(path)) return void answer.end(said)
@@ -311,14 +312,58 @@ const throughElectron = async (feed: string | undefined) => {
   check(windows ? 'it restarts into it' : 'it quits', await quits())
 }
 
+/** Whether what is in the app's place is the Electron release: by its own code, or on Linux by the very file. */
+const isElectron = () => {
+  if (windows || mac) return existsSync(electrons)
+  const digest = (file: string) => createHash('sha512').update(readFileSync(file)).digest('base64')
+  return existsSync(program) && digest(program) === digest(electronPackage())
+}
+/** The release's package an app updates by, brought down again: on Linux the first was put in the app's place. */
+let brought: string | undefined
+const electronPackage = () =>
+  (brought ??= released(
+    windows
+      ? `${productName}-${before}-x64-setup.exe`
+      : mac
+        ? macBuild(productName, before, process.arch).zip
+        : `${productName}-${before}.AppImage`,
+  ))
+
 /**
- * A person who goes back: the release installed again over the native app, on what that one left. Where the native app's store is
+ * The switch taken back: a newer version that is the Electron app again, which the native one's own updater finds, brings down and puts
+ * in its place as it quits. It is how whoever is on the native app is reached (docs/plans/native/switch.md). A Mac takes only an
+ * app of who signed the one there, as in a signed release.
+ */
+const updatedBack = async () => {
+  const feed = await serve(electronPackage(), undefined)
+  const from = everything().length
+  const said = () => everything().slice(from)
+  const app = start({ ALTHAR_UPDATE_FEED: feed.url })
+  check(
+    'the native app finds an Electron version newer than it, and has it ready',
+    await until(() => said().includes('message="Update ready"'), 240),
+  )
+  const pid = Number(/message="Althar started".* pid=(\d+)/.exec(said())?.[1] ?? app.pid)
+  if (windows) check('it is asked to quit', endSession(pid))
+  else process.kill(pid, 'SIGTERM')
+  check('it quits with it', await until(() => ended(app), 60))
+  check('and the Electron app is in its place', await until(isElectron, 120), said().slice(-3000))
+  if (windows) await until(() => !spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup'), 120)
+  feed.close()
+}
+
+/**
+ * A person who goes back: the release installed again over the native app, on what that one left, by its installer or by the native
+ * app's updater. Where the native app's store is
  * newer than the release knows, the release refuses it and opens no window; then the way back is the copy Althar keeps from before
  * it moved the store, put in its place.
  */
 const backToElectron = async () => {
-  if (mac) rmSync(macApp, { recursive: true })
-  check(`${before} installs over the native app`, await install())
+  if (mac && signer() === '-') {
+    process.stdout.write("      signed by nobody, so the native app's updater would take no other: put back by hand\n")
+    rmSync(macApp, { recursive: true })
+    check(`${before} installs over the native app`, await install())
+  } else await updatedBack()
   if (windows) await until(() => existsSync(electrons), 60)
   const store = join(profile, 'althar.sqlite')
   const backups = join(profile, 'backups')
@@ -384,7 +429,7 @@ if (windows) {
   execFileSync('reg', ['add', run, '/v', 'electron.app.Althar', '/d', `"${program}" --hidden`, '/f'], { stdio: 'inherit' })
 }
 const was = statSync(program).ctimeMs
-const feed = mac ? undefined : await serve()
+const feed = mac ? undefined : await serve(native(windows ? '-setup.exe' : '.AppImage'), needsOn(process.platform))
 await throughElectron(feed?.url)
 
 if (mac) {

@@ -423,6 +423,7 @@ impl Shell {
             view.on_workspaces_menu(asked.workspaces_menu());
             view.on_ask(move |ask, cx| asked.ask(ask, cx));
             view.on_used(freed::once_settled);
+            view.on_drawn(freed::once_drawn);
             if id == HERE {
                 // The runtime's background work and the first look for updates wait for it.
                 let services = self.services.clone();

@@ -2222,6 +2222,7 @@ impl<'a> Iterator for BatchIterator<'a> {
     allow(dead_code)
 )]
 #[allow(missing_docs)]
+#[derive(Clone)]
 pub enum PrimitiveBatch {
     /// The backdrop at this index of the scene's.
     Backdrop(usize),
@@ -2685,7 +2686,7 @@ pub struct Quad {
 
 impl Quad {
     /// Where it is one opaque colour, inside its borders and its corners, and which.
-    fn plain(&self) -> Option<(Bounds<ScaledPixels>, Hsla)> {
+    pub(crate) fn plain(&self) -> Option<(Bounds<ScaledPixels>, Hsla)> {
         let colour = self.background.as_solid().filter(|colour| colour.a >= 1.)?;
         let (corners, borders) = (&self.corner_radii, &self.border_widths);
         let round = (corners.top_left.max(corners.top_right))
@@ -2970,6 +2971,11 @@ impl SpriteAnimationId {
     fn with(self, index: u32) -> Self {
         Self(index | (self.0 & Self::SHAPE))
     }
+
+    /// What the sprite is of alone, as a renderer reads it.
+    pub(crate) fn unmoved(self) -> Self {
+        self.with(Self::NONE.0)
+    }
 }
 
 impl Default for SpriteAnimationId {
@@ -3177,6 +3183,15 @@ impl PaintedPath {
 
     pub fn tile_count(&self) -> usize {
         self.tiles.tiles().len()
+    }
+
+    /// What it is drawn from, and where.
+    pub(crate) fn shape(&self) -> (&[PathTile], &[PathCurve]) {
+        (self.tiles.tiles(), self.tiles.curves())
+    }
+
+    pub(crate) fn painted(&self) -> Bounds<ScaledPixels> {
+        self.bounds
     }
 
     pub fn append_to(
