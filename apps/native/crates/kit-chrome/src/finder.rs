@@ -642,7 +642,7 @@ mod tests {
     use gpui_kit::Role;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     /// What the field is named with no words of the consumer's.
     const SEARCH: &str = "Find a task";
