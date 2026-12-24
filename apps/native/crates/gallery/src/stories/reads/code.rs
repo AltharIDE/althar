@@ -97,7 +97,8 @@ fn panel(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         panel = panel.read(props.get::<Option<CodeRead>>("read").flatten());
     }
     if props.raw("change").is_some() {
-        panel = panel.change(props.get::<Option<Vec<DiffLine>>>("change").flatten());
+        panel =
+            panel.change((props.get::<Option<Vec<DiffLine>>>("change").flatten()).map(Into::into));
     }
     panel = panel
         .change_whole(props.bool("changeWhole"))
@@ -217,7 +218,7 @@ pub fn the_panel(
     )
     .place(place)
     .read(read)
-    .change(Some(change))
+    .change(Some(change.into()))
     .change_whole(true)
     .actions([actions.into_any_element()])
     .nav(Nav {

@@ -65,9 +65,14 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     const rose = colours.getByRole('radio', { name: /^Rose/ })
     const chosen = colours.getByRole('radio', { checked: true })
     for (let turns = 0; turns < 12 && !(await rose.isChecked()); turns++) {
-      const was = (await chosen.getAttribute('aria-label')) ?? ''
-      await chosen.press('ArrowRight')
-      await expect(colours.getByRole('radio', { name: was, exact: true })).not.toBeChecked()
+      const was = colours.getByRole('radio', { name: (await chosen.getAttribute('aria-label')) ?? '', exact: true })
+      // A key let go sooner than the next dot has the focus, as no finger does, moves the focus alone: pressed again.
+      await expect
+        .poll(async () => {
+          if (await was.isChecked()) await chosen.press('ArrowRight')
+          return was.isChecked()
+        })
+        .toBe(false)
     }
     await expect(page.getByRole('radio', { name: /^Rose/ })).toBeChecked()
     await page.screenshot({ path: 'test-results/kept-project-settings-general.png', animations: 'disabled' })

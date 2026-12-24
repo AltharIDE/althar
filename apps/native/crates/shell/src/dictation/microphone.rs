@@ -1,6 +1,6 @@
 //! The system's microphones: whether Althar may use one, which there are, and one heard. PulseAudio's own protocol on
-//! Linux, which PipeWire speaks too, through the libraries every desktop has, opened as they're needed, so the app starts
-//! without them; Core Audio and WASAPI through cpal on the others.
+//! Linux, which PipeWire speaks too, and ALSA where neither answers, through the libraries a desktop has, opened as they're
+//! needed, so the app starts without them; Core Audio and WASAPI through cpal on the others.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +20,30 @@ impl Drop for Stopping {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
     }
+}
+
+/// Hears a microphone on a thread of its own, a moment at a time, until it is stopped or `read` says it went.
+#[cfg(target_os = "linux")]
+fn reading(
+    mut read: impl FnMut(&mut [f32]) -> bool + Send + 'static,
+    mut hearing: Hearing,
+) -> Result<Source, Refused> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stopping = stopped.clone();
+    thread::Builder::new()
+        .name("althar-microphone".into())
+        .spawn(move || {
+            let mut samples = [0f32; FRAME];
+            while !stopped.load(Ordering::Relaxed) {
+                if !read(&mut samples) {
+                    hearing.lost();
+                    return;
+                }
+                hearing.heard(&samples, RATE);
+            }
+        })
+        .map_err(|why| Refused::Broken(why.to_string()))?;
+    Ok(Box::new(Stopping(stopping)))
 }
 
 /// The tests' microphone: a recording (`ALTHAR_FAKE_VOICE`, a WAV), once and then silence, or a tone, a beep a second, as
@@ -141,6 +165,10 @@ mod tests {
 #[cfg(target_os = "linux")]
 #[path = "microphone/pulse.rs"]
 mod system;
+
+#[cfg(target_os = "linux")]
+#[path = "microphone/alsa.rs"]
+mod alsa;
 
 #[cfg(not(target_os = "linux"))]
 #[path = "microphone/desktop.rs"]

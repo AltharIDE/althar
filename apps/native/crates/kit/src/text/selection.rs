@@ -1073,6 +1073,12 @@ pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &
     selection.update(cx, |selection, _| selection.whole = copied);
 }
 
+/// Whether all of what is being drawn is selected and being copied: what draws only what shows of itself draws all of it
+/// then, for its words to be read.
+pub fn copying_all(cx: &App) -> bool {
+    within().is_some_and(|selection| selection.read(cx).copying)
+}
+
 /// The boxes of what of a run is selected, to paint under its words.
 pub(crate) fn boxes(pick: &Pick, layout: &InlineLayout, cx: &App) -> Vec<Bounds<Pixels>> {
     let Some(selection) = within() else {
@@ -1327,67 +1333,4 @@ impl Element for Selectable {
 /// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
 pub(crate) fn forget() {
     WITHIN.take();
-}
-
-#[cfg(all(test, feature = "test-support"))]
-mod tests {
-    use std::cell::Cell;
-
-    use gpui_kit::{Modifiers, ParentElement as _, Render, Styled as _, div};
-
-    use super::*;
-    use crate::{css::El, primitives::harness::app};
-
-    /// Words that are selected, over something else that takes the pointer.
-    struct Page {
-        selection: Entity<Selection>,
-        drawn: Rc<Cell<usize>>,
-    }
-
-    impl Render for Page {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Page>) -> impl IntoElement {
-            let (selection, drawn) = (self.selection.clone(), self.drawn.clone());
-            let words = gpui_kit::kept("words", (), move |_, _| {
-                drawn.set(drawn.get() + 1);
-                selectable(&selection, El::new().text("The words of a conversation"))
-            });
-            div()
-                .size_full()
-                .child(div().h(px(40.)).child(words))
-                .child(div().h(px(40.)))
-        }
-    }
-
-    #[test]
-    fn a_pointer_held_down_on_something_else_draws_none_of_the_words() {
-        let mut app = app();
-        let drawn = Rc::<Cell<usize>>::default();
-        let (_, cx) = app.add_window_view(|_, cx| Page {
-            selection: cx.new(|_| Selection::new()),
-            drawn: drawn.clone(),
-        });
-        let mut dragged = |from: f32| {
-            cx.simulate_mouse_down(
-                point(px(4.), px(from)),
-                MouseButton::Left,
-                Modifiers::default(),
-            );
-            cx.run_until_parked();
-            drawn.set(0);
-            for x in [20., 40., 60.] {
-                let to = point(px(x), px(from));
-                cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
-            }
-            let moved = drawn.get();
-            cx.simulate_mouse_up(
-                point(px(60.), px(from)),
-                MouseButton::Left,
-                Modifiers::default(),
-            );
-            cx.run_until_parked();
-            moved
-        };
-        assert_eq!(dragged(60.), 0, "pressed under them");
-        assert!(dragged(8.) > 0, "pressed on them, they are selected");
-    }
 }

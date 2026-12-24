@@ -79,6 +79,8 @@ describe('a lead starting tasks', () => {
     Effect.gen(function* () {
       const p = yield* prototype
       const lead = yield* p.turn('Make this into a change: build direction E for real.')
+      const queries = yield* Queries
+      const before = yield* queries.cursor
       assert.match(
         yield* callTool(lead, 'draft_task', { title: 'Built-in browser beside the conversation', description: 'Build direction E.' }),
         /^Drafted built-in-browser-beside-the-conversation\. Now propose its plan/,
@@ -109,6 +111,11 @@ describe('a lead starting tasks', () => {
           threadId: child?.threadId ?? '',
         },
       ])
+
+      // A window on the lead's thread hears that it moved, for it to read the snapshot again: its line's own change is an
+      // item's, which the window has without.
+      const heard = yield* queries.changesSince(before, 1000)
+      assert.isTrue(heard.some((change) => change.aggregateType === 'task' && change.threadId === p.task.threadId))
 
       // Its plan, as the coordinator's, waits the countdown: the person can hold it.
       assert.match(

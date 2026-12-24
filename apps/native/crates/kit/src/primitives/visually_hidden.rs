@@ -5,7 +5,8 @@ use crate::{
     observe::{self, DomSaid, Says},
 };
 use gpui_kit::{
-    App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+    App, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    div, px,
 };
 
 /// Text for screen readers only, hidden as Radix's `VisuallyHidden` hides it: in a 1px box pulled out of the flow, and
@@ -17,11 +18,21 @@ use gpui_kit::{
 #[derive(IntoElement)]
 pub struct VisuallyHidden {
     text: SharedString,
+    style: StyleRefinement,
+}
+
+impl Styled for VisuallyHidden {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
 }
 
 impl VisuallyHidden {
     pub fn new(text: impl Into<SharedString>) -> VisuallyHidden {
-        VisuallyHidden { text: text.into() }
+        VisuallyHidden {
+            text: text.into(),
+            style: StyleRefinement::default(),
+        }
     }
 
     /// The words it holds.
@@ -34,7 +45,9 @@ impl RenderOnce for VisuallyHidden {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         // `position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap`, and the
         // clip to nothing as a box of no size that clips what it holds.
-        let hidden = div()
+        let mut hidden = div();
+        *hidden.style() = self.style;
+        let hidden = hidden
             .absolute()
             .size(px(1.))
             .m(px(-1.))

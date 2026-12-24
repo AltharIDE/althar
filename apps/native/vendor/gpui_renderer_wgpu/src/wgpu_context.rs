@@ -615,6 +615,7 @@ impl WgpuContext {
     /// 2. Compositor GPU match — the GPU the display server is rendering on
     /// 3. Device type (Discrete > Integrated > Other > Virtual > Cpu).
     ///    "Other" ranks above "Virtual" because OpenGL seems to count as "Other".
+    ///    Mesa's Vulkan on the processor comes last while it is older than 25: its OpenGL draws where that shows nothing.
     /// 4. Backend — prefer Vulkan/Metal/Dx12 over GL/etc.
     #[cfg(not(target_family = "wasm"))]
     fn sort_adapters(
@@ -646,6 +647,7 @@ impl WgpuContext {
                 wgpu::DeviceType::IntegratedGpu => 1,
                 wgpu::DeviceType::Other => 2,
                 wgpu::DeviceType::VirtualGpu => 3,
+                wgpu::DeviceType::Cpu if draws_nothing(&info.driver, &info.driver_info) => 5,
                 wgpu::DeviceType::Cpu => 4,
             };
             let backend_priority: u8 = match info.backend {
@@ -796,6 +798,19 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     u32::from_str_radix(id, 16).context("parsing PCI ID as hex")
 }
 
+/// Whether a driver is Mesa's Vulkan on the processor in a version whose window stays black: seen of 22.3 (Debian 12) and
+/// 23.2 (Ubuntu 22.04), and not of 25 on.
+#[cfg(not(target_family = "wasm"))]
+fn draws_nothing(driver: &str, said: &str) -> bool {
+    let version = said
+        .strip_prefix("Mesa ")
+        .and_then(|said| said.split('.').next());
+    driver == "llvmpipe"
+        && version
+            .and_then(|major| major.parse::<u32>().ok())
+            .is_some_and(|major| major < 25)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DeviceErrorState, parse_pci_id};
@@ -857,5 +872,15 @@ mod tests {
             parse_pci_id(&format!("{:#x}", 0x1234)).unwrap(),
             parse_pci_id(&format!("{:#X}", 0x1234)).unwrap(),
         );
+    }
+
+    #[test]
+    fn an_old_vulkan_on_the_processor_comes_after_opengl() {
+        let old = |driver, said| super::draws_nothing(driver, said);
+        assert!(old("llvmpipe", "Mesa 23.2.1-1ubuntu3.1~22.04.4 (LLVM 15.0.7)"));
+        assert!(old("llvmpipe", "Mesa 22.3.6 (LLVM 15.0.6)"));
+        assert!(!old("llvmpipe", "Mesa 25.2.8-0ubuntu0.24.04.1 (LLVM 20.1.2)"));
+        // A graphics card's own.
+        assert!(!old("radv", "Mesa 23.2.1-1ubuntu3.1~22.04.4"));
     }
 }

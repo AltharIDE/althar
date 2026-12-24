@@ -739,6 +739,9 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     pub auto_scrollbars: Point<bool>,
     /// The layout-affecting parts of the CSS `contain` property
     pub contain: Contain,
+    /// How far a transform moves its box each way from where it is laid out: a share of its own size, and a length. Only how
+    /// far what holds it scrolls goes by it.
+    pub moved: Point<(f32, f32)>,
 
     #[cfg(feature = "float_layout")]
     /// Should the box be floated
@@ -895,6 +898,7 @@ impl<S: CheapCloneStr> Style<S> {
         scrollbar_width: 0.0,
         auto_scrollbars: Point { x: false, y: false },
         contain: Contain::NONE,
+        moved: Point { x: (0.0, 0.0), y: (0.0, 0.0) },
         #[cfg(feature = "float_layout")]
         float: Float::None,
         #[cfg(feature = "float_layout")]
@@ -1692,6 +1696,7 @@ mod tests {
             scrollbar_width: 0.0,
             auto_scrollbars: Default::default(),
             contain: Default::default(),
+            moved: Default::default(),
             position: Default::default(),
             #[cfg(feature = "flexbox")]
             flex_direction: Default::default(),
@@ -1852,12 +1857,12 @@ mod tests {
         assert_type_size::<GridTemplateComponent<String>>(56);
         assert_type_size::<GridPlacement<String>>(32);
         assert_type_size::<Line<GridPlacement<String>>>(64);
-        assert_type_size::<Style<String>>(568);
+        assert_type_size::<Style<String>>(584);
 
         // String-type dependent (Arc<str>)
         assert_type_size::<GridTemplateComponent<Arc<str>>>(56);
         assert_type_size::<GridPlacement<Arc<str>>>(24);
         assert_type_size::<Line<GridPlacement<Arc<str>>>>(48);
-        assert_type_size::<Style<Arc<str>>>(536);
+        assert_type_size::<Style<Arc<str>>>(552);
     }
 }
