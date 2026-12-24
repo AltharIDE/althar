@@ -80,11 +80,17 @@ pub type Version = Vec<(SharedString, Vec<SharedString>)>;
 
 type Copy = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
+/// How an item comes in, and since when.
+type Coming = (Enter, Instant);
+
 /// Where an item stood last frame: where it is laid out, and where it showed, a move of ours included.
 #[derive(Clone, Copy, Debug)]
 struct Stood {
     laid: Bounds<Pixels>,
     shown: Bounds<Pixels>,
+    /// How it was coming in there, where it hadn't yet come in whole, and since when.
+    enter: Transform,
+    coming: Option<Coming>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,8 +120,52 @@ struct Gone {
     at: Bounds<Pixels>,
     since: Instant,
     timing: Timing,
+    from: Transform,
+    /// How it was coming in, which goes on under its going as the web's animation of it does.
+    coming: Option<Coming>,
     to: Transform,
     update: u64,
+}
+
+impl Gone {
+    /// One that stood at `stood`, from how it was drawn there: gone before it had come in whole, it is as small as it was.
+    fn of(
+        copy: Copy,
+        stood: Stood,
+        now: Instant,
+        (reduced, pop): (bool, f32),
+        update: u64,
+    ) -> Gone {
+        let from = Transform {
+            opacity: 1.,
+            ..stood.enter
+        };
+        // Drawn smaller, the web lays it out at its size in whole px (`offsetWidth`), and as much smaller.
+        let whole = stood.laid.size.map(|side| side.round());
+        let (size, scale) = match from.scale < 0.98 && whole.width > px(0.) {
+            true => {
+                let scale = from.scale * (stood.laid.size.width / whole.width);
+                let height = stood.laid.size.height * (from.scale / scale);
+                (Size::new(whole.width, height), scale)
+            }
+            false => (stood.laid.size, from.scale),
+        };
+        let from = Transform { scale, ..from };
+        Gone {
+            copy,
+            at: Bounds::new(stood.shown.origin, size),
+            since: now,
+            timing: if reduced { FADE } else { EXIT },
+            from,
+            coming: stood.coming.filter(|_| !stood.enter.is_none()),
+            to: Transform {
+                opacity: 0.,
+                scale: from.scale * if reduced { 1. } else { pop },
+                ..from
+            },
+            update,
+        }
+    }
 }
 
 /// What an update changed, read from its version, for its items to take as they prepaint.
@@ -295,25 +345,8 @@ impl State {
                 if !shown.contains(list) {
                     continue;
                 }
-                let to = match reduced {
-                    true => Transform {
-                        opacity: 0.,
-                        ..Transform::NONE
-                    },
-                    false => Transform {
-                        opacity: 0.,
-                        scale: pop,
-                        ..Transform::NONE
-                    },
-                };
-                self.gone.push(Gone {
-                    copy: copy.clone(),
-                    at: Bounds::new(stood.shown.origin, stood.laid.size),
-                    since: now,
-                    timing: if reduced { FADE } else { EXIT },
-                    to,
-                    update: number,
-                });
+                let gone = Gone::of(copy.clone(), *stood, now, (reduced, pop), number);
+                self.gone.push(gone);
             }
         }
         for (key, _) in went {
@@ -376,10 +409,10 @@ impl State {
         &mut self,
         key: &SharedString,
         laid: Bounds<Pixels>,
+        (enter, coming): (Transform, Option<Coming>),
         seen: bool,
         copy: Option<Copy>,
-        viewport: Size<Pixels>,
-        now: Instant,
+        (viewport, now): (Size<Pixels>, Instant),
     ) -> Option<Journey> {
         if let Some(copy) = copy {
             self.copies.insert(key.clone(), copy);
@@ -397,13 +430,25 @@ impl State {
                 journey = None;
                 let travel = update.travelled.contains(key);
                 let from = was.shown;
+                // As the web measures how large it is drawn: against its size in whole px, and as small as one still
+                // growing in is. It is slid by as much more as it is smaller, and one on its way read as laid out that
+                // much nearer to where it shows.
+                let drawn = |size: Pixels| match f32::from(size) {
+                    size if size >= 1. => was.enter.scale * size / size.round(),
+                    _ => was.enter.scale,
+                };
+                let small = point(drawn(laid.size.width), drawn(laid.size.height));
+                let gone = from.origin - was.laid.origin;
+                let nearer = point(gone.x * (1. - small.x), gone.y * (1. - small.y));
+                let to = Bounds::new(laid.origin + nearer, laid.size);
                 let goes = !(travel && seen)
                     && !self.reduced
-                    && moved_from(from, laid)
-                    && !resized(from, laid)
-                    && !(offscreen(from, viewport) && offscreen(laid, viewport));
+                    && moved_from(from, to)
+                    && !resized(from, to)
+                    && !(offscreen(from, viewport) && offscreen(to, viewport));
                 if goes {
-                    let by = from.origin - laid.origin;
+                    let by = from.origin - to.origin;
+                    let by = point(by.x / small.x, by.y / small.y);
                     let far = f32::from(by.x).hypot(f32::from(by.y));
                     if self
                         .furthest
@@ -439,6 +484,8 @@ impl State {
             Stood {
                 laid,
                 shown: Bounds::new(laid.origin + by, laid.size),
+                enter,
+                coming,
             },
         );
         journey
@@ -465,18 +512,8 @@ impl State {
 
     /// What goes fades where it stood.
     fn fade(&mut self, copy: Copy, stood: Stood, now: Instant, update: u64) {
-        self.gone.push(Gone {
-            copy,
-            at: Bounds::new(stood.shown.origin, stood.laid.size),
-            since: now,
-            timing: if self.reduced { FADE } else { EXIT },
-            to: Transform {
-                opacity: 0.,
-                scale: pop_of(self),
-                ..Transform::NONE
-            },
-            update,
-        });
+        let gone = Gone::of(copy, stood, now, (self.reduced, pop_of(self)), update);
+        self.gone.push(gone);
     }
 
     /// Whether `key` rides above the rest: the furthest going of the update under way.
@@ -677,9 +714,11 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
 
     fn into_element(self) -> ItemElement {
         let lists = self.lists;
-        let enter = (lists.entering.get(&self.key))
+        let coming = (lists.entering.get(&self.key))
             .filter(|since| !self.seen || **since != lists.now)
-            .and_then(|since| entering(lists.enter, lists.reduced, lists.pop, lists.now - *since));
+            .map(|since| (lists.enter, *since));
+        let enter = coming
+            .and_then(|(how, since)| entering(how, lists.reduced, lists.pop, lists.now - since));
         let enter = enter.unwrap_or(Transform::NONE);
         let child = match enter.opacity {
             opacity if opacity < 1. => self.child.opacity(opacity.max(0.)).into_any_element(),
@@ -692,6 +731,7 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
             child: Some(standing.of(child)),
             standing,
             enter,
+            coming,
             seen: self.seen,
             held: self.held,
             copy: self.copy,
@@ -707,6 +747,7 @@ pub struct ItemElement {
     /// Where it stands, for when it is drawn above the page.
     standing: crate::observe::Standing,
     enter: Transform,
+    coming: Option<Coming>,
     seen: bool,
     held: bool,
     copy: Option<Copy>,
@@ -773,7 +814,14 @@ impl Element for ItemElement {
                 state.stood.remove(&key);
                 state.journeys.remove(&key);
             }
-            state.place(&key, bounds, seen, copy, viewport, now)
+            state.place(
+                &key,
+                bounds,
+                (self.enter, self.coming),
+                seen,
+                copy,
+                (viewport, now),
+            )
         });
         let notes = self.state.read(cx).notes.clone();
         window.note(&notes, {
@@ -908,6 +956,7 @@ impl Element for Root {
         let going: Vec<(Copy, Bounds<Pixels>, Transform)> = self.state.update(cx, |state, _| {
             state.drawn(now);
             state.update = None;
+            let (reduced, pop) = (state.reduced, pop_of(state));
             state
                 .gone
                 .retain(|gone| !gone.timing.done(now.saturating_duration_since(gone.since)));
@@ -918,11 +967,14 @@ impl Element for Root {
                     let progress = gone
                         .timing
                         .progress(now.saturating_duration_since(gone.since));
-                    (
-                        gone.copy.clone(),
-                        gone.at,
-                        Transform::NONE.mix(&gone.to, progress),
-                    )
+                    let coming = gone.coming.and_then(|(how, since)| {
+                        entering(how, reduced, pop, now.saturating_duration_since(since))
+                    });
+                    let from = Transform {
+                        scale: coming.map_or(gone.from.scale, |coming| coming.scale),
+                        ..gone.from
+                    };
+                    (gone.copy.clone(), gone.at, from.mix(&gone.to, progress))
                 })
                 .collect()
         });
@@ -1207,6 +1259,27 @@ mod tests {
         assert!((y - (20. - 20. * moved_by(100))).abs() <= SNAP, "{y}");
         drawn.after(400);
         assert_eq!(drawn.at("a"), (100., 20.));
+    }
+
+    /// One gone before it had come in whole goes on from as small as it was, as the web's copy of it is laid there.
+    #[test]
+    fn what_goes_as_it_comes_in_fades_from_as_large_as_it_was_drawn() {
+        let at = Bounds::new(point(px(10.), px(20.)), size(px(56.), px(56.)));
+        let enter = Transform {
+            scale: 0.9,
+            opacity: 0.4,
+            ..Transform::NONE
+        };
+        let stood = Stood {
+            laid: at,
+            shown: at,
+            enter,
+            coming: None,
+        };
+        let copy: Copy = Rc::new(|_, _| div().into_any_element());
+        let gone = Gone::of(copy, stood, Instant::now(), (false, 0.96), 1);
+        assert_eq!((gone.from.scale, gone.from.opacity), (0.9, 1.));
+        assert_eq!((gone.to.scale, gone.to.opacity), (0.9 * 0.96, 0.));
     }
 
     #[test]

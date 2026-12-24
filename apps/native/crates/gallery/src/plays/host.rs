@@ -45,6 +45,8 @@ pub enum Op {
     Clipboard(String),
     /// Files put on the clipboard, as copying them in the system's file manager puts them.
     ClipboardFiles(Vec<PathBuf>),
+    /// The files the system's dialog answers from here.
+    Picks(Vec<PathBuf>),
     /// The page deaf to the pointer, or hearing it again (`Deaf`).
     Deaf(bool),
     /// What the presses from here say they are at across the window (`observe::say_press_x`).
@@ -117,6 +119,8 @@ pub struct Published {
     pub tree: Option<String>,
     pub nodes: Vec<observe::Node>,
     pub lines: Vec<PaintedText>,
+    /// Those that items gone from their lists say as they fade, which are no part of the story (`observe::left_text`).
+    pub left: Vec<Range<usize>>,
     /// The parts named for the motion capture (`observe::ObservePart`).
     pub parts: Vec<observe::Part>,
     /// The elements the kit's CSS engine drew, as the web's elements a selector finds (`observe::dom_element`).
@@ -182,6 +186,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                 paths.clone().into(),
             ))],
         }),
+        Op::Picks(paths) => cx.set_global(althar_kit::files::picker::FilesPicked(paths.clone())),
         Op::Deaf(deaf) => DEAF.set(*deaf),
         Op::PressX(x) => observe::say_press_x(*x),
         Op::Raise(by) => crate::frame::raise(*by),
@@ -199,6 +204,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                     tree: window.debug_a11y_tree_json(),
                     nodes: observe::nodes(window),
                     lines: observe::painted_text(window),
+                    left: observe::left_text(window),
                     parts: observe::parts(window),
                     dom: observe::dom(window),
                     slots: observe::slots(window),

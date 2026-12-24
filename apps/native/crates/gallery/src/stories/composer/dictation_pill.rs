@@ -37,9 +37,18 @@ fn coming(props: &Props, window: &mut Window, cx: &mut App) -> String {
     if kept.read(cx)._interval.is_none() {
         let weak = kept.downgrade();
         let interval = window.spawn(cx, async move |cx| {
+            let Ok(begun) = cx.update(|_, cx| althar_kit::motion::now(cx)) else {
+                return;
+            };
+            let mut due = Duration::ZERO;
             loop {
+                // From when it began, as an interval keeps its beat: a wait that ends late makes the next one shorter.
+                due += Duration::from_millis(120);
+                let Ok(now) = cx.update(|_, cx| althar_kit::motion::now(cx)) else {
+                    return;
+                };
                 cx.background_executor()
-                    .timer(Duration::from_millis(120))
+                    .timer(due.saturating_sub(now.saturating_duration_since(begun)))
                     .await;
                 let Some(kept) = weak.upgrade() else { return };
                 let all = SAID.split(' ').count();
