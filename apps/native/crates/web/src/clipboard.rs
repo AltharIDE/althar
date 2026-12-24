@@ -44,6 +44,7 @@ const PAGE: &str = r"(() => {
   })
   navigator.clipboard.addEventListener('clipboardchange', () => say('changed'))
   globalThis.altharPuts = async ({ text, html, png }) => {
+    if (!text && !html && !png) return navigator.clipboard.writeText('').then(() => true)
     const kinds = {}
     if (text) kinds['text/plain'] = text
     if (html) kinds['text/html'] = html
@@ -107,6 +108,8 @@ struct Inner {
     open: Mutex<Option<Open>>,
     /// What both have, as far as is known.
     last: Mutex<Contents>,
+    /// What was lent to pages for the middle button, not yet heard of again.
+    lent: Mutex<Option<Contents>>,
     used: Mutex<Instant>,
 }
 
@@ -128,6 +131,7 @@ impl Clipboard {
                 copied: Box::new(copied),
                 open: Mutex::default(),
                 last: Mutex::default(),
+                lent: Mutex::default(),
                 used: Mutex::new(Instant::now()),
             }),
         }
@@ -162,7 +166,26 @@ impl Clipboard {
         }
         let Some(open) = open.as_ref() else { return };
         *locked(&self.inner.last) = contents.clone();
+        *locked(&self.inner.lent) = None;
         let puts = format!("altharPuts({})", contents.said());
+        let _ = evaluate(&open.devtools, &puts);
+    }
+
+    /// Gives pages what is selected, for the middle button: this Chromium pastes its one clipboard by it. What the system's
+    /// clipboard has is given again before a key next pastes. It blocks until they have it.
+    pub fn lend(&self, selected: String) {
+        let mut open = locked(&self.inner.open);
+        if !self.opened(&mut open) {
+            return;
+        }
+        let Some(open) = open.as_ref() else { return };
+        let contents = Contents {
+            text: selected,
+            ..Contents::default()
+        };
+        *locked(&self.inner.last) = Contents::default();
+        let puts = format!("altharPuts({})", contents.said());
+        *locked(&self.inner.lent) = Some(contents);
         let _ = evaluate(&open.devtools, &puts);
     }
 
@@ -287,6 +310,12 @@ fn hears(inner: &Weak<Inner>, page: PageId, events: &mpsc::Receiver<Value>) {
                     continue;
                 }
                 let contents = Contents::read(&said);
+                if locked(&inner.lent)
+                    .take_if(|lent| lent.same(&contents))
+                    .is_some()
+                {
+                    continue;
+                }
                 let mut last = locked(&inner.last);
                 if !contents.is_empty() && !last.same(&contents) {
                     *last = contents.clone();

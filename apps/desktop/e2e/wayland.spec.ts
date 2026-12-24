@@ -218,6 +218,26 @@ test('a page beside a conversation copies and pastes with other programs, and is
     // Typed on at once: it goes after what is pasted.
     seat('key', 'ctrl+a', ',', 'key', 'ctrl+v', ',', 'type', '!')
     await expect.poll(() => inside.run<string>('words.value')).toBe('from another program!')
+    // What is selected in the page is another program's to paste with the middle button, and the page's what is selected there.
+    const primary = () => spawnSync('wl-paste', ['--primary', '--no-newline'], { encoding: 'utf8' }).stdout
+    seat('key', 'ctrl+a')
+    await expect.poll(primary).toBe('from another program!')
+    copy('chosen elsewhere', '--primary')
+    seat('key', 'end', ',', 'press', 'middle', ',', 'release', 'middle')
+    await expect.poll(() => inside.run<string>('words.value')).toContain('chosen elsewhere')
+    // It was never the clipboard's.
+    seat('key', 'ctrl+a', ',', 'key', 'ctrl+v')
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another program')
+    // An input method composes in the page too, and what is chosen goes in its place.
+    seat('key', 'end', ',', 'compose', 'nihao', 5)
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another programnihao')
+    seat('commit', '你好')
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another program你好')
+    // A password is no one's to paste.
+    await inside.run(`words.insertAdjacentHTML('afterend', '<input id=secret type=password value=hunter2>'); secret.focus()`)
+    seat('key', 'ctrl+a', ',', 'wait', 300)
+    expect(await inside.run<string>('getSelection().toString().length + document.activeElement.id')).toMatch(/secret$/)
+    expect(primary()).toBe('from another program!chosen elsewhere')
     // A button of the page's copies too, and Althar's own field pastes it.
     await inside.run(`document.body.insertAdjacentHTML('beforeend', '<button id=copy style="position:fixed;left:0;top:150px;width:300px;height:60px">Copy</button>');
       copy.onclick = () => navigator.clipboard.writeText('by its button')`)
