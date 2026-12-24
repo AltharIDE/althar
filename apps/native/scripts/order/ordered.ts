@@ -54,9 +54,9 @@ const asked = mac
   ? [`-Wl,-order_file,${order}`]
   : [
       `-Wl,--symbol-ordering-file=${order}`,
+      // Nor `-z pack-relative-relocs`, which lists the addresses put right at start in a few KB where they take 4.8 MB: only
+      // glibc 2.36 reads that list, and on Ubuntu 22.04 and RHEL 9 nothing started (package/needs.ts).
       '-Wl,--no-warn-symbol-ordering',
-      // The addresses put right at start, listed in a few KB where they took 4.8 MB, all of it read then.
-      '-Wl,-z,pack-relative-relocs',
     ]
 const { status } = spawnSync('cc', [...args, ...asked], { stdio: 'inherit' })
 process.exit(status ?? 1)
