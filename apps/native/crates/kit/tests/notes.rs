@@ -126,6 +126,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
         "SHARED",
         Stays,
     ),
+    ("window/src/shared/models/model_names.rs", "MADE", Cache),
     ("window/src/views/chrome.rs", "ASKED", Observed),
     ("window/src/views/chrome.rs", "MAXIMIZED", Observed),
     // Globals, by their type.
@@ -137,7 +138,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/el.rs", "Environment", Observed),
     ("kit/src/css/gradient.rs", "Drawn", Cache),
     ("kit/src/css/titled.rs", "Titles", Event),
-    ("kit/src/dom/virtual_thread.rs", "Threads", Stays),
+    ("kit/src/editing.rs", "Editing", Stays),
     ("kit/src/engine.rs", "EngineComing", Event),
     ("kit/src/files/picker.rs", "FilesPicked", Observed),
     ("kit/src/foundations/light/mod.rs", "Grains", Cache),
