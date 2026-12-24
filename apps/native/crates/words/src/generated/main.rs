@@ -136,11 +136,22 @@ impl MainAppUpdates {
 pub struct MainAppRuntime {
     pub stopped_title: &'static str,
     pub(crate) stopped: fn(f64) -> String,
+    pub(crate) no_room: fn(&str) -> String,
+    pub(crate) no_writing: fn(&str) -> String,
     pub start_local_first: &'static str,
 }
 impl MainAppRuntime {
     pub fn stopped(&self, code: f64) -> String {
         crate::js::Whole::whole((self.stopped)(code))
+    }
+
+    /// In place of `stopped` where what stops it is the folder its data is in.
+    pub fn no_room(&self, folder: &str) -> String {
+        crate::js::Whole::whole((self.no_room)(folder))
+    }
+
+    pub fn no_writing(&self, folder: &str) -> String {
+        crate::js::Whole::whole((self.no_writing)(folder))
     }
 }
 
