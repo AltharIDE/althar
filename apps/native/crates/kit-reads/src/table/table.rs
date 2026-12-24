@@ -527,12 +527,7 @@ impl RenderOnce for Table {
             );
         }
         if phase < 2 {
-            // The words round it break where they don't fit (`overflow-wrap: break-word`), which leaves a column's narrowest
-            // the width of its longest word: broken between letters, it would be a letter's.
-            table = table
-                .style("width", "max-content")
-                .style("opacity", "0")
-                .style("overflow-wrap", "normal");
+            table = table.style("width", "max-content").style("opacity", "0");
         } else if !fixed {
             // Columns wider together than the room make the table wider, and it scrolls.
             let measured = measured.read(cx);
@@ -594,6 +589,7 @@ impl RenderOnce for Table {
                                 measured.phase = 2;
                             }
                         });
+                        // Unmeasured it is unseen, and as tall as its words make it: laid out by its columns before that shows.
                         window.refresh_before_shown();
                     },
                     |_, _, _, _| {},
@@ -630,6 +626,47 @@ mod tests {
     #[test]
     fn a_column_of_data_shares_by_its_width_and_room() {
         assert_eq!(shares(&[1., 2.]), "minmax(0, 4fr) minmax(0, 5fr)");
+    }
+
+    /// A table that comes in, as one an answer reaches, stands in its first frame as it will: measured before it shows.
+    #[test]
+    fn is_as_tall_in_its_first_frame_as_it_stays() {
+        use std::{cell::Cell as Shown, rc::Rc};
+
+        use gpui_kit::{AnyElement, IntoElement as _, ParentElement as _};
+
+        use crate::harness::{app, open};
+
+        let there = Rc::new(Shown::new(false));
+        let comes = there.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| -> AnyElement {
+            let words =
+                "A reason long enough to take a line and more of a room as narrow as this one";
+            let table = Table::new(
+                "refunds",
+                vec!["id".into(), "reason".into()],
+                vec![vec!["re_1".into(), words.into()]],
+            );
+            let table = comes.get().then(|| table.wrap(true));
+            div().w(px(260.)).children(table).into_any_element()
+        });
+        there.set(true);
+        // Read in the update that draws it, before the next frame is.
+        let mut height = || {
+            cx.update(|window, cx| {
+                althar_kit::observe::begin_frame(window);
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let nodes = althar_kit::observe::nodes(window);
+                // Each draw before the frame shows says its own: the last is what shows.
+                let mut tables = (nodes.iter().rev()).filter(|one| one.node.role() == Role::Table);
+                tables.next().map(|table| table.bounds.size)
+            })
+        };
+        let first = height();
+        assert!(first.is_some());
+        assert_eq!(height(), first);
     }
 
     /// Columns of data keep a cell for each, and a value longer than its column's width in characters says itself

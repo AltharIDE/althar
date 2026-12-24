@@ -700,7 +700,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 159. **A Mac's pickers are sheets of the window they are asked from** (`gpui_platform_macos`), as Electron has them: the
      app's main window, where it has no sheet over it already, else by themselves as they were. What an alias stands for is
      picked, not the alias. `tests/panel.rs` holds the sheet, on a real window.
-
 160. **A drag goes out of the app to others, on every system** (`gpui`, and each `gpui_platform_*`). X11 and Windows took none
      out, macOS and Wayland only files. `Window::drag_out` hands the system what would be copied
      (`ExternalDragPayload::Item`): a file, a web address as a link, words with their HTML. X11 is spoken to as XDND's

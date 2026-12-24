@@ -24,6 +24,8 @@ export interface Answered {
 export type Act =
   /** Says this. */
   | { readonly say: string }
+  /** Says this as a model writes it: a few letters at a time, this many milliseconds apart. Stopped meanwhile, its turn ends so. */
+  | { readonly writes: string; readonly every: number }
   /** Uses a tool of its own, titled so, as it reads a file: a step in the thread, which parts what it says around it. */
   | { readonly uses: string }
   /**

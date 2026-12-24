@@ -82,12 +82,12 @@ fn a_consumers_class_stands_on_the_text() {
     let mut app = app();
     let cx = open(&mut app, |_, _| {
         Markdown::new("said", "Two words.")
-            .class(&super::STYLES, "panel")
+            .class(&super::STYLES, "oneLine")
             .into_any_element()
     });
     let dom = cx.update(|window, _| althar_kit::observe::dom(window));
     let root = (dom.iter()).find(|one| one.classes.iter().any(|class| &**class == "md"));
-    assert!(root.is_some_and(|root| root.classes.iter().any(|class| &**class == "panel")));
+    assert!(root.is_some_and(|root| root.classes.iter().any(|class| &**class == "oneLine")));
 }
 
 #[test]
@@ -135,5 +135,53 @@ fn time_a_frame_of_a_long_message_as_it_streams() {
             frames[19],
             parse.elapsed().as_secs_f64() * 1000.
         );
+    }
+}
+
+/// A table that grows as it is written shows in every frame as it will stay: never unseen, nor taller, for one.
+#[test]
+fn a_table_being_written_is_in_its_place_in_every_frame() {
+    let whole = "Two things.\n\n| Case | Now | After |\n| --- | --- | --: |\n| Times out once | charged twice | 1 |\n| Declined | tried again | 1 |\n\nA key is only good for a day.";
+    for room in [260., 620.] {
+        let said = Rc::new(RefCell::new(String::new()));
+        let list = gpui_kit::ListState::new(2, gpui_kit::ListAlignment::Bottom, px(200.));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (said, list) = (said.clone(), list.clone());
+            move |_, _| {
+                let said = said.clone();
+                gpui_kit::list(list.clone(), move |at, _, _| {
+                    let text = if at == 0 {
+                        "Before.\n\n".repeat(30)
+                    } else {
+                        said.borrow().clone()
+                    };
+                    Markdown::new(("said", at), text)
+                        .streaming(at == 1)
+                        .into_any_element()
+                })
+                .w(px(room))
+                .h(px(300.))
+                .into_any_element()
+            }
+        });
+        let pieces: Vec<char> = whole.chars().collect();
+        for cut in (4..pieces.len()).step_by(4) {
+            *said.borrow_mut() = pieces[..cut].iter().collect();
+            list.remeasure_items(1..2);
+            let mut tall = || {
+                cx.update(|window, cx| {
+                    althar_kit::observe::begin_frame(window);
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                    let nodes = althar_kit::observe::nodes(window);
+                    let table =
+                        (nodes.iter().rev()).find(|one| one.node.role() == gpui_kit::Role::Table);
+                    table.map(|table| table.bounds)
+                })
+            };
+            let first = tall();
+            assert_eq!(tall(), first, "{:?}", said.borrow());
+        }
     }
 }
