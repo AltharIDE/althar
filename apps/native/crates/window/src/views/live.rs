@@ -57,6 +57,12 @@ impl Live {
         &self.workspace
     }
 
+    /// The titles agents gave, for a view to hold: one that reads this entity as it draws is drawn again for every move of
+    /// the store, whatever moved. What renames a task moves its thread too.
+    pub fn renames(&self) -> AgentRenames {
+        self.renames.clone()
+    }
+
     /// The title an agent last gave a task, while it is still its title.
     pub fn agent_rename(&self, task_id: &str) -> Option<String> {
         self.renames.of(Some(task_id))
