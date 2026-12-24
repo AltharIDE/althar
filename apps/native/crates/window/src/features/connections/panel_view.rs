@@ -11,7 +11,7 @@ use gpui_kit::{App, ParentElement as _, Styled as _, Window, px};
 use super::card::text;
 use super::flow_view::connect_flow;
 use super::walk::Connect;
-use super::ways::service_name;
+use crate::shared::words::service_name;
 use crate::styles;
 
 static STYLES: Module = styles::module("renderer/features/connections/Connections.module.css");

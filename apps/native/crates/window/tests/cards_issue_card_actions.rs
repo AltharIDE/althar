@@ -1,5 +1,5 @@
 //! Tracker changes from their cards (`shared/cards/issueCardActions.test.tsx`): what a press on a draft's or a change's
-//! card sends, and what each shows of itself. The kit's words on the buttons are the card views' to show once ported.
+//! card sends, and what each shows of itself. The kit's words on the buttons are the card views'.
 
 mod cards_fixtures;
 mod support;

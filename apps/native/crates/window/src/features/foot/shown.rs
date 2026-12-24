@@ -3,8 +3,7 @@
 //! Hidden, it takes the bar away completely; showing it brings it back at once.
 //!
 //! The renderer's module-level state and `useSyncExternalStore` become a value made on the window's [`Saved`] (its
-//! `localStorage`), cloned to each screen; its listeners are how a view is told. Not ported: the hook (`useFootShown`),
-//! which is a view's reading of [`FootShown`].
+//! `localStorage`), cloned to each screen; its listeners are how a view is told.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

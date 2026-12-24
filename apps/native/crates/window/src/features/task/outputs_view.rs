@@ -7,13 +7,15 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use althar_contract::{
-    ChangeSummary, ChangeSummaryState, ChangedFile, ShipRoute, ShipStop, ShipUnderWay, TaskKind,
-    TaskPhase, ThreadItem, ThreadSnapshot, ThreadSnapshotTask,
+    ChangeSummary, ChangeSummaryState, ChangedFile, ShipFar, ShipRoute, ShipStop, ShipUnderWay,
+    TaskKind, TaskPhase, ThreadItem, ThreadSnapshot, ThreadSnapshotTask,
 };
 use althar_kit::css::{El, el};
 use althar_kit::foundations::code_host::CodeHost;
 use althar_kit::foundations::keys::mod_key;
-use althar_kit::foundations::vocabulary::{ChangeState, CheckState as KitCheck};
+use althar_kit::foundations::vocabulary::{
+    ChangeState, CheckState as KitCheck, ShipFar as KitFar, ShipStop as KitStop,
+};
 use althar_kit::foundations::{BrandMark, IconName};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, ButtonVariant, ChangeCheck as KitChangeCheck,
@@ -22,10 +24,10 @@ use althar_kit::primitives::{
 };
 use althar_kit_outputs::{
     ChangeReview, ChangeSet, ChangeSetProps, ChangeTrack, ChangeTrackProps, ChecksWait,
-    ChecksWaitCheck, ChecksWaitProps, ChecksWent, MadeShot, MergeNeed, NewPullRequest,
-    PostScreenshots, PostScreenshotsProps, PostShot, PullRequest, Remote, ShipAbout, ShipButton,
-    ShipButtonProps, Story, TrackStanding, TrackStop, UnderWay, UsageCard, WhatItMade,
-    WhatItMadeProps,
+    ChecksWaitCheck, ChecksWaitProps, ChecksWent, MadeShot, MergeNeed, MergeNeedState,
+    NewPullRequest, PostScreenshots, PostScreenshotsProps, PostShot, PullRequest, Remote,
+    ShipAbout, ShipButton, ShipButtonProps, ShipRoute as KitRoute, Story, TrackStanding, TrackStop,
+    UnderWay, UsageCard, WhatItMade, WhatItMadeProps,
 };
 use althar_words::args::{
     AppTaskOutputsEarlierChange, AppTaskScreenshotsDestinationChange, Merged, Named,
@@ -35,8 +37,6 @@ use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, Window, div,
 };
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use super::failure_view::Failure;
 use super::model::{GitSaid, TaskModel, doing};
@@ -103,9 +103,38 @@ pub struct Shown<'a> {
 /// The widest a page can be and still be in one column (Task.module.css's `@container (max-width: 960px)`).
 const ONE_COLUMN: f32 = 960.;
 
-/// A value of the wire's as the kit has it, by the names both give its fields.
-fn same<T: DeserializeOwned>(value: &impl Serialize) -> Option<T> {
-    serde_json::from_value(serde_json::to_value(value).ok()?).ok()
+/// A Ship's route as the kit draws it.
+fn kit_route(route: &ShipRoute) -> KitRoute {
+    KitRoute {
+        review: route.review,
+        far: match route.far {
+            ShipFar::Push => KitFar::Push,
+            ShipFar::Ready => KitFar::Ready,
+            ShipFar::Merge => KitFar::Merge,
+        },
+    }
+}
+
+/// The route the kit's button gave, as the wire has it.
+fn wire_route(route: KitRoute) -> ShipRoute {
+    ShipRoute {
+        review: route.review,
+        far: match route.far {
+            KitFar::Push => ShipFar::Push,
+            KitFar::Ready => ShipFar::Ready,
+            KitFar::Merge => ShipFar::Merge,
+        },
+        extra: Default::default(),
+    }
+}
+
+fn kit_stop(stop: ShipStop) -> KitStop {
+    match stop {
+        ShipStop::Review => KitStop::Review,
+        ShipStop::Push => KitStop::Push,
+        ShipStop::Ready => KitStop::Ready,
+        ShipStop::Merge => KitStop::Merge,
+    }
 }
 
 fn kit_files(files: Vec<&ChangedFile>, folder: Option<&str>) -> Vec<KitFile> {
@@ -181,10 +210,16 @@ fn named_words(change: &ChangeSummary) -> Named<'_> {
 
 /// The pull request's own needs, with `pushed` crossed: its branch has parted from it.
 fn parted_needs(needs: &[MergeNeed]) -> Vec<MergeNeed> {
-    let crossed: MergeNeed = serde_json::from_value(serde_json::json!({
-        "kind": "pushed", "state": "unmet", "have": 0,
-    }))
-    .expect("a need reads as the kit's");
+    let crossed = MergeNeed {
+        kind: "pushed".into(),
+        state: MergeNeedState::Unmet,
+        have: Some(0.),
+        need: None,
+        who: None,
+        said: None,
+        required: None,
+        apart: None,
+    };
     if needs.iter().any(|need| need.kind == "pushed") {
         needs
             .iter()
@@ -308,7 +343,7 @@ impl<'a> Face<'a> {
     fn ship_merges(&self) -> bool {
         self.ship
             .as_ref()
-            .is_some_and(|ship| ship.route.far == althar_contract::ShipFar::Merge)
+            .is_some_and(|ship| ship.route.far == ShipFar::Merge)
     }
 
     fn offers_green(&self, change: &ChangeSummary) -> bool {
@@ -429,7 +464,6 @@ impl<'a> Face<'a> {
             theirs: approval,
         };
         let ready_already = first.is_some_and(|one| !one.draft);
-        let kit_route = |route: &ShipRoute| same(route).expect("a route reads as the kit's");
         let model = self.model();
         if let Some(under) = &self.ship {
             let label = match under.at {
@@ -451,17 +485,13 @@ impl<'a> Face<'a> {
                     note: None,
                     under_way: Some(UnderWay {
                         label,
-                        at: same(&under.at).expect("a stop reads as the kit's"),
+                        at: kit_stop(under.at),
                     }),
                     waiting: waiting && under.at == ShipStop::Merge,
                     disabled: false,
                 },
             )
-            .on_route(move |route, _, _| {
-                if let Some(route) = same(&route) {
-                    outputs.route_ship(&route);
-                }
-            });
+            .on_route(move |route, _, _| outputs.route_ship(&wire_route(route)));
             if task.skip_review == Some(true) {
                 button = button.on_skip_review(move |_, _| model.skip_review());
             }
@@ -486,7 +516,7 @@ impl<'a> Face<'a> {
                 disabled,
             },
         )
-        .on_route(move |route, _, _| outputs.choose_route(same(&route)))
+        .on_route(move |route, _, _| outputs.choose_route(Some(wire_route(route))))
         .on_ship(move |_, _| model.ship());
         if choice.is_some() && mine.is_some() {
             let outputs = self.outputs.clone();
@@ -731,7 +761,7 @@ impl<'a> Face<'a> {
             }
         }
         actions.extend(self.open_new());
-        let needs: Vec<MergeNeed> = first.needs.iter().flatten().filter_map(same).collect();
+        let needs: Vec<MergeNeed> = first.needs.iter().flatten().filter_map(kit::same).collect();
         let ask = self
             .ask_lead(first)
             .filter(|_| first.state == ChangeSummaryState::Open);

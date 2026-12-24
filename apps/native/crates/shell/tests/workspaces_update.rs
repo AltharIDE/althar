@@ -1,7 +1,5 @@
 //! A workspace updated from its window, as `apps/desktop/tests/main/workspaces/workspaceUpdate.test.ts` tests it, with a
-//! fake program run in the place of ssh and wsl.exe. Not ported from there: its last group ('whether an update would help
-//! an older workspace', `newestHostVersion` and `releaseMakesProjects`, which test release.rs and the shared model).
-//! `updateRowsEdges.test.ts` and `updateStopped.test.tsx` test the window's React rows and view, not update.ts.
+//! fake program run in the place of ssh and wsl.exe.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

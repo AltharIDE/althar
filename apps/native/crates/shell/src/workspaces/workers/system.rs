@@ -18,27 +18,7 @@ use serde_json::Value;
 
 use crate::workspaces::release::{HostRelease, ReleaseProblem};
 use crate::workspaces::run::{Cancel, Ran, RunOptions, Running, stop};
-use crate::workspaces::setup::{Program as SetupProgram, SetupSystem};
-
-/// One of OpenSSH's programs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Program {
-    Ssh,
-    SshKeyscan,
-    SshAdd,
-    Sftp,
-}
-
-impl Program {
-    pub fn name(self) -> &'static str {
-        match self {
-            Program::Ssh => "ssh",
-            Program::SshKeyscan => "ssh-keyscan",
-            Program::SshAdd => "ssh-add",
-            Program::Sftp => "sftp",
-        }
-    }
-}
+use crate::workspaces::setup::{Program, SetupSystem};
 
 /// What adding a worker asks of the computer.
 pub trait WorkerSystem: Send + Sync {
@@ -114,12 +94,6 @@ pub struct SetupBacked(pub Arc<dyn SetupSystem>);
 
 impl WorkerSystem for SetupBacked {
     fn run(&self, program: Program, args: &[String], options: RunOptions<'_>) -> Ran {
-        let program = match program {
-            Program::Ssh => SetupProgram::Ssh,
-            Program::SshKeyscan => SetupProgram::SshKeyscan,
-            Program::SshAdd => SetupProgram::SshAdd,
-            Program::Sftp => SetupProgram::Sftp,
-        };
         self.0.run(program, args, options)
     }
     fn release(&self, arch: &str, cancel: &Cancel) -> Result<HostRelease, ReleaseProblem> {

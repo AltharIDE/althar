@@ -2,9 +2,6 @@
 //! `terminals’ names`, and `footShown.test.ts`): a terminal opened is there at once and its keys wait for its shell, then
 //! go in order; one closed or a run dismissed is gone at once, and comes back with a line where the runtime couldn't
 //! close or stop it; the runtime's lists keep it as they say it.
-//!
-//! Not ported: the describes of the drawn bar (`the status line and drawer`, `the bar with nothing running`), which test
-//! the React view, and the paste a terminal's session makes (the widget's).
 
 mod support;
 
@@ -18,7 +15,7 @@ use althar_contract::{
 };
 use althar_window::features::foot::shown::FootShown;
 use althar_window::features::foot::store::{
-    Attach, Choice, FootStore, HEIGHT, terminal_names, toggle_terminal,
+    Attach, Choice, FootStore, HEIGHT, TerminalKey, terminal_names,
 };
 use althar_window::state::Saved;
 use serde_json::json;
@@ -470,14 +467,22 @@ fn ctrl_backtick_opens_a_terminal_raises_the_last_one_and_lowers_it_with_shift_a
     let (store, _) = store_of(&opened, &Saved::in_memory());
     opened.runtime.run();
     assert_eq!(store.get().terminals.len(), 1);
-    toggle_terminal(&store, None, "althar", false);
-    let state = store.get();
-    assert!(state.raised);
-    assert_eq!(state.chosen, Some(Choice::terminal("term_000001")));
-    toggle_terminal(&store, None, "althar", false);
-    assert!(!store.get().raised);
-    toggle_terminal(&store, None, "althar", true);
-    assert_eq!(store.get().terminals.len(), 2);
+    let raises = TerminalKey::Raise("term_000001".to_owned());
+    assert_eq!(TerminalKey::of(&store.get(), false, true), raises);
+    store.show(Choice::terminal("term_000001"));
+    assert_eq!(
+        TerminalKey::of(&store.get(), false, true),
+        TerminalKey::Lower
+    );
+    // Hidden, the line is as good as closed: it is raised, never lowered.
+    assert_eq!(TerminalKey::of(&store.get(), false, false), raises);
+    assert_eq!(TerminalKey::of(&store.get(), true, true), TerminalKey::Open);
+    store.lower();
+    store.dismiss(Choice::terminal("term_000001"));
+    assert_eq!(
+        TerminalKey::of(&store.get(), false, true),
+        TerminalKey::Open
+    );
 }
 
 #[test]

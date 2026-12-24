@@ -41,11 +41,9 @@ use crate::shared::words::{ago, device};
 pub const CLOUD_PICTURE_BYTES: usize = 5 * 1024 * 1024;
 
 /// The kinds of picture the cloud takes (the kit's `PICTURE_TYPES`).
-// kit: screens/PICTURE_TYPES once the kit is a dependency without GPUI.
 pub const PICTURE_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 
 /// Where a way in or a place is drawn, by what it is.
-// kit: screens/SignInWay once the kit is a dependency without GPUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WayKind {
     Passkey,
@@ -56,7 +54,6 @@ pub enum WayKind {
 }
 
 /// A way in, as a row.
-// kit: screens/SignInWay once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignInWay {
     pub id: String,
@@ -74,7 +71,6 @@ pub enum PlaceKind {
 }
 
 /// A place they're signed in, as a row.
-// kit: screens/SignedInPlace once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedInPlace {
     pub id: String,
@@ -84,7 +80,6 @@ pub struct SignedInPlace {
 }
 
 /// What the cloud refused of the profile, under each field.
-// kit: screens/ProfileProblems once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileProblems {
     pub name: Option<String>,
@@ -93,7 +88,6 @@ pub struct ProfileProblems {
 }
 
 /// How far deleting the account has got, as its dialog draws it.
-// kit: screens/DeletingStage once the kit is a dependency without GPUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeletingStage {
     Ask,

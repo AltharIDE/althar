@@ -4,10 +4,8 @@
 //! app gives the window one `Host` that reaches it.
 //!
 //! Each member has a default that says the shell can't do it here (none, false, a refusal), so a test's host is
-//! `FakeHost` with what its test needs set, and a member a porter adds compiles before the app implements it. The app's
-//! host (`crates/app`) overrides each it has: a member left on its default is one the native app doesn't do yet.
-//!
-//! A porter adds the members their modules use, as the renderer's `Host` has them, one method each, with its doc.
+//! `FakeHost` with what its test needs set, and nothing else. The app's host (`crates/app`) overrides each it has: a member left on its
+//! default is one the app doesn't do.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;

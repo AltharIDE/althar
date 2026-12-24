@@ -179,7 +179,6 @@ pub const COORDINATOR: AsideOpen = AsideOpen::Coordinator;
 const OLDER: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// An aside's pill.
-// kit: thread/Aside once the kit is the model's to name
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Aside {
     pub id: String,
