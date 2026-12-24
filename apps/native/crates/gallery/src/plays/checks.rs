@@ -745,11 +745,9 @@ mod tests {
     fn what_is_painted_transparent_does_not_show() {
         let at = bounds(point(px(0.), px(0.)), size(px(40.), px(16.)));
         let shows = |opacities: &[f32]| {
-            let mut page = Page {
-                lines: opacities.iter().map(|to| Line::painted(at, *to)).collect(),
-                ..Page::default()
-            };
-            let mut words = super::targets::tests::element("p", at, None);
+            let mut page = Page::default();
+            page.lines = opacities.iter().map(|to| Line::painted(at, *to)).collect();
+            let mut words = super::super::targets::tests::element("p", at, None);
             words.lines = 0..opacities.len();
             page.dom = vec![words];
             super::visible(&page, &super::targets::element_at(&page, 0))
