@@ -415,6 +415,8 @@ impl Styled for RuleWord {
     }
 }
 
+impl althar_kit::primitives::Presses for RuleWord {}
+
 impl Opener for RuleWord {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         self.opening = Some(opening);

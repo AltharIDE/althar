@@ -779,6 +779,7 @@ impl RenderOnce for AddWorkerDialog {
                 adding.child(
                     el(&STYLES, "stopped")
                         .tag("span")
+                        .live(sub(&id, "stopped"))
                         .element(
                             Problem::new(sub(&id, "unavailable"), unavailable.title)
                                 .size(ProblemSize::Small),
@@ -988,7 +989,7 @@ fn worker_code(
         None => way.child(waiting("making", t.making)),
         Some(command) => way
             .element(SetupCommand::new(sub(id, "command"), command))
-            .child(waiting("waiting", t.waiting))
+            .child(waiting("waiting", t.waiting).live(sub(id, "says-waiting")))
             .when_some(code.and_then(|code| code.waited.clone()), |way, waited| {
                 way.element(WorkerReachStrip::new(sub(id, "waited"), waited))
             }),

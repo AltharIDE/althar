@@ -101,6 +101,7 @@ pub struct ChangeTrack {
     error: Option<ProblemWords>,
     on_review_diff: Option<Act>,
     on_open_file: Option<OpenFile>,
+    label: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -115,6 +116,7 @@ impl ChangeTrack {
             error: None,
             on_review_diff: None,
             on_open_file: None,
+            label: None,
             style: StyleRefinement::default(),
         }
     }
@@ -124,6 +126,12 @@ impl ChangeTrack {
         if let Some(slot) = self.parted.get_mut(at) {
             *slot = Some(parted.into_any_element());
         }
+        self
+    }
+
+    /// What the change is, by which its card is known: the task's title.
+    pub fn label(mut self, label: impl Into<SharedString>) -> ChangeTrack {
+        self.label = Some(label.into());
         self
     }
 
@@ -329,6 +337,7 @@ impl RenderOnce for ChangeTrack {
                 };
                 let node = el(&STYLES, "node")
                     .tag("span")
+                    .attr("aria-hidden", "true")
                     .map(|node| match stop.standing {
                         TrackStanding::Merged => node.glyph(Icon::new(IconName::Check).size(10.)),
                         TrackStanding::Merging => node.element(
@@ -537,10 +546,11 @@ impl RenderOnce for ChangeTrack {
                 .child(size)
                 .child(listing)
         });
+        let label = self.label.unwrap_or_else(|| w.label.into());
         el(&SET, "change")
             .tag("article")
             .id(id.clone())
-            .on(div().id(id.clone()).role(Role::Article).aria_label(w.label))
+            .on(div().id(id.clone()).role(Role::Article).aria_label(label))
             .observed()
             .refine(&self.style)
             .child(decide)

@@ -3,6 +3,7 @@ import { expect as playwrightExpect } from '@playwright/test'
 import type { App, Expected, LaunchOptions, Loc } from './app'
 import { launchElectron } from './electron'
 import { launchNative } from './native'
+import { look } from './steps'
 
 /*
  * What a spec on the driver imports: the app launched, Electron's unless `ALTHAR_E2E_APP=native` asks for the native
@@ -23,8 +24,12 @@ export const appKind = (): App['kind'] => {
  * Launches the app on `home`'s profile, with `home` as its home and the environment every spec's app has
  * (support.ts, `appEnv`), and `env` besides.
  */
-export const launch = (home: string, env: Record<string, string> = {}, options: LaunchOptions = {}): Promise<App> =>
-  appKind() === 'native' ? launchNative(home, env, options) : launchElectron(home, env, options)
+export const launch = async (home: string, env: Record<string, string> = {}, options: LaunchOptions = {}): Promise<App> => {
+  const app = await (appKind() === 'native' ? launchNative : launchElectron)(home, env, options)
+  if (look.dark && options.scheme === undefined) await app.window.emulate({ colorScheme: 'dark' })
+  if (look.size !== undefined) await app.window.setSize(...look.size)
+  return app
+}
 
 const isLoc = (value: unknown): value is Loc => typeof value === 'object' && value !== null && 'expected' in value && 'getByRole' in value
 

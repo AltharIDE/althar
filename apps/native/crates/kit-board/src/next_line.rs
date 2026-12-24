@@ -393,6 +393,8 @@ struct Grip {
     opening: Option<Opening>,
 }
 
+impl althar_kit::primitives::Presses for Grip {}
+
 impl Opener for Grip {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         self.opening = Some(opening);

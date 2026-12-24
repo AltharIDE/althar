@@ -1113,6 +1113,7 @@ impl<'a> Face<'a> {
                 folders: 6,
             },
         )
+        .label(self.task.title.clone())
         .actions(actions);
         for (at, one) in self.open.iter().enumerate() {
             if one.state == ChangeSummaryState::Open
@@ -1708,6 +1709,7 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         side = side.child(
             quiet(format!("{said} ")).inline(
                 LinkButton::new(id_of("earlier", &one.url), t.open_on(host))
+                    .link(true)
                     .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)),
             ),
         );

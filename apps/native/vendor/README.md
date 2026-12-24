@@ -755,6 +755,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 175. **A keyboard with no keymap ends no app on Wayland** (`gpui_platform_linux`). A compositor may give a keyboard with no
     keymap, as one a program makes until it presses something, and its modifiers and keys unwrapped one. They are passed
     by, and a keymap that can't be read leaves the one before.
+176. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
+    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
 177. **What a picture may do is what it is in a browser** (`gpui`). An SVG drawn as a picture shows the pictures written in it
     alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
     says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
