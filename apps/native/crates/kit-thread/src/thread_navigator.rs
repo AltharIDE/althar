@@ -494,8 +494,6 @@ impl IntoEl for ThreadNavigator {
                 current: self.active.as_ref() == Some(&stop.id),
                 pointed: (pointed.contains(&at), widened(at, &pointed)),
             };
-            #[cfg(test)]
-            window_tests::drawn(&t.jump((at + 1) as f64, &stop.prompt), from.ready);
             let (id, kept) = (id.clone(), kept.clone());
             let (handles, on_go) = (handles.clone(), on_go.clone());
             let key = SharedString::from(format!("kept-{}", stop.id));
