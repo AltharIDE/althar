@@ -1,0 +1,56 @@
+name: native-generated
+
+# What the native app keeps in the repository and generates from what it shares with the Electron app (its tokens, styles, words,
+# contract, store's vectors, news and dates) is what the generators would write now. After merge alone: until the native app
+# ships, no pull request that doesn't touch apps/native waits for it, so nobody at work on the Electron app is stopped by a
+# file they never saw. A red run names each stale file's generator and the command that mends it. native.yml's `verify` has the
+# same check on a pull request that touches apps/native.
+#
+# A workflow of its own: a pass of native.yml on a commit is what release.yml takes for the native app's suites.
+on:
+  push:
+    branches: [main]
+    # What the generators open, by a trace of them (apps/native/scripts/generated.ts): the styles' follow the window's imports.
+    paths:
+      - 'apps/native/**'
+      - 'apps/desktop/src/**'
+      - 'apps/desktop/package.json'
+      - 'apps/site/src/**'
+      - 'packages/client-store/src/**'
+      - 'packages/contracts/**'
+      - 'packages/ui/src/**'
+      - 'packages/ui/tests/tokens.test.ts'
+      - 'packages/words/src/**'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/native-generated.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # The newest merge's answer is the one that stands.
+  group: native-generated-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  generated:
+    name: Native, what is generated
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      # Its binary too, whose own `Intl` the dates are read from, and what it is linked to.
+      - uses: ./.github/actions/electron
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+      - run: bun run generated:check
+        working-directory: apps/native
