@@ -129,9 +129,10 @@ fn show_selected(path: &Path) -> io::Result<()> {
 }
 
 /// How long Explorer's window takes to be there to select a file in. Windows 11's (24H2) opens it with nothing selected,
-/// however it is asked, and selects the file once it is asked again.
+/// however it is asked, and selects the file once it is asked again: 100 ms after was
+/// enough on a runner each time.
 #[cfg(windows)]
-const SELECTS: std::time::Duration = std::time::Duration::from_millis(600);
+const SELECTS: std::time::Duration = std::time::Duration::from_millis(400);
 
 #[cfg(windows)]
 fn selected_by_the_shell(path: &Path, again: std::time::Duration) -> io::Result<()> {
@@ -431,41 +432,6 @@ mod tests {
                 said.lines()
                     .any(|line| line.starts_with("chosen ") && line.ends_with(name)),
                 "{said}"
-            );
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    #[ignore = "opens windows of Explorer on the screen"]
-    fn how_soon_again() {
-        let root = tempfile::tempdir().unwrap();
-        for ms in [
-            0, 100, 200, 300, 450, 600, 800, 1000, 0, 100, 200, 300, 450, 600,
-        ] {
-            let folder = root.path().join(format!("{ms}-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&folder).unwrap();
-            std::fs::write(folder.join("a.txt"), "a").unwrap();
-            let file = folder.join("b.txt");
-            std::fs::write(&file, "b").unwrap();
-            let began = std::time::Instant::now();
-            std::thread::spawn(move || {
-                selected_by_the_shell(&file, std::time::Duration::from_millis(ms))
-            })
-            .join()
-            .unwrap()
-            .unwrap();
-            let took = began.elapsed();
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            let ask = "@((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { @($_.Document.SelectedItems() | ForEach-Object { $_.Path }) }) -join ' '";
-            let asked = Command::new("powershell")
-                .args(["-NoProfile", "-Command", ask])
-                .output()
-                .unwrap();
-            println!(
-                "AGAIN {ms} ms: {} in {took:?}",
-                String::from_utf8_lossy(&asked.stdout)
-                    .contains(&*folder.file_name().unwrap().to_string_lossy())
             );
         }
     }
