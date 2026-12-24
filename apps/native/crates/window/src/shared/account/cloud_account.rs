@@ -860,7 +860,7 @@ impl CloudAccountModel {
             rows: self
                 .ways
                 .data()
-                .map(|ways| way_rows(&ways, Timestamp::now())),
+                .map(|ways| way_rows(&ways, althar_kit::clock::now())),
             failed: self.ways.failed().map(|failed| failed.words()),
             said: self.held.get().ways_said.clone(),
         }
@@ -872,7 +872,7 @@ impl CloudAccountModel {
             rows: self
                 .places
                 .data()
-                .map(|places| place_rows(&places, Timestamp::now())),
+                .map(|places| place_rows(&places, althar_kit::clock::now())),
             failed: self.places.failed().map(|failed| failed.words()),
             said: self.held.get().places_said.clone(),
         }

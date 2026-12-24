@@ -183,7 +183,7 @@ impl ElsewhereModel {
     }
 
     pub fn tiles(&self) -> Vec<Tile> {
-        self.tiles_at(Timestamp::now())
+        self.tiles_at(althar_kit::clock::now())
     }
 
     pub fn tiles_at(&self, now: Timestamp) -> Vec<Tile> {

@@ -12,7 +12,6 @@ use gpui_kit::{
     App, ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, WeakFocusHandle,
     Window,
 };
-use jiff::Timestamp;
 
 use super::entries::{Borrowed, settings_sections};
 use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
@@ -84,7 +83,7 @@ impl FinderOverlay {
                 usage_key: mod_key("U"),
                 dictate_key: shortcut(),
             },
-            now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
+            now: Rc::new(|| althar_kit::clock::now().as_millisecond() as f64),
             ranker: Ranker::Apart,
             drafts: Drafts::of(&saved, &scope),
         };

@@ -19,7 +19,6 @@ use althar_contract::{
 use althar_store::store::{Edit, Press as StorePress, Shown};
 use althar_store::wire::{KeptObject, ObjectKind};
 use futures_lite::future::{BoxedLocal, FutureExt, zip};
-use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -712,7 +711,7 @@ impl AsidesModel {
                 text: said.clone(),
                 ..Message::default()
             },
-            &Timestamp::now().to_string(),
+            &althar_kit::clock::now().to_string(),
         );
         let title = aside_title(&words);
         self.0.pane.update(|pane| {

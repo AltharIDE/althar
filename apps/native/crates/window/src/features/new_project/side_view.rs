@@ -409,7 +409,7 @@ impl Side<'_> {
     fn there(&self) -> El {
         let t = &words().app.projects.new_project_view;
         let (there, name) = (self.model.there(), &self.model.place().name);
-        let now = jiff::Timestamp::now();
+        let now = althar_kit::clock::now();
         let said = t.on_home(name);
         let none = match there.failed {
             true => t.look_failed(name),
