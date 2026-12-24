@@ -10,7 +10,7 @@ import { beeps } from './driver/beeps'
 import { asAnApp, film, isInFront, pressMark, pressNotice, pressOnScreen } from './driver/besideApp'
 import { type App, appKind, expect, launch } from './driver/driver'
 import { launchElectron } from './driver/electron'
-import { callOffBox, onScreen, openFolder, systemBox } from './driver/fileManager'
+import { callOffBox, onScreen, openFolder, pictureScreen, systemBox } from './driver/fileManager'
 import { openFirstProject, startTask, toFirstProject } from './driver/flows'
 
 /*
@@ -99,6 +99,8 @@ test('Althar launches on the screen, and its first button takes the screen’s o
     if (at === null) throw new Error('The button is nowhere')
     await pressOnScreen(onScreen(app, [at.x + at.width / 2, at.y + at.height / 2]))
     await expect.poll(() => systemBox(app)).not.toBe('')
+    // Come to rest: one still sliding out of a Mac's window hears no key.
+    pictureScreen('test-results/real-launch-box.png')
     callOffBox(app)
     await expect.poll(() => systemBox(app)).toBe('')
     await expect(choose).toBeVisible()
