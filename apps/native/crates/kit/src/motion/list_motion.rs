@@ -331,11 +331,11 @@ impl State {
                 self.entering.insert(key.clone(), (now, number));
             }
         }
+        let pop = pop_of(self);
         for (key, _) in &went {
             self.journeys.remove(*key);
             self.entering.remove(*key);
         }
-        let pop = pop_of(self);
         if went.len() <= FRESH {
             for (key, list) in &went {
                 let (Some(stood), Some(copy)) = (self.stood.get(*key), self.copies.get(*key))
@@ -430,25 +430,21 @@ impl State {
                 journey = None;
                 let travel = update.travelled.contains(key);
                 let from = was.shown;
-                // As the web measures how large it is drawn: against its size in whole px, and as small as one still
-                // growing in is. It is slid by as much more as it is smaller, and one on its way read as laid out that
-                // much nearer to where it shows.
-                let drawn = |size: Pixels| match f32::from(size) {
-                    size if size >= 1. => was.enter.scale * size / size.round(),
-                    _ => was.enter.scale,
-                };
-                let small = point(drawn(laid.size.width), drawn(laid.size.height));
-                let gone = from.origin - was.laid.origin;
-                let nearer = point(gone.x * (1. - small.x), gone.y * (1. - small.y));
-                let to = Bounds::new(laid.origin + nearer, laid.size);
                 let goes = !(travel && seen)
                     && !self.reduced
-                    && moved_from(from, to)
-                    && !resized(from, to)
-                    && !(offscreen(from, viewport) && offscreen(to, viewport));
+                    && moved_from(from, laid)
+                    && !resized(from, laid)
+                    && !(offscreen(from, viewport) && offscreen(laid, viewport));
                 if goes {
-                    let by = from.origin - to.origin;
-                    let by = point(by.x / small.x, by.y / small.y);
+                    // Against its size in whole px, as the web measures how large it is drawn (`offsetWidth`).
+                    let whole = |by: Pixels, size: Pixels| match f32::from(size) {
+                        size if size >= 1. => by * (size.round() / size),
+                        _ => by,
+                    };
+                    let by = point(
+                        whole(from.origin.x - laid.origin.x, laid.size.width),
+                        whole(from.origin.y - laid.origin.y, laid.size.height),
+                    );
                     let far = f32::from(by.x).hypot(f32::from(by.y));
                     if self
                         .furthest
@@ -868,7 +864,7 @@ impl Element for ItemElement {
         let behind = (self.backdrop).filter(|_| journey.is_some_and(|it| it.by_at(now).is_some()));
         window.with_element_offset(whole, |window| {
             Moved::painted(scale, rest, origin, window, |window| {
-                crate::observe::gliding(offset, scale, behind, || child.prepaint(window, cx))
+                crate::observe::sliding(offset, scale, behind, || child.prepaint(window, cx))
             })
         });
         self.child = Some(child);
@@ -1296,6 +1292,15 @@ mod tests {
         assert_eq!(drawn.copy("b"), Some((0., 20.)));
         drawn.after(50);
         assert_eq!(drawn.copy("b"), None);
+    }
+
+    #[test]
+    fn fades_an_item_gone_as_it_came_in_from_where_it_showed() {
+        let mut drawn = board(lanes(&[&["a"]]), false);
+        drawn.set(|it| it.lanes = lanes(&[&["a", "b"]]));
+        assert_eq!(drawn.at("b"), (0., 26.));
+        drawn.set(|it| it.lanes = lanes(&[&["a"]]));
+        assert_eq!(drawn.copy("b"), Some((0., 26.)));
     }
 
     #[test]

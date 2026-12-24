@@ -323,3 +323,38 @@ fn on_a_pc_a_distro_that_can_be_a_workspace_is_the_way_chosen_until_the_person_c
     assert_eq!(set_up.len(), 1);
     assert!(set_up[0].is_wsl() && set_up[0].name() == "Ubuntu");
 }
+
+#[test]
+fn a_press_that_changes_the_page_turns_it_and_says_from_which() {
+    let host = Rc::new(Host::default());
+    let (_on, connect) = form(&host, true);
+    assert_eq!(connect.turned(), None);
+    let intro = connect.page();
+    connect.submit();
+    assert_eq!(connect.turned(), Some((1, intro)));
+    // The way already chosen turns nothing; another does.
+    connect.choose_route(Method::Ssh);
+    assert_eq!(connect.turned(), Some((1, intro)));
+    let setup = connect.page();
+    connect.submit();
+    assert_eq!(connect.view(), View::Form);
+    // One turn, though it changes the method too.
+    assert_eq!(connect.turned(), Some((2, setup)));
+    let ssh = connect.page();
+    connect.choose_method(Method::Pair);
+    assert_eq!(connect.turned(), Some((3, ssh)));
+    // Read as the page before, only while that is drawn again.
+    let was = connect.as_on(ssh, || (connect.view(), connect.method()));
+    assert_eq!(was, (View::Form, Method::Ssh));
+    assert_eq!(connect.method(), Method::Pair);
+}
+
+#[test]
+fn wsl_offered_by_itself_turns_nothing() {
+    let host = Rc::new(Host {
+        distros: Some(vec![]),
+        ..Host::default()
+    });
+    let (_on, connect) = form(&host, false);
+    assert_eq!(connect.turned(), None);
+}

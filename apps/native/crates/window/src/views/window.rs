@@ -28,9 +28,9 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FontWeight, HeldStates,
-    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent,
-    ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FocusHandle, FontWeight,
+    HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    KeystrokeEvent, ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
     px,
 };
@@ -155,6 +155,14 @@ impl Screen {
         }
     }
 
+    /// Whether the window may show it: ready, or, as the launch's `first` screen, what is read before the agents are asked about.
+    fn opens(&self, first: bool, cx: &App) -> bool {
+        match self {
+            Screen::Board(board) if first => board.read(cx).opens(cx),
+            _ => self.ready(cx),
+        }
+    }
+
     fn set_shown(&self, shown: bool, cx: &mut App) {
         match self {
             Screen::Home(home) => home.update(cx, |home, cx| home.set_shown(shown, cx)),
@@ -238,6 +246,10 @@ pub struct WindowView {
     news: Rc<News>,
     /// The first screen, while this computer has no project yet, and over the one made on its way until it opens it.
     start: Option<(Entity<StartScreen>, Subscription)>,
+    /// Where the page under the bar starts, which Tab can go on from, and whether it is to: the welcome's Open went
+    /// with the welcome.
+    page_start: FocusHandle,
+    into_page: bool,
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
     /// them.
     coordinators: HashMap<String, Coordinators>,
@@ -295,7 +307,7 @@ pub struct WindowView {
     /// Why the window couldn't go to a workspace from it.
     workspaces_problem: Option<String>,
     started: Instant,
-    /// Once the first screen shows as itself: what the window says then, once.
+    /// Once the first screen is up: what the window says then, once.
     first_screen: Option<Then>,
     /// The open tabs of its own workspace, kept warm.
     warm: Option<Warm>,
@@ -373,6 +385,8 @@ impl WindowView {
             host,
             news,
             start: None,
+            page_start: cx.focus_handle(),
+            into_page: false,
             coordinators: HashMap::new(),
             bar_ends: HashMap::new(),
             finders: HashMap::new(),
@@ -425,7 +439,7 @@ impl WindowView {
         window
     }
 
-    /// What to do once the first screen shows as itself.
+    /// What to do once the first screen is up: as itself, or its outline while it is read.
     pub fn on_first_screen(&mut self, then: impl FnOnce(&mut App) + 'static) {
         self.first_screen = Some(Box::new(then));
     }
@@ -552,6 +566,7 @@ impl WindowView {
         };
         let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
+        let first = self.navigator.shown().is_none();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
@@ -560,7 +575,7 @@ impl WindowView {
                 }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
-                screen.ready(cx)
+                screen.opens(first, cx)
             }
             None => false,
         };
@@ -1140,6 +1155,9 @@ impl WindowView {
         self.begin_elsewhere(cx);
         if let Some((start, _)) = &self.start {
             if start.read(cx).ended() {
+                if start.read(cx).opened() {
+                    self.into_page = true;
+                }
                 self.start = None;
                 cx.notify();
             }
@@ -1251,7 +1269,8 @@ impl WindowView {
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
-        let ready = self.asked_screen().is_some_and(|screen| screen.ready(cx));
+        let first = self.navigator.shown().is_none();
+        let ready = (self.asked_screen()).is_some_and(|screen| screen.opens(first, cx));
         let now = self.now(cx);
         let shows = self.navigator.look(now, ready);
         if shows != self.shows {
@@ -1270,19 +1289,21 @@ impl WindowView {
                 let _ = this.update(cx, |this, cx| this.look(cx));
             })
         });
+        self.first_screen(cx);
     }
 
     fn first_screen(&mut self, cx: &mut Context<WindowView>) {
-        if self.first_screen.is_none() || self.navigator.opening() {
+        if self.first_screen.is_none() {
             return;
         }
-        let shown = self
-            .navigator
-            .shown()
-            .and_then(|key| self.screens.get(key))
-            .is_some_and(|screen| screen.ready(cx))
-            || self.starting().is_some();
-        if shown && let Some(then) = self.first_screen.take() {
+        // One opening has its screen from once its workspace is open: nothing is read, and nothing held, before then.
+        let screen = match self.navigator.opening() {
+            true => self.asked_screen(),
+            false => (self.navigator.shown()).and_then(|key| self.screens.get(key)),
+        };
+        let up = screen.is_some_and(|screen| self.shows.is_up(screen.opens(true, cx)))
+            || !self.navigator.opening() && self.starting().is_some();
+        if up && let Some(then) = self.first_screen.take() {
             cx.defer(then);
         }
     }
@@ -1369,8 +1390,9 @@ impl WindowView {
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
                 let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                let away = self.name_of(&place.workspace);
                 Screen::Thread(cx.new(|cx| {
-                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
+                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx).away(away)
                 }))
             }
             At::Settings { section, .. } => {
@@ -2098,6 +2120,16 @@ impl WindowView {
         Some(Launch::new("launch").ready(ready).quick(comes_back))
     }
 
+    /// Where the page starts, under the bar: nothing to see or to reach, but where Tab goes on from once what was
+    /// pressed on the welcome has gone, as a browser goes on from where it was. It is let go once a frame has had it.
+    fn page_start(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> Div {
+        if std::mem::take(&mut self.into_page) {
+            window.focus(&self.page_start, cx);
+            window.on_next_frame(|window, cx| window.blur(cx));
+        }
+        div().absolute().size_0().track_focus(&self.page_start)
+    }
+
     /// All the window shows.
     fn page(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> Stateful<Div> {
         #[cfg(feature = "test-hooks")]
@@ -2259,6 +2291,7 @@ impl WindowView {
                         .test_support(),
                 )
             })
+            .child(self.page_start(window, cx))
             .child(div().flex_1().min_h_0().child(body))
             // Over the window, out of its flow: the box and its scrim take no room among the screens.
             .children(self.finder_over(&workspace).map(|finder| {

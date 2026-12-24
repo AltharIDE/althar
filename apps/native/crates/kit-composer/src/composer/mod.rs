@@ -1400,6 +1400,12 @@ impl RenderOnce for Composer {
                     .when_some(send_now, |right, send_now| right.child(send_now))
                     .when_some(self.meter, |right, meter| right.element(meter))
                     .when_some(on.on_add_files.clone(), |right, add| {
+                        // What is picked is read from its paths.
+                        let took: althar_kit::files::picker::Took =
+                            Rc::new(move |paths, window, cx| {
+                                read_paths(paths, AddedBy::Pick, add.clone(), window, cx)
+                            });
+                        let input = althar_kit::files::picker::file_input(took.clone(), window);
                         right
                             .element(
                                 IconButton::new(
@@ -1408,37 +1414,18 @@ impl RenderOnce for Composer {
                                     t.add_files.clone(),
                                 )
                                 .on_click(move |_, window, cx| {
-                                    // The system's picker, as the web's file input opens it; what is picked is read
-                                    // from its paths.
+                                    // The system's picker, as the web's file input opens it.
                                     let picked = althar_kit::files::picker::pick_files(cx);
-                                    let add = add.clone();
+                                    let took = took.clone();
                                     window
                                         .spawn(cx, async move |cx| {
                                             let paths = picked.await;
-                                            if !paths.is_empty() {
-                                                cx.update(|window, cx| {
-                                                    read_paths(
-                                                        paths,
-                                                        AddedBy::Pick,
-                                                        add,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                })
-                                                .ok();
-                                            }
+                                            cx.update(|window, cx| took(paths, window, cx)).ok();
                                         })
                                         .detach();
                                 }),
                             )
-                            // The web's file input, which the button opens and nobody sees.
-                            .child(
-                                El::new()
-                                    .tag("input")
-                                    .attr("type", "file")
-                                    .attr("data-opened-by", t.add_files.clone())
-                                    .style("display", "none"),
-                            )
+                            .child(input)
                     })
                     .when_some(recording, |right, recording| right.child(recording))
                     .when_some(mic, |right, mic| right.element(mic))

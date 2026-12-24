@@ -150,10 +150,10 @@ struct Recorder {
     /// a transition eases them through the colours between, where a state that changes at once (a box ticked)
     /// paints the new ones in one frame.
     inks: HashMap<Key, (Inks, Option<Duration>, bool)>,
-    /// The nodes the last frame drew, and those drawn before it that it didn't.
-    here: HashSet<u64>,
-    gone: HashSet<u64>,
-    /// How many nodes went and came again.
+    /// What the last frame drew, and what was drawn before it that it didn't.
+    here: HashSet<Key>,
+    gone: HashSet<Key>,
+    /// How many things went and came again.
     again: u64,
     /// The items drawn on as they leave their list ([`Recorder::left`]).
     leaving: HashSet<Key>,
@@ -223,10 +223,7 @@ impl Recorder {
             }
         }
         // One of a list that has come to its place since: the web's list puts back what it set of its style as it ends.
-        // What loops for ever comes to none.
-        let away = |row: &Row| {
-            row.looped.is_none() && row.moves.is_some_and(|moves| moves.shift != [0.; 4])
-        };
+        let away = |row: &Row| row.moves.is_some_and(|moves| moves.slides);
         let landed = self.samples.last().is_some_and(|(_, last)| {
             read.iter()
                 .any(|(key, row)| last.get(key).is_some_and(away) && !away(row))
@@ -293,42 +290,6 @@ impl Recorder {
         }
     }
 
-    /// What was sampled of `was` is one's that went, by the part it stands for: what is drawn as it from here is another.
-    fn went(&mut self, was: &Key, name: &'static str) {
-        self.again += 1;
-        let mut hasher = DefaultHasher::new();
-        ("again", self.again).hash(&mut hasher);
-        let went = Key::Part(hasher.finish());
-        for (_, read) in &mut self.samples {
-            if let Some(row) = read.remove(was) {
-                read.insert(went.clone(), row);
-            }
-        }
-        for key in &mut self.seen {
-            if key == was {
-                *key = went.clone();
-            }
-        }
-        for parent in self.parents.values_mut() {
-            if parent == was {
-                *parent = went.clone();
-            }
-        }
-        if let Some(parent) = self.parents.get(was).cloned() {
-            self.parents.insert(went.clone(), parent);
-        }
-        fn hand_on<V>(all: &mut HashMap<Key, V>, was: &Key, went: &Key) {
-            if let Some(value) = all.remove(was) {
-                all.insert(went.clone(), value);
-            }
-        }
-        hand_on(&mut self.steps, was, &went);
-        hand_on(&mut self.runs, was, &went);
-        hand_on(&mut self.places, was, &went);
-        hand_on(&mut self.inks, was, &went);
-        self.names.insert(went, name);
-    }
-
     /// Whether a part was last drawn somewhere in a node.
     fn within(&self, part: &Key, node: &Key) -> bool {
         std::iter::successors(self.parents.get(part), |above| self.parents.get(above))
@@ -336,38 +297,63 @@ impl Recorder {
             .any(|above| above == node)
     }
 
-    /// A node that went and is drawn again (a menu closed and opened once more) is another, as the web's element made
+    /// A node or a part that went and is drawn again (a menu closed and opened once more) is another, as the web's element made
     /// anew is: what was sampled of it before is the one's that went, by the part it stands for.
     fn come_again(&mut self, published: &Published) {
-        let now: HashSet<u64> = published.nodes.iter().map(|node| node.id).collect();
-        for id in &now {
-            if !self.gone.remove(id) {
+        let nodes = published.nodes.iter().map(|node| Key::Node(node.id));
+        // In the order they are drawn, so what is numbered is numbered the same each time.
+        let drawn: Vec<Key> = nodes.chain(part_keys(published)).collect();
+        let now: HashSet<Key> = drawn.iter().cloned().collect();
+        for was in drawn {
+            if !self.gone.remove(&was) {
                 continue;
             }
-            let was = Key::Node(*id);
-            // The parts drawn in it went with it, and are others too (a pill's pieces, once its card has shut).
-            let held: Vec<Key> = (self.seen.iter())
-                .filter(|key| matches!(key, Key::Part(_)) && self.within(key, &was))
-                .cloned()
-                .collect();
-            let alias = (self.samples.iter())
-                .find_map(|(_, read)| read.get(&was).and_then(|row| row.alias));
-            match alias {
-                Some(name) => self.went(&was, name),
+            let named = match &was {
+                Key::Node(_) => (self.samples.iter())
+                    .find_map(|(_, read)| read.get(&was).and_then(|row| row.alias)),
+                Key::Part(_) => self.names.get(&was).copied(),
+            };
+            let Some(name) = named else {
                 // Nothing the web would name: what holds it went with it, and says so.
-                None => {
-                    for (_, read) in &mut self.samples {
-                        read.remove(&was);
-                    }
+                for (_, read) in &mut self.samples {
+                    read.remove(&was);
+                }
+                continue;
+            };
+            self.again += 1;
+            let mut hasher = DefaultHasher::new();
+            ("again", self.again).hash(&mut hasher);
+            let went = Key::Part(hasher.finish());
+            for (_, read) in &mut self.samples {
+                if let Some(row) = read.remove(&was) {
+                    read.insert(went.clone(), row);
                 }
             }
-            for part in held {
-                if let Some(name) = self.names.get(&part).copied() {
-                    self.went(&part, name);
+            for key in &mut self.seen {
+                if *key == was {
+                    *key = went.clone();
                 }
             }
+            for parent in self.parents.values_mut() {
+                if *parent == was {
+                    *parent = went.clone();
+                }
+            }
+            if let Some(parent) = self.parents.get(&was).cloned() {
+                self.parents.insert(went.clone(), parent);
+            }
+            fn hand_on<V>(all: &mut HashMap<Key, V>, was: &Key, went: &Key) {
+                if let Some(value) = all.remove(was) {
+                    all.insert(went.clone(), value);
+                }
+            }
+            hand_on(&mut self.steps, &was, &went);
+            hand_on(&mut self.runs, &was, &went);
+            hand_on(&mut self.places, &was, &went);
+            hand_on(&mut self.inks, &was, &went);
+            self.names.insert(went, name);
         }
-        let went: Vec<u64> = self.here.difference(&now).copied().collect();
+        let went: Vec<Key> = self.here.difference(&now).cloned().collect();
         self.gone.extend(went);
         self.here = now;
     }
@@ -532,7 +518,9 @@ fn part_keys(published: &Published) -> Vec<Key> {
         (above, own).hash(&mut hasher);
         Key::Part(hasher.finish())
     }
-    let mut within: HashMap<(Option<Key>, &str), usize> = HashMap::new();
+    /// A part's name, and its own id where it has one.
+    type Named<'a> = (&'a str, Option<u64>);
+    let mut within: HashMap<(Option<Key>, Named), usize> = HashMap::new();
     let mut placed: HashMap<(u64, &str), usize> = HashMap::new();
     let mut keys: Vec<Key> = Vec::with_capacity(published.parts.len());
     for part in &published.parts {
@@ -548,11 +536,13 @@ fn part_keys(published: &Published) -> Vec<Key> {
             (Some(own), above) => kept(above, own),
             // Several of one name in one element are told apart by their order there: the first is it alone.
             (None, above @ Some(Key::Part(_))) => {
-                let beside = within.entry((above.clone(), part.name)).or_default();
+                // By its own id too, where it has one: another put in its place is another.
+                let named = (part.name, part.own);
+                let beside = within.entry((above.clone(), named)).or_default();
                 *beside += 1;
                 match *beside {
-                    1 => kept(above, part.name),
-                    nth => kept(above, (part.name, nth)),
+                    1 => kept(above, named),
+                    nth => kept(above, (named, nth)),
                 }
             }
             // One a component names is told from another of its name by the ids it is drawn under.
@@ -679,6 +669,11 @@ impl Host for Sampled<'_, '_> {
 
     fn next_frame(&self) -> Duration {
         frame_from(self.recorder.now, true) - self.recorder.now
+    }
+
+    /// Drawn after a step, the page is the next frame's: what came with the step, or was fading in, is that far on.
+    fn draw_now(&mut self) -> Result<()> {
+        self.tree.apply(&Op::Frame).map(drop)
     }
 }
 

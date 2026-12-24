@@ -133,7 +133,18 @@ impl<H: Host> Driver<'_, H> {
                 }
                 Ok(())
             }
-            Action::Upload { target, files } => self.upload(target, files),
+            // What the system's dialog answers once files are picked in it: the input is on the page, not drawn.
+            Action::Upload {
+                target,
+                files: given,
+            } => {
+                self.one(target)?;
+                let paths = files(given).map_err(|error| Stop::Play(format!("{error:#}")))?;
+                if !self.op(Op::GiveFiles(paths))?.propagated {
+                    return fails("the page has no file input that takes them");
+                }
+                self.after_action()
+            }
             Action::Focus(target) => {
                 let element = self.one(target)?;
                 self.focus(&element)
@@ -1010,25 +1021,6 @@ impl<H: Host> Driver<'_, H> {
                 "native can't fire {other}: no input a person makes is that event alone"
             )),
         }
-    }
-
-    /// Files given to a file input, as a person gives them: the button it says opens it (`data-opened-by`), which opens
-    /// the system's dialog, is pressed, and the dialog answers these.
-    fn upload(&mut self, target: &Target, given: &Value) -> Run<()> {
-        let element = self.one(target)?;
-        let Some(opener) = self.attribute(&element, "data-opened-by")? else {
-            return fails("the file input doesn't say which button opens it");
-        };
-        let page = self.page()?;
-        let button = (page.nodes.iter())
-            .find(|node| node.role == Some("button") && node.name == opener)
-            .map(|node| node.id);
-        let Some(button) = button else {
-            return fails(format!("no button “{opener}” opens the file input"));
-        };
-        let paths = files(given).map_err(|error| Stop::Play(format!("{error:#}")))?;
-        self.op(Op::Picks(paths))?;
-        self.press(&Element::Node(button), 1)
     }
 
     /// Files dragged over the element from outside the window, and dropped, or taken away.

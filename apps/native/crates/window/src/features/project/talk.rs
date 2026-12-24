@@ -371,6 +371,11 @@ impl TalkModel {
         self.models.known()
     }
 
+    /// The agents the person turned off as a whole: none of them is ever asked to be signed in to.
+    pub fn agents_off(&self) -> std::collections::BTreeSet<String> {
+        self.models.agents_off()
+    }
+
     pub fn names(&self) -> ModelNames {
         let (models, status) = (self.models.known(), self.status.data());
         ModelNames::new(

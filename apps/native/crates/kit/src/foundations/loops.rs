@@ -6,8 +6,6 @@
 //! held asks for no frames, so the window can settle.
 
 use std::{
-    cell::RefCell,
-    rc::{Rc, Weak},
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, ElementId, EntityId, Window, WindowId};
+use gpui_kit::{App, ElementId, EntityId, Window};
 
 static HELD: AtomicBool = AtomicBool::new(false);
 static SAMPLED: AtomicBool = AtomicBool::new(false);
@@ -62,45 +60,13 @@ pub fn held() -> bool {
     HELD.load(Ordering::Relaxed)
 }
 
-/// How often what moves steps where the processor draws it with Althar's light in view, which fills much of the window with
-/// soft pictures over each other.
-pub(super) const LIT: Duration = Duration::from_millis(90);
-
 static SOFTWARE: OnceLock<bool> = OnceLock::new();
-
-thread_local! {
-    /// The windows whose light drifts, for as long as it does ([`lit`]).
-    static LIGHTS: RefCell<Vec<(WindowId, Weak<()>)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Says that a light drifts in `window`, for as long as what it gives is held.
-pub(super) fn lit(window: &Window) -> Rc<()> {
-    let light = Rc::new(());
-    let id = window.window_handle().window_id();
-    LIGHTS.with_borrow_mut(|lights| {
-        lights.retain(|(_, light)| light.strong_count() > 0);
-        lights.push((id, Rc::downgrade(&light)));
-    });
-    light
-}
-
-fn is_lit(window: &Window) -> bool {
-    let id = window.window_handle().window_id();
-    LIGHTS.with_borrow(|lights| {
-        (lights.iter()).any(|(on, light)| *on == id && light.strong_count() > 0)
-    })
-}
 
 /// The least time between two frames of what the scene moves alone ([`super::looped`]): 30 a second, less what they come
 /// early by, which its slow drifts and small wheels need no more than; 9 where the processor draws them, as each frame then
-/// draws the window whole, some 25 ms of it, or twice that with Althar's light in view: what moves there steps as the light
-/// does ([`LIT`]), as a frame for it alone would draw the light again.
+/// draws the window whole, some 25 ms of it, or twice that with Althar's light in view.
 pub fn pace(window: &Window) -> Duration {
-    match (software(window), is_lit(window)) {
-        (true, true) => LIT,
-        (true, false) => Duration::from_millis(110),
-        (false, _) => Duration::from_millis(28),
-    }
+    Duration::from_millis(if software(window) { 110 } else { 28 })
 }
 
 /// How long words that come in wait for those after them, once some are shown: none with a graphics card; where the
@@ -170,24 +136,4 @@ pub(super) fn first(id: impl Into<ElementId>, window: &mut Window, cx: &mut App)
 pub fn phase(id: impl Into<ElementId>, round: Duration, window: &mut Window, cx: &mut App) -> f32 {
     let ran = running(id, window, cx);
     (ran.as_secs_f64() / round.as_secs_f64()).fract() as f32
-}
-
-#[cfg(test)]
-mod lights {
-    use super::{is_lit, lit};
-    use crate::primitives::harness::{app, open};
-    use gpui_kit::{IntoElement as _, div};
-
-    #[test]
-    fn a_window_is_lit_for_as_long_as_its_light_drifts() {
-        let mut app = app();
-        let cx = open(&mut app, |_, _| div().into_any_element());
-        cx.update(|window, _| {
-            assert!(!is_lit(window));
-            let light = lit(window);
-            assert!(is_lit(window));
-            drop(light);
-            assert!(!is_lit(window));
-        });
-    }
 }

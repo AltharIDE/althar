@@ -356,7 +356,10 @@ impl RenderOnce for Diagram {
                 cx.notify();
             });
         };
-        let mut corner = el(&STYLES, "copy").tag("span").element(switch);
+        let mut corner = el(&STYLES, "copy")
+            .tag("span")
+            .id(child("corner"))
+            .element(switch);
         if !as_source {
             let kept = kept.clone();
             let bigger = ActionButton::icon_only(child("bigger"), IconName::Expand, t.bigger)

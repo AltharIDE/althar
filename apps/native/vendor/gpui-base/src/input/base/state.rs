@@ -9534,7 +9534,7 @@ mod tests {
         assert!(scrolled(&mut cx) < px(0.), "typed past its end");
         cx.update(|window, cx| input.update(cx, |state, cx| state.on_blur(window, cx)));
         cx.update(|window, cx| {
-            window.blur();
+            window.blur(cx);
             window.draw(cx).clear(cx);
         });
         assert_eq!(scrolled(&mut cx), px(0.));

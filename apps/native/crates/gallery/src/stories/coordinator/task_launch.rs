@@ -32,6 +32,8 @@ struct Kept {
     toward: Option<SharedString>,
     preset: Option<SharedString>,
     runs_on: Option<SharedString>,
+    /// How much later the harness read `Date.now()` as it rendered the choice.
+    later: i64,
     held: Option<bool>,
 }
 
@@ -52,8 +54,7 @@ fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         data.preset = now.preset.clone();
     }
     if let (Some(value), Some(runs_on)) = (&now.runs_on, &mut data.runs_on) {
-        // The harness reads `Date.now()` again as it renders the choice, a moment after the card's clock last did.
-        data.starts_at = data.starts_at.map(|at| at + 1);
+        data.starts_at = data.starts_at.map(|at| at + now.later);
         runs_on.value = value.clone();
         // `WorkerTaken`: back on this Mac, there is nothing wrong and it can start.
         if value.as_ref() == "workspace" {
@@ -129,7 +130,11 @@ fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     {
         let placed = kept.clone();
         launch = launch.on_runs_on_change(move |next, window, cx| {
-            placed.update(cx, |kept, _| kept.runs_on = Some(next));
+            placed.update(cx, |kept, _| {
+                kept.runs_on = Some(next);
+                // It is a moment after the card's clock last did, but on the motion clock, which stands still meanwhile.
+                kept.later = i64::from(althar_kit::foundations::loops::held());
+            });
             window.refresh();
         });
     }

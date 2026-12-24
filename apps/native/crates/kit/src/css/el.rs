@@ -1323,6 +1323,7 @@ impl Look {
             ran: self.ran,
             sized: false,
             plays: false,
+            slides: false,
         }
     }
 
@@ -3758,6 +3759,7 @@ impl Build {
                     ("padding-bottom".into(), padding(2)),
                     ("padding-left".into(), padding(3)),
                     ("overflow".into(), overflow.into()),
+                    ("opacity".into(), format!("{}", look.opacity).into()),
                     ("overflow-x".into(), word(across).into()),
                     ("overflow-y".into(), word(down).into()),
                     (
@@ -3801,7 +3803,13 @@ impl Build {
                 })),
                 focus: None,
                 hears: hears(&css),
-                child: component(dress),
+                // Its states forced are the control's it draws too.
+                child: match part.kept().map(crate::forced::on) {
+                    Some(forced) if crate::observe::READS && forced.any() => {
+                        crate::forced::stood(forced, component(dress))
+                    }
+                    _ => component(dress),
+                },
             }
             .into_any_element(),
             (Host::Stateful(host), followed, _) => {
@@ -4103,6 +4111,14 @@ fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
     Some(crate::observe::intern(
         own.attr("role").unwrap_or(&own.tag).to_string(),
     ))
+}
+
+/// `child` at `level` (`z-index`) among what is around it, for an element the engine doesn't draw itself: as levels
+/// go here, twice the CSS's.
+pub fn stacked(child: impl IntoElement, level: i32) -> AnyElement {
+    let child = child.into_any_element();
+    let level = level * 2;
+    Stacked { child, level }.into_any_element()
 }
 
 /// `child`, a stacking context at `level` (`z-index`) among what is around it.

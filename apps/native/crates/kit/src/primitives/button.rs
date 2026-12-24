@@ -322,6 +322,7 @@ impl Slottable for Button {
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.props.disabled |= crate::control::fieldset_disabled(cx);
         let id = self.id.clone();
         let mut slot = std::mem::take(&mut self.slot);
         let has_popup = slot.popup.or(self.has_popup);
