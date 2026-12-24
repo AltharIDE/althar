@@ -284,7 +284,7 @@ fn stop_of(
         .jump((at + 1) as f64, &stop.prompt)
         .into();
     #[cfg(test)]
-    window_tests::drawn(&name, *ready);
+    window_tests::drawn(&name, ready);
     let focus = handles[at].clone();
     let on_key: OnKey = {
         let handles = handles.clone();
