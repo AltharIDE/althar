@@ -3570,6 +3570,13 @@ fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_
         .collect()
 }
 
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    ASKED.take();
+    SAID.take();
+    SHAPE.take();
+}
+
 #[cfg(test)]
 mod tests {
     //! The fixtures in `tests/inline/fixtures.json`, set here and held to what Chromium made of the same HTML in the

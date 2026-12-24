@@ -727,6 +727,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
     path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
     launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
+167. **An app goes on after a panic in its own code** (`gpui`, and the three platforms' main-thread tasks). A panic
+    unwound through the platform's loop and ended the process. An app that says so (`App::carry_on_after_panics`) goes on:
+    what an update hands out is put back as the panic passes, and it ends the window's update, the effect, the listener, the
+    task or the platform's call it was in. A window that was being drawn is given up, and closes once the app was told. A
+    panic while another unwinds, a stack overflow and an abort end the process still.
 
 ### What the patches don't do yet
 

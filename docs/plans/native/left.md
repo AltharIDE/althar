@@ -31,7 +31,6 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 Found on 24 December by reading Electron's main process, its preload and the runtime's parent against the shell.
 
-- A failure in the app's own code on the window's thread closes Althar without a word, and its crash report rarely gets out first. [shell]
 - Dictation hears the microphone as it is: no noise suppression, echo cancellation or levelling. [talk]
 - On Linux without PulseAudio's or PipeWire's library, dictation can't record, where Chromium went on to ALSA. [platforms]
 - On Linux with no desktop portal there is no file picker, which is said, where Electron drew its own. [platforms]
