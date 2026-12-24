@@ -507,6 +507,8 @@ fn main() {
         // Opened by the system at login, Althar starts in the background with no window: the runtime and its
         // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
         if background {
+            // An agent may ask for a picture of a page meanwhile, and the runtime says once which ports no canvas may reach.
+            shell.set_up_windows(cx);
             shell.services.launch().first_screen();
             let held = shell.links.borrow_mut().windows_open();
             for does in held {
@@ -590,8 +592,8 @@ fn main() {
         if let Some(launches) = launches {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
-                while let Ok(arguments) = launches.recv().await {
-                    cx.update(|cx| shell.launched_again(arguments, cx));
+                while let Ok(launched) = launches.recv().await {
+                    cx.update(|cx| shell.launched_again(launched.heard(), cx));
                 }
             })
             .detach();

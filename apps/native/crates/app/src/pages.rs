@@ -138,6 +138,13 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
+        let old = installer(&data);
+        std::thread::spawn(move || {
+            althar_web::frames::sweep();
+            if let Some(installer) = old {
+                installer.sweep();
+            }
+        });
         let beside = overlay().map(|overlay| Beside::new(web.clone(), overlay));
         if let Some(beside) = &beside {
             beside.on_change(Arc::new(|owner: &str, page| {
@@ -1365,7 +1372,7 @@ pub(crate) async fn save_as(
         return Some(into.join(name));
     }
     let asked = cx.update(|cx| cx.prompt_for_new_file(folder, Some(name), kind));
-    asked.await.ok().and_then(Result::ok).flatten()
+    althar_kit::files::picker::answered(asked.await.ok(), cx)
 }
 
 /// Asks the person where a download goes, and makes it there: what was saved, or nothing where they called it off.

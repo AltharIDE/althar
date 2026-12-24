@@ -3,100 +3,231 @@
 //! forward, and exits before it starts a runtime of its own. A lock is the system's: the first's ends with its process
 //! however it ends, so one left by a crash never keeps the next out.
 //!
+//! The first says it heard only once its window's thread has: one that has hung says nothing, and is ended by the launch
+//! that waited for it, which opens in its place, as Chromium does. Opening Althar again is then the way out of it.
+//!
 //! On Unix the first listens on a socket in the folder. Windows' std has no Unix socket, so there the first listens on
 //! a loopback port it writes in the folder with a secret of its own, which a second launch must say first (held by this
 //! file's test on CI's Windows): the folder is the person's own, so only they can read the secret.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{self, BufRead, BufReader, Read as _, Seek as _, Write};
+#[cfg(windows)]
+use std::net::{Ipv4Addr, TcpListener as Listener, TcpStream as Stream};
 #[cfg(unix)]
-use std::os::fd::AsRawFd;
-#[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
-use std::time::Duration;
+use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-/// How long a second launch waits for the first to hear it.
-const HEARD_WITHIN: Duration = Duration::from_secs(5);
+/// How long either waits for the other's words, and a second launch for a first that is only starting to listen.
+const SAID_WITHIN: Duration = Duration::from_secs(5);
+/// How long the first's window may take to answer before it is taken to have hung: longer than its runtime has to stop
+/// as it quits.
+const HUNG_AFTER: Duration = Duration::from_secs(25);
 /// The longest path a Unix socket's address holds.
 #[cfg(unix)]
 const MOST_SOCKET_PATH: usize = 100;
 
+/// A launch after the first.
+pub struct Launched {
+    pub arguments: Vec<String>,
+    heard: async_channel::Sender<()>,
+}
+
+impl Launched {
+    /// Says it was heard, from the window's thread: until then the launch waits.
+    pub fn heard(self) -> Vec<String> {
+        let _ = self.heard.try_send(());
+        self.arguments
+    }
+}
+
 /// Which launch this is.
 pub enum Claimed {
-    /// The first: each later launch's arguments come on this, in turn.
-    First(async_channel::Receiver<Vec<String>>),
+    /// The first: each later launch comes on this, in turn.
+    First(async_channel::Receiver<Launched>),
     /// Another holds the profile, and has its arguments.
     Second,
 }
 
 /// Claims the profile whose window keeps its things in `folder`, or hands `arguments` to the launch that holds it.
-#[cfg(unix)]
 pub fn claim(folder: &Path, arguments: &[String]) -> io::Result<Claimed> {
+    claim_within(folder, arguments, HUNG_AFTER, &end)
+}
+
+/// [`claim`], with how long the first has to answer and what ends it, by its process's number, where it doesn't.
+fn claim_within(
+    folder: &Path,
+    arguments: &[String],
+    hung_after: Duration,
+    end: &dyn Fn(u32) -> io::Result<()>,
+) -> io::Result<Claimed> {
     std::fs::create_dir_all(folder)?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(folder.join("instance.lock"))?;
-    // SAFETY: flock(2) on a descriptor this function owns.
-    let locked = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    let address = socket_path(folder);
-    if !locked {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::EWOULDBLOCK) {
-            return Err(error);
+    let (began, mut ended) = (Instant::now(), None);
+    loop {
+        let mut lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(folder.join("instance.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => return first(folder, lock).map(Claimed::First),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(error),
         }
-        hand_over(&address, arguments)?;
-        return Ok(Claimed::Second);
+        match hand_over(folder, arguments, hung_after) {
+            Ok(true) => return Ok(Claimed::Second),
+            // It took the arguments, and its window never said so. It holds the lock still, so the number is its own.
+            Ok(false) if ended.is_none() => {
+                let mut said = String::new();
+                // Windows keeps what is locked from being read, so it is written beside it.
+                let read = match cfg!(windows) {
+                    true => std::fs::read_to_string(folder.join("instance.pid")),
+                    false => lock.read_to_string(&mut said).map(|_| said),
+                };
+                let first: u32 = read?.trim().parse().map_err(io::Error::other)?;
+                end(first)?;
+                ended = Some(Instant::now());
+            }
+            Ok(false) => return Err(io::Error::other("the Althar already open has hung")),
+            // It is starting this moment and doesn't listen yet, or is only just gone.
+            Err(_) if ended.unwrap_or(began).elapsed() < SAID_WITHIN => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error),
+        }
     }
-    // Held: what a launch before this one left is gone.
-    let _ = std::fs::remove_file(&address);
-    let listener = UnixListener::bind(&address)?;
-    let (heard, arguments) = async_channel::unbounded();
+}
+
+/// Ends a process that has hung.
+fn end(process: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let process = libc::pid_t::try_from(process).map_err(io::Error::other)?;
+        // SAFETY: kill(2) on the process that holds this profile's lock.
+        match process > 1 && unsafe { libc::kill(process, libc::SIGKILL) } == 0 {
+            true => Ok(()),
+            false => Err(io::Error::last_os_error()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        let done = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &process.to_string()])
+            .creation_flags(NO_WINDOW)
+            .status()?;
+        match done.success() {
+            true => Ok(()),
+            false => Err(io::Error::other("the Althar already open can't be ended")),
+        }
+    }
+}
+
+/// Listens for later launches, for as long as this process runs.
+fn first(folder: &Path, mut lock: File) -> io::Result<async_channel::Receiver<Launched>> {
+    let process = std::process::id().to_string();
+    if cfg!(windows) {
+        std::fs::write(folder.join("instance.pid"), &process)?;
+    } else {
+        lock.set_len(0)?;
+        lock.rewind()?;
+        lock.write_all(process.as_bytes())?;
+    }
+    #[cfg(unix)]
+    let (listener, secret) = {
+        let address = socket_path(folder);
+        // Held: what a launch before this one left is gone.
+        let _ = std::fs::remove_file(&address);
+        (Listener::bind(&address)?, String::new())
+    };
+    #[cfg(windows)]
+    let (listener, secret) = {
+        let listener = Listener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let secret = uuid_like();
+        std::fs::write(
+            folder.join("instance.port"),
+            format!("{} {secret}\n", listener.local_addr()?.port()),
+        )?;
+        (listener, secret)
+    };
+    let (launched, launches) = async_channel::unbounded();
     std::thread::Builder::new()
         .name("althar-instance".into())
         .spawn(move || {
             // The lock is held for as long as the process runs.
             let _lock = lock;
             for stream in listener.incoming().flatten() {
-                if let Some(said) = read_arguments(&stream) {
-                    let _ = (&stream).write_all(b"heard\n");
-                    if heard.send_blocking(said).is_err() {
-                        break;
-                    }
-                }
+                let (launched, secret) = (launched.clone(), secret.clone());
+                // Each on a thread of its own: one waits for the window, and the next may be the one that ends it.
+                let _ = std::thread::Builder::new()
+                    .name("althar-launched".into())
+                    .spawn(move || {
+                        let Some(arguments) = read_arguments(&stream, &secret) else {
+                            return;
+                        };
+                        let (heard, hears) = async_channel::bounded(1);
+                        if launched
+                            .send_blocking(Launched { arguments, heard })
+                            .is_ok()
+                            && hears.recv_blocking().is_ok()
+                        {
+                            let _ = (&stream).write_all(b"heard\n");
+                        }
+                    });
             }
         })?;
-    Ok(Claimed::First(arguments))
+    Ok(launches)
 }
 
-/// Gives the launch that holds the profile this one's arguments, and waits for it to say it heard them.
-#[cfg(unix)]
-fn hand_over(address: &Path, arguments: &[String]) -> io::Result<()> {
-    let mut stream = UnixStream::connect(address)?;
-    stream.set_read_timeout(Some(HEARD_WITHIN))?;
-    let mut line = serde_json::to_string(arguments)?;
-    line.push('\n');
+fn read_arguments(stream: &Stream, secret: &str) -> Option<Vec<String>> {
+    stream.set_read_timeout(Some(SAID_WITHIN)).ok()?;
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    if line.trim() != secret {
+        return None;
+    }
+    line.clear();
+    reader.read_line(&mut line).ok()?;
+    serde_json::from_str(&line).ok()
+}
+
+/// Gives the launch that holds the profile this one's arguments: whether its window said it heard them in time.
+fn hand_over(folder: &Path, arguments: &[String], within: Duration) -> io::Result<bool> {
+    #[cfg(unix)]
+    let (mut stream, secret) = (Stream::connect(socket_path(folder))?, "");
+    #[cfg(windows)]
+    let said = std::fs::read_to_string(folder.join("instance.port"))?;
+    #[cfg(windows)]
+    let (mut stream, secret) = {
+        let (port, secret) = (said.trim().split_once(' '))
+            .ok_or_else(|| io::Error::other("the Althar already open left no address"))?;
+        let port: u16 = port.parse().map_err(io::Error::other)?;
+        (Stream::connect((Ipv4Addr::LOCALHOST, port))?, secret)
+    };
+    stream.set_read_timeout(Some(within))?;
+    let line = format!("{secret}\n{}\n", serde_json::to_string(arguments)?);
     stream.write_all(line.as_bytes())?;
     let mut answer = String::new();
-    BufReader::new(&stream).read_line(&mut answer)?;
-    if answer.trim() == "heard" {
-        Ok(())
-    } else {
-        Err(io::Error::other(
+    match BufReader::new(&stream).read_line(&mut answer) {
+        Ok(_) if answer.trim() == "heard" => Ok(true),
+        // It went before it answered, as one quitting does.
+        Ok(_) => Err(io::Error::other(
             "the Althar already open didn't hear this launch",
-        ))
+        )),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
     }
-}
-
-#[cfg(unix)]
-fn read_arguments(stream: &UnixStream) -> Option<Vec<String>> {
-    stream.set_read_timeout(Some(HEARD_WITHIN)).ok()?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
-    serde_json::from_str(&line).ok()
 }
 
 /// Where the first launch listens: in the window's folder, or, where that path is too long for a socket's address, in
@@ -113,79 +244,6 @@ fn socket_path(folder: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("althar-{:016x}.sock", hasher.finish()))
 }
 
-/// Windows: the lock is std's (`LockFileEx`), and the first listens on a loopback port, written with its secret in
-/// `instance.port` as `port secret`.
-#[cfg(windows)]
-pub fn claim(folder: &Path, arguments: &[String]) -> io::Result<Claimed> {
-    use std::net::{Ipv4Addr, TcpListener, TcpStream};
-    std::fs::create_dir_all(folder)?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(folder.join("instance.lock"))?;
-    let address = folder.join("instance.port");
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => {
-            let said = std::fs::read_to_string(&address)?;
-            let (port, secret) = said
-                .trim()
-                .split_once(' ')
-                .ok_or_else(|| io::Error::other("the Althar already open left no address"))?;
-            let port: u16 = port.parse().map_err(io::Error::other)?;
-            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
-            stream.set_read_timeout(Some(HEARD_WITHIN))?;
-            let mut line = format!("{secret}\n{}", serde_json::to_string(arguments)?);
-            line.push('\n');
-            stream.write_all(line.as_bytes())?;
-            let mut answer = String::new();
-            BufReader::new(&stream).read_line(&mut answer)?;
-            return if answer.trim() == "heard" {
-                Ok(Claimed::Second)
-            } else {
-                Err(io::Error::other(
-                    "the Althar already open didn't hear this launch",
-                ))
-            };
-        }
-        Err(std::fs::TryLockError::Error(error)) => return Err(error),
-    }
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let secret = uuid_like();
-    std::fs::write(
-        &address,
-        format!("{} {secret}\n", listener.local_addr()?.port()),
-    )?;
-    let (heard, arguments) = async_channel::unbounded();
-    std::thread::Builder::new()
-        .name("althar-instance".into())
-        .spawn(move || {
-            let _lock = lock;
-            for stream in listener.incoming().flatten() {
-                let _ = stream.set_read_timeout(Some(HEARD_WITHIN));
-                let mut reader = BufReader::new(&stream);
-                let mut said = String::new();
-                if reader.read_line(&mut said).is_err() || said.trim() != secret {
-                    continue;
-                }
-                let mut line = String::new();
-                let Some(said) = reader
-                    .read_line(&mut line)
-                    .ok()
-                    .and_then(|_| serde_json::from_str::<Vec<String>>(&line).ok())
-                else {
-                    continue;
-                };
-                let _ = (&stream).write_all(b"heard\n");
-                if heard.send_blocking(said).is_err() {
-                    break;
-                }
-            }
-        })?;
-    Ok(Claimed::First(arguments))
-}
-
 /// A secret no other launch can guess: what the system's hasher is seeded with, twice, and the time.
 #[cfg(windows)]
 fn uuid_like() -> String {
@@ -197,9 +255,6 @@ fn uuid_like() -> String {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    use std::path::PathBuf;
-
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
@@ -212,17 +267,51 @@ mod tests {
     #[test]
     fn a_second_launch_hands_its_arguments_to_the_first() {
         let folder = folder("second");
-        let Claimed::First(heard) = claim(&folder, &[]).expect("claimed") else {
+        let Claimed::First(launches) = claim(&folder, &[]).expect("claimed") else {
             panic!("the first launch holds it");
         };
+        let window = std::thread::spawn(move || launches.recv_blocking().expect("told").heard());
         // A second launch in this process: flock(2), and Windows' LockFileEx, lock a file opened again apart, as
         // another process's would.
         let second = claim(&folder, &["althar://threads/thr_1".to_owned()]).expect("handed over");
         assert!(matches!(second, Claimed::Second));
-        assert_eq!(
-            heard.recv_blocking().expect("heard"),
-            ["althar://threads/thr_1"]
-        );
+        assert_eq!(window.join().unwrap(), ["althar://threads/thr_1"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn one_whose_window_never_answers_is_ended_by_the_launch_that_waited() {
+        let folder = folder("hung");
+        let Claimed::First(launches) = claim(&folder, &[]).expect("claimed") else {
+            panic!("the first launch holds it");
+        };
+        let ended = std::cell::Cell::new(None);
+        let end = |process| {
+            ended.set(Some(process));
+            Err(io::Error::other("this test's own process"))
+        };
+        let within = Duration::from_millis(200);
+        assert!(claim_within(&folder, &[], within, &end).is_err());
+        assert_eq!(ended.get(), Some(std::process::id()));
+        drop(launches);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_launch_waits_for_a_first_that_holds_the_profile_and_doesnt_listen_yet() {
+        let folder = folder("starting");
+        std::fs::create_dir_all(&folder).unwrap();
+        let lock = File::create(folder.join("instance.lock")).unwrap();
+        lock.lock().unwrap();
+        let there = folder.clone();
+        let starting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let launches = first(&there, lock).unwrap();
+            launches.recv_blocking().unwrap().heard()
+        });
+        let second = claim(&folder, &["one".to_owned()]).expect("handed over");
+        assert!(matches!(second, Claimed::Second));
+        assert_eq!(starting.join().unwrap(), ["one"]);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
