@@ -660,6 +660,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C, and those that embed, override and isolate) the room of a space, so a paragraph of Hebrew that begins
     with one stood 3.6 px in from its edge. That room is taken back from what follows, and the mark takes no letter spacing.
+    The spaces that end a line read from its right hang before 0, though the line's width counts them: it starts at 0 with them.
 148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
     so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
@@ -743,7 +744,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
     nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
     alone, as Chromium does.
-172. **What a picture may do is what it is in a browser** (`gpui`). An SVG drawn as a picture shows the pictures written in it
+173. **A picture copied on Wayland is offered as one** (`gpui_platform_linux`). Whatever was copied was offered to other
+    programs as words alone, so a picture, which has none, pasted as nothing.
+174. **A screen on Wayland is as large as it is under a fractional scale** (`gpui_platform_linux`). A display's bounds were
+    its pixels over its whole-number scale, which 1.25 is rounded up from: they are asked of the compositor (xdg-output).
+175. **A keyboard with no keymap ends nothing on Wayland** (`gpui_platform_linux`). Its modifiers were read by a keymap
+    there may be none of, as after a virtual keyboard's that has said none, and the app ended there.
+177. **What a picture may do is what it is in a browser** (`gpui`). An SVG drawn as a picture shows the pictures written in it
     alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
     says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
     its header's word, which ended the app. An SVG packed with gzip is unpacked only where what it makes can be held.

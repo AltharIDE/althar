@@ -613,6 +613,113 @@ pub fn on_battery(supplies: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// What a notification server is asked to show.
+    type Asked = (
+        String,
+        u32,
+        String,
+        String,
+        String,
+        Vec<String>,
+        HashMap<String, OwnedVariant>,
+        i32,
+    );
+
+    /// On a session bus of its own, whose notification server it is, as the portal's own test is its portal.
+    #[test]
+    #[ignore = "needs a session bus of its own, whose notification server it is"]
+    fn without_the_portal_shows_one_and_hears_a_click_with_the_token_it_came_with() {
+        let (say, said) = mpsc::channel();
+        let desktop = zbus::block_on(async {
+            let bus = Connection::session().await.unwrap();
+            bus.request_name(NOTIFICATIONS).await.unwrap();
+            bus
+        });
+        let mut calls = MessageStream::from(&desktop);
+        let server = desktop.clone();
+        // Clicked only once Althar knows it by the server's number.
+        let (click, clicks) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            zbus::block_on(async {
+                while let Some(Ok(call)) = calls.next().await {
+                    let header = call.header();
+                    let member = header.member().map(|name| name.to_string());
+                    match member.as_deref() {
+                        Some("GetCapabilities") => {
+                            let can = vec!["actions", "body", "body-markup"];
+                            server.reply(&header, &can).await.unwrap();
+                        }
+                        Some("Notify") => {
+                            let body = call.body();
+                            let (app, _, _, title, text, actions, hints, _) =
+                                body.deserialize::<Asked>().unwrap();
+                            let entry = String::try_from(hints["desktop-entry"].clone()).unwrap();
+                            say.send([app, title, text, actions[0].clone(), entry])
+                                .unwrap();
+                            server.reply(&header, &7u32).await.unwrap();
+                            clicks.recv().unwrap();
+                            let signal = |member: &'static str, with: &'static str| {
+                                let server = server.clone();
+                                async move {
+                                    server
+                                        .emit_signal(
+                                            None::<&str>,
+                                            NOTIFICATIONS_PATH,
+                                            NOTIFICATIONS,
+                                            member,
+                                            &(7u32, with),
+                                        )
+                                        .await
+                                        .unwrap();
+                                }
+                            };
+                            signal("ActivationToken", "token-7").await;
+                            signal("ActionInvoked", "default").await;
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        });
+        let (tell, events) = mpsc::channel();
+        let (ask, asked) = mpsc::channel();
+        thread::spawn(move || {
+            serve(
+                asked,
+                Arc::new(move |event| {
+                    // The token is there before the click is heard: the window comes forward by it.
+                    let token = match event {
+                        NoticeEvent::Clicked(_) => crate::activation::take(),
+                        _ => None,
+                    };
+                    let _ = tell.send((format!("{event:?}"), token));
+                }),
+            );
+        });
+        let notice = Notice {
+            title: "Kestrel".into(),
+            body: "Refunds <needs> you".into(),
+            sound: Sound::Silent,
+        };
+        ask.send(Command::Show(4, notice)).unwrap();
+        let within = std::time::Duration::from_secs(10);
+        assert_eq!(
+            said.recv_timeout(within).unwrap(),
+            [
+                APP,
+                "Kestrel",
+                "Refunds &lt;needs&gt; you",
+                "default",
+                crate::desktop_id()
+            ]
+        );
+        let next = || events.recv_timeout(within).unwrap();
+        assert_eq!(next(), ("Shown(4)".into(), None));
+        click.send(()).unwrap();
+        assert_eq!(next(), ("Clicked(4)".into(), Some("token-7".into())));
+        zbus::block_on(desktop.release_name(NOTIFICATIONS)).unwrap();
+    }
+
     fn supply(root: &Path, name: &str, files: &[(&str, &str)]) {
         let folder = root.join(name);
         std::fs::create_dir_all(&folder).unwrap();

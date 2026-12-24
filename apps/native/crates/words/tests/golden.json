@@ -7550,6 +7550,7 @@
 ["main.processes.computer.sessionChanged","text","The graphical session changed."],
 ["main.processes.computer.layoutChanged","text","The screen layout changed."],
 ["main.processes.computer.stoppedByYou","text","Computer access stopped by you."],
+["main.processes.computer.stopKey","text","Stop computer use"],
 ["main.processes.computer.opening","fn",null],
 ["main.processes.computer.opened","fn",null],
 ["main.processes.computer.observed","fn",null],
