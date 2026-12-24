@@ -52,6 +52,14 @@ export const LongWords: Story = {
   },
 }
 
+/** Named in Arabic, its note in Hebrew: each reads from its right. */
+export const FromTheRight: Story = {
+  args: { title: 'شاشات المتجر v2', note: 'לקטות המסך, והסימן החדש.' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle('شاشات المتجر v2')).toHaveAttribute('dir', 'auto')
+  },
+}
+
 /** Its chat at work on the next version: the latest still shows, the caption says what is coming. */
 export const DrawingNext: Story = {
   args: { version: 2, drawing: true },
