@@ -495,7 +495,8 @@ fn close_button(
         .size(IconButtonSize::Small)
         .tooltip_shut(dragging);
     // A `States` cell's forced focus is the keyboard's: `.close:focus-visible` and `.tab:has(.close:focus-visible)`.
-    let forced_focus = button.forced().focus_visible;
+    let known: gpui_kit::ElementId = (id.clone(), "close").into();
+    let forced_focus = (button.forced().or(forced::on_control(&known))).focus_visible;
     if let Some(on_click) = on_click {
         // Over the tab's own button, which it doesn't also press.
         button = button.on_click(move |_, window, cx| {
@@ -522,6 +523,7 @@ fn close_button(
     // is placed, its size, and that it shows only on the tab pointed at or where the keyboard has it.
     el(&STYLES, "close")
         .tag("button")
+        .id(known)
         .state(State::Focus, reached || forced_focus)
         .state(State::FocusVisible, reached || forced_focus)
         .styling(Classed {
@@ -745,7 +747,7 @@ impl RenderOnce for ProjectTabs {
                 button = button.child(yours);
             }
             let (over, hears) = pointed(&li_id, window, cx);
-            let forced_li = forced::take(Kind::new("li"));
+            let forced_li = forced::take(Kind::new("li")).or(forced::on_control(&li_id));
             let mut li = el(&STYLES, "tab home")
                 .tag("li")
                 .id(li_id.clone())
@@ -838,7 +840,7 @@ impl RenderOnce for ProjectTabs {
                 button = button.child(yours("yours news", tab_id("althar-news")));
             }
             let (over, hears) = pointed(&tab_id("althar"), window, cx);
-            let forced_li = forced::take(Kind::new("li"));
+            let forced_li = forced::take(Kind::new("li")).or(forced::on_control(&tab_id("althar")));
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id("althar"))
@@ -1021,7 +1023,9 @@ impl RenderOnce for ProjectTabs {
             if let Some(yours) = dot(tab.yours, tab_id(&format!("yours-{}", tab.id))) {
                 button = button.child(yours);
             }
-            let (over, hears) = pointed(&tab_id(&format!("tab-{}", tab.id)), window, cx);
+            let li_id = tab_id(&format!("tab-{}", tab.id));
+            let (over, hears) = pointed(&li_id, window, cx);
+            let forced_li = tab_forces[at].or(forced::on_control(&li_id));
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id(&format!("tab-{}", tab.id)))
@@ -1070,7 +1074,7 @@ impl RenderOnce for ProjectTabs {
                 tab_id(&format!("close-{}", tab.id)),
                 t.close(&tab.name).into(),
                 close,
-                (tab.yours > 0).then_some(over || tab_forces[at].hover),
+                (tab.yours > 0).then_some(over || forced_li.hover),
                 dragged,
                 window,
                 cx,
@@ -1084,7 +1088,7 @@ impl RenderOnce for ProjectTabs {
             if at == 0 {
                 li = li.element(measure(state.clone(), Edge::First, &kept));
             }
-            tabs = tabs.child(heard_hover(li, over, tab_forces[at]));
+            tabs = tabs.child(heard_hover(li, over, forced_li));
         }
         tabs = tabs.element(measure(state.clone(), Edge::List, &kept));
         if let Some(on_reorder) = self.on_reorder.clone() {
