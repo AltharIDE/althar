@@ -68,6 +68,8 @@ pub struct Story {
     pub defaults: Value,
     /// What its render returns, or null when it renders its component from its args.
     pub render: Value,
+    /// What the stories file's own component renders first, where the story is one with no render of its own.
+    pub renders: Value,
     /// What each decorator returns, the innermost first.
     pub decorators: Vec<Value>,
     pub layout: Layout,
@@ -310,6 +312,7 @@ fn story_of(area: &Rc<str>, story: &Value) -> Result<Story> {
         args: value("args"),
         defaults: value("defaults"),
         render: value("render"),
+        renders: value("renders"),
         decorators: story
             .get("decorators")
             .and_then(Value::array)

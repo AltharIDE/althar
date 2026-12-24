@@ -60,6 +60,8 @@ fn has_function(value: &Data, name: &str) -> bool {
 }
 
 /// How many Tab stops `focus()` walks before it gives up on reaching an element.
+/// How far a wheel goes to be at the top of a thread wherever it was, in px: over any story's.
+const TOP_OF_A_THREAD: f32 = 1e6;
 const STOPS: usize = 200;
 
 /// A scroller moved to show what is pressed in it: how far it was scrolled, and how far it was set to.
@@ -816,8 +818,19 @@ impl<H: Host> Driver<'_, H> {
             }
             return Ok(());
         }
-        // Setting `scrollTop` on what doesn't scroll does nothing on the web either.
         let Element::Node(id) = element else {
+            // A thread drawn in part is scrolled by its list, which says where it is in no box: its very top is as far
+            // up as a wheel takes it.
+            let thread = (targets::dom_of(page, &element)).is_some_and(|at| {
+                page.dom[at]
+                    .classes
+                    .iter()
+                    .any(|class| &**class == "scroll")
+            });
+            if thread && top == Some(0.) {
+                self.wheel(centre, point(px(0.), px(TOP_OF_A_THREAD)))?;
+            }
+            // Setting `scrollTop` on what doesn't scroll does nothing on the web either.
             return Ok(());
         };
         let (was_top, was_left) = self.scrolled.get(&id).copied().unwrap_or_default();
