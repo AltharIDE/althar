@@ -232,7 +232,7 @@ mod plays {
     use gpui_kit::{IntoElement as _, SharedString, VisualTestContext, accesskit};
 
     use super::{NoteForm, NoteFormText};
-    use crate::primitives::harness::{Count, after, app, click, keys, nodes, open};
+    use crate::harness::{Count, after, app, click, keys, nodes, open};
 
     fn named(
         role: accesskit::Role,

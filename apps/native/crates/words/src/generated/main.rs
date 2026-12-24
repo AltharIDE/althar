@@ -110,6 +110,11 @@ pub struct MainAppUpdates {
     pub(crate) ready: fn(&str) -> String,
     pub ready_detail: &'static str,
     pub ready_working: &'static str,
+    /// On a Mac whose account isn't an administrator's: it goes in only by a password, which is asked for only at a restart.
+    pub ready_asks: &'static str,
+    pub ready_asks_working: &'static str,
+    /// Said by the system beside the password it asks for.
+    pub password: &'static str,
     pub restart: &'static str,
     pub later: &'static str,
     pub ok: &'static str,

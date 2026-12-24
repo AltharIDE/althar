@@ -330,7 +330,8 @@ pub enum FromHelper {
         page: PageId,
         cursor: String,
     },
-    /// What is selected in the page now, on Linux, where another program may paste it with the middle button.
+    /// What is selected in the page now, or nothing: on Linux, where another program may paste it with the middle button, and
+    /// on a Mac, whose Edit menu reads it aloud.
     Selected {
         page: PageId,
         text: String,

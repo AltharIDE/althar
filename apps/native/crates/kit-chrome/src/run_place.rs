@@ -117,11 +117,6 @@ impl BranchChoice {
     }
 }
 
-/// `choiceKey`.
-pub fn choice_key(choice: &BranchChoice) -> String {
-    choice.key()
-}
-
 /// What a place is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1365,7 +1360,7 @@ mod tests {
     #[test]
     fn a_choice_becomes_a_place_keyed_as_it_is() {
         let place = place_of(&pr());
-        assert_eq!(place.key, choice_key(&pr()));
+        assert_eq!(place.key, pr().key());
         assert_eq!(
             (place.kind, place.label.as_str(), place.detail.as_deref()),
             (PlaceKind::Pull, "PR #12", Some("Batch payouts"))

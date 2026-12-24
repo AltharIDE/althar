@@ -18,7 +18,7 @@ use crate::acting::{Acting, Around, DIALOG_OPEN, Now, lines, named_in, settled};
 use crate::addresses::{self, FrameKind, refusal_of, sign_in_of, typed_address};
 use crate::agent::{Agent, Answer, Cdp};
 use crate::beside::{Asleep, BLANK, Beside, LOAD, Line, PageMove, Standing, arrived, locked};
-use crate::bridge::{LogKind as AskedLogs, PageCall, PageMoveWord, PageTarget, PageViewport};
+use crate::bridge::{LogKind as AskedLogs, PageCall, PageMoveWord, PageTarget};
 use crate::cookies::{Owner, OwnerKind};
 use crate::devices::Viewport;
 use crate::drive::PACE;
@@ -397,14 +397,7 @@ impl Desked<'_> {
         })
     }
 
-    fn viewing(&self, viewport: PageViewport) -> Done {
-        let viewport = match viewport {
-            PageViewport::Fit => Viewport::Fit,
-            PageViewport::Desktop => Viewport::Desktop,
-            PageViewport::Laptop => Viewport::Laptop,
-            PageViewport::Tablet => Viewport::Tablet,
-            PageViewport::Phone => Viewport::Phone,
-        };
+    fn viewing(&self, viewport: Viewport) -> Done {
         self.busy(|| {
             locked(&self.standing).viewport = viewport;
             self.beside

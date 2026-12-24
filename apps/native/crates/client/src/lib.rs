@@ -21,11 +21,13 @@
 
 pub mod api;
 pub mod calls;
+pub mod code_words;
 pub mod computer;
 pub mod connected;
 pub mod dictation;
 pub mod elsewhere;
 pub mod errors;
+pub mod limits;
 pub mod live;
 pub mod press;
 pub mod pressing;
@@ -37,8 +39,9 @@ pub mod workspaces;
 
 pub use api::{CallPort, Calls, can_call, goal_set_by, sets_goals};
 pub use calls::{Commands, ContractCalls};
+pub use code_words::code_words;
 pub use connected::Connected;
-pub use errors::{Failed, code_words, error_words, refusal_of};
+pub use errors::{Failed, error_words, refusal_of};
 pub use live::{Hearing, LiveLane};
 pub use press::{Press, command_id, new_project_id};
 pub use pressing::{PressOrder, Pressed, Presses};
