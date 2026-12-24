@@ -37,6 +37,7 @@
     "viewer": "vp build --config vite.viewer.config.ts",
     "package": "node scripts/package/package.ts",
     "smoke": "node scripts/package/smoke.ts",
+    "older-linux": "node scripts/package/olderLinux.ts",
     "release-files": "node scripts/package/releaseFiles.ts",
     "move-over": "node scripts/package/moveOver.ts",
     "cut-short": "node scripts/package/cutShort.ts",
