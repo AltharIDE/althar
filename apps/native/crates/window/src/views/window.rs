@@ -1255,6 +1255,7 @@ impl WindowView {
         let shows = self.navigator.look(now, ready);
         if shows != self.shows {
             self.shows = shows;
+            self.first_screen(cx);
             cx.notify();
         }
         if shows == Shows::Screen {
@@ -1271,16 +1272,22 @@ impl WindowView {
         });
     }
 
+    /// Tells the app its first screen is up, once: a screen that has what it shows, or the outline of one opening, as
+    /// Electron's is once it has opened. The runtime holds its checks of the agents until then, which a project's own
+    /// screen waits for.
     fn first_screen(&mut self, cx: &mut Context<WindowView>) {
-        if self.first_screen.is_none() || self.navigator.opening() {
+        if self.first_screen.is_none() {
             return;
         }
-        let shown = self
-            .navigator
-            .shown()
-            .and_then(|key| self.screens.get(key))
-            .is_some_and(|screen| screen.ready(cx))
-            || self.starting().is_some();
+        let shown = match self.navigator.opening() {
+            true => self.shows == Shows::Outline,
+            false => {
+                (self.navigator.shown())
+                    .and_then(|key| self.screens.get(key))
+                    .is_some_and(|screen| screen.ready(cx))
+                    || self.starting().is_some()
+            }
+        };
         if shown && let Some(then) = self.first_screen.take() {
             cx.defer(then);
         }

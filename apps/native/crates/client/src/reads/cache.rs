@@ -210,6 +210,17 @@ struct Watcher {
     follows: bool,
 }
 
+/// How far a read begun for a screen that isn't shown has gone behind the others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Behind {
+    /// Not such a read.
+    #[default]
+    No,
+    /// Not asked yet: it goes at once where its screen shows by then.
+    Next,
+    Asked,
+}
+
 struct Entry {
     fetch: Option<Fetch>,
     data: Option<Rc<dyn Any>>,
@@ -217,6 +228,7 @@ struct Entry {
     read_at: u64,
     failed: Option<Failed>,
     reading: bool,
+    behind: Behind,
     /// Which read is under way: one let go of for a newer answer lands nowhere ([`Reads::read_over`]).
     turn: u64,
     stale: bool,
@@ -246,6 +258,7 @@ impl Entry {
             read_at: 0,
             failed: None,
             reading: false,
+            behind: Behind::No,
             turn: 0,
             stale: false,
             stale_after,
@@ -385,14 +398,10 @@ impl Reads {
             !entry.reading && (entry.data.is_none() || entry.stale || old)
         };
         if wanted {
-            self.read_now(
-                &read.key,
-                if shown {
-                    Lane::Immediate
-                } else {
-                    Lane::Background
-                },
-            );
+            match shown {
+                true => self.read_now(&read.key, Lane::Immediate),
+                false => self.read_behind(&read.key),
+            }
         }
         Watch {
             reads: Rc::downgrade(&self.inner),
@@ -654,22 +663,61 @@ impl Reads {
 
     /// Begins a read of `key`, which nothing is reading.
     fn read_now(&self, key: &ReadKey, lane: Lane) {
+        let Some((fetch, turn)) = self.began(key, Behind::No) else {
+            return;
+        };
+        let read = fetch(&self.inner.calls, lane);
+        self.lands(key, turn, read);
+    }
+
+    /// Begins a read of `key`, which nothing is reading, for a screen that isn't shown: behind the others, but for one
+    /// shown before it is asked, as a screen is that is made to be shown. The runtime holds what is behind until the
+    /// first screen is up, which may be the one waiting for it.
+    fn read_behind(&self, key: &ReadKey) {
+        let Some((fetch, turn)) = self.began(key, Behind::Next) else {
+            return;
+        };
+        let (me, key) = (Rc::downgrade(&self.inner), key.clone());
+        let read = async move {
+            let Some(inner) = me.upgrade() else { return };
+            let lane = match inner.entries.borrow_mut().get_mut(&key) {
+                Some(entry) if entry.turn == turn => match entry.shown() {
+                    true => {
+                        entry.behind = Behind::No;
+                        Lane::Immediate
+                    }
+                    false => {
+                        entry.behind = Behind::Asked;
+                        Lane::Background
+                    }
+                },
+                _ => return,
+            };
+            let reads = Reads { inner };
+            reads.lands(&key, turn, fetch(&reads.inner.calls, lane));
+        };
+        self.inner.runtime.spawn.spawn(read.boxed_local());
+    }
+
+    /// Marks `key` as being read, and says so: how it is read, and which read of it this is.
+    fn began(&self, key: &ReadKey, behind: Behind) -> Option<(Fetch, u64)> {
         let (fetch, turn, following) = {
             let mut entries = self.inner.entries.borrow_mut();
-            let Some(entry) = entries.get_mut(key) else {
-                return;
-            };
-            let Some(fetch) = entry.fetch.clone() else {
-                return;
-            };
+            let entry = entries.get_mut(key)?;
+            let fetch = entry.fetch.clone()?;
             entry.reading = true;
+            entry.behind = behind;
             (fetch, entry.turn, entry.following())
         };
         self.tell(&ReadEvent::Began(key.clone()));
         for told in following {
             told();
         }
-        let read = fetch(&self.inner.calls, lane);
+        Some((fetch, turn))
+    }
+
+    /// Keeps what a read answers once it has.
+    fn lands(&self, key: &ReadKey, turn: u64, read: BoxedLocal<Result<Rc<dyn Any>, Failed>>) {
         let me = Rc::downgrade(&self.inner);
         let key = key.clone();
         self.inner.runtime.spawn.spawn(
@@ -747,7 +795,7 @@ impl Reads {
     }
 
     fn set_shown(&self, key: &ReadKey, id: u64, shown: bool) {
-        let read = {
+        let (read, first) = {
             let mut entries = self.inner.entries.borrow_mut();
             let Some(entry) = entries.get_mut(key) else {
                 return;
@@ -758,10 +806,15 @@ impl Reads {
             let was = watcher.shown;
             watcher.shown = shown;
             // Shown again: what the feed marked meanwhile is read now.
-            shown && !was && entry.stale && !entry.reading && entry.fetch.is_some()
+            let now = shown && !was && entry.fetch.is_some();
+            // Its first read still behind the others: the screen waits for it now, so it is asked again before them.
+            let first = entry.reading && entry.behind == Behind::Asked && entry.data.is_none();
+            (now && entry.stale && !entry.reading, now && first)
         };
         if read {
             self.read_now(key, Lane::Immediate);
+        } else if first {
+            self.read_over(key, Lane::Immediate);
         }
     }
 

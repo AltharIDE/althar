@@ -389,6 +389,41 @@ fn reads_again_at_once_what_shows_and_behind_where_a_press_goes_past_only_what_r
     assert_eq!(bed.lanes("connections"), [Lane::Background]);
 }
 
+/// A screen is made and then told it shows: its first read goes at once all the same, as the runtime holds what is behind
+/// until the first screen is up, which may be this one.
+#[test]
+fn a_screen_shown_once_it_is_made_waits_behind_nothing() {
+    let bed = bed();
+    let thread = bed.plain("thread", &["th1"]);
+    let watch = bed.reads.watch(&thread, false, || {});
+    watch.set_shown(true);
+    bed.rt.run();
+    assert_eq!(bed.lanes("thread:th1"), [Lane::Immediate]);
+
+    // Never shown, behind; and shown while that is still held there, asked again before the others.
+    let lanes: Rc<RefCell<Vec<Lane>>> = Rc::default();
+    let held = Read::new(ReadKey::new("held"), {
+        let lanes = lanes.clone();
+        move |_, lane| {
+            lanes.borrow_mut().push(lane);
+            async move {
+                if lane == Lane::Background {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            }
+            .boxed_local()
+        }
+    });
+    let watch = bed.reads.watch(&held, false, || {});
+    bed.rt.run();
+    assert_eq!(*lanes.borrow(), [Lane::Background]);
+    watch.set_shown(true);
+    bed.rt.run();
+    assert_eq!(*lanes.borrow(), [Lane::Background, Lane::Immediate]);
+    assert!(watch.data().is_some());
+}
+
 #[test]
 fn reads_the_connections_again_when_a_project_changes_which_says_where_its_code_is() {
     let bed = bed();
