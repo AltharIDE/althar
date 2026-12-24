@@ -163,7 +163,7 @@ fn tick(
             true => kept.pointed.push(at),
             false => kept.pointed.retain(|one| *one != at),
         });
-        window.on_next_frame(|window, _| window.refresh());
+        window.request_animation_frame();
     }
     let mut mark = el(&STYLES, "tick").tag("span").attr("aria-hidden", "true");
     if let Some(by) = widened(at, &kept.read(cx).pointed) {
