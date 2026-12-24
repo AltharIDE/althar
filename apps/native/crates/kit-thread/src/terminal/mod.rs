@@ -8,7 +8,7 @@
 
 pub mod exit_shown;
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -18,7 +18,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, IntoElement, RenderOnce, SharedString, Window, prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    SharedString, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
 
 use crate::{part::IntoEl, terminal::exit_shown::ExitShown};
@@ -166,6 +167,9 @@ pub fn tidy_terminal_lines<S: AsRef<str>>(lines: &[S], command: Option<&str>) ->
 
 type IsError = Rc<dyn Fn(&str) -> bool>;
 
+/// Where each line was laid, from the window's top.
+pub(crate) type Tops = Rc<RefCell<Vec<Pixels>>>;
+
 /// What a command printed.
 #[derive(IntoElement)]
 pub struct Terminal {
@@ -182,6 +186,7 @@ pub struct Terminal {
     failure: Option<SharedString>,
     is_error: IsError,
     flush: bool,
+    tops: Option<Tops>,
 }
 
 impl Terminal {
@@ -201,6 +206,7 @@ impl Terminal {
             failure: None,
             is_error: Rc::new(is_terminal_error),
             flush: false,
+            tops: None,
         }
     }
 
@@ -266,6 +272,12 @@ impl Terminal {
     /// Its host frames it already, as a run's console does: the lines alone, without a block of their own.
     pub fn flush(mut self, flush: bool) -> Terminal {
         self.flush = flush;
+        self
+    }
+
+    /// Says where each of its lines is laid, for a host that keeps a reader's place as lines over it go.
+    pub(crate) fn tops(mut self, tops: Tops) -> Terminal {
+        self.tops = Some(tops);
         self
     }
 }
@@ -337,8 +349,24 @@ impl IntoEl for Terminal {
                 out = out.child(shows(l));
             }
         }
-        for l in last {
-            out = out.child(shows(l));
+        for (at, l) in last.iter().enumerate() {
+            let shown = shows(l);
+            out = out.child(match self.tops.clone() {
+                None => shown,
+                Some(tops) => shown
+                    .on(div().id((id.clone(), SharedString::from(format!("line-{at}")))))
+                    .finish(move |line| {
+                        let place = canvas(
+                            move |bounds, _, _| {
+                                if let Some(top) = tops.borrow_mut().get_mut(at) {
+                                    *top = bounds.top();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        );
+                        line.child(place.absolute().inset_0()).into_any_element()
+                    }),
+            });
         }
         if self.live.is_some() {
             out = out.child(
@@ -458,6 +486,30 @@ mod tests {
     fn plain_line_keeps_a_log_of_unended_title_codes_as_text() {
         let line = "\u{1b}]".repeat(50_000);
         assert_eq!(plain_terminal_line(&line), line);
+    }
+
+    #[test]
+    fn reads_errors_by_a_cross_or_the_word() {
+        assert!(is_terminal_error("  ✗ renders the card"));
+        assert!(is_terminal_error("Error: Port 5173 is already in use"));
+        assert!(is_terminal_error("error when starting dev server:"));
+        assert!(is_terminal_error("TS2322 [ERROR] no"));
+        assert!(!is_terminal_error("0 errors"));
+        assert!(!is_terminal_error(
+            "    at Server.onError (file:///a.js:1:1)"
+        ));
+        assert!(!is_terminal_error("9:41:07 AM [vite] hmr update"));
+    }
+
+    #[test]
+    fn takes_escape_codes_off_a_line() {
+        assert_eq!(plain_terminal_line("\u{1b}[32m✓\u{1b}[0m built"), "✓ built");
+        assert_eq!(
+            plain_terminal_line("\u{1b}]8;;http://a\u{7}link\u{1b}]8;;\u{1b}\\"),
+            "link"
+        );
+        assert_eq!(plain_terminal_line("\u{1b}]0;title"), "\u{1b}]0;title");
+        assert_eq!(plain_terminal_line("plain"), "plain");
     }
 
     #[test]

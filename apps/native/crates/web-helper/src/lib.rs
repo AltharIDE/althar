@@ -95,6 +95,15 @@ wrap_app! {
             if std::env::var_os("ALTHAR_WEB_FAKE_MEDIA").is_some() {
                 command_line.append_switch(Some(&CefString::from("use-fake-device-for-media-stream")));
             }
+            // An address of this computer's that Chromium takes for one of the web's, for the test of what a page of the web
+            // reaches here: `127.0.0.1:4000=public`.
+            #[cfg(feature = "test-hooks")]
+            if let Ok(spaces) = std::env::var("ALTHAR_WEB_ADDRESS_SPACES") {
+                command_line.append_switch_with_value(
+                    Some(&CefString::from("ip-address-space-overrides")),
+                    Some(&CefString::from(spaces.as_str())),
+                );
+            }
             // Nor a Linux desktop's keyring, which asks the person to unlock it, and every page waits for the answer:
             // Electron's pages keep their cookies without it.
             #[cfg(target_os = "linux")]

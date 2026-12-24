@@ -1,4 +1,4 @@
-import { setGlobalProxyFromEnv } from 'node:http'
+import * as http from 'node:http'
 
 /** The proxy the native app found in the system's settings, as it says it: each a URL, or none, and the hosts that go direct. */
 interface Said {
@@ -14,16 +14,20 @@ const saidIn = (message: unknown): Said | undefined => {
   return { http: url(http), https: url(https), bypass: typeof bypass === 'string' ? bypass : '' }
 }
 
+/** Node's own way to change its proxy, by name off the module: Node 22, which runs the app from its sources too, has none. */
+const setGlobalProxy = (http as Partial<typeof http>).setGlobalProxyFromEnv
+
 /**
  * Has Node's own network go by the proxy the app says as the system's settings change, as a laptop's do between the office and
  * home: Node reads the one it is started with once. Gives whether a message was that. `follows` is whether Node was started
- * following one, else it goes direct until a proxy is said.
+ * following one, else it goes direct until a proxy is said. A Node that can't change it goes on by the one it was started with.
  */
-export const followProxy = (follows = process.execArgv.includes('--use-env-proxy'), set = setGlobalProxyFromEnv) => {
+export const followProxy = (follows = process.execArgv.includes('--use-env-proxy'), set = setGlobalProxy) => {
   let following = follows
   return (message: unknown): boolean => {
     const said = saidIn(message)
     if (said === undefined) return false
+    if (set === undefined) return true
     if (said.http !== null || said.https !== null) {
       following = true
       set({
