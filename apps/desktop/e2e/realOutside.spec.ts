@@ -82,8 +82,10 @@ test('a report with nowhere to go is saved in Downloads, and shown there chosen'
     await dialog.getByRole('textbox', { name: 'What happened?' }).fill('The project opened, then nothing moved')
     await dialog.getByRole('button', { name: /^Send/ }).click()
     const saved = () => inFileManager().chosen.filter((one) => one.endsWith('.zip'))
-    await expect.poll(() => saved().length).toBe(1)
-    pictureScreen('test-results/real-outside-report.png')
+    await expect
+      .poll(() => saved().length)
+      .toBe(1)
+      .finally(() => pictureScreen('test-results/real-outside-report.png'))
     const [at = ''] = saved()
     expect(basename(dirname(at))).toBe('Downloads')
     expect(readFileSync(at).subarray(0, 2).toString()).toBe('PK')
