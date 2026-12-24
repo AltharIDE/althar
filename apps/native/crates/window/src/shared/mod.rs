@@ -1,8 +1,5 @@
-//! The renderer's `shared/`: what several screens stand on, by area, each a folder as the renderer's
-//! (`apps/desktop/src/renderer/shared/<area>`). A view model here is GPUI-free (`crate::model`); what draws it is in
-//! `crate::views`.
-//!
-//! Each area is behind its porter's switch until it compiles, passes clippy and its tests (PORTING.md).
+//! What several screens stand on, a folder for each area. A view model here is GPUI-free (`crate::model`); what draws it
+//! is beside it, in a `view.rs` or `*_view.rs` behind the `views` feature.
 
 pub mod account;
 pub mod calls;

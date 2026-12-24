@@ -1,6 +1,6 @@
 You own the native window's screens where things are set up: `apps/native/crates/window`, features start (the welcome), newProject, settings, accounts, connections, projectSettings, repositories, computers, workspaces, elsewhere. window-rooms has rules, automations, runs, team and the browser; window-edges has quick settings, usage, updates, update, report, news, phones, quit, feature flags, the foot and the cloud account. Your branch is `claude/native-p3-window-settings`. The other window session, `claude/native-p3-window-work`, has the task, project, board and home screens; agree on `navigation`, `state` and `data` by keeping changes there small and pushed early.
 
-`docs/plans/native/renderer.md` is the inventory of the web window (section 2 says every screen, key, menu and overlay); `crates/window/PORTING.md` says how a screen is ported. The kit's components are being finished by others: use them as they are, and report what is missing.
+`docs/plans/native/renderer.md` is the inventory of the web window (section 2 says every screen, key, menu and overlay); `ARCHITECTURE.md` says how a screen is ported. The kit's components are being finished by others: use them as they are, and report what is missing.
 
 **Queue:**
 1. The welcome (`/`): every end-to-end spec starts there, so nothing can be verified before it works. Do it first, push it at once and tell the lead.
@@ -11,7 +11,7 @@ You own the native window's screens where things are set up: `apps/native/crates
 6. Every press shows its result at once (the plan and AGENTS.md say how).
 **Verify** with the shared end-to-end driver: `apps/desktop/e2e/*.spec.ts` run against the native app (see `docs/plans/native.md` and `apps/desktop/e2e/driver`). Take the specs of your screens one at a time and make them pass; keep a list of which pass in your reports. Don't change a spec to suit the native app without telling the lead why.
 
-**What this is.** Althar's desktop app is being rewritten from Electron to Rust on GPUI, under `apps/native`, with complete parity: the look, the motion, the words, the keys, the accessibility tree. Read, by ranges and only what you need: `docs/plans/native.md` (the plan), `apps/native/crates/kit/PORTING.md` (kit) or `apps/native/crates/window/PORTING.md` (window), `apps/native/conformance/README.md` (how a story is compared). `AGENTS.md` at the root applies.
+**What this is.** Althar's desktop app is being rewritten from Electron to Rust on GPUI, under `apps/native`, with complete parity: the look, the motion, the words, the keys, the accessibility tree. Read, by ranges and only what you need: `docs/plans/native.md` (the plan), `apps/native/crates/kit/PORTING.md` (kit) or `apps/native/ARCHITECTURE.md` (window), `apps/native/conformance/README.md` (how a story is compared). `AGENTS.md` at the root applies.
 
 **Start.**
 1. `git fetch origin claude/busy-bardeen-0ie3jc && git checkout -B claude/native-p3-window-settings FETCH_HEAD`. That is the shared branch, at 6c559a5af or later: everything so far is merged in it. Older `claude/native-*` branches are finished; don't use them.

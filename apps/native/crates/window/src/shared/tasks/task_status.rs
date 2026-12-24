@@ -7,7 +7,6 @@ use althar_contract::{BlockerStanding, TaskBlocker, TaskPhase};
 use super::blockers::{Waiting, open_blockers};
 
 /// Where a running task stands, on its card.
-// kit: foundations/TaskStatus once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TaskStatus {
     Running,

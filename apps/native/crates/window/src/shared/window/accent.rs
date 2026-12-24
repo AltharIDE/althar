@@ -284,22 +284,6 @@ pub fn accent_tokens(accent: Rgb) -> Option<AccentTokens> {
     })
 }
 
-/// The style sheet that lays them over the kit's, a step more specific than its `:root` and `:root[data-theme='dark']`.
-pub fn accent_sheet(tokens: &AccentTokens) -> String {
-    let block = |values: &Tokens| {
-        values
-            .iter()
-            .map(|(name, value)| format!("  {name}: {value};"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    format!(
-        ":root:root {{\n{}\n}}\n:root:root[data-theme='dark'] {{\n{}\n}}\n",
-        block(&tokens.light),
-        block(&tokens.dark)
-    )
-}
-
 /// What the accent setting can say of the system's colour: there is none, it is used, or it can't be made legible here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemAccentState {

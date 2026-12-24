@@ -1,8 +1,4 @@
 //! Light or dark: the window follows its scheme, which the main process sets from Settings › Appearance.
-//!
-//! Not ported: the cases of main's own scheme handling (`themeSourceFor`, `desktopScheme`, `firstScheme`, `openingScheme`,
-//! `keptSchemeIn`, `windowOptions`' paper), which are the Electron main process's (`src/main/windows/colorScheme.ts`),
-//! and "reads the window's own scheme where it is given nothing" (the page's `matchMedia`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

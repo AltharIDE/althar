@@ -1,10 +1,4 @@
 //! `tests/renderer/shared/thread/thread.test.ts`: a thread's items as the blocks the kit draws.
-//!
-//! Not ported: what two tests check of `mergingIn` (`tells pull requests apart by their address…`, `has nothing on its
-//! way for a card left with nothing on it…`, and the pill's groups in the first three of `merges on their way`): that
-//! is `shared/merges`, the merges' area. Of the two cases that say a notice in the pseudo locale (`says a notice in the
-//! language in use…` and the last line of `names one, or says how many…`) the sentences are checked here in English:
-//! the native words have no pseudo locale.
 
 mod thread_fixtures;
 

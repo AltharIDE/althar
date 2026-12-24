@@ -10,4 +10,6 @@ pub mod display;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod fake;
 pub mod sessions;
+#[cfg(target_os = "linux")]
+pub mod stop_key;
 pub mod worker;

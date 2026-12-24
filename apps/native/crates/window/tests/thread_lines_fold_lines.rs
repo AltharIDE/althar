@@ -3,7 +3,7 @@
 //!
 //! Only a view can check what `a line, drawn` renders (`ThreadBlocks`): that each row opens to the whole of it, the links
 //! and their hrefs, Details, the times as `<time>`, Undo (and that it calls `undoSettingChange`), and the Althar line of a
-//! warning. Of its tests the one that says the same news once is ported for what the block holds. `holdsItem` reads a
+//! warning. Of its tests the one that says the same news once is here for what the block holds. `holdsItem` reads a
 //! block as data (`virtual.rs`) and the native blocks are typed, so `is found by any of what it holds` asks the lines for
 //! their ids.
 
