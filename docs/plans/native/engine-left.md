@@ -59,3 +59,9 @@ by eye; least sure are the three `screens-welcome` scenes and `setup-phones-phon
 - `setup-trackerbinding--choosing` (light@1, light@2, dark@1, dark@2): motion: at 200 ms, part "content#2": opacity 0.538 → 1 (±0.02), dx -1.2 → 0 (±0.02), dy -0.87 → 0 (±0.02), scale 0.982 → 1 (±0.001), width 127.14 → 129.53 (±0.028), height 92.26 → 94 (±0.02)
 - `thread-question--sent-then-answered` (light@1, light@2, dark@1, dark@2): motion: at 0 ms, part "option" is drawn on the web and not on native
 - `thread-threadnavigator--with-screenshots-in-narrow-pane` (light@2, dark@1, dark@2): motion: 4 parts "tick" rest on the web and 6 on native: native's "tick#2", native's "tick#6" has no pair
+
+## Left as it is
+
+- The frame kept where the processor draws (patch 184) costs about 9 MB of shared memory for a window of 1440×900, hidden or not. Letting it go
+  gives nothing back: wgpu's allocator puts it in a block with other things, and keeps the block. An allocation of its own would, by a patch of
+  wgpu-hal, which isn't vendored; 5 to 9 MB on a computer without a graphics card isn't worth another vendored crate.

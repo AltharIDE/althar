@@ -12,6 +12,8 @@ pub mod attach_pull_request;
 pub mod back_crumb;
 pub mod chrome_button;
 pub mod finder;
+#[cfg(test)]
+mod harness;
 pub mod link_refused;
 pub mod load_meter;
 pub mod offline;
