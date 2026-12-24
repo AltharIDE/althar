@@ -4,8 +4,8 @@ How everyone goes from the Electron app to the native one, in order: what does e
 what no one has tried. Walked on 24 December 2026, nothing published. The reasons are in
 [Before the first release](../native.md#before-the-first-release) and [Moving from the Electron app](shell.md#moving-from-the-electron-app).
 
-**Where it stands.** 0.13.0 is out, from 7af5e89fd. It has every migration (0129) and none of what an update to the native app needs, so
-it isn't the last Electron version. Below, that one is **0.14.0** and the first native one **0.15.0**; the numbers are the owner's.
+**Where it stands.** 0.13.0 is out, from 7af5e89fd. It has none of what an update to the native app needs, and not the newest migration
+(0130, on the branch since 24 December), so it isn't the last Electron version. Below, that one is **0.14.0** and the first native one **0.15.0**; the numbers are the owner's.
 
 | | Who has it | Reads | Goes to |
 | --- | --- | --- | --- |
@@ -113,15 +113,20 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
   stayed, at every update. The app now reads past it (`trial.rs`).
 - With the switch undone, the guards took 0.15.0 for the last Electron release.
 - Those who can't leave Electron would have heard of no patch (step 2).
-- **Electron's own end-to-end run had never run on the branch,** as #1617 is a draft. Run today, seven specs failed: one lost the fake camera to
-  the tests' shared driver, one needs ImageMagick on the runner, one read out the runner's swap, three were races in the specs and one passed on its
-  retry. None was the app's fault, and all but the last are mended. The last part's worker also took over three minutes to close,
-  which fails a run by itself: not explained yet.
+- **Electron's own end-to-end run had never run on the branch,** as #1617 is a draft. Run twice today, it failed twice. Mended: a fake camera lost to
+  the tests' shared driver, ImageMagick missing on the runner, a runner's swap read out, two races in the specs, and a worker that waited three
+  minutes on the pipes of an app ended by a signal, which failed the run by itself.
+
+**Not mended.** `threadPlace` fails now and then by a fault of the Electron app's: a conversation at its end lets go of it when a tall draft
+takes its room just as an answer settles, as the browser's own move is taken for the reader's. Whether main has it isn't tried. `floating` and
+`sentPictures` failed, retry too, in the second run and not in the first: not looked into. And an Electron app ended outright leaves its
+`gdbus monitor` running, by the same code on main.
 
 ## What is left
 
 | Before | What | Who |
 | --- | --- | --- |
+| 1 | `threadPlace`, `floating` and `sentPictures`, as `post-merge` fails on any of them | the native sessions |
 | 1 | The two pull requests; a whole `post-merge` on what they hold | the lead, then the owner |
 | 2 | `release/0.13` cut; 0.14.0's notes and release | the owner |
 | 3 | `native.yml` last passed whole on 23 December, at 02:20, on fewer specs than it has now; `native-budget`'s thread of 282 failed on Linux in the morning's run, and its mend is in but not yet run there | the native sessions |

@@ -108,18 +108,61 @@ fn by_the_shell(_target: &str) -> io::Result<()> {
     unreachable!("Windows' own")
 }
 
-/// Explorer with a file selected, its path quoted by itself: Explorer reads its own command line, and quotes around the
-/// whole of `/select,` and a path with spaces are not its way.
-fn selecting(path: &Path) -> Command {
-    let mut open = Command::new("explorer");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        open.raw_arg(format!("/select,\"{}\"", path.display()));
+/// Shows a file selected in its folder, as Electron's `showItemInFolder` does: Windows' shell is asked, which selects it in a
+/// window it opens or already has on the folder; `explorer /select,` is a program of its own, whose window opens behind the
+/// app's. Its folder is opened where the shell didn't. On a thread of its own, as Explorer may be long to answer.
+#[cfg(windows)]
+fn show_selected(path: &Path) -> io::Result<()> {
+    let path = path.to_owned();
+    std::thread::Builder::new()
+        .name("althar-open".into())
+        .spawn(move || {
+            let opened = selected_by_the_shell(&path).or_else(|_| {
+                let folder = path.parent().unwrap_or(&path);
+                by_the_shell(&folder.to_string_lossy())
+            });
+            if let Err(error) = opened {
+                eprintln!("the file manager didn't open: {error}");
+            }
+        })
+        .map(drop)
+}
+
+#[cfg(windows)]
+fn selected_by_the_shell(path: &Path) -> io::Result<()> {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows::core::HSTRING;
+    use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+    let name = HSTRING::from(path);
+    // SAFETY: COM is started and ended here, as the shell asks; the path is NUL-terminated and outlives the call, and the
+    // item made of it is freed once it is shown.
+    let said = unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let item = ILCreateFromPathW(name.as_ptr());
+        // Given no items of a folder, it takes the one it is given for the item, and opens the folder it is in.
+        let said =
+            (!item.is_null()).then(|| SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0));
+        if !item.is_null() {
+            ILFree(item);
+        }
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        said
+    };
+    match said {
+        None => Err(io::ErrorKind::NotFound.into()),
+        Some(said) if said < 0 => Err(io::Error::from_raw_os_error(said)),
+        Some(_) => Ok(()),
     }
-    #[cfg(not(windows))]
-    open.arg(path);
-    open
+}
+
+#[cfg(not(windows))]
+fn show_selected(_path: &Path) -> io::Result<()> {
+    unreachable!("Windows' own")
 }
 
 /// Opens a folder in the file manager; one that isn't there, or that the system didn't open, says so as Electron's
@@ -147,7 +190,7 @@ pub fn show_in_folder(path: &Path) {
         open.arg("-R").arg(path);
         opened(open)
     } else if cfg!(windows) {
-        opened(selecting(path))
+        show_selected(path)
     } else {
         #[cfg(target_os = "linux")]
         if shown_by_file_manager(path) {

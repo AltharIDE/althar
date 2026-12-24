@@ -1,0 +1,2352 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 11:09:09 +0000
+Subject: [PATCH] A frame draws what it changed of the last, where the
+ processor draws
+
+GPUI draws every frame whole. A software renderer pays for each pixel, so a word that came cost the window. The renderer
+keeps its last frame there, and draws over it what changed: the window is cut into squares, all that shows in one is
+folded into a number in the order it is drawn, and a square whose number is another is drawn again. What scrolls is found
+by how far most of what changed has gone, and is moved in the frame kept, so only what comes with it is drawn. No one that
+paints says anything. A picture put in the atlas where another was, a group that fades as one, a size, a colour space: each
+draws again what it must. Two waits go with it, both on the thread that lays out: Mesa's software driver holds one lock to draw and to free, so what
+a frame took is freed before the next is submitted; and it has whoever presents a frame wait for it, so a thread of its own
+does. GPUI_KEEP_FRAME=0 or 1 says whether to, and GPUI_CHECK_KEPT_FRAME holds every frame of the
+headless renderer to the same drawn whole.
+---
+ gpui/src/damage.rs                           | 1086 ++++++++++++++++++
+ gpui/src/gpui.rs                             |    2 +
+ gpui/src/scene.rs                            |   17 +-
+ gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs |    3 +
+ gpui_renderer_wgpu/src/kept_frame.rs         |  209 ++++
+ gpui_renderer_wgpu/src/presenter.rs          |   63 +
+ gpui_renderer_wgpu/src/wgpu_atlas.rs         |   14 +-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs      |  579 ++++++++--
+ 8 files changed, 1852 insertions(+), 121 deletions(-)
+ create mode 100644 gpui/src/damage.rs
+ create mode 100644 gpui_renderer_wgpu/src/kept_frame.rs
+ create mode 100644 gpui_renderer_wgpu/src/presenter.rs
+
+diff --git a/gpui/src/damage.rs b/gpui/src/damage.rs
+new file mode 100644
+index 0000000..583807e
+--- /dev/null
++++ b/gpui/src/damage.rs
+@@ -0,0 +1,1086 @@
++//! What changed from one frame to the next, told from the two scenes alone, for a renderer that keeps its last frame and
++//! draws only that.
++//!
++//! The window is cut into squares. All that is drawn in a square is folded into one number, in the order it is drawn, so a
++//! square whose number is what it was is drawn as it was: whatever moved, came, went, changed colour or changed places in
++//! it changes the number. No one that paints has to say what they changed.
++
++use gpui_util::collections::FxHashMap;
++use smallvec::SmallVec;
++
++use crate::{
++    AtlasTile, Backdrop, BackdropKind, Bounds, ContentMask, DevicePixels, MonochromeSprite,
++    PaintedPath, PolychromeSprite, PrimitiveBatch, Quad, Rounding, ScaledPixels, Scene, Shadow,
++    Size, SubpixelSprite, TransformationMatrix, Underline, point, size,
++};
++
++/// The side of a square, in device pixels: that of the tiles a software renderer draws in, so what is around a change
++/// costs it nothing.
++const SIDE: i32 = 64;
++
++/// How many rectangles a change is drawn in: with more, they are drawn as the one that holds them all.
++const MOST: usize = 12;
++
++/// How much of the window may change before all of it is drawn: past that, keeping the rest saves less than it costs.
++const NEARLY_ALL: f32 = 0.85;
++
++/// How much of it changes before it is worth looking for what moved.
++const WORTH_MOVING: f32 = 0.08;
++
++/// How many places the same thing is looked for in.
++const FEW: usize = 6;
++
++/// What a renderer has to draw again of the frame it kept.
++#[derive(Clone, Debug, PartialEq)]
++pub enum Damage {
++    /// Nothing: the frame is as it was.
++    Nothing,
++    /// Some of it.
++    Parts {
++        /// What of the frame kept is moved first.
++        moved: Option<Moved>,
++        /// Then what is in these is drawn, which don't overlap, each `[x, y, width, height]` in device pixels.
++        parts: Vec<[u32; 4]>,
++    },
++    /// All of it.
++    All,
++}
++
++/// A part of the frame kept that shows somewhere else, as what scrolls does, in device pixels.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Moved {
++    /// Its corner.
++    pub from: [u32; 2],
++    /// Where its corner goes.
++    pub to: [u32; 2],
++    /// How large it is.
++    pub size: [u32; 2],
++}
++
++impl Damage {
++    /// How much of a window this large is drawn again.
++    pub fn share(&self, window: Size<DevicePixels>) -> f32 {
++        match self {
++            Damage::Nothing => 0.,
++            Damage::All => 1.,
++            Damage::Parts { parts, .. } => {
++                let drawn: f32 = parts.iter().map(|part| (part[2] * part[3]) as f32).sum();
++                drawn / (window.width.0 * window.height.0) as f32
++            }
++        }
++    }
++}
++
++/// The squares of the last frame drawn, to tell the next from.
++#[derive(Default)]
++pub struct Squares {
++    window: Size<DevicePixels>,
++    /// Whether the last frame is kept.
++    kept: bool,
++    last: Frame,
++    now: Frame,
++    /// The last frame with a part of it moved.
++    moved: Vec<u64>,
++    /// Those drawn again, whatever their numbers say.
++    forced: Vec<bool>,
++}
++
++/// What a frame draws, in order, and what that comes to in each square.
++#[derive(Default)]
++struct Frame {
++    items: Vec<Item>,
++    squares: Vec<u64>,
++}
++
++/// A primitive, as far as it is told from another.
++#[derive(Clone, Copy)]
++struct Item {
++    /// All a renderer is told of it, but where it is, its mask and its rounding.
++    number: u64,
++    at: [f32; 2],
++    /// Where it may put ink.
++    drawn: Bounds<ScaledPixels>,
++    mask: Bounds<ScaledPixels>,
++    rounding: Rounding,
++    /// Where it is one opaque colour, which hides what is under it, and which as a number.
++    plain: Option<(Bounds<ScaledPixels>, u64)>,
++}
++
++/// The grid of squares over a window.
++#[derive(Clone, Copy)]
++struct Grid {
++    columns: i32,
++    rows: i32,
++    window: Size<DevicePixels>,
++}
++
++impl Squares {
++    /// Forgets the frame kept: the next is drawn whole.
++    pub fn forget(&mut self) {
++        self.kept = false;
++    }
++
++    /// What `scene` changes of the frame before it, in a window this large, which is then the frame kept. `uploaded` says
++    /// whether what a tile of the atlas holds came since that frame was drawn.
++    pub fn next(
++        &mut self,
++        scene: &Scene,
++        window: Size<DevicePixels>,
++        uploaded: impl Fn(&AtlasTile) -> bool,
++    ) -> Damage {
++        let grid = Grid {
++            columns: squares(window.width),
++            rows: squares(window.height),
++            window,
++        };
++        let count = (grid.columns * grid.rows) as usize;
++        self.kept &= self.window == window;
++        self.window = window;
++
++        // What a renderer shows of these isn't in the scene; and a blur shows what is round it.
++        let unknown = !scene.surfaces.is_empty()
++            || !scene.native_views.is_empty()
++            || (scene.backdrops.iter()).any(|backdrop| backdrop.kind == BackdropKind::Blur);
++        if unknown {
++            self.kept = false;
++            return Damage::All;
++        }
++        std::mem::swap(&mut self.last, &mut self.now);
++        self.now.items.clear();
++        self.forced.clear();
++        self.forced.resize(count, false);
++        let forced = &mut self.forced;
++        items_of(scene, uploaded, &mut self.now.items, |drawn| {
++            grid.each(drawn, |square| forced[square] = true);
++        });
++        grid.fold(&self.now.items, &mut self.now.squares);
++        if !std::mem::replace(&mut self.kept, true) {
++            return Damage::All;
++        }
++
++        let mut changed = self.changed(&self.last.squares);
++        let mut moved = None;
++        let of = |changed: &[bool]| changed.iter().filter(|changed| **changed).count();
++        if of(&changed) as f32 > count as f32 * WORTH_MOVING
++            && let Some(found) = self.moved(&changed, grid)
++        {
++            grid.fold_moved(&self.last, &found, &mut self.moved);
++            let after = self.changed(&self.moved);
++            // The copy has its own cost: a quarter less to draw pays for it.
++            if of(&after) * 4 < of(&changed) * 3 {
++                changed = after;
++                moved = Some(found);
++            }
++        }
++        whole_groups(&mut changed, scene, window, grid);
++        let squares = of(&changed);
++        if squares == 0 && moved.is_none() {
++            return Damage::Nothing;
++        }
++        if squares as f32 > count as f32 * NEARLY_ALL {
++            return Damage::All;
++        }
++        Damage::Parts {
++            moved,
++            parts: rectangles(&changed, grid),
++        }
++    }
++
++    fn changed(&self, last: &[u64]) -> Vec<bool> {
++        (self.now.squares.iter().zip(last).zip(&self.forced))
++            .map(|((now, last), forced)| now != last || *forced)
++            .collect()
++    }
++
++    /// The part of the last frame that shows in this one somewhere else, as what scrolls does: by how much most of what is
++    /// drawn in the squares that changed has moved, up or down or else sideways, and in what it is cut to.
++    fn moved(&self, changed: &[bool], grid: Grid) -> Option<Moved> {
++        let within = |item: &&Item| {
++            let mut some = false;
++            grid.each(item.drawn, |square| some |= changed[square]);
++            some
++        };
++        let last: Vec<&Item> = self.last.items.iter().filter(within).collect();
++        let now: Vec<&Item> = self.now.items.iter().filter(within).collect();
++        [1, 0].into_iter().find_map(|along| {
++            let across = 1 - along;
++            let key = |item: &Item| mix(item.number, u64::from(item.at[across].to_bits()));
++            let mut places: FxHashMap<u64, SmallVec<[(f32, Bounds<ScaledPixels>); 2]>> =
++                FxHashMap::default();
++            for item in &last {
++                let those = places.entry(key(item)).or_default();
++                // A letter is in many lines: a few of them say as much as all.
++                if those.len() < FEW {
++                    those.push((item.at[along], item.mask));
++                }
++            }
++            let mut votes: FxHashMap<(i32, [u32; 4]), usize> = FxHashMap::default();
++            for item in &now {
++                for (was, mask) in places.get(&key(item)).into_iter().flatten() {
++                    let by = item.at[along] - was;
++                    if by != 0. && by.fract() == 0. && *mask == item.mask {
++                        *votes
++                            .entry((by as i32, sides(mask).map(f32::to_bits)))
++                            .or_default() += 1;
++                    }
++                }
++            }
++            let ((by, mask), votes) = (votes.into_iter())
++                .max_by_key(|((by, _), votes)| (*votes, std::cmp::Reverse(by.abs())))?;
++            if votes < 4 {
++                return None;
++            }
++            let by = if along == 1 { [0, by] } else { [by, 0] };
++            grid.moved(mask.map(f32::from_bits), by)
++        })
++    }
++}
++
++/// Where a primitive's sides are: its left, top, right and bottom.
++fn sides(bounds: &Bounds<ScaledPixels>) -> [f32; 4] {
++    [
++        bounds.left().0,
++        bounds.top().0,
++        bounds.right().0,
++        bounds.bottom().0,
++    ]
++}
++
++/// What `scene` draws, in order; `came` hears where a picture that came since the last frame is.
++fn items_of(
++    scene: &Scene,
++    uploaded: impl Fn(&AtlasTile) -> bool,
++    items: &mut Vec<Item>,
++    mut came: impl FnMut(Bounds<ScaledPixels>),
++) {
++    let place = |bounds: Bounds<ScaledPixels>| [bounds.origin.x.0, bounds.origin.y.0];
++    // From where the primitive is, so that it is the same wherever that is.
++    let from = |mut bounds: Bounds<ScaledPixels>, at: [f32; 2]| {
++        bounds.origin.x.0 -= at[0];
++        bounds.origin.y.0 -= at[1];
++        bounds
++    };
++    let nowhere = ContentMask::default;
++    for batch in scene.batches() {
++        match batch {
++            PrimitiveBatch::Shadows(range) => items.extend(scene.shadows[range].iter().map(|it| {
++                let at = place(it.bounds);
++                let alone = Shadow {
++                    bounds: from(it.bounds, at),
++                    shape_bounds: from(it.shape_bounds, at),
++                    element_bounds: from(it.element_bounds, at),
++                    content_mask: nowhere(),
++                    rounding: Rounding::default(),
++                    ..*it
++                };
++                Item::new(
++                    1,
++                    number_of(&alone),
++                    at,
++                    it.drawn(),
++                    &it.content_mask,
++                    it.rounding,
++                )
++            })),
++            PrimitiveBatch::Quads(range) => items.extend(scene.quads[range].iter().map(|it| {
++                let at = place(it.bounds);
++                let alone = Quad {
++                    bounds: from(it.bounds, at),
++                    content_mask: nowhere(),
++                    rounding: Rounding::default(),
++                    ..*it
++                };
++                let mut item = Item::new(
++                    2,
++                    number_of(&alone),
++                    at,
++                    it.drawn(),
++                    &it.content_mask,
++                    it.rounding,
++                );
++                item.plain = (it.plain()).map(|(inside, colour)| {
++                    // The pixels all of which are.
++                    let [left, top, right, bottom] = sides(&inside);
++                    let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
++                    let inside = Bounds::from_corners(
++                        corner(left.ceil(), top.ceil()),
++                        corner(right.floor(), bottom.floor()),
++                    );
++                    (inside, mix(9, bytes_of(&colour, 0)))
++                });
++                item
++            })),
++            PrimitiveBatch::Paths(range) => items.extend(scene.paths[range].iter().map(|it| {
++                // Its curves are where they are in the window: it is told by them, and as another wherever else.
++                Item::new(
++                    3,
++                    it.number(),
++                    [0.; 2],
++                    it.drawn(),
++                    &it.paint.content_mask,
++                    it.paint.rounding,
++                )
++            })),
++            PrimitiveBatch::Underlines(range) => {
++                items.extend(scene.underlines[range].iter().map(|it| {
++                    let at = place(it.bounds);
++                    let alone = Underline {
++                        bounds: from(it.bounds, at),
++                        content_mask: nowhere(),
++                        rounding: Rounding::default(),
++                        ..*it
++                    };
++                    Item::new(
++                        4,
++                        number_of(&alone),
++                        at,
++                        it.drawn(),
++                        &it.content_mask,
++                        it.rounding,
++                    )
++                }))
++            }
++            PrimitiveBatch::MonochromeSprites { range, .. } => {
++                items.extend(scene.monochrome_sprites[range].iter().map(|it| {
++                    let at = placed(it.bounds, &it.transformation);
++                    let alone = MonochromeSprite {
++                        bounds: from(it.bounds, at),
++                        content_mask: nowhere(),
++                        rounding: Rounding::default(),
++                        // Which animation moves it is for the scene alone, which has moved it.
++                        animation: it.animation.unmoved(),
++                        ..*it
++                    };
++                    let drawn = it.drawn();
++                    if uploaded(&it.tile) {
++                        came(drawn);
++                    }
++                    Item::new(
++                        5,
++                        number_of(&alone),
++                        at,
++                        drawn,
++                        &it.content_mask,
++                        it.rounding,
++                    )
++                }))
++            }
++            PrimitiveBatch::SubpixelSprites { range, .. } => {
++                items.extend(scene.subpixel_sprites[range].iter().map(|it| {
++                    let at = placed(it.bounds, &it.transformation);
++                    let alone = SubpixelSprite {
++                        bounds: from(it.bounds, at),
++                        content_mask: nowhere(),
++                        rounding: Rounding::default(),
++                        ..*it
++                    };
++                    let drawn = it.drawn();
++                    if uploaded(&it.tile) {
++                        came(drawn);
++                    }
++                    Item::new(
++                        6,
++                        number_of(&alone),
++                        at,
++                        drawn,
++                        &it.content_mask,
++                        it.rounding,
++                    )
++                }))
++            }
++            PrimitiveBatch::PolychromeSprites { range, .. } => {
++                items.extend(scene.polychrome_sprites[range].iter().map(|it| {
++                    let at = place(it.bounds);
++                    let alone = PolychromeSprite {
++                        bounds: from(it.bounds, at),
++                        content_mask: nowhere(),
++                        rounding: Rounding::default(),
++                        ..*it
++                    };
++                    let drawn = it.drawn();
++                    if uploaded(&it.tile) {
++                        came(drawn);
++                    }
++                    Item::new(
++                        7,
++                        number_of(&alone),
++                        at,
++                        drawn,
++                        &it.content_mask,
++                        it.rounding,
++                    )
++                }))
++            }
++            PrimitiveBatch::Backdrop(index) => {
++                let backdrop = &scene.backdrops[index];
++                let mut number = match backdrop.kind {
++                    BackdropKind::Blur => 0,
++                    BackdropKind::Keep(_) => 1,
++                    BackdropKind::LayBack { .. } => 2,
++                };
++                for strip in scene.strips_of(backdrop) {
++                    number = mix(number, bytes_of(strip, 0));
++                }
++                let number = mix(number, bytes_of(&backdrop.bounds, 0));
++                let mask = ContentMask {
++                    bounds: backdrop.bounds,
++                };
++                items.push(Item::new(
++                    8,
++                    number,
++                    [0.; 2],
++                    backdrop.bounds,
++                    &mask,
++                    Rounding::default(),
++                ));
++            }
++            PrimitiveBatch::Surfaces(_) | PrimitiveBatch::NativeViews(_) => {}
++        }
++    }
++}
++
++/// Where a glyph is: one that is turned is told by its turn, which is about a point of the window, so it is as another
++/// wherever else.
++fn placed(bounds: Bounds<ScaledPixels>, turn: &TransformationMatrix) -> [f32; 2] {
++    match *turn == TransformationMatrix::unit() {
++        true => [bounds.origin.x.0, bounds.origin.y.0],
++        false => [0.; 2],
++    }
++}
++
++impl Item {
++    fn new(
++        kind: u64,
++        number: u64,
++        at: [f32; 2],
++        drawn: Bounds<ScaledPixels>,
++        mask: &ContentMask<ScaledPixels>,
++        rounding: Rounding,
++    ) -> Item {
++        Item {
++            number: mix(kind, number),
++            at,
++            drawn,
++            mask: mask.bounds,
++            rounding,
++            plain: None,
++        }
++    }
++
++    /// As it shows with the pixels it was drawn in moved.
++    fn moved(mut self, by: [i32; 2]) -> Item {
++        let by = by.map(|by| by as f32);
++        let move_ = |bounds: &mut Bounds<ScaledPixels>| {
++            bounds.origin.x.0 += by[0];
++            bounds.origin.y.0 += by[1];
++        };
++        // One that is told by where it is isn't told by where it went: its number is made another's.
++        match self.at == [0.; 2] {
++            true => self.number = mix(self.number, 1),
++            false => self.at = [self.at[0] + by[0], self.at[1] + by[1]],
++        }
++        move_(&mut self.drawn);
++        move_(&mut self.mask);
++        move_(&mut self.rounding.bounds);
++        if let Some((bounds, _)) = &mut self.plain {
++            move_(bounds);
++        }
++        self
++    }
++
++    /// Adds what it shows in the square whose sides these are to `square`, what is drawn there before it.
++    fn show(&self, square: &mut u64, sides_of: [f32; 4]) {
++        let holds = |bounds: &Bounds<ScaledPixels>| {
++            let [left, top, right, bottom] = sides(bounds);
++            left <= sides_of[0]
++                && top <= sides_of[1]
++                && right >= sides_of[2]
++                && bottom >= sides_of[3]
++        };
++        if let Some((bounds, colour)) = &self.plain
++            && holds(bounds)
++        {
++            *square = *colour;
++            return;
++        }
++        let mut number = mix(self.number, pair(self.at[0], self.at[1]));
++        // Where it is cut, as far as that shows here.
++        if !holds(&self.mask) {
++            let [left, top, right, bottom] = sides(&self.mask);
++            number = mix(number, pair(left.max(sides_of[0]), top.max(sides_of[1])));
++            number = mix(
++                number,
++                pair(right.min(sides_of[2]), bottom.min(sides_of[3])),
++            );
++        }
++        let radii = &self.rounding.corner_radii;
++        let round =
++            (radii.top_left.max(radii.top_right)).max(radii.bottom_right.max(radii.bottom_left));
++        if round.0 > 0. && !holds(&self.rounding.bounds.dilate(ScaledPixels(-1. - round.0))) {
++            number = mix(number, bytes_of(&self.rounding, 0));
++        }
++        *square = mix(*square, number);
++    }
++}
++
++impl Grid {
++    /// The squares `bounds` is in.
++    fn each(self, bounds: Bounds<ScaledPixels>, mut hears: impl FnMut(usize)) {
++        let Some([left, top, right, bottom]) = covers(bounds, self) else {
++            return;
++        };
++        for row in top..=bottom {
++            for column in left..=right {
++                hears((row * self.columns + column) as usize);
++            }
++        }
++    }
++
++    fn sides_of(self, square: usize) -> [f32; 4] {
++        let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
++        let (right, bottom) = ((column + 1) * SIDE, (row + 1) * SIDE);
++        // Those along the window's far sides are cut short by them.
++        let (right, bottom) = (
++            right.min(self.window.width.0),
++            bottom.min(self.window.height.0),
++        );
++        [column * SIDE, row * SIDE, right, bottom].map(|side| side as f32)
++    }
++
++    fn fold(self, items: &[Item], squares: &mut Vec<u64>) {
++        squares.clear();
++        squares.resize((self.columns * self.rows) as usize, 0);
++        for item in items {
++            self.each(item.drawn, |square| {
++                item.show(&mut squares[square], self.sides_of(square));
++            });
++        }
++    }
++
++    /// The part of a frame cut to `mask` that is still in it moved `by`, in whole squares of where it goes.
++    fn moved(self, mask: [f32; 4], by: [i32; 2]) -> Option<Moved> {
++        let [left, top, right, bottom] = mask;
++        let most = [self.window.width.0, self.window.height.0];
++        let (mut to, mut end) = ([0; 2], [0; 2]);
++        for (side, (from, till)) in [(left, right), (top, bottom)].into_iter().enumerate() {
++            let from = (from.ceil() as i32).clamp(0, most[side]);
++            let till = (till.floor() as i32).clamp(0, most[side]);
++            let from = from.max(from + by[side]);
++            let till = till.min(till + by[side]);
++            to[side] = (from + SIDE - 1).div_euclid(SIDE) * SIDE;
++            // The last square of a side may be cut short by the window's.
++            end[side] = if till >= most[side] {
++                most[side]
++            } else {
++                till.div_euclid(SIDE) * SIDE
++            };
++            if end[side] <= to[side] {
++                return None;
++            }
++        }
++        Some(Moved {
++            from: [(to[0] - by[0]) as u32, (to[1] - by[1]) as u32],
++            to: to.map(|side| side as u32),
++            size: [(end[0] - to[0]) as u32, (end[1] - to[1]) as u32],
++        })
++    }
++
++    /// The squares of `frame` with a part of its pixels moved: those it is moved to alone are others'.
++    fn fold_moved(self, frame: &Frame, moved: &Moved, squares: &mut Vec<u64>) {
++        squares.clear();
++        squares.extend_from_slice(&frame.squares);
++        let by = [0, 1].map(|side| moved.to[side] as i32 - moved.from[side] as i32);
++        let [left, top] = moved.to.map(|side| side as i32 / SIDE);
++        let right = (moved.to[0] + moved.size[0]).div_ceil(SIDE as u32) as i32;
++        let bottom = (moved.to[1] + moved.size[1]).div_ceil(SIDE as u32) as i32;
++        let within = |square: usize| {
++            let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
++            (left..right).contains(&column) && (top..bottom).contains(&row)
++        };
++        for row in top..bottom {
++            squares[(row * self.columns + left) as usize..(row * self.columns + right) as usize]
++                .fill(0);
++        }
++        for item in &frame.items {
++            let item = item.moved(by);
++            self.each(item.drawn, |square| {
++                if within(square) {
++                    item.show(&mut squares[square], self.sides_of(square));
++                }
++            });
++        }
++    }
++}
++
++impl Scene {
++    /// Puts in `part` what this scene draws in any of `parts`, in the order it draws it: a group that fades as one, whole.
++    pub fn part(&self, parts: &[[u32; 4]], part: &mut Scene) {
++        part.clear();
++        part.kept = self.kept;
++        let within = |bounds: Bounds<ScaledPixels>| parts.iter().any(|part| touches(bounds, part));
++        fn take<T: Drawn + Clone>(
++            from: &[T],
++            to: &mut Vec<T>,
++            within: impl Fn(Bounds<ScaledPixels>) -> bool,
++        ) {
++            to.extend(from.iter().filter(|it| within(it.drawn())).cloned());
++        }
++        take(&self.shadows, &mut part.shadows, within);
++        take(&self.quads, &mut part.quads, within);
++        take(&self.paths, &mut part.paths, within);
++        take(&self.underlines, &mut part.underlines, within);
++        take(
++            &self.monochrome_sprites,
++            &mut part.monochrome_sprites,
++            within,
++        );
++        take(&self.subpixel_sprites, &mut part.subpixel_sprites, within);
++        take(
++            &self.polychrome_sprites,
++            &mut part.polychrome_sprites,
++            within,
++        );
++        let backdrops = self.backdrops.iter();
++        (part.backdrops).extend(backdrops.filter(|backdrop| within(backdrop.bounds)));
++        if !part.backdrops.is_empty() {
++            part.strips.extend_from_slice(&self.strips);
++        }
++    }
++}
++
++/// Where a primitive may put ink: no less than the pixels a renderer draws of it.
++trait Drawn {
++    fn drawn(&self) -> Bounds<ScaledPixels>;
++}
++
++/// A pixel more on every side than its bounds say, as a renderer puts some on whole pixels and softens edges, but no pixel
++/// that none of what it is cut to is in.
++fn round_about(
++    bounds: Bounds<ScaledPixels>,
++    mask: &ContentMask<ScaledPixels>,
++) -> Bounds<ScaledPixels> {
++    let [left, top, right, bottom] = sides(&mask.bounds);
++    let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
++    bounds
++        .dilate(ScaledPixels(1.))
++        .intersect(&Bounds::from_corners(
++            corner(left.floor(), top.floor()),
++            corner(right.ceil(), bottom.ceil()),
++        ))
++}
++
++fn turned(
++    bounds: Bounds<ScaledPixels>,
++    by: &TransformationMatrix,
++    mask: &ContentMask<ScaledPixels>,
++) -> Bounds<ScaledPixels> {
++    // One that leans is drawn a pixel larger, before it is turned.
++    round_about(by.transform_bounds(bounds.dilate(ScaledPixels(1.))), mask)
++}
++
++impl Drawn for Shadow {
++    fn drawn(&self) -> Bounds<ScaledPixels> {
++        round_about(self.bounds, &self.content_mask)
++    }
++}
++
++impl Drawn for Quad {
++    fn drawn(&self) -> Bounds<ScaledPixels> {
++        round_about(self.bounds, &self.content_mask)
++    }
++}
++
++impl Drawn for PaintedPath {
++    fn drawn(&self) -> Bounds<ScaledPixels> {
++        round_about(self.painted(), &self.paint.content_mask)
++    }
++}
++
++impl Drawn for Underline {
++    fn drawn(&self) -> Bounds<ScaledPixels> {
++        round_about(self.bounds, &self.content_mask)
++    }
++}
++
++impl Drawn for MonochromeSprite {
++    fn drawn(&self) -> Bounds<ScaledPixels> {
++        turned(self.bounds, &self.transformation, &self.content_mask)
++    }
++}
++
++impl Drawn for SubpixelSprite {
++    fn drawn(&self) -> Bounds<ScaledPixels> {
++        turned(self.bounds, &self.transformation, &self.content_mask)
++    }
++}
++
++impl Drawn for PolychromeSprite {
++    fn drawn(&self) -> Bounds<ScaledPixels> {
++        round_about(self.bounds, &self.content_mask)
++    }
++}
++
++fn squares(side: DevicePixels) -> i32 {
++    (side.0.max(0) as u32).div_ceil(SIDE as u32) as i32
++}
++
++/// The squares `bounds` is in, the first and the last of each way: `None` where it is in none.
++fn covers(bounds: Bounds<ScaledPixels>, Grid { columns, rows, .. }: Grid) -> Option<[i32; 4]> {
++    // What isn't a number is nowhere it could be told of: it is taken to be everywhere.
++    let known = |at: f32, else_at: f32| if at.is_nan() { else_at } else { at };
++    let (left, top) = (known(bounds.left().0, 0.), known(bounds.top().0, 0.));
++    let right = known(bounds.right().0, f32::MAX);
++    let bottom = known(bounds.bottom().0, f32::MAX);
++    if right <= left || bottom <= top || right <= 0. || bottom <= 0. {
++        return None;
++    }
++    let first = |at: f32| (at.max(0.) / SIDE as f32) as i32;
++    let last = |at: f32, most: i32| (((at.ceil() - 1.).max(0.) / SIDE as f32) as i32).min(most - 1);
++    let (left, top) = (first(left), first(top));
++    let (right, bottom) = (last(right, columns), last(bottom, rows));
++    (left <= right && top <= bottom).then_some([left, top, right, bottom])
++}
++
++fn touches(bounds: Bounds<ScaledPixels>, part: &[u32; 4]) -> bool {
++    let [x, y, width, height] = part.map(|side| side as f32);
++    // Told as it is folded: what isn't a number is everywhere.
++    !(bounds.left().0 >= x + width
++        || bounds.right().0 <= x
++        || bounds.top().0 >= y + height
++        || bounds.bottom().0 <= y)
++}
++
++/// A group that fades as one is drawn from a copy of what is under it, which is made as the frame is drawn: where any of it
++/// changes, all of it is drawn again.
++fn whole_groups(changed: &mut [bool], scene: &Scene, window: Size<DevicePixels>, grid: Grid) {
++    let groups: Vec<[i32; 4]> = (scene.backdrops.iter())
++        .filter_map(|backdrop: &Backdrop| {
++            let [x, y, width, height] = backdrop.region(window)?;
++            let at = point(ScaledPixels(x), ScaledPixels(y));
++            let region = Bounds::new(at, size(ScaledPixels(width), ScaledPixels(height)));
++            covers(region, grid)
++        })
++        .collect();
++    loop {
++        let mut more = false;
++        for [left, top, right, bottom] in &groups {
++            let squares = (*top..=*bottom).flat_map(|row| {
++                (*left..=*right).map(move |column| (row * grid.columns + column) as usize)
++            });
++            let some = squares.clone().any(|square| changed[square]);
++            if some && !squares.clone().all(|square| changed[square]) {
++                squares.for_each(|square| changed[square] = true);
++                more = true;
++            }
++        }
++        if !more {
++            return;
++        }
++    }
++}
++
++/// The squares that changed, as rectangles: the runs of each row, one with those as wide right above it.
++fn rectangles(
++    changed: &[bool],
++    Grid {
++        columns,
++        rows,
++        window,
++    }: Grid,
++) -> Vec<[u32; 4]> {
++    // Each `[left, top, right, bottom]`, in squares, the last left out.
++    let mut found: Vec<[i32; 4]> = Vec::new();
++    for row in 0..rows {
++        let mut column = 0;
++        while column < columns {
++            let at = |column: i32| changed[(row * columns + column) as usize];
++            if !at(column) {
++                column += 1;
++                continue;
++            }
++            let start = column;
++            while column < columns && at(column) {
++                column += 1;
++            }
++            let above = (found.iter_mut())
++                .find(|above| above[0] == start && above[2] == column && above[3] == row);
++            match above {
++                Some(above) => above[3] = row + 1,
++                None => found.push([start, row, column, row + 1]),
++            }
++        }
++    }
++    if found.len() > MOST {
++        let all = found.iter().fold([columns, rows, 0, 0], |all, one| {
++            [
++                all[0].min(one[0]),
++                all[1].min(one[1]),
++                all[2].max(one[2]),
++                all[3].max(one[3]),
++            ]
++        });
++        found = vec![all];
++    }
++    found
++        .into_iter()
++        .map(|[left, top, right, bottom]| {
++            let (x, y) = (left * SIDE, top * SIDE);
++            let right = (right * SIDE).min(window.width.0);
++            let bottom = (bottom * SIDE).min(window.height.0);
++            [x, y, right - x, bottom - y].map(|side| side as u32)
++        })
++        .collect()
++}
++
++const ODD: u64 = 0x9e37_79b9_7f4a_7c15;
++
++/// Two sides as one number.
++fn pair(one: f32, two: f32) -> u64 {
++    u64::from(one.to_bits()) << 32 | u64::from(two.to_bits())
++}
++
++/// Two numbers as one, which way round they are told.
++#[inline]
++fn mix(one: u64, two: u64) -> u64 {
++    let mixed = (one.rotate_left(23) ^ two).wrapping_mul(ODD);
++    mixed ^ (mixed >> 29)
++}
++
++/// A primitive as a number: all a renderer is told of it but its place in the order, which its first four bytes are.
++#[inline]
++fn number_of<T: Copy>(primitive: &T) -> u64 {
++    bytes_of(primitive, 4)
++}
++
++/// The bytes of `it` past the first `skip`, as a number. What it is given is what a renderer uploads as bytes too: made of
++/// fields of four bytes alone, with none between them.
++#[inline]
++fn bytes_of<T: Copy>(it: &T, skip: usize) -> u64 {
++    // SAFETY: `it` is that many bytes, and all of them are set, as above.
++    let bytes =
++        unsafe { std::slice::from_raw_parts(std::ptr::from_ref(it).cast::<u8>(), size_of::<T>()) };
++    number_of_bytes(&bytes[skip..])
++}
++
++fn number_of_bytes(bytes: &[u8]) -> u64 {
++    let (words, rest) = bytes.as_chunks::<8>();
++    let mut number = bytes.len() as u64;
++    for word in words {
++        number = mix(number, u64::from_ne_bytes(*word));
++    }
++    rest.iter()
++        .fold(number, |number, byte| mix(number, u64::from(*byte)))
++}
++
++impl PaintedPath {
++    fn number(&self) -> u64 {
++        fn all<T: Copy>(those: &[T]) -> u64 {
++            // SAFETY: as in `bytes_of`.
++            number_of_bytes(unsafe {
++                std::slice::from_raw_parts(those.as_ptr().cast::<u8>(), size_of_val(those))
++            })
++        }
++        let (tiles, curves) = self.shape();
++        mix(mix(bytes_of(&self.paint, 0), all(tiles)), all(curves))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{Hsla, Primitive, black, white};
++
++    const WINDOW: Size<DevicePixels> = Size {
++        width: DevicePixels(640),
++        height: DevicePixels(480),
++    };
++
++    fn boxed(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
++        let at = point(ScaledPixels(x), ScaledPixels(y));
++        Bounds::new(at, size(ScaledPixels(width), ScaledPixels(height)))
++    }
++
++    fn quad(bounds: Bounds<ScaledPixels>, color: Hsla) -> Primitive {
++        Primitive::Quad(Quad {
++            bounds,
++            content_mask: ContentMask { bounds },
++            background: color.into(),
++            ..Quad::default()
++        })
++    }
++
++    fn scene(primitives: Vec<Primitive>) -> Scene {
++        let mut scene = Scene::default();
++        scene.insert_primitive(quad(boxed(0., 0., 640., 480.), white()));
++        for primitive in primitives {
++            scene.insert_primitive(primitive);
++        }
++        scene.finish();
++        scene
++    }
++
++    fn parts(parts: &[[u32; 4]]) -> Damage {
++        Damage::Parts {
++            moved: None,
++            parts: parts.to_vec(),
++        }
++    }
++
++    fn after(first: Vec<Primitive>, then: Vec<Primitive>) -> Damage {
++        let mut squares = Squares::default();
++        assert_eq!(squares.next(&scene(first), WINDOW, |_| false), Damage::All);
++        squares.next(&scene(then), WINDOW, |_| false)
++    }
++
++    #[test]
++    fn a_frame_as_it_was_draws_nothing() {
++        let one = || vec![quad(boxed(100., 100., 20., 20.), black())];
++        assert_eq!(after(one(), one()), Damage::Nothing);
++    }
++
++    #[test]
++    fn what_moves_is_drawn_where_it_was_and_where_it_is() {
++        let at = |x| vec![quad(boxed(x, 70., 20., 20.), black())];
++        assert_eq!(
++            after(at(70.), at(330.)),
++            parts(&[[64, 64, 64, 64], [320, 64, 64, 64]])
++        );
++    }
++
++    /// The same two boxes, the other over: nothing of either changed but which is seen where they meet.
++    #[test]
++    fn what_changes_places_with_what_it_is_over_is_drawn_again() {
++        let (one, two) = (boxed(70., 70., 40., 40.), boxed(80., 80., 40., 40.));
++        let first = vec![quad(one, black()), quad(two, crate::red())];
++        let then = vec![quad(two, crate::red()), quad(one, black())];
++        assert_eq!(after(first, then), parts(&[[64, 64, 64, 64]]));
++    }
++
++    #[test]
++    fn a_window_of_another_size_is_drawn_whole() {
++        let mut squares = Squares::default();
++        squares.next(&scene(vec![]), WINDOW, |_| false);
++        let wider = Size {
++            width: DevicePixels(641),
++            ..WINDOW
++        };
++        assert_eq!(squares.next(&scene(vec![]), wider, |_| false), Damage::All);
++        assert_eq!(
++            squares.next(&scene(vec![]), wider, |_| false),
++            Damage::Nothing
++        );
++        squares.forget();
++        assert_eq!(squares.next(&scene(vec![]), wider, |_| false), Damage::All);
++    }
++
++    /// A picture put in the atlas where another was looks the same in the scene.
++    #[test]
++    fn a_tile_that_holds_something_else_is_drawn_again() {
++        let sprite = || {
++            let bounds = boxed(200., 200., 30., 30.);
++            let mut sprite = MonochromeSprite {
++                order: 0,
++                animation: Default::default(),
++                tile: AtlasTile {
++                    texture_id: crate::AtlasTextureId {
++                        index: 0,
++                        kind: crate::AtlasTextureKind::Monochrome,
++                    },
++                    tile_id: crate::TileId(3),
++                    padding: 0,
++                    bounds: Bounds::default(),
++                },
++                bounds,
++                content_mask: ContentMask { bounds },
++                color: black(),
++                transformation: TransformationMatrix::unit(),
++                rounding: crate::Rounding::default(),
++            };
++            sprite.tile.bounds.size = size(DevicePixels(30), DevicePixels(30));
++            scene(vec![Primitive::MonochromeSprite(sprite)])
++        };
++        let mut squares = Squares::default();
++        squares.next(&sprite(), WINDOW, |_| false);
++        assert_eq!(
++            squares.next(&sprite(), WINDOW, |tile| tile.tile_id.0 == 3),
++            parts(&[[192, 192, 64, 64]])
++        );
++        assert_eq!(squares.next(&sprite(), WINDOW, |_| false), Damage::Nothing);
++    }
++
++    /// A group that fades as one is drawn from a copy of all that is under it.
++    #[test]
++    fn a_group_that_fades_as_one_is_drawn_again_whole() {
++        let region = boxed(64., 64., 256., 128.);
++        let group = |kind| {
++            Primitive::Backdrop(Backdrop {
++                kind,
++                bounds: region,
++                content_mask: ContentMask { bounds: region },
++                ..Backdrop::default()
++            })
++        };
++        let with = |color| {
++            vec![
++                quad(boxed(70., 70., 10., 10.), color),
++                group(BackdropKind::Keep(0)),
++                group(BackdropKind::LayBack {
++                    group: 0,
++                    from: 0,
++                    to: 0,
++                }),
++            ]
++        };
++        assert_eq!(
++            after(with(black()), with(crate::red())),
++            parts(&[[64, 64, 256, 128]])
++        );
++    }
++
++    #[test]
++    fn a_part_of_a_scene_is_what_touches_it() {
++        let whole = scene(vec![
++            quad(boxed(70., 70., 20., 20.), black()),
++            quad(boxed(400., 300., 20., 20.), black()),
++        ]);
++        let mut part = Scene::default();
++        whole.part(&[[64, 64, 64, 64]], &mut part);
++        assert_eq!(part.quads.len(), 2, "what is behind it all, and the one");
++    }
++
++    /// A list in the middle of the window, `by` px down: its lines go with it, and what is round it doesn't.
++    #[test]
++    fn what_scrolls_is_moved_and_what_comes_with_it_drawn() {
++        let pane = boxed(128., 64., 384., 384.);
++        let list = |by: f32| {
++            let lines = (0..60).map(|line| {
++                let bounds = boxed(150., line as f32 * 30. - 600. + by, 40. + line as f32, 12.);
++                Primitive::Quad(Quad {
++                    bounds,
++                    content_mask: ContentMask { bounds: pane },
++                    background: black().into(),
++                    corner_radii: crate::Corners::all(ScaledPixels(3.)),
++                    ..Quad::default()
++                })
++            });
++            let mut all = vec![
++                quad(boxed(10., 10., 30., 30.), black()),
++                quad(pane, crate::red()),
++            ];
++            all.extend(lines);
++            all
++        };
++        let Damage::Parts { moved, parts } = after(list(0.), list(-40.)) else {
++            panic!("only some of it is drawn");
++        };
++        assert_eq!(
++            moved,
++            Some(Moved {
++                from: [128, 104],
++                to: [128, 64],
++                size: [384, 320],
++            })
++        );
++        assert_eq!(parts, [[128, 384, 128, 64]], "the row that came");
++    }
++}
+diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
+index b4c2c15..6268956 100644
+--- a/gpui/src/gpui.rs
++++ b/gpui/src/gpui.rs
+@@ -33,6 +33,7 @@ mod asset_cache;
+ mod assets;
+ mod bounds_tree;
+ mod color;
++mod damage;
+ mod element;
+ mod elements;
+ mod executor;
+@@ -147,6 +148,7 @@ pub(crate) use path_winding::*;
+ pub use platform::*;
+ pub use profiler::*;
+ pub use refineable::*;
++pub use damage::{Damage, Moved, Squares};
+ pub use scene::*;
+ pub use shared_uri::*;
+ pub use spring::*;
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 2078778..1e17ec6 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -1995,6 +1995,7 @@ impl<'a> Iterator for BatchIterator<'a> {
+     allow(dead_code)
+ )]
+ #[allow(missing_docs)]
++#[derive(Clone)]
+ pub enum PrimitiveBatch {
+     /// The backdrop at this index of the scene's.
+     Backdrop(usize),
+@@ -2458,7 +2459,7 @@ pub struct Quad {
+ 
+ impl Quad {
+     /// Where it is one opaque colour, inside its borders and its corners, and which.
+-    fn plain(&self) -> Option<(Bounds<ScaledPixels>, Hsla)> {
++    pub(crate) fn plain(&self) -> Option<(Bounds<ScaledPixels>, Hsla)> {
+         let colour = self.background.as_solid().filter(|colour| colour.a >= 1.)?;
+         let (corners, borders) = (&self.corner_radii, &self.border_widths);
+         let round = (corners.top_left.max(corners.top_right))
+@@ -2742,6 +2743,11 @@ impl SpriteAnimationId {
+     fn with(self, index: u32) -> Self {
+         Self(index | (self.0 & Self::SHAPE))
+     }
++
++    /// What the sprite is of alone, as a renderer reads it.
++    pub(crate) fn unmoved(self) -> Self {
++        self.with(Self::NONE.0)
++    }
+ }
+ 
+ impl Default for SpriteAnimationId {
+@@ -2951,6 +2957,15 @@ impl PaintedPath {
+         self.tiles.tiles().len()
+     }
+ 
++    /// What it is drawn from, and where.
++    pub(crate) fn shape(&self) -> (&[PathTile], &[PathCurve]) {
++        (self.tiles.tiles(), self.tiles.curves())
++    }
++
++    pub(crate) fn painted(&self) -> Bounds<ScaledPixels> {
++        self.bounds
++    }
++
+     pub fn append_to(
+         &self,
+         paints: &mut Vec<PathPaint>,
+diff --git a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+index 475c629..5b27431 100644
+--- a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
++++ b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+@@ -2,6 +2,9 @@ mod backdrop;
+ mod cosmic_text_system;
+ #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+ mod fontconfig_fallback;
++mod kept_frame;
++#[cfg(not(target_family = "wasm"))]
++mod presenter;
+ mod wgpu_atlas;
+ mod wgpu_context;
+ mod wgpu_renderer;
+diff --git a/gpui_renderer_wgpu/src/kept_frame.rs b/gpui_renderer_wgpu/src/kept_frame.rs
+new file mode 100644
+index 0000000..505f73a
+--- /dev/null
++++ b/gpui_renderer_wgpu/src/kept_frame.rs
+@@ -0,0 +1,209 @@
++//! The last frame, kept: the next is drawn over it, but for what it shows as it was ([`gpui::Squares`]), and copied to the
++//! window. A software renderer pays for each pixel, so a word that comes costs it that word, and not the window. A
++//! graphics card pays little for them, and the copy and the texture are its own cost: it draws every frame whole.
++
++use gpui::{DevicePixels, Moved, Scene, Size, Squares};
++
++pub(crate) struct KeptFrame {
++    pub(crate) texture: wgpu::Texture,
++    pub(crate) view: wgpu::TextureView,
++    pub(crate) squares: Squares,
++    /// What of a scene is drawn again, kept for its room.
++    pub(crate) part: Scene,
++    empties: Empties,
++    /// What a part that moves goes through, as a texture can't be copied over itself.
++    through: Option<wgpu::Texture>,
++}
++
++/// Sets what is in the scissor to one colour, whatever was there, as clearing a target does all of it.
++struct Empties(wgpu::RenderPipeline);
++
++const EMPTIES: &str = "
++@vertex
++fn vs_empty(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
++    return vec4<f32>(f32(index & 1u) * 4.0 - 1.0, f32(index >> 1u) * 4.0 - 1.0, 0.0, 1.0);
++}
++
++@fragment
++fn fs_empty() -> @location(0) vec4<f32> {
++    return vec4<f32>(1.0);
++}
++";
++
++impl KeptFrame {
++    pub(crate) fn new(
++        device: &wgpu::Device,
++        size: Size<DevicePixels>,
++        format: wgpu::TextureFormat,
++        depth: wgpu::TextureFormat,
++    ) -> Self {
++        let texture = device.create_texture(&wgpu::TextureDescriptor {
++            label: Some("kept_frame"),
++            size: wgpu::Extent3d {
++                width: size.width.0 as u32,
++                height: size.height.0 as u32,
++                depth_or_array_layers: 1,
++            },
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgpu::TextureDimension::D2,
++            format,
++            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
++                | wgpu::TextureUsages::COPY_SRC
++                | wgpu::TextureUsages::COPY_DST,
++            view_formats: &[],
++            texture_binding_view_dimension: None,
++        });
++        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
++        KeptFrame {
++            texture,
++            view,
++            squares: Squares::default(),
++            part: Scene::default(),
++            empties: Empties::new(device, format, depth),
++            through: None,
++        }
++    }
++
++    pub(crate) fn fits(&self, size: Size<DevicePixels>, format: wgpu::TextureFormat) -> bool {
++        self.texture.width() == size.width.0 as u32
++            && self.texture.height() == size.height.0 as u32
++            && self.texture.format() == format
++    }
++
++    /// Has what a part this large goes through.
++    pub(crate) fn make_way(&mut self, device: &wgpu::Device, moved: &Moved) {
++        let [width, height] = moved.size;
++        let through = self
++            .through
++            .take()
++            .filter(|through| through.width() >= width && through.height() >= height)
++            .unwrap_or_else(|| {
++                device.create_texture(&wgpu::TextureDescriptor {
++                    label: Some("kept_frame_through"),
++                    size: wgpu::Extent3d {
++                        width,
++                        height,
++                        depth_or_array_layers: 1,
++                    },
++                    mip_level_count: 1,
++                    sample_count: 1,
++                    dimension: wgpu::TextureDimension::D2,
++                    format: self.texture.format(),
++                    usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
++                    view_formats: &[],
++                    texture_binding_view_dimension: None,
++                })
++            });
++        self.through = Some(through);
++    }
++
++    /// Moves a part of it, which has its way made.
++    pub(crate) fn moves(&self, moved: Moved, encoder: &mut wgpu::CommandEncoder) {
++        let Some(through) = &self.through else { return };
++        let [width, height] = moved.size;
++        let size = wgpu::Extent3d {
++            width,
++            height,
++            depth_or_array_layers: 1,
++        };
++        let part = |[x, y]: [u32; 2]| wgpu::TexelCopyTextureInfo {
++            origin: wgpu::Origin3d { x, y, z: 0 },
++            ..self.texture.as_image_copy()
++        };
++        encoder.copy_texture_to_texture(part(moved.from), through.as_image_copy(), size);
++        encoder.copy_texture_to_texture(through.as_image_copy(), part(moved.to), size);
++    }
++
++    /// Copies it to the window's own.
++    pub(crate) fn copy_to(&self, window: &wgpu::Texture, encoder: &mut wgpu::CommandEncoder) {
++        encoder.copy_texture_to_texture(
++            self.texture.as_image_copy(),
++            window.as_image_copy(),
++            window.size(),
++        );
++    }
++
++    pub(crate) fn emptying(&self) -> &wgpu::RenderPipeline {
++        &self.empties.0
++    }
++}
++
++impl Empties {
++    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, depth: wgpu::TextureFormat) -> Self {
++        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("kept_frame_shaders"),
++            source: wgpu::ShaderSource::Wgsl(EMPTIES.into()),
++        });
++        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("kept_frame_layout"),
++            ..Default::default()
++        });
++        // The colour is the pass' blend constant, and nothing of what was there.
++        let of_the_constant = wgpu::BlendComponent {
++            src_factor: wgpu::BlendFactor::Constant,
++            dst_factor: wgpu::BlendFactor::Zero,
++            operation: wgpu::BlendOperation::Add,
++        };
++        Empties(
++            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++                label: Some("kept_frame_empties"),
++                layout: Some(&layout),
++                vertex: wgpu::VertexState {
++                    module: &module,
++                    entry_point: Some("vs_empty"),
++                    buffers: &[],
++                    compilation_options: wgpu::PipelineCompilationOptions::default(),
++                },
++                fragment: Some(wgpu::FragmentState {
++                    module: &module,
++                    entry_point: Some("fs_empty"),
++                    targets: &[Some(wgpu::ColorTargetState {
++                        format,
++                        blend: Some(wgpu::BlendState {
++                            color: of_the_constant,
++                            alpha: of_the_constant,
++                        }),
++                        write_mask: wgpu::ColorWrites::ALL,
++                    })],
++                    compilation_options: wgpu::PipelineCompilationOptions::default(),
++                }),
++                primitive: wgpu::PrimitiveState::default(),
++                depth_stencil: Some(wgpu::DepthStencilState {
++                    format: depth,
++                    depth_write_enabled: Some(false),
++                    depth_compare: Some(wgpu::CompareFunction::Always),
++                    stencil: wgpu::StencilState::default(),
++                    bias: wgpu::DepthBiasState::default(),
++                }),
++                multisample: wgpu::MultisampleState::default(),
++                multiview_mask: None,
++                cache: None,
++            }),
++        )
++    }
++}
++
++/// Whether frames are kept on `adapter`: where the processor draws them. `GPUI_KEEP_FRAME` says otherwise, `1` or `0`.
++pub(crate) fn keeps(adapter: &wgpu::AdapterInfo) -> bool {
++    match std::env::var("GPUI_KEEP_FRAME").as_deref() {
++        Ok("1") => true,
++        Ok("0") => false,
++        _ => adapter.device_type == wgpu::DeviceType::Cpu,
++    }
++}
++
++/// How frames go to the screen: as the window asks, or one after another as it takes them. Where the processor draws, not
++/// even so where the system can do without: a frame given to it would be waited for on the thread that lays out the next,
++/// until the screen's own beat, so one that is late by a little is late by all of it.
++pub(crate) fn present_mode(
++    adapter: &wgpu::Adapter,
++    surface: &wgpu::SurfaceCapabilities,
++    config: &crate::WgpuSurfaceConfig,
++) -> wgpu::PresentMode {
++    let drawn_by_the_processor = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
++    (config.preferred_present_mode)
++        .or(drawn_by_the_processor.then_some(wgpu::PresentMode::Mailbox))
++        .filter(|mode| surface.present_modes.contains(mode))
++        .unwrap_or(wgpu::PresentMode::Fifo)
++}
+diff --git a/gpui_renderer_wgpu/src/presenter.rs b/gpui_renderer_wgpu/src/presenter.rs
+new file mode 100644
+index 0000000..c432f27
+--- /dev/null
++++ b/gpui_renderer_wgpu/src/presenter.rs
+@@ -0,0 +1,63 @@
++//! Gives frames to the window from a thread of its own. Mesa's software driver has whoever does wait until the frame is
++//! drawn, by the processor: some milliseconds, which the thread that lays out the next has better to do with.
++
++use std::sync::{Arc, mpsc};
++
++/// One frame at a time: what touches the surface waits for it ([`Presenter::settle`]).
++pub(crate) struct Presenter {
++    frames: mpsc::Sender<wgpu::SurfaceTexture>,
++    given: mpsc::Receiver<()>,
++    giving: bool,
++}
++
++impl Presenter {
++    /// `None` where no thread can be had.
++    pub(crate) fn new(queue: Arc<wgpu::Queue>) -> Option<Presenter> {
++        let (frames, those) = mpsc::channel::<wgpu::SurfaceTexture>();
++        let (said, given) = mpsc::channel();
++        // It ends with the renderer, whose end of the channel goes then.
++        std::thread::Builder::new()
++            .name("gpui presents".into())
++            .spawn(move || {
++                for frame in those {
++                    queue.present(frame);
++                    if said.send(()).is_err() {
++                        return;
++                    }
++                }
++            })
++            .ok()?;
++        Some(Presenter {
++            frames,
++            given,
++            giving: false,
++        })
++    }
++
++    /// Gives a frame to the window, or back where it can't.
++    pub(crate) fn present(
++        &mut self,
++        frame: wgpu::SurfaceTexture,
++    ) -> Result<(), Box<wgpu::SurfaceTexture>> {
++        self.frames
++            .send(frame)
++            .map_err(|mpsc::SendError(frame)| Box::new(frame))?;
++        self.giving = true;
++        Ok(())
++    }
++
++    /// Waits until the window has the last frame.
++    pub(crate) fn settle(&mut self) {
++        if std::mem::take(&mut self.giving) {
++            // An error is the thread gone: it gives nothing either.
++            let _ = self.given.recv();
++        }
++    }
++}
++
++impl Drop for Presenter {
++    /// The window may go next: it isn't given a frame then.
++    fn drop(&mut self) {
++        self.settle();
++    }
++}
+diff --git a/gpui_renderer_wgpu/src/wgpu_atlas.rs b/gpui_renderer_wgpu/src/wgpu_atlas.rs
+index 29fe202..78fc581 100644
+--- a/gpui_renderer_wgpu/src/wgpu_atlas.rs
++++ b/gpui_renderer_wgpu/src/wgpu_atlas.rs
+@@ -4,7 +4,7 @@ use gpui::{
+     AtlasBackend, AtlasInvalidationFlag, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind,
+     AtlasTextureList, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size, TileId,
+ };
+-use gpui_util::collections::FxHashMap;
++use gpui_util::collections::{FxHashMap, FxHashSet};
+ use parking_lot::Mutex;
+ use std::{borrow::Cow, ops, sync::Arc};
+ #[cfg(not(target_family = "wasm"))]
+@@ -118,8 +118,9 @@ impl WgpuAtlas {
+         )
+     }
+ 
+-    pub fn before_frame(&self) {
+-        self.state.lock().backend.flush_uploads();
++    /// Uploads what came since the last frame, and says into which tiles, in `uploaded`.
++    pub fn before_frame(&self, uploaded: &mut FxHashSet<(AtlasTextureId, u32)>) {
++        self.state.lock().backend.flush_uploads(uploaded);
+     }
+ 
+     pub fn take_dropped_textures(&self) -> bool {
+@@ -521,8 +522,9 @@ impl WgpuAtlasTextures {
+             .insert((id, tile_id.0), PendingUpload { bounds, data });
+     }
+ 
+-    fn flush_uploads(&mut self) {
+-        for ((id, _), upload) in self.pending_uploads.drain() {
++    fn flush_uploads(&mut self, uploaded: &mut FxHashSet<(AtlasTextureId, u32)>) {
++        for ((id, tile), upload) in self.pending_uploads.drain() {
++            uploaded.insert((id, tile));
+             let Some(texture) = self.storage.get(id) else {
+                 continue;
+             };
+@@ -730,7 +732,7 @@ mod tests {
+             .get_or_insert_with(key.clone(), &mut build)?
+             .expect("tile should be created");
+         atlas.remove(&key);
+-        atlas.before_frame();
++        atlas.before_frame(&mut FxHashSet::default());
+         Ok(())
+     }
+ 
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index 2cd4579..65f3af7 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1,12 +1,15 @@
+ use crate::backdrop::{Backdrops, Blurred};
++use crate::kept_frame::{self, KeptFrame};
++#[cfg(not(target_family = "wasm"))]
++use crate::presenter::Presenter;
+ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+ use anyhow::{Context as _, Result};
+ use bytemuck::{Pod, Zeroable};
+ use gpui::{
+-    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
+-    Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
++    AtlasTextureId, Bounds, Damage, DevicePixels, GpuSpecs, Moved, PaintedPath, PrimitiveBatch,
++    ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
+ };
+-use gpui_util::collections::FxHashMap;
++use gpui_util::collections::{FxHashMap, FxHashSet};
+ use log::warn;
+ #[cfg(not(target_family = "wasm"))]
+ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+@@ -204,6 +207,18 @@ struct CachedTextureBindGroup {
+     bind_group: wgpu::BindGroup,
+ }
+ 
++/// A frame drawn in a target that holds the one before it.
++#[derive(Clone, Copy)]
++struct Over<'a> {
++    /// What it is drawn over, where it is kept, and what of it is moved first.
++    kept: &'a KeptFrame,
++    moved: Option<Moved>,
++    /// What is drawn of it, each emptied first; or all.
++    parts: Option<&'a [[u32; 4]]>,
++    /// Where it is copied to once it is drawn.
++    window: Option<&'a wgpu::Texture>,
++}
++
+ struct WgpuRendererCore {
+     resources: WgpuResources,
+     atlas: Arc<WgpuAtlas>,
+@@ -220,6 +235,14 @@ struct WgpuRendererCore {
+     depth_texture: Option<DepthTexture>,
+     /// Made when a box that blurs what is under it first shows, its textures let go with the last.
+     backdrops: Option<Backdrops>,
++    /// Whether the last frame is kept, and only what changed drawn over it.
++    keeps: bool,
++    kept: Option<KeptFrame>,
++    /// The atlas' tiles that came since that frame was drawn.
++    uploaded: FxHashSet<(AtlasTextureId, u32)>,
++    /// What the last frame kept was drawn again in, for the tests that ask.
++    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
++    redrawn: Damage,
+     /// What frames are drawn in.
+     target_format: wgpu::TextureFormat,
+     max_texture_size: u32,
+@@ -260,6 +283,9 @@ pub struct WgpuRenderer {
+     observed_error_generation: u64,
+     last_surface_error: Option<String>,
+     needs_redraw: bool,
++    /// Gives frames to the window where the processor draws them.
++    #[cfg(not(target_family = "wasm"))]
++    presenter: Option<Presenter>,
+ }
+ 
+ impl WgpuRenderer {
+@@ -461,15 +487,13 @@ impl WgpuRenderer {
+         let surface_config = wgpu::SurfaceConfiguration {
+             // Copied from, where the platform lets it be, for what fades as one.
+             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+-                | (surface_caps.usages & wgpu::TextureUsages::COPY_SRC),
++                | (surface_caps.usages
++                    & (wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST)),
+             format: surface_format,
+             color_space: wgpu::SurfaceColorSpace::Auto,
+             width: clamped_width.max(1),
+             height: clamped_height.max(1),
+-            present_mode: config
+-                .preferred_present_mode
+-                .filter(|mode| surface_caps.present_modes.contains(mode))
+-                .unwrap_or(wgpu::PresentMode::Fifo),
++            present_mode: kept_frame::present_mode(adapter, &surface_caps, config),
+             desired_maximum_frame_latency: 2,
+             alpha_mode,
+             view_formats: vec![],
+@@ -499,6 +523,8 @@ impl WgpuRenderer {
+         let alpha_mode = surface_config.alpha_mode;
+         let max_texture_size = context.device.limits().max_texture_dimension_2d;
+         let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
++        #[cfg(not(target_family = "wasm"))]
++        let keeps = core.keeps;
+ 
+         Ok(Self {
+             context: gpu_context,
+@@ -515,6 +541,11 @@ impl WgpuRenderer {
+             observed_error_generation: 0,
+             last_surface_error: None,
+             needs_redraw: false,
++            #[cfg(not(target_family = "wasm"))]
++            presenter: match keeps {
++                true => Presenter::new(Arc::clone(&context.queue)),
++                false => None,
++            },
+         })
+     }
+ }
+@@ -942,6 +973,7 @@ impl WgpuRenderer {
+         if width == self.surface_config.width && height == self.surface_config.height {
+             return;
+         }
++        self.settle();
+ 
+         let clamped_width = width.min(self.max_texture_size);
+         let clamped_height = height.min(self.max_texture_size);
+@@ -964,6 +996,7 @@ impl WgpuRenderer {
+         self.is_bgr = is_bgr;
+         if let Some(core) = self.core_mut() {
+             core.is_bgr = is_bgr;
++            core.kept = None;
+         }
+     }
+ 
+@@ -976,6 +1009,7 @@ impl WgpuRenderer {
+         if new_alpha_mode == self.surface_config.alpha_mode {
+             return;
+         }
++        self.settle();
+         self.surface_config.alpha_mode = new_alpha_mode;
+         let format = self.surface_config.format;
+ 
+@@ -1021,7 +1055,16 @@ impl WgpuRenderer {
+         self.max_texture_size
+     }
+ 
++    /// Waits until the window has the last frame, before its surface is touched.
++    fn settle(&mut self) {
++        #[cfg(not(target_family = "wasm"))]
++        if let Some(presenter) = &mut self.presenter {
++            presenter.settle();
++        }
++    }
++
+     pub fn draw(&mut self, scene: &Scene) -> bool {
++        self.settle();
+         #[cfg(target_family = "wasm")]
+         if self.device_lost() {
+             if matches!(self.state, RendererState::Ready { .. }) {
+@@ -1094,14 +1137,34 @@ impl WgpuRenderer {
+         let frame_view = frame
+             .texture
+             .create_view(&wgpu::TextureViewDescriptor::default());
+-        if let Err(error) =
+-            core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
+-        {
++        let copied_to = (frame.texture.usage()).contains(wgpu::TextureUsages::COPY_DST);
++        let drawn = if core.keeps && copied_to {
++            core.draw_kept(scene, size, wgpu::Color::TRANSPARENT, Some(&frame.texture))
++        } else {
++            core.render_frame(
++                scene,
++                &frame_view,
++                size,
++                wgpu::Color::TRANSPARENT,
++                None,
++                None,
++            )
++        };
++        if let Err(error) = drawn {
+             log::error!("{error:#}");
+             return false;
+         }
+ 
+-        core.resources.queue.present(frame);
++        #[cfg(not(target_family = "wasm"))]
++        let frame = match &mut self.presenter {
++            Some(presenter) => presenter.present(frame).err().map(|frame| *frame),
++            None => Some(frame),
++        };
++        #[cfg(target_family = "wasm")]
++        let frame = Some(frame);
++        if let Some(frame) = frame {
++            core.resources.queue.present(frame);
++        }
+         #[cfg(not(target_family = "wasm"))]
+         if core.atlas.take_dropped_textures() {
+             core.atlas.schedule_reclaim_poll();
+@@ -1139,7 +1202,7 @@ impl WgpuRenderer {
+             width: DevicePixels(texture.width() as i32),
+             height: DevicePixels(texture.height() as i32),
+         };
+-        core.render_frame(scene, &view, size, wgpu::Color::TRANSPARENT, None)?;
++        core.render_frame(scene, &view, size, wgpu::Color::TRANSPARENT, None, None)?;
+         core.read_texture(&texture)
+     }
+ }
+@@ -1270,6 +1333,11 @@ impl WgpuRendererCore {
+             adapter_info: context.adapter.get_info(),
+             depth_texture: None,
+             backdrops: None,
++            keeps: kept_frame::keeps(&context.adapter.get_info()),
++            kept: None,
++            uploaded: FxHashSet::default(),
++            #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
++            redrawn: Damage::All,
+             target_format,
+             max_texture_size,
+         }
+@@ -1285,6 +1353,7 @@ impl WgpuRendererCore {
+         alpha_mode: wgpu::CompositeAlphaMode,
+     ) {
+         self.target_format = surface_format;
++        self.kept = None;
+         self.resources.pipelines = Self::create_pipelines(
+             &self.resources.device,
+             &self.resources.bind_group_layouts,
+@@ -1410,12 +1479,92 @@ impl WgpuRendererCore {
+             .ok_or_else(|| anyhow::anyhow!("Failed to create image from pixel data"))
+     }
+ 
++    /// Draws `scene` in the frame kept, what it changes of the one before it alone, and copies that to `window`: all of it
++    /// in one submission, as each costs a software renderer as much as a line of words.
++    fn draw_kept(
++        &mut self,
++        scene: &Scene,
++        size: Size<DevicePixels>,
++        clear_color: wgpu::Color,
++        window: Option<&wgpu::Texture>,
++    ) -> Result<()> {
++        // What the last frame took is let go of now, while nothing is drawn. Left to the submission, it is let go of with
++        // this frame's drawing begun, for which Mesa's software driver has it wait: all of it, on this thread.
++        #[cfg(not(target_family = "wasm"))]
++        if let Err(error) = self.resources.device.poll(wgpu::PollType::Poll) {
++            log::debug!("what the last frame took wasn't let go of: {error}");
++        }
++        self.atlas.before_frame(&mut self.uploaded);
++        // Taken while it is drawn in: one that couldn't be is let go, and the next is drawn whole.
++        let kept = self.kept.take();
++        let mut kept = kept
++            .filter(|kept| kept.fits(size, self.target_format))
++            .unwrap_or_else(|| {
++                KeptFrame::new(
++                    &self.resources.device,
++                    size,
++                    self.target_format,
++                    DEPTH_FORMAT,
++                )
++            });
++        let damage = kept.squares.next(scene, size, |tile| {
++            !self.uploaded.is_empty() && self.uploaded.contains(&(tile.texture_id, tile.tile_id.0))
++        });
++        self.uploaded.clear();
++        #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
++        {
++            self.redrawn = damage.clone();
++        }
++        let view = kept.view.clone();
++        match &damage {
++            Damage::Nothing => {
++                if let Some(window) = window {
++                    let mut encoder = self.resources.device.create_command_encoder(
++                        &wgpu::CommandEncoderDescriptor {
++                            label: Some("kept_frame_encoder"),
++                        },
++                    );
++                    kept.copy_to(window, &mut encoder);
++                    (self.resources.queue).submit(std::iter::once(encoder.finish()));
++                }
++            }
++            Damage::All => {
++                let over = Over {
++                    kept: &kept,
++                    moved: None,
++                    parts: None,
++                    window,
++                };
++                self.render_frame(scene, &view, size, clear_color, Some(over), None)?;
++            }
++            Damage::Parts { moved, parts } => {
++                if let Some(moved) = moved {
++                    kept.make_way(&self.resources.device, moved);
++                }
++                let mut part = std::mem::take(&mut kept.part);
++                scene.part(parts, &mut part);
++                let over = Over {
++                    kept: &kept,
++                    moved: *moved,
++                    parts: Some(parts),
++                    window,
++                };
++                self.render_frame(&part, &view, size, clear_color, Some(over), None)?;
++                kept.part = part;
++            }
++        }
++        self.kept = Some(kept);
++        Ok(())
++    }
++
++    /// Draws `scene` in `target_view`: all of it, or, `over` what is there, what is in some parts of it, emptied first.
+     fn render_frame(
+         &mut self,
+         scene: &Scene,
+         target_view: &wgpu::TextureView,
+         size: Size<DevicePixels>,
+         clear_color: wgpu::Color,
++        over: Option<Over<'_>>,
+         queries: Option<&mut (dyn FrameQueries + 'static)>,
+     ) -> Result<()> {
+         anyhow::ensure!(
+@@ -1429,7 +1578,10 @@ impl WgpuRendererCore {
+             self.max_texture_size
+         );
+ 
+-        self.atlas.before_frame();
++        self.atlas.before_frame(&mut self.uploaded);
++        if !self.keeps {
++            self.uploaded.clear();
++        }
+ 
+         let gamma_params = GammaParams {
+             gamma_ratios: self.rendering_params.gamma_ratios,
+@@ -1446,7 +1598,7 @@ impl WgpuRendererCore {
+             bytemuck::bytes_of(&gamma_params),
+         );
+ 
+-        self.record_frame(scene, target_view, size, clear_color, queries)
++        self.record_frame(scene, target_view, size, clear_color, over, queries)
+             .inspect_err(|_| {
+                 // Queue writes are staged before encoding; flush them even if the frame fails.
+                 self.resources.queue.submit(std::iter::empty());
+@@ -1459,6 +1611,7 @@ impl WgpuRendererCore {
+         frame_view: &wgpu::TextureView,
+         size: Size<DevicePixels>,
+         clear_color: wgpu::Color,
++        over: Option<Over<'_>>,
+         mut queries: Option<&mut (dyn FrameQueries + 'static)>,
+     ) -> Result<()> {
+         let mut instance_offset = 0;
+@@ -1541,7 +1694,23 @@ impl WgpuRendererCore {
+         let mut ends = scene.quads_before_backdrops().into_iter();
+         let mut drawn_quads = 0;
+         let mut blurred: Option<Blurred> = None;
+-        let mut load = wgpu::LoadOp::Clear(clear_color);
++        if let Some(Over {
++            kept,
++            moved: Some(moved),
++            ..
++        }) = over
++        {
++            kept.moves(moved, &mut encoder);
++        }
++        let parts = over.and_then(|over| over.parts);
++        let mut load = match parts {
++            Some(_) => wgpu::LoadOp::Load,
++            None => wgpu::LoadOp::Clear(clear_color),
++        };
++        let whole = [[0, 0, size.width.0 as u32, size.height.0 as u32]];
++        let mut empties =
++            (over.filter(|over| over.parts.is_some())).map(|over| over.kept.emptying());
++        let parts = parts.unwrap_or(&whole);
+         loop {
+             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                 label: Some("main_pass"),
+@@ -1573,116 +1742,140 @@ impl WgpuRendererCore {
+             if let Some((backdrops, blurred)) = backdrops.as_ref().zip(blurred.take()) {
+                 backdrops.draw(&self.resources().device, &blurred, &mut pass);
+             }
++            if let Some(pipeline) = empties.take() {
++                pass.set_pipeline(pipeline);
++                pass.set_blend_constant(clear_color);
++                for [x, y, width, height] in parts {
++                    pass.set_scissor_rect(*x, *y, *width, *height);
++                    pass.draw(0..3, 0..1);
++                }
++            }
+             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+ 
+-            // The last quad is the first instance, as the nearest is drawn first.
+-            let count = scene.quads.len();
+-            let end = ends.next().unwrap_or(count);
+-            self.draw_instances(
+-                &instance_bindings.quads,
+-                &self.resources().pipelines.opaque_quads,
+-                instance_range(count - end..count - drawn_quads),
+-                &mut pass,
+-            );
+-            drawn_quads = end;
+-
++            // What is drawn before the next backdrop, in each of the parts.
+             let mut under = None;
++            let mut stretch = Vec::new();
+             for batch in batches.by_ref() {
+-                // Quad shaders assign each quad its own depth.
+-                // In every other batch type, the depth is fixed to the position of the quad cursor.
+-                let (minimum_depth, maximum_depth) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
+-                    (0.0, 1.0)
+-                } else {
+-                    let depth = quad_depth(quad_cursor, depth_scale);
+-                    (depth, depth)
+-                };
+-                pass.set_viewport(
+-                    0.0,
+-                    0.0,
+-                    viewport_width,
+-                    viewport_height,
+-                    minimum_depth,
+-                    maximum_depth,
++                if let PrimitiveBatch::Backdrop(index) = batch {
++                    under = Some(index);
++                    break;
++                }
++                stretch.push(batch);
++            }
++            let count = scene.quads.len();
++            let ends_at = ends.next().unwrap_or(count);
++            let starts = (quad_cursor, path_tile_cursor);
++            for [x, y, width, height] in parts {
++                pass.set_scissor_rect(*x, *y, *width, *height);
++                (quad_cursor, path_tile_cursor) = starts;
++                // As a pass starts: the last batch of the part before left it at its own depth.
++                pass.set_viewport(0.0, 0.0, viewport_width, viewport_height, 0.0, 1.0);
++
++                // The last quad is the first instance, as the nearest is drawn first.
++                self.draw_instances(
++                    &instance_bindings.quads,
++                    &self.resources().pipelines.opaque_quads,
++                    instance_range(count - ends_at..count - drawn_quads),
++                    &mut pass,
+                 );
+ 
+-                match batch {
+-                    PrimitiveBatch::Backdrop(index) => {
+-                        under = Some(index);
+-                        break;
+-                    }
+-                    PrimitiveBatch::Quads(range) => {
+-                        quad_cursor += range.len() as u32;
+-                        self.draw_instances(
+-                            &instance_bindings.quads,
+-                            &self.resources().pipelines.quads,
+-                            instance_range(range),
+-                            &mut pass,
+-                        )
+-                    }
+-                    PrimitiveBatch::Shadows(range) => self.draw_instances(
+-                        &instance_bindings.shadows,
+-                        &self.resources().pipelines.shadows,
+-                        instance_range(range),
+-                        &mut pass,
+-                    ),
+-                    PrimitiveBatch::Paths(range) => {
+-                        let tiles_start = path_tile_cursor;
+-                        path_tile_cursor += scene.paths[range]
+-                            .iter()
+-                            .map(PaintedPath::tile_count)
+-                            .sum::<usize>();
+-                        self.draw_instances(
+-                            &instance_bindings.path_tiles.tiles,
+-                            &self.resources().pipelines.path_tiles,
+-                            instance_range(tiles_start..path_tile_cursor),
+-                            &mut pass,
+-                        )
+-                    }
+-                    PrimitiveBatch::Underlines(range) => self.draw_instances(
+-                        &instance_bindings.underlines,
+-                        &self.resources().pipelines.underlines,
+-                        instance_range(range),
+-                        &mut pass,
+-                    ),
+-                    PrimitiveBatch::MonochromeSprites { texture_id, range } => {
+-                        self.draw_sprites(
+-                            &instance_bindings.monochrome_sprites,
+-                            texture_id,
+-                            &self.resources().pipelines.mono_sprites,
++                for batch in &stretch {
++                    // Quad shaders assign each quad its own depth.
++                    // In every other batch type, the depth is fixed to the position of the quad cursor.
++                    let (minimum_depth, maximum_depth) =
++                        if matches!(batch, PrimitiveBatch::Quads(_)) {
++                            (0.0, 1.0)
++                        } else {
++                            let depth = quad_depth(quad_cursor, depth_scale);
++                            (depth, depth)
++                        };
++                    pass.set_viewport(
++                        0.0,
++                        0.0,
++                        viewport_width,
++                        viewport_height,
++                        minimum_depth,
++                        maximum_depth,
++                    );
++
++                    match batch.clone() {
++                        // Never in a stretch.
++                        PrimitiveBatch::Backdrop(_) => {}
++                        PrimitiveBatch::Quads(range) => {
++                            quad_cursor += range.len() as u32;
++                            self.draw_instances(
++                                &instance_bindings.quads,
++                                &self.resources().pipelines.quads,
++                                instance_range(range),
++                                &mut pass,
++                            )
++                        }
++                        PrimitiveBatch::Shadows(range) => self.draw_instances(
++                            &instance_bindings.shadows,
++                            &self.resources().pipelines.shadows,
+                             instance_range(range),
+                             &mut pass,
+-                        )?;
+-                    }
+-                    PrimitiveBatch::SubpixelSprites { texture_id, range } => {
+-                        let resources = self.resources();
+-                        self.draw_sprites(
+-                            &instance_bindings.subpixel_sprites,
+-                            texture_id,
+-                            resources
+-                                .pipelines
+-                                .subpixel_sprites
+-                                .as_ref()
+-                                .unwrap_or(&resources.pipelines.mono_sprites),
++                        ),
++                        PrimitiveBatch::Paths(range) => {
++                            let tiles_start = path_tile_cursor;
++                            path_tile_cursor += scene.paths[range]
++                                .iter()
++                                .map(PaintedPath::tile_count)
++                                .sum::<usize>();
++                            self.draw_instances(
++                                &instance_bindings.path_tiles.tiles,
++                                &self.resources().pipelines.path_tiles,
++                                instance_range(tiles_start..path_tile_cursor),
++                                &mut pass,
++                            )
++                        }
++                        PrimitiveBatch::Underlines(range) => self.draw_instances(
++                            &instance_bindings.underlines,
++                            &self.resources().pipelines.underlines,
+                             instance_range(range),
+                             &mut pass,
+-                        )?;
++                        ),
++                        PrimitiveBatch::MonochromeSprites { texture_id, range } => {
++                            self.draw_sprites(
++                                &instance_bindings.monochrome_sprites,
++                                texture_id,
++                                &self.resources().pipelines.mono_sprites,
++                                instance_range(range),
++                                &mut pass,
++                            )?;
++                        }
++                        PrimitiveBatch::SubpixelSprites { texture_id, range } => {
++                            let resources = self.resources();
++                            self.draw_sprites(
++                                &instance_bindings.subpixel_sprites,
++                                texture_id,
++                                resources
++                                    .pipelines
++                                    .subpixel_sprites
++                                    .as_ref()
++                                    .unwrap_or(&resources.pipelines.mono_sprites),
++                                instance_range(range),
++                                &mut pass,
++                            )?;
++                        }
++                        PrimitiveBatch::PolychromeSprites { texture_id, range } => {
++                            self.draw_sprites(
++                                &instance_bindings.polychrome_sprites,
++                                texture_id,
++                                &self.resources().pipelines.poly_sprites,
++                                instance_range(range),
++                                &mut pass,
++                            )?;
++                        }
++                        // Surfaces are macOS-only for video playback and are not
++                        // implemented by the WGPU renderer.
++                        PrimitiveBatch::Surfaces(_surfaces) => {}
++                        // Native views are only composited by the Metal renderer.
++                        PrimitiveBatch::NativeViews(_) => {}
+                     }
+-                    PrimitiveBatch::PolychromeSprites { texture_id, range } => {
+-                        self.draw_sprites(
+-                            &instance_bindings.polychrome_sprites,
+-                            texture_id,
+-                            &self.resources().pipelines.poly_sprites,
+-                            instance_range(range),
+-                            &mut pass,
+-                        )?;
+-                    }
+-                    // Surfaces are macOS-only for video playback and are not
+-                    // implemented by the WGPU renderer.
+-                    PrimitiveBatch::Surfaces(_surfaces) => {}
+-                    // Native views are only composited by the Metal renderer.
+-                    PrimitiveBatch::NativeViews(_) => {}
+                 }
+             }
++            drawn_quads = ends_at;
+             if let Some(queries) = queries.as_deref_mut() {
+                 queries.pass_ending(&mut pass);
+             }
+@@ -1718,6 +1911,14 @@ impl WgpuRendererCore {
+             );
+         }
+ 
++        if let Some(Over {
++            kept,
++            window: Some(window),
++            ..
++        }) = over
++        {
++            kept.copy_to(window, &mut encoder);
++        }
+         self.resources()
+             .queue
+             .submit(std::iter::once(encoder.finish()));
+@@ -2272,6 +2473,7 @@ impl WgpuRenderer {
+     /// (e.g. Android `TerminateWindow`) but you intend to re-create the
+     /// surface later without losing cached atlas textures.
+     pub fn unconfigure_surface(&mut self) {
++        self.settle();
+         self.state = match std::mem::replace(&mut self.state, RendererState::Released) {
+             RendererState::Ready { core, surface } => {
+                 drop(surface);
+@@ -2310,6 +2512,7 @@ impl WgpuRenderer {
+         } else {
+             self.opaque_alpha_mode
+         };
++        self.settle();
+         let alpha_mode_changed = alpha_mode != self.surface_config.alpha_mode;
+ 
+         self.surface_config.width = width;
+@@ -2342,6 +2545,7 @@ impl WgpuRenderer {
+     }
+ 
+     pub fn destroy(&mut self) {
++        self.settle();
+         // Release surface-bound GPU resources eagerly so the underlying native
+         // window can be destroyed before the renderer itself is dropped.
+         self.state = RendererState::Released;
+@@ -2370,6 +2574,7 @@ impl WgpuRenderer {
+     where
+         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
+     {
++        self.settle();
+         let gpu_context = self.context.as_ref().expect("recover requires gpu_context");
+ 
+         // Check if another window already recovered the context
+@@ -2812,7 +3017,7 @@ impl WgpuHeadlessRenderer {
+         };
+         let result = self
+             .core
+-            .render_frame(scene, &view, size, wgpu::Color::BLACK, queries);
++            .render_frame(scene, &view, size, wgpu::Color::BLACK, None, queries);
+         #[cfg(feature = "bench-support")]
+         if result.is_err() && recorded_frame {
+             if let Some(profiler) = &mut self.gpu_frame_profiler {
+@@ -2820,9 +3025,43 @@ impl WgpuHeadlessRenderer {
+             }
+         }
+         result?;
++        // Every frame a test draws, drawn both ways: the file named gets a line for each, how much of the window was drawn
++        // again or how it isn't the same.
++        if let Some(file) = std::env::var_os("GPUI_CHECK_KEPT_FRAME") {
++            use std::io::Write as _;
++            let line = match self.check_kept(scene, size) {
++                Ok(share) => format!("{share:.4}\n"),
++                Err(error) => format!("differs: {error:#}\n"),
++            };
++            (std::fs::OpenOptions::new().create(true).append(true))
++                .open(file)?
++                .write_all(line.as_bytes())?;
++        }
+         Ok(())
+     }
+ 
++    /// Draws `scene` as a window does that keeps its last frame, over that of the scene before it, and holds it to what was
++    /// just drawn whole: not a pixel may differ. What it drew again, as a share of the window.
++    fn check_kept(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<f32> {
++        self.core.keeps = true;
++        self.core.draw_kept(scene, size, wgpu::Color::BLACK, None)?;
++        let whole = self.read_image()?;
++        let kept = self.core.kept.as_ref().context("no frame was kept")?;
++        let drawn = self.core.read_texture(&kept.texture)?;
++        let mut differ = (whole.enumerate_pixels().zip(drawn.pixels()))
++            .filter(|((_, _, whole), drawn)| whole != drawn)
++            .map(|((x, y, whole), drawn)| (x, y, whole.0, drawn.0));
++        if let Some((x, y, whole, drawn)) = differ.next() {
++            anyhow::bail!(
++                "the frame kept isn't the one drawn whole: {} pixels differ, the first at {x}, {y}, which is {drawn:?} \
++                 where it should be {whole:?}; drawn again: {:?}",
++                differ.count() + 1,
++                self.core.redrawn,
++            );
++        }
++        Ok(self.core.redrawn.share(size))
++    }
++
+     /// Copies the current render target back to the CPU. Dimensions come from the
+     /// target texture itself, so the copy can never disagree with what was rendered.
+     fn read_image(&mut self) -> anyhow::Result<image::RgbaImage> {
+@@ -3844,4 +4083,116 @@ mod tests {
+             ]
+         );
+     }
++
++    /// Whatever comes, goes, moves, changes colour or changes places from one frame to the next, drawing what changed over
++    /// the last leaves the frame that drawing all of it does, to the pixel.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn drawing_what_changed_is_drawing_all_of_it() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let size = device_size(700, 500);
++        // A small generator of its own, so a failure is the same each time.
++        let mut seed = 7u64;
++        let mut any = move |below: u64| {
++            seed = seed
++                .wrapping_mul(6_364_136_223_846_793_005)
++                .wrapping_add(1_442_695_040_888_963_407);
++            (seed >> 33) % below
++        };
++        let mut things: Vec<(Quad, u64)> = Vec::new();
++        let mut shares = Vec::new();
++        let mut scrolled = 0.;
++        let mut moves = 0;
++        for frame in 0..240 {
++            match any(8) {
++                0 if things.len() > 3 => {
++                    things.remove(any(things.len() as u64) as usize);
++                }
++                1 if things.len() > 3 => {
++                    let (one, two) = (any(things.len() as u64), any(things.len() as u64));
++                    things.swap(one as usize, two as usize);
++                }
++                2 if !things.is_empty() => {
++                    let one = any(things.len() as u64) as usize;
++                    let by = any(9) as f32 - 4.;
++                    things[one].0.bounds.origin.x += (by * 1.3).into();
++                    things[one].0.content_mask.bounds.origin.x += (by * 1.3).into();
++                }
++                // Those in the pane, scrolled.
++                3 | 4 => scrolled += any(90) as f32 - 45.,
++                _ => {
++                    let color = Hsla {
++                        h: any(100) as f32 / 100.,
++                        s: 0.8,
++                        l: 0.5,
++                        a: if any(2) == 0 { 1. } else { 0.4 },
++                    };
++                    let (x, y) = (any(720) as f32 - 10.5, any(520) as f32 - 10.25);
++                    let mut quad = solid_quad(x, y, any(180) as f32 + 0.5, any(90) as f32, color);
++                    quad.corner_radii = Corners::all((any(3) as f32 * 7.).into());
++                    things.push((quad, any(4)));
++                }
++            }
++            let mut scene = Scene::default();
++            scene.insert_primitive(solid_quad(0., 0., 700., 500., gpui::white()));
++            for (quad, kind) in &things {
++                match kind {
++                    0 => scene.insert_primitive(Shadow {
++                        order: 0,
++                        blur_radius: 6f32.into(),
++                        bounds: quad.bounds.dilate(18f32.into()),
++                        shape_bounds: quad.bounds,
++                        shape_corner_radii: quad.corner_radii,
++                        corner_radii: quad.corner_radii,
++                        content_mask: ContentMask {
++                            bounds: quad.bounds.dilate(18f32.into()),
++                        },
++                        color: quad.border_color,
++                        element_bounds: Bounds::default(),
++                        inset: false.into(),
++                        pad: 0,
++                        rounding: Rounding::default(),
++                    }),
++                    1 => scene.insert_primitive(Underline {
++                        order: 0,
++                        pad: 0,
++                        bounds: quad.bounds,
++                        content_mask: quad.content_mask,
++                        color: quad.border_color,
++                        thickness: 2f32.into(),
++                        wavy: true.into(),
++                        rounding: Rounding::default(),
++                    }),
++                    _ => scene.insert_primitive(*quad),
++                }
++            }
++            let pane = solid_quad(200., 80., 330., 390., gpui::white());
++            scene.insert_primitive(pane);
++            for line in 0..70 {
++                let (x, y) = (
++                    210. + (line % 7) as f32 * 9.5,
++                    line as f32 * 23.25 - 500. + scrolled,
++                );
++                let mut quad = solid_quad(x, y, 40. + line as f32, 11., gpui::black());
++                quad.corner_radii = Corners::all(((line % 4) as f32).into());
++                quad.content_mask = pane.content_mask;
++                scene.insert_primitive(quad);
++            }
++            scene.finish();
++            renderer.render(&scene, size, false)?;
++            let share = renderer
++                .check_kept(&scene, size)
++                .with_context(|| format!("frame {frame}"))?;
++            shares.push(share);
++            moves += usize::from(matches!(
++                &renderer.core.redrawn,
++                Damage::Parts { moved: Some(_), .. }
++            ));
++        }
++        assert_eq!(shares[0], 1., "the first is drawn whole");
++        shares.sort_by(f32::total_cmp);
++        assert!(shares[120] < 0.35, "half of them draw little: {shares:?}");
++        assert!(moves > 30, "{moves} of them moved what scrolled");
++        Ok(())
++    }
+ }
