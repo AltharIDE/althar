@@ -559,6 +559,7 @@ impl Web {
             | FromHelper::Address { page, .. }
             | FromHelper::Title { page, .. }
             | FromHelper::Cursor { page, .. }
+            | FromHelper::Dragging { page, .. }
             | FromHelper::Failed { page, .. }
             | FromHelper::Devtools { page, .. }
             | FromHelper::Popup { page, .. }

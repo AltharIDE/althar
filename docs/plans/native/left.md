@@ -60,7 +60,6 @@ names; and the workspace leading the bar.
 
 ## What a browser gives by itself
 
-- Dragging a picture, a link or words out of a page into another app.
 - H.264 and AAC, so most .mp4 and .m4a files ([shell.md](shell.md)).
 - A proxy that signs in with the system's account, for reports and updates (to check).
 - Spelling, underlined and corrected.

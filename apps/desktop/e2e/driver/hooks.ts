@@ -293,3 +293,6 @@ export const stillNative = (app: App) => {
     },
   }
 }
+
+/** Opens a page beside the conversation on show, whatever the setting. */
+export const openBeside = async (app: App, url: string): Promise<void> => void (await nativeOf(app)(`page open ${url}`))

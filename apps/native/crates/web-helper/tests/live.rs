@@ -2625,6 +2625,41 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
     until("given up", "log.join(', ')", "left, end none");
     mouse(MouseKind::Up, 240.0, 60.0);
 
+    // Taken out of the window: what another app could take of it was said, and for the page it is over.
+    evaluate("log=[]");
+    let _ = events.try_iter().count();
+    pull((60.0, 40.0), (240.0, 60.0));
+    let said = wait_for(&events, "what is dragged", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Dragging { .. }))
+    });
+    let PageEvent::Said(FromHelper::Dragging {
+        text, link, file, ..
+    }) = said
+    else {
+        unreachable!()
+    };
+    assert_eq!((&*text, &*link, file), ("the card", "", None));
+    web.send(ToHelper::Drag {
+        page,
+        kind: DragKind::Out,
+        x: 400.0,
+        y: 60.0,
+        files: vec![],
+        text: String::new(),
+        modifiers: 0,
+    });
+    until("over for the page", "log.join(', ')", "left, end none");
+    // A link is its address.
+    pull((60.0, 95.0), (150.0, 180.0));
+    let said = wait_for(&events, "the link dragged", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Dragging { .. }))
+    });
+    let PageEvent::Said(FromHelper::Dragging { link, .. }) = said else {
+        unreachable!()
+    };
+    assert_eq!(link, "https://example.com/");
+    mouse(MouseKind::Up, 150.0, 180.0);
+
     // Files from the person's desktop: out again, then let go on the tray.
     evaluate("log=[]");
     let file = cache.path().join("notes.txt");
