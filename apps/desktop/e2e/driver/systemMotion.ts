@@ -8,11 +8,17 @@ import { execFileSync } from 'node:child_process'
 
 const windows = process.platform === 'win32'
 
-/** What is asked of a Mac's own frameworks, in Python, which a runner has and which needs no build: `0`, `1` or nothing to only read. */
+/**
+ * What is asked of a Mac's own frameworks, in Python, which a runner has and which needs no build. With nothing, it reads the
+ * setting. With `turn` and `0` or `1`, it turns it. With `0` or `1` alone, it is a program already running as another turns it, and
+ * says whether it came to know, as the app has to.
+ */
 const MAC = `
-import ctypes, ctypes.util, subprocess, sys, time
+import ctypes, ctypes.util, os, subprocess, sys, time
+SOURCE = os.environ['ALTHAR_SOURCE']
 objc = ctypes.CDLL(ctypes.util.find_library('objc'))
 ctypes.CDLL('/System/Library/Frameworks/AppKit.framework/AppKit')
+core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
 objc.objc_getClass.restype = objc.sel_registerName.restype = ctypes.c_void_p
 objc.objc_getClass.argtypes = objc.sel_registerName.argtypes = [ctypes.c_char_p]
 def send(to, name, answer=ctypes.c_void_p):
@@ -20,27 +26,48 @@ def send(to, name, answer=ctypes.c_void_p):
     return call(to, objc.sel_registerName(name))
 def asked():
     return bool(send(send(objc.objc_getClass(b'NSWorkspace'), b'sharedWorkspace'), b'accessibilityDisplayShouldReduceMotion', ctypes.c_bool))
-if len(sys.argv) > 1:
-    less = sys.argv[1] == '1'
-    # The setting's own switch, which tells every program as System Settings does; its preference alone tells none.
-    tried = []
+def tell(name):
+    # To every program, by both of the system's ways: Darwin's, and the distributed one.
+    core.CFNotificationCenterPostNotification.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ubyte]
+    for centre in ('CFNotificationCenterGetDarwinNotifyCenter', 'CFNotificationCenterGetDistributedCenter'):
+        get = getattr(core, centre)
+        get.restype, get.argtypes = ctypes.c_void_p, []
+        core.CFNotificationCenterPostNotification(get(), name, None, None, 1)
+def turn(less):
+    said = subprocess.run(['defaults', 'write', 'com.apple.universalaccess', 'reduceMotion', '-bool', str(less).lower()], capture_output=True, text=True)
+    tried = ['defaults: %d %s' % (said.returncode, said.stderr.strip())]
+    # The setting's own switch, and its own word that it changed, which tell every program as System Settings does.
     for library in ('/usr/lib/libAccessibility.dylib', '/System/Library/PrivateFrameworks/UniversalAccess.framework/UniversalAccess'):
         try: held = ctypes.CDLL(library)
         except OSError as error:
             tried.append(str(error)); continue
         for name in ('_AXSReduceMotionSetEnabled', '_AXSSetReduceMotionEnabled', 'UAReduceMotionSetEnabled', '_UAReduceMotionSetEnabled'):
-            try: turn = getattr(held, name)
+            try: switch = getattr(held, name)
             except AttributeError: continue
-            turn.argtypes, turn.restype = [ctypes.c_bool], None
-            turn(less)
+            switch.argtypes, switch.restype = [ctypes.c_bool], None
+            switch(less)
             tried.append(name)
-    if asked() != less:
-        said = subprocess.run(['defaults', 'write', 'com.apple.universalaccess', 'reduceMotion', '-bool', str(less).lower()], capture_output=True, text=True)
-        tried.append('defaults: %d %s' % (said.returncode, said.stderr.strip()))
-        subprocess.run(['notifyutil', '-p', 'com.apple.accessibility.reduce.motion.status'], capture_output=True)
+        for name in ('kAXSReduceMotionChangedNotification', 'kAXSReduceMotionPreferenceDidChangeNotification'):
+            try: word = ctypes.c_void_p.in_dll(held, name)
+            except ValueError: continue
+            tell(word)
+            tried.append(name)
     print(', '.join(tried), file=sys.stderr)
-    time.sleep(0.5)
-print(int(asked()))
+if len(sys.argv) > 2:
+    turn(sys.argv[2] == '1')
+elif len(sys.argv) > 1:
+    less = sys.argv[1] == '1'
+    asked()
+    subprocess.run([sys.executable, '-c', SOURCE, 'turn', sys.argv[1]])
+    core.CFRunLoopRunInMode.argtypes, core.CFRunLoopRunInMode.restype = [ctypes.c_void_p, ctypes.c_double, ctypes.c_ubyte], ctypes.c_int32
+    mode = ctypes.c_void_p.in_dll(core, 'kCFRunLoopDefaultMode')
+    until = time.time() + 10
+    while asked() != less and time.time() < until:
+        core.CFRunLoopRunInMode(mode, 0.1, 0)
+        time.sleep(0.05)
+    print('heard' if asked() == less else 'unheard')
+else:
+    print(int(asked()))
 `
 
 /** The same of Windows, by the call its Settings makes: kept in the person's profile, and told to every window. */
@@ -63,7 +90,11 @@ $animates = 1
 const run = (turned?: boolean): string => {
   const less = turned === undefined ? '' : turned ? '1' : '0'
   if (!windows)
-    return execFileSync('python3', ['-c', MAC, ...(less === '' ? [] : [less])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+    return execFileSync('python3', ['-c', MAC, ...(less === '' ? [] : [less])], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'inherit'],
+      env: { ...process.env, ALTHAR_SOURCE: MAC },
+    })
   const script = Buffer.from(WINDOWS, 'utf16le').toString('base64')
   return execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', script], {
     encoding: 'utf8',
@@ -78,8 +109,11 @@ export const asksForLessMotion = () => run().trim() === '1'
 /** Asks the system for less motion, or for motion again; fails where another program reads otherwise after. */
 export const askForLessMotion = (less: boolean) => {
   if (process.env.CI !== 'true') throw new Error("This turns the whole computer's own setting: only a runner's.")
-  run(less)
-  // Read by a program of its own each time: a Mac's gives one that runs no event loop what it was first told.
-  for (let tries = 0; tries < 10; tries++) if (asksForLessMotion() === less) return
+  const told = run(less).trim()
+  // Then read by a program of its own, as one that opens after has it.
+  if (asksForLessMotion() === less) {
+    if (told !== 'unheard') return
+    throw new Error('The system took the setting, and told no program that was running: the app can’t have heard of it either.')
+  }
   throw new Error(`The system was asked for ${less ? 'less motion' : 'motion'}, and says it wants ${less ? 'motion' : 'less'}`)
 }

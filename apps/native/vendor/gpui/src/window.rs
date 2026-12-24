@@ -5084,6 +5084,10 @@ impl Window {
             }
             drawn = self.draw_frame(cx);
         }
+        // Asked for still where no part is open: the next frame is drawn whole, as this one would be.
+        if mem::take(&mut self.keeping.unsound) {
+            self.refresh_whole();
+        }
         // Said still, it moves by itself: the next frame has it.
         for view in self.take_drawn_again() {
             self.on_next_frame(move |_, cx| cx.notify(view));
@@ -11502,6 +11506,45 @@ mod tests {
             assert_eq!(shown, [px(200.)], "kept: {kept}");
             drop(view);
         }
+    }
+
+    /// Asks for another frame before each is shown, for as long as it is drawn by a size that isn't `settles` yet.
+    struct Unsettled {
+        size: Rc<Cell<usize>>,
+        settles: usize,
+    }
+
+    impl Render for Unsettled {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl crate::IntoElement {
+            let (size, settles) = (self.size.clone(), self.settles);
+            canvas(
+                move |_, window, _| {
+                    if size.get() < settles {
+                        size.set(size.get() + 1);
+                        window.refresh_before_shown();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .size_full()
+        }
+    }
+
+    #[gpui::test]
+    fn a_size_that_does_not_settle_waits_for_the_next_frame(cx: &mut TestAppContext) {
+        let size = Rc::new(Cell::new(20));
+        let of = size.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Unsettled {
+            size: of,
+            settles: 20,
+        });
+        size.set(0);
+        cx.update(|window, cx| {
+            window.refresh_whole();
+            window.draw(cx).clear(cx);
+            assert_eq!(size.get(), 5, "a frame is drawn a few times at most");
+            assert!(window.invalidator.is_dirty(), "and the next goes on");
+        });
     }
 
     #[gpui::test]
