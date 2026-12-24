@@ -75,6 +75,22 @@ pub struct Line {
     height: Pixels,
 }
 
+#[cfg(test)]
+impl Line {
+    /// One painted at an opacity, for a test.
+    pub fn painted(bounds: Bounds<Pixels>, opacity: f32) -> Line {
+        Line {
+            text: "words".to_owned(),
+            bounds,
+            opacity,
+            node: None,
+            layer: 0,
+            mask: bounds,
+            height: bounds.size.height,
+        }
+    }
+}
+
 /// Text as an element holds it: the lines of one wrapped run of words.
 #[derive(Clone, Debug, Default)]
 pub struct Block {
