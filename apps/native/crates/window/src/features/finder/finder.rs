@@ -29,7 +29,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use althar_client::reads::keys;
 use althar_client::reads::{Again, Heard, Watch};
@@ -50,7 +49,7 @@ use super::model::{
     Stand, Use, actions_here, asks_something, kind_named, needs_you, question_words, recent,
     title_parts,
 };
-use super::ranked::{Answer, Given, Requested, given, key_of, pending, query_of, shown};
+use super::ranked::{Answer, Given, Requested, key_of, pending, query_of, shown};
 use super::worker::{Job, Ranker};
 use crate::model::{Scope, Task};
 use crate::navigation::{At, Place, ProjectSearch};
@@ -314,7 +313,7 @@ pub struct FinderOpen {
     pub remote: bool,
     /// Dictate is there where this window can dictate.
     pub dictation: bool,
-    /// What the entries take from where it isn't ported yet: the settings' sections and the keys.
+    /// What the entries take from the settings and the system: the settings' sections and the keys.
     pub borrowed: Borrowed,
     /// The clock the entries say how long ago by, in milliseconds since the epoch.
     pub now: Rc<dyn Fn() -> f64>,
@@ -528,7 +527,6 @@ struct Core {
     files: Option<Watch<GetSearchFilesSuccess>>,
     /// What the entries were last made of, by the reads' own pointers.
     made_of: Vec<usize>,
-    entries: Arc<Vec<Entry>>,
     context: Context,
     given: Given,
     requested: Requested,
@@ -684,14 +682,6 @@ fn remote_action(go: &Go, takes: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
-/// Whether a row's go opens a page, which carries its name into it.
-fn is_page(go: &Go) -> bool {
-    matches!(
-        go,
-        Go::Task { .. } | Go::Project { .. } | Go::Settings { .. } | Go::Home
-    )
-}
-
 pub(super) fn hit_of(found: super::model::Found<'_>) -> Hit {
     Hit {
         entry: found.entry.clone(),
@@ -761,9 +751,8 @@ impl FinderModel {
             files_thread: None,
             files: None,
             made_of: Vec::new(),
-            entries: Arc::new(Vec::new()),
             context: Context::default(),
-            given: Given::nothing(),
+            given: Given::default(),
             requested: Requested::default(),
             answer: None,
             rank: None,
@@ -1336,8 +1325,7 @@ impl Inner {
                 (self.open.now)(),
             );
             let entries = self.hydrated(with_task_actions(entries, drilled.as_deref()));
-            core.given = given(&core.given, &entries);
-            core.entries = Arc::new(entries);
+            core.given.read_again(entries);
         }
         // What is ranked, for the words and where they are narrowed.
         let ask = Self::ask_of(&core);
@@ -1347,7 +1335,7 @@ impl Inner {
             core.requested = core.requested.next(&key, &query, core.given.version);
             let id = core.requested.id;
             let ranked = self.open.ranker.rank(Job {
-                entries: core.entries.clone(),
+                entries: core.given.entries.clone(),
                 query,
                 context: core.context.clone(),
                 ask,
@@ -1416,6 +1404,7 @@ impl Inner {
             let at = found?;
             let key = &listing.items[at].key;
             match core
+                .given
                 .entries
                 .iter()
                 .find(|one| &one.id == key)
@@ -1633,7 +1622,7 @@ impl Inner {
             return;
         };
         let key = listing.items[at].key.clone();
-        let Some(entry) = core.entries.iter().find(|one| one.id == key).cloned() else {
+        let Some(entry) = core.given.entries.iter().find(|one| one.id == key).cloned() else {
             return;
         };
         // Its actions are read as the thread's.
@@ -1687,7 +1676,7 @@ impl Inner {
         let mut core = self.core.borrow_mut();
         let title = match go {
             _ if matches!(entry.kind, Kind::Said | Kind::Note) => None,
-            Go::Task { slug, .. } => (core.entries.iter())
+            Go::Task { slug, .. } => (core.given.entries.iter())
                 .find(|one| {
                     one.kind == Kind::Task
                         && matches!(&one.go, Go::Task { slug: its, .. } if its == slug)
@@ -2177,7 +2166,7 @@ impl Inner {
         let text = &words().app.projects.one_box;
         let ranked = self.ranked(core);
         let query = Self::query(core);
-        let entries: &[Entry] = &core.entries;
+        let entries: &[Entry] = &core.given.entries;
         let mut sections: Vec<Group> = Vec::new();
         let enter = || End::Key(enter_key());
 
@@ -2599,9 +2588,4 @@ fn marked(parts: &[Part]) -> Vec<Piece> {
             }
         })
         .collect()
-}
-
-/// Whether a go opens a page (which the box's motion carries its name into: the view's, with `morph`).
-pub fn opens_a_page(go: &Go) -> bool {
-    is_page(go)
 }

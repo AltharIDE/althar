@@ -1,7 +1,7 @@
 //! The code a lead names, on a task's screen, and the conversation's workbench (`shared/code/code.test.tsx`): what each
 //! name names, found where the agent works, the file beside the thread read as it is now or as it was when said, what the
 //! task changed in it, and the person's editor. What only the page did (the chips, ⌥↓ and ⌥↑ through them, the panel's
-//! drawing, the lead's document with its Back) is the views' to show once they are ported.
+//! drawing, the lead's document with its Back) is the views'.
 
 mod code_fixtures;
 mod support;

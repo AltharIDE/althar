@@ -3,7 +3,6 @@
 use althar_contract::{ChecksSummaryListItem, ChecksSummaryListItemState};
 
 /// A check's state, as the kit says it.
-// kit: foundations/CheckState once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckState {
     Queued,
@@ -14,7 +13,6 @@ pub enum CheckState {
 }
 
 /// A check as the kit lists it (`ChangeCheck`).
-// kit: primitives/ChangeCheck once ported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangeCheck {
     pub id: String,

@@ -322,6 +322,13 @@ export const compare = (scenario: string, electron: Result | undefined, native: 
   ].filter(([, a, b]) => a !== b)
   if (unlike.length > 0)
     return refused(unlike.map(([what, a, b]) => `${scenario}: measured on another ${what} (electron ${a}, native ${b})`))
+  // A run that sampled nothing, or never took the scenario's interaction, is under any budget.
+  const wanted = scenarioNamed(scenario)?.interaction === undefined ? 1 : 2
+  const empty = [electron, native].flatMap(({ app, phases }) => [
+    ...(phases.length < wanted ? [`${scenario}: ${app} was measured in ${phases.length} of the ${wanted} phases it has`] : []),
+    ...phases.filter(({ total }) => !(total.median > 0)).map(({ name }) => `${scenario}: ${app} held nothing in the phase ${name}`),
+  ])
+  if (empty.length > 0) return refused(empty)
   const fair = [...electron.phases, ...native.phases].every((phase) => phase.alone !== undefined)
   const ceiling = scenarioNamed(scenario)?.ceiling
   const rows = electron.phases.map((phase) => {

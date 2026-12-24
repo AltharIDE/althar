@@ -14,7 +14,6 @@ use althar_contract::{
     AfterMergeReviewState, BoardCall, BoardTask, ChangeSummary, ChangeSummaryState,
     HomeEventStepResultStep, ProjectInk, StuckStep, StuckStepWhy, TaskKind,
 };
-use althar_words::args::{Stuck, StuckLimit};
 use althar_words::words;
 use jiff::Timestamp;
 
@@ -23,6 +22,7 @@ use crate::shared::calls::{
     Glance, Reply, ask_of, brief_of as question_brief, command_of, title_of, where_of,
 };
 use crate::shared::tasks::standing::{NextThing, facts_of, standing_of};
+use crate::shared::tasks::stuck_words;
 use crate::shared::tasks::waiting::{
     ReadyTask, is_unshipped, issues_word_of, kind_words, ready_text, ready_word_of,
     waits_to_come_back,
@@ -31,7 +31,6 @@ use crate::shared::tasks::{Waiting, abandoned_blocker};
 use crate::shared::words::{clock, device};
 
 /// A project as the home draws it: its mark, from its id, which outlives its name; its ink; its name.
-// kit: home/ProjectRef once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectRef {
     pub seed: String,
@@ -294,22 +293,6 @@ pub struct Waits<'a> {
     pub ready: &'a [HomeWork],
 }
 
-/// A stuck step as its sentences read it.
-fn stuck_words<'a>(stuck: &'a StuckStep) -> Stuck<'a> {
-    Stuck {
-        why: stuck.why.as_str(),
-        detail: stuck.detail.as_deref(),
-        service: stuck.service.as_deref(),
-        round: stuck.round.into(),
-        open: stuck.open.into(),
-        limit: stuck.limit.as_ref().map(|limit| StuckLimit {
-            left: limit.left.map(Into::into),
-        }),
-        queued: stuck.queued,
-        into: stuck.into.as_deref(),
-    }
-}
-
 /// What a stuck step's line says: what went wrong, in a few words (the task's `StuckCall`, its `text.what` and
 /// `text.publishing`).
 fn stuck_brief(stuck: &StuckStep, saying: &Saying<'_>) -> String {
@@ -529,7 +512,6 @@ pub fn call_kind(call: &BoardCall) -> &'static str {
 
 /// The work in progress, counted, for the edge's one line: how much, and of it, how much is held for a reset. A task
 /// whose lead stopped isn't in progress: it waits on the person, among what needs them, as on the board.
-// kit: home/EdgeWork once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct EdgeWork {
     pub in_progress: usize,

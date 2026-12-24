@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { answer } from '../ipc/ipc'
 import { follow } from './channel'
 import { runsHere } from './runsHere'
+import { putsInOneStep } from './appImage'
 import { tried, triedZip, type TrialPort, trying } from './trial'
 import { checkFor, SETTLE, type UpdateGlance, type Updates, updating } from './updates'
 
@@ -51,6 +52,7 @@ export const startUpdates = (
   // Squirrel puts a downloaded update in place at once, and it installs as Althar quits.
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
+  if (process.env.APPIMAGE !== undefined) putsInOneStep(autoUpdater)
   follow(autoUpdater)
   const feed = testFeed(process.env.ALTHAR_UPDATE_FEED)
   if (feed !== null) autoUpdater.setFeedURL({ provider: 'generic', url: feed })

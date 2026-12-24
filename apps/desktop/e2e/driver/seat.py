@@ -12,6 +12,7 @@ as nothing on a distribution holds them for longer than one press.
     python3 seat.py compose nihao 5          an input method's words not yet chosen, and where its caret is in them, in bytes
     python3 seat.py commit 你好               the words chosen, in place of those
     python3 seat.py field                    says what the input method was told: whether a field has it, and the words round the caret
+    python3 seat.py token                    says one a launch may bring a window forward by, as a launcher gives it
     python3 seat.py wait 60                  milliseconds, between two of these said in one: words may be joined with a comma
 
 It says each once the compositor has taken it.
@@ -107,6 +108,7 @@ class Seat:
             way.ask(self.keyboard, 0, 'II', 1, len(KEYMAP.encode()) + 1, fd=file.fileno())
             way.settle()
         # What an input method is: it is told of the field the person is in, and puts words there.
+        self.launches = None
         self.method, self.field, self.done = None, {'has': False, 'words': ''}, 0
         if 'zwp_input_method_manager_v2' in way.found:
             methods = way.bind('zwp_input_method_manager_v2')
@@ -171,6 +173,16 @@ class Seat:
         elif what == 'field':
             self.way.settle()
             return '%s %s' % ('in' if self.field['has'] else 'out', self.field['words'])
+        elif what == 'token':
+            if self.launches is None:
+                self.launches = self.way.bind('xdg_activation_v1')
+            token, said = self.way.new(), []
+            self.way.hears[token] = lambda what, body: said.append(body[4:3 + struct.unpack('=I', body[:4])[0]].decode())
+            self.way.ask(self.launches, 1, 'I', token)
+            self.way.ask(token, 3)
+            while not said:
+                self.way.settle()
+            return said[0]
         elif what == 'wait':
             time.sleep(float(given[0]) / 1000)
         else:

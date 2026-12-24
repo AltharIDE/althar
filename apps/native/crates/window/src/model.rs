@@ -1,4 +1,4 @@
-//! What a view model stands on, with no GPUI (PORTING.md, "A view model"), so each is tested without a window: the
+//! What a view model stands on, with no GPUI (ARCHITECTURE.md, "A screen"), so each is tested without a window: the
 //! runtime its work runs on and the time it reads, and how it says it changed ([`Scope`]); its state, shared by its
 //! intents and the work they leave running ([`State`]); and that work, stopped as its model goes ([`Task`]).
 //!
@@ -9,7 +9,6 @@
 //! | `useState`, `useRef` | a field of the model's [`State`], changed through [`State::update`], which says it changed |
 //! | `useEffect` that subscribes | a handle the model owns, let go as it is dropped ([`Task`], a `Watch` of the reads) |
 //! | `useCallback` intent | a method taking `&self` |
-//! | `useMemo` | [`Memo`]: made again only where what it is made of isn't the same |
 //! | `void promise` after a change | [`Scope::detach`] of what a press gives, after what it shows |
 //!
 //! A view (`crate::views`) makes the scope with `views::scope`, whose `changed` notifies its entity; a test makes it with
@@ -288,56 +287,6 @@ impl<T> WeakState<T> {
     }
 }
 
-/// What is made of something only again where that isn't the same (`useMemo`): the same value, by `PartialEq` (an
-/// `Arc` compared by its pointer, wrapped in [`Same`]), gives what was made of it before.
-pub struct Memo<K, V> {
-    made: RefCell<Option<(K, V)>>,
-}
-
-impl<K, V> Default for Memo<K, V> {
-    fn default() -> Self {
-        Memo {
-            made: RefCell::new(None),
-        }
-    }
-}
-
-impl<K: PartialEq, V: Clone> Memo<K, V> {
-    pub fn new() -> Memo<K, V> {
-        Memo::default()
-    }
-
-    /// What `make` made of `of`, made again only where `of` isn't what it was made of last.
-    pub fn get(&self, of: K, make: impl FnOnce(&K) -> V) -> V {
-        let mut made = self.made.borrow_mut();
-        if let Some((was, value)) = made.as_ref()
-            && *was == of
-        {
-            return value.clone();
-        }
-        let value = make(&of);
-        *made = Some((of, value.clone()));
-        value
-    }
-}
-
-/// A shared value compared by where it is, not by what it holds: what a store's selector gives is the same `Arc` while
-/// what it reads is the same.
-#[derive(Debug)]
-pub struct Same<T: ?Sized>(pub std::sync::Arc<T>);
-
-impl<T: ?Sized> Clone for Same<T> {
-    fn clone(&self) -> Self {
-        Same(self.0.clone())
-    }
-}
-
-impl<T: ?Sized> PartialEq for Same<T> {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,21 +319,5 @@ mod tests {
         drop(task);
         runtime.adjust(1_000);
         assert_eq!(*state.get(), 3, "stopped with its task");
-    }
-
-    #[test]
-    fn a_memo_is_made_again_only_where_what_it_is_of_moved() {
-        let memo = Memo::new();
-        let made = Cell::new(0);
-        let one = std::sync::Arc::new(vec![1, 2]);
-        let make = |of: &Same<Vec<i32>>| {
-            made.set(made.get() + 1);
-            of.0.len()
-        };
-        assert_eq!(memo.get(Same(one.clone()), make), 2);
-        assert_eq!(memo.get(Same(one.clone()), make), 2);
-        assert_eq!(made.get(), 1);
-        memo.get(Same(std::sync::Arc::new(vec![1, 2])), make);
-        assert_eq!(made.get(), 2, "the same words, but not the same read");
     }
 }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
@@ -45,6 +45,36 @@ const common = (name: string, id: string, version: string) => ({
   NSSupportsAutomaticGraphicsSwitching: true,
 })
 
+/** What an Electron Althar that updated itself into this one opens it by, in the app: where each of its versions looks. */
+export const OPENS = join('Contents', 'Frameworks', 'Squirrel.framework', 'Resources', 'ShipIt')
+
+/**
+ * Puts it there. Electron's updater (Squirrel.Mac's ShipIt) has moved itself away with the old app by the time it opens the new one,
+ * so from macOS 11 on it runs the new app's own copy at the path it was itself started from: `ShipIt <a word> <the app>`, waited
+ * for. Without one the update is in place and Althar stays closed. Opening is all it is ever asked here, so the system's own `open`
+ * does it. The versions that look for it are out, so it stays for as long as anyone may come from one.
+ */
+const layOpens = (app: string, version: string) => {
+  const framework = join(app, 'Contents', 'Frameworks', 'Squirrel.framework')
+  const resources = join(framework, 'Versions', 'A', 'Resources')
+  mkdirSync(resources, { recursive: true })
+  symlinkSync('A', join(framework, 'Versions', 'Current'))
+  symlinkSync(join('Versions', 'Current', 'Resources'), join(framework, 'Resources'))
+  writeFileSync(
+    join(resources, 'Info.plist'),
+    plist({
+      CFBundleIdentifier: `${APP_ID}.opens`,
+      CFBundleName: 'Squirrel',
+      CFBundleInfoDictionaryVersion: '6.0',
+      CFBundlePackageType: 'FMWK',
+      CFBundleVersion: version,
+      CFBundleShortVersionString: version,
+    }),
+  )
+  writeFileSync(join(app, OPENS), '#!/bin/sh\nexec /usr/bin/open "$2"\n')
+  chmodSync(join(app, OPENS), 0o755)
+}
+
 /** Lays out the bundle's programs and its Info.plist, as electron-builder writes Electron's: the resources are staged by the caller. */
 export const layOut = (
   app: string,
@@ -70,6 +100,7 @@ export const layOut = (
       NSPrincipalClass: 'NSApplication',
     }),
   )
+  layOpens(app, version)
   for (const kind of KINDS) {
     const name = `${HELPER}${kind}`
     const bundle = join(contents, 'Frameworks', `${name}.app`, 'Contents')
@@ -116,6 +147,7 @@ export const entitlementsFor = (inApp: string, adHoc: boolean, arch: string): Re
   if (inApp === '') return [MICROPHONE]
   if (inApp === join('Contents', 'Resources', 'node', 'bin', 'node'))
     return [JIT, ...(arch === 'x64' ? [UNSIGNED_MEMORY] : []), ...(adHoc ? [ANY_LIBRARY] : [])]
+  if (OPENS.startsWith(`${inApp}/`) && inApp.endsWith('.framework')) return []
   if (inApp.startsWith(join('Contents', 'Frameworks'))) return [JIT, ANY_LIBRARY]
   return []
 }

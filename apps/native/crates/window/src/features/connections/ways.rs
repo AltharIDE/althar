@@ -12,67 +12,7 @@ use althar_contract::{
 use althar_words::words;
 
 use crate::shared::repositories::remotes::hostname_of;
-use crate::shared::words::Brand;
-
-/// The services, in the order they are offered.
-pub const SERVICES: [Service; 7] = [
-    Service::Github,
-    Service::Gitlab,
-    Service::Bitbucket,
-    Service::Linear,
-    Service::Jira,
-    Service::Trello,
-    Service::Clickup,
-];
-
-pub fn service_name(service: Service) -> &'static str {
-    match service {
-        Service::Github => "GitHub",
-        Service::Gitlab => "GitLab",
-        Service::Bitbucket => "Bitbucket",
-        Service::Linear => "Linear",
-        Service::Jira => "Jira",
-        Service::Trello => "Trello",
-        Service::Clickup => "ClickUp",
-    }
-}
-
-pub fn service_brand(service: Service) -> Brand {
-    match service {
-        Service::Github => Brand::GitHub,
-        Service::Gitlab => Brand::GitLab,
-        Service::Bitbucket => Brand::Bitbucket,
-        Service::Linear => Brand::Linear,
-        Service::Jira => Brand::Jira,
-        Service::Trello => Brand::Trello,
-        Service::Clickup => Brand::ClickUp,
-    }
-}
-
-/// A service as the wire names it: what the kit's list knows it by.
-pub fn service_id(service: Service) -> &'static str {
-    match service {
-        Service::Github => "github",
-        Service::Gitlab => "gitlab",
-        Service::Bitbucket => "bitbucket",
-        Service::Linear => "linear",
-        Service::Jira => "jira",
-        Service::Trello => "trello",
-        Service::Clickup => "clickup",
-    }
-}
-
-pub fn service_named(id: &str) -> Option<Service> {
-    SERVICES.into_iter().find(|one| service_id(*one) == id)
-}
-
-/// It hosts code, rather than tracking issues.
-pub fn hosts_code(service: Service) -> bool {
-    matches!(
-        service,
-        Service::Github | Service::Gitlab | Service::Bitbucket
-    )
-}
+use crate::shared::words::{SERVICES, hosts_code};
 
 /// The products this client knows of those the workspace lists.
 pub fn products_of(list: &ConnectionList) -> impl Iterator<Item = &ProductOption> {

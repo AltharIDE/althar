@@ -1030,8 +1030,8 @@ impl<NodeContext> TaffyTree<NodeContext> {
     }
 
     /// How far a node that scrolls does each way, once it is laid out: to the end of the furthest of what it holds, with
-    /// its margin and the node's padding where it is in flow. What stands over its top or its left can't be reached, and
-    /// what a child of it holds past its own edges doesn't count.
+    /// its margin and the node's padding where it is in flow, and of what that holds past its own edges where it shows
+    /// it (CSS's scrollable overflow). What stands over its top or its left can't be reached.
     pub fn scroll_range(&self, node: NodeId) -> Size<f32> {
         let layout = &self.nodes[node.into()].unrounded_layout;
         self.scroll_range_in(node, layout.size, layout.border, layout.padding, true)
@@ -1049,20 +1049,47 @@ impl<NodeContext> TaffyTree<NodeContext> {
         let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
         let inside = size - border.sum_axes();
         let mut end = Size { width: 0.0f32, height: 0.0f32 };
-        for child in &self.children[node.into()] {
-            let child = &self.nodes[(*child).into()];
+        for id in &self.children[node.into()] {
+            let child = &self.nodes[(*id).into()];
             let (layout, floats) = (&child.unrounded_layout, child.style.position.is_out_of_flow());
             if child.style.display == Display::None || (floats && !out_of_flow) {
                 continue;
             }
             let after = if floats { Rect::ZERO } else { layout.margin + padding };
-            end.width = end.width.max(layout.location.x - border.left + layout.size.width + after.right);
-            end.height = end.height.max(layout.location.y - border.top + layout.size.height + after.bottom);
+            let shown = self.shown_to((*id).into());
+            end.width = end.width.max(layout.location.x - border.left + shown.width.max(layout.size.width + after.right));
+            end.height =
+                end.height.max(layout.location.y - border.top + shown.height.max(layout.size.height + after.bottom));
         }
         Size {
             width: (end.width - inside.width + gutter(style.overflow.y)).max(0.0),
             height: (end.height - inside.height + gutter(style.overflow.x)).max(0.0),
         }
+    }
+
+    /// How far right and down of a node's own corner what it shows reaches: its box, and along an axis it doesn't
+    /// clip, what it holds.
+    fn shown_to(&self, node: NodeId) -> Size<f32> {
+        let data = &self.nodes[node.into()];
+        let (style, mut end) = (&data.style, data.unrounded_layout.size);
+        let visible = Point { x: style.overflow.x == Overflow::Visible, y: style.overflow.y == Overflow::Visible };
+        if !(visible.x || visible.y) || style.contain.contains_scrollable_overflow() {
+            return end;
+        }
+        for id in &self.children[node.into()] {
+            let child = &self.nodes[(*id).into()];
+            if child.style.display == Display::None {
+                continue;
+            }
+            let (at, shown) = (child.unrounded_layout.location, self.shown_to(*id));
+            if visible.x {
+                end.width = end.width.max(at.x + shown.width);
+            }
+            if visible.y {
+                end.height = end.height.max(at.y + shown.height);
+            }
+        }
+        end
     }
 
     /// Return this node layout relative to its parent

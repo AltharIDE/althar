@@ -1,4 +1,4 @@
-//! The computers work runs on, as several screens read them (the renderer's `shared/computers`), as far as it is ported:
+//! The computers work runs on, as several screens read them:
 //! how many agents run at once on it ([`places`]), its workers ([`workers`], and as Settings has them,
 //! [`computer_workers`]), what the person changes of them ([`worker_presses`]) and their updates ([`worker_updates`]);
 //! each read again while something shows it ([`polled`]). What the app asks one over SSH ([`worker_host`]): its check
