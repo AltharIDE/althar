@@ -578,6 +578,7 @@ impl FootStore {
             held.state.terminals = shown_terminals(held);
             held.state.raised = true;
             held.state.chosen = Some(Choice::terminal(&id));
+            held.state.problem = None;
         });
         let store = self.clone();
         let (opened, task_id, launch_id) = (
@@ -675,6 +676,8 @@ impl FootStore {
             ChoiceKind::Terminal => {
                 let failed_here = self.core.held.update(|held| {
                     held.gone.insert(id.clone());
+                    // What couldn't be closed before is no longer the news.
+                    held.state.problem = None;
                     let failed_here = held
                         .opening
                         .get(&id)
@@ -690,6 +693,7 @@ impl FootStore {
             ChoiceKind::Run => {
                 let running = self.core.held.update(|held| {
                     held.gone.insert(id.clone());
+                    held.state.problem = None;
                     let running = held
                         .launches
                         .iter()

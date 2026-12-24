@@ -8477,6 +8477,7 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         ("app.projects.foot.again", "text", Value::from(w.app.projects.foot.again)),
         ("app.projects.foot.newTerminal", "text", Value::from(w.app.projects.foot.new_terminal)),
         ("app.projects.foot.newTerminalHere", "text", Value::from(w.app.projects.foot.new_terminal_here)),
+        ("app.projects.foot.dismissProblem", "text", Value::from(w.app.projects.foot.dismiss_problem)),
         ("app.projects.foot.terminalKey", "text", Value::from(w.app.projects.foot.terminal_key)),
         ("app.projects.foot.lowerKey", "text", Value::from(w.app.projects.foot.lower_key)),
         ("app.projects.pageView.label", "text", Value::from(w.app.projects.page_view.label)),
