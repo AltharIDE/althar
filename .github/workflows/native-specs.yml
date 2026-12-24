@@ -26,6 +26,10 @@ on:
         description: Whether a spec starts the Electron app too, before the native one, which takes all of it built and its binary.
         type: boolean
         default: false
+      beside:
+        description: Whether to run the specs on the Electron app too, after the native one, to see what differs.
+        type: boolean
+        default: false
       built:
         description: The run whose build to take instead of making one, by its id.
         type: string
@@ -195,6 +199,12 @@ jobs:
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           Get-DisplayResolution
+      # What has Windows lose its graphics device (systemChanges.spec.ts).
+      - if: runner.os == 'Windows' && contains(inputs.specs, 'systemChanges')
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name Tools.Graphics.DirectX~~~~0.0.1.0
       - uses: actions/download-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}
@@ -214,6 +224,7 @@ jobs:
         env:
           SPECS: ${{ inputs.specs }}
           PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          BESIDE: ${{ inputs.beside }}
         run: |
           if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
           files=()
@@ -228,12 +239,17 @@ jobs:
           # no shell of its own to fetch with.
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
           # A reporter that names each test: a run here is read for which passed on this system, and which it skipped.
-          ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off --reporter=list,github
+          ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off --reporter=list,github || failed=$?
+          if [ "$BESIDE" = true ]; then
+            ALTHAR_E2E_APP=electron ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off \
+              --reporter=list,github --output test-results/electron || failed=$?
+          fi
+          exit "${failed:-0}"
       # A workspace paired, on the system's own keyring, by the native app and by the Electron one before it: apart from the
       # rest and after them, as it changes which keychain is a Mac's own.
-      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
-      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
         working-directory: apps/desktop
         run: |
           keychain="$RUNNER_TEMP/althar-native.keychain-db"
@@ -256,7 +272,7 @@ jobs:
             security set-generic-password-partition-list -S "$both" -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null
           done
       - name: Pairing, on the system's keyring
-        if: ${{ !cancelled() && inputs.electron && matrix.part == 1 }}
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
         working-directory: apps/desktop
         timeout-minutes: 12
         run: |
@@ -270,14 +286,14 @@ jobs:
             Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
             *) "${pairing[@]}" ;;
           esac
-      - if: ${{ always() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ always() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
       # An agent's use of the computer, on the screen itself, as desktop.yml tries the Electron app's: two apps of the spec's own,
       # one written in and one read, which are Electron's.
-      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends xfwm4 wmctrl
       - name: Computer use, on the screen itself
-        if: ${{ !cancelled() && inputs.electron && matrix.part == 1 }}
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
         working-directory: apps/desktop
         timeout-minutes: 12
         env:
